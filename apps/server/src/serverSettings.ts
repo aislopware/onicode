@@ -1520,19 +1520,34 @@ const make = Effect.gen(function* () {
           );
       const legacySettings = decodeLegacyProviderSettingsJsonExit(raw);
       if (legacySettings._tag === "Success") {
-        legacyProviders =
+        const sanitizedRecord =
           sanitizedValue !== null &&
           typeof sanitizedValue === "object" &&
-          !Array.isArray(sanitizedValue) &&
-          "providers" in sanitizedValue &&
-          sanitizedValue.providers !== null &&
-          typeof sanitizedValue.providers === "object" &&
-          !Array.isArray(sanitizedValue.providers)
-            ? (sanitizedValue.providers as Readonly<Record<string, unknown>>)
+          !Array.isArray(sanitizedValue)
+            ? (sanitizedValue as Readonly<Record<string, unknown>>)
+            : undefined;
+        legacyProviders =
+          sanitizedRecord !== undefined &&
+          sanitizedRecord.providers !== null &&
+          typeof sanitizedRecord.providers === "object" &&
+          !Array.isArray(sanitizedRecord.providers)
+            ? (sanitizedRecord.providers as Readonly<Record<string, unknown>>)
             : legacySettings.value.providers;
         legacySourceControl = {
-          bitbucket: legacySettings.value.bitbucket,
-          github: legacySettings.value.github,
+          bitbucket:
+            sanitizedRecord !== undefined &&
+            sanitizedRecord.bitbucket !== null &&
+            typeof sanitizedRecord.bitbucket === "object" &&
+            !Array.isArray(sanitizedRecord.bitbucket)
+              ? (sanitizedRecord.bitbucket as Readonly<Record<string, unknown>>)
+              : legacySettings.value.bitbucket,
+          github:
+            sanitizedRecord !== undefined &&
+            sanitizedRecord.github !== null &&
+            typeof sanitizedRecord.github === "object" &&
+            !Array.isArray(sanitizedRecord.github)
+              ? (sanitizedRecord.github as Readonly<Record<string, unknown>>)
+              : legacySettings.value.github,
         };
       }
       if (decoded._tag === "Failure" || legacySettings._tag === "Failure") {
@@ -1706,6 +1721,10 @@ const make = Effect.gen(function* () {
           clearedPaths: legacySanitized.clearedPaths,
           disabledProviders: legacySanitized.disabledProviders,
           disabledMcpServers: legacySanitized.disabledMcpServers,
+          disabledTextGenerators: legacySanitized.disabledTextGenerators,
+          disabledUsageLimitSources: legacySanitized.disabledUsageLimitSources,
+          droppedDeviceHosts: legacySanitized.droppedDeviceHosts,
+          retiredSourceControlHosts: legacySanitized.retiredSourceControlHosts,
         },
       );
       yield* FeatureMetrics.count(FeatureMetrics.vaultLegacyReferencesCleared, {

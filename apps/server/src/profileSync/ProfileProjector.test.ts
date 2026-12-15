@@ -1561,7 +1561,8 @@ describe("ProfileProjector", () => {
             value: encodeEntryJsonPayload(updatedProviderExecPayload),
           });
 
-          // 4. Historical MCP entry containing a legacy SecretReference sanitizes cleanly without stalling.
+          // 4. Historical MCP, provider-exec, text-generator, and EAS device-host entries containing
+          //    legacy SecretReferences sanitize fail-closed without falling back to ambient credentials.
           const legacyMcpPayload = {
             transport: {
               type: "http",
@@ -1580,6 +1581,45 @@ describe("ProfileProjector", () => {
             ns: "mcp",
             key: "legacy-mcp",
             value: encodeEntryJsonPayload(legacyMcpPayload),
+          });
+          const legacyProviderId = ProviderInstanceId.make("claudeLegacy");
+          const legacyProviderExecPayload = {
+            driver: "claudeAgent",
+            environment: [
+              {
+                name: "ANTHROPIC_API_KEY",
+                value: { provider: "legacy_op", reference: "op://Private/Anthropic/key" },
+                sensitive: true,
+              },
+            ],
+          };
+          const legacyProviderExecEntry = makeEntry({
+            ns: "provider-exec",
+            key: legacyProviderId,
+            value: encodeEntryJsonPayload(legacyProviderExecPayload),
+          });
+          const legacyTextGenId = ProviderInstanceId.make("genLegacy");
+          const legacyTextGenPayload = {
+            kind: "openaiCompatible",
+            baseUrl: "https://api.openai.com/v1",
+            enabled: true,
+            apiKey: { provider: "legacy_op", reference: "op://Private/OpenAI/key" },
+          };
+          const legacyTextGenEntry = makeEntry({
+            ns: "text-generator",
+            key: legacyTextGenId,
+            value: encodeEntryJsonPayload(legacyTextGenPayload),
+          });
+          const legacyEasPayload = {
+            kind: "eas",
+            id: "eas-legacy",
+            label: "Legacy EAS",
+            accessToken: { provider: "legacy_op", reference: "op://Private/Expo/token" },
+          };
+          const legacyEasEntry = makeEntry({
+            ns: "device-host",
+            key: "eas/eas-legacy",
+            value: encodeEntryJsonPayload(legacyEasPayload),
           });
 
           const approvals = new Map<string, ApprovalRecord>([
@@ -1603,6 +1643,46 @@ describe("ProfileProjector", () => {
                 approvedAt: ISO_T0,
               },
             ],
+            [
+              `provider-exec/${legacyProviderId}`,
+              {
+                ns: "provider-exec",
+                key: legacyProviderId,
+                execHash: computeExecHash(
+                  "provider-exec",
+                  legacyProviderId,
+                  legacyProviderExecPayload,
+                  [],
+                ),
+                snapshot: legacyProviderExecEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+            [
+              `text-generator/${legacyTextGenId}`,
+              {
+                ns: "text-generator",
+                key: legacyTextGenId,
+                execHash: computeExecHash(
+                  "text-generator",
+                  legacyTextGenId,
+                  legacyTextGenPayload,
+                  [],
+                ),
+                snapshot: legacyTextGenEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+            [
+              "device-host/eas/eas-legacy",
+              {
+                ns: "device-host",
+                key: "eas/eas-legacy",
+                execHash: computeExecHash("device-host", "eas/eas-legacy", legacyEasPayload, []),
+                snapshot: legacyEasEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
           ]);
 
           const res = yield* projectEntriesToLocalStores({
@@ -1616,6 +1696,9 @@ describe("ProfileProjector", () => {
               updatedProviderShared,
               updatedProviderExec,
               legacyMcpEntry,
+              legacyProviderExecEntry,
+              legacyTextGenEntry,
+              legacyEasEntry,
             ],
             localMemberId: mid("member-b"),
             roster,
@@ -1681,13 +1764,20 @@ describe("ProfileProjector", () => {
           expect(codexCfg.shadowHomePath).toBe("/abs/local/shadow");
           expect(codexCfg.apiEndpoint).toBe("http://127.0.0.1:4096");
 
-          // Historical legacy MCP entry sanitized cleanly without holding as malformed.
+          // Historical legacy MCP, provider-exec, text-generator, and EAS device-host entries fail closed.
           expect(res.heldEntries.some((h) => h.entry.key === "legacy-mcp")).toBe(false);
+          expect(currentSettings.mcpServers["legacy-mcp" as McpServerName]?.enabled).toBe(false);
           expect(currentSettings.mcpServers["legacy-mcp" as McpServerName]?.transport).toEqual({
             type: "http",
             url: "https://mcp.legacy.example.com/mcp",
             headers: [{ name: "Authorization", value: "", sensitive: true }],
           });
+          expect(currentSettings.providerInstances[legacyProviderId]?.enabled).toBe(false);
+          expect(currentSettings.providerInstances[legacyProviderId]?.environment).toBeUndefined();
+          expect(currentSettings.textGenerators[legacyTextGenId]?.enabled).toBe(false);
+          expect(currentSettings.textGenerators[legacyTextGenId]?.apiKey).toBe("");
+          expect(res.heldEntries.some((h) => h.entry.key === "eas/eas-legacy")).toBe(true);
+          expect(currentSettings.easDeviceHosts.some((h) => h.id === "eas-legacy")).toBe(false);
 
           // Simulate server restart: appliedHashes persists in profile.sqlite while ScheduledTaskService
           // remoteSchedulesRef starts empty. First projection with hydrateInMemoryReplicas re-hydrates live

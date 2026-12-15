@@ -75,9 +75,8 @@ const make = Effect.gen(function* () {
 
     const decoded = decodeIssueTrackerCredential(storedBytes.value);
     if (decoded.token.trim() === "") {
-      // Legacy reference-backed blobs stored `{ token: "", fields, secret }`; treat as disconnected
-      // and clear the empty secret entry while preserving project bindings.
-      yield* secrets.remove(secretName).pipe(Effect.ignore);
+      // Legacy reference-backed blobs stored `{ token: "", fields, secret }`; fail closed without
+      // deleting the entry here so we never race `connect()` and Settings preserves saved fields/notice.
       return Option.none<IssueTrackerCredential>();
     }
 

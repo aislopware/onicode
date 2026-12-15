@@ -309,8 +309,8 @@ describe("IssueTrackerConnections", () => {
         expect(updatedEmail.account).toBe("new@acme.test:jira-token-2");
         expect(probed).toHaveLength(1);
 
-        // Legacy reference-backed blob `{ token: "", fields, secret }` degrades to disconnected,
-        // deletes the empty store entry, and preserves project bindings.
+        // Legacy reference-backed blob `{ token: "", fields, secret }` degrades to disconnected
+        // while preserving saved fields, notice, and project bindings across repeated reads.
         const projectId = ProjectId.make("proj-1");
         yield* connections.bindProject({
           projectId,
@@ -327,7 +327,11 @@ describe("IssueTrackerConnections", () => {
         const listed = yield* connections.list;
         expect(listed.trackers[0]?.connected).toBe(false);
         expect(listed.trackers[0]?.detail).toContain("retired secret provider");
-        expect(secrets.size).toBe(0);
+        expect(listed.trackers[0]?.fields).toEqual({
+          site: "acme.atlassian.net",
+          email: "dev@acme.test",
+        });
+        expect(secrets.size).toBe(1);
         expect(listed.bindings[projectId]).toMatchObject({ tracker: JIRA, scope: "ENG" });
       }).pipe(Effect.provide(connectionsLayer(tracker, secrets)));
     },

@@ -82,6 +82,22 @@ describe("GitCafeCredentials", () => {
       yield* settings.update({ sourceControlHosts: { gitcafe: { token: "" } } });
       assert.strictEqual((yield* credentials.get("git.cafe")).source, "env");
       assert.strictEqual(calls.length, 1);
+
+      // A retired secret reference fails closed and refuses CAFE_TOKEN / cafe CLI fallback.
+      yield* settings.update({
+        sourceControlHosts: { gitcafe: { token: "", credentialRetired: true } },
+      });
+      const retiredErr = yield* credentials.get("git.cafe").pipe(Effect.flip);
+      assert.strictEqual(retiredErr._tag, "GitCafeNotSignedInError");
+      assert.strictEqual(calls.length, 1);
+
+      // Saving a new literal token works immediately.
+      yield* settings.update({
+        sourceControlHosts: { gitcafe: { token: "fresh-gitcafe-token", credentialRetired: true } },
+      });
+      const restored = yield* credentials.get("git.cafe");
+      assert.strictEqual(Redacted.value(restored.token), "fresh-gitcafe-token");
+      assert.strictEqual(restored.source, "settings");
     }).pipe(Effect.provide(layer));
   });
 

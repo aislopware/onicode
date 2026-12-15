@@ -672,6 +672,26 @@ it.effect("never puts a saved token that is unsafe for an HTTP header on the wir
       execute.mock.calls.at(-1)?.[0].headers.authorization,
       `Basic ${btoa("user@example.com:token")}`,
     );
+
+    // A retired secret reference blocks ambient ONICODE_BITBUCKET_* fallback until a literal token is saved.
+    yield* settings.update({
+      sourceControlHosts: { bitbucket: { accessToken: "", credentialRetired: true } },
+    });
+    const callsBefore = execute.mock.calls.length;
+    const retiredAuth = yield* bitbucket.probeAuth;
+    assert.strictEqual(retiredAuth.status, "unauthenticated");
+    assert.include(
+      Option.getOrElse(retiredAuth.detail, () => ""),
+      "retired secret provider",
+    );
+    assert.strictEqual(execute.mock.calls.length, callsBefore);
+
+    // Saving a literal token restores authentication immediately.
+    yield* settings.update({
+      sourceControlHosts: { bitbucket: { accessToken: "fresh-token", credentialRetired: true } },
+    });
+    yield* bitbucket.probeAuth;
+    assert.strictEqual(execute.mock.calls.at(-1)?.[0].headers.authorization, "Bearer fresh-token");
   }).pipe(Effect.provide(layer));
 });
 

@@ -572,17 +572,21 @@ function resolveCredential(
 ): BitbucketCredential | null {
   const accessToken = settings.accessToken ?? "";
   const apiToken = HEADER_SAFE.test(accessToken) ? "" : (settings.apiToken ?? "");
-  return (
-    credentialFrom({ accessToken, email: settings.email, apiToken }) ??
-    credentialFrom({
-      accessToken: Option.getOrElse(Option.map(env.accessToken, Redacted.value), () => ""),
-      email: Option.getOrElse(env.email, () => ""),
-      apiToken: Option.getOrElse(Option.map(env.apiToken, Redacted.value), () => ""),
-    })
-  );
+  const saved = credentialFrom({ accessToken, email: settings.email, apiToken });
+  if (saved !== null) return saved;
+  // Fail closed when a retired secret reference was cleared: never fall back to ambient env vars.
+  if (settings.credentialRetired === true) return null;
+  return credentialFrom({
+    accessToken: Option.getOrElse(Option.map(env.accessToken, Redacted.value), () => ""),
+    email: Option.getOrElse(env.email, () => ""),
+    apiToken: Option.getOrElse(Option.map(env.apiToken, Redacted.value), () => ""),
+  });
 }
 
-function authFromCredential(credential: BitbucketCredential | null): SourceControlProviderAuth {
+function authFromCredential(
+  credential: BitbucketCredential | null,
+  credentialRetired = false,
+): SourceControlProviderAuth {
   if (credential?.kind === "access-token") {
     return {
       status: "unknown",
@@ -606,7 +610,9 @@ function authFromCredential(credential: BitbucketCredential | null): SourceContr
     account: Option.none(),
     host: Option.some("bitbucket.org"),
     detail: Option.some(
-      "Add a Bitbucket token in Settings → Source control & issues, or set the ONICODE_BITBUCKET_* environment variables on the server.",
+      credentialRetired
+        ? "Saved Bitbucket credential used a retired secret provider. Enter a new token in Settings → Source control & issues."
+        : "Add a Bitbucket token in Settings → Source control & issues, or set the ONICODE_BITBUCKET_* environment variables on the server.",
     ),
   };
 }
@@ -669,7 +675,7 @@ export const make = Effect.gen(function* () {
 
   const apiUrl = (path: string) => `${config.baseUrl.replace(/\/+$/u, "")}${path}`;
 
-  const currentCredential = host.settings.get.pipe(
+  const currentSettings = host.settings.get.pipe(
     Effect.map((settings) =>
       readSourceControlHostSettings(
         BitbucketClient.settings,
@@ -682,6 +688,9 @@ export const make = Effect.gen(function* () {
         operation: error.operation,
       }).pipe(Effect.as(readSourceControlHostSettings(BitbucketClient.settings, {}))),
     ),
+  );
+
+  const currentCredential = currentSettings.pipe(
     Effect.map((bitbucket) => resolveCredential(bitbucket, config)),
   );
 
@@ -1033,10 +1042,11 @@ export const make = Effect.gen(function* () {
   return BitbucketApi.of({
     request,
     // Bitbucket answers anonymous /user with 401, so without a credential there is nothing to ask.
-    probeAuth: currentCredential.pipe(
-      Effect.flatMap((credential) =>
-        credential === null
-          ? Effect.succeed(authFromCredential(null))
+    probeAuth: currentSettings.pipe(
+      Effect.flatMap((bitbucket) => {
+        const credential = resolveCredential(bitbucket, config);
+        return credential === null
+          ? Effect.succeed(authFromCredential(null, bitbucket.credentialRetired === true))
           : executeJson(
               "probeAuth",
               HttpClientRequest.get(apiUrl("/user")),
@@ -1048,9 +1058,11 @@ export const make = Effect.gen(function* () {
                 host: Option.some("bitbucket.org"),
                 detail: Option.none<string>(),
               })),
-              Effect.catch(() => currentCredential.pipe(Effect.map(authFromCredential))),
-            ),
-      ),
+              Effect.orElseSucceed(() =>
+                authFromCredential(credential, bitbucket.credentialRetired === true),
+              ),
+            );
+      }),
     ),
     listPullRequests: Effect.fn("BitbucketApi.listPullRequests")(function (input) {
       return resolveRepository(input).pipe(

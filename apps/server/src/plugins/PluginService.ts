@@ -528,7 +528,9 @@ const make = Effect.gen(function* () {
       else if (record.storedSecrets.includes(field.key)) {
         const secret = yield* readSecret(record.id, field.key);
         if (Option.isSome(secret)) values[field.key] = secret.value;
-      } else if (field.default !== undefined) values[field.key] = String(field.default);
+      } else if (!field.sensitive && field.default !== undefined) {
+        values[field.key] = String(field.default);
+      }
     }
     return values;
   });

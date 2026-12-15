@@ -139,17 +139,20 @@ export const make = Effect.gen(function* () {
 
   const fromSettings = (host: string) =>
     normalizeHost(host) !== DEFAULT_HOST
-      ? Effect.succeed(null)
+      ? Effect.succeed({ token: null as string | null, credentialRetired: false })
       : sourceControlHost.settings.get.pipe(
-          Effect.map(
-            (settings) =>
-              readSourceControlHostSettings(
-                GitCafeClient.settings,
-                settings.sourceControlHosts[GitCafeClient.definition.kind],
-              ).token,
-          ),
-          Effect.orElseSucceed(() => undefined),
-          Effect.map((token) => token?.trim() || null),
+          Effect.map((settings) => {
+            const parsed = readSourceControlHostSettings(
+              GitCafeClient.settings,
+              settings.sourceControlHosts[GitCafeClient.definition.kind],
+            );
+            const token = parsed.token.trim() || null;
+            return {
+              token,
+              credentialRetired: token === null && parsed.credentialRetired === true,
+            };
+          }),
+          Effect.orElseSucceed(() => ({ token: null as string | null, credentialRetired: false })),
         );
 
   const lookup = Effect.fn("GitCafeCredentials.lookup")(function* (
@@ -180,13 +183,15 @@ export const make = Effect.gen(function* () {
       return fromSettings(host).pipe(
         Effect.flatMap(
           (saved): Effect.Effect<GitCafeCredential, GitCafeCredentialUnavailableError> =>
-            saved === null
-              ? Cache.get(cache, normalizeHost(host))
-              : Effect.succeed({
+            saved.token !== null
+              ? Effect.succeed({
                   host: normalizeHost(host),
-                  token: Redacted.make(saved),
+                  token: Redacted.make(saved.token),
                   source: "settings",
-                }),
+                })
+              : saved.credentialRetired
+                ? Effect.fail(new GitCafeNotSignedInError({ host: normalizeHost(host) }))
+                : Cache.get(cache, normalizeHost(host)),
         ),
       );
     }),
@@ -195,7 +200,7 @@ export const make = Effect.gen(function* () {
     }),
     cliEnv: Effect.fn("GitCafeCredentials.cliEnv")(function (host) {
       return fromSettings(host).pipe(
-        Effect.map((saved) => (saved === null ? {} : { CAFE_TOKEN: saved })),
+        Effect.map((saved) => (saved.token === null ? {} : { CAFE_TOKEN: saved.token })),
       );
     }),
   });

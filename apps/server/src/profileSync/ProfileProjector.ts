@@ -233,7 +233,7 @@ export function encodeEntryJsonPayload(value: unknown): Uint8Array {
 
 /**
  * Canonical SHA-256 over the full applied Class B payload (`args`, `env`, `headers`,
- * `SecretReference` targets, `userConfig`, URLs/endpoints, scripts, CSS) plus sorted `blobHashes`.
+ * `userConfig`, URLs/endpoints, scripts, CSS) plus sorted `blobHashes`.
  */
 export function computeExecHash(
   ns: string,
@@ -1863,6 +1863,7 @@ function mergeProviderInstanceSharedAndExec(
   shared: Record<string, unknown> | undefined,
   exec: Record<string, unknown> | undefined,
   execDeleted = false,
+  forceDisabled = false,
 ): ProviderInstanceConfig | undefined {
   const driver =
     existing?.driver ??
@@ -2019,6 +2020,7 @@ function mergeProviderInstanceSharedAndExec(
   return {
     ...(baseRecord as Partial<ProviderInstanceConfig>),
     driver,
+    ...(forceDisabled ? { enabled: false } : {}),
     ...(typeof shared?.displayName === "string" ? { displayName: shared.displayName } : {}),
     ...(typeof shared?.accentColor === "string" ? { accentColor: shared.accentColor } : {}),
     ...(mergedEnvironment !== undefined ? { environment: mergedEnvironment } : {}),
@@ -2268,11 +2270,13 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
     const providerDeletedIds = new Set<string>();
     const providerExecById = new Map<string, Record<string, unknown>>();
     const providerExecDeletedIds = new Set<string>();
+    const forceDisabledProviderIds = new Set<string>();
     const dirtyProviderIds = new Set<string>();
     const pendingProviderHashes: Array<PendingAppliedHash> = [];
 
     const mcpTransportByName = new Map<string, McpServerTransport | null>();
     const mcpSwitchByName = new Map<string, boolean>();
+    const forceDisabledMcpNames = new Set<string>();
     const dirtyMcpNames = new Set<string>();
     const pendingMcpHashes: Array<PendingAppliedHash> = [];
 
@@ -2325,10 +2329,12 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         yield* holdMalformedEntry(entry, "Invalid JSON payload.");
         continue;
       }
-      const payload =
+      const sanitizedLegacy =
         entry.deleted === 0
           ? sanitizeLegacyProfileSyncPayload(entry.ns, decodedPayload.value, entry.key)
-          : decodedPayload.value;
+          : { value: decodedPayload.value, hadLegacyRef: false };
+      const payload = sanitizedLegacy.value;
+      const hadLegacyRef = sanitizedLegacy.hadLegacyRef;
 
       if (entry.ns === "settings") {
         if (overrides.has(compositeKey)) {
@@ -2596,6 +2602,9 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           }
           providerExecById.set(entry.key, payload);
           if (!alreadyApplied) {
+            if (hadLegacyRef) {
+              forceDisabledProviderIds.add(entry.key);
+            }
             dirtyProviderIds.add(entry.key);
             pendingProviderHashes.push(hashRecord);
           }
@@ -2674,6 +2683,9 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           mcpTransportByName.set(entry.key, decodedTransport.value);
         }
         if (!alreadyApplied) {
+          if (hadLegacyRef) {
+            forceDisabledMcpNames.add(entry.key);
+          }
           dirtyMcpNames.add(entry.key);
           pendingMcpHashes.push(hashRecord);
         }
@@ -2733,13 +2745,16 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           }
           const prevGen = currentMap[entry.key as ProviderInstanceId];
           const incomingGen = decodedGen.value;
-          nextMap[entry.key] =
+          const keepLocalApiKey =
             prevGen !== undefined &&
             incomingGen.apiKey === "" &&
             prevGen.apiKey.length > 0 &&
             prevGen.kind === incomingGen.kind &&
-            (prevGen.baseUrl ?? "") === (incomingGen.baseUrl ?? "")
-              ? { ...incomingGen, apiKey: prevGen.apiKey }
+            (prevGen.baseUrl ?? "") === (incomingGen.baseUrl ?? "");
+          nextMap[entry.key] = keepLocalApiKey
+            ? { ...incomingGen, apiKey: prevGen.apiKey }
+            : hadLegacyRef
+              ? { ...incomingGen, enabled: false }
               : incomingGen;
         }
         const typedMap = nextMap as ServerSettings["textGenerators"];
@@ -2778,16 +2793,19 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           const incomingSource = decodedSource.value;
           const prevRec = prevSource as Record<string, unknown> | undefined;
           const incRec = incomingSource as Record<string, unknown>;
-          nextMap[entry.key] =
+          const keepLocalManagementKey =
             prevRec !== undefined &&
             incRec.managementKey === "" &&
             typeof prevRec.managementKey === "string" &&
             prevRec.managementKey.length > 0 &&
-            (prevRec.baseUrl ?? prevRec.url ?? "") === (incRec.baseUrl ?? incRec.url ?? "")
-              ? ({
-                  ...incomingSource,
-                  managementKey: prevRec.managementKey,
-                } as typeof incomingSource)
+            (prevRec.baseUrl ?? prevRec.url ?? "") === (incRec.baseUrl ?? incRec.url ?? "");
+          nextMap[entry.key] = keepLocalManagementKey
+            ? ({
+                ...incomingSource,
+                managementKey: prevRec.managementKey,
+              } as typeof incomingSource)
+            : hadLegacyRef
+              ? ({ ...incomingSource, enabled: false } as typeof incomingSource)
               : incomingSource;
         }
         const typedMap = nextMap as ServerSettings["usageLimitSources"];
@@ -2817,12 +2835,36 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         const rawExisting = hosts[entry.key];
         const existingHost = isRecord(rawExisting) ? rawExisting : {};
         const splitExec = splitSourceControlHostForSync(entry.key, payload).exec;
-        if (splitExec !== null) {
-          const { kind: _omitKind, ...rest } = splitExec;
+        if (splitExec !== null || hadLegacyRef) {
+          const rest = splitExec !== null ? (({ kind: _omitKind, ...r }) => r)(splitExec) : {};
           const mergedHost: Record<string, unknown> = { ...existingHost, ...rest };
           // Preserve local literal tokens when applying synced host config.
           if (isRecord(existingHost.tokens) && isRecord(rest.tokens)) {
             mergedHost.tokens = { ...existingHost.tokens, ...rest.tokens };
+          }
+          if (hadLegacyRef) {
+            const hasLocalFlatToken =
+              (typeof existingHost.accessToken === "string" &&
+                existingHost.accessToken.trim().length > 0) ||
+              (typeof existingHost.apiToken === "string" &&
+                existingHost.apiToken.trim().length > 0) ||
+              (typeof existingHost.token === "string" && existingHost.token.trim().length > 0);
+            if (payload.credentialRetired === true && !hasLocalFlatToken) {
+              mergedHost.credentialRetired = true;
+            }
+            if (isRecord(payload.hosts)) {
+              const existingTokens = isRecord(existingHost.tokens) ? existingHost.tokens : {};
+              const existingHosts = isRecord(mergedHost.hosts) ? mergedHost.hosts : {};
+              const nextHosts: Record<string, unknown> = { ...existingHosts };
+              for (const [hostname, choice] of Object.entries(payload.hosts)) {
+                if (!isRecord(choice) || choice.enabled !== false) continue;
+                const localToken = existingTokens[hostname];
+                if (typeof localToken === "string" && localToken.trim().length > 0) continue;
+                const prevChoice = isRecord(existingHosts[hostname]) ? existingHosts[hostname] : {};
+                nextHosts[hostname] = { ...prevChoice, enabled: false };
+              }
+              mergedHost.hosts = nextHosts;
+            }
           }
           hosts[entry.key] = mergedHost;
           settingsPatch.sourceControlHosts = hosts;
@@ -2875,13 +2917,21 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             }
             const prevEas = currentList.find((h) => h.id === id);
             const incomingEas = decodedHost.value;
-            const mergedEas =
+            const keepLocalEasToken =
               prevEas !== undefined &&
               incomingEas.accessToken === "" &&
               typeof prevEas.accessToken === "string" &&
-              prevEas.accessToken.length > 0
-                ? { ...incomingEas, accessToken: prevEas.accessToken }
-                : incomingEas;
+              prevEas.accessToken.length > 0;
+            if (hadLegacyRef && !keepLocalEasToken) {
+              yield* holdMalformedEntry(
+                entry,
+                "Retired secret reference; reconfigure EAS device host locally.",
+              );
+              continue;
+            }
+            const mergedEas = keepLocalEasToken
+              ? { ...incomingEas, accessToken: prevEas.accessToken }
+              : incomingEas;
             const nextList = [...filtered, mergedEas];
             settingsPatch.easDeviceHosts = nextList;
             workingSettings.easDeviceHosts = nextList;
@@ -2903,14 +2953,22 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             }
             const prevFarm = currentList.find((h) => h.id === id);
             const incomingFarm = decodedHost.value;
-            const mergedFarm =
+            const keepLocalFarmToken =
               prevFarm !== undefined &&
               incomingFarm.token === "" &&
               typeof prevFarm.token === "string" &&
               prevFarm.token.length > 0 &&
-              prevFarm.hubUrl === incomingFarm.hubUrl
-                ? { ...incomingFarm, token: prevFarm.token }
-                : incomingFarm;
+              prevFarm.hubUrl === incomingFarm.hubUrl;
+            if (hadLegacyRef && !keepLocalFarmToken) {
+              yield* holdMalformedEntry(
+                entry,
+                "Retired secret reference; reconfigure Device Farm host locally.",
+              );
+              continue;
+            }
+            const mergedFarm = keepLocalFarmToken
+              ? { ...incomingFarm, token: prevFarm.token }
+              : incomingFarm;
             const nextList = [...filtered, mergedFarm];
             settingsPatch.farmDeviceHosts = nextList;
             workingSettings.farmDeviceHosts = nextList;
@@ -3524,6 +3582,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             providerSharedById.get(id),
             providerExecById.get(id),
             providerExecDeletedIds.has(id),
+            forceDisabledProviderIds.has(id),
           );
           if (merged !== undefined) {
             nextInstances[id] = merged;
@@ -3548,7 +3607,9 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             } else {
               const existing = nextMcp[name];
               nextMcp[name] = {
-                enabled: mcpSwitchByName.get(name) ?? existing?.enabled ?? true,
+                enabled: forceDisabledMcpNames.has(name)
+                  ? false
+                  : (mcpSwitchByName.get(name) ?? existing?.enabled ?? true),
                 transport,
               };
             }

@@ -514,7 +514,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
   );
 
   it.effect(
-    "ignores retired secretProviders policy entries and strips legacy secret references instead of refusing startup",
+    "ignores retired secretProviders policy entries, keeps whole-object cloudSpeechCredentials valid, and disables entities whose sub-paths held retired secret references",
     () =>
       Effect.gen(function* () {
         const policy = yield* loadFrom(
@@ -540,6 +540,65 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           }),
         );
         assert.deepEqual(policy.summary?.lockedSettings, ["responseStreamingMode"]);
+
+        // Whole-object cloudSpeechCredentials with a legacy reference replaces the key with ""
+        // so CloudSpeechCredentials' required-key schema round-trips without crashing startup.
+        const wholeVoice = yield* loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              cloudSpeechCredentials: {
+                value: {
+                  openai: { provider: "corp", reference: "bw://voice/password" },
+                  xai: "",
+                  openrouter: "",
+                  elevenlabs: "",
+                },
+                locked: true,
+              },
+            },
+          }),
+        );
+        assert.deepEqual(wholeVoice.summary?.lockedSettings, ["cloudSpeechCredentials"]);
+        assert.equal(
+          wholeVoice.settings.applyLocks(DEFAULT_SERVER_SETTINGS).cloudSpeechCredentials.openai,
+          "",
+        );
+
+        // Managed provider instance with a retired env reference fails closed (`enabled: false`).
+        const managedProvider = yield* loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              "providerInstances.codex": {
+                value: {
+                  driver: "codex",
+                  enabled: true,
+                  environment: [
+                    {
+                      name: "OPENAI_API_KEY",
+                      value: "",
+                      sensitive: true,
+                      secret: { provider: "corp", reference: "bw://codex/password" },
+                    },
+                  ],
+                },
+                locked: true,
+              },
+            },
+          }),
+        );
+        const appliedProvider = managedProvider.settings.applyLocks(DEFAULT_SERVER_SETTINGS);
+        assert.strictEqual(
+          appliedProvider.providerInstances[ProviderInstanceId.make("codex")]?.enabled,
+          false,
+        );
+        assert.deepEqual(
+          appliedProvider.providerInstances[ProviderInstanceId.make("codex")]?.environment,
+          [],
+        );
       }),
   );
 });

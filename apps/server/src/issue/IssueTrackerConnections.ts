@@ -169,20 +169,16 @@ const make = Effect.gen(function* () {
         }
         if (stored.value.token.trim() === "") {
           // Legacy reference-backed blobs stored `{ token: "", fields, secret }`.
-          // Clear the empty store entry and report disconnected while preserving project bindings.
-          return secrets
-            .remove(issueTrackerSecretName(api.kind, accountId))
-            .pipe(
-              Effect.ignore,
-              Effect.as(
-                disconnected(
-                  api,
-                  accountId,
-                  "Saved credential used a retired secret provider. Enter a token to reconnect.",
-                  stored.value.fields,
-                ),
-              ),
-            );
+          // Fail closed as disconnected while keeping saved fields and project bindings intact
+          // until the user reconnects or disconnects under `accountLock`.
+          return Effect.succeed(
+            disconnected(
+              api,
+              accountId,
+              "Saved credential used a retired secret provider. Enter a token to reconnect.",
+              stored.value.fields,
+            ),
+          );
         }
         return status(api, accountId, stored.value);
       }),

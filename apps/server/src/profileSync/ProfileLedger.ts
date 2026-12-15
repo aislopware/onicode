@@ -4105,7 +4105,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
           }
           const liveRows = db
             .prepare(
-              "SELECT * FROM entries WHERE ns != ? AND ns != 'credential' AND deleted = 0 ORDER BY ns ASC, key ASC",
+              "SELECT * FROM entries WHERE ns != ? AND ns != 'credential' AND ns != 'secret-provider' AND deleted = 0 ORDER BY ns ASC, key ASC",
             )
             .all(MEMBER_NAMESPACE)
             .map((row) => decodeEntryRow(row, oldProfile.profileId));

@@ -12,7 +12,10 @@ import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 
 import { mcpServerHoldsSecret } from "../mcpServerSecrets.ts";
-import { sanitizeLegacySettingsJson } from "../secrets/legacySecretMigration.ts";
+import {
+  isLegacySecretReference,
+  sanitizeLegacySettingsJson,
+} from "../secrets/legacySecretMigration.ts";
 import { mapSettingsSecrets } from "../settingsSecrets.ts";
 
 const encodeSettings = Schema.encodeSync(ServerSettings);
@@ -339,6 +342,21 @@ export function makeManagedSettings(
   const locks: Entry[] = [];
   const retiredIgnoredPaths: Array<string> = [];
   const legacyClearedPaths: Array<string> = [];
+  const syntheticEntries: Array<{ readonly locked: boolean; readonly entry: Entry }> = [];
+  const pushSyntheticIfAbsent = (
+    targetPath: string,
+    targetSegments: ReadonlyArray<string>,
+    value: unknown,
+    locked: boolean,
+  ) => {
+    if (targetPath in settings || syntheticEntries.some((item) => item.entry.path === targetPath)) {
+      return;
+    }
+    syntheticEntries.push({
+      locked,
+      entry: { path: targetPath, segments: targetSegments, value },
+    });
+  };
   for (const [path, setting] of Object.entries(settings)) {
     const segments = path.split(".");
     const [head] = segments;
@@ -366,6 +384,81 @@ export function makeManagedSettings(
       };
     }
     const sanitizedProbe = sanitizeLegacySettingsJson(setPath({}, segments, setting.value));
+    // Sub-paths deeper than the entity root (e.g. `providerInstances.codex.environment`,
+    // `textGenerators.fast.apiKey`, `sourceControlHosts.bitbucket.accessToken`) lose the
+    // sibling `enabled: false` / `credentialRetired: true` flag when read back at `segments`.
+    // Emit a synthetic fail-closed entry on the parent entity unless already managed explicitly.
+    if (sanitizedProbe.modified && segments.length > 2) {
+      for (const providerId of sanitizedProbe.disabledProviders) {
+        if (head === "providerInstances" && segments[1] === providerId) {
+          pushSyntheticIfAbsent(
+            `providerInstances.${providerId}.enabled`,
+            ["providerInstances", providerId, "enabled"],
+            false,
+            setting.locked,
+          );
+        }
+      }
+      for (const mcpPath of sanitizedProbe.disabledMcpServers) {
+        if (mcpPath.startsWith("mcpServers.") && path.startsWith(`${mcpPath}.`)) {
+          const serverName = mcpPath.slice("mcpServers.".length);
+          pushSyntheticIfAbsent(
+            `mcpServers.${serverName}.enabled`,
+            ["mcpServers", serverName, "enabled"],
+            false,
+            setting.locked,
+          );
+        }
+      }
+      for (const generatorId of sanitizedProbe.disabledTextGenerators) {
+        if (head === "textGenerators" && segments[1] === generatorId) {
+          pushSyntheticIfAbsent(
+            `textGenerators.${generatorId}.enabled`,
+            ["textGenerators", generatorId, "enabled"],
+            false,
+            setting.locked,
+          );
+        }
+      }
+      for (const sourceId of sanitizedProbe.disabledUsageLimitSources) {
+        if (head === "usageLimitSources" && segments[1] === sourceId) {
+          pushSyntheticIfAbsent(
+            `usageLimitSources.${sourceId}.enabled`,
+            ["usageLimitSources", sourceId, "enabled"],
+            false,
+            setting.locked,
+          );
+        }
+      }
+      for (const retiredHost of sanitizedProbe.retiredSourceControlHosts) {
+        const colonIdx = retiredHost.indexOf(":");
+        if (colonIdx > 0) {
+          const kind = retiredHost.slice(0, colonIdx);
+          const hostname = retiredHost.slice(colonIdx + 1);
+          if (head === "sourceControlHosts" && segments[1] === kind) {
+            pushSyntheticIfAbsent(
+              `sourceControlHosts.${kind}.hosts.${hostname}.enabled`,
+              ["sourceControlHosts", kind, "hosts", hostname, "enabled"],
+              false,
+              setting.locked,
+            );
+          }
+        } else if (head === "sourceControlHosts" && segments[1] === retiredHost) {
+          pushSyntheticIfAbsent(
+            `sourceControlHosts.${retiredHost}.credentialRetired`,
+            ["sourceControlHosts", retiredHost, "credentialRetired"],
+            true,
+            setting.locked,
+          );
+        }
+      }
+    }
+    if (isLegacySecretReference(setting.value)) {
+      legacyClearedPaths.push(path);
+      // Drop standalone leaf secret references (e.g. `cloudSpeechCredentials.openai`) rather than
+      // locking an empty string over a retired reference; parent entities received synthetic disables above.
+      continue;
+    }
     let sanitizedValue = setting.value;
     if (sanitizedProbe.modified) {
       legacyClearedPaths.push(...sanitizedProbe.clearedPaths);
@@ -375,6 +468,9 @@ export function makeManagedSettings(
       }
     }
     (setting.locked ? locks : defaults).push({ path, segments, value: sanitizedValue });
+  }
+  for (const { locked, entry } of syntheticEntries) {
+    (locked ? locks : defaults).push(entry);
   }
 
   for (const lock of locks) {

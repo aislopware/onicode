@@ -23,7 +23,7 @@ describe("legacySecretMigration", () => {
     assert.isFalse(isLegacySecretReference({ provider: "personal", reference: "x", extra: true }));
   });
 
-  it("strips secretProviders, deletes optional voice refs, and fails closed by disabling affected providers, MCP servers, and text generators", () => {
+  it("strips secretProviders, clears voice refs, drops retired device hosts, and fails closed across all credential groups", () => {
     const raw = {
       secretProviders: {
         personal: { kind: "one_password", label: "Personal" },
@@ -32,6 +32,12 @@ describe("legacySecretMigration", () => {
       cloudSpeechCredentials: {
         openai: { provider: "personal", reference: "op://Private/OpenAI/key" },
         groq: "gsk-literal",
+      },
+      providers: {
+        antigravity: {
+          enabled: true,
+          apiKey: { provider: "work", reference: "bw://legacy-ag/password" },
+        },
       },
       providerInstances: {
         claudeAgent: {
@@ -45,6 +51,10 @@ describe("legacySecretMigration", () => {
             },
             { name: "ANTHROPIC_BASE_URL", value: "https://api.anthropic.com", sensitive: false },
           ],
+          config: {
+            // Non-secret object that happens to have provider/reference keys must NOT be falsely blanked.
+            customMetadata: { provider: "acme", reference: "doc-1" },
+          },
         },
         antigravity: {
           driver: "antigravity",
@@ -92,6 +102,7 @@ describe("legacySecretMigration", () => {
       projectSettingsOverrides: {
         "proj-1": {
           mcpServers: {
+            linear: { enabled: true },
             db: {
               enabled: true,
               transport: {
@@ -118,6 +129,14 @@ describe("legacySecretMigration", () => {
           apiKey: { provider: "personal", reference: "op://Private/OpenAI/key" },
         },
       },
+      usageLimitSources: {
+        corpProxy: {
+          kind: "http",
+          enabled: true,
+          url: "https://usage.example.test",
+          managementKey: { provider: "work", reference: "bw://usage/password" },
+        },
+      },
       sourceControlHosts: {
         github: {
           tokens: {
@@ -125,28 +144,89 @@ describe("legacySecretMigration", () => {
             "ghe.local": "ghp_literal",
           },
         },
+        bitbucket: {
+          accessToken: { provider: "personal", reference: "op://Private/Bitbucket/token" },
+        },
+        gitcafe: {
+          token: { provider: "work", reference: "bw://gitcafe/password" },
+        },
       },
+      github: {
+        tokens: {
+          "github.com": { provider: "personal", reference: "op://Legacy/GitHub/token" },
+        },
+      },
+      bitbucket: {
+        apiToken: { provider: "personal", reference: "op://Legacy/Bitbucket/apiToken" },
+      },
+      easDeviceHosts: [
+        {
+          kind: "eas",
+          id: "retired-eas",
+          label: "Retired EAS",
+          accessToken: { provider: "personal", reference: "op://Expo/token" },
+        },
+        {
+          kind: "eas",
+          id: "literal-eas",
+          label: "Literal EAS",
+          accessToken: "expo-literal",
+        },
+      ],
+      farmDeviceHosts: [
+        {
+          kind: "farm",
+          id: "retired-farm",
+          label: "Retired Farm",
+          hubUrl: "https://farm.example.test",
+          token: { provider: "work", reference: "bw://farm/password" },
+        },
+      ],
     };
 
     const result = sanitizeLegacySettingsJson(raw);
     assert.isTrue(result.modified);
     assert.include(result.clearedPaths, "secretProviders");
     assert.include(result.clearedPaths, "cloudSpeechCredentials.openai");
-    assert.sameMembers([...result.disabledProviders], ["claudeAgent", "antigravity"]);
+    assert.sameMembers(
+      [...result.disabledProviders],
+      ["claudeAgent", "antigravity", "antigravity"],
+    );
     assert.sameMembers(
       [...result.disabledMcpServers],
-      ["mcpServers.linear", "projectSettingsOverrides.proj-1.mcpServers.db"],
+      [
+        "mcpServers.linear",
+        "projectSettingsOverrides.proj-1.mcpServers.linear",
+        "projectSettingsOverrides.proj-1.mcpServers.db",
+      ],
+    );
+    assert.sameMembers([...result.disabledTextGenerators], ["fast"]);
+    assert.sameMembers([...result.disabledUsageLimitSources], ["corpProxy"]);
+    assert.sameMembers(
+      [...result.droppedDeviceHosts],
+      ["easDeviceHosts.retired-eas", "farmDeviceHosts.retired-farm"],
+    );
+    assert.includeMembers(
+      [...result.retiredSourceControlHosts],
+      ["github:github.com", "bitbucket", "gitcafe"],
     );
 
     const sanitized = result.sanitized as Record<string, unknown>;
     assert.notProperty(sanitized, "secretProviders");
-    assert.deepEqual(sanitized.cloudSpeechCredentials, { groq: "gsk-literal" });
+    assert.deepEqual(sanitized.cloudSpeechCredentials, { openai: "", groq: "gsk-literal" });
+
+    const legacyProviders = sanitized.providers as Record<string, Record<string, unknown>>;
+    assert.strictEqual(legacyProviders.antigravity?.enabled, false);
+    assert.strictEqual(legacyProviders.antigravity?.apiKey, "");
 
     const instances = sanitized.providerInstances as Record<string, Record<string, unknown>>;
     assert.strictEqual(instances.claudeAgent?.enabled, false);
     assert.deepEqual(instances.claudeAgent?.environment, [
       { name: "ANTHROPIC_BASE_URL", value: "https://api.anthropic.com", sensitive: false },
     ]);
+    assert.deepEqual(instances.claudeAgent?.config, {
+      customMetadata: { provider: "acme", reference: "doc-1" },
+    });
     assert.strictEqual(instances.antigravity?.enabled, false);
     assert.deepEqual(instances.antigravity?.config, {
       authMethod: "gemini-api-key",
@@ -167,20 +247,37 @@ describe("legacySecretMigration", () => {
     });
     assert.strictEqual(mcpServers.clean?.enabled, true);
 
-    const projMcp = (
-      (sanitized.projectSettingsOverrides as Record<string, Record<string, unknown>>)["proj-1"]
-        ?.mcpServers as Record<string, Record<string, unknown>>
-    )?.db;
-    assert.strictEqual(projMcp?.enabled, false);
+    const projMcpMap = (
+      sanitized.projectSettingsOverrides as Record<string, Record<string, unknown>>
+    )["proj-1"]?.mcpServers as Record<string, Record<string, unknown>>;
+    assert.strictEqual(projMcpMap?.linear?.enabled, false);
+    assert.strictEqual(projMcpMap?.db?.enabled, false);
 
     const textGen = (sanitized.textGenerators as Record<string, Record<string, unknown>>).fast;
     assert.strictEqual(textGen?.enabled, false);
     assert.strictEqual(textGen?.apiKey, "");
 
-    const githubTokens = (sanitized.sourceControlHosts as Record<string, Record<string, unknown>>)
-      .github?.tokens as Record<string, unknown>;
-    assert.strictEqual(githubTokens?.["github.com"], "");
-    assert.strictEqual(githubTokens?.["ghe.local"], "ghp_literal");
+    const usageSource = (sanitized.usageLimitSources as Record<string, Record<string, unknown>>)
+      .corpProxy;
+    assert.strictEqual(usageSource?.enabled, false);
+    assert.strictEqual(usageSource?.managementKey, "");
+
+    const scHosts = sanitized.sourceControlHosts as Record<string, Record<string, unknown>>;
+    assert.deepEqual(scHosts.github?.tokens, { "ghe.local": "ghp_literal" });
+    assert.deepEqual(scHosts.github?.hosts, { "github.com": { enabled: false } });
+    assert.strictEqual(scHosts.bitbucket?.accessToken, "");
+    assert.strictEqual(scHosts.bitbucket?.credentialRetired, true);
+    assert.strictEqual(scHosts.gitcafe?.token, "");
+    assert.strictEqual(scHosts.gitcafe?.credentialRetired, true);
+
+    const legacyBitbucket = sanitized.bitbucket as Record<string, unknown>;
+    assert.strictEqual(legacyBitbucket.apiToken, "");
+    assert.strictEqual(legacyBitbucket.credentialRetired, true);
+
+    assert.deepEqual(sanitized.easDeviceHosts, [
+      { kind: "eas", id: "literal-eas", label: "Literal EAS", accessToken: "expo-literal" },
+    ]);
+    assert.deepEqual(sanitized.farmDeviceHosts, []);
   });
 
   it("leaves clean settings untouched without cloning", () => {
@@ -199,8 +296,8 @@ describe("legacySecretMigration", () => {
     assert.strictEqual(result.sanitized, clean);
   });
 
-  it("sanitizes historical Profile Sync payloads across namespaces", () => {
-    const providerPayload = sanitizeLegacyProfileSyncPayload("provider-exec", {
+  it("sanitizes historical Profile Sync payloads across namespaces and reports hadLegacyRef", () => {
+    const providerRes = sanitizeLegacyProfileSyncPayload("provider-exec", {
       driver: "claudeAgent",
       enabled: true,
       environment: [
@@ -210,15 +307,19 @@ describe("legacySecretMigration", () => {
           sensitive: true,
         },
       ],
-    }) as Record<string, unknown>;
+    });
+    assert.isTrue(providerRes.hadLegacyRef);
+    const providerPayload = providerRes.value as Record<string, unknown>;
     assert.strictEqual(providerPayload.enabled, false);
     assert.deepEqual(providerPayload.environment, []);
 
-    const pluginPayload = sanitizeLegacyProfileSyncPayload("plugin", {
+    const pluginRes = sanitizeLegacyProfileSyncPayload("plugin", {
       id: "acme",
       secretReferences: { token: { provider: "op", reference: "op://x/y/z" } },
       userConfig: { url: "https://example.com" },
-    }) as Record<string, unknown>;
+    });
+    assert.isTrue(pluginRes.hadLegacyRef);
+    const pluginPayload = pluginRes.value as Record<string, unknown>;
     assert.notProperty(pluginPayload, "secretReferences");
     assert.deepEqual(pluginPayload.userConfig, { url: "https://example.com" });
   });
