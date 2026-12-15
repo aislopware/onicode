@@ -1157,7 +1157,7 @@ async fn dispatch(
             let preview: oni_proto::types::LedgerEntry = decode_canonical(&signed.entry_cbor)?;
 
             let now = now_unix_secs();
-            let (verified, entry_hash) = {
+            let (verified, entry_hash, durable_err) = {
                 let store = rt.store.lock().await;
                 let approver = store
                     .get_approver(&preview.appr_key_id)?
@@ -1178,8 +1178,8 @@ async fn dispatch(
                         BrokerError::InvalidRequest("prev_hash must be 32 bytes".into())
                     })?;
                 store.append_scope_ledger(verified.seq, &prev_hash, &entry_hash, &raw)?;
-                if verified.op_kind == "RevokeAll" {
-                    let _ = store.revoke_all_standing_grants();
+                let durable_err: Option<BrokerError> = if verified.op_kind == "RevokeAll" {
+                    store.revoke_all_standing_grants().err()
                 } else if verified.op_kind == "Freeze"
                     && let Ok(val) = serde_json::from_slice::<Value>(&verified.op_payload)
                     && let Some(cid) = val
@@ -1188,8 +1188,10 @@ async fn dispatch(
                         .and_then(|v| v.as_str())
                         .and_then(uuid_or_hex_to_16_bytes)
                 {
-                    let _ = store.freeze_cipher_id(&hex::encode(&cid), now);
-                }
+                    store.freeze_cipher_id(&hex::encode(&cid), now).err()
+                } else {
+                    None
+                };
                 let _ = store.append_audit(
                     now,
                     "scope_ledger_appended",
@@ -1202,10 +1204,10 @@ async fn dispatch(
                     .to_string(),
                     "{}",
                 );
-                (verified, entry_hash)
+                (verified, entry_hash, durable_err)
             };
 
-            // Enforce ledger tightening ops immediately on live RAM leases!
+            // Enforce ledger tightening ops immediately on live RAM leases BEFORE propagating any durable error!
             if verified.op_kind == "RevokeAll" {
                 let mut mgr = rt.leases.lock().await;
                 mgr.revoke_all();
@@ -1219,6 +1221,10 @@ async fn dispatch(
             {
                 let mut mgr = rt.leases.lock().await;
                 mgr.revoke_by_cipher_id(&cid);
+            }
+
+            if let Some(err) = durable_err {
+                return Err(err);
             }
 
             Ok(json!({

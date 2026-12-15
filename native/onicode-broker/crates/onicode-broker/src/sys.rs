@@ -122,7 +122,10 @@ pub fn verify_macos_developer_id_signature(
             "invalid Apple TeamIdentifier '{expected_team_id}'"
         )));
     }
-    let requirement = format!("anchor apple generic and certificate leaf[subject.OU] = \"{team}\"");
+    // Leading `=` is REQUIRED by codesign(1) so `-R` parses a literal requirement expression
+    // instead of treating the string as a file path!
+    let requirement =
+        format!("=anchor apple generic and certificate leaf[subject.OU] = \"{team}\"");
     let verify = Command::new("/usr/bin/codesign")
         .args(["--verify", "--strict", "--deep", "-R"])
         .arg(&requirement)

@@ -566,6 +566,7 @@ async fn execute_sealed_fetch_inner(
             raw_secrets: Vec<Zeroizing<Vec<u8>>>,
             allow_private_ip: bool,
             route_template: String,
+            standing_req_snapshot: Option<(u32, u64, std::collections::HashSet<String>, u64)>,
         }
         let mut tripped_unattended = false;
         let step_data: Result<SealedFetchStepData, BrokerError> = {
@@ -648,12 +649,27 @@ async fn execute_sealed_fetch_inner(
                 now,
                 hop > 0,
             ) {
-                Ok(ChargeOutcome::Allowed) => Ok(SealedFetchStepData {
-                    secret_map: pairs,
-                    raw_secrets: raws,
-                    allow_private_ip: allow_priv,
-                    route_template,
-                }),
+                Ok(ChargeOutcome::Allowed) => {
+                    let standing_req_snapshot = mgr
+                        .leases
+                        .get(&req.grant_id)
+                        .filter(|l| l.lifetime.mode == 2)
+                        .map(|l| {
+                            (
+                                l.requests_used,
+                                l.bytes_used,
+                                l.distinct_paths.clone(),
+                                l.last_used_at,
+                            )
+                        });
+                    Ok(SealedFetchStepData {
+                        secret_map: pairs,
+                        raw_secrets: raws,
+                        allow_private_ip: allow_priv,
+                        route_template,
+                        standing_req_snapshot,
+                    })
+                }
                 Ok(ChargeOutcome::UnattendedCircuitBreakerTripped) => {
                     tripped_unattended = true;
                     Err(BrokerError::PolicyDenied(
@@ -673,7 +689,14 @@ async fn execute_sealed_fetch_inner(
             raw_secrets,
             allow_private_ip,
             route_template,
+            standing_req_snapshot,
         } = step_data?;
+        if let (Some((reqs, bytes, paths, last_used)), Some(sink)) =
+            (standing_req_snapshot, trip_sink)
+        {
+            sink.persist_standing_usage(&req.grant_id, reqs, bytes, &paths, last_used)
+                .await;
+        }
 
         let injected_headers = inject_headers_strict(
             &current_headers,

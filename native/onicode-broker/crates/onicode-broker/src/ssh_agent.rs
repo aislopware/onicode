@@ -166,12 +166,16 @@ pub fn verify_session_bind(ext_body: &[u8]) -> Result<BoundSession, BrokerError>
 }
 
 /// Validate that a `SSH_AGENTC_SIGN_REQUEST` data payload is strictly an RFC 4252 §7 SSH `userauth`
-/// `"publickey"` signing blob bound to `expected_session_id` and `expected_pubkey_blob`:
-/// `string session_id || byte 50 || string user || string "ssh-connection" || string "publickey" || byte 1 || string pk_alg || string pk_blob`.
+/// signing blob bound to `expected_session_id` and `expected_pubkey_blob`, supporting BOTH:
+/// - Standard `"publickey"`:
+///   `string session_id || byte 50 || string user || string "ssh-connection" || string "publickey" || byte 1 || string pk_alg || string pk_blob`
+/// - OpenSSH >= 8.9 `"publickey-hostbound-v00@openssh.com"`:
+///   same fields followed by `string server_host_key`, whose SHA-256 fingerprint MUST equal `expected_host_key_fp`.
 pub fn validate_ssh_userauth_payload(
     data: &[u8],
     expected_session_id: &[u8],
     expected_pubkey_blob: &[u8],
+    expected_host_key_fp: &str,
 ) -> bool {
     let Some((session_id, rest)) = read_ssh_string(data) else {
         return false;
@@ -200,9 +204,13 @@ pub fn validate_ssh_userauth_payload(
     let Some((method, rest)) = read_ssh_string(rest) else {
         return false;
     };
-    if method != b"publickey" {
+    let is_hostbound = if method == b"publickey" {
+        false
+    } else if method == b"publickey-hostbound-v00@openssh.com" {
+        true
+    } else {
         return false;
-    }
+    };
     let Some((has_sig, rest)) = read_ssh_byte(rest) else {
         return false;
     };
@@ -215,10 +223,23 @@ pub fn validate_ssh_userauth_payload(
     if pk_alg.is_empty() {
         return false;
     }
-    let Some((pk_blob, trailing)) = read_ssh_string(rest) else {
+    let Some((pk_blob, rest)) = read_ssh_string(rest) else {
         return false;
     };
-    trailing.is_empty() && pk_blob == expected_pubkey_blob
+    if pk_blob != expected_pubkey_blob {
+        return false;
+    }
+    if is_hostbound {
+        let Some((server_host_key, trailing)) = read_ssh_string(rest) else {
+            return false;
+        };
+        if !trailing.is_empty() {
+            return false;
+        }
+        host_key_sha256_fingerprint(server_host_key) == expected_host_key_fp
+    } else {
+        rest.is_empty()
+    }
 }
 
 /// Sign a validated `userauth` payload only after `bound_session` (from verified
@@ -253,7 +274,7 @@ pub fn sign_constrained_userauth(
         .to_bytes()
         .map_err(|e| BrokerError::Crypto(format!("ssh pubkey encode: {e}")))?;
 
-    if !validate_ssh_userauth_payload(payload, &bound.session_id, &pub_blob) {
+    if !validate_ssh_userauth_payload(payload, &bound.session_id, &pub_blob, &bound.host_key_fp) {
         return Err(BrokerError::PolicyDenied(
             "SSH sign denied: payload is not a valid session-bound RFC 4252 publickey userauth request"
                 .into(),
@@ -729,6 +750,44 @@ mod tests {
             sign_constrained_userauth(&eph, Some(&bound), &valid_payload, 0).unwrap();
         let sig = SshSignature::new(Algorithm::Ed25519, sig_bytes).unwrap();
         Verifier::verify(priv_key.public_key(), &valid_payload, &sig).unwrap();
+
+        // OpenSSH >= 8.9 `publickey-hostbound-v00@openssh.com` with matching trailing hostkey MUST succeed!
+        let host_blob = host_key.public_key().to_bytes().unwrap();
+        let mut hostbound_payload = Vec::new();
+        put_ssh_string(&mut hostbound_payload, &session_id);
+        hostbound_payload.push(50);
+        put_ssh_string(&mut hostbound_payload, b"git");
+        put_ssh_string(&mut hostbound_payload, b"ssh-connection");
+        put_ssh_string(
+            &mut hostbound_payload,
+            b"publickey-hostbound-v00@openssh.com",
+        );
+        hostbound_payload.push(1);
+        put_ssh_string(&mut hostbound_payload, b"ssh-ed25519");
+        put_ssh_string(&mut hostbound_payload, &pub_blob);
+        put_ssh_string(&mut hostbound_payload, &host_blob);
+        let (_hb_algo, hb_sig_bytes) =
+            sign_constrained_userauth(&eph, Some(&bound), &hostbound_payload, 0).unwrap();
+        let hb_sig = SshSignature::new(Algorithm::Ed25519, hb_sig_bytes).unwrap();
+        Verifier::verify(priv_key.public_key(), &hostbound_payload, &hb_sig).unwrap();
+
+        // Hostbound payload with mismatched trailing hostkey MUST be rejected!
+        let other_host = PrivateKey::random(&mut rng, Algorithm::Ed25519)
+            .unwrap()
+            .public_key()
+            .to_bytes()
+            .unwrap();
+        let mut bad_hb = Vec::new();
+        put_ssh_string(&mut bad_hb, &session_id);
+        bad_hb.push(50);
+        put_ssh_string(&mut bad_hb, b"git");
+        put_ssh_string(&mut bad_hb, b"ssh-connection");
+        put_ssh_string(&mut bad_hb, b"publickey-hostbound-v00@openssh.com");
+        bad_hb.push(1);
+        put_ssh_string(&mut bad_hb, b"ssh-ed25519");
+        put_ssh_string(&mut bad_hb, &pub_blob);
+        put_ssh_string(&mut bad_hb, &other_host);
+        assert!(sign_constrained_userauth(&eph, Some(&bound), &bad_hb, 0).is_err());
     }
 
     #[test]

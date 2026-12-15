@@ -941,10 +941,21 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
         })
         .collect();
 
-    // Anti-mix-and-match: collect EVERY EncString across EVERY cipher (including cipher.key,
-    // name, username, password, totp, uris, ssh_key, AND all text + hidden custom fields) so a
-    // malicious server cannot copy a Tier A password into a Tier B plaintext Text field!
+    // Anti-mix-and-match & anti-decryption-oracle: collect EVERY EncString across folders,
+    // collections, and ciphers (including cipher.key, name, login.*, uris, ssh_key.*, AND all
+    // custom field names & values) so a malicious server cannot copy a secret ciphertext into any
+    // plaintext metadata field!
     let mut all_enc_refs: Vec<(&str, &str)> = Vec::new();
+    for folder in &sync.folders {
+        if let Some(ref nm) = folder.name {
+            all_enc_refs.push((folder.id.as_str(), nm.as_str()));
+        }
+    }
+    for col in &sync.collections {
+        if let Some(ref nm) = col.name {
+            all_enc_refs.push((col.id.as_str(), nm.as_str()));
+        }
+    }
     for c in &sync.ciphers {
         if let Some(ref ck) = c.key {
             all_enc_refs.push((c.id.as_str(), ck.as_str()));
@@ -980,6 +991,9 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
         }
         if let Some(ref fields) = c.fields {
             for f in fields {
+                if let Some(ref fn_enc) = f.name {
+                    all_enc_refs.push((c.id.as_str(), fn_enc.as_str()));
+                }
                 if let Some(ref v) = f.value {
                     all_enc_refs.push((c.id.as_str(), v.as_str()));
                 }
@@ -988,7 +1002,8 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
     }
     detect_duplicate_enc_strings(all_enc_refs)?;
 
-    // Merge collection & item pins from request + existing maint keyring.
+    // Merge collection & item pins from request + existing maint keyring, strictly preserving
+    // monotonic StickyFlags so a caller pin update can NEVER loosen previously observed flags!
     let mut collection_pins = req
         .existing_maint_keyring
         .as_ref()
@@ -1003,7 +1018,11 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
         .map(|m| m.item_pins.clone())
         .unwrap_or_default();
     for (k, v) in &req.item_pins {
-        item_pins.insert(k.clone(), v.clone());
+        let mut merged = v.clone();
+        if let Some(prev) = item_pins.get(k) {
+            merged.flags_seen.merge_tighten(&prev.flags_seen);
+        }
+        item_pins.insert(k.clone(), merged);
     }
 
     let mut scope_keyring = ScopeKeyring::default();

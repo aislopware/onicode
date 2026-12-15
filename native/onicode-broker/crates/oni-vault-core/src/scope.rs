@@ -189,24 +189,24 @@ pub fn verify_key_commitment(pin_key: &[u8; 32], key_bytes: &[u8], expected: &[u
     computed.ct_eq(expected).unwrap_u8() == 1
 }
 
-/// Detect server mix-and-match attacks: verify no `EncString` ciphertext appears across two
-/// distinct ciphers in a sync payload (compares canonical decoded `(type, iv, ct, mac)` digests so
-/// `02.` / `+2.` formatting variations cannot evade detection).
+/// Detect server mix-and-match and ciphertext-to-plaintext decryption oracle attacks: verify no
+/// `EncString` ciphertext appears twice anywhere in a sync payload (neither across distinct
+/// ciphers/folders/collections NOR duplicated within the same cipher, e.g. copying `login.password`
+/// into `cipher.name` or a non-secret `Text` field). Compares canonical decoded `(type, iv, ct, mac)`
+/// digests so `02.` / `+2.` formatting variations cannot evade detection.
 pub fn detect_duplicate_enc_strings<'a, I>(cipher_fields: I) -> VaultResult<()>
 where
     I: IntoIterator<Item = (&'a str, &'a str)>,
 {
     let mut seen: BTreeMap<[u8; 32], &'a str> = BTreeMap::new();
-    for (cipher_id, enc_string) in cipher_fields {
+    for (owner_id, enc_string) in cipher_fields {
         if enc_string.trim().is_empty() {
             continue;
         }
         let fp = crate::bitwarden::canonical_enc_string_fingerprint(enc_string);
-        if let Some(prev_cipher) = seen.insert(fp, cipher_id)
-            && prev_cipher != cipher_id
-        {
+        if let Some(prev_owner) = seen.insert(fp, owner_id) {
             return Err(VaultError::ScopeViolation(format!(
-                "duplicate EncString detected across ciphers {prev_cipher} and {cipher_id} (possible mix-and-match attack)"
+                "duplicate EncString detected across {prev_owner} and {owner_id} (possible mix-and-match or decryption oracle attack)"
             )));
         }
     }
@@ -824,5 +824,14 @@ mod tests {
             "POST",
             "/api/organizations/1/users/2/reset-password-enrollment"
         ));
+    }
+
+    #[test]
+    fn duplicate_enc_string_blocks_same_cipher_decryption_oracle() {
+        let same_cipher = vec![
+            ("cipher-1", "2.AAAAAAAAAAAAAAAAAAAAAA==|BBBB|CCCC"),
+            ("cipher-1", "02.AAAAAAAAAAAAAAAAAAAAAA==|BBBB|CCCC"),
+        ];
+        assert!(detect_duplicate_enc_strings(same_cipher).is_err());
     }
 }

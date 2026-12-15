@@ -266,7 +266,7 @@ fn strip_matrix_params_for_denylist(canonical_lower: &str) -> String {
         .split('/')
         .filter(|s| !s.is_empty())
         .map(|s| s.split(';').next().unwrap_or(s))
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && *s != ".")
         .collect();
     if segs.is_empty() {
         "/".into()
@@ -467,7 +467,9 @@ fn has_credential_minting_graphql(body: Option<&[u8]>, query: Option<&str>) -> b
         let Ok(s) = std::str::from_utf8(b) else {
             return false;
         };
-        if text_has_credential_minting_graphql(s) {
+        if text_has_credential_minting_graphql(s)
+            || text_has_credential_minting_graphql(&percent_decode_form(s))
+        {
             return true;
         }
         // Parse JSON to resolve `\uXXXX` escapes in `query` / batched array `[{ "query": ... }]`.
@@ -564,9 +566,15 @@ pub fn evaluate_http_request_with_body(
         return PolicyVerdict::Deny("form body parameter '_method' override is forbidden".into());
     }
 
-    // GraphQL inspection (case-insensitive + matrix-stripped path; reject compressed bodies).
+    // GraphQL inspection (case-insensitive, matrix-stripped, AND format-extension-stripped path
+    // so `/api/graphql.json` is also inspected; rejects compressed bodies).
     let deny_lower = strip_matrix_params_for_denylist(&lower_path);
-    if deny_lower == "/graphql" || deny_lower.ends_with("/graphql") {
+    let stripped_lower = strip_format_extension(&deny_lower);
+    let is_graphql_path = deny_lower == "/graphql"
+        || deny_lower.ends_with("/graphql")
+        || stripped_lower == "/graphql"
+        || stripped_lower.ends_with("/graphql");
+    if is_graphql_path {
         if req.has_content_encoding {
             return PolicyVerdict::Deny(
                 "compressed request body forbidden on GraphQL secret-injected endpoint".into(),
@@ -578,7 +586,6 @@ pub fn evaluate_http_request_with_body(
     }
 
     // Case-insensitive credential-minting denylist (also strips matrix params & format extensions + matches relative roots).
-    let stripped_lower = strip_format_extension(&deny_lower);
     for &(deny_m, deny_p) in CREDENTIAL_MINTING_DENY_PATTERNS {
         if deny_p == "/" {
             if let Some(q) = req.query
@@ -777,14 +784,14 @@ mod tests {
         );
         assert!(matches!(unicode_gql, PolicyVerdict::Deny(_)));
 
-        // Compressed body on GraphQL MUST be blocked!
+        // Compressed body on GraphQL (including `.json` suffix) MUST be blocked!
         let gz_gql = evaluate_http_request_with_body(
             &routes,
             &HttpPolicyRequest {
                 host: "gitlab.example.com",
                 port: 443,
                 method: "POST",
-                path: "/api/graphql",
+                path: "/api/graphql.json",
                 query: None,
                 body: Some(b"gzipped"),
                 has_content_encoding: true,
@@ -792,6 +799,36 @@ mod tests {
             },
         );
         assert!(matches!(gz_gql, PolicyVerdict::Deny(_)));
+
+        // Form-urlencoded percent-escaped GraphQL mutation on `.json` path MUST be blocked!
+        let form_gql = evaluate_http_request_with_body(
+            &routes,
+            &HttpPolicyRequest {
+                host: "gitlab.example.com",
+                port: 443,
+                method: "POST",
+                path: "/api/graphql.json",
+                query: None,
+                body: Some(
+                    b"query=mut%61tion%20%7B%20personalAccessTokenCreate%20%7B%20token%20%7D%20%7D",
+                ),
+                has_content_encoding: false,
+                unattended: false,
+            },
+        );
+        assert!(matches!(form_gql, PolicyVerdict::Deny(_)));
+
+        // Matrix-param dot segment `/api/v4/.;foo/user/personal_access_tokens` MUST be blocked!
+        let dot_matrix = evaluate_http_request(
+            &routes,
+            "gitlab.example.com",
+            443,
+            "POST",
+            "/api/v4/.;foo/user/personal_access_tokens",
+            None,
+            false,
+        );
+        assert!(matches!(dot_matrix, PolicyVerdict::Deny(_)));
     }
 
     #[test]
