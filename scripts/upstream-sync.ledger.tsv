@@ -9990,3 +9990,4 @@ acddcb4dcb	take	fix(server): environment descriptor answers gzip clients when li
 695890a455	skip	Onicode derives apps/mobile/app.config.ts version from serverPackageJson.version; upstream release bump
 7cc9bb6eb4	take	fix(bitbucket): pull request reads reuse diffstat and conflicts until a commit moves (#56330)
 653bc1558a	take	Preserved Capy border-border while adding dir={textDirection(pageLabel)}
+db52ad54d4	take	fix(web): keep a checkbox cell at the edge of a copied table selection (#56567)
