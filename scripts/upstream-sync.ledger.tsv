@@ -9662,7 +9662,7 @@ e25f19ece7	take	Add migration 175_SubagentResultTransferIndex and optimize start
 40ebf4af51	take	fix(test): Windows fixed-drive gate test no longer flakes when the worker exits before the assertion (#55869)
 a30c17442b	take	Respect OpenCode inline JSONC compaction toggle with Onicode-branded i18n and docs
 bd13277b0b	take	Shared-worktree settle scripts hybrid: keep blocker-indexed waitingScripts + adopt move cleanup, child exclusion, and isQueued
-852d5c9dd8	take	Arm iOS Live Activity on side-chat, resume, and local-work turn starts (classic RN, Onicode fallback, pageStillShows preserved)
+852d5c9dd8	skip	Onicode uses server-driven APNs push-to-start via agentAwareness.ts, not removed remoteRegistration.ts
 8b22afac80	take	test(server): migrate to head before the 066 repair test rebuilds projections (#55891)
 4ed2407170	take	fix(shared): Find in thread no longer counts the hidden delimiter row of a one-column table (#55836)
 7c907c5fc0	take	Keep image previews fitted when pinching out (adopt factor===1/MIN_ZOOM and keep both tall+strip browser tests)

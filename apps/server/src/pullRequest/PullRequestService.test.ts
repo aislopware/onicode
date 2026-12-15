@@ -2916,9 +2916,9 @@ it.effect.each([
         ],
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            getChangeRequestActivity: () =>
+            getChangeRequestActivity: (input, mode) =>
               listing
-                .getChangeRequestActivity()
+                .getChangeRequestActivity(input, mode)
                 .pipe(
                   Effect.map((activity) =>
                     commitsTruncated === undefined ? activity : { ...activity, commitsTruncated },
@@ -2981,9 +2981,9 @@ it.effect("serves a listed commit's cached diff past the activity's lifetime wit
       projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequestActivity: () =>
+          getChangeRequestActivity: (input, mode) =>
             ++activityReads === 1
-              ? activityListing(listed).getChangeRequestActivity()
+              ? activityListing(listed).getChangeRequestActivity(input, mode)
               : Effect.die("A listed commit must not reread the activity"),
           getDiff: () =>
             Effect.succeed({

@@ -25,7 +25,6 @@ import {
   type ProjectId,
   type PullRequestAction,
   type PullRequestActionInput,
-  type PullRequestActivity,
   type PullRequestCommentInput,
   type PullRequestCommentUpdateInput,
   type PullRequestDetail,

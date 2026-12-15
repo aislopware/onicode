@@ -255,7 +255,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                               Waiting on you · <Var>{actionLabel}</Var>
                             </T>
                           ) : (
-                            title ?? actionLabel
+                            (title ?? actionLabel)
                           )}
                         </Text>
                         {stop?.queued ? (

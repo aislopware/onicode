@@ -1776,7 +1776,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provide(layerTailscaleFunnel),
       Layer.provideMerge(layerRuntimeServices),
       // Serve and session recovery can shut down together while the HTTP listener still owns its port.
-      Layer.merge(layerTailscaleServe),
+      Layer.merge(layerTailscaleServe.pipe(Layer.provide(layerDesktopTelemetryReceiver))),
       // Code mode's connections to the user's MCP servers: the runtime above primes them, and they
       // sign in with Onicode's OAuth client below.
       Layer.provideMerge(UpstreamMcpPool.layer.pipe(Layer.provideMerge(UpstreamMcpTypings.layer))),

@@ -277,78 +277,84 @@ export function BackgroundWorkDetails(props: {
                   other.every((row) => row.task.kind === "command") ? gt`Commands` : gt`Tasks`
                 }
               >
-                {other.map(({ task, title, activeExec, command, commandAsTitle, outputItemId, item }) => {
-                  const status = (
-                    <span className="ms-auto flex shrink-0 items-baseline gap-2">
-                      <BackgroundWorkStatus
-                        environmentId={props.environmentId}
-                        label={
-                          activeExec?.queued
-                            ? gt({ context: "status of background work" })`Queued`
-                            : (item ? item.status === "waiting" : backgroundWorkHoldsCompletion([task]))
-                              ? gt({ context: "status of background work" })`Waiting`
-                              : gt({ context: "status of background work" })`Running`
-                        }
-                        timing={
-                          item?.startedAt
-                            ? {
-                                status: item.status,
-                                startedAt: DateTime.formatIso(item.startedAt),
-                                completedAt: null,
-                              }
-                            : null
-                        }
-                      />
-                      {activeExec && item ? (
-                        <CodeExecStopAction
+                {other.map(
+                  ({ task, title, activeExec, command, commandAsTitle, outputItemId, item }) => {
+                    const status = (
+                      <span className="ms-auto flex shrink-0 items-baseline gap-2">
+                        <BackgroundWorkStatus
                           environmentId={props.environmentId}
-                          threadId={item.threadId}
-                          execId={activeExec.execId}
+                          label={
+                            activeExec?.queued
+                              ? gt({ context: "status of background work" })`Queued`
+                              : (
+                                    item
+                                      ? item.status === "waiting"
+                                      : backgroundWorkHoldsCompletion([task])
+                                  )
+                                ? gt({ context: "status of background work" })`Waiting`
+                                : gt({ context: "status of background work" })`Running`
+                          }
+                          timing={
+                            item?.startedAt
+                              ? {
+                                  status: item.status,
+                                  startedAt: DateTime.formatIso(item.startedAt),
+                                  completedAt: null,
+                                }
+                              : null
+                          }
                         />
-                      ) : null}
-                    </span>
-                  );
-                  return (
-                    <div key={task.taskId} className="space-y-1.5 px-2 py-1.5 text-sm">
-                      {!commandAsTitle ? (
-                        <div className="flex items-baseline gap-2">
-                          <span className="font-medium wrap-anywhere">{title}</span>
-                          {status}
-                        </div>
-                      ) : null}
-                      {command || outputItemId ? (
-                        <div className="overflow-hidden rounded-lg border border-border bg-code text-xs">
-                          {command ? (
-                            <div className="flex items-baseline gap-2 bg-foreground/5 px-3 py-1.5">
-                              <span
-                                aria-hidden
-                                className="font-mono text-muted-foreground select-none"
+                        {activeExec && item ? (
+                          <CodeExecStopAction
+                            environmentId={props.environmentId}
+                            threadId={item.threadId}
+                            execId={activeExec.execId}
+                          />
+                        ) : null}
+                      </span>
+                    );
+                    return (
+                      <div key={task.taskId} className="space-y-1.5 px-2 py-1.5 text-sm">
+                        {!commandAsTitle ? (
+                          <div className="flex items-baseline gap-2">
+                            <span className="font-medium wrap-anywhere">{title}</span>
+                            {status}
+                          </div>
+                        ) : null}
+                        {command || outputItemId ? (
+                          <div className="overflow-hidden rounded-lg border border-border bg-code text-xs">
+                            {command ? (
+                              <div className="flex items-baseline gap-2 bg-foreground/5 px-3 py-1.5">
+                                <span
+                                  aria-hidden
+                                  className="font-mono text-muted-foreground select-none"
+                                >
+                                  $
+                                </span>
+                                <BackgroundCommand command={command} />
+                                {commandAsTitle ? status : null}
+                              </div>
+                            ) : null}
+                            {outputItemId ? (
+                              <div
+                                role="region"
+                                aria-label={m(msg("Output"))}
+                                className="border-t border-border px-3 py-1.5 font-mono whitespace-pre-wrap wrap-anywhere first:border-t-0 empty:hidden"
                               >
-                                $
-                              </span>
-                              <BackgroundCommand command={command} />
-                              {commandAsTitle ? status : null}
-                            </div>
-                          ) : null}
-                          {outputItemId ? (
-                            <div
-                              role="region"
-                              aria-label={m(msg("Output"))}
-                              className="border-t border-border px-3 py-1.5 font-mono whitespace-pre-wrap wrap-anywhere first:border-t-0 empty:hidden"
-                            >
-                              <CommandOutputPanel
-                                environmentId={props.environmentId}
-                                threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
-                                itemId={outputItemId}
-                                resizable={props.tasks.length > 1 ? "compact" : "full"}
-                              />
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
+                                <CommandOutputPanel
+                                  environmentId={props.environmentId}
+                                  threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
+                                  itemId={outputItemId}
+                                  resizable={props.tasks.length > 1 ? "compact" : "full"}
+                                />
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  },
+                )}
               </section>
             ) : null}
             {watches.length > 0 ? (

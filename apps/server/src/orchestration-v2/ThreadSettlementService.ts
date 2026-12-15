@@ -966,7 +966,11 @@ export const make = Effect.gen(function* () {
       let worktree = yield* readWorktree();
       if (waitsForSharing(worktree)) return;
       const coverSharing = (snapshot: typeof worktree) => {
-        const covered: Array<{ readonly id: ThreadId; readonly settledAt: DateTime.Utc; readonly settledAtMs: number }> = [];
+        const covered: Array<{
+          readonly id: ThreadId;
+          readonly settledAt: DateTime.Utc;
+          readonly settledAtMs: number;
+        }> = [];
         for (const other of [...snapshot.threads, ...snapshot.archivedThreads]) {
           if (other.id === threadId) continue;
           waitingScripts.delete(other.id);

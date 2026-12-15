@@ -51,11 +51,10 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { contextChipAccent, contextChipPresentation } from "../../lib/composerChipPresentation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
-import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
-import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -191,8 +190,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const gt = useGT();
   const m = useMessages();
   const workflow = useThreadQueueWorkflow(target);
-  const threadShell = useQuietThreadShell(target);
-  const workspaceMissing = useMissingWorkspace(threadShell) !== null;
+  const workspaceMissing = useMissingWorkspace(useQuietThreadShell(target)) !== null;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
   const editing = useQueuedRunEdit(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
@@ -318,23 +316,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               busyRef.current = false;
               setResuming(false);
               // A usage limit holds the queue until the composer's Resume thread continues the run.
-              if (result._tag === "Failure") {
-                if (!isAtomCommandInterrupted(result)) {
-                  const error = squashAtomCommandFailure(result);
-                  Dialog.alert(
-                    gt`Could not resume queue`,
-                    errorDisplayMessage(error, m) ?? gt`Try again.`,
-                  );
-                }
-                return;
+              if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+                const error = squashAtomCommandFailure(result);
+                Dialog.alert(
+                  gt`Could not resume queue`,
+                  errorDisplayMessage(error, m) ?? gt`Try again.`,
+                );
               }
-              armAgentAwarenessLiveActivityForLocalWork({
-                environmentId: target.environmentId,
-                threadTitle: threadShell?.title ?? "",
-                projectTitle:
-                  appAtomRegistry.get(environmentServerConfigsAtom).get(target.environmentId)
-                    ?.environment.label ?? "Onicode",
-              });
             }}
           />
         </View>

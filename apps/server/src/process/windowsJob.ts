@@ -113,7 +113,13 @@ export function makeWindowsKillJob(getFfi: () => WindowsJobFfi) {
         library: KERNEL32,
         funcName: "QueryInformationJobObject",
         retType: DataType.I32,
-        paramsType: [DataType.BigInt, DataType.U32, DataType.U8Array, DataType.U32, DataType.BigInt],
+        paramsType: [
+          DataType.BigInt,
+          DataType.U32,
+          DataType.U8Array,
+          DataType.U32,
+          DataType.BigInt,
+        ],
         paramsValue: [job, 3, buffer, buffer.length, 0n],
       });
       const assigned = buffer.readUInt32LE(0);

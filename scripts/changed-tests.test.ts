@@ -45,9 +45,7 @@ describe("changed-tests", () => {
   it("matches test, spec, and story files", () => {
     assert.isTrue(TEST_FILE_PATTERN.test("apps/server/src/foo.test.ts"));
     assert.isTrue(TEST_FILE_PATTERN.test("apps/server/src/foo.spec.tsx"));
-    assert.isTrue(
-      TEST_FILE_PATTERN.test("apps/server/stories/OnicodeRegressions.story.ts"),
-    );
+    assert.isTrue(TEST_FILE_PATTERN.test("apps/server/stories/OnicodeRegressions.story.ts"));
     assert.isFalse(TEST_FILE_PATTERN.test("apps/server/src/foo.ts"));
   });
 });

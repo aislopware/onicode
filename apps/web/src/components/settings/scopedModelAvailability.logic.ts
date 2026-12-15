@@ -60,7 +60,10 @@ export function createScopedModelDisabledReason(input: {
     }
     const availableSlugsById = new Map(
       [
-        ...optionsForInstance(mergeEnvironmentSettings(target.settings, settings), eligibleProviders),
+        ...optionsForInstance(
+          mergeEnvironmentSettings(target.settings, settings),
+          eligibleProviders,
+        ),
       ].map(
         ([instanceId, options]) =>
           [

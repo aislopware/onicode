@@ -719,9 +719,8 @@ export function spliceProjectFolderListItems<Item>(
   folders: ReadonlyArray<ThreadListProjectFolder>,
   shelfDisabled: boolean,
 ): Array<Item | ThreadListProjectFolderListItem | ThreadListProjectFolderMoreListItem> {
-  const out: Array<
-    Item | ThreadListProjectFolderListItem | ThreadListProjectFolderMoreListItem
-  > = threadItems.slice(0, folders[0]?.startIndex ?? activeEnd);
+  const out: Array<Item | ThreadListProjectFolderListItem | ThreadListProjectFolderMoreListItem> =
+    threadItems.slice(0, folders[0]?.startIndex ?? activeEnd);
   for (const folder of folders) {
     out.push({
       type: "list-project-folder",

@@ -54,8 +54,7 @@ export function useThreadListSnoozePresets(
   const is24Hour = useSystem24HourClock();
   const minute = threadListMinute(now);
   const presetsByEnvironment = useMemo(
-    () =>
-      resolveThreadListSnoozePresetsByEnvironment(settings, minute, resolve, locale, is24Hour),
+    () => resolveThreadListSnoozePresetsByEnvironment(settings, minute, resolve, locale, is24Hour),
     [settings, minute, resolve, locale, is24Hour],
   );
   return { locale, is24Hour, presetsByEnvironment };
