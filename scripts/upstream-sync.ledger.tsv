@@ -9593,3 +9593,4 @@ a0f3448b05	take	fix(shared): MCP apps render in Firefox again (#55705)
 63e468df07	take	Lift stories/, replays/, testkit/, and benchmarks/ to apps/server root including Onicode stories/testkit/importers
 cdf9a35a77	take	Reduce GitHub GraphQL cost for PR conversations; preserve Onicode WatchReactor merge/close hooks, placeholder unreadAt, and rendersEmptyMarkdown
 30ffbb0a4f	take	Ignore cleared Git remote URLs when matching pull requests preserving readRewrittenRemoteUrl
+c3835ce9ba	take	perf(server): use partial indexes in KeepAwake.hasActiveWork (#55690)
