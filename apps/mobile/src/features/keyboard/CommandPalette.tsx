@@ -22,6 +22,7 @@ import {
   threadRecentUse,
 } from "@onicode/shared/paletteSearch";
 import { searchMatchHintLabel } from "@onicode/shared/paletteSearchCopy";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@onicode/shared/textDirection";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -144,11 +145,13 @@ function PaletteRow(props: {
   ) : props.item.matchHint ? (
     <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
       {searchMatchHintLabel(props.item.matchHint.field, m)}:{" "}
+      {textDirectionIsolate(props.item.matchHint.text)}
       {splitSearchText(props.item.matchHint.text, props.item.matchHint.ranges).map((part) => (
         <Text key={part.start} className={cn("text-sm", part.highlighted && "font-oni-bold")}>
           {part.text}
         </Text>
       ))}
+      {POP_DIRECTIONAL_ISOLATE}
     </Text>
   ) : props.item.detail ? (
     <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
@@ -562,7 +565,11 @@ export function CommandPalette(props: {
         key: scopedThreadKey(thread.environmentId, thread.id),
         kind: "thread",
         title: threadTitleText(thread.title, messages),
-        detail: [project?.title, environment].filter(Boolean).join(" · "),
+        // First-strong isolates keep right-to-left names from reordering across the dot.
+        detail: [project?.title, environment]
+          .filter(Boolean)
+          .map((label) => `\u2068${label}\u2069`)
+          .join(" · "),
         searchTerms: [],
         threadSearch: threadSearchSubject(
           thread,

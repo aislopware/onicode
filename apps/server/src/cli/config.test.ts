@@ -4,7 +4,7 @@ import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
-import { assert, expect, it } from "@effect/vitest";
+import { assert, expect, it, vi } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -430,6 +430,43 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         tailscaleServePort: 443,
       });
     }),
+  );
+
+  it.effect("keeps trailing whitespace in the startup directory", () =>
+    Effect.gen(function* () {
+      const { join } = yield* Path.Path;
+      const startupDir = join(NodeOS.tmpdir(), "onicode-cli-config-trailing-space ");
+      const cwdSpy = vi.spyOn(process, "cwd").mockReturnValue(startupDir);
+      yield* Effect.addFinalizer(() => Effect.sync(() => cwdSpy.mockRestore()));
+
+      const resolved = yield* resolveServerConfig(
+        {
+          mode: Option.some("standalone"),
+          port: Option.some(3773),
+          host: Option.none(),
+          baseDir: Option.some(join(NodeOS.tmpdir(), "onicode-cli-config-trailing-base")),
+          cwd: Option.none(),
+          dev: Option.none(),
+          bootstrapFd: Option.none(),
+          autoBootstrapProjectFromCwd: Option.none(),
+          logWebSocketEvents: Option.none(),
+          tailscaleServeEnabled: Option.none(),
+          tailscaleServePort: Option.none(),
+          lan: Option.none(),
+          tailnetOnly: Option.none(),
+        },
+        Option.none(),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            NetService.layer,
+          ),
+        ),
+      );
+
+      expect(resolved.cwd).toBe(startupDir);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("reports the desktop bootstrap as the source of endpoints it supplied", () =>

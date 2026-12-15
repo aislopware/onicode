@@ -14,6 +14,7 @@ import {
   usePrimaryEnvironment,
 } from "../../state/environments";
 import { offersProfileSync, profileSyncMachineOverridesListAtom } from "../../state/profileSync";
+import { textDirection } from "../../textDirection";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { InfoIcon, Undo2Icon } from "~/icons";
@@ -230,8 +231,8 @@ export function SettingsSection({
   children,
   className,
   ...sectionProps
-}: ComponentPropsWithoutRef<"section"> & {
-  title: string;
+}: Omit<ComponentPropsWithoutRef<"section">, "title"> & {
+  title: ReactNode;
   hideTitle?: boolean;
   icon?: ReactNode;
   titleAction?: ReactNode;
@@ -261,7 +262,9 @@ export function SettingsSection({
           <div className="flex min-w-0 items-center gap-1">
             <h2 className="flex min-h-7 items-center gap-2 text-sm font-medium tracking-tight text-foreground">
               {icon}
-              {title}
+              <span dir={typeof title === "string" ? textDirection(title) : undefined}>
+                {title}
+              </span>
             </h2>
             {titleAction}
           </div>

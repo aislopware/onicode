@@ -16584,5 +16584,44 @@
   "729aee320c60dae6": "Ocultar todo",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
+  "dea49c81fa97b424": "Las funciones de Labs no son estables",
+  "1e238b283c385d38": "Activa solo lo que quieras probar. Puedes desactivar cualquiera de ellas aquí más adelante.",
+  "2d4a87c5a5983b82": "Entendido",
+  "73620f3c287e81a6": "Todavía en desarrollo",
+  "0c4be7438a3bdded": "Estas funciones pueden cambiar o desaparecer en cualquier actualización.",
+  "7d2f836f6eff012a": "Pueden fallar",
+  "a5c40a364c408a84": "Algunas actúan sobre tus hilos y máquinas, así que espera algún que otro fallo.",
+  "d0a912f64f4ba86f": "Tú decides",
+  "d168aa43f84324d6": "Comprobar el proyecto y la rama base",
+  "bb69bfede12c1c8b": "Eliminar",
+  "52326d7a70b668ee": ["¿Eliminar ", ["model"], "?"],
+  "601c3677eaed3bf5": [
+    "Se quitará el modelo de ",
+    ["environment"],
+    ". Si está vinculado, el archivo original permanecerá en el disco."
+  ],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " dejará de usar ",
+    ["path"],
+    ". El archivo permanecerá en el disco."
+  ],
+  "17fa7b92208c0ff6": [
+    "Se liberarán ",
+    ["size"],
+    " en ",
+    ["environment"],
+    ". Para volver a usar el modelo, tendrás que descargarlo de nuevo."
+  ],
+  "3a77f85dc1edd82f": ["Eliminar ", ["model"]],
+  "61dcc4eb4e4ea337": "No se pudo eliminar el modelo",
+  "9fe5d463353fda2c": "Copiar razonamiento",
+  "a6a0b3a2fd82fcfe": "Deslizar del todo",
+  "53e02d9eaab60f5a": "Segundo botón",
+  "d3ce7a072d357cf3": "Acciones al deslizar",
+  "86542df2932ed704": "Al deslizar hasta el final se activa el primer botón. Posponer abre el selector de hora.",
+  "a244ed9424fae977": "Restablecer acciones al deslizar",
+  "2e7e31ce49484ffa": ["Abre el hilo. Desliza a la izquierda para ver ", ["actions"], "."],
+  "21b356f469c39669": "No leído"
 }

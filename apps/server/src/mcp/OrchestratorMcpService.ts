@@ -135,6 +135,7 @@ import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -2015,14 +2016,18 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => undefined),
         );
 
-  const scanWorkspace = (instanceId: ServerProvider["instanceId"], cwd: string) =>
-    projects
-      .workspaceScanDirectory(cwd)
-      .pipe(
-        Effect.flatMap((scanCwd) =>
-          providerRegistry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd, modelsOnly: true }),
-        ),
-      );
+  const scanWorkspace = (instanceId: ServerProvider["instanceId"], cwd: string, fresh = false) =>
+    projects.workspaceScanDirectory(cwd).pipe(
+      Effect.flatMap((scanCwd) =>
+        providerRegistry.refreshWorkspaceSnapshot({
+          instanceId,
+          cwd,
+          scanCwd,
+          modelsOnly: true,
+          fresh,
+        }),
+      ),
+    );
 
   const loadOrchestrationCapableInstanceIds = () =>
     providerAdapters.list().pipe(Effect.map((instanceIds) => new Set(instanceIds)));
@@ -3542,16 +3547,48 @@ const make = Effect.gen(function* () {
           parent.thread.projectId,
           provider.instanceId,
         );
+      const providerInstances = yield* Effect.serviceOption(
+        ProviderInstanceRegistry.ProviderInstanceRegistry,
+      );
+      if (input.refresh === true) {
+        yield* providerRegistry.invalidateModelCaches({ cwd, fresh: true });
+        yield* providerRegistry.refresh();
+        if (Option.isSome(providerInstances)) {
+          const refreshedProviders = yield* loadProviders;
+          const instances = yield* providerInstances.value.listInstances;
+          yield* Effect.forEach(
+            instances.filter(
+              (instance) =>
+                instance.refreshModels !== undefined &&
+                refreshedProviders.some(
+                  (provider) =>
+                    provider.instanceId === instance.instanceId &&
+                    provider.enabled &&
+                    provider.installed,
+                ),
+            ),
+            (instance) =>
+              (instance.refreshModels?.() ?? Effect.void).pipe(
+                Effect.ignore({ log: true }),
+                Effect.andThen(providerRegistry.refreshInstance(instance.instanceId)),
+              ),
+            { concurrency: "unbounded", discard: true },
+          );
+        }
+      }
       const cachedProviders = yield* loadProviders;
       // Periodic health checks need a client lease, so a headless or peer-driven host re-probes here.
-      const unhealthy = cachedProviders.filter(
-        (provider) =>
-          provider.enabled &&
-          provider.installed &&
-          (provider.status === "error" || provider.auth.status === "unauthenticated") &&
-          enabledForCaller(provider) &&
-          orchestrationCapableInstanceIds.has(provider.instanceId),
-      );
+      const unhealthy =
+        input.refresh === true
+          ? []
+          : cachedProviders.filter(
+              (provider) =>
+                provider.enabled &&
+                provider.installed &&
+                (provider.status === "error" || provider.auth.status === "unauthenticated") &&
+                enabledForCaller(provider) &&
+                orchestrationCapableInstanceIds.has(provider.instanceId),
+            );
       yield* Effect.forEach(
         unhealthy,
         (provider) => providerRegistry.refreshInstance(provider.instanceId),
@@ -3559,25 +3596,46 @@ const make = Effect.gen(function* () {
       );
       const machineProviders = unhealthy.length > 0 ? yield* loadProviders : cachedProviders;
       const startedAt = yield* Clock.currentTimeMillis;
-      const unscanned =
+      const toScan =
         cwd === undefined
           ? []
           : machineProviders.filter(
               (provider) =>
                 provider.enabled &&
-                !provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd),
+                (input.refresh === true ||
+                  !provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd)),
             );
       const staleUsage = machineProviders.filter(
         (provider) => provider.enabled && usageIsStale(provider.usageLimits, startedAt),
       );
-      yield* Effect.all(
-        [
-          cwd === undefined
-            ? Effect.void
-            : Effect.forEach(unscanned, (provider) => scanWorkspace(provider.instanceId, cwd), {
+      const scanWorkspaces =
+        cwd === undefined || toScan.length === 0
+          ? Effect.void
+          : input.refresh === true
+            ? Effect.gen(function* () {
+                // `fresh: true` drops sibling snapshots for `cwd`; run it once first so concurrent scans don't drop each other.
+                const [first, ...rest] = toScan;
+                if (first !== undefined) {
+                  yield* scanWorkspace(first.instanceId, cwd, true);
+                }
+                if (rest.length > 0) {
+                  yield* Effect.forEach(
+                    rest,
+                    (provider) => scanWorkspace(provider.instanceId, cwd, false),
+                    {
+                      concurrency: "unbounded",
+                      discard: true,
+                    },
+                  );
+                }
+              })
+            : Effect.forEach(toScan, (provider) => scanWorkspace(provider.instanceId, cwd, false), {
                 concurrency: "unbounded",
                 discard: true,
-              }),
+              });
+      yield* Effect.all(
+        [
+          scanWorkspaces,
           Effect.forEach(
             staleUsage,
             (provider) =>
@@ -3588,7 +3646,7 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded", discard: true },
       );
       const providers = withWorkspaceModels(
-        unscanned.length > 0 || staleUsage.length > 0 ? yield* loadProviders : machineProviders,
+        toScan.length > 0 || staleUsage.length > 0 ? yield* loadProviders : machineProviders,
         cwd,
       );
       const inherited = parent?.thread.modelSelection;

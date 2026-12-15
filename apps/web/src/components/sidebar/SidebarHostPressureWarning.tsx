@@ -17,8 +17,15 @@ import {
 } from "@onicode/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { CpuIcon, HardDriveIcon, MemoryStickIcon } from "~/icons";
-import { memo, useState } from "react";
+import {
+  CalendarClockIcon,
+  CircleCheckIcon,
+  ClockIcon,
+  CpuIcon,
+  HardDriveIcon,
+  MemoryStickIcon,
+} from "~/icons";
+import { memo, useId, useState } from "react";
 
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
@@ -29,7 +36,7 @@ import { useServerConfigs, useThreadShell } from "../../state/entities";
 import { hostPressuresAtom } from "../../state/presentation";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
-import { InlineButton } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem, useSidebar } from "../ui/sidebar";
@@ -51,6 +58,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebar();
   const [open, setOpen] = useState(false);
+  const dismissLabelId = useId();
   const configs = useServerConfigs();
   const pressures = useAtomValue(hostPressuresAtom);
   const [dismissals, setDismissals] = useLocalStorage(DISMISSALS_KEY, [], HostPressureDismissals);
@@ -104,7 +112,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
             <Icon className="size-4" />
           </span>
         </SharedTooltipTrigger>
-        <PopoverPopup side="top" align="start" padding="compact">
+        <PopoverPopup side="top" align="start" width="md" padding="compact">
           {only === null ? (
             <MachinesDetails strained={strained} onNavigate={close} />
           ) : (
@@ -121,21 +129,36 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
               />
             </>
           )}
-          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/60 pt-2 text-xs">
-            <span className="text-muted-foreground">
+          <div
+            role="group"
+            aria-labelledby={dismissLabelId}
+            className="mt-3 border-t border-border/60 pt-2"
+          >
+            <p id={dismissLabelId} className="text-xs text-muted-foreground">
               <T>Dismiss notice</T>
-            </span>
-            {canHideHostPressureUntilClear(strained) ? (
-              <InlineButton onClick={() => hide("untilClear")}>
-                <T>Until it clears</T>
-              </InlineButton>
-            ) : null}
-            <InlineButton onClick={() => hide("hour")}>
-              <T>For 1 hour</T>
-            </InlineButton>
-            <InlineButton onClick={() => hide("tomorrow")}>
-              <T>Until tomorrow</T>
-            </InlineButton>
+            </p>
+            <div className="-mx-2 mt-1 flex flex-col">
+              {canHideHostPressureUntilClear(strained) ? (
+                <Button variant="ghost" size="compact" onClick={() => hide("untilClear")}>
+                  <CircleCheckIcon />
+                  <span className="me-auto">
+                    <T>Until it clears</T>
+                  </span>
+                </Button>
+              ) : null}
+              <Button variant="ghost" size="compact" onClick={() => hide("hour")}>
+                <ClockIcon />
+                <span className="me-auto">
+                  <T>For 1 hour</T>
+                </span>
+              </Button>
+              <Button variant="ghost" size="compact" onClick={() => hide("tomorrow")}>
+                <CalendarClockIcon />
+                <span className="me-auto">
+                  <T>Until tomorrow</T>
+                </span>
+              </Button>
+            </div>
           </div>
           <div className="mt-2">
             <InlineButton
@@ -222,7 +245,9 @@ function KindExplanations(props: {
   return props.kinds.map((kind, index) => (
     <div key={kind} className={index === 0 ? undefined : "mt-3"}>
       {startsTitleGroup(props.kinds, index) ? (
-        <PopoverTitle>{kindTitle(gt, kind, props.machineName)}</PopoverTitle>
+        <PopoverTitle>
+          <span className="wrap-anywhere">{kindTitle(gt, kind, props.machineName)}</span>
+        </PopoverTitle>
       ) : null}
       <p className="mt-1 max-w-64 text-2xs text-muted-foreground">
         {kindExplanation(gt, kind, props.pressure, locale, messages)}
@@ -323,7 +348,7 @@ function HostPressureAgentRow(props: {
       {threadRef === null ? (
         <span className="min-w-0 flex-1 truncate">{name}</span>
       ) : (
-        <span className="min-w-0 flex-1 truncate">
+        <span className="min-w-0 flex-1 truncate *:max-w-full">
           <InlineButton
             onClick={() => {
               props.onNavigate();
@@ -333,7 +358,7 @@ function HostPressureAgentRow(props: {
               });
             }}
           >
-            {name}
+            <span className="truncate">{name}</span>
           </InlineButton>
         </span>
       )}

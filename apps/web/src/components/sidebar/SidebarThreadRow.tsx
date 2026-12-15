@@ -1126,21 +1126,25 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
   const [snoozeMenuOpenRaw, setSnoozeMenuOpen] = useState(false);
   // Legacy servers omit `queuedUserRun`, so only they need a clock-driven grace gate.
-  // The React Compiler caches render results on their inputs, so a clock read
-  // here would stay frozen until `thread` changes and a queued-turn gate would
-  // never reopen. The gate's clock is state, reset with the thread.
-  const needsSnoozeGateClock = thread.queuedUserRun === undefined;
+  // Even on legacy servers, if the turn isn't queued at zero message age, no clock reading
+  // could make it queued. Skip the clock reset and its extra render as the thread streams.
+  // Otherwise keep the clock in state so the React Compiler can't freeze it.
+  const snoozeGateKey =
+    thread.queuedUserRun === undefined &&
+    hasQueuedTurnStart(thread, { now: thread.latestUserMessageAt ?? "" })
+      ? thread
+      : null;
   const [snoozeGateClock, setSnoozeGateClock] = useState(() => ({
-    thread,
+    key: snoozeGateKey,
     now: new Date().toISOString(),
   }));
-  if (needsSnoozeGateClock && snoozeGateClock.thread !== thread) {
+  if (snoozeGateClock.key !== snoozeGateKey) {
     // The clock is read inside the updater: the compiler may cache a call made in render.
-    setSnoozeGateClock(() => ({ thread, now: new Date().toISOString() }));
+    setSnoozeGateClock(() => ({ key: snoozeGateKey, now: new Date().toISOString() }));
   }
   const snoozeGateNow = snoozeGateClock.now;
   const snoozeGateExpiryMs =
-    needsSnoozeGateClock && hasQueuedTurnStart(thread, { now: snoozeGateNow })
+    snoozeGateKey !== null && hasQueuedTurnStart(thread, { now: snoozeGateNow })
       ? Date.parse(thread.latestUserMessageAt ?? "") + QUEUED_TURN_START_GRACE_MS
       : Number.NaN;
   // A gate still closed past its expiry is held by runtime status, not time,
@@ -1150,8 +1154,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       ? snoozeGateExpiryMs + 50
       : null;
   const snoozeGateOpened = useDeadlinePassed(snoozeGateOpensAt);
-  if (needsSnoozeGateClock && snoozeGateOpened && snoozeGateOpensAt !== null) {
-    setSnoozeGateClock({ thread, now: new Date(snoozeGateOpensAt).toISOString() });
+  if (snoozeGateKey !== null && snoozeGateOpened && snoozeGateOpensAt !== null) {
+    setSnoozeGateClock({ key: snoozeGateKey, now: new Date(snoozeGateOpensAt).toISOString() });
   }
   const showSnoozeButton =
     canTriageThread && props.snoozeSupported && canSnooze(thread, { now: snoozeGateNow });

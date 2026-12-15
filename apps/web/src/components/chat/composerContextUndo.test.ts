@@ -11,7 +11,7 @@ import {
   clearAllComposerDraftHistory,
   getOrCreateComposerDraftPayloads,
   markComposerDraftMounted,
-} from "./composerDraftHistory";
+} from "./composerDraftHistoryCache";
 
 const binary = new File(["binary"], "context.png", { type: "image/png" });
 const image = {

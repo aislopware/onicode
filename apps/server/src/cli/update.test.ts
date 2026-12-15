@@ -99,9 +99,11 @@ it.effect("reads the newest version from the update feed file a mirror publishes
 
     assert.equal(yield* resolve("darwin", "arm64", "version: 1.4.0\nfiles: []\n"), "1.4.0");
     assert.equal(yield* resolve("linux", "arm64", "version: '1.5.0'\n"), "1.5.0");
+    assert.equal(yield* resolve("win32", "x64", "'version': '1.4.0'\nfiles: []\n"), "1.4.0");
     assert.deepStrictEqual(requested, [
       "https://updates.example.com/onicode/latest-mac.yml?token=abc",
       "https://updates.example.com/onicode/latest-linux-arm64.yml?token=abc",
+      "https://updates.example.com/onicode/latest.yml?token=abc",
     ]);
     assert.include(
       yield* resolve("win32", "x64", "version: not-a-version\n"),

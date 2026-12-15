@@ -2671,8 +2671,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           // Named after the request it stands in for, so callers know no prompt went out.
           return yield* new EffectAcpErrors.AcpRequestError({
             code: -32601,
+            method: options.resumeMethod === "resume" ? "session/resume" : "session/load",
             errorMessage: "ACP agent does not advertise session/load or session/resume support",
-            method: "session/load",
           });
         }
       } else {

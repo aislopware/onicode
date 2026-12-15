@@ -130,10 +130,10 @@ timestamp shows when the displayed wait started.
 
 ## Steering
 
-Steering follows Claude Code. A steer waits until Claude finishes the tool calls it is
-running, then Claude reads it in the same turn. The message shows as unread until then.
-Subagents do not hold it up: any subagent the turn is waiting on moves to the background
-and keeps running, including one that starts after you send the steer.
+Steering follows Claude Code. If Claude has not read your message and a shell command or
+subagent has been running for three seconds, Onicode asks Claude to move that work to the
+background so Claude can read your message while the work continues. Other tools may need to
+finish first. The message shows as unread until then.
 
 A waiting steer shows an hourglass. To have Claude read it at once, select the arrow
 beside the hourglass (**Send now**), or press the

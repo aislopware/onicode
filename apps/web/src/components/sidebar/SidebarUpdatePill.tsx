@@ -617,7 +617,7 @@ function SidebarUpdateControl() {
           : { status: "waiting" };
     return (
       <>
-        <SidebarMenuItem className="ml-auto shrink-0">
+        <SidebarMenuItem data-sidebar-update="" className="ms-auto shrink-0">
           <SidebarUpdateCapsule
             run={run}
             current={everything.machines}
@@ -690,7 +690,7 @@ function SidebarUpdateControl() {
   return (
     <>
       {showControl ? (
-        <SidebarMenuItem className="ml-auto shrink-0">
+        <SidebarMenuItem data-sidebar-update="" className="ms-auto shrink-0">
           <Popover
             handle={releaseNotesPopoverHandle}
             open={releaseNotesOpen && showReleaseNotesPopover}

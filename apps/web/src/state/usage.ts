@@ -10,7 +10,11 @@ import {
   type UsageProviderKind,
   type UsageSummaryInput,
 } from "@onicode/contracts";
-import { refreshUsage, usageSummaryInput } from "@onicode/client-runtime/state/usage";
+import {
+  refreshUsage,
+  usageSummaryInput,
+  withoutUsageProviders,
+} from "@onicode/client-runtime/state/usage";
 import {
   resolveUsageAccess,
   unansweredUsageAccessRequests,
@@ -147,29 +151,6 @@ function sameSet<T>(a: ReadonlySet<T> | null, b: ReadonlySet<T> | null): boolean
   return true;
 }
 
-function withoutProviders(
-  environments: readonly EnvironmentUsageStatus[],
-  hiddenProviders: ReadonlySet<UsageProviderKind>,
-): readonly EnvironmentUsageStatus[] {
-  if (hiddenProviders.size === 0) return environments;
-  return environments.map((environment) =>
-    environment.summary === null
-      ? environment
-      : {
-          ...environment,
-          summary: {
-            ...environment.summary,
-            buckets: environment.summary.buckets.filter(
-              (bucket) => !hiddenProviders.has(bucket.provider),
-            ),
-            sources: environment.summary.sources.filter(
-              (source) => !hiddenProviders.has(source.fingerprint.provider),
-            ),
-          },
-        },
-  );
-}
-
 function selectEnvironments(
   environments: readonly EnvironmentUsageStatus[],
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
@@ -189,7 +170,7 @@ function deriveSelection(
     selectedEnvironmentIds,
     hiddenProviders,
     merged: mergeAnsweredUsage(
-      withoutProviders(selectEnvironments(marked, selectedEnvironmentIds), hiddenProviders),
+      withoutUsageProviders(selectEnvironments(marked, selectedEnvironmentIds), hiddenProviders),
     ),
   };
 }

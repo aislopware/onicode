@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Platform, View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
@@ -17,6 +17,9 @@ export function ListChoiceRow(props: {
   readonly separated?: boolean;
   readonly disabled?: boolean;
   readonly onPress: () => void;
+  readonly onLongPress?: () => void;
+  readonly accessibilityActions?: ComponentProps<typeof RowPressable>["accessibilityActions"];
+  readonly onAccessibilityAction?: ComponentProps<typeof RowPressable>["onAccessibilityAction"];
 }) {
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
   return (
@@ -25,8 +28,11 @@ export function ListChoiceRow(props: {
       accessibilityLabel={props.label}
       accessibilityHint={props.description}
       accessibilityState={{ checked: props.selected, disabled: Boolean(props.disabled) }}
+      accessibilityActions={props.accessibilityActions}
+      onAccessibilityAction={props.onAccessibilityAction}
       disabled={props.disabled}
       onPress={props.onPress}
+      onLongPress={props.onLongPress}
       android_ripple={{ color: rippleStyle.backgroundColor }}
       unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
       // Like UIKit and Material lists, only the checkmark or radio marks the selected row.

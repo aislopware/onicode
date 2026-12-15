@@ -21,6 +21,7 @@ import {
 import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
   getProviderOptionDescriptors,
+  isStickyModelOption,
 } from "@onicode/shared/model";
 import { resolveModelShortName } from "@onicode/client-runtime/provider-clients";
 import { isProviderPickerReady } from "@onicode/client-runtime/providerPickerReadiness";
@@ -366,7 +367,8 @@ export function withStoredThreadModelOptions(
   ) {
     return selection;
   }
-  return { ...selection, options: stored.options };
+  const options = stored.options.filter(isStickyModelOption);
+  return options.length > 0 ? { ...selection, options } : selection;
 }
 
 export type NoModelReason = "checking" | "policy" | "project" | "environment";

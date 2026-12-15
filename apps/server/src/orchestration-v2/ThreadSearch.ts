@@ -93,7 +93,7 @@ const SearchRequest = Schema.Struct({
       Schema.Struct({
         token: Schema.String,
         accentInsensitive: Schema.String,
-        accented: Schema.Boolean,
+        needsGlob: Schema.Boolean,
       }),
     ),
   ),
@@ -174,8 +174,8 @@ const accentedForms = Map.groupBy(
 const ACCENTED_LATIN = new Set([...accentedForms.values()].flat());
 const isLatinSubstringToken = (token: string) =>
   Array.from(token).every((char) => !NON_ASCII.test(char) || ACCENTED_LATIN.has(char));
-// Only an accented token, or text that may hold one of those letters (by UTF-8
-// lead byte), needs the GLOB: lower() already folds ASCII case.
+// For ASCII tokens, only text that may hold an accented letter (by UTF-8
+// lead byte) needs the GLOB: lower() already folds ASCII case.
 const MESSAGE_HOLDS_ACCENTED_LATIN = [
   ...new Set(Array.from(ACCENTED_LATIN, (char) => Buffer.from(char).toString("hex", 0, 1))),
 ]
@@ -189,6 +189,9 @@ function accentInsensitiveGlob(token: string): string {
     if (/^[a-z]$/.test(letter)) {
       return `[${letter}${letter.toUpperCase()}${accentedForms.get(letter)?.join("") ?? ""}]`;
     }
+    if (char === "σ" || char === "ς") return "[σςΣ]";
+    const upper = char.toUpperCase();
+    if (upper !== char && upper.length === char.length) return `[${char}${upper}]`;
     return /[*?[]/.test(char) ? `[${char}]` : char;
   });
   return `*${pattern.join("")}*`;
@@ -224,7 +227,9 @@ function buildMessageSearch(
     substrings: (indexed ? narrowing : [...long, ...narrowing]).map((token) => ({
       token,
       accentInsensitive: accentInsensitiveGlob(token),
-      accented: Array.from(token).some((char) => ACCENTED_LATIN.has(char)),
+      needsGlob: Array.from(token).some(
+        (char) => ACCENTED_LATIN.has(char) || (NON_ASCII.test(char) && char.toUpperCase() !== char),
+      ),
     })),
     shortSpellings: short.filter((token) => !isLatinSubstringToken(token)).map(shortTokenSpellings),
   };
@@ -337,7 +342,7 @@ const holdsEveryToken = (
             json_each(${substrings}) AS substring
           WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
             AND NOT (
-              (json_extract(substring.value, '$.accented') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
+              (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
               AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
             )
         )
@@ -415,8 +420,7 @@ export const messageHitsQuery = (
         ON projects.project_id = threads.project_id
       WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        AND (${projectIds} IS NULL
-          OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
+        ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
     )
     ${
@@ -911,7 +915,7 @@ export const make = Effect.gen(function* () {
         ON projects.project_id = threads.project_id
       WHERE ${searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        AND (${projectId} IS NULL OR threads.project_id = ${projectId})
+        ${projectId === null ? sql`` : sql`AND threads.project_id = ${projectId}`}
     `,
   });
   const titleCandidates = (request: { readonly projectId: ProjectId | null }) =>
@@ -951,8 +955,7 @@ export const make = Effect.gen(function* () {
         AND projects.deleted_at IS NULL
         AND json_extract(threads.payload_json, '$.settledOverride') = 'settled'
         AND json_extract(threads.payload_json, '$.settledAt') < ${before}
-        AND (${projectIds} IS NULL
-          OR threads.project_id IN (SELECT value FROM json_each(${projectIds})))
+        ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
     `,
   });
 
@@ -1061,7 +1064,7 @@ export const make = Effect.gen(function* () {
               json_each(${substrings}) AS substring
             WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) > 0
               OR (
-                (json_extract(substring.value, '$.accented') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
+                (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
                 AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
               )
           ) AS held

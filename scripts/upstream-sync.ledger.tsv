@@ -9159,3 +9159,142 @@ a38e8c9583	take	clean port
 4480110b57	take	kept Onicode isImeKeyDown in ThreadFindBar.tsx and Usage shortcuts in keybindings.test.ts; adapted new useChatShortcuts browser tests from Control to ControlOrMeta + mod+shift+g for macOS/Linux parity
 7f4d872e93	take	added dir='auto' to filter input, tooltip label, and row span while keeping Onicode's SharedTooltipTrigger description prop
 89870612ff	take	clean port
+26a2b1b44a	skip	kept Onicode's PR #1155 hasDescendantAtWork in AntigravityChildWork.ts: strictly stronger with MAX_DESCENDANT_NODES=128 cycle/fan-out cap, inheritedStoppedAt stop propagation, error/canceled short-circuit, and childAtWorkSinceReport waking-message handling
+103f22442c	take	ported micromark-extension-gfm-footnote@2.1.0 patch and regenerated pnpm-lock.yaml; omitted micromark-core-commonmark@2.0.3 patch because Onicode's micromark-core-commonmark@2.0.4 already uses O(1) self._labelStarts
+ecc513af14	take	kept Onicode text-muted-foreground contrast token
+79a9073584	take	preserved Onicode slash-command steer queueing alongside phase === 'connecting'
+2640f12349	take	adapted reference-transaction hook to use tmp_onicode_ and publishPrivateObjects while preserving Onicode statusSealedRefusals fallback and { outcome, sshEnv } contract; updated sealed-fetch backoff test to exercise fallback path
+7a07df6a5a	take	preserved Onicode focus-visible:outline-ring-inset class
+da89351987	take	kept Onicode escaped-quote remote test case alongside new UTF-8 BOM test
+04497843fb	take	fix(web): copying a compact raw HTML div after text keeps it on its own line (#54831)
+3fef0d0625	take	fix(web): Tab and Shift+Tab indent every selected list line in the composer (#54832)
+2a5a659c7c	take	fix(web): themes whose names differ only in a non-Latin script no longer share an id (#54839)
+0736ce0d68	take	fix(web): right-to-left browser profile names read right to left (#54828)
+e10e6d3f8f	take	kept comment alongside new side-chat RTL tooltip mock
+9c07e7f3aa	take	kept session/resume case alongside new persisted-thread fallback case
+9b33da620a	take	skipped cli/config.ts (already preserves trailing spaces); adapted cli/config.test.ts to Onicode CliServerFlags and Path.Path
+5569499d2e	take	fix(web): a right-to-left usage source label reads in order in provider settings (#54847)
+1d416fab14	take	kept Onicode profileSync imports and Capy heading styles in settingsLayout.tsx
+8bf2df568e	take	kept export makeNodeSampler and Onicode stall classification/ActiveSpanTracker/hostCpuLoad; appended makeLagTracker test and migrated 7 delayMaxNs fixtures to delayMaxMs in existing EventLoopMonitor.test.ts
+b9cf6132ed	take	omitted removed CloudEnvironmentConnectList.tsx and T3 Connect node block in EnvironmentsMap.tsx
+3e5c575acc	take	omitted unsupported httpStatus on ConnectionTransientError; preserved Onicode isMissingLocalFileUploadError, localized msg strings, and cause chaining; fixed thread-outbox-model import and duplicate fileExists in attachmentUpload.test.ts
+29ef2e201d	take	fix(server): don't save stale revisions when marking PR files viewed (#54854)
+60ba45b13e	take	fix(web): right-to-left EPUB chapter titles read right to left in the chapter list (#54856)
+6cb4a1f533	take	ported web markdownTextDirection inline-math ignore and wordsHast test; kept Onicode's native enriched-markdown word-majority writingDirection on mobile (dropped mobile markdownWithTextDirection hunks)
+2c80a465c9	take	fix(web): a right-to-left environment name reads in order in the scheduled task Runs on picker (#54866)
+beb0dbd08f	take	fix(shared): thread search finds an alert marker shown inside an insight callout (#54860)
+512367af8d	take	kept both sr-only split and insight-after-list tests in threadFindText.test.ts
+cb2809db16	take	preserved modelsOnly and staleUsage refresh in OrchestratorMcpService, Effect.interruptible in RemoteDelegation, validateModelSelection+agentMode in handlers, 6-key agentContextBudget.json remeasured for Code Mode, and Onicode names in orchestration.ndjson
+e79fcd4f40	take	applied $.needsGlob inside Onicode holdsEveryToken helper while keeping shownInThreadCondition
+7a64b648ce	take	fix(web): right-to-left project and machine names read in order under command palette threads (#54881)
+0dc4bf05b4	take	fix(server): Antigravity usage cache no longer misses after its own read creates an empty WAL (#54895)
+c786eb8a55	take	fix(metrics): fake GitHub answers merge queue fields so the pull request panel renders (#54515)
+55534a3e84	take	kept Onicode { cwd: input.cwd } in isExecutableOnPath in discovery.ts
+915c74bbb2	take	moved Onicode suppressedSaves and protectedKey/unmountedCount eviction into composerDraftHistoryCache.ts, preserved PR #1145 replaceChangedRange/HistoryTransition in composerDraftHistory.ts, and updated retained composerContextUndo/composerDraftHistory tests
+d4a4ac1e65	take	fix(server): keep fork history pages stable across cache hits (#54872)
+8562fa8df3	take	fix(web): a right-to-left machine name reads in order on command palette project rows (#54884)
+5e0bf72c0b	take	Pruned mock soup across ThreadLaunchService, ThreadManagementService, and ThreadSettlementService tests with real SQLite/Orchestrator layers while preserving Onicode-only restart/eviction/retry, deleted-thread checkpoint, expired-retained-branch, and shared-worktree settle script regression tests (0 mocks).
+9734cba6ce	take	Clean port of DST weekday scheduling fix.
+bde3b7372e	take	Dropped mobile-nitro CommandPalette; preserved font-oni-bold.
+96c6ba2089	take	Clean port preserving onicode/no-unreasoned-state-sync.
+aa151131ac	take	Preserved Onicode branch diff timeout backoff test alongside upstream untracked-folder return tests.
+95372bc39c	take	Kept ThreadShellBranch + isExcludedProjectPath.isOniOwned and reftable test; adapted whitespace-ending worktree test to UUID Claude session IDs, realPath on macOS, and onicode-* temp prefixes; removed duplicate NonBlankString import.
+985671cf74	take	Dropped mobile-nitro; used ~/icons FlaskConicalIcon, kept Clerk-free imports and font-oni-*; cleanly merged +6 web / +8 mobile 11-locale i18n keys (i18n:check green).
+b15ca79628	take	fix(web): right-to-left machine names read in order on grouped command palette projects (#54915)
+0d98658146	take	fix(server): avoid counting late Codex usage twice (#54918)
+4330d1e7b6	take	fix(shared): count .NET designer and .g.cs files as generated (#54919)
+b0082b697b	take	fix(server): a late Git listing no longer restores a stale Changes totals backoff (#54930)
+9a0bb3da59	take	Dropped mobile-nitro; preserved accountRouting in ws.ts, composerShown/showStartedInBackground in useComposerSend.ts, environmentId/toServerClock/~/icons in WorktreeSetupCard.tsx, and onicode/ tags in WorktreeSetupTracker.ts; added generic calls capture to holdRpc; formatted 22 i18n JSON files with oxfmt (i18n:check green).
+496d8ef32e	take	Ported GitHub branch merge rules + GHES fallback; preserved Onicode NODE_ID_CACHE_CAPACITY, pullRequestHasCommit, DisableStackAutoMerge, and isInMergeQueue early return; updated stack auto-merge test fixture for PullRequestBaseMergeRules.
+54d36703da	take	Kept clearSearchOnEscape import alongside textDirection.
+55c323d2a1	take	fix(web): empty title quotes on code fences no longer show literal quotes or hide bare filenames (#54941)
+ca53e56605	take	fix(gitlab): issue activity shows when an issue was closed or reopened (#54932)
+8d80761c26	take	fix(server): preserve leading U+FEFF in Git index filenames (#54940)
+2f40e7e384	take	Dropped mobile-nitro; preserved threadTitleText in mobile CommandPalette and text-muted-foreground + ~/icons in web CommandPaletteResults.
+115af84fd9	take	fix(shared): keep the final cursor-redrawn notebook output (#54947)
+e83a7a842b	take	Clean port of cancelUnsettledEffects across EventSink, Orchestrator, and RunExecutionService (preserving PR #1138 crashContinuationEffect); both story specs green.
+d449d2e040	take	Ported typed transient-only attachment retry classification (preventing filename false-positives like RpcClientError.log) and typed disconnected error to classic RN apps/mobile; dropped apps/mobile-nitro/*.
+807bfad290	take	fix(mobile): repeated inline image opens from the copy that was tapped (#54954)
+df7d04718b	take	fix(shared): usage period shortcuts no longer take a macOS screenshot (#54942)
+efc6af690a	take	Ported scheduleSteerBackgroundMoves to ClaudeAdapterV2 while preserving Onicode !steer.automatic guard (notices never background commands/subagents), updateClaudeSubagentNode on subagent backgrounding, ownServers tool presentation, and awaitsRead return; fixed upstream legacy Task subagent loop order bug (subagentsByTaskId scheduled before toolCalls); updated docs/user/providers-claude.md Steering section with Onicode branding; 434/434 ClaudeAdapterV2 tests green.
+81c4877fcc	take	Ported FiberMap background MCP OAuth token refresh while preserving PR #1014 callbackPort, resolveServerClientSecret, signInStage telemetry, and FeatureMetrics.errorTagOf logging.
+7f0aa789f6	take	Kept Onicode comment-reaction fallback test alongside upstream GitLab state event pagination tests.
+849be9c716	take	fix(web): a right-to-left machine name reads in order in the composer's Run on picker (#54953)
+7427d68faa	take	Clean port of macOS FSEvents polling fix preserving oni-app-takeover-test- prefix.
+d0ef07d09e	take	perf(shared): avoid a second Node diagnostic report on Linux startup (#54960)
+34738df6ff	take	perf(server): skip local time zone lookups on idle scheduler ticks (#54963)
+74a760e0f1	take	Preserved React Compiler-safe updater callback in setSnoozeGateClock alongside snoozeGateKey optimization.
+57761ea1b2	take	perf(client-runtime): skip rebuilding ordered rows when replay appends an item (#54970)
+f18e158e52	take	Ported PowerShell setup script exit-code tracking with * variable names.
+6d4264cdb8	take	Kept all Onicode punctuatedHeadings cases alongside upstream bold/code heading case.
+20a59d354f	take	fix(web): a right-to-left linked environment name reads in order in Settings (#54983)
+4c2519d0d4	take	Clean port of last-file-change handoff retention.
+38e18bde99	skip	--reason Adopt-vs-Keep: Onicode ExpandedImageDialog already uses redesigned ZoomableImage + top media-control bar + bottom role=toolbar pill with ~/icons.
+c8925d4552	take	Dropped mobile-nitro; applied 1-line replace:true removal to classic RN ThreadPullRequestsSheet.tsx.
+4f1fe68843	take	fix(server): an old gate script no longer skips an edited task (#54981)
+f4f8eb90b8	take	fix(server): respect workspace search filters while indexing (#54999)
+b8650b548c	take	Ported reportedByRunId contract & ProviderEventIngestor (with ServerConfig.layerTest provideMerge in test); adapted findLatestTaskList running-step normalization into shared packages/shared/src/orchestrationV2TaskList.ts (fixing both desktop and mobile while keeping latestTaskListPlan unchanged for server paging).
+af958dc882	skip	Already solved in Onicode shared C++ oni_terminal_core.cpp FormatSelection (GHOSTTY_FORMATTER_OPT_UNWRAP = true); upstream VTTerminalViewport.swift does not exist.
+421ccb9021	take	Adapted promptLinks.test.ts: excluded archived projects and kept explicit null archivedAt coverage with aislopware/onicode fixtures
+0b9d4c1d95	take	Preserved Onicode savingIndexes, beginSaveImage, endGallerySave, onDraw, and Pictures/Onicode paths
+3c7cb963a7	skip	ImportProjectsSection does not exist in Onicode ProjectsSettings.tsx
+fc9d1b57cf	take	Adapted mobile-nitro voice model delete to classic RN VoiceModelSection.tsx (ThreadSwipeable + long-press + accessibilityActions + scope/link-aware Dialog.confirm) and merged 11-locale i18n keys
+841975a4c3	take	Kept LinkSeveralEnvironmentsDialog import alongside textDirection
+5e27f62a6e	take	Kept Onicode regression cases alongside upstream bare root cases
+3d8b10a604	take	fix(shared): keep decimal prices in their columns in semicolon CSV previews (#55028)
+1221c5787c	take	Preserved opacity 0.85, streamingConfig, threadId/messageId (fixing renderReasoning citationSource mismatch), React Compiler-safe showToast updater, and 11-locale Copy thought key
+9e1d5c222b	take	Dropped removed mobile-nitro files and preserved selectEnvironments in apps/web/src/state/usage.ts
+1d0167c631	take	Omitted isElectron prop and Sidebar.tsx hunk (Onicode desktop is always Electron)
+00c700e8b9	take	Dropped mobile-nitro files; preserved workspaceMutationIdAtom, urlRevision, projectFaviconResource, and assetFileRevisionKey
+b0b9458794	take	Kept single-channel resolveMirrorVersion (no nightly) and onicode mirror URL in update.test.ts
+e206941f45	take	fix(web): a right-to-left machine name reads in order in provider setup (#55027)
+7fe1398614	take	fix(shared): preview Git config files and CODEOWNERS attachments as text (#55041)
+172f92bb1c	skip	Removed apps/mobile-nitro surface; classic RN ComposerCamera.tsx already renders overlay CameraPanel
+b065fd8c25	take	fix(shared): count go.work.sum, MODULE.bazel.lock and pixi.lock as generated in diffs (#55031)
+81100db245	skip	Removed apps/mobile-nitro and nitro-ui-renderer patch; classic RN uses LegendList shelf anchor
+a57c2c9ca5	skip	Removed apps/mobile-nitro surface; classic RN ThreadDetailScreen/ThreadComposer use distinct layout
+d34f179498	take	fix(server): keep-awake holds while background subagents outlive their turn (#55053)
+9171489b54	take	fix(shared): count pip requirements/*.txt and dev/test-requirements.txt as code (#55036)
+6a1b5f00d5	take	Adopt-vs-Keep: preserved Onicode linear-time parseInlineGrepMatch and ported upstream ripgrep context-line guard
+fa870f6098	take	Omitted hostedPairing/hostedAppUrl, kept Onicode continue-elsewhere menu item and onicode CLI in thread-sidebar.md, updated 11-locale web i18n keys
+c665700549	take	Kept Onicode Schema/TestClock/contracts imports alongside ChildProcessSpawner
+8b3ebb8721	take	Omitted stageClerkPasskeyNativeBinaries (Clerk removed); preserved Onicode resolveBuildOptions tests alongside GVS guard tests
+12de944f25	take	Dropped 10 mobile-nitro files; moved resolveThreadListV2SwipeActions and swipe preference helpers into packages/client-runtime/src/state/threadList.ts; preserved threadTitleText, providerInstance, PullRequestListControls, and 11-locale i18n keys
+8513fc2efc	take	Dropped removed mobile-nitro files; applied all 3 classic RN files cleanly
+4819838c06	take	perf(server): stored agent events skip a second full decode (#55066)
+7a42ea8c94	skip	Retired PR #968 surface: t3-code__tool_call MCP proxy does not exist in Onicode (uses Bun Unified Code Mode)
+f044320ed9	take	perf(client-runtime): place history gap seams in one pass (#55069)
+02f7515905	skip	Adopt-vs-Keep: Onicode movedThreadCopyKeys already short-circuits via threads.some() with fewer allocations
+2ea79423b0	take	Resolved reviewCommentSelection.ts block loop cleanly with oni-context:// URIs
+59337be061	take	Adopted heading/checks/meta compact focus ring styling cleanly
+d941bc89d7	skip	Removed apps/mobile-nitro surface; classic RN already routes remote audio away from image embeds
+f0378d9fbf	take	Moved Onicode inline ThreadDetailsControl toggle above expanded list
+f16f82a2cf	take	perf(client-runtime): skip interleaving history pages that share no rows (#55082)
+8f36f38c16	skip	Removed apps/mobile-nitro surface; classic RN ThreadFeed uses recycleItems=false with stable keys
+f1fd93f684	take	Applied cleanly; preserved SidebarChromeHeader without isElectron and verified React Compiler sidebar render isolation test
+bff7bcd14b	take	Preserved Onicode combining-mark \p{M}* lookbehind alongside (?:TS|CS)\d+:
+4d50ab0779	take	fix(shared): keep AltGr ASCII input from firing unmodified shortcuts (#47435)
+9f99c263ec	take	Placed interval restart-retry branch inside Onicode skipMissedCatchUp guard
+247b72b71b	take	Adapted ZoomableImage mounted guard and test props to Onicode refactored ZoomableImage API
+d18fcd3e25	take	fix(web): repeated emphasis openers in the composer pair with the nearest closer (#55089)
+7ef192bbd7	take	feat(web): show the machine and workspace on separate rows in thread details (#55046)
+cf3804b242	take	perf(server): project-scoped thread searches use the project index (#55088)
+f492c28a59	take	Hybrid Adopt-vs-Keep: kept Onicode icon-in-footer placement, kind-specific ~/icons, controlled popover + mobile close, Hardware settings link, SidebarSyncAttentionBadge; adopted accessible dismiss group ghost buttons, PopoverPopup width=md, wrap-anywhere title, agent truncation, and tight-width footer guards
+d6f205312c	skip	Adopt-vs-Keep: Onicode already uses IDLE_SIDEBAR_SORTING_STRATEGY in Sidebar.drag.ts + Sidebar.tsx preserving Sidebar React Compiler memoization
+cdbe14b522	take	perf(server): commit diffs open with one fewer git spawn (#55095)
+094af77839	take	Kept Onicode up.test.ts cases alongside multiline punctuation key test with ONICODE_LAN
+80eaf356b2	take	Kept IconComponent from ~/icons and showFrom handoff guard
+50f5f49385	take	Adopted upstream single-row AttemptFoldTimelineRow layout and aria-describedby cleanly
+a81d67db26	take	fix(vcs): reuse a linked worktree's index scan between clean-head checks (#55076)
+0b1547017a	take	fix(web): show model switches under the message that changed models (#53249)
+e990a8e8df	take	Adopt-vs-Keep: kept Onicode @onicode/shared/String graphemeFloor instead of creating graphemePrefix.ts; wired workflows/labels.ts and WireProjection.ts to graphemeFloor and added Myanmar U+102B test
+92bb752412	take	perf(server): skip loading results when workflows call runs() (#55099)
+a64476e714	take	Kept Onicode agy CLI tests alongside upstream idea.sh test with oni-idea-sh- prefix
+e6169f05a8	take	Dropped mobile-nitro hunk and remapped t3-review-diff to oni-review-diff/ios/OniReviewDiffView.swift
+fc42d986a7	take	perf(client-runtime): unchanged threads keep their inbox sort keys (#55104)
+7fc9303169	take	fix(shared): paths with # or ? in a name no longer open a cut-off path (#55092)
+1a89c8f364	skip	Removed apps/mobile-nitro surface; classic RN already implements 1s-debounced AVAudioSession notifyOthersOnDeactivation in videoAudioSession.ts + OniNativeControlsModule.swift
+39f58555b6	take	Dropped removed mobile-nitro file; kept Onicode contracts mock and adapted providers-codex.md to task-heading layout
+3edf5c014f	take	fix(web): refresh inline review pagination when a new reply starts another page (#45679)
+3f8d8df3c0	take	Imported CheckIcon from ~/icons and preserved Onicode focus-visible:outline-ring-inset and Capy hover tokens
+7c1dad4eaf	take	fix(web): group the machine picker and move-thread actions in one card (#53624)

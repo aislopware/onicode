@@ -1307,4 +1307,33 @@ it.layer(NodeServices.layer)("AntigravitySessionGc", (it) => {
         expect(NodeFS.existsSync(fam.dbPath)).toBe(true);
       }),
   );
+
+  it.effect(
+    "computeAntigravityDbFingerprint treats empty -wal as absent and includes non-empty -wal",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-gc-fp-wal-" });
+        const dbPath = path.join(root, "session.db");
+        const walPath = `${dbPath}-wal`;
+        yield* Effect.promise(() =>
+          writeConversationDb({ dbPath, mtimeMs: NOW_MS - 20 * DAY_MS, withSidecars: false }),
+        );
+
+        const withoutWal = yield* Effect.promise(() => computeAntigravityDbFingerprint(dbPath));
+        expect(withoutWal).toMatch(/\/-$/);
+
+        yield* Effect.promise(() => NodeFSP.writeFile(walPath, ""));
+        const withEmptyWal = yield* Effect.promise(() => computeAntigravityDbFingerprint(dbPath));
+        expect(withEmptyWal).toBe(withoutWal);
+
+        yield* Effect.promise(() => NodeFSP.writeFile(walPath, "wal-commit-bytes"));
+        const withNonEmptyWal = yield* Effect.promise(() =>
+          computeAntigravityDbFingerprint(dbPath),
+        );
+        expect(withNonEmptyWal).not.toBe(withoutWal);
+        expect(withNonEmptyWal).toMatch(/\/16:/);
+      }),
+  );
 });

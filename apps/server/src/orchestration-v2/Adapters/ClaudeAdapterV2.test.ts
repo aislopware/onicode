@@ -4922,7 +4922,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       >;
     readonly environment?: NodeJS.ProcessEnv;
     readonly onSessionInit?: (cwd: string) => Effect.Effect<void>;
-    readonly subagentLaunchToolUseId?: string;
+    readonly subagentLaunchToolUseId?:
+      | string
+      | ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape["subagentLaunchToolUseId"];
     readonly subagentModel?: string;
     readonly nativeSessionId?: string;
     readonly settings?: ClaudeSettings;
@@ -5155,7 +5157,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               };
             }),
           forkSession: options?.forkSession ?? (() => Effect.die("unused forkSession")),
-          subagentLaunchToolUseId: () => Effect.succeed(options?.subagentLaunchToolUseId ?? null),
+          subagentLaunchToolUseId: (input) =>
+            typeof options?.subagentLaunchToolUseId === "function"
+              ? options.subagentLaunchToolUseId(input)
+              : Effect.succeed(options?.subagentLaunchToolUseId ?? null),
           subagentModel: () => Effect.succeed(options?.subagentModel ?? null),
           assertComplete: Effect.void,
         },
@@ -5586,16 +5591,19 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       // A notice waits for the subagent the turn is running; it does not cut that work loose.
       yield* steer("agent");
       yield* startSubagent("steer-after-notice", "00000000-0000-4000-8000-000000039529");
+      yield* TestClock.adjust("3 seconds");
       assert.strictEqual(yield* Queue.size(moved), 0);
       yield* seen("steer-after-notice-task");
       assert.strictEqual(subagentBackground("steer-after-notice-task"), undefined);
       yield* steer("user");
+      yield* TestClock.adjust("0 seconds");
       assert.deepEqual(yield* Queue.takeAll(moved), [
         "steer-foreground-tool",
         "steer-after-notice-tool",
       ]);
       // Claude starts each subagent as its tool call finishes streaming, which can be after the steer.
       yield* startSubagent("steer-late", "00000000-0000-4000-8000-000000039530");
+      yield* TestClock.adjust("3 seconds");
       assert.strictEqual(yield* Queue.take(moved), "steer-late-tool");
       // The parent reads the steer while they run, so it no longer waits on them.
       yield* seen("steer-late-task");
@@ -5644,6 +5652,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           }),
         );
       yield* startSubagent("waits-first", "00000000-0000-4000-8000-000000039541");
+      yield* TestClock.adjust("3 seconds");
       const steer = yield* Effect.forkScoped(
         harness.runtime.steerTurn({
           threadId: harness.threadId,
@@ -5662,13 +5671,315 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           },
         }),
       );
-      assert.strictEqual(yield* Queue.take(moved), "waits-first-tool");
-      // The steer is not registered yet, so nothing but its own second pass can see this one.
-      yield* startSubagent("waits-second", "00000000-0000-4000-8000-000000039542");
-      yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(steer);
+      yield* TestClock.adjust("0 seconds");
+      assert.strictEqual(yield* Queue.take(moved), "waits-first-tool");
+      // A subagent that starts while an earlier move is still in flight moves once its grace window passes.
+      yield* startSubagent("waits-second", "00000000-0000-4000-8000-000000039542");
+      yield* TestClock.adjust("3 seconds");
       assert.strictEqual(yield* Queue.take(moved), "waits-second-tool");
+      yield* Deferred.succeed(release, undefined);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "marks legacy Task subagents as backgrounded regardless of whether tool_use or task_started precedes the steer",
+    () =>
+      Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const moved = yield* Queue.unbounded<string>();
+        const harness = yield* makeWakeHarnessWithOptions({
+          backgroundTasks: (toolUseId) => Queue.offer(moved, toolUseId).pipe(Effect.as(true)),
+        });
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("steer-legacy-task-subagents"),
+          text: "Run legacy Task subagents.",
+          attachments: [],
+        });
+        yield* harness.runtime.startTurn(input);
+        const emitTaskToolUse = (name: string, uuid: string) =>
+          harness.offerAndWait(
+            claudeSdkFrame({
+              type: "assistant",
+              uuid,
+              session_id: WAKE_NATIVE_SESSION,
+              parent_tool_use_id: null,
+              message: {
+                id: `msg_${name}`,
+                type: "message",
+                role: "assistant",
+                model: "claude-sonnet-4-6",
+                content: [
+                  {
+                    type: "tool_use",
+                    id: `${name}-tool`,
+                    name: "Task",
+                    input: { description: `Run ${name}`, prompt: "Audit." },
+                  },
+                ],
+              },
+            }),
+          );
+        const emitTaskStarted = (name: string, uuid: string, isBackgrounded = false) =>
+          harness.offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              subtype: "task_started",
+              task_id: `${name}-task`,
+              tool_use_id: `${name}-tool`,
+              description: `Run ${name}`,
+              subagent_type: "general-purpose",
+              is_backgrounded: isBackgrounded,
+              task_type: "local_agent",
+              prompt: "Audit.",
+              uuid,
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+        const subagentBackground = (taskId: string) => {
+          const event = harness.events.findLast(
+            (candidate) =>
+              candidate.type === "turn_item.updated" &&
+              candidate.turnItem.type === "subagent" &&
+              candidate.turnItem.nativeItemRef?.nativeId === taskId,
+          );
+          return event?.type === "turn_item.updated" && event.turnItem.type === "subagent"
+            ? event.turnItem.background
+            : "missing";
+        };
+
+        // 1. Legacy Task whose task_started arrived before the steer, plus one already backgrounded.
+        yield* emitTaskToolUse("legacy-before", "00000000-0000-4000-8000-000000039551");
+        yield* emitTaskStarted("legacy-before", "00000000-0000-4000-8000-000000039552", false);
+        yield* emitTaskToolUse("legacy-already-bg", "00000000-0000-4000-8000-000000039553");
+        yield* emitTaskStarted("legacy-already-bg", "00000000-0000-4000-8000-000000039554", true);
+        yield* harness.until(() => subagentBackground("legacy-already-bg-task") === true);
+        assert.strictEqual(subagentBackground("legacy-before-task"), undefined);
+
+        yield* TestClock.adjust("3 seconds");
+        yield* harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: input.runId,
+          providerThread: harness.providerThread,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeTurnId: `turn:${input.attemptId}`,
+          }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("steer-legacy-task"),
+            text: "Focus on the hotfix.",
+            attachments: [],
+          },
+        });
+        yield* TestClock.adjust("0 seconds");
+        assert.deepEqual(yield* Queue.takeAll(moved), ["legacy-before-tool"]);
+        yield* harness.until(() => subagentBackground("legacy-before-task") === true);
+
+        // 2. Legacy Task whose tool_use arrives while the steer is already pending, before task_started.
+        yield* emitTaskToolUse("legacy-race", "00000000-0000-4000-8000-000000039555");
+        yield* TestClock.adjust("1 second");
+        yield* emitTaskStarted("legacy-race", "00000000-0000-4000-8000-000000039556", false);
+        yield* harness.until(() => subagentBackground("legacy-race-task") === undefined);
+        yield* TestClock.adjust("2 seconds");
+        assert.deepEqual(yield* Queue.takeAll(moved), ["legacy-race-tool"]);
+        yield* harness.until(() => subagentBackground("legacy-race-task") === true);
+
+        // 3. Legacy Task moved AND settled by its async tool_result before task_started arrives (Order 4).
+        yield* emitTaskToolUse("legacy-before-start", "00000000-0000-4000-8000-000000039557");
+        yield* TestClock.adjust("3 seconds");
+        assert.deepEqual(yield* Queue.takeAll(moved), ["legacy-before-start-tool"]);
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "user",
+            uuid: "00000000-0000-4000-8000-000000039558",
+            session_id: WAKE_NATIVE_SESSION,
+            parent_tool_use_id: null,
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: "legacy-before-start-tool",
+                  content: "Async agent launched successfully.",
+                  is_error: false,
+                },
+              ],
+            },
+          }),
+        );
+        yield* emitTaskStarted(
+          "legacy-before-start",
+          "00000000-0000-4000-8000-000000039559",
+          false,
+        );
+        yield* harness.until(() => subagentBackground("legacy-before-start-task") === true);
+        yield* TestClock.adjust("3 seconds");
+        assert.strictEqual(yield* Queue.size(moved), 0);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "serializes legacy Task onMoved with task_started lookup and survives async tool_result settlement",
+    () =>
+      Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const moved = yield* Queue.unbounded<string>();
+        const lookupEntered = yield* Deferred.make<void>();
+        const releaseLookup = yield* Deferred.make<void>();
+        const inflightMoveStarted = yield* Deferred.make<void>();
+        const releaseInflightMove = yield* Deferred.make<void>();
+        const harness = yield* makeWakeHarnessWithOptions({
+          backgroundTasks: (toolUseId) =>
+            Effect.gen(function* () {
+              yield* Queue.offer(moved, toolUseId);
+              if (toolUseId === "legacy-settled-inflight-tool") {
+                yield* Deferred.succeed(inflightMoveStarted, undefined);
+                yield* Deferred.await(releaseInflightMove);
+              }
+              return true;
+            }),
+          subagentLaunchToolUseId: ({ agentId }) =>
+            agentId === "legacy-lookup-race-task"
+              ? Deferred.succeed(lookupEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseLookup)),
+                  Effect.as(null),
+                )
+              : Effect.succeed(null),
+        });
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("steer-legacy-task-races"),
+          text: "Run legacy Task race scenarios.",
+          attachments: [],
+        });
+        yield* harness.runtime.startTurn(input);
+        const emitTaskToolUse = (name: string, uuid: string) =>
+          harness.offerAndWait(
+            claudeSdkFrame({
+              type: "assistant",
+              uuid,
+              session_id: WAKE_NATIVE_SESSION,
+              parent_tool_use_id: null,
+              message: {
+                id: `msg_${name}`,
+                type: "message",
+                role: "assistant",
+                model: "claude-sonnet-4-6",
+                content: [
+                  {
+                    type: "tool_use",
+                    id: `${name}-tool`,
+                    name: "Task",
+                    input: { description: `Run ${name}`, prompt: "Audit." },
+                  },
+                ],
+              },
+            }),
+          );
+        const taskStartedFrame = (name: string, uuid: string) =>
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_started",
+            task_id: `${name}-task`,
+            tool_use_id: `${name}-tool`,
+            description: `Run ${name}`,
+            subagent_type: "general-purpose",
+            is_backgrounded: false,
+            task_type: "local_agent",
+            prompt: "Audit.",
+            uuid,
+            session_id: WAKE_NATIVE_SESSION,
+          });
+        const subagentBackground = (taskId: string) => {
+          const event = harness.events.findLast(
+            (candidate) =>
+              candidate.type === "turn_item.updated" &&
+              candidate.turnItem.type === "subagent" &&
+              candidate.turnItem.nativeItemRef?.nativeId === taskId,
+          );
+          return event?.type === "turn_item.updated" && event.turnItem.type === "subagent"
+            ? event.turnItem.background
+            : "missing";
+        };
+
+        yield* harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: input.runId,
+          providerThread: harness.providerThread,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeTurnId: `turn:${input.attemptId}`,
+          }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("steer-legacy-races"),
+            text: "Switch to hotfix.",
+            attachments: [],
+          },
+        });
+
+        // A. backgroundTasks resolves while task_started is suspended inside recoverResumedClaudeSubagent.
+        yield* emitTaskToolUse("legacy-lookup-race", "00000000-0000-4000-8000-000000039561");
+        yield* TestClock.adjust("1 second");
+        const taskStartedFiber = yield* Effect.forkScoped(
+          harness.offerAndWait(
+            taskStartedFrame("legacy-lookup-race", "00000000-0000-4000-8000-000000039562"),
+          ),
+        );
+        yield* Deferred.await(lookupEntered);
+        // Trigger backgroundTasks while task_started holds sdkMessageLock during subagentLaunchToolUseId.
+        yield* TestClock.adjust("2 seconds");
+        assert.strictEqual(yield* Queue.take(moved), "legacy-lookup-race-tool");
+        // Release recoverResumedClaudeSubagent; onMoved acquires sdkMessageLock after task_started registers taskId.
+        yield* Deferred.succeed(releaseLookup, undefined);
+        yield* Fiber.join(taskStartedFiber);
+        yield* harness.until(() => subagentBackground("legacy-lookup-race-task") === true);
+        yield* TestClock.adjust("3 seconds");
+        assert.strictEqual(yield* Queue.size(moved), 0);
+
+        // B. Async tool_result settles context.toolCalls while backgroundTasks is in flight.
+        yield* emitTaskToolUse("legacy-settled-inflight", "00000000-0000-4000-8000-000000039563");
+        yield* harness.offerAndWait(
+          taskStartedFrame("legacy-settled-inflight", "00000000-0000-4000-8000-000000039564"),
+        );
+        yield* harness.until(
+          () => subagentBackground("legacy-settled-inflight-task") === undefined,
+        );
+        yield* TestClock.adjust("3 seconds");
+        yield* Deferred.await(inflightMoveStarted);
+        assert.strictEqual(yield* Queue.take(moved), "legacy-settled-inflight-tool");
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "user",
+            uuid: "00000000-0000-4000-8000-000000039565",
+            session_id: WAKE_NATIVE_SESSION,
+            parent_tool_use_id: null,
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: "legacy-settled-inflight-tool",
+                  content: "Async agent launched successfully.",
+                  is_error: false,
+                },
+              ],
+            },
+          }),
+        );
+        yield* Deferred.succeed(releaseInflightMove, undefined);
+        yield* harness.until(() => subagentBackground("legacy-settled-inflight-task") === true);
+        yield* TestClock.adjust("3 seconds");
+        assert.strictEqual(yield* Queue.size(moved), 0);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each(["queued", "reading"] as const)(
@@ -7623,18 +7934,26 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       title: "does not warn about a steer on a CLI that never echoes prompt uuids",
     },
     {
+      readBy: "started",
+      echoes: true,
+      sender: "user",
+      endsBy: "stop",
+      title: "leaves a command alone once Claude has read the steer",
+    },
+    {
       readBy: "assistant",
       echoes: true,
       sender: "user",
       endsBy: "stop",
-      title: "does not warn about a steer Claude read before Stop",
+      title: "lets Claude read a steer after moving its foreground command to the background",
     },
     {
       readBy: "none",
       echoes: true,
       sender: "notice",
       endsBy: "stop",
-      title: "does not warn about a notice Claude never read before Stop",
+      title:
+        "does not warn about or background commands for a notice Claude never read before Stop",
     },
     {
       readBy: "none",
@@ -7660,9 +7979,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     },
   ] as const)("$title", ({ readBy, echoes, sender, endsBy }) =>
     Effect.gen(function* () {
+      const toolUseId = "toolu-unread-steer-bash";
+      const moves: string[] = [];
       const harness = yield* makeWakeHarnessWithOptions({
         close: (sdkMessages) => Queue.shutdown(sdkMessages),
         freshQueueOnReopen: true,
+        backgroundTasks: (id) =>
+          Effect.sync(() => {
+            moves.push(id);
+            return moves.length === 2;
+          }),
       });
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const firstInput = makeClaudeTestTurnInput({
@@ -7693,7 +8019,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             content: [
               {
                 type: "tool_use",
-                id: "toolu-unread-steer-bash",
+                id: toolUseId,
                 name: "Bash",
                 input: { command: "curl http://127.0.0.1:9/hang" },
               },
@@ -7701,20 +8027,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           },
         }),
       );
-      // Past task_started the CLI queues a steer until the call returns.
-      yield* harness.offerAndWait(
-        claudeSdkFrame({
-          type: "system",
-          subtype: "task_started",
-          task_id: "task-unread-steer-bash",
-          tool_use_id: "toolu-unread-steer-bash",
-          description: "Slow curl",
-          is_backgrounded: false,
-          task_type: "local_bash",
-          uuid: "00000000-0000-4000-8000-000000015702",
-          session_id: WAKE_NATIVE_SESSION,
-        }),
-      );
+      yield* TestClock.adjust("2 seconds");
       const steerText = "Codeword: PELICAN. Remember it, I will ask for it later.";
       const steer = harness.runtime.steerTurn({
         threadId: harness.threadId,
@@ -7745,6 +8058,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.deepEqual(steered, echoes ? { awaitsRead: true } : undefined);
       const steerUuid = harness.offeredMessages.at(-1)?.uuid;
       assert.isDefined(steerUuid);
+      assert.equal(harness.offeredMessages[1]?.priority, "next");
       if (endsBy === "result") {
         // Only Claude's echo or start of the notice says it was read; a result that names no
         // prompt leaves it pending, for the orchestrator to queue again.
@@ -7756,14 +8070,46 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.deepEqual(steerStatuses(), ["pending"]);
         return;
       }
+      yield* TestClock.adjust(999);
+      assert.deepEqual(moves, []);
+      if (readBy === "started") {
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "command_lifecycle",
+            command_uuid: steerUuid!,
+            state: "started",
+            uuid: "00000000-0000-4000-8000-000000015704",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+      }
+      // The first move can race task registration three seconds after the tool call.
+      // Notices never background foreground work.
+      yield* TestClock.adjust(1);
+      assert.deepEqual(moves, readBy === "started" || sender === "notice" ? [] : [toolUseId]);
+      yield* harness.offerAndWait(
+        claudeSdkFrame({
+          type: "system",
+          subtype: "task_started",
+          task_id: "task-unread-steer-bash",
+          tool_use_id: toolUseId,
+          description: "Slow curl",
+          is_backgrounded: false,
+          task_type: "local_bash",
+          uuid: "00000000-0000-4000-8000-000000015702",
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+      );
       if (readBy === "assistant") {
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(moves, [toolUseId, toolUseId]);
         yield* harness.offerAndWait(
           claudeSdkFrame({
             type: "assistant",
             uuid: "00000000-0000-4000-8000-000000015703",
             session_id: WAKE_NATIVE_SESSION,
             parent_tool_use_id: null,
-            user_message_uuids: [steerUuid],
+            user_message_uuids: [steerUuid!],
             message: {
               id: "msg_unread_steer_reply",
               type: "message",
@@ -7774,12 +8120,19 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           }),
         );
       }
+      if (readBy === "started") {
+        yield* TestClock.adjust("2 seconds");
+        assert.deepEqual(moves, []);
+      }
       const noticesBefore = harness.events.length;
       yield* harness.runtime.interruptTurn({
         providerThread: harness.providerThread,
         providerTurnId,
       });
       assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "interrupted");
+
+      yield* TestClock.adjust("2 seconds");
+      if (readBy === "none") assert.deepEqual(moves, sender === "notice" ? [] : [toolUseId]);
 
       const notices = harness.events
         .slice(noticesBefore)
@@ -9141,7 +9494,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       // Claude last read "Board E1", so the earlier "Board E0" goes again.
       const resent = yield* steer(10, "Created Jira issue PROJ-43", boardE("Board E0"));
       assert.include(resent, "Board E0");
-      // A steer picks its notes after waiting out the subagent moves a compaction may finish in.
+      // A steer sent after compaction resends notes even while a foreground subagent runs,
+      // and schedules moving that subagent to the background after the grace window.
       yield* harness.offerAndWait(
         claudeSdkFrame({
           type: "system",
@@ -9157,11 +9511,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           session_id: WAKE_NATIVE_SESSION,
         }),
       );
-      const steering = yield* Effect.forkScoped(steer(10, "Created Jira issue PROJ-43"));
-      yield* Deferred.await(backgrounding);
       yield* compact("00000000-0000-4000-8000-000000038286");
+      assert.include(yield* steer(10, "Created Jira issue PROJ-43"), "PROJ-43");
+      yield* TestClock.adjust("3 seconds");
+      yield* Deferred.await(backgrounding);
       yield* Deferred.succeed(release, undefined);
-      assert.include(yield* Fiber.join(steering), "PROJ-43");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

@@ -32,6 +32,7 @@ import { WorkLogRow } from "./WorkLog";
 interface WorktreeSetupCardProps {
   environmentId: EnvironmentId;
   snapshot: WorktreeSetupSnapshot;
+  projectRoot?: string | undefined;
   onCancel: (() => void) | null;
   onWorkLocally: (() => void) | null;
   onOpenTerminal: (() => void) | null;
@@ -279,9 +280,22 @@ function OutputTail({ lines, failed }: { lines: ReadonlyArray<string>; failed: b
   );
 }
 
-function SetupDetails({ snapshot }: { snapshot: WorktreeSetupSnapshot }) {
+function SetupDetails({
+  snapshot,
+  projectRoot,
+}: Pick<WorktreeSetupCardProps, "snapshot" | "projectRoot">) {
   return (
     <dl className="mt-1 mb-1.5 ml-8 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+      {projectRoot ? (
+        <>
+          <dt className="text-foreground/80">
+            <T>Project</T>
+          </dt>
+          <dd className="min-w-0 font-mono">
+            <MiddleTruncate value={projectRoot} className="flex" />
+          </dd>
+        </>
+      ) : null}
       {snapshot.branch ? (
         <>
           <dt className="text-foreground/80">
@@ -366,6 +380,7 @@ function CollapsedSummaryRow({
 export function WorktreeSetupCard({
   environmentId,
   snapshot,
+  projectRoot,
   onCancel,
   onWorkLocally,
   onOpenTerminal,
@@ -375,6 +390,9 @@ export function WorktreeSetupCard({
 }) {
   const gt = useGT();
   const running = snapshot.phase === "running";
+  const checkingProject = snapshot.stages.some(
+    (stage) => stage.id === "check-project" && stage.status === "running",
+  );
   const [detailsOpen, setDetailsOpen] = useState(false);
   const setupStage = snapshot.stages.find((stage) => stage.id === "setup-script");
   const showTerminal = onOpenTerminal && setupStage && setupStage.status !== "pending";
@@ -430,20 +448,22 @@ export function WorktreeSetupCard({
             <T>Open terminal</T>
           </Button>
         ) : null}
-        {onWorkLocally ? (
+        {onWorkLocally && !checkingProject ? (
           <Button type="button" size="xs" variant="ghost-muted" onClick={onWorkLocally}>
             <LaptopIcon aria-hidden />
             <T>Work locally</T>
           </Button>
         ) : null}
-        {onCancel && running ? (
+        {onCancel && running && !checkingProject ? (
           <Button type="button" size="xs" variant="ghost-muted" onClick={onCancel}>
             <XIcon aria-hidden />
             <T>Cancel</T>
           </Button>
         ) : null}
       </div>
-      {detailsOpen ? <SetupDetails snapshot={snapshot} /> : null}
+      {detailsOpen ? (
+        <SetupDetails snapshot={snapshot} projectRoot={checkingProject ? projectRoot : undefined} />
+      ) : null}
     </section>
   );
 }

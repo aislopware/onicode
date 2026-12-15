@@ -5,9 +5,11 @@ import { useNavigation } from "@react-navigation/native";
 import {
   cancelEnvironmentSpeechModelDownload,
   installEnvironmentSpeechModel,
+  removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
 } from "@onicode/client-runtime/voice-input";
 import {
+  AuthFilesystemReadScope,
   AuthSettingsWriteScope,
   type EnvironmentId,
   type EnvironmentSpeechModel,
@@ -16,7 +18,7 @@ import {
 import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@onicode/shared/speech";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactNode, useEffect, useState } from "react";
-import { Platform, Text as NativeText, View } from "react-native";
+import { Platform, Text as NativeText, useWindowDimensions, View } from "react-native";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 
@@ -29,7 +31,9 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Progress } from "../../components/ui/Progress";
 import { formatBytes } from "@onicode/client-runtime/byteSize";
-import { useEnvironmentScope } from "../../state/session";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import {
   runSpeech,
   voiceConnectionAtom,
@@ -122,6 +126,30 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
       void run(gt`Could not cancel the download`, () =>
         runSpeech(cancelEnvironmentSpeechModelDownload(connection, model.id)),
       );
+    },
+    remove: (model: EnvironmentSpeechModel) => {
+      if (!ready || !canManage || busy || downloading || model.state !== "installed") return;
+      Dialog.confirm({
+        title: gt`Delete ${{ model: model.name }}?`,
+        message: !readEnvironmentScope(environmentId, AuthFilesystemReadScope)
+          ? gt`This removes the model from ${{ environment: label }}. If it’s linked, the original file stays on disk.`
+          : model.linkedFrom
+            ? gt`${{ environment: label }} will stop using ${{ path: model.linkedFrom }}. The file stays on disk.`
+            : gt`${{ environment: label }} will free ${{ size: formatBytes(model.size, formattingLocale, resolve) }} and need to download it again to use it.`,
+        confirmText: gt({ context: "verb" })`Delete`,
+        destructive: true,
+        onConfirm: () => {
+          if (
+            appAtomRegistry.get(voiceConnectionAtom(environmentId)) !== connection ||
+            !readEnvironmentScope(environmentId, AuthSettingsWriteScope)
+          ) {
+            return;
+          }
+          void run(gt`Could not delete the model`, () =>
+            runSpeech(removeEnvironmentSpeechModel(connection, model.id)),
+          );
+        },
+      });
     },
   };
 }
@@ -244,21 +272,60 @@ export function VoiceModelRow(props: {
   readonly language: string;
 }) {
   const gt = useGT();
+  const { width: windowWidth } = useWindowDimensions();
   const { model, voice, separated } = props;
   const meta = <ModelStats model={model} language={props.language} />;
-  if (model.state === "installed")
-    return (
+  if (model.state === "installed") {
+    const disabled = !voice.canManage || voice.busy || voice.downloading;
+    const deleteLabel = gt({ context: "verb" })`Delete`;
+    const deleteAccessibilityLabel = gt`Delete ${{ model: model.name }}`;
+    const row = (
       <ListChoiceRow
         leading={<DownloadedGlyph />}
         label={model.name}
         description={model.description}
         meta={meta}
         selected={model.active}
-        separated={separated}
-        disabled={!voice.canManage || voice.busy || voice.downloading}
+        separated={false}
+        disabled={disabled}
         onPress={() => voice.select(model)}
+        onLongPress={disabled ? undefined : () => voice.remove(model)}
+        accessibilityActions={
+          disabled ? undefined : [{ name: "delete", label: deleteAccessibilityLabel }]
+        }
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === "delete") voice.remove(model);
+        }}
       />
     );
+    return (
+      <View className={separated ? "border-t border-border-subtle" : ""}>
+        {disabled ? (
+          row
+        ) : (
+          <ThreadSwipeable
+            backgroundColor="transparent"
+            fullSwipeAction="primary"
+            fullSwipeWidth={windowWidth - 32}
+            onDelete={() => voice.remove(model)}
+            primaryAction={{
+              accessibilityLabel: deleteAccessibilityLabel,
+              destructive: true,
+              icon: "trash",
+              label: deleteLabel,
+              onPress: () => voice.remove(model),
+            }}
+            secondaryAction={null}
+            resetKey={model.id}
+            threadKey={`speech-model:${model.id}`}
+            threadTitle={model.name}
+          >
+            {() => row}
+          </ThreadSwipeable>
+        )}
+      </View>
+    );
+  }
   const percent =
     model.downloaded === undefined
       ? undefined

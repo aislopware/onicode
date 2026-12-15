@@ -1,6 +1,7 @@
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import type { UnifiedSettings } from "@onicode/contracts";
 import * as Equal from "effect/Equal";
+import { isStickyModelOption } from "@onicode/shared/model";
 import { useGT, useMessages } from "gt-react";
 import { isAtomCommandInterrupted } from "@onicode/client-runtime/state/runtime";
 import type { Dispatch } from "react";
@@ -236,8 +237,9 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
     }
-    const rememberedOptions =
-      useComposerDraftStore.getState().stickyOptionsByModelByProvider[instanceId]?.[resolvedModel];
+    const rememberedOptions = useComposerDraftStore
+      .getState()
+      .stickyOptionsByModelByProvider[instanceId]?.[resolvedModel]?.filter(isStickyModelOption);
     const threadSelection = activeThread.modelSelection;
     // This pick replaces the stored options, so the thread's own model carries them over.
     const pickOptions =
@@ -250,7 +252,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
               threadSelection,
               { instanceId, model: resolvedModel },
             )
-          ? threadSelection.options
+          ? threadSelection.options?.filter(isStickyModelOption)
           : undefined;
     const nextModelSelection: ModelSelection =
       pickOptions !== undefined && pickOptions.length > 0

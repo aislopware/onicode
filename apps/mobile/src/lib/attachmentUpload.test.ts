@@ -1,10 +1,13 @@
 import { EnvironmentId } from "@onicode/contracts";
+import { shouldRetryThreadOutboxDelivery } from "../state/thread-outbox-model";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "@effect/vitest";
 import { beforeEach, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
   canOperate: true,
+  fileExists: true,
+  fileReadable: true,
   checkHttpOrigin: Symbol("check-http-origin"),
   documentUri: "file:///documents",
   createAssetUrl: vi.fn(),
@@ -15,7 +18,6 @@ const mocks = vi.hoisted(() => ({
   runAtomCommand: vi.fn(),
   readAtom: vi.fn(),
   upload: vi.fn(),
-  fileExists: true,
   writeFile: vi.fn(),
   deleteFile: vi.fn(),
   readBase64: vi.fn(),
@@ -110,6 +112,11 @@ vi.mock("expo-file-system", () => ({
     upload(url: string, options: unknown) {
       return mocks.upload(this.uri, url, options);
     }
+
+    open() {
+      if (!mocks.fileReadable) throw new Error("EACCES: permission denied");
+      return { close() {} };
+    }
   },
   Paths: {
     cache: "file:///cache",
@@ -117,6 +124,7 @@ vi.mock("expo-file-system", () => ({
       return { uri: mocks.documentUri };
     },
   },
+  FileMode: { ReadOnly: "r" },
   UploadType: { BINARY_CONTENT: 0 },
 }));
 
@@ -191,6 +199,8 @@ function removeCallsFor(attachmentId: string): number {
 describe("prepareTurnAttachments", () => {
   beforeEach(() => {
     mocks.canOperate = true;
+    mocks.fileExists = true;
+    mocks.fileReadable = true;
     mocks.documentUri = "file:///documents";
     mocks.createAssetUrl.mockReset();
     mocks.createAssetUrl.mockImplementation((target: unknown) => target);
@@ -521,13 +531,36 @@ describe("prepareTurnAttachments", () => {
       }),
   );
 
-  it.effect("removes pending uploads when the native HTTP request fails", () =>
-    Effect.gen(function* () {
-      mocks.upload.mockResolvedValue({ status: 500, body: "failed", headers: {} });
+  it.effect.each([
+    { exists: true, readable: true, retry: true },
+    { exists: true, readable: false, retry: false },
+    { exists: false, readable: false, retry: false },
+  ])(
+    "retries a native transfer failure only while the local file is readable (exists: $exists, readable: $readable)",
+    ({ exists, readable, retry }) =>
+      Effect.gen(function* () {
+        mocks.fileExists = exists;
+        mocks.fileReadable = readable;
+        mocks.upload.mockRejectedValueOnce(new Error("Unable to upload a file: Connection reset"));
+        const failure = yield* Effect.flip(
+          prepare({ environmentId, attachments: [fileBackedImage], supportsImageUploads: true }),
+        );
+        expect(shouldRetryThreadOutboxDelivery(failure)).toBe(retry);
+        expect(removeCallsFor(MINTED_ID)).toBe(1);
+        expect(mocks.deleteFile).not.toHaveBeenCalled();
+      }),
+  );
 
-      expect(
-        (yield* Effect.flip(prepare({ environmentId, attachments: [file] }))).message,
-      ).toContain("Upload failed for 'report.pdf' (500).");
+  it.effect.each([
+    { status: 429, retry: true },
+    { status: 503, retry: true },
+    { status: 413, retry: false },
+  ])("cleans up the pending upload after HTTP $status (retry: $retry)", ({ status, retry }) =>
+    Effect.gen(function* () {
+      mocks.upload.mockResolvedValueOnce({ status, body: "failed", headers: {} });
+      const failure = yield* Effect.flip(prepare({ environmentId, attachments: [file] }));
+      expect(failure.message).toContain(`Upload failed for 'report.pdf' (${status}).`);
+      expect(shouldRetryThreadOutboxDelivery(failure)).toBe(retry);
       expect(removeCallsFor(MINTED_ID)).toBe(1);
       expect(mocks.runAtomCommand).not.toHaveBeenCalledWith(
         expect.anything(),
@@ -605,6 +638,70 @@ describe("prepareTurnAttachments", () => {
           expect.anything(),
         );
         expect(removeCallsFor(MINTED_ID)).toBe(1);
+      }),
+  );
+
+  it.effect(
+    "does not retry permanent HTTP or missing-file errors just because the filename mentions transport errors",
+    () =>
+      Effect.gen(function* () {
+        const transportNamedFile = {
+          ...file,
+          name: "RpcClientError.log",
+        };
+        mocks.upload.mockResolvedValueOnce({ status: 503, body: "unavailable", headers: {} });
+        const transient = yield* Effect.flip(
+          prepare({ environmentId, attachments: [transportNamedFile] }),
+        );
+        expect(shouldRetryThreadOutboxDelivery(transient)).toBe(true);
+
+        mocks.upload.mockResolvedValueOnce({ status: 413, body: "too large", headers: {} });
+        const permanent = yield* Effect.flip(
+          prepare({ environmentId, attachments: [transportNamedFile] }),
+        );
+        expect(shouldRetryThreadOutboxDelivery(permanent)).toBe(false);
+
+        mocks.fileExists = false;
+        mocks.upload.mockRejectedValueOnce(new Error("file not found: RpcClientError.log"));
+        try {
+          const missing = yield* Effect.flip(
+            prepare({ environmentId, attachments: [transportNamedFile] }),
+          );
+          expect(shouldRetryThreadOutboxDelivery(missing)).toBe(false);
+        } finally {
+          mocks.fileExists = true;
+        }
+      }),
+  );
+
+  it.effect(
+    "retries when the environment disconnects after minting an upload URL, but not when operate scope is lost",
+    () =>
+      Effect.gen(function* () {
+        mocks.readAtom
+          .mockReturnValueOnce(Option.some({ httpBaseUrl: "https://environment.example/" }))
+          .mockReturnValueOnce(Option.none());
+        const disconnected = yield* Effect.flip(prepare({ environmentId, attachments: [file] }));
+        expect(shouldRetryThreadOutboxDelivery(disconnected)).toBe(true);
+        expect(disconnected.message).toContain("not connected");
+        expect(removeCallsFor(MINTED_ID)).toBe(1);
+        expect(mocks.upload).not.toHaveBeenCalled();
+
+        mocks.runAtomCommand.mockImplementationOnce(async () => {
+          mocks.canOperate = false;
+          return {
+            _tag: "Success",
+            value: {
+              attachmentId: MINTED_ID,
+              relativeUrl: "/api/attachments/upload/signed",
+              expiresAt: 1,
+            },
+          };
+        });
+        const forbidden = yield* Effect.flip(prepare({ environmentId, attachments: [file] }));
+        expect(shouldRetryThreadOutboxDelivery(forbidden)).toBe(false);
+        expect(forbidden.message).toContain("cannot upload attachments");
+        expect(mocks.upload).not.toHaveBeenCalled();
       }),
   );
 });

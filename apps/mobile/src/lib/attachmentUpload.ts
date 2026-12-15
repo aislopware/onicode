@@ -1,3 +1,4 @@
+import { ConnectionTransientError } from "@onicode/client-runtime/connection";
 import { resolveAssetUrl } from "@onicode/client-runtime/state/assets";
 import {
   isAssetAttachmentNotFoundFailure,
@@ -207,6 +208,7 @@ async function composerImageAttachmentDataUrl(
 }
 
 const UPLOAD_STALL_CHECK_MS = 10_000;
+const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
 const MISSING_LOCAL_FILE_UPLOAD_ERROR = /\b(?:ENOENT|FileNotFoundException|No such file)\b/i;
 
@@ -224,7 +226,7 @@ async function uploadFileBytes(
   onProgress?: (progress: number) => void,
   onTransportFailure?: () => void,
 ): Promise<void> {
-  const { File, Paths, UploadType } = await import("expo-file-system");
+  const { File, FileMode, Paths, UploadType } = await import("expo-file-system");
   if (signal.aborted) throw new Error("Upload cancelled.");
   if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
     throw new Error(m(msg("This connection cannot upload attachments.")));
@@ -276,21 +278,39 @@ async function uploadFileBytes(
           cause,
         });
       }
+      // A file that exists but cannot be read fails the same way on every attempt.
+      try {
+        file.open(FileMode.ReadOnly).close();
+      } catch {
+        throw new Error(m(msg("This attachment is no longer available. Attach the file again.")), {
+          cause,
+        });
+      }
       onTransportFailure?.();
-      // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
-      throw new Error(
-        m(msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`),
+      // Native rejections carry localized platform error dumps; keep the send at the head of the outbox.
+      throw Object.assign(
+        new ConnectionTransientError({
+          reason: "transport",
+          detail: m(
+            msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`,
+          ),
+        }),
         { cause },
       );
     } finally {
       clearTimeout(stallTimer);
     }
     if (result.status < 200 || result.status >= 300) {
-      throw new Error(
-        m(
-          msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`,
-        ),
+      const detail = m(
+        msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`,
       );
+      if (RETRYABLE_UPLOAD_STATUSES.has(result.status)) {
+        throw new ConnectionTransientError({
+          reason: "remote-unavailable",
+          detail,
+        });
+      }
+      throw new Error(detail);
     }
   } finally {
     if (fileUri === undefined && file.exists) file.delete();
@@ -341,7 +361,12 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
     )
   ) {
-    return yield* attachmentUploadError(new Error(m(msg("The environment is not connected."))));
+    return yield* attachmentUploadError(
+      new ConnectionTransientError({
+        reason: "transport",
+        detail: m(msg("The environment is not connected.")),
+      }),
+    );
   }
   const checkHttpOrigin = () => {
     void runAtomCommand(appAtomRegistry, attachmentEnvironment.checkHttpOrigin, environmentId, {
@@ -349,6 +374,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       reportDefect: false,
     });
   };
+  let disconnectedBeforeTransfer = false;
   const result = yield* runAttachmentUploadCycle({
     registry: appAtomRegistry,
     createUploadUrl: attachmentEnvironment.createUploadUrl,
@@ -361,9 +387,11 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       const connection = appAtomRegistry.get(
         environmentSession.preparedConnectionValueAtom(environmentId),
       );
-      return Option.isNone(connection)
-        ? null
-        : resolveAssetUrl(connection.value.httpBaseUrl, relativeUrl);
+      if (Option.isNone(connection)) {
+        disconnectedBeforeTransfer = true;
+        return null;
+      }
+      return resolveAssetUrl(connection.value.httpBaseUrl, relativeUrl);
     },
     transport: (url) =>
       Effect.tryPromise({
@@ -382,9 +410,14 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
     result.step === "resolve-url" &&
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
       ? new Error(m(msg("This connection cannot upload attachments.")))
-      : result.error instanceof Error
-        ? result.error
-        : new Error(m(msg`Upload failed for '${{ name: attachment.name }}'.`)),
+      : result.step === "resolve-url" && disconnectedBeforeTransfer
+        ? new ConnectionTransientError({
+            reason: "transport",
+            detail: m(msg("The environment is not connected.")),
+          })
+        : result.error instanceof Error
+          ? result.error
+          : new Error(m(msg`Upload failed for '${{ name: attachment.name }}'.`)),
   );
 });
 

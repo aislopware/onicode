@@ -292,6 +292,7 @@ overrides:
   '@exodus/bytes': 1.16.0
   mdast-util-math: 3.0.0
   micromark: 4.0.3
+  micromark-extension-gfm-footnote: 2.1.0
   mdast-util-to-hast: 13.2.2
   expo-audio: 58.0.12
   expo-network: 58.0.6
@@ -408,6 +409,7 @@ patchedDependencies:
   knip@6.55.0: 803852b61b8a895f025a4e34275f8ca9b4f4cb368d5f221cde4a033bc0171f68
   mdast-util-math@3.0.0: afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c
   mdast-util-to-hast@13.2.2: 4f2624b703a13e41f89aa25183761df9f40f1b22b3667aae3c6875a9e0d3e055
+  micromark-extension-gfm-footnote@2.1.0: 100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2
   micromark-extension-gfm-table@2.1.2: 2c12521ff3ac86c7e7b6e76d8b4d9470f6bcd8552c948d9dae00e37c9d33af45
   micromark-extension-llm-math@3.1.0: 0ac034238b662e56c3a5bda79d499ff8e2a2bf8b6ac33fc78bfa1e367fffaa25
   micromark@4.0.3: cb79edde7eca83bbcaaafb6ceb7b044b81b987314cde4910823b15257ecada67
@@ -19619,7 +19621,7 @@ snapshots:
       mdast-util-gfm-strikethrough: 2.0.1(supports-color@8.1.1)
       mdast-util-gfm-table: 2.0.1(supports-color@8.1.1)
       mdast-util-gfm-task-list-item: 2.0.1(supports-color@8.1.1)
-      micromark-extension-gfm-footnote: 2.1.0
+      micromark-extension-gfm-footnote: 2.1.0(patch_hash=100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2)
       micromark-extension-gfm-strikethrough: 2.1.0
       micromark-extension-gfm-table: 2.1.2(patch_hash=2c12521ff3ac86c7e7b6e76d8b4d9470f6bcd8552c948d9dae00e37c9d33af45)
       micromark-extension-gfm-task-list-item: 2.1.0
@@ -20849,7 +20851,7 @@ snapshots:
       micromark-util-symbol: 2.0.1
       micromark-util-types: 2.0.3
 
-  micromark-extension-gfm-footnote@2.1.0:
+  micromark-extension-gfm-footnote@2.1.0(patch_hash=100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2):
     dependencies:
       devlop: 1.1.0
       micromark-core-commonmark: 2.0.4
@@ -20892,7 +20894,7 @@ snapshots:
   micromark-extension-gfm@3.0.0:
     dependencies:
       micromark-extension-gfm-autolink-literal: 2.1.0
-      micromark-extension-gfm-footnote: 2.1.0
+      micromark-extension-gfm-footnote: 2.1.0(patch_hash=100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2)
       micromark-extension-gfm-strikethrough: 2.1.0
       micromark-extension-gfm-table: 2.1.2(patch_hash=2c12521ff3ac86c7e7b6e76d8b4d9470f6bcd8552c948d9dae00e37c9d33af45)
       micromark-extension-gfm-tagfilter: 2.0.0

@@ -275,7 +275,8 @@ export async function computeAntigravityDbFingerprint(dbPath: string): Promise<s
   const mainPart = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
   let walPart = "-";
   const walStat = await NodeFSP.lstat(`${dbPath}-wal`).catch(() => undefined);
-  if (walStat !== undefined && !walStat.isSymbolicLink() && walStat.isFile()) {
+  // Match antigravityUsageReader.ts: an empty WAL left by a read-only open holds no commits.
+  if (walStat !== undefined && !walStat.isSymbolicLink() && walStat.isFile() && walStat.size > 0) {
     walPart = `${walStat.size}:${walStat.mtimeMs}:${walStat.ctimeMs}`;
   }
   return `${mainPart}/${walPart}`;

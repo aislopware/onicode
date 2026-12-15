@@ -208,13 +208,18 @@ const identity = (canonicalKey: string, origin?: string): RepositoryIdentity => 
 });
 
 describe("findPromptLinkProjects", () => {
-  it("keeps exact matches in order and never a fork of the repository", () => {
+  it("keeps exact matches in order, never a fork of the repository or an archived project", () => {
     const projects = [
       {
         id: "fork",
         repositoryIdentity: identity("github.com/aislopware/onicode", "github.com/me/onicode"),
       },
       { id: "none", repositoryIdentity: null },
+      {
+        id: "archived",
+        archivedAt: "2026-12-01T00:00:00.000Z",
+        repositoryIdentity: identity("github.com/aislopware/onicode"),
+      },
       { id: "recent", repositoryIdentity: identity("github.com/AislopWare/OniCode") },
       { id: "older", repositoryIdentity: identity("github.com/aislopware/onicode") },
     ];
@@ -223,6 +228,19 @@ describe("findPromptLinkProjects", () => {
     expect(ids("aislopware/onicode")).toEqual(["recent", "older"]);
     expect(ids("me/onicode")).toEqual(["fork"]);
     expect(ids("gitlab/x")).toEqual([]);
+
+    expect(
+      findPromptLinkProjects(
+        [
+          {
+            id: "archived-only",
+            archivedAt: "2026-12-01T00:00:00.000Z",
+            repositoryIdentity: identity("github.com/aislopware/onicode"),
+          },
+        ],
+        github("aislopware/onicode"),
+      ),
+    ).toEqual([]);
   });
 
   it("matches a Bitbucket checkout cloned over its SSH host", () => {
@@ -240,7 +258,7 @@ describe("findPromptLinkProjects", () => {
     ]);
   });
 
-  it("puts open copies before archived ones, keeping recency within each", () => {
+  it("keeps open copies with explicit null archivedAt in recency order and excludes archived ones", () => {
     const projects = [
       {
         id: "archived",
@@ -256,7 +274,7 @@ describe("findPromptLinkProjects", () => {
     ];
     expect(
       findPromptLinkProjects(projects, github("aislopware/onicode")).map((project) => project.id),
-    ).toEqual(["recent", "older", "archived"]);
+    ).toEqual(["recent", "older"]);
   });
 });
 

@@ -32,6 +32,7 @@ import {
 } from "@onicode/contracts";
 import * as NodeUtil from "node:util";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
@@ -1868,6 +1869,7 @@ export const layer = Layer.effect(
         WHERE task_id = ${task.id}
           AND next_run_at IS ${task.nextRunAt}
           AND last_run_at IS ${task.lastRunAt}
+          AND updated_at = ${task.updatedAt}
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
@@ -1879,9 +1881,9 @@ export const layer = Layer.effect(
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
       function* () {
-        const now = yield* localNow;
-        const nowMs = DateTime.toEpochMillis(now);
+        const nowMs = yield* Clock.currentTimeMillis;
         if (yield* dueTasks.isIdle(nowMs)) return;
+        const now = DateTime.setZone(DateTime.makeUnsafe(nowMs), DateTime.zoneMakeLocal());
         const readVersion = yield* dueTasks.version;
         const [next] = yield* sql<{ next_run_at: string | null }>`
         SELECT MIN(next_run_at) AS next_run_at FROM scheduled_tasks
@@ -1982,8 +1984,9 @@ export const layer = Layer.effect(
                   DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot)
                     ? iso(slot)
                     : nextRunAfterRun(task, now);
-                // A one-time run, or a still-due fixed-time slot inside its grace period, commits
-                // its dispatch with an accepted receipt; without one, run it again (unless skipping catch-up).
+                // A one-time run, a still-due fixed-time slot inside its grace period, or an interval
+                // run that was due when it started (not a Run now ahead of it) commits its dispatch
+                // with an accepted receipt; without one, run it again (unless skipping catch-up).
                 const retryAt = skipMissedCatchUp
                   ? Option.none()
                   : next === null && task.enabled && task.schedule.type === "once"
@@ -1994,7 +1997,14 @@ export const layer = Layer.effect(
                         Option.isSome(scheduledNext) &&
                         DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
                       ? Option.some(slot)
-                      : Option.none();
+                      : task.enabled &&
+                          task.schedule.type === "interval" &&
+                          Option.isSome(startedAt) &&
+                          Option.isSome(scheduledNext) &&
+                          DateTime.toEpochMillis(scheduledNext.value) <=
+                            DateTime.toEpochMillis(startedAt.value)
+                        ? scheduledNext
+                        : Option.none();
                 const retry =
                   Option.isSome(retryAt) &&
                   Option.isSome(startedAt) &&
@@ -3265,7 +3275,7 @@ export const layer = Layer.effect(
     const dispatchPending = Effect.fn("ScheduledTaskService.dispatchPendingWebhooks", {
       attributes: routineSpan,
     })(function* () {
-      const now = DateTime.toEpochMillis(yield* localNow);
+      const now = yield* Clock.currentTimeMillis;
       if (yield* pendingWebhooks.isIdle(now)) return;
       const readVersion = yield* pendingWebhooks.version;
       yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'dispatching' WHERE state = 'pending' AND due_at <= ${now}`;
