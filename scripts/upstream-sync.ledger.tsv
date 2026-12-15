@@ -9355,3 +9355,4 @@ a5268f66b0	take	Kept existing fullDetail declaration; translated oxlint directiv
 7c2aab93e2	take	dropped mobile-nitro UsageScreen; bumped USAGE_SCAN_CACHE_VERSION 19->20 (usage-scan-cache-v20.json, claude < 20, kept grok < 19) and synced usageCacheDb.ts CURRENT_SCAN_CACHE_JSON_VERSION to USAGE_SCAN_CACHE_VERSION; applied exact web+mobile i18n JSON delta (+1)
 85f883902e	take	dropped mobile-nitro PullRequestScreen; kept classic RN pullRequestReviewDrafts import and gitCommandErrorMessage; verified PR link tests
 d5b731c2c3	take	dropped mobile-nitro LabsScreen and nitro-only mobile i18n key 45fa5f7cada5d246; applied exact web+mobile i18n deltas
+8b47dc83cf	skip	Onicode pnpm-lock.yaml has no stray standalone @pnpm/exe entry
