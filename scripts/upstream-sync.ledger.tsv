@@ -9975,3 +9975,4 @@ f74c481588	skip	Nitro-only interactive Home Screen widgets (#56238): builds on s
 c03c95b240	skip	Nitro-only Add to Home Screen card (#56597): builds on skipped #4425; classic RN & web only render unsupported stubs (avoids dead LONG_MIGRATION_IDS full-table scan migration 178_HomeWidgetInlineWorkOutput)
 bd409cce88	take	Adapted Pi active-tool subagent guidance to Onicode Code Mode onicodeOrchestrationSections and DEVICE_TOOLS_ENV
 68239d8575	take	fix(test): older-listing totals test no longer flakes when Git reads the folder late (#56769)
+8a7ec2a646	take	fix(test): preview typing test no longer flakes when the blur reaches the server late (#56776)
