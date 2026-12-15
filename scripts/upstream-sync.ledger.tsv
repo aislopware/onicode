@@ -9492,3 +9492,4 @@ e3b850ca5b	skip	Adopt-vs-Keep: Onicode ProjectionStore.listOlderSettledThreads a
 741524d960	take	perf(server): live text deltas match prefixes without startsWith (#55496)
 e99f8bd530	take	Added shared base64Bytes preserving OfficeArchive/fflate (zero JSZip) in extendedDocumentPreview.ts and readImageColorSpace in mediaContent.ts
 fb4c23b6bd	take	fix(web): keep nested items under renumbered composer siblings (#55501)
+939a15fda5	take	perf(web): speed up Find in long syntax-highlighted code blocks (#55505)
