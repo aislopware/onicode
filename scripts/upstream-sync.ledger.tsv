@@ -9357,3 +9357,4 @@ a5268f66b0	take	Kept existing fullDetail declaration; translated oxlint directiv
 d5b731c2c3	take	dropped mobile-nitro LabsScreen and nitro-only mobile i18n key 45fa5f7cada5d246; applied exact web+mobile i18n deltas
 8b47dc83cf	skip	Onicode pnpm-lock.yaml has no stray standalone @pnpm/exe entry
 2a81d47ea6	take	omitted removed feedback_request test; preserved label span classes and simplified answerPreview span class
+6f35d51267	take	fix(desktop): SnapShot setup refuses a taken shortcut in Hyprland Lua configs (#55178)
