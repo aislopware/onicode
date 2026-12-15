@@ -9897,3 +9897,4 @@ a96d2185e8	take	Ported dash shell error line extraction in terminal path links
 b6f4e8d5c1	take	perf(shared): skip frame splitting on notebook lines without redraws (#56609)
 0810bb5270	take	Ported quiet no-speech note preserving Onicode paired destination test cases
 b9b858be02	take	Ported isSelfContainedTitle helper while preserving Onicode single-pass displayedPlanMarkdown API
+52bd814f1c	take	Ported RTF MACROBUTTON extraction bumping DocumentText.VERSION to 46 (coordinated with Waves 126-130 v45)
