@@ -61,6 +61,10 @@ function isSettledTurnItemStatus(status: OrchestrationV2TurnItemStatus): boolean
   );
 }
 
+/** Antigravity subagents park in `idle` between wakes; compact their bodies like settled rows. */
+function isSettledSubagentStatus(status: OrchestrationV2Subagent["status"]): boolean {
+  return isSettledTurnItemStatus(status) || status === "idle";
+}
 function compactSingleLinePreview(value: string, maxChars: number): string {
   let out = "";
   let pendingSpace = false;
@@ -121,7 +125,7 @@ type CompactableSubagent = {
 };
 
 function compactSettledSubagentBodies<T extends CompactableSubagent>(value: T): T {
-  if (!isSettledTurnItemStatus(value.status)) return value;
+  if (!isSettledSubagentStatus(value.status)) return value;
   const hasTitle = Boolean(value.title?.trim());
   const hasFallbackText = Boolean(value.result?.trim() || value.progress?.trim());
   let nextPrompt = value.prompt;
@@ -145,8 +149,13 @@ function compactSettledSubagentBodies<T extends CompactableSubagent>(value: T): 
     value.result.length > COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS
   ) {
     // A long link destination would otherwise fill the preview and cut the text after it.
+    // Slice before regex replacement so 32 KB Antigravity idle results avoid quadratic scans.
+    const prefix =
+      value.result.length > COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS * 16
+        ? value.result.slice(0, COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS * 16)
+        : value.result;
     nextResult = compactSingleLinePreview(
-      value.result.replace(MARKDOWN_LINK, "$1"),
+      prefix.replace(MARKDOWN_LINK, "$1"),
       COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS,
     );
     nextResultOmitted = true;

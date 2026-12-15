@@ -290,6 +290,7 @@ import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementSer
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
 import * as ThreadTitleRefreshService from "./orchestration-v2/ThreadTitleRefreshService.ts";
 import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
+import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
@@ -1191,7 +1192,10 @@ const layerThreadTitleRefreshWorker = Layer.effectDiscard(
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
-  BackgroundCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
+  Orchestrator.OrchestratorV2.pipe(
+    Effect.flatMap((orchestrator) => BackgroundCompactionService.make(orchestrator)),
+    Effect.flatMap((service) => service.start()),
+  ),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
 const layerThreadPullRequestWorker = Layer.effectDiscard(

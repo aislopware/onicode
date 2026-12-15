@@ -5,7 +5,10 @@ import {
   type ChatAttachment,
   type MessageId,
   type ModelSelection,
+  type NodeId,
   NonNegativeInt,
+  type PlanId,
+  type RunId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PendingBackgroundTask,
@@ -2990,6 +2993,7 @@ interface ActiveAcpSubagent {
   // ACP has no interrupted tool status; keep forced interruption across late updates.
   readonly interruptedToolIds: Set<string>;
   readonly runCodeStatuses: Map<string, RunCodeItemStatus>;
+  readonly runCodeResults: Map<string, McpProviderSessions.RunCodeItemEnvelope>;
   /** Subagent tool keys whose settled run_code item status has already been reported via `onRunCodeItemSettled`. */
   readonly recordedRunCodeItemStatuses: Set<string>;
   readonly toolSessionIds: Map<string, string>;
@@ -6487,18 +6491,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           });
           const now = yield* DateTime.now;
           const rawOutput = merged.data.rawOutput ?? merged.data.content;
+          const rawInputRecord = unknownRecord(merged.data.rawInput);
           const mcpToolName =
             mcpIdentity === undefined ? undefined : `${mcpIdentity.server}.${mcpIdentity.tool}`;
           const isRunCode =
             mcpToolName !== undefined && resolveOniMcpToolId(mcpToolName) === RUN_CODE_TOOL_NAME;
+          const mcpOutput =
+            mcpIdentity !== undefined && rawOutput !== undefined
+              ? acpMcpToolCallOutput(rawOutput)
+              : undefined;
+          const resolvedRunCode =
+            isRunCode && mcpOutput !== undefined
+              ? yield* resolveSubagentRunCodeResult(subagent, key, mcpOutput)
+              : undefined;
+          const effectiveOutput =
+            resolvedRunCode?.output ?? (isRunCode ? mcpOutput : undefined) ?? rawOutput;
           const rawToolStatus = toolStatus(merged.status);
           const baseStatus: ProjectedToolStatus = effectiveProjectedStatus ?? rawToolStatus;
           let runCodeStatus: RunCodeItemStatus | undefined;
           if (isRunCode && (baseStatus === "completed" || baseStatus === "failed")) {
-            runCodeStatus =
-              runCodeItemStatus(
-                rawOutput === undefined ? undefined : acpMcpToolCallOutput(rawOutput),
-              ) ?? subagent.runCodeStatuses.get(key);
+            runCodeStatus = runCodeItemStatus(effectiveOutput) ?? subagent.runCodeStatuses.get(key);
             if (runCodeStatus !== undefined) {
               subagent.runCodeStatuses.set(key, runCodeStatus);
             }
@@ -6553,8 +6565,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   })),
               toolName:
                 mcpToolName === undefined ? (merged.title ?? merged.kind ?? "Tool") : mcpToolName,
-              input: merged.data.rawInput ?? null,
-              output: rawOutput ?? null,
+              input:
+                mcpIdentity === undefined
+                  ? (merged.data.rawInput ?? null)
+                  : (mcpIdentity.input ??
+                    unknownRecord(rawInputRecord?.arguments) ??
+                    rawInputRecord ??
+                    {}),
+              output: effectiveOutput ?? null,
             },
           });
           if (
@@ -6741,6 +6759,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const isRunCode =
                 mcpToolName !== undefined &&
                 resolveOniMcpToolId(mcpToolName) === RUN_CODE_TOOL_NAME;
+              const resolvedRunCode =
+                isRunCode && mcpOutput !== undefined
+                  ? yield* resolveSubagentRunCodeResult(subagent, nativeItemId, mcpOutput)
+                  : undefined;
+              const effectiveMcpOutput = resolvedRunCode?.output ?? mcpOutput;
               const rawToolStatus = toolStatus(toolCall.status);
               const baseStatus: ProjectedToolStatus = entry.projectedStatus ?? rawToolStatus;
               const explicitStoppedStatus: "interrupted" | undefined =
@@ -6748,7 +6771,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               let runCodeStatus: RunCodeItemStatus | undefined;
               if (isRunCode && (baseStatus === "completed" || baseStatus === "failed")) {
                 runCodeStatus =
-                  runCodeItemStatus(mcpOutput) ?? subagent.runCodeStatuses.get(nativeItemId);
+                  runCodeItemStatus(effectiveMcpOutput) ??
+                  subagent.runCodeStatuses.get(nativeItemId);
                 if (runCodeStatus !== undefined) {
                   subagent.runCodeStatuses.set(nativeItemId, runCodeStatus);
                 }
@@ -6823,7 +6847,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         unknownRecord(rawInputRecord?.arguments) ??
                         rawInputRecord ??
                         {},
-                      ...(mcpOutput === undefined ? {} : { output: mcpOutput }),
+                      ...(effectiveMcpOutput === undefined ? {} : { output: effectiveMcpOutput }),
                     }
                   : buildAcpStandardToolTurnItem({
                       base,
@@ -7288,6 +7312,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             },
             interruptedToolIds: new Set(),
             runCodeStatuses: new Map(),
+            runCodeResults: new Map(),
             recordedRunCodeItemStatuses: new Set(),
             toolSessionIds: new Map(),
             transcriptEntryFingerprints: new Map(),
@@ -9126,6 +9151,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
          * §3.11: a run_code item shows every image its script attached, which the agent drops from
          * the result it reports, and the envelope its text's header names.
          */
+        const resolveSubagentRunCodeResult = Effect.fnUntraced(function* (
+          subagent: ActiveAcpSubagent,
+          toolKey: string,
+          output: unknown,
+        ) {
+          const taken = subagent.runCodeResults.get(toolKey);
+          if (taken !== undefined) {
+            return { output: runCodeItemOutput(output, taken), envelope: taken };
+          }
+          const execId = readRunCodeEnvelope(output)?.execId;
+          if (typeof execId !== "string") return { output, envelope: undefined };
+          const envelope = yield* mcpSessions.takeRunCodeResult(subagent.task.threadId, {
+            execId: ExecId.make(execId),
+          });
+          if (envelope === undefined) return { output, envelope: undefined };
+          subagent.runCodeResults.set(toolKey, envelope);
+          return { output: runCodeItemOutput(output, envelope), envelope };
+        });
+
         const resolveRunCodeResult = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           toolCallId: string,
@@ -9191,12 +9235,36 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           });
         });
 
+        const planSnapshotsEqual = (
+          left: OrchestrationV2PlanArtifact,
+          right: OrchestrationV2PlanArtifact,
+        ): boolean => {
+          if (left.kind !== right.kind || left.status !== right.status) return false;
+          if (left.kind === "todo_list" && right.kind === "todo_list") {
+            if ((left.explanation ?? undefined) !== (right.explanation ?? undefined)) return false;
+            if (left.steps.length !== right.steps.length) return false;
+            return left.steps.every((step, index) => {
+              const other = right.steps[index];
+              return (
+                other !== undefined &&
+                step.id === other.id &&
+                step.text === other.text &&
+                step.status === other.status &&
+                (step.outcome ?? undefined) === (other.outcome ?? undefined)
+              );
+            });
+          }
+          if (left.kind === "proposed_plan" && right.kind === "proposed_plan") {
+            return left.markdown === right.markdown;
+          }
+          return false;
+        };
+
         const emitPlan = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           update: AcpPlanUpdate,
           sessionScoped: boolean,
         ) {
-          yield* closeTextStreams(context);
           let plans = sessionScoped ? plansBySessionId.get(context.nativeThreadId) : context.plans;
           if (plans === undefined) {
             plans = new Map();
@@ -9206,26 +9274,176 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (update.kind === "removed" && existing === undefined) return;
           const now = yield* DateTime.now;
           let planState = existing;
-          if (planState === undefined) {
-            const nativeItemId = `${context.nativeTurnId}:plan:${encodeURIComponent(update.nativePlanId)}`;
-            planState = {
-              id: yield* idAllocator.allocate.plan({
-                threadId: context.input.threadId,
-                runId: context.input.runId,
-                driver,
-              }),
-              startedAt: now,
-              origin: {
-                runId: context.input.runId,
-                rootNodeId: context.input.rootNodeId,
-                providerThreadId: context.input.providerThread.id,
-                providerTurnId: context.providerTurnId,
-                nativeItemId,
-                ordinal: yield* resolveItemOrdinal(context, nativeItemId),
-              },
-              latest: null,
+          const buildPlan = (
+            base: {
+              readonly id: PlanId;
+              readonly threadId: ThreadId;
+              readonly runId: RunId | null;
+              readonly nodeId: NodeId;
+            },
+            latest: OrchestrationV2PlanArtifact | null,
+          ): OrchestrationV2PlanArtifact | null => {
+            if (update.kind === "removed") {
+              if (latest === null) return null;
+              return { ...latest, status: "superseded" };
+            }
+            if (update.kind === "items") {
+              // A cancelled entry is not outstanding work, and plan steps keep the closed
+              // wire status enum (`pending | running | completed`) with an optional `outcome`
+              // detail for `skipped` / `failed` so shipped mobile builds keep decoding.
+              const steps: ReadonlyArray<OrchestrationV2PlanStep> = update.plan.flatMap(
+                (step, index) =>
+                  step.status === "cancelled"
+                    ? []
+                    : [
+                        {
+                          id: `acp-step-${index + 1}`,
+                          text: nonEmptyText(step.step, `Step ${index + 1}`),
+                          status:
+                            step.status === "inProgress"
+                              ? "running"
+                              : step.status === "completed" ||
+                                  step.status === "skipped" ||
+                                  step.status === "failed"
+                                ? "completed"
+                                : "pending",
+                          ...(step.status === "skipped"
+                            ? { outcome: "skipped" }
+                            : step.status === "failed"
+                              ? { outcome: "failed" }
+                              : {}),
+                        },
+                      ],
+              );
+              const completed =
+                steps.length > 0 &&
+                steps.every((step) => step.status === "completed" && step.outcome !== "failed");
+              return {
+                ...base,
+                status: completed ? "completed" : "active",
+                kind: "todo_list",
+                steps,
+                ...(update.explanation == null ? {} : { explanation: update.explanation }),
+              };
+            }
+            const markdown =
+              update.kind === "markdown"
+                ? update.markdown
+                : update.kind === "file"
+                  ? `Plan file: ${update.uri}`
+                  : `[Unsupported ACP plan content: ${update.contentType}]`;
+            return {
+              ...base,
+              status: "active",
+              kind: "proposed_plan",
+              markdown,
             };
+          };
+          if (planState !== undefined) {
+            const { origin } = planState;
+            const candidate = buildPlan(
+              {
+                id: planState.id,
+                threadId: context.input.threadId,
+                runId: origin.runId,
+                nodeId: providerNodeId(origin.nativeItemId),
+              },
+              planState.latest,
+            );
+            if (candidate === null) return;
+            if (planState.latest !== null && planSnapshotsEqual(planState.latest, candidate)) {
+              return;
+            }
+            yield* closeTextStreams(context);
+            planState.latest = candidate;
+            plans.set(update.nativePlanId, planState);
+            const nodeId = providerNodeId(origin.nativeItemId);
+            const turnItemId = providerTurnItemId(origin.nativeItemId);
+            const planId = planState.id;
+            const nativeItemRef = {
+              driver,
+              nativeId: origin.nativeItemId,
+              strength: "weak" as const,
+            };
+            const plan = candidate;
+            const nodeKind = plan.kind === "todo_list" ? "todo_list" : "plan";
+            // Each ACP plan update is a complete snapshot; nothing later completes the item.
+            yield* emitProviderEvent({
+              type: "node.updated",
+              driver,
+              node: {
+                id: nodeId,
+                threadId: context.input.threadId,
+                runId: origin.runId,
+                parentNodeId: origin.rootNodeId,
+                rootNodeId: origin.rootNodeId,
+                kind: nodeKind,
+                status: "completed",
+                countsForRun: false,
+                providerThreadId: origin.providerThreadId,
+                providerTurnId: origin.providerTurnId,
+                nativeItemRef,
+                runtimeRequestId: null,
+                checkpointScopeId: null,
+                startedAt: planState.startedAt,
+                completedAt: now,
+              },
+            });
+            yield* emitProviderEvent({ type: "plan.updated", driver, plan });
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver,
+              turnItem: {
+                id: turnItemId,
+                threadId: context.input.threadId,
+                runId: origin.runId,
+                nodeId,
+                providerThreadId: origin.providerThreadId,
+                providerTurnId: origin.providerTurnId,
+                nativeItemRef,
+                parentItemId: null,
+                ordinal: origin.ordinal,
+                status: "completed",
+                title: null,
+                startedAt: planState.startedAt,
+                completedAt: now,
+                updatedAt: now,
+                ...(plan.kind === "todo_list"
+                  ? {
+                      type: "todo_list" as const,
+                      planId,
+                      steps: plan.steps,
+                      ...(plan.explanation === undefined ? {} : { explanation: plan.explanation }),
+                    }
+                  : {
+                      type: "proposed_plan" as const,
+                      planId,
+                      markdown: plan.markdown,
+                      streaming: false,
+                    }),
+              },
+            });
+            return;
           }
+          yield* closeTextStreams(context);
+          const nativeItemId = `${context.nativeTurnId}:plan:${encodeURIComponent(update.nativePlanId)}`;
+          planState = {
+            id: yield* idAllocator.allocate.plan({
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              driver,
+            }),
+            startedAt: now,
+            origin: {
+              runId: context.input.runId,
+              rootNodeId: context.input.rootNodeId,
+              providerThreadId: context.input.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemId,
+              ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+            },
+            latest: null,
+          };
           const { origin } = planState;
           const nodeId = providerNodeId(origin.nativeItemId);
           const turnItemId = providerTurnItemId(origin.nativeItemId);
@@ -9235,59 +9453,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             nativeId: origin.nativeItemId,
             strength: "weak" as const,
           };
-          const base = {
-            id: planId,
-            threadId: context.input.threadId,
-            runId: origin.runId,
-            nodeId,
-          } as const;
-          let plan: OrchestrationV2PlanArtifact;
-          if (update.kind === "removed") {
-            if (planState.latest === null) return;
-            plan = { ...planState.latest, status: "superseded" };
-          } else if (update.kind === "items") {
-            // A cancelled entry is not outstanding work, and plan steps have no
-            // cancelled status, so drop it rather than show it as pending.
-            const steps: ReadonlyArray<OrchestrationV2PlanStep> = update.plan.flatMap(
-              (step, index) =>
-                step.status === "cancelled"
-                  ? []
-                  : [
-                      {
-                        id: `acp-step-${index + 1}`,
-                        text: nonEmptyText(step.step, `Step ${index + 1}`),
-                        status:
-                          step.status === "inProgress"
-                            ? "running"
-                            : step.status === "completed"
-                              ? "completed"
-                              : "pending",
-                      },
-                    ],
-            );
-            const completed =
-              update.plan.length > 0 && steps.every((step) => step.status === "completed");
-            plan = {
-              ...base,
-              status: completed ? "completed" : "active",
-              kind: "todo_list",
-              steps,
-              ...(update.explanation == null ? {} : { explanation: update.explanation }),
-            };
-          } else {
-            const markdown =
-              update.kind === "markdown"
-                ? update.markdown
-                : update.kind === "file"
-                  ? `Plan file: ${update.uri}`
-                  : `[Unsupported ACP plan content: ${update.contentType}]`;
-            plan = {
-              ...base,
-              status: "active",
-              kind: "proposed_plan",
-              markdown,
-            };
-          }
+          const plan = buildPlan(
+            {
+              id: planId,
+              threadId: context.input.threadId,
+              runId: origin.runId,
+              nodeId,
+            },
+            null,
+          );
+          if (plan === null) return;
           planState.latest = plan;
           plans.set(update.nativePlanId, planState);
           const nodeKind = plan.kind === "todo_list" ? "todo_list" : "plan";
@@ -10412,6 +10587,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (text !== undefined) {
                 if (text.length > 0) {
                   context.deniedPermissionInPrompt = null;
+                  if (text.trim().length > 0) {
+                    context.cancelledPermissionInPrompt = null;
+                  }
                 }
                 const startsNewAssistantSegment = context.assistant.current === null;
                 if (context.pendingInjectedReport.size > 0) {
@@ -10451,6 +10629,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 .join("\n");
               if (update.sessionUpdate !== "user_message" && text.length > 0) {
                 context.deniedPermissionInPrompt = null;
+                if (update.sessionUpdate === "agent_message" && text.trim().length > 0) {
+                  context.cancelledPermissionInPrompt = null;
+                }
               }
               yield* replaceText(
                 context,
@@ -14118,6 +14299,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (openAgentRequests.size > 0) return true;
           if ((yield* Ref.get(pendingRuntimeRequests)).size > 0) return true;
           for (const tool of context.tools.values()) {
+            if (!isForegroundToolState(context, tool)) continue;
             if (ignoreTool?.(tool) === true) continue;
             const status = toolStatus(tool.status);
             if (status === "pending" || status === "running" || status === "waiting") return true;
@@ -15302,6 +15484,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     runtime.prompt(payload, {
                       dispatched: currentAttempt,
                       released: params.released,
+                      freshTurn: false,
                     }),
                   ),
                 ).pipe(
@@ -15407,6 +15590,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           },
         ): Effect.Effect<void> => {
           const sequence = ++context.promptSequence;
+          const promptDispatchedForSequence = context.promptDispatched;
           context.livePromptWireSequences.add(sequence);
           const superseded = () => context.promptSequence !== sequence;
           const recordPromptDelivery =
@@ -15920,7 +16104,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         ) {
                           rollbackOfferedAppContext(context, settle.appContext);
                         }
-                        if (context.finalized || superseded()) return;
+                        const initialUndispatchedFailure =
+                          sequence === 1 &&
+                          !(yield* Deferred.isDone(promptDispatchedForSequence)) &&
+                          !(yield* Deferred.isDone(context.initialPromptEntered));
+                        if (context.finalized || (superseded() && !initialUndispatchedFailure))
+                          return;
                         const error = Cause.findError(cause);
                         // Exhausted -32603 on a mid-turn steer reverts the steer without killing an
                         // active earlier prompt that is still live on the wire or already finished cleanly.
@@ -16011,7 +16200,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               }
                             : rawPromptError;
                         const promptDropped =
-                          !interrupted && (yield* isInitialPromptDropped(context));
+                          !interrupted &&
+                          (initialUndispatchedFailure || (yield* isInitialPromptDropped(context)));
                         const reportedNetworkRetries =
                           !interrupted && isAcpNetworkOutcomeFailure(promptError)
                             ? Math.max(context.networkResumes, context.networkResumesSpentTotal)
@@ -16595,6 +16785,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const promptOptions = {
               dispatched: context.promptDispatched,
               released: context.foregroundIdle,
+              freshTurn: true,
             };
             context.promptSentAt = yield* Clock.currentTimeMillis;
             if (promptInactivityTimeoutMillis !== undefined) {
@@ -16626,7 +16817,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* followPrompt(
               context,
               (superseded) =>
-                (compactSession === undefined
+                compactSession === undefined
                   ? sendPromptWhenIdle(
                       context,
                       () =>
@@ -16636,7 +16827,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                             initialSequence,
                             runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
                           ).pipe(Effect.forkChild({ startImmediately: true }));
-                          yield* Deferred.succeed(context.initialPromptEntered, undefined);
+                          yield* Effect.raceFirst(
+                            Deferred.await(context.promptDispatched),
+                            Fiber.await(promptFiber).pipe(Effect.asVoid),
+                          );
+                          if (yield* Deferred.isDone(context.promptDispatched)) {
+                            yield* Deferred.succeed(context.initialPromptEntered, undefined);
+                          }
                           return yield* Fiber.join(promptFiber);
                         }),
                       superseded,
@@ -16647,8 +16844,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       Effect.as({
                         stopReason: "end_turn",
                       } satisfies EffectAcpSchema.PromptResponse),
-                    )
-                ).pipe(Effect.ensuring(Deferred.succeed(context.initialPromptEntered, undefined))),
+                    ),
               {
                 generation: promptGeneration,
                 checkPromptOutcome,
@@ -16657,7 +16853,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 appContext: initialAppContext,
                 compactSession,
               },
-            ).pipe(Effect.forkIn(sessionScope));
+            ).pipe(
+              Effect.ensuring(Deferred.succeed(context.initialPromptEntered, undefined)),
+              Effect.forkIn(sessionScope),
+            );
           },
           (effect, turnInput) =>
             effect.pipe(
@@ -18191,6 +18390,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                           cancelUpTo,
                                         );
                                         if (!settledNow) {
+                                          if (!(yield* Deferred.isDone(current.promptDispatched))) {
+                                            return { _tag: "Defer" as const };
+                                          }
                                           const latestBg = yield* readBackgroundSnapshot(current);
                                           if (
                                             latestBg.hasBackgroundWork ||

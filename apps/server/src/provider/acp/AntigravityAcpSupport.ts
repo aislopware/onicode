@@ -924,30 +924,35 @@ export const waitForAntigravityProfileMcpServers = Effect.fn("waitForAntigravity
     const names = yield* readAntigravityProfileMcpNames(profileDirectory);
     if (names.length === 0) return;
 
-    const log = yield* fs.readFileString(logFile).pipe(Effect.option);
-    if (Option.isNone(log)) return;
-    const port = parseAntigravityLocalHttpPort(log.value);
-    if (port === undefined) return;
-
-    const settled = HttpClient.post(
-      `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`,
-      {
-        headers: { "Connect-Protocol-Version": "1" },
-        body: HttpBody.text("{}", "application/json"),
-      },
-    ).pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(AntigravityMcpStates)),
-      Effect.map(({ states = [] }) => {
-        const complete = new Set(
-          states
-            .filter(({ status }) => terminalProfileMcpStatuses.has(status))
-            .map(({ spec }) => spec.serverName),
-        );
-        return names.every((name) => complete.has(name));
-      }),
-      Effect.orElseSucceed(() => true),
-    );
+    const settled = Effect.gen(function* () {
+      const log = yield* fs.readFileString(logFile).pipe(Effect.option);
+      if (Option.isNone(log)) return false;
+      const port = parseAntigravityLocalHttpPort(log.value);
+      if (port === undefined) return false;
+      const response = yield* HttpClient.post(
+        `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`,
+        {
+          headers: { "Connect-Protocol-Version": "1" },
+          body: HttpBody.text("{}", "application/json"),
+        },
+      ).pipe(Effect.option);
+      if (Option.isNone(response)) return false;
+      // Older or incompatible language servers that do not expose GetMcpServerStates return 404;
+      // treat that as ready so we do not stall the full 10 s timeout on every startup.
+      if (response.value.status === 404) return true;
+      if (response.value.status < 200 || response.value.status >= 300) return false;
+      const decoded = yield* HttpClientResponse.schemaBodyJson(AntigravityMcpStates)(
+        response.value,
+      ).pipe(Effect.option);
+      if (Option.isNone(decoded)) return false;
+      const states = decoded.value.states ?? [];
+      const complete = new Set(
+        states
+          .filter(({ status }) => terminalProfileMcpStatuses.has(status))
+          .map(({ spec }) => spec.serverName),
+      );
+      return names.every((name) => complete.has(name));
+    });
     yield* settled.pipe(
       Effect.repeat({ schedule: Schedule.spaced("250 millis"), while: (ready) => !ready }),
       Effect.timeoutOption("10 seconds"),

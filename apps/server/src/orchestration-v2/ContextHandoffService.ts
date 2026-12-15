@@ -27,6 +27,7 @@ import {
   selectHistory,
 } from "@onicode/provider-core/server/handoffBudget";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
+import { collectComposerContextReferences } from "@onicode/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@onicode/shared/orchestrationV2Timeline";
 import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import {
@@ -408,17 +409,58 @@ export const nativeSessionHoldsImportedHistory = (
           handoff.history?.messages.some((message) => message.runId === null) === true)),
   );
   // Rolling back a handoff's run (Edit from here) empties or truncates the session it reached.
+  // A handoff whose target run terminated without delivering history never populated the session.
+  const nativeId = providerThread.nativeThreadRef.nativeId;
   return (
     handoffs.length === 0 ||
-    handoffs.some(
-      (handoff) =>
-        handoff.status === "ready" &&
-        projection.runs.some(
-          (run) => run.id === handoff.targetRunId && run.status !== "rolled_back",
-        ),
-    )
+    handoffs.some((handoff) => {
+      if (handoff.status !== "ready") return false;
+      const run = projection.runs.find((candidate) => candidate.id === handoff.targetRunId);
+      if (run === undefined || run.status === "rolled_back") return false;
+      if (run.status === "failed" || run.status === "cancelled" || run.status === "interrupted") {
+        const delivery = handoff.delivery;
+        if (delivery === undefined) return false;
+        if (delivery.status !== "injected" && delivery.status !== "inline") return false;
+        if (delivery.nativeThreadId !== undefined && delivery.nativeThreadId !== nativeId) {
+          return false;
+        }
+      }
+      return true;
+    })
   );
 };
+
+function withReplySources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (
+    item.type !== "user_message" ||
+    !item.context?.records.some((record) => record.kind === "response")
+  ) {
+    return item;
+  }
+
+  const referenced = new Set(
+    collectComposerContextReferences(item.text)
+      .filter((ref) => ref.kind === "response")
+      .map((ref) => ref.contextId),
+  );
+  let text = item.text;
+  for (const record of item.context.records) {
+    if (
+      record.kind !== "response" ||
+      !("citation" in record) ||
+      !referenced.has(record.contextId)
+    ) {
+      continue;
+    }
+    const { threadId, environmentId } = record.citation;
+    const source = JSON.stringify({ threadId, environmentId, itemId: record.itemId })
+      .replaceAll("&", "\\u0026")
+      .replaceAll("<", "\\u003c")
+      .replaceAll(">", "\\u003e");
+    text += `\n[Reply ${record.contextId}: oni.threads.read(${source})]`;
+  }
+  return text === item.text ? item : { ...item, text };
+}
 
 function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>): string {
   const sections = items.flatMap((item) => {
@@ -576,7 +618,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         });
         const selected = selectHistory({
           messages: input.deltaItems.flatMap((item) => {
-            const message = historicalMessage(limitCommandOutput(item));
+            const message = historicalMessage(limitCommandOutput(withReplySources(item)));
             return message === null ? [] : [message];
           }),
           coverage,
@@ -653,7 +695,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           if ("skipped" in item) return [];
-          const message = historicalMessage(limitCommandOutput(item));
+          const message = historicalMessage(limitCommandOutput(withReplySources(item)));
           return message === null
             ? []
             : [

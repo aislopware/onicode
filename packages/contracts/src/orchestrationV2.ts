@@ -1790,6 +1790,8 @@ export const OrchestrationV2PlanStep = Schema.Struct({
   id: TrimmedNonEmptyString,
   text: TrimmedNonEmptyString,
   status: Schema.Literals(["pending", "running", "completed"]),
+  /** Optional open outcome detail (e.g. "skipped", "failed") keeping `status` wire-compatible. */
+  outcome: Schema.optional(Schema.String),
   durationAnchorAt: Schema.optional(IsoDateTime),
   durationMs: Schema.optional(NonNegativeInt),
 });
@@ -4211,6 +4213,7 @@ export const OrchestrationV2Command = Schema.Union([
     parentThreadId: ThreadId,
     taskId: NodeId,
     observedByRunId: Schema.NullOr(RunId),
+    observedByExecId: Schema.optional(Schema.NullOr(ExecId)),
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.completion-delivery.dispose"),
@@ -4935,6 +4938,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   acceptPrunedOffWindowMessages: Schema.optionalKey(Schema.Boolean),
   /** The client applies ephemeral live progress items for running `run_code` scripts. */
   acceptCodeModeProgress: Schema.optionalKey(Schema.Boolean),
+  /** The client accepts pinned current-turn conversation rows with explicit `historyGaps`. */
+  acceptHistoryGaps: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
 
@@ -4948,6 +4953,16 @@ export const OrchestrationV2ThreadDetailSnapshot = Schema.Struct({
 });
 export type OrchestrationV2ThreadDetailSnapshot = typeof OrchestrationV2ThreadDetailSnapshot.Type;
 
+export const OrchestrationV2ThreadHistoryGap = Schema.Struct({
+  cursor: TrimmedNonEmptyString,
+  seamItemId: TurnItemId,
+  ordinal: NonNegativeInt,
+  afterOrdinal: NonNegativeInt,
+  hiddenCount: Schema.optionalKey(NonNegativeInt),
+  inCurrentTurn: Schema.optionalKey(Schema.Boolean),
+});
+export type OrchestrationV2ThreadHistoryGap = typeof OrchestrationV2ThreadHistoryGap.Type;
+
 /** Keep historyCursor opaque; resume events with afterSequence = snapshotSequence. */
 export const OrchestrationV2ThreadBoundedSnapshot = withRecordIdTable(
   Schema.Struct({
@@ -4956,6 +4971,7 @@ export const OrchestrationV2ThreadBoundedSnapshot = withRecordIdTable(
     historyCursor: Schema.NullOr(TrimmedNonEmptyString),
     hasMoreHistory: Schema.Boolean,
     latestLocalTurnOrdinal: Schema.NullOr(NonNegativeInt),
+    historyGaps: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadHistoryGap)),
     /**
      * Set only for clients that opted in: `projection.turnItems` omits the items
      * of local visible rows, which lead the full list. Clients must restore them
@@ -5091,6 +5107,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
       hasMoreHistory: Schema.optionalKey(Schema.Boolean),
       latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+      historyGaps: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadHistoryGap)),
       turnItemsOmitLocalVisible: Schema.optionalKey(Schema.Literal(true)),
       idTable: IdTableMarker,
     }),

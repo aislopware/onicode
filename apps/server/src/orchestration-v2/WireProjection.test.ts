@@ -839,10 +839,20 @@ describe("compactItemBodies wire projection", () => {
       expect(compactedUntitled.promptOmitted).toBe(true);
     }
 
-    for (const activeStatus of ["pending", "running", "waiting", "idle"] as const) {
+    for (const activeStatus of ["pending", "running", "waiting"] as const) {
       const active = makeSubagentItem({ status: activeStatus });
       expect(projectTurnItemForWire(active, { compactItemBodies: true })).toEqual(active);
     }
+
+    // Parked Antigravity `idle` subagents compact like settled rows so historical parked
+    // workers do not bloat snapshot budgets while full detail remains fetchable via getTurnItem.
+    const idle = makeSubagentItem({ status: "idle" });
+    expect(projectTurnItemForWire(idle, { compactItemBodies: true })).toMatchObject({
+      status: "idle",
+      prompt: "",
+      promptOmitted: true,
+      resultOmitted: true,
+    });
 
     const detail = projectTurnItemForDetail(settled);
     expect(detail).toMatchObject({ prompt: settled.prompt, result: settled.result });

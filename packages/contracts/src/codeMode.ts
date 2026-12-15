@@ -405,6 +405,44 @@ export const RunCodeMcpApp = Schema.Struct({
 });
 export type RunCodeMcpApp = typeof RunCodeMcpApp.Type;
 
+export const RunCodeDelegatedEffect = Schema.Struct({
+  taskId: Schema.String,
+  childThreadId: Schema.optional(Schema.String),
+  mode: Schema.optional(Schema.String),
+});
+export type RunCodeDelegatedEffect = typeof RunCodeDelegatedEffect.Type;
+
+export const RunCodeThreadReadEffect = Schema.Struct({
+  threadId: Schema.String,
+  title: Schema.optional(Schema.String),
+  link: Schema.optional(Schema.String),
+});
+export type RunCodeThreadReadEffect = typeof RunCodeThreadReadEffect.Type;
+
+export const RunCodePrOutcomeEffect = Schema.Struct({
+  op: Schema.String,
+  created: Schema.optional(Schema.Boolean),
+  state: Schema.optional(Schema.String),
+});
+export type RunCodePrOutcomeEffect = typeof RunCodePrOutcomeEffect.Type;
+
+/**
+ * Structured side-effects recorded by the Code Mode interpreter as ops succeed inside a script,
+ * so UI projection and attachment tracking never rely solely on what the script happened to return.
+ */
+export const RunCodeEffects = Schema.Struct({
+  delegated: Schema.optional(Schema.Array(RunCodeDelegatedEffect)),
+  /** True when the script's only gate ops were `oni.tasks.delegate` calls with no other output. */
+  onlyDelegation: Schema.optional(Schema.Literal(true)),
+  /** Every `oni.html.render` page produced by the script, in call order. */
+  htmlRenders: Schema.optional(Schema.Array(Schema.Unknown)),
+  /** Last `oni.threads.read` / `readAndAcknowledge` target with title/link for clickable rows. */
+  threadRead: Schema.optional(RunCodeThreadReadEffect),
+  /** Last PR mutation outcome (`create`/`update`/`merge`) so `created: false` shows Linked PR. */
+  prOutcome: Schema.optional(RunCodePrOutcomeEffect),
+});
+export type RunCodeEffects = typeof RunCodeEffects.Type;
+
 export const RunCodeEnvelope = Schema.Struct({
   ok: Schema.Boolean,
   execId: ExecId,
@@ -432,6 +470,7 @@ export const RunCodeEnvelope = Schema.Struct({
   /** The script returned a value: it ends the text before the note lines, raw if a string. */
   returned: Schema.optional(Schema.Literal(true)),
   mcpApp: Schema.optional(RunCodeMcpApp),
+  effects: Schema.optional(RunCodeEffects),
 });
 export type RunCodeEnvelope = typeof RunCodeEnvelope.Type;
 

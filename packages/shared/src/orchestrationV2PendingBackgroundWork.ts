@@ -8,7 +8,7 @@ import type {
   ThreadId,
   ThreadPullRequestLink,
 } from "@onicode/contracts";
-import { isOrchestrationV2WorkActive } from "@onicode/contracts";
+import { isOrchestrationV2WorkActive, RUN_CODE_TOOL_NAME } from "@onicode/contracts";
 import * as Predicate from "effect/Predicate";
 
 import { resolveOniMcpToolId } from "./oniMcpToolPresentation.ts";
@@ -76,6 +76,7 @@ export function turnItemUpdateCanStartBackgroundWork(
 export function deriveBlockedOnThreadWait(input: {
   readonly activeRun: Pick<OrchestrationV2Run, "id" | "status"> | null;
   readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly isCodeModeItemWaiting?: (item: OrchestrationV2TurnItem) => boolean;
 }): boolean {
   if (input.activeRun?.status !== "running") return false;
   let hasWait = false;
@@ -91,7 +92,11 @@ export function deriveBlockedOnThreadWait(input: {
     }
     if (item.type !== "dynamic_tool") return false;
     const tool = resolveOniMcpToolId(item.toolName);
+    const isCodeModeWait =
+      tool === RUN_CODE_TOOL_NAME &&
+      (item.codeModeProgress?.waiting === true || input.isCodeModeItemWaiting?.(item) === true);
     if (
+      !isCodeModeWait &&
       tool !== "oni_thread_wait" &&
       !(
         tool === "delegate_task" &&

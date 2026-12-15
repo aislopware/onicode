@@ -312,9 +312,9 @@ describe("compactBeforeSendTokens", () => {
       expected: false,
     },
     {
-      name: "when the active session is the latest cycle of the schedule that launched the thread",
+      name: "when the active session is a later fresh run of the schedule that launched the thread",
       scheduledSession: "owned",
-      expected: true,
+      expected: false,
     },
     {
       name: "when the window leaves out the schedule's first run of a marked session",

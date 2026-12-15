@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Test fixtures seed real SQLite DBs, mtimes, symlinks, and crash journals on disk.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -1334,6 +1335,138 @@ it.layer(NodeServices.layer)("AntigravitySessionGc", (it) => {
         );
         expect(withNonEmptyWal).not.toBe(withoutWal);
         expect(withNonEmptyWal).toMatch(/\/16:/);
+      }),
+  );
+
+  it.effect(
+    "reverts marked provider thread errors when a family becomes live right before file eviction",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-gc-revert-" });
+        const profileDir = path.join(root, "profile");
+        const acpDir = path.join(profileDir, "antigravity-acp");
+        const conversationsDir = path.join(acpDir, "conversations");
+        const oldMs = NOW_MS - 35 * DAY_MS;
+
+        const fam = yield* Effect.promise(() =>
+          seedMemberFiles({ acpDir, id: "fam-live-race", mtimeMs: oldMs }),
+        );
+        yield* Effect.promise(async () => {
+          await writeSummaryDb(NodePath.join(conversationsDir, "conversation_summaries.db"), [
+            { conversationId: "fam-live-race", parentConversationId: null },
+          ]);
+        });
+
+        let becameLive = false;
+        const marked: Array<string> = [];
+        const reverted: Array<string> = [];
+        const result = yield* runAntigravitySessionGc({
+          profileDirectory: profileDir,
+          nowMs: NOW_MS,
+          knownThreads: new Map([
+            [
+              "fam-live-race",
+              {
+                threadId: "thread-live-race",
+                providerThreadId: "pt-live-race",
+                idle: true,
+                pinned: false,
+                hasActiveRun: false,
+                hasPendingRequest: false,
+                hasPendingBackgroundWork: false,
+              },
+            ],
+          ]),
+          isSessionLive: () => Effect.sync(() => becameLive),
+          isUsageSaved: () => Effect.succeed(true),
+          markProviderThreadError: (conversationId) =>
+            Effect.sync(() => {
+              marked.push(conversationId);
+              // Session becomes live right after marking error, triggering Step 4.2b abort & revert.
+              becameLive = true;
+            }),
+          revertProviderThreadError: (conversationId) =>
+            Effect.sync(() => {
+              reverted.push(conversationId);
+            }),
+        });
+
+        expect(result.evictedFamilyCount).toBe(0);
+        expect(marked).toEqual(["fam-live-race"]);
+        expect(reverted).toEqual(["fam-live-race"]);
+        expect(NodeFS.existsSync(fam.dbPath)).toBe(true);
+      }),
+  );
+
+  it.effect(
+    "removes its trash journal entry before reverting error status when eviction fails without mutating files",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-gc-journal-rollback-" });
+        const profileDir = path.join(root, "profile");
+        const acpDir = path.join(profileDir, "antigravity-acp");
+        const conversationsDir = path.join(acpDir, "conversations");
+        const oldMs = NOW_MS - 35 * DAY_MS;
+
+        const fam = yield* Effect.promise(() =>
+          seedMemberFiles({ acpDir, id: "fam-journal-rollback", mtimeMs: oldMs }),
+        );
+        yield* Effect.promise(async () => {
+          await writeSummaryDb(NodePath.join(conversationsDir, "conversation_summaries.db"), [
+            { conversationId: "fam-journal-rollback", parentConversationId: null },
+          ]);
+        });
+        // Make stagePath mkdir fail deterministically before any conversation files are moved.
+        const trashDir = path.join(profileDir, ANTIGRAVITY_GC_TRASH_DIR_NAME);
+        const rootHash = NodeCrypto.createHash("sha256")
+          .update("fam-journal-rollback")
+          .digest("hex")
+          .slice(0, 12);
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(trashDir, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(trashDir, `${NOW_MS}-1-${rootHash}`),
+            "blocking-file",
+          );
+        });
+
+        const reverted: Array<string> = [];
+        const result = yield* runAntigravitySessionGc({
+          profileDirectory: profileDir,
+          nowMs: NOW_MS,
+          knownThreads: new Map([
+            [
+              "fam-journal-rollback",
+              {
+                threadId: "thread-journal-rollback",
+                providerThreadId: "pt-journal-rollback",
+                idle: true,
+                pinned: false,
+                hasActiveRun: false,
+                hasPendingRequest: false,
+                hasPendingBackgroundWork: false,
+              },
+            ],
+          ]),
+          isSessionLive: () => Effect.succeed(false),
+          isUsageSaved: () => Effect.succeed(true),
+          markProviderThreadError: () => Effect.void,
+          revertProviderThreadError: (conversationId) =>
+            Effect.sync(() => {
+              reverted.push(conversationId);
+            }),
+        });
+
+        expect(result.evictedFamilyCount).toBe(0);
+        expect(reverted).toEqual(["fam-journal-rollback"]);
+        expect(NodeFS.existsSync(fam.dbPath)).toBe(true);
+        const journalPath = NodePath.join(trashDir, ANTIGRAVITY_GC_JOURNAL_FILE_NAME);
+        // writeTrashJournal removes journal.json once its last entry is rolled back.
+        expect(NodeFS.existsSync(journalPath)).toBe(false);
       }),
   );
 });

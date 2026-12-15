@@ -1536,23 +1536,35 @@ export const AntigravityDriver: ProviderDriver<
           ),
         ),
       );
+      const hasProfileTokenFile = Effect.gen(function* () {
+        for (const tokenFile of ANTIGRAVITY_TOKEN_FILE_NAMES) {
+          if (
+            yield* fileSystem
+              .exists(path.join(acpDirectory, tokenFile))
+              .pipe(Effect.orElseSucceed(() => false))
+          ) {
+            return true;
+          }
+        }
+        return false;
+      });
+      // Default macOS instances may keep OAuth tokens in the OS keyring rather than a profile
+      // file; only infer sign-out from a missing file when this profile actually uses file tokens.
+      let sawFileToken = yield* hasProfileTokenFile;
       yield* acpChanges.pipe(
         Stream.debounce(Duration.millis(250)),
         Stream.runForEach(() =>
           Effect.gen(function* () {
             if (auth.authMethod === "oauth-personal") {
-              let hasToken = false;
-              for (const tokenFile of ANTIGRAVITY_TOKEN_FILE_NAMES) {
-                if (
-                  yield* fileSystem
-                    .exists(path.join(acpDirectory, tokenFile))
-                    .pipe(Effect.orElseSucceed(() => false))
-                ) {
-                  hasToken = true;
-                  break;
-                }
+              const hasToken = yield* hasProfileTokenFile;
+              if (hasToken) {
+                sawFileToken = true;
+              } else if (!isDefaultAntigravityInstance || sawFileToken) {
+                sawFileToken = false;
+                return yield* provider.onSignedOut;
+              } else {
+                return yield* provider.snapshot.refresh;
               }
-              if (!hasToken) return yield* provider.onSignedOut;
               // Only a session start proves a sign-in, so one made elsewhere starts one.
               if ((yield* provider.snapshot.getSnapshot).auth.status === "unauthenticated") {
                 return yield* refreshModels();

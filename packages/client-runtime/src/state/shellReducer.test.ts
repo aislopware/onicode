@@ -3,6 +3,7 @@ import {
   OrchestrationV2ShellHttpSnapshot,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   type ThreadPullRequestLink,
 } from "@onicode/contracts";
@@ -384,6 +385,45 @@ describe("applyShellStreamEvents", () => {
     expect(multi.missingPatchTarget).toBe(true);
     expect(multi.snapshot.snapshotSequence).toBe(5);
     expect(multi.snapshot.threads[0]?.title).toBe("Applied before gap");
+  });
+
+  it("merges cursor-neutral enrichment waiting-edge updates without advancing snapshotSequence or reverting live fields", () => {
+    const runningA = { ...a, activeRunId: RunId.make("run-waiting-1") };
+    const seed = { ...v2ShellSnapshot, snapshotSequence: 12, threads: [runningA] };
+    const updatedA = { ...runningA, title: "Stale title", blockedOnThreadWait: true };
+    const merged = mergeShellSnapshotProjects(
+      seed,
+      {
+        ...v2ShellSnapshot,
+        snapshotSequence: 0,
+        projects: [],
+        threads: [updatedA, b],
+        archivedThreads: [],
+      },
+      { resolvedRepositoryIdentityRoots: [] },
+    );
+    expect(merged.snapshotSequence).toBe(12);
+    expect(merged.threads).toHaveLength(1);
+    expect(merged.threads[0]?.blockedOnThreadWait).toBe(true);
+    expect(merged.threads[0]?.title).toBe(runningA.title);
+    expect(merged.projects).toBe(seed.projects);
+    // A stale waiting-edge snapshot for a different run must not overwrite the live run.
+    const staleRun = mergeShellSnapshotProjects(
+      merged,
+      {
+        ...v2ShellSnapshot,
+        snapshotSequence: 0,
+        projects: [],
+        threads: [{ ...runningA, activeRunId: RunId.make("run-old"), blockedOnThreadWait: false }],
+        archivedThreads: [],
+      },
+      { resolvedRepositoryIdentityRoots: [] },
+    );
+    expect(staleRun).toBe(merged);
+    // An unrelated delta at sequence 13 still applies cleanly because snapshotSequence stayed at 12.
+    const next = applyShellStreamEvent(merged, update(13, b));
+    expect(next.snapshotSequence).toBe(13);
+    expect(next.threads).toHaveLength(2);
   });
 });
 

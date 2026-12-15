@@ -2,8 +2,10 @@ import {
   isProviderNativeSubagentThread,
   NonNegativeInt,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadHistoryGap,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  type RunId,
   type ThreadId,
   type TurnItemId,
 } from "@onicode/contracts";
@@ -19,10 +21,8 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 /**
- * Every window stops at the byte budget. A window that holds a user turn also
- * stops at `maxUserTurns` or `maxTurnItems` rows, which keeps ordinary turns
- * whole (V1 kept 500 activities). Any other window, such as an agent-driven
- * thread or the inside of one very long turn, stops at `maxItems` rows.
+ * Windows stop at the byte cap, `maxTurnItems` (500) once a user turn fits, `maxItems` (75)
+ * otherwise, or `maxUserTurns` (10). Clipped turns preserve key anchors via `pinnedTurnConversation`.
  */
 export const THREAD_HISTORY_PAGE_POLICY = {
   maxUserTurns: 10,
@@ -31,6 +31,11 @@ export const THREAD_HISTORY_PAGE_POLICY = {
   maxEncodedBytes: 1_048_576,
   trimUnmatchedTurn: true,
 } as const;
+
+/** Maximum byte budget reserved for pinning earlier conversation anchors inside a clipped turn. */
+export const PINNED_TURN_CONVERSATION_MAX_BYTES = 24 * 1024;
+const PINNED_TURN_CONVERSATION_MAX_EXTRA_ITEMS = 8;
+const PINNED_TURN_CONVERSATION_MAX_ASSISTANT_ITEMS = 2;
 
 export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;
 
@@ -165,11 +170,25 @@ export type SelectTimelinePageResult<Row extends HistoryRow = OrchestrationV2Pro
   readonly oldestScanned?: Row | undefined;
 };
 
+/** Earlier conversation rows and exact persisted ordinals from SQL for a clipped current turn. */
+export type PinnedTurnConversationSnapshot = {
+  readonly runId: RunId;
+  /** Earlier conversation-critical rows in `runId` before the SQL tail window (ordinal ASC). */
+  readonly items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+  /** Exact persisted ordinals in `runId` strictly before the SQL tail window (sorted ASC). */
+  readonly earlierRunOrdinals: ReadonlyArray<number>;
+  /** True when the thread has at least one persisted row strictly before `firstPinnedOrdinal`. */
+  readonly hasRowsBeforeRunStart: boolean;
+  /** Earliest persisted ordinal in `runId` (before the tail). */
+  readonly runStartOrdinal: number;
+};
+
 export type BoundedProjectionResult = {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly historyCursor: string | null;
   readonly hasMoreHistory: boolean;
   readonly latestLocalTurnOrdinal: number | null;
+  readonly historyGaps?: ReadonlyArray<OrchestrationV2ThreadHistoryGap> | undefined;
 };
 
 export class InvalidThreadHistoryCursorError extends Schema.TaggedError<InvalidThreadHistoryCursorError>()(
@@ -298,6 +317,11 @@ function isTerminalSubagentStatus(status: OrchestrationV2TurnItem["status"] | un
   );
 }
 
+/** Antigravity subagents park in `idle` between wakes; treat them as non-live for turn folding. */
+function isSettledSubagentStatus(status: OrchestrationV2TurnItem["status"] | undefined): boolean {
+  return isTerminalSubagentStatus(status) || status === "idle";
+}
+
 function itemHasAttachments(item: HistoryRow["item"]): boolean {
   return item.hasAttachments === true || (item.attachments?.length ?? 0) > 0;
 }
@@ -418,7 +442,7 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
             terminalBlankFallbackIndex = index;
           }
         }
-      } else if (item.type === "subagent" && !isTerminalSubagentStatus(item.status)) {
+      } else if (item.type === "subagent" && !isSettledSubagentStatus(item.status)) {
         hasLiveSubagent = true;
       }
       const replyEntry = rowToTurnFoldReplyEntry(row);
@@ -1339,11 +1363,62 @@ export function boundedTimelineEncodedBytes(input: {
   return total;
 }
 
+function isPinnedTurnConversationCandidate(
+  item: OrchestrationV2TurnItem,
+  isTurnStarter: boolean,
+): boolean {
+  if (isTurnStarter) return true;
+  switch (item.type) {
+    case "user_message":
+    case "subagent":
+    case "todo_list":
+    case "proposed_plan":
+    case "user_input_request":
+    case "approval_request":
+    case "secret_request":
+    case "link_request":
+    case "error":
+      return true;
+    case "assistant_message":
+      return !isWithdrawnAssistantItem(item) && !isBlankSettledAssistantItem(item);
+    default:
+      return false;
+  }
+}
+
+function countOrdinalsStrictlyBetween(
+  sortedOrdinals: ReadonlyArray<number>,
+  afterOrdinal: number,
+  beforeOrdinal: number,
+): number {
+  if (beforeOrdinal <= afterOrdinal + 1 || sortedOrdinals.length === 0) return 0;
+  // Binary search first index with ordinal > afterOrdinal
+  let lo = 0;
+  let hi = sortedOrdinals.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sortedOrdinals[mid]! <= afterOrdinal) lo = mid + 1;
+    else hi = mid;
+  }
+  const start = lo;
+  // Binary search first index with ordinal >= beforeOrdinal
+  hi = sortedOrdinals.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sortedOrdinals[mid]! < beforeOrdinal) lo = mid + 1;
+    else hi = mid;
+  }
+  return Math.max(0, lo - start);
+}
+
 export function buildBoundedThreadProjection(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly pruneOffWindowMessages?: boolean | undefined;
+  readonly compactTurnItems?: boolean | undefined;
+  readonly acceptHistoryGaps?: boolean | undefined;
+  readonly pinnedTurnConversation?: PinnedTurnConversationSnapshot | undefined;
 }): BoundedProjectionResult {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
@@ -1386,15 +1461,271 @@ export function buildBoundedThreadProjection(input: {
     Math.max(policy.maxEncodedBytes / 2 - dependencyReserve, 0),
     policy.maxEncodedBytes - dependencyReserve - controlBytes - 1_024,
   );
+  // Charge local rows once when `compactTurnItems` omits them from `projection.turnItems`.
+  const rowEncodedBytes =
+    input.compactTurnItems === true
+      ? (row: OrchestrationV2ProjectedTurnItem) => projectedRowEncodedBytes(row)
+      : (row: OrchestrationV2ProjectedTurnItem) =>
+          projectedRowBoundedSnapshotEncodedBytes(row, threadId);
+
+  const hasInheritedRows =
+    controlProjection.thread.forkedFrom !== null ||
+    controlProjection.visibleTurnItems.some((row) => !isLocalProjectedRow(controlProjection, row));
   const windowPolicy: ThreadHistoryPagePolicy = { ...policy, maxEncodedBytes: windowBudget };
 
-  const window = selectRecentTimelineWindow({
+  const initialWindow = selectRecentTimelineWindow({
     items: controlProjection.visibleTurnItems,
     snapshotSequence: input.snapshotSequence,
     policy: windowPolicy,
-    rowEncodedBytes: (row) => projectedRowBoundedSnapshotEncodedBytes(row, threadId),
+    rowEncodedBytes,
   });
-  const visibleTurnItems = renumberPositions(window.items);
+
+  let selectedRows: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = initialWindow.items;
+  let historyCursor = initialWindow.nextCursor;
+  let hasMoreHistory = initialWindow.hasMoreHistory;
+  let historyGaps: ReadonlyArray<OrchestrationV2ThreadHistoryGap> | undefined;
+
+  // When a non-fork long turn clips before reaching its start and the client accepts explicit
+  // `historyGaps`, pin the turn starter + conversation rows alongside the live tail so the
+  // thread never collapses into an isolated tool stub.
+  if (input.acceptHistoryGaps === true && !hasInheritedRows && selectedRows.length > 0) {
+    const oldestTail = selectedRows[0]!;
+    const tailRunId = oldestTail.item.runId;
+    const tailStartOrdinal = oldestTail.item.ordinal;
+    if (tailRunId !== null) {
+      const sqlPinned =
+        input.pinnedTurnConversation?.runId === tailRunId
+          ? input.pinnedTurnConversation
+          : undefined;
+      const earlierInMemory = controlProjection.visibleTurnItems.filter(
+        (row) => row.item.ordinal < tailStartOrdinal,
+      );
+      const earlierRunInMemory = earlierInMemory.filter((row) => row.item.runId === tailRunId);
+      const hasEarlierInSameRun =
+        earlierRunInMemory.length > 0 ||
+        (sqlPinned !== undefined && sqlPinned.earlierRunOrdinals.length > 0);
+      if (hasEarlierInSameRun) {
+        // Combine candidate conversation rows from SQL (if windowed) + in-memory prefix, deduped by id.
+        const candidateById = new Map<string, OrchestrationV2ProjectedTurnItem>();
+        for (const row of sqlPinned?.items ?? []) {
+          if (row.item.ordinal < tailStartOrdinal && row.item.runId === tailRunId) {
+            candidateById.set(String(row.sourceItemId), row);
+          }
+        }
+        for (const row of earlierRunInMemory) {
+          candidateById.set(String(row.sourceItemId), row);
+        }
+        const sortedCandidates = [...candidateById.values()].toSorted(
+          (left, right) =>
+            left.item.ordinal - right.item.ordinal ||
+            String(left.sourceItemId).localeCompare(String(right.sourceItemId)),
+        );
+        const turnStarterRow = sortedCandidates.find(
+          (row) => row.item.type === "user_message" || row.item.type === "notification",
+        );
+        const conversationCandidates = sortedCandidates.filter((row) =>
+          isPinnedTurnConversationCandidate(row.item, row === turnStarterRow),
+        );
+        if (conversationCandidates.length > 0) {
+          const pinnedBudget = Math.min(
+            PINNED_TURN_CONVERSATION_MAX_BYTES,
+            Math.floor(windowBudget * 0.35),
+          );
+          const pinnedSelected: OrchestrationV2ProjectedTurnItem[] = [];
+          const pinnedIds = new Set<string>();
+          let pinnedBytes = 0;
+          // Admit the turn starter first when it fits the pinned budget so the prompt that opened
+          // the turn stays visible without blowing the cold-open byte ceiling on huge prompts.
+          if (turnStarterRow !== undefined) {
+            const starterCost = rowEncodedBytes(turnStarterRow);
+            if (starterCost <= pinnedBudget) {
+              pinnedSelected.push(turnStarterRow);
+              pinnedIds.add(String(turnStarterRow.sourceItemId));
+              pinnedBytes += starterCost;
+            }
+          }
+          // Admit remaining conversation anchors newest-first (priority milestones before prose)
+          // within tight item and byte bounds so cold opens stay fast on mobile.
+          let extraCount = 0;
+          let assistantCount = 0;
+          let pinnedTodoList = false;
+          const tryAdmit = (candidate: OrchestrationV2ProjectedTurnItem) => {
+            if (extraCount >= PINNED_TURN_CONVERSATION_MAX_EXTRA_ITEMS) return;
+            const id = String(candidate.sourceItemId);
+            if (pinnedIds.has(id)) return;
+            if (candidate.item.type === "todo_list") {
+              if (pinnedTodoList) return;
+            }
+            if (
+              candidate.item.type === "assistant_message" &&
+              assistantCount >= PINNED_TURN_CONVERSATION_MAX_ASSISTANT_ITEMS
+            ) {
+              return;
+            }
+            const cost = rowEncodedBytes(candidate);
+            if (pinnedBytes + cost > pinnedBudget) return;
+            pinnedSelected.push(candidate);
+            pinnedIds.add(id);
+            pinnedBytes += cost;
+            extraCount += 1;
+            if (candidate.item.type === "todo_list") pinnedTodoList = true;
+            if (candidate.item.type === "assistant_message") assistantCount += 1;
+          };
+          for (let index = conversationCandidates.length - 1; index >= 0; index -= 1) {
+            const candidate = conversationCandidates[index]!;
+            if (candidate.item.type !== "assistant_message") tryAdmit(candidate);
+          }
+          for (let index = conversationCandidates.length - 1; index >= 0; index -= 1) {
+            const candidate = conversationCandidates[index]!;
+            if (candidate.item.type === "assistant_message") tryAdmit(candidate);
+          }
+          pinnedSelected.sort(
+            (left, right) =>
+              left.item.ordinal - right.item.ordinal ||
+              String(left.sourceItemId).localeCompare(String(right.sourceItemId)),
+          );
+          // Keep combined cold-open rows within `policy.maxItems` ONLY when trimming an unmatched
+          // turn (0 user turns in the tail), so a complete newer user turn in `tailRows` is never
+          // chopped. Always re-budget the live tail if pinned + tail exceed `windowBudget` (Invariant I6).
+          const tailBudget = Math.max(windowBudget - pinnedBytes, 0);
+          let tailRows = selectedRows;
+          const tailHasUserTurn = tailRows.some((row) => isThreadHistoryUserTurn(row.item));
+          if (
+            policy.trimUnmatchedTurn === true &&
+            !tailHasUserTurn &&
+            pinnedSelected.length > 0 &&
+            tailRows.length + pinnedSelected.length > policy.maxItems
+          ) {
+            const keepTail = Math.max(1, policy.maxItems - pinnedSelected.length);
+            tailRows = tailRows.slice(tailRows.length - keepTail);
+          }
+          let tailBytes = 0;
+          for (const row of tailRows) tailBytes += rowEncodedBytes(row);
+          if (tailBytes > tailBudget) {
+            const reselected = selectRecentTimelineWindow({
+              items: controlProjection.visibleTurnItems,
+              snapshotSequence: input.snapshotSequence,
+              policy: {
+                ...policy,
+                maxItems: Math.max(1, policy.maxItems - pinnedSelected.length),
+                maxTurnItems: Math.max(
+                  1,
+                  (policy.maxTurnItems ?? policy.maxItems) - pinnedSelected.length,
+                ),
+                maxEncodedBytes: tailBudget,
+              },
+              rowEncodedBytes,
+            });
+            tailRows = reselected.items;
+            tailBytes = 0;
+            for (const row of tailRows) tailBytes += rowEncodedBytes(row);
+          }
+          // If re-budgeting pushed the tail completely out of `tailRunId` (e.g. Run A's tail was
+          // dropped to fit Run B), skip pinning so Run A's starter is never stranded above Run B.
+          if (tailRows.length > 0 && tailRows[0]!.item.runId === tailRunId) {
+            // Re-check combined bytes in case the mandatory newest row exceeded `tailBudget`;
+            // drop optional pinned rows (oldest extras first, then starter) so pinned rows never
+            // push a fitting tail over `windowBudget`.
+            let admittedPinned = pinnedSelected;
+            if (pinnedBytes + tailBytes > windowBudget && admittedPinned.length > 0) {
+              const kept: OrchestrationV2ProjectedTurnItem[] = [];
+              const starterId = turnStarterRow ? String(turnStarterRow.sourceItemId) : undefined;
+              const prioritized = [...admittedPinned].sort((left, right) => {
+                const leftStarter = String(left.sourceItemId) === starterId ? 0 : 1;
+                const rightStarter = String(right.sourceItemId) === starterId ? 0 : 1;
+                return leftStarter - rightStarter || right.item.ordinal - left.item.ordinal;
+              });
+              let usedBytes = tailBytes;
+              for (const candidate of prioritized) {
+                const cost = rowEncodedBytes(candidate);
+                if (usedBytes + cost <= windowBudget) {
+                  kept.push(candidate);
+                  usedBytes += cost;
+                }
+              }
+              kept.sort(
+                (left, right) =>
+                  left.item.ordinal - right.item.ordinal ||
+                  String(left.sourceItemId).localeCompare(String(right.sourceItemId)),
+              );
+              admittedPinned = kept;
+            }
+            const finalTailStartOrdinal = tailRows[0]!.item.ordinal;
+            // If the re-budgeted tail moved newer, include any extra conversation rows in between.
+            const mergedById = new Map<string, OrchestrationV2ProjectedTurnItem>();
+            for (const row of admittedPinned) {
+              if (row.item.ordinal < finalTailStartOrdinal) {
+                mergedById.set(String(row.sourceItemId), row);
+              }
+            }
+            for (const row of tailRows) {
+              mergedById.set(String(row.sourceItemId), row);
+            }
+            const combined = [...mergedById.values()].toSorted(
+              (left, right) =>
+                left.item.ordinal - right.item.ordinal ||
+                String(left.sourceItemId).localeCompare(String(right.sourceItemId)),
+            );
+            // Collect all known persisted ordinals in this run before the final tail for exact gap counts.
+            const knownOrdinalSet = new Set<number>();
+            for (const ord of sqlPinned?.earlierRunOrdinals ?? []) knownOrdinalSet.add(ord);
+            for (const row of controlProjection.visibleTurnItems) {
+              knownOrdinalSet.add(row.item.ordinal);
+            }
+            for (const row of combined) knownOrdinalSet.add(row.item.ordinal);
+            const knownOrdinals = [...knownOrdinalSet].toSorted((a, b) => a - b);
+
+            const computedGaps: OrchestrationV2ThreadHistoryGap[] = [];
+            for (let index = 1; index < combined.length; index += 1) {
+              const prev = combined[index - 1]!;
+              const next = combined[index]!;
+              const hiddenCount = countOrdinalsStrictlyBetween(
+                knownOrdinals,
+                prev.item.ordinal,
+                next.item.ordinal,
+              );
+              if (hiddenCount <= 0) continue;
+              computedGaps.push({
+                cursor: encodeThreadHistoryCursor({
+                  snapshotSequence: input.snapshotSequence,
+                  sourceThreadId: next.sourceThreadId,
+                  sourceItemId: next.sourceItemId,
+                  position: next.position,
+                  ordinal: next.item.ordinal,
+                }),
+                seamItemId: next.sourceItemId,
+                ordinal: next.item.ordinal,
+                afterOrdinal: prev.item.ordinal,
+                hiddenCount,
+                inCurrentTurn: prev.item.runId === next.item.runId && next.item.runId === tailRunId,
+              });
+            }
+            selectedRows = combined;
+            if (computedGaps.length > 0) {
+              historyGaps = computedGaps;
+            }
+            const oldestKept = combined[0]!;
+            const hasEarlierBeforeOldestKept =
+              (sqlPinned?.hasRowsBeforeRunStart === true &&
+                oldestKept.item.ordinal >= sqlPinned.runStartOrdinal) ||
+              knownOrdinals[0]! < oldestKept.item.ordinal;
+            hasMoreHistory = hasEarlierBeforeOldestKept;
+            historyCursor = hasMoreHistory
+              ? encodeThreadHistoryCursor({
+                  snapshotSequence: input.snapshotSequence,
+                  sourceThreadId: oldestKept.sourceThreadId,
+                  sourceItemId: oldestKept.sourceItemId,
+                  position: oldestKept.position,
+                  ordinal: oldestKept.item.ordinal,
+                })
+              : null;
+          }
+        }
+      }
+    }
+  }
+
+  const visibleTurnItems = renumberPositions(selectedRows);
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
   const dependencyTurnItems = retainedInterruptRequestTurnItems(
     controlProjection,
@@ -1458,8 +1789,9 @@ export function buildBoundedThreadProjection(input: {
   };
   return {
     projection,
-    historyCursor: window.nextCursor,
-    hasMoreHistory: window.hasMoreHistory,
+    historyCursor,
+    hasMoreHistory,
     latestLocalTurnOrdinal,
+    ...(historyGaps === undefined ? {} : { historyGaps }),
   };
 }

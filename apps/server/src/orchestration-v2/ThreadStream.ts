@@ -21,11 +21,14 @@ import { dedupeSnapshotBodies } from "@onicode/shared/orchestrationV2DedupedBodi
 import {
   buildBoundedThreadProjection,
   type BoundedProjectionResult,
+  type PinnedTurnConversationSnapshot,
 } from "./threadHistoryPaging.ts";
 import {
   capProjectionCheckpointFilesForWire,
+  compactHistoryPageForWire,
   compactProjectionItemBodiesForWire,
   projectThreadProjectionForWire,
+  projectTurnItemForWire,
 } from "./WireProjection.ts";
 
 export const THREAD_RESUME_MAX_REPLAY_EVENTS = 128;
@@ -57,17 +60,30 @@ type ThreadSnapshotStreamItem = Extract<
   { readonly kind: "snapshot" }
 >;
 
+export function prepareProjectionForBoundedSnapshot(input: {
+  readonly projection: OrchestrationV2ThreadProjection;
+  readonly compactItemBodies?: boolean | undefined;
+}): OrchestrationV2ThreadProjection {
+  const capped = capProjectionCheckpointFilesForWire(input.projection);
+  return input.compactItemBodies === true ? compactProjectionItemBodiesForWire(capped) : capped;
+}
+
 export function boundedSnapshotResponseFields(input: {
   readonly bounded: BoundedProjectionResult;
   readonly compactTurnItems: boolean;
   readonly dedupeBodies: boolean;
   readonly compactIds: boolean;
   readonly compactItemBodies?: boolean;
+  readonly alreadyCompacted?: boolean;
 }) {
   const { bounded } = input;
-  const capped = capProjectionCheckpointFilesForWire(bounded.projection);
   const compacted =
-    input.compactItemBodies === true ? compactProjectionItemBodiesForWire(capped) : capped;
+    input.alreadyCompacted === true
+      ? bounded.projection
+      : prepareProjectionForBoundedSnapshot({
+          projection: bounded.projection,
+          compactItemBodies: input.compactItemBodies,
+        });
   // Dedupe keeps shared items one object, which the compaction's identity check needs.
   const projection = input.dedupeBodies ? dedupeSnapshotBodies(compacted) : compacted;
   const compactProjection = input.compactTurnItems ? omitLocalVisibleTurnItems(projection) : null;
@@ -76,9 +92,24 @@ export function boundedSnapshotResponseFields(input: {
     historyCursor: bounded.historyCursor,
     hasMoreHistory: bounded.hasMoreHistory,
     latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
+    ...(bounded.historyGaps === undefined ? {} : { historyGaps: bounded.historyGaps }),
     ...(compactProjection === null ? {} : { turnItemsOmitLocalVisible: true as const }),
     ...(input.compactIds ? { idTable: true as const } : {}),
   };
+}
+
+export function preparePinnedTurnConversationForWire(input: {
+  readonly pinnedTurnConversation: PinnedTurnConversationSnapshot | undefined;
+  readonly compactItemBodies?: boolean | undefined;
+}): PinnedTurnConversationSnapshot | undefined {
+  const pinned = input.pinnedTurnConversation;
+  if (pinned === undefined) return undefined;
+  const projectedItems = pinned.items.map((row) => {
+    const item = projectTurnItemForWire(row.item);
+    return item === row.item ? row : { ...row, item };
+  });
+  const projected: PinnedTurnConversationSnapshot = { ...pinned, items: projectedItems };
+  return input.compactItemBodies === true ? compactHistoryPageForWire(projected) : projected;
 }
 
 export function buildBoundedThreadStreamSnapshot(input: {
@@ -89,11 +120,25 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly compactIds?: boolean;
   readonly compactItemBodies?: boolean;
   readonly pruneOffWindowMessages?: boolean;
+  readonly acceptHistoryGaps?: boolean;
+  readonly pinnedTurnConversation?: PinnedTurnConversationSnapshot | undefined;
 }): ThreadSnapshotStreamItem {
+  // Compact wire bodies before budgeting so the 1 MB snapshot window charges actual wire bytes.
+  const prepared = prepareProjectionForBoundedSnapshot({
+    projection: projectThreadProjectionForWire(input.projection),
+    compactItemBodies: input.compactItemBodies === true,
+  });
+  const preparedPinned = preparePinnedTurnConversationForWire({
+    pinnedTurnConversation: input.pinnedTurnConversation,
+    compactItemBodies: input.compactItemBodies === true,
+  });
   const bounded = buildBoundedThreadProjection({
     snapshotSequence: input.snapshotSequence,
-    projection: projectThreadProjectionForWire(input.projection),
+    projection: prepared,
     pruneOffWindowMessages: input.pruneOffWindowMessages === true,
+    compactTurnItems: input.compactTurnItems === true,
+    acceptHistoryGaps: input.acceptHistoryGaps === true,
+    pinnedTurnConversation: preparedPinned,
   });
   return {
     kind: "snapshot",
@@ -104,6 +149,7 @@ export function buildBoundedThreadStreamSnapshot(input: {
       dedupeBodies: input.dedupeBodies === true,
       compactIds: input.compactIds === true,
       compactItemBodies: input.compactItemBodies === true,
+      alreadyCompacted: true,
     }),
   };
 }

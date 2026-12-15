@@ -134,6 +134,13 @@ export interface AntigravitySessionGcInput {
         info: AntigravityKnownThreadInfo,
       ) => Effect.Effect<void, AntigravitySessionGcCallbackError>)
     | undefined;
+  /** Reverts a prior `markProviderThreadError` when GC aborts before mutating any session files. */
+  readonly revertProviderThreadError?:
+    | ((
+        conversationId: string,
+        info: AntigravityKnownThreadInfo,
+      ) => Effect.Effect<void, AntigravitySessionGcCallbackError>)
+    | undefined;
   /** Optional live check before each eviction; returning `false` halts further evictions (e.g. user turned retention off). */
   readonly isStillEnabled?: (() => Effect.Effect<boolean>) | undefined;
 }
@@ -579,15 +586,23 @@ async function finishSingleJournalEntry(
   acpSegments: ReadonlyArray<string>,
   entry: TrashJournalEntry,
   pathOptions: AntigravityManagedPathOptions,
-): Promise<{ readonly completed: true } | { readonly completed: false; readonly error: unknown }> {
+): Promise<
+  | { readonly completed: true; readonly mutatedFiles: boolean }
+  | { readonly completed: false; readonly error: unknown; readonly mutatedFiles: boolean }
+> {
   if (!isSafeSegment(entry.entryId)) {
-    return { completed: false, error: new Error(`Unsafe trash journal entryId: ${entry.entryId}`) };
+    return {
+      completed: false,
+      error: new Error(`Unsafe trash journal entryId: ${entry.entryId}`),
+      mutatedFiles: false,
+    };
   }
   const trashDir = await ensureTrashDirectory(profileRoot, pathOptions);
   if (trashDir === undefined) {
     return {
       completed: false,
       error: new Error("Could not ensure Antigravity GC trash directory."),
+      mutatedFiles: false,
     };
   }
   const stagePath = NodePath.join(trashDir, entry.entryId);
@@ -596,20 +611,21 @@ async function finishSingleJournalEntry(
     existingStage = await NodeFSP.lstat(stagePath);
   } catch (cause) {
     if (!isEnoentError(cause)) {
-      return { completed: false, error: cause };
+      return { completed: false, error: cause, mutatedFiles: false };
     }
   }
   if (existingStage !== undefined && existingStage.isSymbolicLink()) {
     return {
       completed: false,
       error: new Error("Antigravity GC stage directory path is a symbolic link."),
+      mutatedFiles: false,
     };
   }
   if (existingStage === undefined) {
     try {
       await NodeFSP.mkdir(stagePath, { mode: 0o700 });
     } catch (cause) {
-      return { completed: false, error: cause };
+      return { completed: false, error: cause, mutatedFiles: false };
     }
   }
   const verifiedStage = await antigravityManagedPath(
@@ -622,10 +638,12 @@ async function finishSingleJournalEntry(
     return {
       completed: false,
       error: new Error("Could not verify Antigravity GC stage directory."),
+      mutatedFiles: false,
     };
   }
 
   let firstError: unknown;
+  let mutatedFiles = false;
   const recordError = (cause: unknown) => {
     if (firstError === undefined) firstError = cause;
   };
@@ -655,6 +673,7 @@ async function finishSingleJournalEntry(
     index += 1;
     try {
       await NodeFSP.rename(managed.path, stagedDest);
+      mutatedFiles = true;
     } catch (renameCause) {
       let sourceMissing = false;
       if (isEnoentError(renameCause)) {
@@ -667,6 +686,7 @@ async function finishSingleJournalEntry(
       if (!sourceMissing) {
         try {
           await NodeFSP.rm(managed.path, { force: true });
+          mutatedFiles = true;
         } catch (rmCause) {
           if (!isEnoentError(rmCause)) {
             recordError(rmCause);
@@ -702,6 +722,7 @@ async function finishSingleJournalEntry(
     }
     try {
       await NodeFSP.rm(managed.path, { recursive: true, force: true });
+      mutatedFiles = true;
     } catch (cause) {
       if (!isEnoentError(cause)) {
         recordError(cause);
@@ -718,9 +739,9 @@ async function finishSingleJournalEntry(
   }
 
   if (firstError !== undefined) {
-    return { completed: false, error: firstError };
+    return { completed: false, error: firstError, mutatedFiles };
   }
-  return { completed: true };
+  return { completed: true, mutatedFiles };
 }
 
 async function recoverPendingTrashJournal(
@@ -1268,7 +1289,7 @@ async function evictFamilyWithJournal(input: {
   readonly pathOptions: AntigravityManagedPathOptions;
 }): Promise<
   | { readonly ok: true; readonly keptUserBytes: number }
-  | { readonly ok: false; readonly cause: unknown }
+  | { readonly ok: false; readonly cause: unknown; readonly mutatedFiles: boolean }
 > {
   try {
     const existingRead = await readTrashJournal(input.profileRoot, input.pathOptions);
@@ -1276,6 +1297,7 @@ async function evictFamilyWithJournal(input: {
       return {
         ok: false,
         cause: `Antigravity GC trash journal is unreadable: ${existingRead.detail}`,
+        mutatedFiles: false,
       };
     }
     const existingEntries = existingRead.status === "ok" ? existingRead.journal.entries : [];
@@ -1289,6 +1311,9 @@ async function evictFamilyWithJournal(input: {
     };
 
     // Deduplicate any prior unfinished entry for the same rootId so retries never grow the journal unboundedly.
+    const replacedEntries = existingEntries.filter(
+      (candidate) => candidate.rootId === entry.rootId,
+    );
     const nextEntries = [
       ...existingEntries.filter((candidate) => candidate.rootId !== entry.rootId),
       entry,
@@ -1299,7 +1324,11 @@ async function evictFamilyWithJournal(input: {
       input.pathOptions,
     );
     if (!wroteJournal) {
-      return { ok: false, cause: "Could not write Antigravity GC trash journal." };
+      return {
+        ok: false,
+        cause: "Could not write Antigravity GC trash journal.",
+        mutatedFiles: false,
+      };
     }
 
     const finished = await finishSingleJournalEntry(
@@ -1309,7 +1338,33 @@ async function evictFamilyWithJournal(input: {
       input.pathOptions,
     );
     if (!finished.completed) {
-      return { ok: false, cause: finished.error };
+      if (!finished.mutatedFiles) {
+        // Remove the untouched journal entry (and restore any earlier unfinished same-root entries
+        // deduplicated above) before returning `mutatedFiles: false`, otherwise reverting the
+        // provider thread's `"error"` mark would let the next GC sweep replay this entry.
+        const rollbackRead = await readTrashJournal(input.profileRoot, input.pathOptions);
+        const replacedIds = new Set(replacedEntries.map((candidate) => candidate.entryId));
+        const removed =
+          rollbackRead.status === "ok" &&
+          (await writeTrashJournal(
+            input.profileRoot,
+            {
+              version: 1,
+              entries: [
+                ...replacedEntries,
+                ...rollbackRead.journal.entries.filter(
+                  (candidate) =>
+                    candidate.entryId !== entry.entryId && !replacedIds.has(candidate.entryId),
+                ),
+              ],
+            },
+            input.pathOptions,
+          ));
+        if (!removed) {
+          return { ok: false, cause: finished.error, mutatedFiles: true };
+        }
+      }
+      return { ok: false, cause: finished.error, mutatedFiles: finished.mutatedFiles };
     }
 
     const afterRead = await readTrashJournal(input.profileRoot, input.pathOptions);
@@ -1337,7 +1392,7 @@ async function evictFamilyWithJournal(input: {
     }
     return { ok: true, keptUserBytes };
   } catch (cause) {
-    return { ok: false, cause };
+    return { ok: false, cause, mutatedFiles: true };
   }
 }
 
@@ -1740,6 +1795,22 @@ export const runAntigravitySessionGc = Effect.fn("runAntigravitySessionGc")(func
       }
 
       // Step 4.2: Mark known provider thread(s) as status: "error" before removing files so reopen uses handoff.
+      const markedEntries: Array<readonly [string, AntigravityKnownThreadInfo]> = [];
+      const revertMarkedEntries = Effect.gen(function* () {
+        if (input.revertProviderThreadError === undefined || markedEntries.length === 0) return;
+        for (const [conversationId, info] of [...markedEntries].reverse()) {
+          yield* input
+            .revertProviderThreadError(conversationId, info)
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning(
+                  "Could not revert Antigravity provider thread error mark after aborted GC eviction.",
+                  { rootId: refreshed.rootId, conversationId, cause },
+                ),
+              ),
+            );
+        }
+      });
       if (recheck.knownEntries.length > 0) {
         if (input.markProviderThreadError === undefined) {
           yield* Effect.logWarning(
@@ -1773,8 +1844,10 @@ export const runAntigravitySessionGc = Effect.fn("runAntigravitySessionGc")(func
             markFailed = true;
             break;
           }
+          markedEntries.push([conversationId, info]);
         }
         if (markFailed) {
+          yield* revertMarkedEntries;
           return {
             rootId: refreshed.rootId,
             memberIds: refreshed.memberIds,
@@ -1792,6 +1865,7 @@ export const runAntigravitySessionGc = Effect.fn("runAntigravitySessionGc")(func
       // Step 4.2b: Re-verify liveness immediately after marking provider threads as error and
       // before writing the trash journal.
       if (yield* checkFamilyLive(refreshed.livenessMemberIds)) {
+        yield* revertMarkedEntries;
         return {
           rootId: refreshed.rootId,
           memberIds: refreshed.memberIds,
@@ -1827,6 +1901,9 @@ export const runAntigravitySessionGc = Effect.fn("runAntigravitySessionGc")(func
           rootId: refreshed.rootId,
           cause: evicted.cause,
         });
+        if (!evicted.mutatedFiles) {
+          yield* revertMarkedEntries;
+        }
         return {
           rootId: refreshed.rootId,
           memberIds: refreshed.memberIds,

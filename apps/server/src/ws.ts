@@ -1581,6 +1581,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     readonly acceptCompactItemBodies?: boolean;
     readonly acceptPrunedOffWindowMessages?: boolean;
     readonly acceptCodeModeProgress?: boolean;
+    readonly acceptHistoryGaps?: boolean;
   }) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const dedupeBodies = input.acceptDedupedBodies === true;
@@ -1703,6 +1704,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
                     : true
                   : false,
               pruneOffWindowMessages,
+              includeTurnConversation: input.acceptHistoryGaps === true,
               userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
             })
           : threadManagement.getThreadSnapshot(input.threadId)
@@ -1725,6 +1727,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             compactIds: input.acceptCompactIds === true,
             compactItemBodies,
             pruneOffWindowMessages,
+            acceptHistoryGaps: input.acceptHistoryGaps === true,
           })
         : (() => {
             const projection = projectThreadProjectionForWire(snapshot.projection, {
@@ -1863,6 +1866,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const projects = yield* ProjectStore.ProjectStoreV2;
     const projectService = yield* ProjectService.ProjectService;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+    const codeModeLiveProgress = yield* Effect.serviceOption(
+      CodeModeLiveProgress.CodeModeLiveProgress,
+    );
     let subagentThreadIds = new Set<string>();
     const filterSubagentTranscript = (stored: ApplicationStoredEvent) =>
       shouldPublishShellApplicationEvent(stored, subagentThreadIds);
@@ -2003,7 +2009,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         ),
       );
 
-    const enrichmentRefreshes = Stream.fromSubscription(enrichmentChanges).pipe(
+    const projectEnrichmentRefreshes = Stream.fromSubscription(enrichmentChanges).pipe(
       Stream.groupedWithin(64, Duration.millis(25)),
       Stream.mapEffect((changes) =>
         Effect.gen(function* () {
@@ -2035,6 +2041,36 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         }),
       ),
     );
+    // Push cursor-neutral enrichment snapshots when a running `run_code` script enters or leaves a
+    // wait op so clients update `blockedOnThreadWait` without advancing the global application cursor.
+    const codeModeWaitingRefreshes = Option.isNone(codeModeLiveProgress)
+      ? Stream.empty
+      : codeModeLiveProgress.value.waitingEdges.pipe(
+          Stream.mapEffect(({ threadId }) =>
+            Effect.gen(function* () {
+              const shell = yield* threadManagement
+                .getThreadShell(threadId)
+                .pipe(Effect.orElseSucceed(() => null));
+              if (shell === null || shell.deletedAt !== null || shell.archivedAt !== null) {
+                return null;
+              }
+              const item: OrchestrationV2ShellStreamItem = {
+                kind: "snapshot",
+                snapshot: {
+                  schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+                  snapshotSequence: 0,
+                  projects: [],
+                  threads: [shell],
+                  archivedThreads: [],
+                } as OrchestrationV2ShellSnapshot,
+                resolvedRepositoryIdentityRoots: [],
+              };
+              return item;
+            }),
+          ),
+          Stream.filter((item): item is NonNullable<typeof item> => item !== null),
+        );
+    const enrichmentRefreshes = Stream.merge(projectEnrichmentRefreshes, codeModeWaitingRefreshes);
 
     // Subscribe before loading for racing enrichments; initial refresh covers pre-subscription completions and cold HTTP snapshots.
     const completionMarker = (throughSequence?: number) =>

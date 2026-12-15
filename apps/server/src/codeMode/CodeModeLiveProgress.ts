@@ -1,6 +1,7 @@
 import type {
   CodeModeLiveProgress as CodeModeLiveProgressPayload,
   ExecId,
+  RunId,
   ThreadId,
 } from "@onicode/contracts";
 import * as Clock from "effect/Clock";
@@ -61,6 +62,17 @@ export class CodeModeLiveProgress extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<CodeModeLiveProgressPayload>>;
     /** Emits current active entries for `threadId` immediately, then streams live updates. */
     readonly stream: (threadId: ThreadId) => Stream.Stream<CodeModeLiveProgressPayload>;
+    /** Synchronous check for whether a running `run_code` item is currently blocked in a wait op. */
+    readonly isItemWaiting: (
+      threadId: ThreadId,
+      runId: RunId | null,
+      toolUseId?: string | null,
+    ) => boolean;
+    /** Emits when a thread's aggregate waiting-exec state flips between `false` and `true`. */
+    readonly waitingEdges: Stream.Stream<{
+      readonly threadId: ThreadId;
+      readonly waiting: boolean;
+    }>;
   }
 >()("onicode/codeMode/CodeModeLiveProgress") {}
 
@@ -71,8 +83,39 @@ const make = Effect.gen(function* () {
     ThreadId,
     Set<(progress: CodeModeLiveProgressPayload) => void>
   >();
+  const waitingStateByThread = new Map<ThreadId, "none" | "some" | "all">();
+  const waitingEdgeListeners = new Set<
+    (edge: { readonly threadId: ThreadId; readonly waiting: boolean }) => void
+  >();
+
+  const threadWaitingState = (threadId: ThreadId): "none" | "some" | "all" => {
+    const threadMap = activeByThread.get(threadId);
+    if (threadMap === undefined) return "none";
+    let runningCount = 0;
+    let waitingCount = 0;
+    for (const entry of threadMap.values()) {
+      if (entry.latest.phase !== "running") continue;
+      runningCount += 1;
+      if (entry.latest.waiting === true) waitingCount += 1;
+    }
+    if (waitingCount === 0) return "none";
+    return waitingCount === runningCount ? "all" : "some";
+  };
+
+  const syncWaitingEdge = (threadId: ThreadId) => {
+    const state = threadWaitingState(threadId);
+    const previous = waitingStateByThread.get(threadId) ?? "none";
+    if (state === previous) return;
+    if (state === "none") waitingStateByThread.delete(threadId);
+    else waitingStateByThread.set(threadId, state);
+    const waiting = state === "all";
+    for (const listener of waitingEdgeListeners) {
+      listener({ threadId, waiting });
+    }
+  };
 
   const notify = (threadId: ThreadId, progress: CodeModeLiveProgressPayload) => {
+    syncWaitingEdge(threadId);
     const listeners = listenersByThread.get(threadId);
     if (listeners === undefined || listeners.size === 0) return;
     for (const listener of listeners) {
@@ -334,10 +377,55 @@ const make = Effect.gen(function* () {
       { bufferSize: SUBSCRIBER_BUFFER_SIZE, strategy: "sliding" },
     );
 
+  const isItemWaiting = (
+    threadId: ThreadId,
+    runId: RunId | null,
+    toolUseId?: string | null,
+  ): boolean => {
+    const threadMap = activeByThread.get(threadId);
+    if (threadMap === undefined) return false;
+    for (const entry of threadMap.values()) {
+      if (entry.latest.waiting !== true || entry.latest.phase !== "running") continue;
+      if (runId !== null && entry.latest.runId !== runId) continue;
+      if (
+        toolUseId != null &&
+        entry.latest.toolUseId !== undefined &&
+        entry.latest.toolUseId !== toolUseId
+      ) {
+        continue;
+      }
+      return true;
+    }
+    return false;
+  };
+
+  const waitingEdges: Stream.Stream<{
+    readonly threadId: ThreadId;
+    readonly waiting: boolean;
+  }> = Stream.callback(
+    (mailbox) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const listener = (edge: { readonly threadId: ThreadId; readonly waiting: boolean }) => {
+            Queue.offerUnsafe(mailbox, edge);
+          };
+          waitingEdgeListeners.add(listener);
+          return listener;
+        }),
+        (listener) =>
+          Effect.sync(() => {
+            waitingEdgeListeners.delete(listener);
+          }),
+      ),
+    { bufferSize: SUBSCRIBER_BUFFER_SIZE, strategy: "sliding" },
+  );
+
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       activeByThread.clear();
       listenersByThread.clear();
+      waitingStateByThread.clear();
+      waitingEdgeListeners.clear();
     }),
   );
 
@@ -349,6 +437,8 @@ const make = Effect.gen(function* () {
     clear,
     snapshot,
     stream,
+    isItemWaiting,
+    waitingEdges,
   });
 });
 

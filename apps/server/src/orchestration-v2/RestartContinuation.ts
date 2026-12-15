@@ -324,19 +324,17 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       projection.thread.rollbackRequestId === undefined
         ? false
         : Option.isSome(outboxOption)
-          ? yield* outboxOption.value.listByCommandId(projection.thread.rollbackRequestId).pipe(
-              Effect.map((effects) =>
-                effects.some(
-                  (effect) =>
-                    effect.request.type === "provider-thread.rollback" &&
-                    (effect.status === "pending" || effect.status === "running"),
+          ? yield* outboxOption.value
+              .listByCommandId(projection.thread.rollbackRequestId)
+              .pipe(
+                Effect.map((effects) =>
+                  effects.some(
+                    (effect) =>
+                      effect.request.type === "provider-thread.rollback" &&
+                      (effect.status === "pending" || effect.status === "running"),
+                  ),
                 ),
-              ),
-              Effect.catchCauseIf(
-                (cause) => !Cause.hasInterruptsOnly(cause),
-                () => Effect.succeed(false),
-              ),
-            )
+              )
           : Option.isSome(sqlOption)
             ? yield* sqlOption.value`
                 SELECT 1
@@ -348,10 +346,6 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
               `.pipe(
                 NodeSqliteClient.readOnly,
                 Effect.map((rows) => rows.length > 0),
-                Effect.catchCauseIf(
-                  (cause) => !Cause.hasInterruptsOnly(cause),
-                  () => Effect.succeed(false),
-                ),
               )
             : false;
     const chainRunIds = providerCrash ? recoveryChainRunIds(source, projection.runs) : [];

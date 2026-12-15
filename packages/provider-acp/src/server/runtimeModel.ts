@@ -236,7 +236,13 @@ export type AcpPlanUpdate =
       readonly explanation?: string | null;
       readonly plan: ReadonlyArray<{
         readonly step: string;
-        readonly status: "pending" | "inProgress" | "completed" | "cancelled";
+        readonly status:
+          | "pending"
+          | "inProgress"
+          | "completed"
+          | "cancelled"
+          | "skipped"
+          | "failed";
       }>;
     }
   | { readonly nativePlanId: string; readonly kind: "markdown"; readonly markdown: string }
@@ -515,12 +521,16 @@ export function parseSessionModeState(
 
 function normalizePlanStepStatus(
   raw: unknown,
-): "pending" | "inProgress" | "completed" | "cancelled" {
+): "pending" | "inProgress" | "completed" | "cancelled" | "skipped" | "failed" {
   switch (raw) {
     case "completed":
       return "completed";
     case "cancelled":
       return "cancelled";
+    case "skipped":
+      return "skipped";
+    case "failed":
+      return "failed";
     case "in_progress":
     case "inProgress":
       return "inProgress";

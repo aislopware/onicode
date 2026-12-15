@@ -43,7 +43,11 @@ import {
   projectIdentitiesDigest,
 } from "./ShellStream.ts";
 import { encodeThreadSnapshotBody } from "./threadSnapshotBody.ts";
-import { boundedSnapshotResponseFields } from "./ThreadStream.ts";
+import {
+  boundedSnapshotResponseFields,
+  preparePinnedTurnConversationForWire,
+  prepareProjectionForBoundedSnapshot,
+} from "./ThreadStream.ts";
 import { compactHistoryPageForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
 
 const isInvalidThreadHistoryCursorError = Schema.is(InvalidThreadHistoryCursorError);
@@ -178,12 +182,14 @@ export const layer = HttpApiBuilder.group(
         >[1]["anchorThreadId"],
         deferWork: boolean | DeferredWorkMode = false,
         pruneOffWindowMessages = false,
+        includeTurnConversation = false,
       ) {
         return yield* threadManagement
           .getThreadSnapshotWindow(threadId, {
             rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
             deferWork,
             pruneOffWindowMessages,
+            includeTurnConversation,
             userTurnLimit:
               anchorItemId === undefined
                 ? THREAD_HISTORY_PAGE_POLICY.maxUserTurns
@@ -280,17 +286,30 @@ export const layer = HttpApiBuilder.group(
           const compactIds = args.query.compactIds === "1";
           const compactItemBodies = args.query.compactItemBodies === "1";
           const pruneOffWindowMessages = args.query.pruneOffWindowMessages === "1";
+          const acceptHistoryGaps = args.query.historyGaps === "1";
           const snapshot = yield* loadThreadSnapshotWindow(
             args.params.threadId,
             undefined,
             undefined,
             deferWork ? (args.query.deferTurns === "1" ? "turn" : true) : false,
             pruneOffWindowMessages,
+            acceptHistoryGaps,
           );
-          const bounded = buildBoundedThreadProjection({
+          const prepared = prepareProjectionForBoundedSnapshot({
             projection: snapshot.projection,
+            compactItemBodies,
+          });
+          const preparedPinned = preparePinnedTurnConversationForWire({
+            pinnedTurnConversation: snapshot.pinnedTurnConversation,
+            compactItemBodies,
+          });
+          const bounded = buildBoundedThreadProjection({
+            projection: prepared,
             snapshotSequence: snapshot.snapshotSequence,
             pruneOffWindowMessages,
+            compactTurnItems,
+            acceptHistoryGaps,
+            pinnedTurnConversation: preparedPinned,
           });
           const payload = {
             snapshotSequence: snapshot.snapshotSequence,
@@ -300,6 +319,7 @@ export const layer = HttpApiBuilder.group(
               dedupeBodies,
               compactIds,
               compactItemBodies,
+              alreadyCompacted: true,
             }),
           };
           const json = yield* encodeBoundedThreadSnapshotJson(payload).pipe(

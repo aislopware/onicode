@@ -320,12 +320,6 @@ export function activeSessionIsScheduledFresh(
     const held = prompts.get(item.runId);
     if (held === undefined || item.ordinal < held.ordinal) prompts.set(item.runId, item);
   }
-  const firstRun = projection.runs.find((candidate) => candidate.ordinal === 1);
-  const firstRunLoaded = firstRun === undefined || prompts.has(firstRun.id);
-  const owningTaskId =
-    firstRun !== undefined && firstRun.freshContext !== true
-      ? prompts.get(firstRun.id)?.scheduledTaskId
-      : undefined;
   const startedBySchedule = (thread: OrchestrationV2ProviderThread) => {
     if (
       thread.scheduledSession === true ||
@@ -333,12 +327,9 @@ export function activeSessionIsScheduledFresh(
     ) {
       return true;
     }
-    // When Run 1 has scrolled out of the loaded window we cannot distinguish an owning-schedule
-    // fresh cycle from a foreign one, so rely on the server's authoritative scheduledSession mark.
-    if (!firstRunLoaded) return false;
     const run = projection.runs.find((candidate) => candidate.ordinal === thread.firstRunOrdinal);
     const taskId = run === undefined ? undefined : prompts.get(run.id)?.scheduledTaskId;
-    return run?.freshContext === true && taskId !== undefined && taskId !== owningTaskId;
+    return run?.freshContext === true && taskId !== undefined;
   };
   const active = projection.providerThreads.find(
     (thread) => thread.id === projection.thread.activeProviderThreadId,

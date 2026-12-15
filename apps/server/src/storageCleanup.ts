@@ -10,9 +10,11 @@ import {
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type {
+  OrchestrationV2ProviderThread,
   OrchestrationV2ThreadShell,
   ProjectId,
   ProviderSessionId,
+  ProviderThreadId,
   ServerSettings,
   ServerSettingsError,
   WorktreeCleanupRules,
@@ -2912,7 +2914,9 @@ const make = Effect.gen(function* () {
     return {
       threadId: shell.id,
       providerThreadId,
-      idle: threadIdle(shell, now, serverSettings),
+      // Only deleted or archived threads are eligible for native Antigravity GC; live visible
+      // threads keep their resumable history intact.
+      idle: shell.archivedAt !== null && threadIdle(shell, now, serverSettings),
       pinned: shell.pinnedAt != null,
       hasActiveRun: shell.activeRunId !== null,
       hasPendingRequest: shell.pendingRuntimeRequest !== null,
@@ -3144,35 +3148,156 @@ const make = Effect.gen(function* () {
       return false;
     });
 
-    const markProviderThreadError = Effect.fn("StorageCleanup.markAntigravityProviderThreadError")(
-      function* (conversationId: string, _info: AntigravityKnownThreadInfo) {
-        const nowIso = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
-        yield* sql`
+    type MarkedAntigravityProviderThread = {
+      readonly threadId: ThreadId | null;
+      readonly providerThreadId: ProviderThreadId;
+      readonly previousStatus: OrchestrationV2ProviderThread["status"];
+      readonly markedUpdatedAt?: DateTime.Utc;
+      readonly viaEventSink: boolean;
+    };
+    const markedProviderThreadsByConversation = new Map<
+      string,
+      Array<MarkedAntigravityProviderThread>
+    >();
+
+    const updateOrphanProviderThreadStatusSql = Effect.fn(
+      "storageCleanup.updateOrphanProviderThreadStatusSql",
+    )(function* (
+      providerThreadId: ProviderThreadId,
+      status: OrchestrationV2ProviderThread["status"],
+    ) {
+      const nowIso = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
+      yield* sql`
           UPDATE orchestration_v2_projection_provider_threads
           SET
-            status = 'error',
+            status = ${status},
             updated_at = ${nowIso},
             payload_json = CASE
               WHEN json_valid(payload_json)
-              THEN json_set(payload_json, '$.status', 'error', '$.updatedAt', ${nowIso})
+              THEN json_set(payload_json, '$.status', ${status}, '$.updatedAt', ${nowIso})
               ELSE payload_json
             END
+          WHERE provider_thread_id = ${providerThreadId}
+        `.pipe(Effect.asVoid);
+    });
+
+    const revertMarkedRows = (rows: ReadonlyArray<MarkedAntigravityProviderThread>) =>
+      Effect.forEach(
+        [...rows].reverse(),
+        (row) =>
+          row.viaEventSink &&
+          row.threadId !== null &&
+          engine.transitionProviderThreadStatus !== undefined
+            ? engine
+                .transitionProviderThreadStatus({
+                  threadId: row.threadId,
+                  providerThreadId: row.providerThreadId,
+                  nextStatus: row.previousStatus,
+                  expectedStatuses: ["error"],
+                  ...(row.markedUpdatedAt === undefined
+                    ? {}
+                    : { expectedUpdatedAt: row.markedUpdatedAt }),
+                })
+                .pipe(Effect.asVoid, Effect.ignore)
+            : updateOrphanProviderThreadStatusSql(row.providerThreadId, row.previousStatus).pipe(
+                Effect.ignore,
+              ),
+        { discard: true },
+      );
+
+    const markProviderThreadError = Effect.fn("StorageCleanup.markAntigravityProviderThreadError")(
+      function* (conversationId: string, _info: AntigravityKnownThreadInfo) {
+        const matchingRows = yield* sql<{
+          readonly providerThreadId: string;
+          readonly threadId: string | null;
+          readonly status: string;
+        }>`
+          SELECT
+            provider_thread_id AS "providerThreadId",
+            thread_id AS "threadId",
+            status
+          FROM orchestration_v2_projection_provider_threads
           WHERE COALESCE(driver, provider) = 'antigravity'
             AND CASE WHEN json_valid(payload_json)
               THEN json_extract(payload_json, '$.nativeThreadRef.nativeId')
               ELSE NULL END = ${conversationId}
         `.pipe(
-          Effect.asVoid,
+          NodeSqliteClient.readOnly,
           Effect.mapError(
             (cause) =>
               new AntigravitySessionGcCallbackError({
-                message: "Failed to mark Antigravity provider thread as error",
+                message: "Failed to query Antigravity provider threads before marking error",
                 cause,
               }),
           ),
         );
+        const marked: Array<MarkedAntigravityProviderThread> = [];
+        for (const row of matchingRows) {
+          const providerThreadId = row.providerThreadId as ProviderThreadId;
+          const threadId = typeof row.threadId === "string" ? (row.threadId as ThreadId) : null;
+          if (threadId !== null && engine.transitionProviderThreadStatus !== undefined) {
+            const transition = yield* engine
+              .transitionProviderThreadStatus({
+                threadId,
+                providerThreadId,
+                nextStatus: "error",
+                requireIdle: true,
+              })
+              .pipe(
+                Effect.tapError(() => revertMarkedRows(marked)),
+                Effect.mapError(
+                  (cause) =>
+                    new AntigravitySessionGcCallbackError({
+                      message: "Failed to mark Antigravity provider thread as error",
+                      cause,
+                    }),
+                ),
+              );
+            if (transition === null) {
+              yield* revertMarkedRows(marked);
+              return yield* new AntigravitySessionGcCallbackError({
+                message: `Refused to mark active or missing Antigravity provider thread ${providerThreadId} as error`,
+              });
+            }
+            marked.push({
+              threadId,
+              providerThreadId,
+              previousStatus: transition.previousStatus,
+              markedUpdatedAt: transition.updatedAt,
+              viaEventSink: true,
+            });
+          } else {
+            const previousStatus = row.status as OrchestrationV2ProviderThread["status"];
+            yield* updateOrphanProviderThreadStatusSql(providerThreadId, "error").pipe(
+              Effect.tapError(() => revertMarkedRows(marked)),
+              Effect.mapError(
+                (cause) =>
+                  new AntigravitySessionGcCallbackError({
+                    message: "Failed to mark Antigravity provider thread as error",
+                    cause,
+                  }),
+              ),
+            );
+            marked.push({
+              threadId,
+              providerThreadId,
+              previousStatus,
+              viaEventSink: false,
+            });
+          }
+        }
+        markedProviderThreadsByConversation.set(conversationId, marked);
       },
     );
+
+    const revertProviderThreadError = Effect.fn(
+      "StorageCleanup.revertAntigravityProviderThreadError",
+    )(function* (conversationId: string, _info: AntigravityKnownThreadInfo) {
+      const marked = markedProviderThreadsByConversation.get(conversationId);
+      markedProviderThreadsByConversation.delete(conversationId);
+      if (marked === undefined || marked.length === 0) return;
+      yield* revertMarkedRows(marked);
+    });
 
     const unknownAfterDays = Math.max(ANTIGRAVITY_UNKNOWN_MIN_DAYS, days);
     let bytes = 0;
@@ -3200,6 +3325,7 @@ const make = Effect.gen(function* () {
         recheckThread,
         isSessionLive,
         markProviderThreadError,
+        revertProviderThreadError,
         isStillEnabled,
       }).pipe(
         Effect.catch((error) =>

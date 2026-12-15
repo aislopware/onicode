@@ -785,10 +785,18 @@ export function dedupeShellEnrichment<E, R>(
         }
         if (
           item.resolvedRepositoryIdentityRoots === undefined ||
-          item.snapshot.threads.length > 0 ||
-          item.snapshot.archivedThreads.length > 0
+          item.snapshot.archivedThreads.length > 0 ||
+          (item.snapshot.threads.length > 0 &&
+            (item.snapshot.projects.length > 0 || item.resolvedRepositoryIdentityRoots.length > 0))
         ) {
           previous = undefined;
+          return true;
+        }
+        if (
+          item.snapshot.threads.length > 0 &&
+          item.snapshot.projects.length === 0 &&
+          item.resolvedRepositoryIdentityRoots.length === 0
+        ) {
           return true;
         }
         const roots = new Set(item.resolvedRepositoryIdentityRoots);
@@ -1077,10 +1085,31 @@ export function applyShellStreamWireOptions<E, R>(
           for (const item of items) {
             switch (item.kind) {
               case "snapshot": {
-                if (acceptShellDeltas && item.resolvedRepositoryIdentityRoots === undefined) {
-                  lastSent.clear();
-                  for (const thread of item.snapshot.threads) {
-                    rememberSentThread(lastSent, thread, now);
+                if (acceptShellDeltas) {
+                  if (item.resolvedRepositoryIdentityRoots === undefined) {
+                    lastSent.clear();
+                    for (const thread of item.snapshot.threads) {
+                      rememberSentThread(lastSent, thread, now);
+                    }
+                  } else if (
+                    item.snapshot.projects.length === 0 &&
+                    item.resolvedRepositoryIdentityRoots.length === 0
+                  ) {
+                    for (const thread of item.snapshot.threads) {
+                      const existing = lastSent.get(thread.id);
+                      const nextBlocked = thread.blockedOnThreadWait === true;
+                      if (
+                        existing !== undefined &&
+                        existing.thread.activeRunId !== null &&
+                        existing.thread.activeRunId === thread.activeRunId &&
+                        (existing.thread.blockedOnThreadWait === true) !== nextBlocked
+                      ) {
+                        // Invalidate rather than mutating `blockedOnThreadWait`: older clients
+                        // ignore thread rows on enrichment snapshots, so deleting ensures the next
+                        // domain event sends a full `thread.updated` instead of desyncing deltas.
+                        lastSent.delete(thread.id);
+                      }
+                    }
                   }
                 }
                 sent.push({
@@ -1174,7 +1203,25 @@ export function skipUnchangedThreadShells<E, R>(
         Effect.map(Clock.currentTimeMillis, (now) => {
           if (item.kind === "snapshot") {
             // The client now holds the snapshot's rows, not the ones sent before it.
-            if (item.resolvedRepositoryIdentityRoots === undefined) lastSent.clear();
+            if (item.resolvedRepositoryIdentityRoots === undefined) {
+              lastSent.clear();
+            } else if (
+              item.snapshot.projects.length === 0 &&
+              item.resolvedRepositoryIdentityRoots.length === 0
+            ) {
+              for (const thread of item.snapshot.threads) {
+                const existing = lastSent.get(thread.id);
+                const nextBlocked = thread.blockedOnThreadWait === true;
+                if (
+                  existing !== undefined &&
+                  existing.thread.activeRunId !== null &&
+                  existing.thread.activeRunId === thread.activeRunId &&
+                  (existing.thread.blockedOnThreadWait === true) !== nextBlocked
+                ) {
+                  lastSent.delete(thread.id);
+                }
+              }
+            }
             return true;
           }
           if (item.kind === "thread.removed") {

@@ -123,9 +123,36 @@ export function mergeShellSnapshotProjects(
       }
       return project;
     });
-    return projects.every((project, index) => project === previous.projects[index])
+    const projectsUnchanged = projects.every(
+      (project, index) => project === previous.projects[index],
+    );
+    let threads = previous.threads;
+    if (next.projects.length === 0 && resolvedRootSet?.size === 0 && next.threads.length > 0) {
+      const nextThreadById = new Map(next.threads.map((thread) => [thread.id, thread] as const));
+      const updatedThreads = previous.threads.map((thread) => {
+        const candidate = nextThreadById.get(thread.id);
+        if (
+          candidate === undefined ||
+          thread.activeRunId === null ||
+          candidate.activeRunId !== thread.activeRunId
+        ) {
+          return thread;
+        }
+        const nextBlocked = candidate.blockedOnThreadWait === true;
+        if ((thread.blockedOnThreadWait === true) === nextBlocked) return thread;
+        return { ...thread, blockedOnThreadWait: nextBlocked };
+      });
+      if (updatedThreads.some((thread, index) => thread !== previous.threads[index])) {
+        threads = updatedThreads;
+      }
+    }
+    return projectsUnchanged && threads === previous.threads
       ? previous
-      : { ...previous, projects };
+      : {
+          ...previous,
+          ...(projectsUnchanged ? {} : { projects }),
+          ...(threads === previous.threads ? {} : { threads }),
+        };
   }
 
   const previousById = new Map(previous.projects.map((project) => [project.id, project] as const));

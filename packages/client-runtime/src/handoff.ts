@@ -147,12 +147,9 @@ export function resolvePendingHandoff(
     }
     return undefined;
   };
-  const firstRun = projection.runs.find((run) => run.ordinal === 1 && run.freshContext !== true);
-  const owningTaskId = firstRun === undefined ? undefined : scheduledTaskIdForRun(firstRun);
   const isScheduledRun = (run: OrchestrationV2Run) => {
     if (run.providerThreadId !== null && scheduledThreads.has(run.providerThreadId)) return true;
-    const taskId = scheduledTaskIdForRun(run);
-    return taskId !== undefined && taskId !== owningTaskId;
+    return run.freshContext === true && scheduledTaskIdForRun(run) !== undefined;
   };
   // A fresh session starts without the earlier conversation, so nothing is handed off to it,
   // from `/clear` until its run starts. A fresh run cancelled before starting no longer counts,

@@ -12,6 +12,7 @@ import type { SelfInvocation } from "@onicode/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
@@ -686,6 +687,9 @@ export function makeAntigravityAcpAdapterFlavor(
       const plans = makeAntigravityUpdateStepsPlans();
       const expectedSkills = skillView.deliveredSkills;
       let verifiedDeliveredSkills = expectedSkills.length === 0;
+      let startupDispatchComplete =
+        (pluginRoute === undefined || options.bridgeReadiness === undefined) &&
+        (profileDirectory === undefined || profileMcpLogFile === undefined);
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
@@ -716,83 +720,122 @@ export function makeAntigravityAcpAdapterFlavor(
           payload: Parameters<typeof runtime.prompt>[0],
           promptOptions?: Parameters<typeof runtime.prompt>[1],
         ) {
-          const readiness = options.bridgeReadiness;
-          const needsPluginWait =
-            !pluginListed && pluginRoute !== undefined && readiness !== undefined;
-          const needsProfileMcpWait =
-            !profileMcpChecked && profileDirectory !== undefined && profileMcpLogFile !== undefined;
-          if (needsPluginWait || needsProfileMcpWait) {
+          if (!startupDispatchComplete) {
             const enteredCancelGeneration = startupCancelGeneration;
-            const ready = yield* promptStartupPermit.withPermit(
+            const started = yield* promptStartupPermit.withPermit(
               Effect.gen(function* () {
-                if (startupCancelGeneration !== enteredCancelGeneration) {
-                  return false;
-                }
-                if (!pluginListed && pluginRoute !== undefined && readiness !== undefined) {
-                  const stopped = yield* Deferred.make<void>();
-                  stopProfileMcpWait = stopped;
-                  const listed = yield* readiness
-                    .awaitListed(input.threadId, pluginRoute.generation, PLUGIN_LISTING_TIMEOUT)
-                    .pipe(
-                      Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(undefined))),
-                      Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
-                    );
-                  if (listed === undefined) {
-                    return false;
-                  }
-                  if (!listed) {
-                    return yield* new EffectAcpErrors.AcpTransportError({
-                      method: "session/prompt",
-                      detail: "Antigravity did not load Onicode's tools within 20 s.",
-                      cause: null,
-                    });
-                  }
-                  pluginListed = true;
-                  const replaced =
-                    options.mcpSessions === undefined
-                      ? undefined
-                      : yield* options.mcpSessions.rotationListed(input.threadId);
-                  if (replaced !== undefined && options.revokeProviderSession !== undefined) {
-                    yield* options.revokeProviderSession(replaced);
-                  }
-                }
-                if (
+                const readiness = options.bridgeReadiness;
+                const needsPluginWait =
+                  !pluginListed && pluginRoute !== undefined && readiness !== undefined;
+                const needsProfileMcpWait =
                   !profileMcpChecked &&
                   profileDirectory !== undefined &&
-                  profileMcpLogFile !== undefined
-                ) {
+                  profileMcpLogFile !== undefined;
+                if (needsPluginWait || needsProfileMcpWait) {
                   if (startupCancelGeneration !== enteredCancelGeneration) {
-                    return false;
+                    return { _tag: "Cancelled" as const };
                   }
-                  const stopped = yield* Deferred.make<void>();
-                  stopProfileMcpWait = stopped;
-                  const profileReady = yield* waitForAntigravityProfileMcpServers(
-                    profileDirectory,
-                    profileMcpLogFile,
-                  ).pipe(
-                    Effect.provideService(FileSystem.FileSystem, options.fileSystem),
-                    Effect.provideService(Path.Path, options.path),
-                    Effect.as(true),
-                    Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(false))),
-                    Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
-                  );
-                  if (!profileReady) {
-                    return false;
+                  if (needsPluginWait && pluginRoute !== undefined && readiness !== undefined) {
+                    const stopped = yield* Deferred.make<void>();
+                    stopProfileMcpWait = stopped;
+                    if (startupCancelGeneration !== enteredCancelGeneration) {
+                      stopProfileMcpWait = undefined;
+                      return { _tag: "Cancelled" as const };
+                    }
+                    const listed = yield* readiness
+                      .awaitListed(input.threadId, pluginRoute.generation, PLUGIN_LISTING_TIMEOUT)
+                      .pipe(
+                        Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(undefined))),
+                        Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
+                      );
+                    if (listed === undefined) {
+                      return { _tag: "Cancelled" as const };
+                    }
+                    if (!listed) {
+                      return yield* new EffectAcpErrors.AcpTransportError({
+                        method: "session/prompt",
+                        detail: "Antigravity did not load Onicode's tools within 20 s.",
+                        cause: null,
+                      });
+                    }
+                    pluginListed = true;
+                    const replaced =
+                      options.mcpSessions === undefined
+                        ? undefined
+                        : yield* options.mcpSessions.rotationListed(input.threadId);
+                    if (replaced !== undefined && options.revokeProviderSession !== undefined) {
+                      yield* options.revokeProviderSession(replaced);
+                    }
                   }
-                  profileMcpChecked = true;
+                  if (
+                    needsProfileMcpWait &&
+                    profileDirectory !== undefined &&
+                    profileMcpLogFile !== undefined
+                  ) {
+                    if (startupCancelGeneration !== enteredCancelGeneration) {
+                      return { _tag: "Cancelled" as const };
+                    }
+                    const stopped = yield* Deferred.make<void>();
+                    stopProfileMcpWait = stopped;
+                    if (startupCancelGeneration !== enteredCancelGeneration) {
+                      stopProfileMcpWait = undefined;
+                      return { _tag: "Cancelled" as const };
+                    }
+                    const profileReady = yield* waitForAntigravityProfileMcpServers(
+                      profileDirectory,
+                      profileMcpLogFile,
+                    ).pipe(
+                      Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+                      Effect.provideService(Path.Path, options.path),
+                      Effect.as(true),
+                      Effect.raceFirst(Deferred.await(stopped).pipe(Effect.as(false))),
+                      Effect.ensuring(Effect.sync(() => (stopProfileMcpWait = undefined))),
+                    );
+                    if (!profileReady) {
+                      return { _tag: "Cancelled" as const };
+                    }
+                    profileMcpChecked = true;
+                  }
+                  if (startupCancelGeneration !== enteredCancelGeneration) {
+                    return { _tag: "Cancelled" as const };
+                  }
                 }
-                return startupCancelGeneration === enteredCancelGeneration;
+                if (startupCancelGeneration !== enteredCancelGeneration) {
+                  return { _tag: "Cancelled" as const };
+                }
+                if (promptOptions?.freshTurn !== false) {
+                  reads.reset();
+                }
+                const dispatched = promptOptions?.dispatched ?? (yield* Deferred.make<void>());
+                const innerOptions =
+                  promptOptions?.dispatched === dispatched
+                    ? promptOptions
+                    : { ...promptOptions, dispatched };
+                const promptFiber = yield* runtime
+                  .prompt(payload, innerOptions)
+                  .pipe(Effect.forkChild({ startImmediately: true }));
+                yield* Effect.raceFirst(
+                  Deferred.await(dispatched),
+                  Fiber.await(promptFiber).pipe(Effect.asVoid),
+                ).pipe(Effect.onInterrupt(() => Fiber.interrupt(promptFiber)));
+                if (yield* Deferred.isDone(dispatched)) {
+                  startupDispatchComplete = true;
+                }
+                return { _tag: "Dispatched" as const, promptFiber };
               }),
             );
-            if (!ready) {
+            if (started._tag === "Cancelled") {
               // Stop came before the prompt reached agy, so its cancel had nothing to target.
               if (promptOptions?.dispatched) {
                 yield* Deferred.succeed(promptOptions.dispatched, undefined);
               }
               return { stopReason: "cancelled" as const };
             }
+            return yield* Fiber.join(started.promptFiber);
           }
-          reads.reset();
+          if (promptOptions?.freshTurn !== false) {
+            reads.reset();
+          }
           return yield* runtime.prompt(payload, promptOptions);
         }),
         cancel: Effect.suspend(() => {

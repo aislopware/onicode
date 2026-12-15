@@ -471,4 +471,32 @@ describe("BackgroundCompactions", () => {
         });
       }).pipe(Effect.provide(BackgroundCompactionService.layer)),
   );
+
+  it.effect(
+    "evicts uninstalled compactions consistently in ready(), reserve(), has(), and forFollowUp()",
+    () =>
+      Effect.gen(function* () {
+        const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
+        let installed = true;
+        const prepared = { ...compaction.prepared, isInstalled: () => installed };
+        expect(yield* compactions.reserve(start)).toBe(true);
+        expect(yield* compactions.begin(start, source)).toBe(true);
+        expect(
+          yield* compactions.forFollowUp(source.providerSessionId, source.providerThreadId),
+        ).toBe(true);
+        expect(yield* compactions.finish(source, prepared, {})).toBe(true);
+        expect(yield* compactions.ready(providerThreadId)).toBeDefined();
+        expect(
+          yield* compactions.forFollowUp(source.providerSessionId, source.providerThreadId),
+        ).toBe(true);
+
+        installed = false;
+        expect(yield* compactions.ready(providerThreadId)).toBeUndefined();
+        expect(
+          yield* compactions.forFollowUp(source.providerSessionId, source.providerThreadId),
+        ).toBe(false);
+        expect(yield* compactions.has(providerThreadId)).toBe(false);
+        expect(yield* compactions.reserve(start)).toBe(true);
+      }).pipe(Effect.provide(BackgroundCompactionService.layer)),
+  );
 });

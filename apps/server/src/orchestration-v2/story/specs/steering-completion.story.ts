@@ -60,11 +60,8 @@ describe("Spec: Steering & Completion Races", () => {
       Story.succeed(Provider.interruptTurn),
       Story.emit(Provider.turnCompleted(t1)),
       Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
-      // Unread human steers run after Stop while held queued runs stay held.
-      Story.turnStarts(t1, "redirect"),
-      Story.runs(t1, ["interrupted", "queued:held", "running"]),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["interrupted", "queued:held", "completed"]),
+      // Stop holds both queued runs and unread steers.
+      Story.runs(t1, ["interrupted", "queued:held", "queued:held"]),
     );
   });
 

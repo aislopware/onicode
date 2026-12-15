@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import type { ChatAttachment } from "@onicode/contracts";
 import {
-  htmlRenderFromToolItem,
+  htmlRendersFromToolItem,
   mcpAppFromToolItem,
   previewRecordingIdFromToolItem,
   toolOutputImages,
@@ -139,7 +139,7 @@ export function threadHtmlRenderAttachmentIds(
   return Array.from(items).flatMap((item) => {
     // A script's item can hold a page, an app and a recording at once.
     const attachmentIds = [
-      htmlRenderFromToolItem(item)?.attachmentId,
+      ...htmlRendersFromToolItem(item).map((render) => render.attachmentId),
       mcpAppFromToolItem(item)?.attachmentId,
       previewRecordingIdFromToolItem(item),
     ].filter((id) => id !== undefined);
