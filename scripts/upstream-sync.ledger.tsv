@@ -9455,3 +9455,4 @@ b018f2e2db	take	fix(tanstack-source): exclude merged PRs from closed lists and k
 a07109b451	skip	Removed mobile-nitro only; classic RN crash-log-model.ts does not duplicate error line
 ef54fc1eb7	take	Switched PR and issue panels to useQuietThreadShell preserving Onicode singular useServerConfig
 70837ab48f	take	Ported recoveryTime clock-rollback guard into Onicode recoverCrashLeftRuns(skipMissedCatchUp)
+9d4780d551	take	fix(shared): preview shell startup attachments as text (#55439)
