@@ -850,7 +850,7 @@
     "@onicode/source-control-core": "workspace:*",
     "@onicode/source-control-definitions": "workspace:*",
     "@pierre/diffs": "catalog:",
-    "@zip.js/zip.js": "2.25.1",
+    "@zip.js/zip.js": "2.27.0",
     "effect": "catalog:",
     "emojibase-data": "18.0.0",
     "fflate": "0.8.4",

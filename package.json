@@ -70,7 +70,7 @@
     "@sentry/cli": "3.8.4",
     "@shadcn/lint": "0.2.5",
     "@types/node": "catalog:",
-    "knip": "6.55.0",
+    "knip": "6.56.0",
     "vite-plus": "catalog:"
   },
   "engines": {

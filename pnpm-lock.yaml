@@ -302,11 +302,11 @@ overrides:
   expo-video: 58.0.14
   expo-widgets: 58.0.33
   '@expo/ui': 58.1.2
-  '@zip.js/zip.js': 2.25.1
-  '@ff-labs/fff-node': 0.11.0
+  '@zip.js/zip.js': 2.27.0
+  '@ff-labs/fff-node': 0.12.1
   '@legendapp/list': 3.9.4
   '@pierre/diffs': 1.7.3
-  knip: 6.55.0
+  knip: 6.56.0
   '@react-native-menu/menu': 2.4.0
   '@react-navigation/native-stack': 7.21.2
   node-pty: 1.2.0-beta.19
@@ -386,7 +386,7 @@ patchedDependencies:
   '@exodus/bytes@1.16.0': ceab67463db8cb74dcb2ced48eff4cc8ae9de925ae4cd2173a59a0dfba667bd8
   '@expo/metro-config@58.0.27': 9b04b4368ac6818778200ff9b31aaebfbef7caf3ce1dc65464fd2b12de87379c
   '@expo/ui@58.1.2': 7d96dca3621b6a757f4fbf854cf85948e00dd4070398f4d9dc94ebb37cdf33aa
-  '@ff-labs/fff-node@0.11.0': febc131287f6c71cd2a0c8bbdada299a22f16a9ce1fd720815c8d0083bcb86a0
+  '@ff-labs/fff-node@0.12.1': e0fbf28fb500e947142e569ea579aef572f732aa316623fba4012178eb13566d
   '@legendapp/list@3.9.4': 931462e51622dfe8554a32264cdae9229f686b3803862613319cea9b41fdba2f
   '@opencode-ai/sdk@1.19.6': 8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4
   '@pierre/diffs@1.7.3': 1aa3c7813d371d0f95b82d3f0d182bdb40efccb70599da23a0760abcb3f54a14
@@ -395,7 +395,7 @@ patchedDependencies:
   '@react-navigation/native-stack@7.21.2': 9c599e52aaf2f653faf27e48dd4b11cd99d0b420b5d724e8221787125c518cae
   '@tanstack/oracles@0.0.7': 3cbd5a4f1d03bb4d970a794236bb0139a0038d4404264f515ce44f3947423f3e
   '@vitest/browser@5.1.2': 92f36cbf5b1f90691fa696db358eaaf7be96c34fb051b218348437998005cf36
-  '@zip.js/zip.js@2.25.1': cb3596293f7a8a6cfe3fade1ab0be9aa33accc3e96e14c1fc8e17bcd333fdb36
+  '@zip.js/zip.js@2.27.0': f8b1f84b6a958195599a33cc5aaa7024c0958ba3a566caea139f48d8ad11acad
   app-builder-lib@26.18.1: 2e7af0288d4464739a084c8f0c43ab4dcf158f465391a348f0c1f2739d402c79
   effect@4.2.1: dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686
   electron-updater@6.8.12: 9a871c1428f69161ddf12e9cf7af8fc19fee562247cb443305fb16429149e7f1
@@ -406,7 +406,7 @@ patchedDependencies:
   expo-sharing@58.0.24: b2fb5b4167810a7346fbe00da0a6fa370c685cc33febb00aba494d162db29d8f
   expo-video@58.0.14: ed271a9efa162f6523c41b58826211d4cd77e23409fff52350f117787485a535
   expo-widgets@58.0.33: b2eabb8d05c3aaa0afb51e9b4583d54bbaf91e203da770d36d18f4724fb6da79
-  knip@6.55.0: 803852b61b8a895f025a4e34275f8ca9b4f4cb368d5f221cde4a033bc0171f68
+  knip@6.56.0: b3e8abaf331d8a0eba65e14e174287d7d334b52376e15e6283e9904dd5a93eec
   mdast-util-math@3.0.0: afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c
   mdast-util-to-hast@13.2.2: 4f2624b703a13e41f89aa25183761df9f40f1b22b3667aae3c6875a9e0d3e055
   micromark-extension-gfm-footnote@2.1.0: 100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2
@@ -443,8 +443,8 @@ importers:
         specifier: 26.6.12
         version: 26.6.12
       knip:
-        specifier: 6.55.0
-        version: 6.55.0(patch_hash=803852b61b8a895f025a4e34275f8ca9b4f4cb368d5f221cde4a033bc0171f68)(@clack/prompts@1.9.0)
+        specifier: 6.56.0
+        version: 6.56.0(patch_hash=b3e8abaf331d8a0eba65e14e174287d7d334b52376e15e6283e9904dd5a93eec)(@clack/prompts@1.9.0)
       vite-plus:
         specifier: 1.10.0
         version: 1.10.0(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.2.0(@napi-rs/canvas@1.2.0)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
@@ -896,8 +896,8 @@ importers:
         specifier: 4.2.1
         version: 4.2.1(patch_hash=e0c1514fb1a2690c466cae472383ae525fece7a3717fac89ba41b5d135165a01)(effect@4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686))
       '@ff-labs/fff-node':
-        specifier: 0.11.0
-        version: 0.11.0(patch_hash=febc131287f6c71cd2a0c8bbdada299a22f16a9ce1fd720815c8d0083bcb86a0)
+        specifier: 0.12.1
+        version: 0.12.1(patch_hash=e0fbf28fb500e947142e569ea579aef572f732aa316623fba4012178eb13566d)
       '@muse-code/sdk':
         specifier: 1.4.28
         version: 1.4.28(@types/node@26.6.12)
@@ -1600,8 +1600,8 @@ importers:
         specifier: 1.7.3
         version: 1.7.3(patch_hash=1aa3c7813d371d0f95b82d3f0d182bdb40efccb70599da23a0760abcb3f54a14)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@zip.js/zip.js':
-        specifier: 2.25.1
-        version: 2.25.1(patch_hash=cb3596293f7a8a6cfe3fade1ab0be9aa33accc3e96e14c1fc8e17bcd333fdb36)
+        specifier: 2.27.0
+        version: 2.27.0(patch_hash=f8b1f84b6a958195599a33cc5aaa7024c0958ba3a566caea139f48d8ad11acad)
       effect:
         specifier: 4.2.1
         version: 4.2.1(patch_hash=dc6da6ae4f5796401f0e591280edf1173bb9b7482842418f41a8f563a5c7e686)
@@ -4241,60 +4241,60 @@ packages:
     resolution: {integrity: sha512-EbxYllZ7/ozONVZd425cm4XnolfW+AmSFT5aP7Jdno6oc3WrYQcHz2CO20z/2rwWwYgztmV2PXvYH+BQ8YFjqg==}
     hasBin: true
 
-  '@ff-labs/fff-bin-android-arm64@0.11.0':
-    resolution: {integrity: sha512-7CmURAtJg1xCETKE8d46CUpeql9tpdsdbyoNCrNRkH+t608jMy+mLQxmyw7cBDOI0ljg5BaffxGZfOS2E6kasA==}
+  '@ff-labs/fff-bin-android-arm64@0.12.1':
+    resolution: {integrity: sha512-U6XcQHeNn6C6wWqmgGCkEtsRAVBbNfLrbsTV+DQcdNdcxCZpPY4Sw9rKwfMOEf6Y890ejKOLsOHScLBW8S8JTA==}
     cpu: [arm64]
     os: [android]
 
-  '@ff-labs/fff-bin-darwin-arm64@0.11.0':
-    resolution: {integrity: sha512-C2VLBldxqNhTMtp1/NXULdEWpqfUKugP9E8BOMUDPw5qZH/YGC0tZQmeOlQUYOSScFQOiXZLJGXJMp3Uk+FGxg==}
+  '@ff-labs/fff-bin-darwin-arm64@0.12.1':
+    resolution: {integrity: sha512-yQsiBCbC4uvi+oYOdTVF16RqcZ34ztjXrhJ3KYp7SlEycC3OnuaUIRWtDUr72t7Iv+s08qx0aqazhVsYCD0z+w==}
     cpu: [arm64]
     os: [darwin]
 
-  '@ff-labs/fff-bin-darwin-x64@0.11.0':
-    resolution: {integrity: sha512-DOnG46YoSOR8SxNVMMe+xhPS2JjFUigMS2r0M4oCGfHDaWVY2mnYK/g1YxrAeJS3cRGO5N8Aj4RP1zq5Z2f6jQ==}
+  '@ff-labs/fff-bin-darwin-x64@0.12.1':
+    resolution: {integrity: sha512-5wIPok7GMEBWGwV3JuxK3jwy+ZV/f8Ne3B5eaQjKQH3Rx4wsWP1m3UD05BIpIwperHGJc/Nt9FKr1hED8EUNUw==}
     cpu: [x64]
     os: [darwin]
 
-  '@ff-labs/fff-bin-linux-arm64-gnu@0.11.0':
-    resolution: {integrity: sha512-wOTyNzovqN1+Kg3kPqfKqZ2+A262Um4bHrEIeAwKU9R7YoyMXI9oo6DTbEl2ullF3G01FaBt/PPHOZYi1q8ubw==}
+  '@ff-labs/fff-bin-linux-arm64-gnu@0.12.1':
+    resolution: {integrity: sha512-/Y9ZpNvaLESSF3wGVGUAFL8JMhR85xcjLeks6m2uCVTMHGLME9KM3qSCpo+dmF1o2ECN2/Zgyo+HFO7oEFbHzQ==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@ff-labs/fff-bin-linux-arm64-musl@0.11.0':
-    resolution: {integrity: sha512-dtVOgT/mKN4VTqOh4i3AWjc3Kd9uDX9xz9YsiPs33lNXpEi/x68qynuaqb7JM7x/eD/nYrsJRsb5ivtH1D6nrQ==}
+  '@ff-labs/fff-bin-linux-arm64-musl@0.12.1':
+    resolution: {integrity: sha512-k8Ik4pG4CwhGCXdEjKMApBQ2o6x8CiDteK4/o+4+mwCGonMxgRTvR1SQtbfe0ZlBnBefTU0ZnLFx1KttcuJqKQ==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@ff-labs/fff-bin-linux-x64-gnu@0.11.0':
-    resolution: {integrity: sha512-MJ1AJz9c5kxdTiIhmlEwA+hw57vBDoa+VQSr4F+1inaEiFDtem7EnXE1P8Bdhf4okGM557mCXgRrvCt4kM5pSg==}
+  '@ff-labs/fff-bin-linux-x64-gnu@0.12.1':
+    resolution: {integrity: sha512-EawzUUrvokVYMM5RoSbUpw6VTKEJlhjsjzkd6xbFaONB3YdEyNCs0Sbn3y5XAtcx6+/nUJma559YykQvxgZfpw==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@ff-labs/fff-bin-linux-x64-musl@0.11.0':
-    resolution: {integrity: sha512-UjqEBtZphjH6MTK18kTlA+5ccUAu3PBATerAKh9otEWbLCwqpFV0ke8LON2+UavaO5+VhBUCk7Zi97AOQhn/9Q==}
+  '@ff-labs/fff-bin-linux-x64-musl@0.12.1':
+    resolution: {integrity: sha512-f8Aqfl5bBfwBXRmIila+BZk1l9twwl8A5CAUl04z0WuHbAXMQLlRA7YJh/AEAt+NMRHZq3r4oLc2c/B38GGQKw==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@ff-labs/fff-bin-win32-arm64@0.11.0':
-    resolution: {integrity: sha512-IF54PgYYi+AsCGseNG5kYpMqkwTmp/9bB8zvndp6tXZp4xLQ4G6x/NgHgM4vyK85Sv3FWr6Sf4OZQhP4mSSipA==}
+  '@ff-labs/fff-bin-win32-arm64@0.12.1':
+    resolution: {integrity: sha512-/BPcgYs8ko1LMvVrHS8emqWKEPjwYsF/EMoz1LX8vUYgL7ZTkbNDkdFp7HJWduW8uUImI0CbOQr0hPkb59wYnA==}
     cpu: [arm64]
     os: [win32]
 
-  '@ff-labs/fff-bin-win32-x64@0.11.0':
-    resolution: {integrity: sha512-NFnFcueeRZ+QHvBg/k3KhduH20zFRCGqPHqjslk/3H0CHOMyP5AMTbscNwn5TZUhMutIRCfFzVI7mm+oU8jvCQ==}
+  '@ff-labs/fff-bin-win32-x64@0.12.1':
+    resolution: {integrity: sha512-gQyatG3fkmtOu/vpIR2FNx990vdr+FPFCD3/URr3+QH2Oqpf2qLOPjhXka9Bq3AlckPQTFdbQ0ONGtKKG0c4GA==}
     cpu: [x64]
     os: [win32]
 
-  '@ff-labs/fff-node@0.11.0':
-    resolution: {integrity: sha512-/7fX4kgy28pFZghxuXCAcIPQKb2+VqVirpFcDqMKgrFLTz56tVzHjOkFSdKGq7fa6wRb6eS5Dg9SaX1qyCcKxQ==}
+  '@ff-labs/fff-node@0.12.1':
+    resolution: {integrity: sha512-zf8MVQi5aLIQkpnyxCbl+FR2zowbz6xRpZnQ6mIP60INcG3g7d2DjLIa9vEnISX5ZjazWgzJzdiV6JBnGiaNnA==}
     engines: {node: '>=18.0.0'}
     cpu: [x64, arm64]
-    os: [darwin, linux, win32, android]
+    os: [darwin, linux, win32, android, freebsd]
 
   '@floating-ui/core@1.8.0':
     resolution: {integrity: sha512-0CIZ5itps/8x7BG8dEIhs53BvCUH2PCoogtakwRTut+Arm58sJooJ0AuZhLw2HJYIR5cMLNPBSS728sPho2khQ==}
@@ -8277,8 +8277,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@zip.js/zip.js@2.25.1':
-    resolution: {integrity: sha512-/ZRBU5LNmnmj/4SGnvSmYe5UMavqeOg4MvfoMhAr0CRQGpRITwOJ8QD+9ppCIEkuzXJVDz0pIc8ZHCXoKCio1Q==}
+  '@zip.js/zip.js@2.27.0':
+    resolution: {integrity: sha512-l+MBRJNN6a4wt2sVc/8Hl9kh/RqI2N9XZ1YxjB9o9OoJR8dTQpLITZrxYWfBe3cTYAIPhhe7rGLtcv/0A02LPg==}
     engines: {bun: '>=0.7.0', deno: '>=1.0.0', node: '>=18.0.0'}
 
   abbrev@4.0.0:
@@ -9845,8 +9845,8 @@ packages:
   get-tsconfig@4.14.3:
     resolution: {integrity: sha512-++QEw4DIY7WGoukz+/+A/8dGYPT9l9yIadnmSgZ8Rjr3YVSVDipQSO9CdnJo9ePqFqUUqh+wk9uIaoiAwsiPkA==}
 
-  get-tsconfig@4.14.6:
-    resolution: {integrity: sha512-rAoS+bjL3OtXp9TsB5FQZc3qPh01/82Ymqn1/VQUvtp5f+rKIfxyKLm9ZcT5/lj5j1VAndqJUzMdxjjXe7GC+A==}
+  get-tsconfig@4.14.7:
+    resolution: {integrity: sha512-uT5DTS9DxGH3MRSl+tqgUAeHHOG9eiJQQS6U3fWoP3W2o3qeo8EZTGXVy97+/0RGZTykasxCr2coaVs/vGsujA==}
 
   getenv@2.0.0:
     resolution: {integrity: sha512-VilgtJj/ALgGY77fiLam5iD336eSWi96Q15JSAG1zi8NRBysm3LXKdGnHb4m5cuyxvOLQQKWpBZAT6ni4FI2iQ==}
@@ -10317,8 +10317,8 @@ packages:
     resolution: {integrity: sha512-o+NO+8WrRiQEE4/7nwRJhN1HWpVmJm511pBHUxPLtp0BUISzlBplORYSmTclCnJvQq2tKu/sgl3xVpkc7ZWuQQ==}
     engines: {node: '>=6'}
 
-  knip@6.55.0:
-    resolution: {integrity: sha512-in9W70/o85y4Ogy060DARmwvzVkvqfurrVX0yOyOFyMV2qlqVXIAt9GumiG5pIH1WfK5ZjUZllLNQ253N5HxXQ==}
+  knip@6.56.0:
+    resolution: {integrity: sha512-G4J4elDW07P/LHRQosNL2UZghTN+0sjYYaY0dg8e6+gbqhoddguY0oLv0gz4Eb3oUhX0cHTs2N51AInFqD0Ehg==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
 
@@ -12212,10 +12212,6 @@ packages:
   strip-bom@3.0.0:
     resolution: {integrity: sha512-vavAMRXOgBVNF6nyEEmL3DBK19iRpDcoIwW+swQ+CbGiu7lju6t+JklA1MHweoWtadgt4ISVUsXLyDq34ddcwA==}
     engines: {node: '>=4'}
-
-  strip-json-comments@5.0.3:
-    resolution: {integrity: sha512-1tB5mhVo7U+ETBKNf92xT4hrQa3pm0MZ0PQvuDnWgAAGHDsfp4lPSpiS6psrSiet87wyGPh9ft6wmhOMQ0hDiw==}
-    engines: {node: '>=14.16'}
 
   strip-json-comments@5.1.0:
     resolution: {integrity: sha512-ErcwpJBYr8EfX/Br7JauOIGXoRE92w0hVtuS9j92UFgbATxA+WRSIZksSUDzEeItfWB/0QCEprTZT55RSINUHQ==}
@@ -14563,46 +14559,46 @@ snapshots:
       chalk: 4.1.2
       js-yaml: 4.3.2
 
-  '@ff-labs/fff-bin-android-arm64@0.11.0':
+  '@ff-labs/fff-bin-android-arm64@0.12.1':
     optional: true
 
-  '@ff-labs/fff-bin-darwin-arm64@0.11.0':
+  '@ff-labs/fff-bin-darwin-arm64@0.12.1':
     optional: true
 
-  '@ff-labs/fff-bin-darwin-x64@0.11.0':
+  '@ff-labs/fff-bin-darwin-x64@0.12.1':
     optional: true
 
-  '@ff-labs/fff-bin-linux-arm64-gnu@0.11.0':
+  '@ff-labs/fff-bin-linux-arm64-gnu@0.12.1':
     optional: true
 
-  '@ff-labs/fff-bin-linux-arm64-musl@0.11.0':
+  '@ff-labs/fff-bin-linux-arm64-musl@0.12.1':
     optional: true
 
-  '@ff-labs/fff-bin-linux-x64-gnu@0.11.0':
+  '@ff-labs/fff-bin-linux-x64-gnu@0.12.1':
     optional: true
 
-  '@ff-labs/fff-bin-linux-x64-musl@0.11.0':
+  '@ff-labs/fff-bin-linux-x64-musl@0.12.1':
     optional: true
 
-  '@ff-labs/fff-bin-win32-arm64@0.11.0':
+  '@ff-labs/fff-bin-win32-arm64@0.12.1':
     optional: true
 
-  '@ff-labs/fff-bin-win32-x64@0.11.0':
+  '@ff-labs/fff-bin-win32-x64@0.12.1':
     optional: true
 
-  '@ff-labs/fff-node@0.11.0(patch_hash=febc131287f6c71cd2a0c8bbdada299a22f16a9ce1fd720815c8d0083bcb86a0)':
+  '@ff-labs/fff-node@0.12.1(patch_hash=e0fbf28fb500e947142e569ea579aef572f732aa316623fba4012178eb13566d)':
     dependencies:
       ffi-rs: 1.3.7
     optionalDependencies:
-      '@ff-labs/fff-bin-android-arm64': 0.11.0
-      '@ff-labs/fff-bin-darwin-arm64': 0.11.0
-      '@ff-labs/fff-bin-darwin-x64': 0.11.0
-      '@ff-labs/fff-bin-linux-arm64-gnu': 0.11.0
-      '@ff-labs/fff-bin-linux-arm64-musl': 0.11.0
-      '@ff-labs/fff-bin-linux-x64-gnu': 0.11.0
-      '@ff-labs/fff-bin-linux-x64-musl': 0.11.0
-      '@ff-labs/fff-bin-win32-arm64': 0.11.0
-      '@ff-labs/fff-bin-win32-x64': 0.11.0
+      '@ff-labs/fff-bin-android-arm64': 0.12.1
+      '@ff-labs/fff-bin-darwin-arm64': 0.12.1
+      '@ff-labs/fff-bin-darwin-x64': 0.12.1
+      '@ff-labs/fff-bin-linux-arm64-gnu': 0.12.1
+      '@ff-labs/fff-bin-linux-arm64-musl': 0.12.1
+      '@ff-labs/fff-bin-linux-x64-gnu': 0.12.1
+      '@ff-labs/fff-bin-linux-x64-musl': 0.12.1
+      '@ff-labs/fff-bin-win32-arm64': 0.12.1
+      '@ff-labs/fff-bin-win32-x64': 0.12.1
 
   '@floating-ui/core@1.8.0':
     dependencies:
@@ -17714,7 +17710,7 @@ snapshots:
   '@yuuang/ffi-rs-win32-x64-msvc@1.3.7':
     optional: true
 
-  '@zip.js/zip.js@2.25.1(patch_hash=cb3596293f7a8a6cfe3fade1ab0be9aa33accc3e96e14c1fc8e17bcd333fdb36)': {}
+  '@zip.js/zip.js@2.27.0(patch_hash=f8b1f84b6a958195599a33cc5aaa7024c0958ba3a566caea139f48d8ad11acad)': {}
 
   abbrev@4.0.0: {}
 
@@ -19496,7 +19492,7 @@ snapshots:
     dependencies:
       resolve-pkg-maps: 1.0.0
 
-  get-tsconfig@4.14.6:
+  get-tsconfig@4.14.7:
     dependencies:
       resolve-pkg-maps: 1.0.0
 
@@ -20111,17 +20107,17 @@ snapshots:
 
   kleur@4.1.5: {}
 
-  knip@6.55.0(patch_hash=803852b61b8a895f025a4e34275f8ca9b4f4cb368d5f221cde4a033bc0171f68)(@clack/prompts@1.9.0):
+  knip@6.56.0(patch_hash=b3e8abaf331d8a0eba65e14e174287d7d334b52376e15e6283e9904dd5a93eec)(@clack/prompts@1.9.0):
     dependencies:
       formatly: 0.12.3(@clack/prompts@1.9.0)
-      get-tsconfig: 4.14.6
+      get-tsconfig: 4.14.7
       globster: 1.0.1
       jiti: 2.7.0
-      oxc-parser: 0.161.0
+      oxc-parser: 0.162.0
       oxc-resolver: 11.25.0
       picomatch: 4.0.7
       smol-toml: 1.9.1
-      strip-json-comments: 5.0.3
+      strip-json-comments: 5.1.0
       unbash: 6.0.6
       yaml: 2.9.1
     transitivePeerDependencies:
@@ -22901,8 +22897,6 @@ snapshots:
       ansi-regex: 6.6.0
 
   strip-bom@3.0.0: {}
-
-  strip-json-comments@5.0.3: {}
 
   strip-json-comments@5.1.0: {}
 

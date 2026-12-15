@@ -762,9 +762,25 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
 
     it.effect("excludes the .git file of a linked worktree or submodule", () =>
       Effect.gen(function* () {
-        const cwd = yield* makeTempDir({ prefix: "onicode-workspace-gitfile-" });
+        const origin = yield* makeTempDir({
+          prefix: "onicode-workspace-gitfile-origin-",
+          git: true,
+        });
+        const worktreeParent = yield* makeTempDir({ prefix: "onicode-workspace-gitfile-" });
         const gitDirs = yield* makeTempDir({ prefix: "onicode-workspace-gitdirs-" });
-        yield* git(cwd, ["init", `--separate-git-dir=${gitDirs}/root`]);
+        const path = yield* Path.Path;
+        const env = {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Test",
+          GIT_AUTHOR_EMAIL: "test@example.com",
+          GIT_COMMITTER_NAME: "Test",
+          GIT_COMMITTER_EMAIL: "test@example.com",
+        };
+        yield* writeTextFile(origin, "README.md", "hello\n");
+        yield* git(origin, ["add", "README.md"]);
+        yield* git(origin, ["commit", "-m", "init"], env);
+        const cwd = path.join(worktreeParent, "linked");
+        yield* git(origin, ["worktree", "add", "-b", "linked", cwd]);
         yield* git(cwd, ["init", `--separate-git-dir=${gitDirs}/sub`, "vendor/sub"]);
         yield* writeTextFile(cwd, ".gitmodules", "");
         yield* writeTextFile(cwd, "vendor/sub/lib.ts", "export {};");

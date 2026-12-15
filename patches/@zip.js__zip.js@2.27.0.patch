@@ -1,8 +1,8 @@
 diff --git a/index-native.cjs b/index-native.cjs
-index ffa7b618ea54e526a007398393e8ca0fd2e1b77f..2a3f73f2915ef23aed91ce2bc66ab1778657c69c 100644
+index cad3514..c310e68 100644
 --- a/index-native.cjs
 +++ b/index-native.cjs
-@@ -1870,7 +1870,7 @@ function setCodecStreams(format, streams) {
+@@ -1875,7 +1875,7 @@ function setCodecStreams(format, streams) {
  
  async function ensureCodecStreams(format, codecURI) {
  	if (!codecStreams.has(format) && codecURI) {
