@@ -9700,3 +9700,4 @@ c9967b3b74	take	Keep Reply links on fork merge-back using oni.threads.read
 c9090f482c	take	Use display names and per-model effort levels from fx while keeping more_count cut check
 0f3c0e5c63	skip	Removed apps/mobile-nitro only; classic RN already passes m to submitCodexFeedback
 75eb4f6087	take	Adopt discriminated linkedCallers refusal in McpToolAccess and update environment/sync handlers
+e0bd19215b	take	fix(web): Preview media opens the file a chat link names (#55991)
