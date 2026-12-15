@@ -9665,3 +9665,4 @@ bd13277b0b	take	Shared-worktree settle scripts hybrid: keep blocker-indexed wait
 852d5c9dd8	take	Arm iOS Live Activity on side-chat, resume, and local-work turn starts (classic RN, Onicode fallback, pageStillShows preserved)
 8b22afac80	take	test(server): migrate to head before the 066 repair test rebuilds projections (#55891)
 4ed2407170	take	fix(shared): Find in thread no longer counts the hidden delimiter row of a one-column table (#55836)
+7c907c5fc0	take	Keep image previews fitted when pinching out (adopt factor===1/MIN_ZOOM and keep both tall+strip browser tests)

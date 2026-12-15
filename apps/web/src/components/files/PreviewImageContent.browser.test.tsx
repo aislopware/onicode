@@ -179,3 +179,25 @@ it("does not enlarge a very tall image fitted below 5% on a zoom-out pinch", asy
   await expect.element(screen.getByText("3%")).toBeVisible();
   expect(image.getBoundingClientRect().height).toBeCloseTo(fitHeight, 0);
 });
+
+it("keeps a fit below the manual minimum when pinching out", async () => {
+  const host = document.createElement("div");
+  host.style.cssText = "display:flex;flex-direction:column;width:500px;height:600px";
+  await using screen = await render(
+    <PreviewImageContent src={png(20000, 100)} name="strip.png" mimeType="image/png" />,
+    { container: host },
+  );
+  const image = host.querySelector("img")!;
+  await vi.waitFor(() => expect(image.getBoundingClientRect().width).toBeCloseTo(468));
+
+  await expect.element(screen.getByText("2%")).toBeVisible();
+
+  // Pinching out must leave the 2% fit alone, so pinching back in lands on 5%, not on 5% × e^0.25.
+  for (const deltaY of [25, -25]) {
+    image.dispatchEvent(
+      new WheelEvent("wheel", { deltaY, ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+  }
+  await expect.element(screen.getByText("5%")).toBeVisible();
+  expect(image.getBoundingClientRect().width).toBeCloseTo(1000);
+});
