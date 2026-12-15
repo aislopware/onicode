@@ -9925,3 +9925,4 @@ cd044d407b	take	fix(mobile): a <br> that opens an HTML link inside an HTML block
 8d07ae70e3	take	perf(shared): split ASCII socket prefixes at fixed byte offsets (#56437)
 216113fd14	take	fix(web,mobile): let Tab leave the device screen when input is disconnected (#46925)
 992fb8ba2c	take	Ported ChunkedMarkdown keyboard scrolling preserving rootRef and await using setup()
+a1f7c539a3	take	fix(web): warning and error text in the transcript is readable in light theme (#34660)
