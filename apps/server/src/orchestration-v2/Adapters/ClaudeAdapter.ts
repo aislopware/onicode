@@ -21,6 +21,7 @@ import {
   formatSearchToolLabel,
 } from "@onicode/shared/toolActivity";
 import { field, text } from "../unknownField.ts";
+import { shouldPrepareBackgroundCompaction } from "../BackgroundCompaction.ts";
 import { mergeWorkflowAgentMetadata, type WorkflowAgentMetadata } from "../workflowAgentAnswers.ts";
 import {
   initialWorkflowAgentTranscriptCursor,
@@ -980,6 +981,7 @@ export interface ClaudeAgentSdkQuerySession {
   >;
   /** Where Claude auto-compacts this session, or undefined with auto-compaction off. */
   readonly autoCompactThreshold?: Effect.Effect<number | undefined, ClaudeAgentSdkQueryRunnerError>;
+  readonly claimBackgroundCompaction?: Effect.Effect<boolean>;
   /** Untyped dialog replies; ClaudeSessionSettings decodes them. */
   readonly sessionDialog: (
     subtype: ClaudeSessionSettings.ClaudeSessionDialog,
@@ -2581,6 +2583,29 @@ export const makeLayerQueryRunner = (
                 }),
               catch: (cause) => queryRunnerError(cause, "clearMcpServerAuth"),
             }).pipe(Effect.asVoid),
+          // getSettings exists at runtime but is missing from the SDK's Query type. Only let
+          // Onicode prepare a paid summary after disabling Claude's own precompute for this query.
+          claimBackgroundCompaction: yield* Effect.cached(
+            Effect.tryPromise({
+              try: async () => {
+                const { getSettings } = queryRuntime as {
+                  getSettings?: () => Promise<{ effective: ClaudeSdkSettings }>;
+                };
+                if (!getSettings) return false;
+                const { effective } = await getSettings.call(queryRuntime);
+                if (effective.precomputeCompactionEnabled === false) return false;
+                await queryRuntime.applyFlagSettings({ precomputeCompactionEnabled: false });
+                return (
+                  (await getSettings.call(queryRuntime)).effective.precomputeCompactionEnabled ===
+                  false
+                );
+              },
+              catch: (cause) => queryRunnerError(cause, "getSettings"),
+            }).pipe(
+              Effect.timeout("5 seconds"),
+              Effect.orElseSucceed(() => false),
+            ),
+          ),
           // The summary answers from the last response and local estimates, without API calls.
           autoCompactThreshold: Effect.tryPromise({
             try: () => queryRuntime.getContextUsage({ detail: "summary" }),
@@ -4790,9 +4815,10 @@ const decodeClaudeSubagentCacheSettings = Schema.decodeUnknownEffect(
   ),
 );
 const decodeClaudeCompactSettings = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
+  fromLenientJson(
     Schema.Struct({
       autoCompactEnabled: Schema.optionalKey(Schema.Unknown),
+      precomputeCompactionEnabled: Schema.optionalKey(Schema.Unknown),
       autoCompactWindow: Schema.optionalKey(Schema.Unknown),
       modelSettings: Schema.optionalKey(Schema.Unknown),
     }),
@@ -7519,6 +7545,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       modelLedgers.delete(modelLedgers.keys().next().value!);
     }
   };
+  // Idle release closes the runtime, but the resumed Claude session retains the same context.
+  const adoptedCompactions = new Map<string, { inputTokens?: number }>();
   // Claude's own /context limits by API model id. Settings such as autoCompactWindow, and
   // account caps, shrink the window Claude works in below the model's, so these win.
   const effectiveContextLimits = new Map<string, ClaudeContextLimits>();
@@ -8837,6 +8865,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 caches.set(model, next);
                 promptCacheByNativeThread.set(context.nativeThreadId, caches);
               }
+            }
+            // The adopted summary and its replayed tail can already exceed the trigger.
+            // Count growth against the remaining space, starting at Claude's first measurement.
+            const adoptedCompaction = adoptedCompactions.get(context.nativeThreadId);
+            if (adoptedCompaction !== undefined) {
+              adoptedCompaction.inputTokens ??= tokenUsage.inputTokens;
+              if (
+                shouldPrepareBackgroundCompaction(
+                  tokenUsage,
+                  autoCompactThresholds.get(context.nativeThreadId),
+                  adoptedCompaction.inputTokens,
+                )
+              )
+                adoptedCompactions.delete(context.nativeThreadId);
             }
           }
           // Marked before any await, so concurrent usage updates start one read.
@@ -14775,6 +14817,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               });
               return;
             }
+            // A failed or interrupted attempt leaves the retained context in place.
+            adoptedCompactions.delete(context.nativeThreadId);
             const budget = pdfBudgets.get(context.nativeThreadId);
             if (budget !== undefined) {
               // Aggregate persisted usage cannot identify attachments in a
@@ -18480,6 +18524,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               heldResult: undefined,
               executedModel: undefined,
             };
+            if (
+              !(yield* backgroundCompactionEnabled) ||
+              (querySession.query.claimBackgroundCompaction !== undefined &&
+                !(yield* querySession.query.claimBackgroundCompaction))
+            ) {
+              yield* Deferred.succeed(context.canPrepareCompaction, false);
+            }
             const attachTurn = Effect.gen(function* () {
               // Set before claiming: a query that exits after the claim finalizes this turn; one that exits before it fails the start.
               yield* Ref.set(activeTurn, context);
@@ -19495,6 +19546,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               untracked: true,
               options: {
                 ...shared,
+                settings: {
+                  ...(typeof shared.settings === "object" ? shared.settings : {}),
+                  precomputeCompactionEnabled: false,
+                },
                 model: live.selection.apiModelId,
                 ...(live.selection.effort === undefined
                   ? {}
@@ -19584,12 +19639,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               !(yield* Deferred.await(turn.canPrepareCompaction).pipe(
                 Effect.timeout(CLAUDE_BACKGROUND_COMPACTION_TIMEOUT),
               )) ||
+              adoptedCompactions.has(sourceNativeThreadId) ||
               live.lastTurn !== turn ||
               live.stopping ||
               (yield* Ref.get(queryContext)) !== live
             ) {
               return null;
             }
+            // The CLI can stay open across edits. Recheck the original settings before forking.
+            const { contents } = yield* readSettingsSnapshot(
+              live.settingsCwd,
+              live.launchArgSettings,
+            );
+            const preference = [
+              live.launchArgSettings,
+              ...contents.map((raw) => Option.getOrUndefined(decodeClaudeCompactSettings(raw))),
+            ].find((entry) => typeof entry?.precomputeCompactionEnabled === "boolean");
+            if (preference?.precomputeCompactionEnabled === false) return null;
             const selection = compileClaudeModelSelection(
               prepareInput.modelSelection,
               yield* routedCatalogFor(live),
@@ -19757,6 +19823,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               new Set(current).add(prepared.nativeThreadId),
             );
             deliveredAppContext.set(prepared.nativeThreadId, new Map());
+            adoptedCompactions.set(prepared.nativeThreadId, {});
             // The next turn must rename the fork to the thread title.
             const {
               claudeDeliveredAppContext: _delivered,
