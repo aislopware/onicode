@@ -39,6 +39,9 @@ vi.mock("electron", () => ({
     },
   },
   powerSaveBlocker: native.blocker,
+  desktopCapturer: {
+    getSources: vi.fn(async () => [{ id: "screen:5:0", display_id: "5", name: "Built-in" }]),
+  },
   systemPreferences: {
     isTrustedAccessibilityClient: native.trusted,
     getMediaAccessStatus: () => "granted",
@@ -75,6 +78,7 @@ it.effect("posts input and keeps its window only while the main window is hostin
         windowListeners.set(event, listener),
       once: vi.fn(),
       hide: vi.fn(),
+      isDestroyed: () => false,
       webContents: { id: 1, setBackgroundThrottling: vi.fn() },
     };
     const main = { sender: { id: 1 } };
@@ -210,4 +214,111 @@ it.effect("posts input and keeps its window only while the main window is hostin
       ]),
     );
   }),
+);
+
+it.effect(
+  "uses the current main window for display-media claims after the first window is destroyed",
+  () =>
+    Effect.gen(function* () {
+      const handlers = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
+      let displayMediaHandler:
+        | ((
+            request: { frame?: { frameTreeNodeId: number } },
+            callback: (grant: unknown) => void,
+          ) => void)
+        | undefined;
+      const sharedSession = {
+        setDisplayMediaRequestHandler: vi.fn((fn) => {
+          displayMediaHandler = fn;
+        }),
+      };
+      const makeWindow = (id: number, frameTreeNodeId: number) => {
+        let destroyed = false;
+        const webContents = {
+          id,
+          session: sharedSession,
+          mainFrame: { frameTreeNodeId },
+          setBackgroundThrottling: vi.fn(),
+        };
+        return {
+          on: vi.fn(),
+          once: vi.fn(),
+          hide: vi.fn(),
+          isDestroyed: () => destroyed,
+          destroy: () => {
+            destroyed = true;
+          },
+          get webContents() {
+            if (destroyed) throw new TypeError("Object has been destroyed");
+            return webContents;
+          },
+          spy: webContents.setBackgroundThrottling,
+        };
+      };
+
+      const firstWindow = makeWindow(10, 100);
+      let currentWindow = firstWindow;
+      const call = (channel: string, senderId: number, payload?: unknown) =>
+        Effect.promise(() =>
+          Promise.resolve(handlers.get(channel)!({ sender: { id: senderId } }, payload)),
+        );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* installRemoteDesktop();
+
+          yield* call("desktop:remote-desktop-set-hosting", 10, true);
+          expect(yield* call("desktop:remote-desktop-arm-capture", 10, "5")).toBe(true);
+          expect(firstWindow.spy).toHaveBeenLastCalledWith(false);
+
+          const grant1 = vi.fn();
+          displayMediaHandler?.({ frame: { frameTreeNodeId: 100 } }, grant1);
+          expect(grant1).toHaveBeenCalledWith({
+            video: expect.objectContaining({ id: "screen:5:0" }),
+          });
+          expect(firstWindow.spy).toHaveBeenLastCalledWith(true);
+
+          // Close and destroy the first window, then reopen a second window on the same session.
+          yield* call("desktop:remote-desktop-set-hosting", 10, false);
+          firstWindow.destroy();
+          const secondWindow = makeWindow(20, 200);
+          currentWindow = secondWindow;
+
+          yield* call("desktop:remote-desktop-set-hosting", 20, true);
+          expect(yield* call("desktop:remote-desktop-arm-capture", 20, "5")).toBe(true);
+          expect(secondWindow.spy).toHaveBeenLastCalledWith(false);
+
+          // Claiming capture on window #2 must not touch destroyed window #1.
+          const grant2 = vi.fn();
+          displayMediaHandler?.({ frame: { frameTreeNodeId: 200 } }, grant2);
+          expect(grant2).toHaveBeenCalledWith({
+            video: expect.objectContaining({ id: "screen:5:0" }),
+          });
+          expect(secondWindow.spy).toHaveBeenLastCalledWith(true);
+        }),
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provide([
+          ElectronApp.layer,
+          Layer.succeed(ElectronWindow.ElectronWindow, {
+            get main() {
+              return Effect.succeedSome(currentWindow);
+            },
+          } as unknown as ElectronWindow.ElectronWindow["Service"]),
+          Layer.succeed(MacPermissions.MacPermissions, {
+            showHelper: () => Effect.void,
+          } as unknown as MacPermissions.MacPermissions["Service"]),
+          DesktopIpc.layerTest({
+            handle: (channel, handler) => {
+              handlers.set(channel, handler);
+            },
+            removeHandler: (channel) => {
+              handlers.delete(channel);
+            },
+            on: vi.fn(),
+            removeAllListeners: vi.fn(),
+          }),
+        ]),
+      );
+    }),
 );

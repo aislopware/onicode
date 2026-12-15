@@ -258,5 +258,48 @@ describe("scrubSentryPayload", () => {
     cyclic.self = cyclic;
     const scrubbedCyclic = scrubSentryPayload(cyclic, "");
     expect(scrubbedCyclic.url).toBe("https://example.com/p");
+    expect(scrubbedCyclic.self).toBe(scrubbedCyclic);
+    expect(cyclic.url).toBe("https://example.com/p?x=1");
+
+    // Nested cycle visited BEFORE the scrubbed sibling field must still relink to the scrubbed copy.
+    const nested: { child?: { back: unknown }; secret: string } = {
+      secret: "/Users/ada/token",
+    };
+    nested.child = { back: nested };
+    const scrubbedNested = scrubSentryPayload(nested, "/Users/ada");
+    expect(scrubbedNested.secret).toBe("~/token");
+    expect(scrubbedNested.child?.back).toBe(scrubbedNested);
+    expect(nested.secret).toBe("/Users/ada/token");
+
+    // Array cycle and self-returning toJSON() must both be scrubbed without leaking originals.
+    const cyclicArray: unknown[] = ["https://example.com/q?k=1"];
+    cyclicArray.push(cyclicArray);
+    const scrubbedArray = scrubSentryPayload(cyclicArray, "");
+    expect(scrubbedArray[0]).toBe("https://example.com/q");
+    expect(scrubbedArray[1]).toBe(scrubbedArray);
+
+    const selfToJson = {
+      url: "https://example.com/self?token=secret",
+      toJSON() {
+        return this;
+      },
+    };
+    expect(scrubSentryPayload(selfToJson, "").url).toBe("https://example.com/self");
+
+    // Prefix digits, non-scheme `://`, and adversarial repetitions remain linear and accurate.
+    expect(
+      scrubSentryPayload(
+        {
+          prefixed: "123https://example.com/a?secret=1",
+          numericScheme: "123://not-a-scheme?keep=1",
+          repeated: `${"a://".repeat(2_000)}?tail=secret`,
+        },
+        "",
+      ),
+    ).toEqual({
+      prefixed: "123https://example.com/a",
+      numericScheme: "123://not-a-scheme?keep=1",
+      repeated: "a://".repeat(2_000),
+    });
   });
 });

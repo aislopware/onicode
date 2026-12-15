@@ -63,6 +63,7 @@ export const installRemoteDesktop = Effect.fn("desktop.ipc.installRemoteDesktop"
   let armed: {
     readonly source: Electron.DesktopCapturerSource;
     readonly frameTreeNodeId: number;
+    readonly window: Electron.BrowserWindow;
   } | null = null;
   const claimedSessions = new WeakSet<Electron.Session>();
   let hosting = false;
@@ -75,6 +76,7 @@ export const installRemoteDesktop = Effect.fn("desktop.ipc.installRemoteDesktop"
   const mayControl = () =>
     hosting && mac && Electron.systemPreferences.isTrustedAccessibilityClient(false);
   const syncBackgroundThrottling = (window: Electron.BrowserWindow) => {
+    if (window.isDestroyed()) return;
     // Only keep background throttling off while actively capturing or serving viewers:
     // incoming viewer offers arrive over WebSocket and IPC even while the hidden renderer
     // is throttled, whereas leaving throttling off while idle burns CPU/GPU continuously.
@@ -226,7 +228,7 @@ export const installRemoteDesktop = Effect.fn("desktop.ipc.installRemoteDesktop"
           return false;
         }
         const contents = window.webContents;
-        armed = { source, frameTreeNodeId: contents.mainFrame.frameTreeNodeId };
+        armed = { source, frameTreeNodeId: contents.mainFrame.frameTreeNodeId, window };
         syncBackgroundThrottling(window);
         if (!claimedSessions.has(contents.session)) {
           claimedSessions.add(contents.session);
@@ -234,7 +236,7 @@ export const installRemoteDesktop = Effect.fn("desktop.ipc.installRemoteDesktop"
             const capture = armed;
             if (!capture || request.frame?.frameTreeNodeId !== capture.frameTreeNodeId) return null;
             armed = null;
-            syncBackgroundThrottling(window);
+            syncBackgroundThrottling(capture.window);
             return { video: capture.source };
           });
         }

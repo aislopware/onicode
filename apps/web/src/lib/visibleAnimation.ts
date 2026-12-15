@@ -1,24 +1,26 @@
 interface ObservedAnimation {
-  element: HTMLElement | SVGElement;
+  readonly element: HTMLElement | SVGElement;
+  readonly doc: Document;
   intersecting: boolean;
 }
 
-const animations = new Map<Element, ObservedAnimation>();
-let observer: IntersectionObserver | null = null;
-let reducedMotion: MediaQueryList | null = null;
+interface DocumentAnimationObserver {
+  readonly observer: IntersectionObserver;
+  readonly reducedMotion: MediaQueryList;
+  readonly animations: Map<Element, ObservedAnimation>;
+  readonly refreshAll: () => void;
+}
 
-function updateAnimation(animation: ObservedAnimation) {
+const documentObservers = new WeakMap<Document, DocumentAnimationObserver>();
+
+function updateAnimation(animation: ObservedAnimation, reducedMotion: MediaQueryList) {
   const running =
-    animation.intersecting && document.visibilityState === "visible" && !reducedMotion?.matches;
+    animation.intersecting && animation.doc.visibilityState === "visible" && !reducedMotion.matches;
   animation.element.style.setProperty("--visible-animation-state", running ? "running" : "paused");
   animation.element.style.setProperty(
     "--visible-animation-will-change",
     running ? "transform" : "auto",
   );
-}
-
-function updateAnimations() {
-  for (const animation of animations.values()) updateAnimation(animation);
 }
 
 export function syncDocumentHiddenAnimationAttribute(doc: Document = document): () => void {
@@ -37,39 +39,51 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
   if (element === null) return;
   element.style.setProperty("--visible-animation-state", "paused");
   element.style.setProperty("--visible-animation-will-change", "auto");
-  if (typeof IntersectionObserver === "undefined") return;
+  const doc = element.ownerDocument;
+  const view = doc.defaultView;
+  const ObserverCtor = view?.IntersectionObserver ?? globalThis.IntersectionObserver;
+  if (typeof ObserverCtor === "undefined") return;
 
-  if (observer === null) {
-    reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    reducedMotion.addEventListener("change", updateAnimations);
-    document.addEventListener("visibilitychange", updateAnimations);
-    observer = new IntersectionObserver((entries, source) => {
+  let state = documentObservers.get(doc);
+  if (state === undefined) {
+    const animations = new Map<Element, ObservedAnimation>();
+    const reducedMotion = (view ?? window).matchMedia("(prefers-reduced-motion: reduce)");
+    const refreshAll = () => {
+      for (const entry of animations.values()) updateAnimation(entry, reducedMotion);
+    };
+    const observer = new ObserverCtor((entries, source) => {
       if (source !== observer) return;
       for (const entry of entries) {
         const animation = animations.get(entry.target);
         if (!animation) continue;
         animation.intersecting = entry.isIntersecting;
-        updateAnimation(animation);
+        updateAnimation(animation, reducedMotion);
       }
     });
+    reducedMotion.addEventListener("change", refreshAll);
+    doc.addEventListener("visibilitychange", refreshAll);
+    state = { observer, reducedMotion, animations, refreshAll };
+    documentObservers.set(doc, state);
   }
 
-  const animation = { element, intersecting: false };
-  animations.set(element, animation);
-  observer.observe(element);
+  const animation: ObservedAnimation = { element, doc, intersecting: false };
+  state.animations.set(element, animation);
+  state.observer.observe(element);
 
+  const ownedState = state;
   return () => {
-    if (animations.get(element) !== animation) return;
-    animations.delete(element);
-    observer?.unobserve(element);
+    if (ownedState.animations.get(element) !== animation) return;
+    ownedState.animations.delete(element);
+    ownedState.observer.unobserve(element);
     element.style.setProperty("--visible-animation-state", "paused");
     element.style.setProperty("--visible-animation-will-change", "auto");
-    if (animations.size === 0) {
-      observer?.disconnect();
-      observer = null;
-      reducedMotion?.removeEventListener("change", updateAnimations);
-      reducedMotion = null;
-      document.removeEventListener("visibilitychange", updateAnimations);
+    if (ownedState.animations.size === 0) {
+      ownedState.observer.disconnect();
+      ownedState.reducedMotion.removeEventListener("change", ownedState.refreshAll);
+      doc.removeEventListener("visibilitychange", ownedState.refreshAll);
+      if (documentObservers.get(doc) === ownedState) {
+        documentObservers.delete(doc);
+      }
     }
   };
 }

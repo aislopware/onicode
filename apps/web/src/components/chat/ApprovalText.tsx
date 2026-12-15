@@ -3,7 +3,7 @@ import {
   approvalTextParts,
 } from "@onicode/client-runtime/state/thread-requests";
 import { T, useGT, plural, part as gtPart } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -81,6 +81,13 @@ function ApprovalTextBox({
   onClipped: (clipped: boolean) => void;
 }) {
   const boxRef = useRef<HTMLElement | null>(null);
+  // Jump to the bottom before first paint only for rare `fromEnd` tail excerpts so they never flash line 1.
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- positions scrollTop before paint for tail excerpts
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box || !fromEnd || parts.length === 0) return;
+    box.scrollTop = box.scrollHeight;
+  }, [fromEnd, parts]);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- measures overflow via ResizeObserver post-layout to avoid forced synchronous reflow in commit
   useEffect(() => {
     const box = boxRef.current;
@@ -89,20 +96,13 @@ function ApprovalTextBox({
       onClipped(false);
       return;
     }
-    let scrolledToEnd = !fromEnd;
-    const measure = () => {
-      if (!scrolledToEnd) {
-        scrolledToEnd = true;
-        box.scrollTop = box.scrollHeight;
-      }
-      onClipped(box.scrollHeight > box.clientHeight + 1);
-    };
+    const measure = () => onClipped(box.scrollHeight > box.clientHeight + 1);
     if (typeof ResizeObserver === "undefined") {
       measure();
       return;
     }
     return observeResize(box, measure);
-  }, [fromEnd, onClipped, parts]);
+  }, [onClipped, parts]);
   return (
     <code
       ref={boxRef}

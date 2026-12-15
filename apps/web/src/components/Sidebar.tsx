@@ -2362,15 +2362,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledShelfExpanded,
     showEmptyState,
   ].join(":");
-  const previousListMotionLayoutKeyRef = useRef<string | null>(null);
-  const previousShelfLayoutKeyRef = useRef(shelfLayoutKey);
+  const previousListMotionStateRef = useRef<{
+    layoutKey: string;
+    animate: boolean;
+    shelfKey: string;
+  } | null>(null);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
   useLayoutEffect(() => {
-    previousListMotionLayoutKeyRef.current = listMotionLayoutKey;
+    const previous = previousListMotionStateRef.current;
+    if (
+      previous !== null &&
+      previous.layoutKey === listMotionLayoutKey &&
+      previous.animate === listMotionAnimate &&
+      previous.shelfKey === shelfLayoutKey
+    ) {
+      return;
+    }
+    const shelvesUnchanged = previous === null || previous.shelfKey === shelfLayoutKey;
+    previousListMotionStateRef.current = {
+      layoutKey: listMotionLayoutKey,
+      animate: listMotionAnimate,
+      shelfKey: shelfLayoutKey,
+    };
     shiftGuardRef.current?.update();
     // Expanding a shelf or hiding the empty state shifts offsets even for stationary rows.
-    const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
-    previousShelfLayoutKeyRef.current = shelfLayoutKey;
     listMotionRef.current?.update(listMotionAnimate && shelvesUnchanged);
   }, [listMotionLayoutKey, listMotionAnimate, shelfLayoutKey]);
   const handleThreadDragOver = (event: DragOverEvent) => {

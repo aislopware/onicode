@@ -57,7 +57,7 @@ export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): ()
     const key = `${width}|${scale}|${scene.dark}|${minute}`;
     const events = still ? [] : skyEventsAt(scene.epochMs / 1000);
     // A picture with nothing moving is looked at once a second and painted when something starts.
-    if (holdingStill && key === backdropKey && events.length === 0) {
+    if (!still && holdingStill && key === backdropKey && events.length === 0) {
       timer = view.setTimeout(paint, 1000);
       return;
     }
@@ -121,6 +121,7 @@ export function runSky(canvas: HTMLCanvasElement, controlsHost: HTMLElement): ()
   };
   const onBlur = () => {
     focused = false;
+    holdingStill = false;
     view.clearTimeout(timer);
     timer = undefined;
     if (backdropKey === "") {

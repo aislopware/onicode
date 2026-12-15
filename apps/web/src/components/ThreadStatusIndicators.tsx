@@ -1054,9 +1054,17 @@ export function terminalStatusFromRunningIds(
 function synchronizeTerminalPulse(event: AnimationEvent<SVGSVGElement>) {
   if (event.animationName !== "status-pulse") return;
 
+  // Align running pulses to the shared document timeline via currentTime rather than startTime:
+  // setting startTime overrides CSS animation-play-state in Chromium and defeats offscreen/hidden pausing.
+  const timelineNow = event.currentTarget.ownerDocument.timeline.currentTime;
+  if (timelineNow === null) return;
   for (const animation of event.currentTarget.getAnimations()) {
-    if ("animationName" in animation && animation.animationName === "status-pulse") {
-      animation.startTime = 0;
+    if (
+      "animationName" in animation &&
+      animation.animationName === "status-pulse" &&
+      animation.playState === "running"
+    ) {
+      animation.currentTime = timelineNow;
     }
   }
 }

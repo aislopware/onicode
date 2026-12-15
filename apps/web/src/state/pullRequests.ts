@@ -1,3 +1,4 @@
+import { enabledEnvironmentIds } from "@onicode/client-runtime/state/connections";
 import { findProjectOnChangeRequestHost } from "@onicode/client-runtime/change-request-links";
 import type { EnvironmentProject } from "@onicode/client-runtime/state/shell";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
@@ -48,6 +49,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { useMessages } from "gt-react";
 
+import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
@@ -645,13 +647,21 @@ function savedLinkPullRequestKey(
 
 const savedPullRequestSummariesAtom = Atom.make((get) => {
   const summaries = new Map<string, PullRequestSummary>();
-  for (const thread of get(environmentThreadShells.quietThreadShellsAtom)) {
-    if (thread.pullRequests.length === 0) continue;
-    for (const link of visibleThreadPullRequests(thread.pullRequests)) {
-      const summary = threadPullRequestLinkToSummary(link, thread.projectId);
-      if (summary === null) continue;
-      const key = savedLinkPullRequestKey(thread.environmentId, link);
-      summaries.set(key, newestPullRequestSummary(summaries.get(key) ?? null, summary) ?? summary);
+  // Read quiet raw environment threads (not visibleThreadShellsAtom) so tag-hidden threads
+  // and moved copies still retain their saved PR snapshots while ignoring streaming ticks.
+  for (const environmentId of enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))) {
+    for (const thread of get(environmentThreadShells.quietEnvironmentThreadsAtom(environmentId))) {
+      const pullRequests = thread.pullRequests;
+      if (!pullRequests || pullRequests.length === 0) continue;
+      for (const link of visibleThreadPullRequests(pullRequests)) {
+        const summary = threadPullRequestLinkToSummary(link, thread.projectId);
+        if (summary === null) continue;
+        const key = savedLinkPullRequestKey(environmentId, link);
+        summaries.set(
+          key,
+          newestPullRequestSummary(summaries.get(key) ?? null, summary) ?? summary,
+        );
+      }
     }
   }
   return summaries;

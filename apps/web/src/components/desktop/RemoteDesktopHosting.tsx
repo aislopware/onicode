@@ -42,6 +42,7 @@ function ActiveHost(props: {
       timer = setTimeout(refresh, delay);
     };
     const refresh = () => {
+      schedule();
       void bridge.capabilities().then(
         (next) => {
           if (!active) return;
@@ -49,9 +50,8 @@ function ActiveHost(props: {
           setCapabilities((current) =>
             JSON.stringify(current) === JSON.stringify(next) ? current : next,
           );
-          schedule();
         },
-        () => schedule(),
+        () => {},
       );
     };
     const refreshOnWake = () => {
