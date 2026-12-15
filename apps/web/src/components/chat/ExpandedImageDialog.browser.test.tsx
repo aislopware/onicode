@@ -1,5 +1,5 @@
 import type { SnapShotSource } from "@onicode/contracts";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -8,6 +8,7 @@ import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { PortalContainerContext } from "../ui/portal-container";
 import { act, asyncDisposeWithTest, disposeWithTest, render } from "../../../test/render";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
+import { ZoomableImage } from "./ZoomableImage";
 
 const PIXEL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
@@ -20,6 +21,61 @@ const snapShotSource: SnapShotSource = {
 };
 
 describe("ExpandedImageDialog", () => {
+  it("cancels unfinished images when advancing and closing the gallery", async () => {
+    const session = cdp();
+    const paused = vi.fn<(event: { networkId?: string }) => void>();
+    const failed = vi.fn();
+    session.on("Fetch.requestPaused", paused);
+    session.on("Network.loadingFailed", failed);
+    await session.send("Network.enable");
+    try {
+      await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/gallery-pending-*.png" }] });
+      const first = { src: "/gallery-pending-one.png", name: "one.png" };
+      const images = [first, { src: "/gallery-pending-two.png", name: "two.png" }];
+      // A discarded render must not keep the first slide's request alive.
+      const Pending = lazy(() => Promise.withResolvers<never>().promise);
+      await using screen = await render(
+        <Suspense fallback={null}>
+          <ZoomableImage
+            {...first}
+            bounds={{ width: 800, height: 600 }}
+            naturalSize={{ width: 0, height: 0 }}
+            onNaturalSize={vi.fn()}
+            zoom={1}
+            onZoomChange={vi.fn()}
+            onError={vi.fn()}
+          />
+          <Pending />
+        </Suspense>,
+        // The gallery handles slide navigation without reading or changing the route.
+        { router: false },
+      );
+      await screen.rerender(
+        <ExpandedImageDialog preview={{ images, index: 0 }} onClose={vi.fn()} />,
+      );
+      const expectCanceled = async (index: number) => {
+        const requestId = paused.mock.calls[index]![0].networkId;
+        expect(requestId).toBeDefined();
+        await vi.waitFor(() =>
+          expect(failed).toHaveBeenCalledWith(
+            expect.objectContaining({ requestId, canceled: true }),
+          ),
+        );
+      };
+      await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
+      await userEvent.click(page.getByRole("button", { name: "Next media" }));
+      await expectCanceled(0);
+      await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(2));
+      await screen.unmount();
+      await expectCanceled(1);
+    } finally {
+      session.off("Fetch.requestPaused", paused);
+      session.off("Network.loadingFailed", failed);
+      await session.send("Fetch.disable");
+      await session.send("Network.disable");
+    }
+  });
+
   it("hides Draw on image when the image fails to load", async () => {
     const file = new File(["not an image"], "shot.png", { type: "image/png" });
     const edit = { file, name: "shot.png", mimeType: "image/png", save: vi.fn() };

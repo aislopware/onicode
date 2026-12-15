@@ -9275,3 +9275,4 @@ f1fd93f684	take	Applied cleanly; preserved SidebarChromeHeader without isElectro
 bff7bcd14b	take	Preserved Onicode combining-mark \p{M}* lookbehind alongside (?:TS|CS)\d+:
 4d50ab0779	take	fix(shared): keep AltGr ASCII input from firing unmodified shortcuts (#47435)
 9f99c263ec	take	Placed interval restart-retry branch inside Onicode skipMissedCatchUp guard
+247b72b71b	take	Adapted ZoomableImage mounted guard and test props to Onicode refactored ZoomableImage API
