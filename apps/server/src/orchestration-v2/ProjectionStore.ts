@@ -4421,7 +4421,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         )
                       )
                       -- Read the intent through a second cursor. Naming item.payload_json in this
-                      -- filter stops the window index of migration 168 from covering a scan.
+                      -- filter stops the window index of migration 169 from covering a scan.
                       AND (
                         SELECT ${payloadField("input.payload_json", "$.inputIntent")}
                         FROM orchestration_v2_projection_turn_items AS input
@@ -4468,7 +4468,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           AND request.type = 'run_interrupt_request' AND request.status <> 'cancelled'
                       )
                     )`;
-      // eligible_scan is eligible read from migration 168's window index, which holds every column
+      // eligible_scan is eligible read from migration 169's window index, which holds every column
       // a scan by ordinal reads. Through the 055 index each row scanned costs a table read.
       const eligible = sql`WITH eligible AS NOT MATERIALIZED (${eligibleItems()}),
         eligible_scan AS NOT MATERIALIZED (${eligibleItems(
@@ -4828,7 +4828,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.streaming') END AS assistant_streaming,
                   ${assistantHasAttachmentsSql(sql`item`)} AS assistant_has_attachments,
                   ${isWorkflowSubagentSql(sql`item`)} AS is_workflow_subagent,
-                  -- Migration 168's fold index holds these two expressions as spelled here. Work
+                  -- Migration 169's fold index holds these two expressions as spelled here. Work
                   -- rows are then read from the index alone, and their tool output stays on disk.
                   CASE WHEN item.type = 'dynamic_tool' AND json_valid(item.payload_json) THEN json_extract(item.payload_json, '$.toolName') END AS tool_name,
                   CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
@@ -12918,10 +12918,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND plan.status = 'active'
               ) AS has_actionable_proposed_plan
             FROM orchestration_v2_projection_threads t${
-              // Without statistics SQLite prefers scanning another index to this range.
+              // Without statistics SQLite prefers scanning another index to this range; and after
+              // ANALYZE on an active-heavy DB, dropping updated_at in migration 162 can make
+              // SQLite pick a table scan over active_shell_idx for unfiltered active-shell reads.
               worktreePath !== undefined && windowsPrefix !== undefined
                 ? sql` INDEXED BY orchestration_v2_projection_threads_worktree_path_key_idx`
-                : sql``
+                : location === "active" &&
+                    threadId === undefined &&
+                    projectId === undefined &&
+                    worktreePath === undefined &&
+                    threadIds === undefined &&
+                    groupId === undefined &&
+                    familyOf === undefined
+                  ? sql` INDEXED BY orchestration_v2_projection_threads_active_shell_idx`
+                  : sql``
             }
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id

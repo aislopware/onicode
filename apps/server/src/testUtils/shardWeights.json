@@ -167,7 +167,6 @@
   "src/orchestration-v2/DispatchModeLimit.test.ts": 1.1,
   "src/orchestration-v2/EffectWorker.test.ts": 1.2,
   "src/orchestration-v2/EventSink.test.ts": 3.6,
-  "src/orchestration-v2/FoundationPersistence.test.ts": 2.1,
   "src/orchestration-v2/http.test.ts": 18.9,
   "src/orchestration-v2/IdleCompaction.test.ts": 3.2,
   "src/orchestration-v2/legacy/LegacyV1Cutover.integration.test.ts": 1.4,
