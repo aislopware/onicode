@@ -9933,3 +9933,4 @@ d7ca73bd55	take	Ported standalone checkbox cell copy fix
 b4f39ce8de	take	Ported 45s timeout for hanging title provider preserving unjoinedRunIds and NEW_THREAD_TITLE
 f7a0313a17	take	Ported .NET/VB/Xcode/ObjC text previews
 f03e8067f2	take	fix(shared): preview Bazel BUILD, WORKSPACE, meson.build and other build files as text (#56672)
+b73163302f	take	fix(web): terminal path links open dash built-in errors at their line (#56666)
