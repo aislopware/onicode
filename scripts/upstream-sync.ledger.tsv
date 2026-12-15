@@ -9869,3 +9869,4 @@ dc52a4e5f5	take	Preserved locale-aware threadLinkMatcher and threadTitleText wit
 9fe0367adc	skip	Adopt-vs-Keep: kept Onicode cached formatDiffCount (packages/client-runtime/src/diffCount.ts)
 3ed16a3a27	take	Ported ODP slide-name extraction bumping DocumentText.VERSION 43->44 (kept Onicode sidecar scheme)
 f1e39a7081	take	Ported ODP text-box list numbering using TestArchive (zero JSZip) and preserving listIds
+a902a2e3c9	take	fix(shared): respect Indic sentence endings in Read Aloud (#56355)
