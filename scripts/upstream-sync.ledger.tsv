@@ -9223,3 +9223,4 @@ efc6af690a	take	Ported scheduleSteerBackgroundMoves to ClaudeAdapterV2 while pre
 7427d68faa	take	Clean port of macOS FSEvents polling fix preserving oni-app-takeover-test- prefix.
 d0ef07d09e	take	perf(shared): avoid a second Node diagnostic report on Linux startup (#54960)
 34738df6ff	take	perf(server): skip local time zone lookups on idle scheduler ticks (#54963)
+74a760e0f1	take	Preserved React Compiler-safe updater callback in setSnoozeGateClock alongside snoozeGateKey optimization.
