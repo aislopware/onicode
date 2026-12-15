@@ -9771,3 +9771,4 @@ f5ddf59a31	take	fix(web): Files panel retries a save that failed while disconnec
 7e935590a0	take	Keep text generation model scoped per environment preserving Sync Profiles helpers and removing 1 web i18n key
 8cc6bfaea3	take	fix(web): find a Turkish dotted capital I typed as a plain i in PDF find (#56111)
 9627828513	take	fix(web): items lifted to 10 with Backspace keep their nested items in the composer (#56109)
+9f09d97faa	take	fix(mobile): an interrupted model change no longer shows an error dialog (#56102)
