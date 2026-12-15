@@ -9394,3 +9394,4 @@ f4947e0561	take	perf(shared): streamed text finds its run without scanning every
 f361afb0b2	take	Cleanly ported GitHub rate-limit reserve fix
 301fdf76d5	take	Ported long-thread opening perf fix preserving PR #1135/#1142 Cold Payloads
 caa894a723	take	Dropped mobile-nitro and removed T3 Cloud files; applied classic RN mobile pin/divider contrast fixes
+81ccf951bb	take	perf(shared): reuse SQLite worker statement row checks (#55304)
