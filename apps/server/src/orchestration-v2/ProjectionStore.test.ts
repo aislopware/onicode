@@ -7119,7 +7119,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         projection: hiddenSuffixSnapshot.projection,
         snapshotSequence: hiddenSuffixSnapshot.snapshotSequence,
       });
-      assert.lengthOf(hiddenSuffixPage.projection.visibleTurnItems, 75);
+      assert.lengthOf(
+        hiddenSuffixPage.projection.visibleTurnItems,
+        THREAD_HISTORY_PAGE_POLICY.maxItems,
+      );
       assert.strictEqual(hiddenSuffixPage.latestLocalTurnOrdinal, 1_100);
       assert.isTrue(hiddenSuffixPage.hasMoreHistory);
       assert.isFalse(
@@ -7140,7 +7143,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         cursor: hiddenSuffixCursor!,
         snapshotSequence: hiddenSuffixOlderSnapshot.snapshotSequence,
       });
-      assert.lengthOf(hiddenSuffixOlderPage.items, 75);
+      assert.lengthOf(hiddenSuffixOlderPage.items, THREAD_HISTORY_PAGE_POLICY.maxItems);
+      assert.strictEqual(
+        hiddenSuffixOlderPage.items[0]?.item.ordinal,
+        1_000 - 2 * THREAD_HISTORY_PAGE_POLICY.maxItems + 1,
+      );
       assert.isTrue(hiddenSuffixOlderPage.hasMoreHistory);
 
       const cancelledRunId = RunId.make("run:bounded-sql-history:cancelled-suffix");
@@ -7287,7 +7294,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           snapshotSequence: cancelledSuffixSnapshot.snapshotSequence,
         });
         assert.strictEqual(cancelledSuffixPage.latestLocalTurnOrdinal, 1_202);
-        assert.lengthOf(cancelledSuffixPage.projection.visibleTurnItems, 75);
+        assert.lengthOf(
+          cancelledSuffixPage.projection.visibleTurnItems,
+          THREAD_HISTORY_PAGE_POLICY.maxItems,
+        );
         assert.isFalse(
           cancelledSuffixPage.projection.visibleTurnItems.some((row) =>
             String(row.sourceItemId).includes(":cancelled:"),
@@ -7534,6 +7544,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.isTrue(
         agentWindow.projection.visibleTurnItems.some((row) => row.sourceItemId === agentPromptId),
       );
+      const pinnedWindow = yield* projectionStore.getThreadSnapshotWindow(threadId, {
+        rowLimit: sqlPageLimit,
+        userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+        includeTurnConversation: true,
+      });
+      assert.isDefined(pinnedWindow.projection);
     }),
   );
 
@@ -14214,7 +14230,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.deepEqual(nestedIds, expectedNestedIds);
 
       const nestedTurnWindow = yield* projectionStore.getThreadSnapshotWindow(nestedThreadId, {
-        rowLimit: 77,
+        rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
         userTurnLimit: 10,
       });
       const nestedTurnPage = buildBoundedThreadProjection({
@@ -14228,7 +14244,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       while (turnCursor !== null) {
         const anchor = decodeThreadHistoryCursor(turnCursor);
         const snapshot = yield* projectionStore.getThreadSnapshotWindow(nestedThreadId, {
-          rowLimit: 77,
+          rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
           userTurnLimit: 20,
           anchorItemId: TurnItemId.make(anchor.si),
           anchorThreadId: ThreadId.make(anchor.st),
@@ -17731,7 +17747,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           const midItem2 = yield* emitMessage(midMsgId2, "assistant", "Updating tests...");
           const subagentItem2 = yield* emitSubagent(
             subagentId2,
-            input.liveSubagent ? "idle" : "completed",
+            input.liveSubagent ? "running" : "completed",
             input.liveSubagent ? undefined : { remoteChild: true },
           );
           const workflowSubagentId = NodeId.make(`subagent:defer-v2:${input.runIndex}:workflow`);

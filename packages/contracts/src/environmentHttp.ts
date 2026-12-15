@@ -585,6 +585,8 @@ export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct(
   compactItemBodies: Schema.optionalKey(Schema.String),
   /** Omit off-window completed assistant messages from running turns. */
   pruneOffWindowMessages: Schema.optionalKey(Schema.String),
+  /** "1" pins current-turn conversation rows with explicit `historyGaps` when a long turn clips. */
+  historyGaps: Schema.optionalKey(Schema.String),
 });
 
 export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({

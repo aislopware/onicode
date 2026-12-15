@@ -1351,11 +1351,11 @@ export const layer: Layer.Layer<
               : {}),
             events: finalization.events,
             effects: finalization.effects,
-            // A failed attempt can leave a steer waiting forever ahead of its checkpoint.
+            // A failed attempt can leave a steer or steer-now waiting forever ahead of its checkpoint.
             ...(persistedStatus === "failed"
               ? {
                   cancelUnsettledEffects: {
-                    effectTypes: ["provider-turn.steer"],
+                    effectTypes: ["provider-turn.steer", "provider-turn.steer-now"],
                     reason: `Run ${input.run.id} failed during steer delivery.`,
                   },
                 }
@@ -2347,7 +2347,7 @@ export const layer: Layer.Layer<
         });
         const eventObserver = yield* ProviderEventObserver;
         const stopObservingEvents = eventObserver?.onStart(input.providerSessionId);
-        const providerEventFiber = yield* eventSink
+        const consumeEvents = eventSink
           .consumeProviderEvents(
             eventSubscription.events.pipe(
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
@@ -2618,7 +2618,6 @@ export const layer: Layer.Layer<
             ),
             Effect.ensuring(endPreviewActivity),
             Effect.ensuring(eventSubscription.close),
-            Effect.forkDetach,
           );
 
         // A provider turn is a sign that the session is still alive. Keep
@@ -2630,15 +2629,36 @@ export const layer: Layer.Layer<
             message: "Failed to refresh MCP credential liveness.",
           }),
         );
-        yield* touchMcpCredential;
-        const appContext = yield* McpAppModelContext.forProvider(
-          mcpAppModelContext,
-          input.run.threadId,
-          input.run.id,
-          input.appThread.projectId,
-          input.providerThread.driver,
-          input.providerThread.createdAt,
+        // Install the consumer's finalizers before Stop can interrupt startup. Once we
+        // submit the turn, the consumer must outlive the startup worker.
+        const prepared = yield* Effect.acquireUseRelease(
+          Effect.forkDetach(consumeEvents, { startImmediately: true }),
+          (providerEventFiber) =>
+            Effect.gen(function* () {
+              yield* touchMcpCredential;
+              const appContext = yield* McpAppModelContext.forProvider(
+                mcpAppModelContext,
+                input.run.threadId,
+                input.run.id,
+                input.appThread.projectId,
+                input.providerThread.driver,
+                input.providerThread.createdAt,
+              );
+              // Ingestion can settle the run during the context read. A failed
+              // ownership read fails the start below.
+              const shouldStart =
+                input.shouldStartProviderTurn === undefined
+                  ? Exit.succeed(true)
+                  : yield* Effect.exit(input.shouldStartProviderTurn());
+              if (Exit.isSuccess(shouldStart) && !shouldStart.value) return null;
+              const services = yield* Effect.context<never>();
+              return { providerEventFiber, appContext, shouldStart, services };
+            }),
+          (fiber, exit) =>
+            Exit.isFailure(exit) || exit.value === null ? Fiber.interrupt(fiber) : Effect.void,
         );
+        if (prepared === null) return;
+        const { providerEventFiber, appContext, shouldStart, services } = prepared;
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -2668,23 +2688,13 @@ export const layer: Layer.Layer<
                 appContext,
                 // The adapter runs it, outside this fiber's services.
                 appContextDelivered: McpAppModelContext.contextDelivered(input.run.threadId).pipe(
-                  Effect.provide(yield* Effect.context<never>()),
+                  Effect.provide(services),
                 ),
               }),
           ...(input.readLatestProviderTurnOrdinal === undefined
             ? {}
             : { readLatestProviderTurnOrdinal: input.readLatestProviderTurnOrdinal }),
         };
-        // Check after the context read: ingestion can settle the run while
-        // it awaits. A failed ownership read fails the start below.
-        const shouldStart =
-          input.shouldStartProviderTurn === undefined
-            ? Exit.succeed(true)
-            : yield* Effect.exit(input.shouldStartProviderTurn());
-        if (Exit.isSuccess(shouldStart) && !shouldStart.value) {
-          yield* Fiber.interrupt(providerEventFiber);
-          return;
-        }
 
         const compact =
           input.message.attachments.length === 0 &&

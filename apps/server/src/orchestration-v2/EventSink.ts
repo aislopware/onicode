@@ -637,15 +637,7 @@ const layerBase: Layer.Layer<
       const run = yield* findRunAt(ordinal);
       if (run?.fresh !== true) return false;
       const taskId = yield* firstPromptScheduledTaskId(run.id, events);
-      if (taskId === null) return false;
-      if (ordinal > 1) {
-        const firstRun = yield* findRunAt(1);
-        if (firstRun !== undefined && !firstRun.fresh) {
-          const launchTaskId = yield* firstPromptScheduledTaskId(firstRun.id, events);
-          if (launchTaskId === taskId) return false;
-        }
-      }
-      return true;
+      return taskId !== null;
     });
 
     // Writers rebuild or spread older copies of a provider thread, so theirs is not trusted: the
@@ -714,15 +706,11 @@ const layerBase: Layer.Layer<
         }
         const appThreadId = payload.appThreadId ?? owner;
         const continuationKey = payload.continuationKey ?? current?.continuationKey;
-        // Re-check stored `scheduledSession: true` so schedule-owned threads clear stale marks
-        // without needing a migration.
         const scheduledSession =
           payload.firstRunOrdinal === null || appThreadId === null
             ? current?.scheduledSession === true
-            : current !== null &&
-                current.firstRunOrdinal === payload.firstRunOrdinal &&
-                !current.scheduledSession
-              ? false
+            : current !== null && current.firstRunOrdinal === payload.firstRunOrdinal
+              ? current.scheduledSession
               : yield* scheduledFreshRunAt(appThreadId, payload.firstRunOrdinal, events);
         stored.set(payload.id, {
           threadId: appThreadId,
@@ -1064,7 +1052,7 @@ const layerBase: Layer.Layer<
 
     const cancelUnsettledEffects = (threadId: ThreadId, cancellation?: EffectCancellation) =>
       cancellation === undefined
-        ? Effect.succeed([])
+        ? Effect.succeed([] as ReadonlyArray<string>)
         : effectOutbox.cancelUnsettled({ threadId, ...cancellation });
 
     const writeIfRunCurrentEffect = Effect.fn("orchestrationV2.EventSink.writeIfRunCurrent")(

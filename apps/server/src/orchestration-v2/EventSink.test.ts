@@ -24,14 +24,18 @@ import {
   type OrchestrationV2TurnItem,
 } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ColdPayloadStore from "./ColdPayloadStore.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import { planProjectCommand } from "./ProjectCommands.ts";
@@ -1221,4 +1225,112 @@ it.effect(
       assert.deepEqual(byId.get(driftedPrimitiveId)?.resolvedAt, later);
       assert.isUndefined(byId.get(driftedPrimitiveId)?.answers);
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "dispatches EffectOutbox.onCancelled off-fiber for pending-only effects without deadlocking publishLane or caller locks",
+  () => {
+    const layerWithOutbox = EventSink.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          EventStore.layer,
+          ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+          EffectOutbox.layer,
+        ),
+      ),
+      Layer.provideMerge(Sqlite.layerMemory),
+    );
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread:outbox-cancel-no-deadlock");
+        const callerLock = yield* Semaphore.make(1);
+        const notifiedIds: Array<string> = [];
+        const listenerDone = yield* Deferred.make<void>();
+
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("evt:outbox-cancel:thread"),
+              type: "thread.created",
+              threadId,
+              occurredAt: now,
+              payload: appThread(threadId, now),
+            },
+          ],
+        });
+
+        const makeSteerEffect = (id: string) => ({
+          id,
+          commandId: CommandId.make(`cmd:${id}`),
+          threadId,
+          request: {
+            type: "provider-turn.steer" as const,
+            providerSessionId: ProviderSessionId.make("session:outbox-cancel"),
+            providerThreadId: ProviderThreadId.make("provider-thread:outbox-cancel"),
+            providerTurnId: ProviderTurnId.make("provider-turn:outbox-cancel"),
+            runId: RunId.make("run:outbox-cancel:1"),
+            messageId: MessageId.make(`msg:${id}`),
+          },
+        });
+
+        yield* outbox.enqueue([
+          makeSteerEffect("effect:steer:pending"),
+          makeSteerEffect("effect:steer:running"),
+        ]);
+        // Claim one steer so it is `running` while the other stays `pending`.
+        const firstClaim = yield* outbox.claimNext({ workerId: "worker-1" });
+        assert.isTrue(Option.isSome(firstClaim));
+        if (Option.isNone(firstClaim)) return;
+        const runningId = firstClaim.value.id;
+        const pendingId =
+          runningId === "effect:steer:pending" ? "effect:steer:running" : "effect:steer:pending";
+
+        yield* outbox.onCancelled!((effect) =>
+          // Re-acquire the caller's non-reentrant lock AND write through EventSink's publishLane;
+          // synchronous invocation inside signalCancellations would deadlock here.
+          callerLock
+            .withPermits(1)(
+              sink.write({ events: [] }).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    notifiedIds.push(effect.id);
+                  }),
+                ),
+                Effect.andThen(Deferred.succeed(listenerDone, undefined)),
+              ),
+            )
+            .pipe(Effect.ignore),
+        );
+
+        yield* callerLock.withPermits(1)(
+          sink.commitCommand({
+            commandId: CommandId.make("cmd:stop:outbox-cancel"),
+            threadId,
+            commandType: "thread.stop",
+            acceptedAt: now,
+            events: [
+              {
+                id: EventId.make("evt:outbox-cancel:stop"),
+                type: "thread.visited",
+                threadId,
+                occurredAt: now,
+                payload: appThread(threadId, now),
+              },
+            ],
+            effects: [],
+            cancelUnsettledEffects: {
+              effectTypes: ["provider-turn.steer"],
+              reason: "stopped",
+            },
+          }),
+        );
+
+        yield* Deferred.await(listenerDone);
+        assert.deepEqual(notifiedIds, [pendingId]);
+      }),
+    ).pipe(Effect.provide(layerWithOutbox));
+  },
 );

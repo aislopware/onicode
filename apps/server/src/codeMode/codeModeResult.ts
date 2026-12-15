@@ -63,6 +63,7 @@ export interface ResultInput {
   readonly journal?: ExecJournal | undefined;
   readonly memory?: RunCodeEnvelope["memory"] | undefined;
   readonly mcpApp?: RunCodeEnvelope["mcpApp"] | undefined;
+  readonly effects?: RunCodeEnvelope["effects"] | undefined;
 }
 
 export interface BuiltResult {
@@ -490,6 +491,7 @@ export const buildRunCodeResult = Effect.fn("CodeMode.buildResult")(function* (i
   }
   if (input.images.length > 0) envelope = { ...envelope, images: input.images };
   if (input.mcpApp !== undefined) envelope = { ...envelope, mcpApp: input.mcpApp };
+  if (input.effects !== undefined) envelope = { ...envelope, effects: input.effects };
 
   const inline: Array<{ readonly image: RunCodeImage; readonly bytes: Uint8Array }> = [];
   const offWire: Array<{ readonly image: RunCodeImage; readonly path: string }> = [];

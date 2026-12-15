@@ -2376,39 +2376,43 @@ export const layerWithOptions = (
             return [Option.none<LiveSessionEntry>(), yield* DateTime.now] as const;
           }
           const remove = (keepRequested: boolean) =>
-            Effect.zip(
-              Ref.modify(sessions, (current) => {
-                const existing = current.get(key);
-                if (existing !== candidate) {
-                  return [existing === undefined ? "gone" : "changed", current] as const;
-                }
-                if (input.onlyIfPrewarm === true && existing.prewarm === null) {
-                  return ["kept", current] as const;
-                }
-                if (
-                  input.onlyIfIdleGeneration !== undefined &&
-                  (existing.busyTurns.size > 0 ||
-                    existing.turnStartHolds.size > 0 ||
-                    existing.idleGeneration !== input.onlyIfIdleGeneration)
-                ) {
-                  return ["kept", current] as const;
-                }
-                const own = input.keepIfBusyOtherThan;
-                if (
-                  keepRequested ||
-                  (own !== undefined &&
-                    ([...existing.busyTurns].some((turnKey) => !isOwnBusyTurn(turnKey, own)) ||
-                      [...existing.turnStartHolds.keys()].some(
-                        (heldThreadId) => !own.includes(heldThreadId),
-                      )))
-                ) {
-                  return ["kept", current] as const;
-                }
-                const updated = new Map(current);
-                updated.delete(key);
-                return ["removed", updated] as const;
-              }),
-              DateTime.now,
+            Effect.flatMap(Clock.currentTimeMillis, (nowMs) =>
+              Effect.zip(
+                Ref.modify(sessions, (current) => {
+                  const existing = current.get(key);
+                  if (existing !== candidate) {
+                    return [existing === undefined ? "gone" : "changed", current] as const;
+                  }
+                  if (input.onlyIfPrewarm === true && existing.prewarm === null) {
+                    return ["kept", current] as const;
+                  }
+                  if (
+                    input.onlyIfIdleGeneration !== undefined &&
+                    (existing.busyTurns.size > 0 ||
+                      existing.turnStartHolds.size > 0 ||
+                      (existing.foregroundSetupUntilMs !== null &&
+                        nowMs < existing.foregroundSetupUntilMs) ||
+                      existing.idleGeneration !== input.onlyIfIdleGeneration)
+                  ) {
+                    return ["kept", current] as const;
+                  }
+                  const own = input.keepIfBusyOtherThan;
+                  if (
+                    keepRequested ||
+                    (own !== undefined &&
+                      ([...existing.busyTurns].some((turnKey) => !isOwnBusyTurn(turnKey, own)) ||
+                        [...existing.turnStartHolds.keys()].some(
+                          (heldThreadId) => !own.includes(heldThreadId),
+                        )))
+                  ) {
+                    return ["kept", current] as const;
+                  }
+                  const updated = new Map(current);
+                  updated.delete(key);
+                  return ["removed", updated] as const;
+                }),
+                DateTime.now,
+              ),
             );
           const [outcome, releasedAt] = yield* (input.keepIf ?? Effect.succeed(false)).pipe(
             Effect.flatMap(remove),
@@ -2634,21 +2638,53 @@ export const layerWithOptions = (
             }),
         ).pipe(asReleaseError(input));
 
+      const hasActiveWork = (entry: LiveSessionEntry) =>
+        entry.busyTurns.size > 0 || entry.turnStartHolds.size > 0;
+
+      const hasPendingRuntimeBackgroundWork = Effect.fnUntraced(function* (
+        entry: LiveSessionEntry,
+      ) {
+        const probedRuntime = entry.runtime;
+        if (probedRuntime.hasPendingBackgroundWork !== undefined) {
+          if (
+            yield* probedRuntime.hasPendingBackgroundWork.pipe(
+              Effect.catchCause(() => Effect.succeed(false)),
+            )
+          ) {
+            return true;
+          }
+        }
+        const probeThread = probedRuntime.hasPendingBackgroundWorkForThread;
+        if (probeThread === undefined || entry.attachedThreadIds.size === 0) return false;
+        const providerSessionId = probedRuntime.providerSessionId;
+        return Option.isSome(
+          yield* Effect.findFirst(entry.attachedThreadIds, (threadId) =>
+            projectionStore.getThreadRecords(threadId, ["providerThreads"]).pipe(
+              Effect.flatMap(({ providerThreads }) =>
+                Effect.findFirst(
+                  providerThreads.filter(
+                    (providerThread) => providerThread.providerSessionId === providerSessionId,
+                  ),
+                  (providerThread) =>
+                    probeThread(providerThread).pipe(
+                      Effect.catchCause(() => Effect.succeed(false)),
+                    ),
+                ).pipe(Effect.map(Option.isSome)),
+              ),
+              Effect.catchCause(() => Effect.succeed(false)),
+            ),
+          ),
+        );
+      });
+
       const canEvictIdleEntry = Effect.fnUntraced(function* (entry: LiveSessionEntry) {
-        if (
-          entry.busyTurns.size > 0 ||
-          entry.turnStartHolds.size > 0 ||
-          entry.pinnedSinceMs !== null
-        ) {
-          return false;
+        if (hasActiveWork(entry) || entry.pinnedSinceMs !== null) return false;
+        if (entry.foregroundSetupUntilMs !== null) {
+          const now = yield* Clock.currentTimeMillis;
+          if (now < entry.foregroundSetupUntilMs) return false;
         }
         const probedRuntime = entry.runtime;
-        const hasPendingRuntimeWork =
-          probedRuntime.hasPendingBackgroundWork === undefined
-            ? false
-            : yield* probedRuntime.hasPendingBackgroundWork.pipe(
-                Effect.catchCause(() => Effect.succeed(false)),
-              );
+        const hasPendingRuntimeWork = yield* hasPendingRuntimeBackgroundWork(entry);
         if (hasPendingRuntimeWork) return false;
         const holdsIdleRelease =
           probedRuntime.holdsIdleRelease === undefined
@@ -2717,10 +2753,7 @@ export const layerWithOptions = (
           const cap = yield* readIdlePoolCap;
           const current = yield* Ref.get(sessions);
           const idleEntries = [...current.values()].filter(
-            (entry) =>
-              entry.busyTurns.size === 0 &&
-              entry.turnStartHolds.size === 0 &&
-              entry.prewarm === null,
+            (entry) => !hasActiveWork(entry) && entry.prewarm === null,
           );
           if (idleEntries.length <= cap) return;
           // Evict unfocused resumable first, then focused resumable, non-resumable/explicit-TTL last (LRU within tier).
@@ -2806,8 +2839,7 @@ export const layerWithOptions = (
               const candidates = [...current.values()]
                 .filter(
                   (entry) =>
-                    entry.busyTurns.size === 0 &&
-                    entry.turnStartHolds.size === 0 &&
+                    !hasActiveWork(entry) &&
                     entry.prewarm === null &&
                     (level === "severe" ||
                       (!isEntryViewed(entry) && !isProtectedIdleTtlEntry(entry))),
@@ -2865,10 +2897,7 @@ export const layerWithOptions = (
               const current = yield* Ref.get(sessions);
               let idleOrPrewarmCount = 0;
               for (const entry of current.values()) {
-                if (
-                  (entry.busyTurns.size === 0 && entry.turnStartHolds.size === 0) ||
-                  entry.prewarm !== null
-                ) {
+                if (!hasActiveWork(entry) || entry.prewarm !== null) {
                   idleOrPrewarmCount += 1;
                 }
               }
@@ -2914,8 +2943,7 @@ export const layerWithOptions = (
           const entry = current.get(key);
           if (
             entry === undefined ||
-            entry.busyTurns.size > 0 ||
-            entry.turnStartHolds.size > 0 ||
+            hasActiveWork(entry) ||
             entry.idleGeneration !== input.generation
           ) {
             return;
@@ -2933,12 +2961,9 @@ export const layerWithOptions = (
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
           const isPrewarmEntry = entry.prewarm !== null;
-          const hasPendingRuntimeWork =
-            isPrewarmEntry || probedRuntime.hasPendingBackgroundWork === undefined
-              ? false
-              : yield* probedRuntime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(false)),
-                );
+          const hasPendingRuntimeWork = isPrewarmEntry
+            ? false
+            : yield* hasPendingRuntimeBackgroundWork(entry);
           const holdsIdleRelease =
             isPrewarmEntry || probedRuntime.holdsIdleRelease === undefined
               ? false
@@ -2984,8 +3009,7 @@ export const layerWithOptions = (
                 const latestEntry = latest.get(key);
                 if (
                   latestEntry === undefined ||
-                  latestEntry.busyTurns.size > 0 ||
-                  latestEntry.turnStartHolds.size > 0 ||
+                  hasActiveWork(latestEntry) ||
                   latestEntry.idleGeneration !== input.generation ||
                   latestEntry.runtime !== probedRuntime
                 ) {
@@ -3085,37 +3109,55 @@ export const layerWithOptions = (
         options?: { readonly providerActivity?: boolean },
       ) {
         const key = sessionKey(providerSessionId);
-        const current = yield* Ref.get(sessions);
-        const entry = current.get(key);
-        if (entry === undefined || entry.busyTurns.size > 0 || entry.turnStartHolds.size > 0) {
+        const now = yield* Clock.currentTimeMillis;
+        const claimed = yield* Ref.modify(sessions, (current) => {
+          const entry = current.get(key);
+          if (entry === undefined || hasActiveWork(entry)) {
+            return [undefined, current] as const;
+          }
+          const generation = entry.idleGeneration + 1;
+          const updated = new Map(current);
+          updated.set(key, {
+            ...entry,
+            idleGeneration: generation,
+            idleFiber: null,
+            idleSinceMs: options?.providerActivity === true ? now : (entry.idleSinceMs ?? now),
+            ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
+          });
+          return [
+            {
+              oldFiber: entry.idleFiber,
+              generation,
+              runtime: entry.runtime,
+              sleepMs: initialIdleSleepMs(entry),
+              isPrewarm: entry.prewarm !== null,
+            },
+            updated,
+          ] as const;
+        });
+        if (claimed === undefined) {
           return;
         }
 
-        yield* cancelIdleFiber(entry.idleFiber);
-        const now = yield* Clock.currentTimeMillis;
-        const generation = entry.idleGeneration + 1;
-        const idleFiber = yield* Effect.sleep(Duration.millis(initialIdleSleepMs(entry))).pipe(
-          Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
+        yield* cancelIdleFiber(claimed.oldFiber);
+        const idleFiber = yield* Effect.sleep(Duration.millis(claimed.sleepMs)).pipe(
+          Effect.andThen(releaseIfStillIdle({ providerSessionId, generation: claimed.generation })),
           Effect.forkIn(layerScope),
         );
         const installed = yield* Ref.modify(sessions, (latest) => {
           const latestEntry = latest.get(key);
           if (
             latestEntry === undefined ||
-            latestEntry.busyTurns.size > 0 ||
-            latestEntry.turnStartHolds.size > 0 ||
-            latestEntry.idleGeneration !== entry.idleGeneration
+            latestEntry.runtime !== claimed.runtime ||
+            hasActiveWork(latestEntry) ||
+            latestEntry.idleGeneration !== claimed.generation
           ) {
             return [false, latest] as const;
           }
           const updated = new Map(latest);
           updated.set(key, {
             ...latestEntry,
-            idleGeneration: generation,
             idleFiber,
-            idleSinceMs:
-              options?.providerActivity === true ? now : (latestEntry.idleSinceMs ?? now),
-            ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
           });
           return [true, updated] as const;
         });
@@ -3124,7 +3166,7 @@ export const layerWithOptions = (
           return;
         }
         yield* syncPressureWatcher;
-        if (entry.prewarm === null) {
+        if (!claimed.isPrewarm) {
           yield* triggerIdlePoolCapCheck;
         }
       });
@@ -3356,6 +3398,7 @@ export const layerWithOptions = (
               updated.set(key, {
                 ...entry,
                 busyTurns: new Set(entry.busyTurns).add(turnKey),
+                idleGeneration: entry.idleGeneration + 1,
                 idleFiber: null,
                 idleSinceMs: null,
                 pinnedSinceMs: null,
@@ -3370,36 +3413,54 @@ export const layerWithOptions = (
           }),
         );
 
-      const markIdle = (
+      const markIdleKey = (
         providerSessionId: ProviderSessionId,
+        turnKey: string,
         providerThreadId: ProviderThreadId,
-        runOrdinal: number,
       ) =>
         withActivityError(
           providerSessionId,
           Effect.gen(function* () {
             const key = sessionKey(providerSessionId);
-            yield* Ref.update(sessions, (current) => {
+            const remaining = yield* Ref.modify(sessions, (current) => {
               const entry = current.get(key);
               if (entry === undefined) {
-                return current;
+                return [{ busyCount: 0, threadBusy: false }, current] as const;
               }
               const busyTurns = new Set(entry.busyTurns);
-              busyTurns.delete(busyTurnKey(providerThreadId, runOrdinal));
+              busyTurns.delete(turnKey);
               const updated = new Map(current);
               updated.set(key, {
                 ...entry,
                 busyTurns,
                 foregroundSetupUntilMs: null,
               });
-              return updated;
+              const threadBusy =
+                entry.turnStartHolds.has(providerThreadId) ||
+                [...busyTurns].some((existing) => isOwnBusyTurn(existing, [providerThreadId]));
+              return [
+                { busyCount: busyTurns.size + entry.turnStartHolds.size, threadBusy },
+                updated,
+              ] as const;
             });
-            yield* scheduleIdleReleaseInternal(providerSessionId);
-            yield* scheduleThreadUnload(providerSessionId, providerThreadId);
+            if (remaining.busyCount === 0) {
+              yield* scheduleIdleReleaseInternal(providerSessionId);
+            }
+            if (!remaining.threadBusy) {
+              yield* scheduleThreadUnload(providerSessionId, providerThreadId);
+            }
           }),
         );
 
+      const markIdle = (
+        providerSessionId: ProviderSessionId,
+        providerThreadId: ProviderThreadId,
+        runOrdinal: number,
+      ) =>
+        markIdleKey(providerSessionId, busyTurnKey(providerThreadId, runOrdinal), providerThreadId);
+
       const hasBusyTurn = (entry: LiveSessionEntry, providerThreadId: ProviderThreadId) => {
+        if (entry.turnStartHolds.has(providerThreadId)) return true;
         const prefix = busyTurnPrefix(providerThreadId);
         for (const turnKey of entry.busyTurns) {
           if (turnKey.startsWith(prefix)) return true;
@@ -3778,8 +3839,7 @@ export const layerWithOptions = (
           if (
             entry.supportsMultipleProviderThreads ||
             entry.runtime.canResumeAfterRestart === false ||
-            entry.busyTurns.size > 0 ||
-            entry.turnStartHolds.size > 0
+            hasActiveWork(entry)
           ) {
             return;
           }
@@ -5153,34 +5213,70 @@ export const layerWithOptions = (
               }
             }
             if (existing !== undefined) {
-              yield* checkDriver(target, existing.runtime.driver);
-              const attached = existing.attachedThreadIds.has(input.threadId);
-              if (!attached && !existing.supportsMultipleProviderThreads) {
-                return yield* new ProviderSessionOpenError({
-                  instanceId: input.modelSelection.instanceId,
-                  providerSessionId: input.providerSessionId,
-                  cause: `Provider ${existing.runtime.driver} does not support attaching multiple app threads to one session.`,
-                });
-              }
-              if (!attached) yield* agentScope.clear(input.threadId);
-              yield* ensureThreadAttached({
-                providerSessionId: input.providerSessionId,
-                threadId: input.threadId,
-                providerInstanceId: existing.runtime.instanceId,
-              });
+              // Claim the reused idle session atomically BEFORE async SQLite attachment so an
+              // idle-pool cap or pressure eviction cannot remove it mid-handoff. Preserve busy
+              // invariants when reusing an already-active shared session.
               const reusedAt = yield* Clock.currentTimeMillis;
-              yield* Ref.update(sessions, (current) => {
+              const claimed = yield* Ref.modify(sessions, (current) => {
                 const latest = current.get(key);
-                if (latest === undefined || latest.runtime !== existing.runtime) return current;
+                if (latest === undefined || latest.runtime !== existing!.runtime) {
+                  return [undefined, current] as const;
+                }
+                const active = hasActiveWork(latest);
                 const updated = new Map(current);
                 updated.set(key, {
                   ...latest,
-                  foregroundSetupUntilMs: reusedAt + FOREGROUND_SETUP_GRACE_MS,
+                  idleGeneration: latest.idleGeneration + 1,
+                  idleFiber: null,
+                  idleSinceMs: active ? null : reusedAt,
+                  foregroundSetupUntilMs: active ? null : reusedAt + FOREGROUND_SETUP_GRACE_MS,
                 });
-                return updated;
+                return [{ entry: latest, idleFiber: latest.idleFiber }, updated] as const;
               });
-              yield* touchActivity(input.providerSessionId, { providerActivity: false });
-              return existing.exposedRuntime;
+              if (claimed === undefined) {
+                existing = undefined;
+              } else {
+                yield* cancelIdleFiber(claimed.idleFiber);
+                existing = claimed.entry;
+              }
+            }
+            if (existing !== undefined) {
+              const reused = existing;
+              return yield* Effect.gen(function* () {
+                yield* checkDriver(target, reused.runtime.driver);
+                const attached = reused.attachedThreadIds.has(input.threadId);
+                if (!attached && !reused.supportsMultipleProviderThreads) {
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
+                    cause: `Provider ${reused.runtime.driver} does not support attaching multiple app threads to one session.`,
+                  });
+                }
+                if (!attached) yield* agentScope.clear(input.threadId);
+                yield* ensureThreadAttached({
+                  providerSessionId: input.providerSessionId,
+                  threadId: input.threadId,
+                  providerInstanceId: reused.runtime.instanceId,
+                });
+                const reusedAt = yield* Clock.currentTimeMillis;
+                yield* Ref.update(sessions, (current) => {
+                  const latest = current.get(key);
+                  if (latest === undefined || latest.runtime !== reused.runtime) return current;
+                  if (hasActiveWork(latest)) return current;
+                  const updated = new Map(current);
+                  updated.set(key, {
+                    ...latest,
+                    foregroundSetupUntilMs: reusedAt + FOREGROUND_SETUP_GRACE_MS,
+                  });
+                  return updated;
+                });
+                yield* touchActivity(input.providerSessionId, { providerActivity: false });
+                return reused.exposedRuntime;
+              }).pipe(
+                Effect.onError(() =>
+                  scheduleIdleReleaseInternal(input.providerSessionId).pipe(Effect.ignore),
+                ),
+              );
             }
 
             const adapter = yield* lookupAdapter(target);
@@ -5693,18 +5789,17 @@ export const layerWithOptions = (
                       } else {
                         nextHolds.set(input.providerThreadId, prevCount - 1);
                       }
-                      const updated = new Map(current);
-                      updated.set(key, {
+                      const nextEntry: LiveSessionEntry = {
                         ...entry,
                         turnStartHolds: nextHolds,
                         idleGeneration: entry.idleGeneration + 1,
-                      });
+                      };
+                      const updated = new Map(current);
+                      updated.set(key, nextEntry);
                       return [
                         {
                           scheduleSessionIdle: nextHolds.size === 0 && entry.busyTurns.size === 0,
-                          scheduleThreadUnload:
-                            !nextHolds.has(input.providerThreadId) &&
-                            !hasBusyTurn(entry, input.providerThreadId),
+                          scheduleThreadUnload: !hasBusyTurn(nextEntry, input.providerThreadId),
                         },
                         updated,
                       ] as const;

@@ -2,6 +2,7 @@ import type {
   OrchestrationV2DomainEvent,
   ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -27,7 +28,7 @@ import {
   type BackgroundCompactionStart,
   type PreparedBackgroundCompaction,
 } from "./BackgroundCompaction.ts";
-import * as Orchestrator from "./Orchestrator.ts";
+import type { OrchestratorV2Shape } from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
@@ -67,6 +68,10 @@ export class BackgroundCompactions extends Context.Service<
       prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction,
       owner: Owner,
     ) => Effect.Effect<boolean>;
+    readonly forFollowUp: (
+      sessionId: ProviderSessionId,
+      id: ProviderThreadId | null,
+    ) => Effect.Effect<boolean>;
     readonly has: (providerThreadId: ProviderThreadId) => Effect.Effect<boolean>;
     /** Keeps a native session ID protected from orphan cleanup across release -> SQLite commit. */
     readonly hold: (nativeThreadId: string) => Effect.Effect<void, never, Scope.Scope>;
@@ -88,16 +93,24 @@ export const layer = Layer.sync(BackgroundCompactions, () => {
   // Each transition is synchronous. The previous object identifies its attempt.
   const entries = new Map<ProviderThreadId, Entry>();
   const heldNativeThreadIds = new Map<string, number>();
+  const current = (id: ProviderThreadId) => {
+    const entry = entries.get(id);
+    if (entry?.state === "ready" && entry.prepared.isInstalled?.() === false) {
+      entries.delete(id);
+      return undefined;
+    }
+    return entry;
+  };
   return BackgroundCompactions.of({
     ready: Effect.fn("BackgroundCompactions.ready")((id) =>
       Effect.sync(() => {
-        const entry = entries.get(id);
+        const entry = current(id);
         return entry?.state === "ready" ? entry : undefined;
       }),
     ),
     take: Effect.fn("BackgroundCompactions.take")((copy) =>
       Effect.sync(() => {
-        const entry = entries.get(copy.providerThreadId);
+        const entry = current(copy.providerThreadId);
         if (entry?.state !== "ready" || entry !== copy) return false;
         entries.set(copy.providerThreadId, { ...entry, state: "applying" });
         return true;
@@ -115,7 +128,7 @@ export const layer = Layer.sync(BackgroundCompactions, () => {
     ),
     reserve: Effect.fn("BackgroundCompactions.reserve")((source) =>
       Effect.sync(() => {
-        if (entries.has(source.providerThreadId)) return false;
+        if (current(source.providerThreadId) !== undefined) return false;
         entries.set(source.providerThreadId, { state: "starting", source });
         return true;
       }),
@@ -136,16 +149,16 @@ export const layer = Layer.sync(BackgroundCompactions, () => {
         return true;
       }),
     ),
-    has: Effect.fnUntraced(function* (id) {
-      return yield* Effect.sync(() => {
-        const entry = entries.get(id);
-        if (entry?.state === "ready" && entry.prepared.isInstalled?.() === false) {
-          entries.delete(id);
-          return false;
-        }
-        return entry !== undefined;
-      });
-    }),
+    forFollowUp: Effect.fn("BackgroundCompactions.forFollowUp")((sessionId, id) =>
+      Effect.sync(() => {
+        const entry = id === null ? undefined : current(id);
+        if (entry?.state === "preparing") return entry.source.providerSessionId === sessionId;
+        return entry?.state === "ready" && entry.providerSessionId === sessionId;
+      }),
+    ),
+    has: Effect.fn("BackgroundCompactions.has")((id) =>
+      Effect.sync(() => current(id) !== undefined),
+    ),
     hold: Effect.fn("BackgroundCompactions.hold")(function* (nativeThreadId) {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -195,8 +208,9 @@ export const layer = Layer.sync(BackgroundCompactions, () => {
  * Prepares a provider's native compaction on a copy of a session while its turn keeps working,
  * once the session nears the provider's own compaction point. Turn start applies it.
  */
-export const make = Effect.gen(function* () {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
+export const make = Effect.fn("BackgroundCompactionService.make")(function* (
+  orchestrator: OrchestratorV2Shape,
+) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const compactions = yield* BackgroundCompactions;
@@ -336,6 +350,8 @@ export const make = Effect.gen(function* () {
     const unsupported = new Set<ProviderThreadId>();
     // A failed prepare is not retried until the provider thread starts another run.
     const failed = new Map<ProviderThreadId, RunAttemptId>();
+    // A turn that already compacted natively must not trigger another summary on a late usage delta.
+    const compactedTurns = new Set<ProviderTurnId>();
     // Where to ask for the compaction point when token usage leaves it out.
     const sessions = new Map<
       ProviderThreadId,
@@ -408,8 +424,22 @@ export const make = Effect.gen(function* () {
         sessions.clear();
         return;
       }
+      if (event.type === "turn-item.updated" && event.payload.type === "compaction") {
+        if (event.payload.providerTurnId !== null) {
+          compactedTurns.add(event.payload.providerTurnId);
+        }
+        return;
+      }
       if (event.type === "provider-thread.updated") {
         sessions.delete(event.payload.id);
+        return;
+      }
+      if (
+        event.type === "provider-turn.updated" &&
+        event.payload.status !== "running" &&
+        event.payload.status !== "pending"
+      ) {
+        compactedTurns.delete(event.payload.id);
         return;
       }
       if (
@@ -417,6 +447,7 @@ export const make = Effect.gen(function* () {
         event.payload.runAttemptId === null ||
         event.payload.status !== "running" ||
         event.payload.tokenUsage === undefined ||
+        compactedTurns.has(event.payload.id) ||
         unsupported.has(event.payload.providerThreadId) ||
         (yield* compactions.has(event.payload.providerThreadId)) ||
         !(yield* enabled)

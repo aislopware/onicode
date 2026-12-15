@@ -1,9 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  ComposerContextId,
+  ContextHandoffId,
   ContextTransferId,
+  EnvironmentId,
   MessageId,
+  NonNegativeInt,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
@@ -11,6 +16,8 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@onicode/contracts";
@@ -525,4 +532,170 @@ it.effect("inherited history stops at a missing fork ancestor", () =>
     );
     assert.deepEqual(items, []);
   }),
+);
+
+it.effect(
+  "keeps Reply citation links in provider switch and fork merge-back handoffs (#55802/#55994)",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const threadId = ThreadId.make("thread:reply-link");
+      const targetRunId = RunId.make("run:reply-link-2");
+      const citedItemId = TurnItemId.make("turn-item:cited-answer");
+      const replyContextId = ComposerContextId.make("ctx-reply-1");
+      const replyUserItem: OrchestrationV2TurnItem = {
+        id: TurnItemId.make("turn-item:user-reply"),
+        threadId,
+        runId: RunId.make("run:reply-link-1"),
+        nodeId: null,
+        providerThreadId: ProviderThreadId.make("provider-thread:src"),
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: forkTestNow,
+        completedAt: forkTestNow,
+        updatedAt: forkTestNow,
+        type: "user_message",
+        messageId: MessageId.make("message:reply-user"),
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+        text: `Please clarify [Earlier answer](oni-context://v1/response/${replyContextId})`,
+        attachments: [],
+        context: {
+          version: 1,
+          records: [
+            {
+              version: 1,
+              kind: "response",
+              contextId: replyContextId,
+              itemId: citedItemId,
+              label: "Earlier answer",
+              citation: {
+                version: 1,
+                threadId,
+                environmentId: EnvironmentId.make("env-local"),
+                messageId: MessageId.make("message:cited-reply"),
+                text: "Earlier answer text",
+                start: NonNegativeInt.make(0),
+                end: NonNegativeInt.make(19),
+                prefix: "",
+                suffix: "",
+              },
+            },
+          ],
+        },
+      };
+      const providerHandoff = yield* service.prepareProviderHandoff({
+        threadId,
+        targetRunId,
+        transferId: ContextTransferId.make("transfer:switch-reply"),
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:src")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:dst"),
+        fromProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+        toProviderInstanceId: ProviderInstanceId.make("antigravity"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        strategy: "full_thread_summary",
+        items: [replyUserItem],
+        createdAt: forkTestNow,
+      });
+      assert.include(
+        providerHandoff.history?.messages[0]?.text ?? "",
+        `[Reply ${replyContextId}: oni.threads.read(`,
+      );
+      assert.include(providerHandoff.history?.messages[0]?.text ?? "", citedItemId);
+
+      const mergeBackHandoff = yield* service.prepareForkDelta({
+        sourceThreadId: ThreadId.make("thread:fork-reply"),
+        targetThreadId: threadId,
+        targetRunId,
+        transferId: ContextTransferId.make("transfer:merge-reply"),
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:src")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:dst"),
+        fromProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+        toProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        deltaItems: [replyUserItem],
+        createdAt: forkTestNow,
+      });
+      assert.include(
+        mergeBackHandoff.history?.messages[0]?.text ?? "",
+        `[Reply ${replyContextId}: oni.threads.read(`,
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "nativeSessionHoldsImportedHistory requires confirmed delivery on terminal handoff runs",
+  () =>
+    Effect.sync(() => {
+      const threadId = ThreadId.make("thread:import-delivery");
+      const providerThreadId = ProviderThreadId.make("provider-thread:import-1");
+      const targetRunId = RunId.make("run:import-1");
+      const providerThread: OrchestrationV2ProviderThread = {
+        id: providerThreadId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        providerSessionId: null,
+        nativeThreadRef: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          nativeId: "native-1",
+          strength: "strong",
+        },
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [ContextHandoffId.make("handoff:import-1")],
+        forkedFrom: null,
+        createdAt: forkTestNow,
+        updatedAt: forkTestNow,
+      };
+      const baseHandoff: OrchestrationV2ContextHandoff = {
+        id: ContextHandoffId.make("handoff:import-1"),
+        transferId: null,
+        threadId,
+        targetRunId,
+        fromProviderThreadIds: [],
+        toProviderThreadId: providerThreadId,
+        coveredRunOrdinals: { from: 1, to: 1 },
+        strategy: "manual_context",
+        status: "ready",
+        summaryMessageId: null,
+        summaryText: "Imported history",
+        createdByProviderInstanceId: null,
+        createdAt: forkTestNow,
+        updatedAt: forkTestNow,
+      };
+      const failedRun = { id: targetRunId, status: "failed" } as OrchestrationV2Run;
+      assert.isFalse(
+        ContextHandoffService.nativeSessionHoldsImportedHistory(
+          { contextHandoffs: [baseHandoff], runs: [failedRun] },
+          providerThread,
+        ),
+      );
+      assert.isTrue(
+        ContextHandoffService.nativeSessionHoldsImportedHistory(
+          {
+            contextHandoffs: [
+              {
+                ...baseHandoff,
+                delivery: {
+                  status: "inline",
+                  nativeThreadId: "native-1",
+                  itemIds: [],
+                },
+              },
+            ],
+            runs: [failedRun],
+          },
+          providerThread,
+        ),
+      );
+    }),
 );

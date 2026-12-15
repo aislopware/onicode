@@ -29,6 +29,7 @@ import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../serverActivation.ts";
@@ -287,6 +288,10 @@ export interface EffectOutboxV2Shape {
     readonly reason: string;
   }) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
   readonly signalCancellations: (effectIds: ReadonlyArray<string>) => Effect.Effect<void>;
+  /** Fires for effects cancelled while still pending (never claimed by a worker). */
+  readonly onCancelled?: (
+    listener: (effect: OrchestrationEffectV2) => Effect.Effect<void>,
+  ) => Effect.Effect<void, never, Scope.Scope>;
   readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
   /** Resolves once the effect is neither pending nor running, or right away when it does not exist. */
@@ -373,8 +378,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
   EffectOutboxV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const layerScope = yield* Effect.scope;
     const available = yield* Queue.dropping<void>(64);
     const cancellationSignals = new Map<string, Deferred.Deferred<void>>();
+    // Tracks which IDs in a `cancelUnsettled` return array were still `pending` (unclaimed)
+    // without mutating shared global state inside a potentially rolling-back transaction.
+    const pendingByBatch = new WeakMap<ReadonlyArray<string>, ReadonlySet<string>>();
+    const cancellationListeners = new Set<(effect: OrchestrationEffectV2) => Effect.Effect<void>>();
     const settledSignals = new Map<string, Deferred.Deferred<void>>();
     const signalSettled = (effectIds: ReadonlyArray<string>) =>
       Effect.forEach(
@@ -646,35 +656,102 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           const targetThreadIds = Array.from(new Set(threadIds ?? [threadId]));
           if (effectTypes.length === 0 || targetThreadIds.length === 0) return [];
           const now = DateTime.formatIso(yield* DateTime.now);
-          const rows = yield* sql<{ readonly effect_id: string }>`
-            UPDATE orchestration_v2_effect_outbox
-            SET
-              status = 'cancelled',
-              lease_owner = NULL,
-              completed_at = ${now},
-              updated_at = ${now},
-              last_error = ${reason}
-            WHERE thread_id IN ${sql.in(targetThreadIds)}
-              AND status IN ('pending', 'running')
-              AND effect_type IN ${sql.in(effectTypes)}
-            RETURNING effect_id
-          `;
-          return rows.map(({ effect_id }) => effect_id);
+          const { pendingIds, runningIds } = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const pendingRows = yield* sql<{ readonly effect_id: string }>`
+                UPDATE orchestration_v2_effect_outbox
+                SET
+                  status = 'cancelled',
+                  lease_owner = NULL,
+                  completed_at = ${now},
+                  updated_at = ${now},
+                  last_error = ${reason}
+                WHERE thread_id IN ${sql.in(targetThreadIds)}
+                  AND status = 'pending'
+                  AND effect_type IN ${sql.in(effectTypes)}
+                RETURNING effect_id
+              `;
+              const runningRows = yield* sql<{ readonly effect_id: string }>`
+                UPDATE orchestration_v2_effect_outbox
+                SET
+                  status = 'cancelled',
+                  lease_owner = NULL,
+                  completed_at = ${now},
+                  updated_at = ${now},
+                  last_error = ${reason}
+                WHERE thread_id IN ${sql.in(targetThreadIds)}
+                  AND status = 'running'
+                  AND effect_type IN ${sql.in(effectTypes)}
+                RETURNING effect_id
+              `;
+              return {
+                pendingIds: pendingRows.map(({ effect_id }) => effect_id),
+                runningIds: runningRows.map(({ effect_id }) => effect_id),
+              };
+            }),
+          );
+          const allIds = [...pendingIds, ...runningIds];
+          if (allIds.length > 0) {
+            pendingByBatch.set(allIds, new Set(pendingIds));
+          }
+          return allIds;
         },
         Effect.mapError((cause) => new EffectOutboxError({ operation: "cancel-unsettled", cause })),
       ),
       signalCancellations: Effect.fn("EffectOutbox.signalCancellations")(function* (effectIds) {
+        const pendingSet = pendingByBatch.get(effectIds);
+        if (pendingSet !== undefined) pendingByBatch.delete(effectIds);
+        const unclaimedPendingCancelled: Array<string> = [];
         yield* Effect.forEach(
           effectIds,
           (effectId) => {
+            const wasPending = pendingSet === undefined ? true : pendingSet.has(effectId);
             const signal = cancellationSignals.get(effectId);
-            return signal === undefined ? Effect.void : Deferred.succeed(signal, undefined);
+            if (signal === undefined) {
+              if (wasPending) unclaimedPendingCancelled.push(effectId);
+              return Effect.void;
+            }
+            return Deferred.succeed(signal, undefined);
           },
           { discard: true },
         );
         yield* signalSettled(effectIds);
         if (effectIds.length > 0) yield* notifyAvailable(effectIds.length);
+        // Dispatch listeners off-fiber so commit/publish callers holding non-reentrant locks
+        // (threadDispatch.withLock, EventSink publishLane) never deadlock on reconciliation.
+        if (unclaimedPendingCancelled.length > 0 && cancellationListeners.size > 0) {
+          const listeners = [...cancellationListeners];
+          yield* Effect.forEach(
+            unclaimedPendingCancelled,
+            (effectId) =>
+              service.get(effectId).pipe(
+                Effect.orElseSucceed(() => Option.none<OrchestrationEffectV2>()),
+                Effect.flatMap(
+                  Option.match({
+                    onNone: () => Effect.void,
+                    onSome: (effect) =>
+                      Effect.forEach(
+                        listeners,
+                        (listener) => listener(effect).pipe(Effect.ignore),
+                        { discard: true },
+                      ),
+                  }),
+                ),
+              ),
+            { discard: true },
+          ).pipe(Effect.forkIn(layerScope), Effect.asVoid);
+        }
       }),
+      onCancelled: (listener) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            cancellationListeners.add(listener);
+          }),
+          () =>
+            Effect.sync(() => {
+              cancellationListeners.delete(listener);
+            }),
+        ),
       awaitCancellation: (effectId) => Deferred.await(cancellationSignal(effectId)),
       clearCancellation: (effectId) =>
         Effect.sync(() => {

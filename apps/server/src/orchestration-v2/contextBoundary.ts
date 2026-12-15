@@ -4,7 +4,6 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   RunId,
-  ScheduledTaskId,
   ThreadId,
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
@@ -59,23 +58,8 @@ export function indexPromptTurnItems(
 }
 
 /**
- * The schedule that owns this thread when its first run was launched (without `freshContext`) by a
- * task. On such a thread, each fresh run of that task starts the thread's next cycle rather than
- * an isolated side conversation.
- */
-function owningFreshScheduleId(
-  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "freshContext">>,
-  promptIndex: PromptTurnItemIndex,
-): ScheduledTaskId | undefined {
-  const firstRun = runs.find((run) => run.ordinal === 1);
-  if (firstRun === undefined || firstRun.freshContext === true) return undefined;
-  return promptIndex.firstPromptByRunId.get(firstRun.id)?.scheduledTaskId;
-}
-
-/**
  * Ordinals of isolated fresh-session schedule runs: side conversations the thread's own
- * conversation continues past. Fresh runs of a thread's own launch schedule advance the thread's
- * conversation instead of being isolated side runs.
+ * conversation continues past.
  */
 export function scheduledFreshRunOrdinals(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
@@ -84,11 +68,10 @@ export function scheduledFreshRunOrdinals(
   const freshRuns = projection.runs.filter((run) => run.freshContext === true);
   if (freshRuns.length === 0) return new Set();
   const indexed = promptIndex ?? indexPromptTurnItems(projection.turnItems);
-  const owningTaskId = owningFreshScheduleId(projection.runs, indexed);
   const ordinals = new Set<number>();
   for (const run of freshRuns) {
     const taskId = indexed.firstPromptByRunId.get(run.id)?.scheduledTaskId;
-    if (taskId !== undefined && taskId !== owningTaskId) {
+    if (taskId !== undefined) {
       ordinals.add(run.ordinal);
     }
   }
@@ -194,7 +177,7 @@ export function conversationRuns(
   };
 }
 
-/** The user messages of fresh runs (plus Run 1 for schedule-ownership checks). */
+/** The user messages of fresh runs (plus Run 1 when a schedule launched the thread). */
 export const readFreshRunUserMessages = <E, R>(
   store: {
     readonly getThreadRecords: (

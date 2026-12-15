@@ -737,12 +737,19 @@ function antigravityUpdateSteps(
   );
 }
 
+const ANTIGRAVITY_UPDATE_STEPS_TITLES = new Set([
+  "Run update_steps",
+  "Running update_steps",
+  "Run update_steps?",
+]);
+
 /**
  * agy reports its update_steps checklist only as tool calls, never as ACP `plan` updates. Each
  * call carrying steps becomes a plan update; its other updates name it by id only and are dropped.
  */
 export function makeAntigravityUpdateStepsPlans() {
   const calls = new Set<string>();
+  const lastSignatureByCall = new Map<string, string>();
   return (
     notification: EffectAcpSchema.SessionNotification,
   ): EffectAcpSchema.SessionNotification | undefined => {
@@ -752,17 +759,34 @@ export function makeAntigravityUpdateStepsPlans() {
     }
     const key = `${notification.sessionId}\u0000${update.toolCallId}`;
     if (
-      update.title === "Run update_steps" &&
+      typeof update.title === "string" &&
+      ANTIGRAVITY_UPDATE_STEPS_TITLES.has(update.title) &&
       (update.kind === undefined || update.kind === null || update.kind === "other")
     ) {
       calls.add(key);
     }
     if (!calls.has(key)) return notification;
-    if (update.status === "completed" || update.status === "failed") calls.delete(key);
+    const isTerminal = update.status === "completed" || update.status === "failed";
+    if (isTerminal) calls.delete(key);
+    // A rejected or failed update_steps call never committed its steps.
+    if (update.status === "failed") {
+      lastSignatureByCall.delete(key);
+      return undefined;
+    }
     const entries = antigravityUpdateSteps(update.rawInput);
-    return entries === undefined
-      ? undefined
-      : { ...notification, update: { sessionUpdate: "plan", entries } };
+    if (entries === undefined) {
+      if (isTerminal) lastSignatureByCall.delete(key);
+      return undefined;
+    }
+    const signature = JSON.stringify(entries);
+    const duplicate = lastSignatureByCall.get(key) === signature;
+    if (isTerminal) {
+      lastSignatureByCall.delete(key);
+    } else {
+      lastSignatureByCall.set(key, signature);
+    }
+    if (duplicate) return undefined;
+    return { ...notification, update: { sessionUpdate: "plan", entries } };
   };
 }
 

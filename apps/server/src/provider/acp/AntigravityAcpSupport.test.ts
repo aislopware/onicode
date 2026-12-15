@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- serves a loopback node:http fake Antigravity language server
+import * as NodeHttp from "node:http";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -28,6 +30,7 @@ import {
   antigravitySessionModeForPolicy,
   buildAntigravityPrompt,
   readAntigravityProfileMcpNames,
+  waitForAntigravityProfileMcpServers,
 } from "./AntigravityAcpSupport.ts";
 
 const modelConfig = {
@@ -1085,6 +1088,125 @@ describe("readAntigravityProfileMcpNames", () => {
       yield* addPlugin("nomanifest");
 
       expect(yield* readAntigravityProfileMcpNames(profile)).toEqual(["on_srv"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("waitForAntigravityProfileMcpServers", () => {
+  const startServer = Effect.fn("startTestMcpStateServer")(function* (
+    handler: (attempt: number, res: NodeHttp.ServerResponse) => void,
+  ) {
+    let attempts = 0;
+    const server = NodeHttp.createServer((_req, res) => {
+      attempts += 1;
+      handler(attempts, res);
+    });
+    yield* Effect.acquireRelease(
+      Effect.callback<void, Error>((resume) => {
+        server.listen(0, "127.0.0.1", () => resume(Effect.void));
+        server.once("error", (err) => resume(Effect.fail(err)));
+      }),
+      () =>
+        Effect.callback<void>((resume) => {
+          server.close(() => resume(Effect.void));
+        }),
+    );
+    const addr = server.address();
+    if (!addr || typeof addr === "string") {
+      throw new Error("Expected numeric listening port");
+    }
+    return { port: addr.port, getAttempts: () => attempts };
+  });
+
+  it.live("polls until the log file appears and transient errors clear before READY", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped();
+      const pluginDir = path.join(profile, "config", "plugins", "on");
+      yield* fs.makeDirectory(pluginDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(pluginDir, "plugin.json"),
+        JSON.stringify({ name: "on" }),
+      );
+      yield* fs.writeFileString(
+        path.join(pluginDir, "mcp_config.json"),
+        JSON.stringify({ mcpServers: { srv: { command: "x" } } }),
+      );
+      const logFile = path.join(profile, "ls.log");
+
+      const { port, getAttempts } = yield* startServer((attempt, res) => {
+        if (attempt === 1) {
+          res.statusCode = 503;
+          res.end("starting");
+          return;
+        }
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/json");
+        res.end(
+          JSON.stringify({
+            states: [{ spec: { serverName: "on_srv" }, status: "MCP_SERVER_STATUS_READY" }],
+          }),
+        );
+      });
+
+      let logReads = 0;
+      const delayedLogFs = FileSystem.FileSystem.of({
+        ...fs,
+        readFileString: (target, encoding) => {
+          if (target === logFile) {
+            logReads += 1;
+            if (logReads === 1) {
+              return fs
+                .writeFileString(
+                  logFile,
+                  `I1215 12:00:00.000000 123 server.go:42] Language server listening on random port at ${port} for HTTP\n`,
+                )
+                .pipe(
+                  Effect.andThen(fs.readFileString(path.join(profile, "missing.log"), encoding)),
+                );
+            }
+          }
+          return fs.readFileString(target, encoding);
+        },
+      });
+
+      yield* waitForAntigravityProfileMcpServers(profile, logFile).pipe(
+        Effect.provideService(FileSystem.FileSystem, delayedLogFs),
+      );
+      expect(logReads).toBe(3);
+      expect(getAttempts()).toBe(2);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("treats HTTP 404 from an incompatible server as ready without stalling", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped();
+      const pluginDir = path.join(profile, "config", "plugins", "on");
+      yield* fs.makeDirectory(pluginDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(pluginDir, "plugin.json"),
+        JSON.stringify({ name: "on" }),
+      );
+      yield* fs.writeFileString(
+        path.join(pluginDir, "mcp_config.json"),
+        JSON.stringify({ mcpServers: { srv: { command: "x" } } }),
+      );
+      const logFile = path.join(profile, "ls.log");
+
+      const { port, getAttempts } = yield* startServer((_attempt, res) => {
+        res.statusCode = 404;
+        res.end("not found");
+      });
+      yield* fs.writeFileString(
+        logFile,
+        `I1215 12:00:00.000000 123 server.go:42] Language server listening on random port at ${port} for HTTP\n`,
+      );
+
+      yield* waitForAntigravityProfileMcpServers(profile, logFile);
+      expect(getAttempts()).toBe(1);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

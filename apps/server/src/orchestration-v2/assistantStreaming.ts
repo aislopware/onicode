@@ -181,11 +181,16 @@ type StreamedMessage = {
   readonly streaming: boolean;
 };
 
+/** Maximum time a continuously streaming reasoning item may wait for a Markdown boundary. */
+export const REASONING_MAX_HOLD_MS = 600;
+
 interface StreamTrack {
   readonly text: string;
   readonly at: number;
   // Latest snapshot whose text has not all been delivered yet.
   readonly held: ProviderAdapter.ProviderAdapterV2Event | null;
+  /** Earliest timestamp the current undelivered text began waiting for a boundary flush. */
+  readonly firstHeldAt: number | null;
   readonly dueAt: number;
   readonly scan: AssistantTextScan;
 }
@@ -254,17 +259,52 @@ export function makeAssistantStreamingFilter(
     if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);
     const delivered = previous?.text ?? "";
-    const hold = (scan = previous?.scan ?? EMPTY_SCAN) => ({
-      delivered: null,
-      key,
-      track: {
-        text: delivered,
-        at: previous?.at ?? Number.NEGATIVE_INFINITY,
-        held: message.text !== delivered ? event : null,
-        dueAt: now + idleFlushMs,
-        scan,
-      },
-    });
+    const isReasoning = event.type === "turn_item.updated" && event.turnItem.type === "reasoning";
+    const holdStartAt = message.text !== delivered ? (previous?.firstHeldAt ?? now) : null;
+    const dueAtFor = (
+      held: ProviderAdapter.ProviderAdapterV2Event | null,
+      startedAt: number | null,
+    ) =>
+      isReasoning && held !== null && startedAt !== null
+        ? Math.min(now + idleFlushMs, startedAt + REASONING_MAX_HOLD_MS)
+        : now + idleFlushMs;
+    const hold = (scan = previous?.scan ?? EMPTY_SCAN) => {
+      const held = message.text !== delivered ? event : null;
+      return {
+        delivered: null,
+        key,
+        track: {
+          text: delivered,
+          at: previous?.at ?? Number.NEGATIVE_INFINITY,
+          held,
+          firstHeldAt: held !== null ? holdStartAt : null,
+          dueAt: dueAtFor(held, holdStartAt),
+          scan,
+        },
+      };
+    };
+    // Continuous Antigravity thoughts can run for seconds without a Markdown paragraph boundary;
+    // flush held reasoning once the max-hold ceiling elapses so the UI stays live and smooth.
+    if (
+      isReasoning &&
+      message.text !== delivered &&
+      previous?.firstHeldAt != null &&
+      now - previous.firstHeldAt >= REASONING_MAX_HOLD_MS
+    ) {
+      const scan = advanceScan(previous.scan, message.text);
+      return {
+        delivered: event,
+        key,
+        track: {
+          text: message.text,
+          at: now,
+          held: null,
+          firstHeldAt: null,
+          dueAt: now + idleFlushMs,
+          scan,
+        },
+      };
+    }
     if (previous && now - previous.at < 400) return hold();
     const scan = advanceScan(previous?.scan ?? EMPTY_SCAN, message.text);
     const boundary = readyBoundary(scan);
@@ -272,14 +312,17 @@ export function makeAssistantStreamingFilter(
     // An idle delivery may already show more than the next boundary; never shrink it. A
     // provider rewrite or truncation is not a prefix and replaces it.
     if (extendsPrefix(delivered, ready)) return hold(scan);
+    const heldAfter = ready !== message.text ? event : null;
+    const heldStartAfter = heldAfter !== null ? now : null;
     return {
       delivered: withText(event, ready),
       key,
       track: {
         text: ready,
         at: now,
-        held: ready !== message.text ? event : null,
-        dueAt: now + idleFlushMs,
+        held: heldAfter,
+        firstHeldAt: heldStartAfter,
+        dueAt: dueAtFor(heldAfter, heldStartAfter),
         scan,
       },
     };
@@ -316,6 +359,7 @@ export function makeAssistantStreamingFilter(
           text: streamedMessage(event)?.text ?? current.text,
           at: now,
           held: null,
+          firstHeldAt: null,
           dueAt: now,
           scan: current.scan,
         });

@@ -2686,9 +2686,22 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
       }
       // Include tracked non-killed swarm members (including parked/failed, even if also marked
       // STOPPED) without letting historical rows crowd live working members past MAX_DETACHED_CHILDREN.
+      const hasOpaqueLaunchIds = [...toolCallIdSet].some((id) => !id.startsWith("swarm:"));
+      let extraSwarmCount = 0;
       for (const [convId, member] of swarmMembers) {
         if (member.killed || (member.stopped && !member.failed)) continue;
         if (toolCallIdSet.has(`swarm:${convId}`) || taskIdsByChildSessionId.has(convId)) {
+          childIds.add(convId);
+        } else if (
+          hasOpaqueLaunchIds &&
+          (member.failed || member.parked) &&
+          !childIds.has(convId) &&
+          extraSwarmCount < MAX_DETACHED_CHILDREN
+        ) {
+          // Multi-worker / sharded `swarm add` calls report one launch toolCallId rather than
+          // `swarm:<convId>`; include bounded failed/parked members so collectTaskIds can match
+          // them via their inbox detachedLaunchCall.
+          extraSwarmCount += 1;
           childIds.add(convId);
         }
       }

@@ -189,6 +189,28 @@ describe("handoff budget", () => {
     assert.isAtMost(historyCost(selected.messages, selected.context), 3_000);
   });
 
+  // regression: #54975 crowded portable handoffs preserve the latest file_change even after later tools.
+  it("keeps the latest file_change in a crowded portable handoff", () => {
+    const fileChange: OrchestrationV2HistoricalMessage = {
+      ...message("item:edit", "assistant", "File change: src/important.ts"),
+      kind: "file_change",
+    };
+    const fillerTools = Array.from({ length: 12 }, (_, idx): OrchestrationV2HistoricalMessage => ({
+      ...message(`item:cmd:${idx}`, "assistant", `Command ${idx}: ${"x".repeat(450)}`),
+      kind: "command_execution",
+    }));
+    const selected = selectHistory({
+      messages: [messages[0]!, fileChange, ...fillerTools, messages[1]!],
+      coverage: "thread:handoff runs 1-2",
+      budget: 3_500,
+    });
+    assert.include(
+      selected.messages.map((entry) => entry.itemId),
+      fileChange.itemId,
+    );
+    assert.isBelow(selected.messages.length, fillerTools.length + 3);
+  });
+
   describe("verbose command output at the default budget", () => {
     const item = (id: string, run: number) => ({
       id: TurnItemId.make(id),

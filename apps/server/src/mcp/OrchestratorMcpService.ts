@@ -2583,6 +2583,7 @@ const make = Effect.gen(function* () {
           parentThreadId: scope.thread.threadId,
           taskId,
           observedByRunId: observingRun?.id ?? null,
+          ...(scope.codeExec === undefined ? {} : { observedByExecId: scope.codeExec.execId }),
         })
         .pipe(
           Effect.mapError((error) =>

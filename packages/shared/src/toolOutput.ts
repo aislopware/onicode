@@ -65,6 +65,12 @@ interface CompactToolOutput {
   installed?: string[];
   applied?: true;
   htmlRender?: HtmlRenderReference;
+  /** All HTML renders produced by a `run_code` script, in call order. */
+  htmlRenders?: HtmlRenderReference[];
+  /** Delegated task ids spawned by a `run_code` script (`oni.tasks.delegate`). */
+  delegatedTaskIds?: string[];
+  /** True when a `run_code` script only performed `oni.tasks.delegate` calls. */
+  onlyDelegation?: true;
   [MCP_APP_OUTPUT_KEY]?: McpAppReference;
   thread?: { threadId: string; title?: string; link?: string };
   threads?: Array<{ threadId?: string; status?: "rolled_back" }>;
@@ -278,6 +284,11 @@ function runCodeResultOf(value: unknown, parsed?: Record<PropertyKey, unknown>) 
 const runCodeMcpAppOf = (envelope: Record<PropertyKey, unknown> | undefined) => {
   const call = envelope?.mcpApp;
   return Predicate.isObject(call) ? call : undefined;
+};
+
+const runCodeEffectsOf = (envelope: Record<PropertyKey, unknown> | undefined) => {
+  const effects = envelope?.effects;
+  return Predicate.isObject(effects) ? effects : undefined;
 };
 
 /** The envelope of a `run_code` result or turn item, by `_meta` or by its text's header. */
@@ -515,10 +526,71 @@ export function compactDynamicToolOutput(
     (envelope === undefined ? data : runCodeMcpAppOf(envelope))?.[MCP_APP_OUTPUT_KEY],
   );
   if (mcpApp !== undefined) output[MCP_APP_OUTPUT_KEY] = mcpApp;
+  const effects = runCodeEffectsOf(envelope);
+  if (effects !== undefined && !result.failed) {
+    if (Array.isArray(effects.delegated)) {
+      const delegatedTaskIds: string[] = [];
+      for (const entry of effects.delegated) {
+        if (!Predicate.isObject(entry)) continue;
+        const taskId = boundedId(entry.taskId);
+        if (taskId !== undefined && !delegatedTaskIds.includes(taskId)) {
+          delegatedTaskIds.push(taskId);
+        }
+      }
+      if (delegatedTaskIds.length > 0) {
+        output.delegatedTaskIds = delegatedTaskIds;
+        const onlyTaskId = delegatedTaskIds.length === 1 ? delegatedTaskIds[0] : undefined;
+        if (onlyTaskId !== undefined) output.taskId = onlyTaskId;
+      }
+    }
+    if (effects.onlyDelegation === true && output.delegatedTaskIds !== undefined) {
+      output.onlyDelegation = true;
+    }
+    if (Array.isArray(effects.htmlRenders)) {
+      const renders: HtmlRenderReference[] = [];
+      for (const entry of effects.htmlRenders) {
+        const ref = readHtmlRenderReference(entry);
+        if (ref !== undefined) renders.push(ref);
+      }
+      const firstRender = renders[0];
+      if (firstRender !== undefined) {
+        output.htmlRenders = renders;
+        output.htmlRender = firstRender;
+      }
+    }
+    if (Predicate.isObject(effects.threadRead)) {
+      const threadId = boundedId(effects.threadRead.threadId);
+      if (threadId !== undefined) {
+        const title =
+          typeof effects.threadRead.title === "string" ? effects.threadRead.title.trim() : "";
+        const link =
+          typeof effects.threadRead.link === "string" && effects.threadRead.link.length <= 2048
+            ? effects.threadRead.link
+            : undefined;
+        output.thread = {
+          threadId,
+          ...(title.length > 0 && title.length <= 1024 ? { title } : {}),
+          ...(link === undefined ? {} : { link }),
+        };
+      }
+    }
+    if (Predicate.isObject(effects.prOutcome)) {
+      if (typeof effects.prOutcome.created === "boolean") {
+        output.created = effects.prOutcome.created;
+      }
+      if (
+        effects.prOutcome.state === "open" ||
+        effects.prOutcome.state === "closed" ||
+        effects.prOutcome.state === "merged"
+      ) {
+        output.state = effects.prOutcome.state;
+      }
+    }
+  }
   if (data !== undefined) {
     for (const key of ["threadId", "messageId", "taskId", "scheduledTaskId"] as const) {
       const id = boundedId(data[key]);
-      if (id !== undefined) output[key] = id;
+      if (id !== undefined && output[key] === undefined) output[key] = id;
     }
     const status = data.status;
     if (status === "rolled_back" || status === "declined" || status === "unchanged") {
@@ -533,8 +605,13 @@ export function compactDynamicToolOutput(
       const count = data[key];
       if (typeof count === "number" && Number.isSafeInteger(count)) output[key] = count;
     }
-    if (typeof data.created === "boolean") output.created = data.created;
-    if (data.state === "open" || data.state === "closed" || data.state === "merged") {
+    if (typeof data.created === "boolean" && output.created === undefined) {
+      output.created = data.created;
+    }
+    if (
+      output.state === undefined &&
+      (data.state === "open" || data.state === "closed" || data.state === "merged")
+    ) {
       output.state = data.state;
     }
     const guides = readEntries(data.guides, (entry) =>
@@ -554,13 +631,40 @@ export function compactDynamicToolOutput(
     ) {
       output.sentMessage = data.sentMessage;
     }
-    const htmlRender = readHtmlRenderReference(data.htmlRender);
-    if (htmlRender !== undefined) output.htmlRender = htmlRender;
+    if (output.delegatedTaskIds === undefined) {
+      const delegatedTaskIds = readIds(data.delegatedTaskIds);
+      if (delegatedTaskIds !== undefined && delegatedTaskIds.length > 0) {
+        output.delegatedTaskIds = delegatedTaskIds;
+      }
+    }
+    if (
+      envelope === undefined &&
+      data.onlyDelegation === true &&
+      output.delegatedTaskIds !== undefined
+    ) {
+      output.onlyDelegation = true;
+    }
+    if (output.htmlRenders === undefined && Array.isArray(data.htmlRenders)) {
+      const renders: HtmlRenderReference[] = [];
+      for (const entry of data.htmlRenders) {
+        const ref = readHtmlRenderReference(entry);
+        if (ref !== undefined) renders.push(ref);
+      }
+      const firstRender = renders[0];
+      if (firstRender !== undefined) {
+        output.htmlRenders = renders;
+        if (output.htmlRender === undefined) output.htmlRender = firstRender;
+      }
+    }
+    if (output.htmlRender === undefined) {
+      const htmlRender = readHtmlRenderReference(data.htmlRender);
+      if (htmlRender !== undefined) output.htmlRender = htmlRender;
+    }
     const thread = Predicate.isObject(data.thread) ? data.thread : undefined;
     const nestedThreadId = boundedId(thread?.threadId);
-    if (nestedThreadId !== undefined) {
+    if (nestedThreadId !== undefined && output.thread === undefined) {
       output.thread = { threadId: nestedThreadId };
-      if (readsThread && !result.failed && thread !== undefined) {
+      if ((readsThread || runsScript(toolName)) && !result.failed && thread !== undefined) {
         const title = typeof thread.title === "string" ? thread.title.trim() : "";
         if (title.length > 0 && title.length <= 1024) output.thread.title = title;
         if (typeof thread.link === "string" && thread.link.length <= 2048) {
@@ -614,8 +718,25 @@ export function compactDynamicToolOutput(
   }
   if (oversized()) delete output[MCP_APP_OUTPUT_KEY];
   if (oversized()) delete output.memory;
-  if (readsThread && output.thread && oversized()) {
+  if (output.thread && oversized()) {
     output.thread = { threadId: output.thread.threadId };
+  }
+  if (oversized() && output.htmlRenders && output.htmlRenders.length > 0) {
+    output.htmlRenders = output.htmlRenders.map((render) => ({
+      attachmentId: render.attachmentId,
+      title: render.title,
+      height: render.height,
+    }));
+  }
+  if (oversized() && output.htmlRenders && output.htmlRenders.length > 0) {
+    output.htmlRenders = output.htmlRenders.map((render) => ({
+      attachmentId: render.attachmentId,
+      title: render.title.slice(0, 32),
+      height: render.height,
+    }));
+  }
+  if (oversized() && output.htmlRenders && output.htmlRenders.length > 1) {
+    output.htmlRenders = output.htmlRenders.slice(0, 1);
   }
   return Object.keys(output).length === 0 ? undefined : output;
 }
@@ -626,15 +747,53 @@ const OPENCODE_CODE_MODE_TOOL_NAME = "execute";
 const runsScript = (toolName: string | null | undefined) =>
   toolName === OPENCODE_CODE_MODE_TOOL_NAME || resolveOniMcpToolId(toolName) === RUN_CODE_TOOL_NAME;
 
+export function htmlRendersFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly output?: unknown;
+}): ReadonlyArray<HtmlRenderReference> {
+  if (!runsScript(item.toolName) && resolveOniMcpToolId(item.toolName) !== HTML_RENDER_TOOL_NAME) {
+    return [];
+  }
+  // Read un-trimmed `effects.htmlRenders` directly when present on a raw run_code envelope so
+  // attachment retention keeps all renders even if wire metadata trimming caps `output.htmlRenders`.
+  if (runsScript(item.toolName)) {
+    const rawEnvelope = readRunCodeEnvelope(item.output);
+    const rawEffects = rawEnvelope?.effects;
+    const rawRenders =
+      Predicate.isObject(rawEffects) && Array.isArray(rawEffects.htmlRenders)
+        ? rawEffects.htmlRenders
+        : undefined;
+    const rawStatus =
+      rawEnvelope === undefined
+        ? undefined
+        : statusFromRunCodeEnvelope(rawEnvelope, firstText(item.output));
+    const rawFailed =
+      rawStatus === "failed" ||
+      (rawStatus !== "interrupted" &&
+        Predicate.isObject(item.output) &&
+        item.output.isError === true);
+    if (rawEnvelope !== undefined && !rawFailed && rawRenders !== undefined) {
+      const renders: HtmlRenderReference[] = [];
+      for (const entry of rawRenders) {
+        const ref = readHtmlRenderReference(entry);
+        if (ref !== undefined) renders.push(ref);
+      }
+      if (renders.length > 0) return renders;
+    }
+  }
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  if (output?.isError) return [];
+  if (output?.htmlRenders !== undefined && output.htmlRenders.length > 0) {
+    return output.htmlRenders;
+  }
+  return output?.htmlRender === undefined ? [] : [output.htmlRender];
+}
+
 export function htmlRenderFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): HtmlRenderReference | undefined {
-  if (!runsScript(item.toolName) && resolveOniMcpToolId(item.toolName) !== HTML_RENDER_TOOL_NAME) {
-    return undefined;
-  }
-  const output = compactDynamicToolOutput(item.output, item.toolName);
-  return output?.isError ? undefined : output?.htmlRender;
+  return htmlRendersFromToolItem(item)[0];
 }
 
 /** The text `send_to_user` showed the user, which clients render as the agent's own words. */

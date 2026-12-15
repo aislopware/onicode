@@ -1248,7 +1248,7 @@ export const make = Effect.gen(function* () {
     const grouped = trigger === "shutdown" && threadIds.length > 1;
     const groupSize = grouped ? 32 : 1;
     for (let offset = 0; offset < threadIds.length; offset += groupSize) {
-      const cancelledEffectIds: string[] = [];
+      const cancelledEffectBatches: Array<ReadonlyArray<string>> = [];
       // Read and decide on the writer so shared sessions see earlier updates in this group.
       const reconcileGroup = Effect.gen(function* () {
         for (const threadId of threadIds.slice(offset, offset + groupSize)) {
@@ -1272,7 +1272,9 @@ export const make = Effect.gen(function* () {
               stoppedThisPass.set(session.id, session);
             }
           }
-          cancelledEffectIds.push(...result.cancelledEffectIds);
+          if (result.cancelledEffectIds.length > 0) {
+            cancelledEffectBatches.push(result.cancelledEffectIds);
+          }
           resends.push(...result.resends);
           terminalizedRuns += result.terminalizedRuns;
           stoppedSessions += result.stoppedSessions;
@@ -1288,7 +1290,9 @@ export const make = Effect.gen(function* () {
         ),
       );
       // Eventless outbox cancellations also wait for the group's durable commit.
-      if (cancelledEffectIds.length > 0) yield* outbox.signalCancellations(cancelledEffectIds);
+      for (const batch of cancelledEffectBatches) {
+        yield* outbox.signalCancellations(batch);
+      }
     }
     const outboxReconciliation = yield* outbox.reconcileAfterProcessLoss.pipe(
       Effect.mapError(

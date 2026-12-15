@@ -859,27 +859,35 @@ export const layerExecutor: Layer.Layer<
 );
 
 // A running effect blocks later work on its thread and its lease is never reclaimed in-process,
-// so a stop that hangs must give up and fall through to the normal retry/fail path.
+// so a stop or steer-now that hangs must give up and fall through to the normal retry/fail path.
 const DELEGATED_TASKS_STOP_TIMEOUT = Duration.seconds(30);
+const STEER_NOW_TIMEOUT = Duration.seconds(30);
 
 const boundExecution =
   (effect: EffectOutbox.OrchestrationEffectV2) =>
-  (execution: Effect.Effect<void, OrchestrationEffectExecutionError>) =>
-    effect.request.type === "delegated-tasks.stop"
-      ? execution.pipe(
+  (execution: Effect.Effect<void, OrchestrationEffectExecutionError>) => {
+    const duration =
+      effect.request.type === "delegated-tasks.stop"
+        ? DELEGATED_TASKS_STOP_TIMEOUT
+        : effect.request.type === "provider-turn.steer-now"
+          ? STEER_NOW_TIMEOUT
+          : undefined;
+    return duration === undefined
+      ? execution
+      : execution.pipe(
           Effect.timeoutOrElse({
-            duration: DELEGATED_TASKS_STOP_TIMEOUT,
+            duration,
             orElse: () =>
               Effect.fail(
                 new OrchestrationEffectExecutionError({
                   effectId: effect.id,
                   effectType: effect.request.type,
-                  cause: `Timed out after ${Duration.format(DELEGATED_TASKS_STOP_TIMEOUT)}.`,
+                  cause: `Timed out after ${Duration.format(duration)}.`,
                 }),
               ),
           }),
-        )
-      : execution;
+        );
+  };
 
 export class OrchestrationEffectWorkerError extends Schema.TaggedError<OrchestrationEffectWorkerError>()(
   "OrchestrationEffectWorkerError",
@@ -944,6 +952,13 @@ export const layerWithOptions = (
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const executor = yield* OrchestrationEffectExecutorV2;
+      const workerScope = yield* Effect.scope;
+      if (executor.onSettled !== undefined && outbox.onCancelled !== undefined) {
+        const onSettled = executor.onSettled;
+        yield* outbox.onCancelled((effect) =>
+          onSettled(effect).pipe(Effect.ignore, Effect.forkIn(workerScope), Effect.asVoid),
+        );
+      }
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
       const wasCancelled = (effectId: string) =>

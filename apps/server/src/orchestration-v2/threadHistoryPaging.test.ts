@@ -396,7 +396,10 @@ describe("threadHistoryPaging", () => {
   });
 
   it("pages agent-only child transcripts instead of dropping their earlier activity", () => {
-    const commandRows = Array.from({ length: 90 }, (_, index) => makeRow(index + 1));
+    const commandRows = Array.from(
+      { length: THREAD_HISTORY_PAGE_POLICY.maxItems + 15 },
+      (_, index) => makeRow(index + 1),
+    );
     const first = makeRow(0);
     const prompt = {
       ...first,
@@ -2035,5 +2038,240 @@ describe("threadHistoryPaging", () => {
         snapshotSequence: 9,
       }),
     ).toThrow("Invalid thread history cursor.");
+  });
+
+  it("keeps a full 320-row live turn under compactTurnItems single-charging where legacy 2x charging clips to 75", () => {
+    const promptRow = {
+      ...makeRow(0),
+      item: {
+        ...makeRow(0).item,
+        type: "user_message" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        inputIntent: "turn_start" as const,
+        messageId: MessageId.make("msg-long-live"),
+        text: "Investigate long run",
+        attachments: [],
+        runId: RUN,
+      },
+    } as OrchestrationV2ProjectedTurnItem;
+    // 320 command rows (~1.4 KB each -> ~450 KB single-charged, ~900 KB double-charged)
+    const rows = [
+      promptRow,
+      ...Array.from({ length: 320 }, (_, index) => ({
+        ...makeRow(index + 1, { outputBytes: 1_000 }),
+        item: { ...makeRow(index + 1, { outputBytes: 1_000 }).item, runId: RUN },
+      })),
+    ];
+    const projection = makeProjection(rows);
+    // 650 KB budget fits the full 321-row turn single-charged (~450 KB), while 2x legacy charging
+    // (~900 KB) stops before promptRow and triggers trimUnmatchedTurn (75 rows).
+    const policy = { ...THREAD_HISTORY_PAGE_POLICY, maxEncodedBytes: 650_000 };
+    const compact = buildBoundedThreadProjection({
+      projection,
+      snapshotSequence: 10,
+      policy,
+      compactTurnItems: true,
+    });
+    const legacy = buildBoundedThreadProjection({
+      projection,
+      snapshotSequence: 10,
+      policy,
+      compactTurnItems: false,
+    });
+    expect(compact.projection.visibleTurnItems.length).toBe(321);
+    expect(legacy.projection.visibleTurnItems.length).toBe(75);
+  });
+
+  it("pins turn starter and conversation rows with exact historyGaps and drains cleanly to full history (Invariants I1-I2-I6)", () => {
+    for (const createdBy of ["user", "agent"] as const) {
+      const promptRow = {
+        ...makeRow(0),
+        item: {
+          ...makeRow(0).item,
+          type: "user_message" as const,
+          createdBy,
+          creationSource: createdBy === "user" ? ("web" as const) : ("provider" as const),
+          inputIntent: "turn_start" as const,
+          messageId: MessageId.make(`msg-pin-${createdBy}`),
+          text: `Start ${createdBy} turn`,
+          attachments: [],
+          runId: RUN,
+        },
+      } as OrchestrationV2ProjectedTurnItem;
+      const midAssistantRow = {
+        ...makeRow(100),
+        item: {
+          ...makeRow(100).item,
+          type: "assistant_message" as const,
+          messageId: MessageId.make(`msg-mid-${createdBy}`),
+          text: "Phase 1 complete, moving to Phase 2.",
+          streaming: false,
+          runId: RUN,
+        },
+      } as OrchestrationV2ProjectedTurnItem;
+      const rows: OrchestrationV2ProjectedTurnItem[] = [promptRow];
+      for (let i = 1; i <= 250; i += 1) {
+        if (i === 100) {
+          rows.push(midAssistantRow);
+        } else {
+          const base = makeRow(i, { outputBytes: 600 });
+          rows.push({ ...base, item: { ...base.item, runId: RUN } });
+        }
+      }
+      const projection = makeProjection(rows);
+      const bounded = buildBoundedThreadProjection({
+        projection,
+        snapshotSequence: 42,
+        policy: { ...THREAD_HISTORY_PAGE_POLICY, maxEncodedBytes: 90_000 },
+        compactTurnItems: true,
+        acceptHistoryGaps: true,
+      });
+
+      // Turn starter + mid-turn reply are pinned even though the tail budget clipped inside the turn.
+      const keptIds = new Set(bounded.projection.visibleTurnItems.map((r) => r.sourceItemId));
+      expect(keptIds.has(promptRow.sourceItemId)).toBe(true);
+      expect(keptIds.has(midAssistantRow.sourceItemId)).toBe(true);
+      // Since Turn 1 starts at ordinal 0 (the first row), top hasMoreHistory is false (no misleading "Load earlier turns").
+      expect(bounded.hasMoreHistory).toBe(false);
+      expect(bounded.historyCursor).toBeNull();
+      // Exact interior gaps cover every omitted stretch inside the turn.
+      expect(bounded.historyGaps?.length).toBeGreaterThanOrEqual(2);
+      for (const gap of bounded.historyGaps ?? []) {
+        expect(gap.inCurrentTurn).toBe(true);
+        expect(gap.hiddenCount).toBeGreaterThan(0);
+      }
+
+      // Invariant I1 + I2: draining every gap cursor reconstructs the exact full timeline R with zero loss.
+      const reconstructed = new Set(
+        bounded.projection.visibleTurnItems.map((row) => row.sourceItemId),
+      );
+      for (const gap of bounded.historyGaps ?? []) {
+        let cursor: string | null = gap.cursor;
+        let safety = 0;
+        while (cursor !== null && safety < 20) {
+          safety += 1;
+          const page: ReturnType<typeof selectHistoryPageFromCursor> = selectHistoryPageFromCursor({
+            items: rows,
+            cursor,
+            snapshotSequence: 42,
+            policy: { ...THREAD_HISTORY_PAGE_POLICY, maxItems: 60, maxTurnItems: 60 },
+          });
+          let reachedStart = false;
+          for (const row of page.items) {
+            if (row.item.ordinal !== undefined && row.item.ordinal <= gap.afterOrdinal) {
+              reachedStart = true;
+              continue;
+            }
+            reconstructed.add(row.sourceItemId);
+          }
+          cursor = reachedStart || !page.hasMoreHistory ? null : page.nextCursor;
+        }
+      }
+      expect(reconstructed.size).toBe(rows.length);
+    }
+  });
+
+  it("preserves hasMoreHistory when in-memory pinning reaches visibleTurnItems[0] and SQL reports earlier runs", () => {
+    const promptRow = {
+      ...makeRow(400),
+      item: {
+        ...makeRow(400).item,
+        type: "user_message" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        inputIntent: "turn_start" as const,
+        messageId: MessageId.make("msg-pin-sql-before"),
+        text: "Turn 5 start",
+        attachments: [],
+        runId: RUN,
+      },
+    } as OrchestrationV2ProjectedTurnItem;
+    const rows = [
+      promptRow,
+      ...Array.from({ length: 120 }, (_, index) => ({
+        ...makeRow(401 + index),
+        item: { ...makeRow(401 + index).item, runId: RUN },
+      })),
+    ];
+    const bounded = buildBoundedThreadProjection({
+      projection: makeProjection(rows),
+      snapshotSequence: 99,
+      policy: { ...THREAD_HISTORY_PAGE_POLICY, maxItems: 75, maxTurnItems: 75 },
+      acceptHistoryGaps: true,
+      pinnedTurnConversation: {
+        runId: RUN,
+        items: [],
+        earlierRunOrdinals: [],
+        hasRowsBeforeRunStart: true,
+        runStartOrdinal: 400,
+      },
+    });
+    expect(bounded.projection.visibleTurnItems[0]?.sourceItemId).toBe(promptRow.sourceItemId);
+    expect(bounded.hasMoreHistory).toBe(true);
+    expect(bounded.historyCursor).not.toBeNull();
+  });
+
+  it("does not slice a complete newer user turn in tailRows when pinning an older clipped run", () => {
+    const RUN_A = RunId.make("run:older-clipped");
+    const RUN_B = RunId.make("run:newer-complete");
+    const runAStarter = {
+      ...makeRow(0),
+      item: {
+        ...makeRow(0).item,
+        type: "user_message" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        inputIntent: "turn_start" as const,
+        messageId: MessageId.make("msg-run-a"),
+        text: "Run A prompt",
+        attachments: [],
+        runId: RUN_A,
+      },
+    } as OrchestrationV2ProjectedTurnItem;
+    const runBStarter = {
+      ...makeRow(100),
+      item: {
+        ...makeRow(100).item,
+        type: "user_message" as const,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        inputIntent: "turn_start" as const,
+        messageId: MessageId.make("msg-run-b"),
+        text: "Run B prompt",
+        attachments: [],
+        runId: RUN_B,
+      },
+    } as OrchestrationV2ProjectedTurnItem;
+    // Run A has 100 rows (0..99); Run B has 85 rows (100..184). With maxTurnItems=120, initialWindow
+    // clips inside Run A (ordinals 65..99) plus all of Run B (100..184). Pinning Run A's starter
+    // must NOT trim Run B's prompt or steps down to maxItems=75.
+    const rows = [
+      runAStarter,
+      ...Array.from({ length: 99 }, (_, index) => ({
+        ...makeRow(1 + index),
+        item: { ...makeRow(1 + index).item, runId: RUN_A },
+      })),
+      runBStarter,
+      ...Array.from({ length: 84 }, (_, index) => ({
+        ...makeRow(101 + index),
+        item: { ...makeRow(101 + index).item, runId: RUN_B },
+      })),
+    ];
+    const bounded = buildBoundedThreadProjection({
+      projection: makeProjection(rows),
+      snapshotSequence: 55,
+      policy: {
+        ...THREAD_HISTORY_PAGE_POLICY,
+        maxItems: 75,
+        maxTurnItems: 120,
+        trimUnmatchedTurn: true,
+      },
+      acceptHistoryGaps: true,
+    });
+    const ids = new Set(bounded.projection.visibleTurnItems.map((row) => row.sourceItemId));
+    expect(ids.has(runAStarter.sourceItemId)).toBe(true);
+    expect(ids.has(runBStarter.sourceItemId)).toBe(true);
+    expect(bounded.projection.visibleTurnItems.length).toBeGreaterThan(85);
   });
 });

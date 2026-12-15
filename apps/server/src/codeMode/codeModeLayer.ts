@@ -4,6 +4,7 @@ import * as Option from "effect/Option";
 
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { layerRuntimePolicy } from "../orchestration-v2/runtimeLayer.ts";
+import * as CodeModeEffects from "./CodeModeEffects.ts";
 import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
 import * as CodeModeInterpreter from "./CodeModeInterpreter.ts";
 import * as CodeModeLanes from "./CodeModeLanes.ts";
@@ -21,6 +22,7 @@ const layerLeaves = Layer.mergeAll(
   CodeModeSpills.layer,
   CodeModeMedia.layer,
   CodeModeMcpApps.layer,
+  CodeModeEffects.layer,
 );
 
 /** The `PendingUploadOwners` constant `BUILT_IN_DEPS` provides: staged and direct uploads share owners. */

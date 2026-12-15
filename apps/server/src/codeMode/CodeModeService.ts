@@ -43,6 +43,7 @@ import {
   type ExecContext,
   makeCells,
 } from "./CodeModeContext.ts";
+import { CodeModeEffects } from "./CodeModeEffects.ts";
 import * as CodeModeExecLauncher from "./CodeModeExecLauncher.ts";
 import { CodeModeInterpreter } from "./CodeModeInterpreter.ts";
 import { CodeModeLiveProgress } from "./CodeModeLiveProgress.ts";
@@ -184,6 +185,7 @@ const make = Effect.gen(function* () {
   >();
   const media = yield* CodeModeMedia.CodeModeMedia;
   const mcpApps = yield* CodeModeMcpApps;
+  const effects = yield* Effect.serviceOption(CodeModeEffects);
   const memory = yield* MemoryService;
   const journal = yield* CodeModeStateStore;
   const approvals = yield* Effect.serviceOption(HubApprovalRegistry);
@@ -401,6 +403,17 @@ const make = Effect.gen(function* () {
     }
     if (metrics !== undefined) yield* recordExec(ctx, result, metrics);
     const images = yield* media.finish(ctx.execId);
+    const savedMemory = yield* memorySaved(ctx.execId);
+    const mcpApp = yield* mcpApps.finish(ctx.execId);
+    const hasOtherOutput =
+      images.length > 0 ||
+      savedMemory.length > 0 ||
+      mcpApp !== undefined ||
+      (result._tag === "Returned" &&
+        (result.outcome.log.text.trim().length > 0 || result.outcome.value !== undefined));
+    const execEffects = Option.isSome(effects)
+      ? yield* effects.value.finish(ctx.execId, { hasOtherOutput })
+      : undefined;
     return yield* buildRunCodeResult({
       threadId: ctx.threadId,
       execId: ctx.execId,
@@ -408,8 +421,9 @@ const make = Effect.gen(function* () {
       result,
       images,
       journal,
-      memory: yield* memorySaved(ctx.execId),
-      mcpApp: yield* mcpApps.finish(ctx.execId),
+      memory: savedMemory,
+      mcpApp,
+      effects: execEffects,
     }).pipe(Effect.provide(resultServices));
   });
 
@@ -544,7 +558,11 @@ const make = Effect.gen(function* () {
       envelopeOf: (built: BuiltResult) => built.envelope,
       discard: media
         .finish(ctx.execId)
-        .pipe(Effect.andThen(mcpApps.discard(ctx.execId)), Effect.asVoid),
+        .pipe(
+          Effect.andThen(mcpApps.discard(ctx.execId)),
+          Effect.andThen(Option.isSome(effects) ? effects.value.discard(ctx.execId) : Effect.void),
+          Effect.asVoid,
+        ),
     });
     // A tier-2 detach or background launch can answer while its card is unanswered: nothing
     // has run yet.
@@ -687,14 +705,21 @@ const make = Effect.gen(function* () {
 
     let built: BuiltResult;
     if (executed._tag === "Failure") {
+      const failedImages = yield* media.finish(execId);
+      const failedMemory = yield* memorySaved(execId);
+      const failedMcpApp = yield* mcpApps.finish(execId);
+      const failedEffects = Option.isSome(effects)
+        ? yield* effects.value.finish(execId, { hasOtherOutput: true })
+        : undefined;
       built = yield* buildRunCodeResult({
         threadId: scope.thread.threadId,
         execId,
         provider,
         result: { _tag: "Failed", error: executed.failure },
-        images: yield* media.finish(execId),
-        memory: yield* memorySaved(execId),
-        mcpApp: yield* mcpApps.finish(execId),
+        images: failedImages,
+        memory: failedMemory,
+        mcpApp: failedMcpApp,
+        effects: failedEffects,
       }).pipe(Effect.provide(resultServices));
       yield* recordRun({
         entry,

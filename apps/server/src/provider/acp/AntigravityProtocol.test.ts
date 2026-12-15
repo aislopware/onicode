@@ -25,6 +25,7 @@ import {
   normalizeAntigravityToolCall,
   sanitizeAntigravityToolPayload,
   makeAntigravityReadRepair,
+  makeAntigravityUpdateStepsPlans,
 } from "./AntigravityProtocol.ts";
 import {
   mergeToolCallState,
@@ -1386,5 +1387,66 @@ describe("Antigravity steer-now classification and error matching", () => {
         subagentToolCallIds: empty,
       }),
     ).toEqual({ kind: "deferred_background" });
+  });
+});
+
+describe("makeAntigravityUpdateStepsPlans", () => {
+  it("handles title variants, skips failed updates, deduplicates unchanged snapshots, and preserves skipped/failed statuses", () => {
+    const plans = makeAntigravityUpdateStepsPlans();
+    const first = plans({
+      sessionId: "sess-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-1",
+        title: "Running update_steps",
+        kind: "other",
+        status: "in_progress",
+        rawInput: {
+          steps: [
+            { title: "Step A", status: "done" },
+            { title: "Step B", status: "skipped" },
+            { title: "Step C", status: "failed" },
+          ],
+        },
+      },
+    });
+    expect(first?.update).toEqual({
+      sessionUpdate: "plan",
+      entries: [
+        { content: "Step A", priority: "medium", status: "completed" },
+        { content: "Step B", priority: "medium", status: "skipped" },
+        { content: "Step C", priority: "medium", status: "failed" },
+      ],
+    });
+    // Exact duplicate snapshot on completion is suppressed so text streams aren't chopped.
+    const dup = plans({
+      sessionId: "sess-1",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-1",
+        status: "completed",
+        rawInput: {
+          steps: [
+            { title: "Step A", status: "done" },
+            { title: "Step B", status: "skipped" },
+            { title: "Step C", status: "failed" },
+          ],
+        },
+      },
+    });
+    expect(dup).toBeUndefined();
+    // Rejected / failed update_steps calls never commit their steps.
+    const failed = plans({
+      sessionId: "sess-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-2",
+        title: "Run update_steps?",
+        kind: "other",
+        status: "failed",
+        rawInput: { steps: [{ title: "Bad step", status: "in_progress" }] },
+      },
+    });
+    expect(failed).toBeUndefined();
   });
 });

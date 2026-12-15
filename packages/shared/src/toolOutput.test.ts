@@ -5,6 +5,7 @@ import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
   compactOniMcpToolOutput,
+  htmlRendersFromToolItem,
   memorySavedOfToolOutput,
   mcpToolResultOutput,
   omitToolOutputImageData,
@@ -730,5 +731,62 @@ describe("runCodeItemStatus", () => {
     ["malformed JSON string", "{not valid json", undefined],
   ] as const)("maps %s to %s", (_label, input, expected) => {
     expect(runCodeItemStatus(input)).toBe(expected);
+  });
+});
+
+describe("RunCodeEffects projection", () => {
+  it("projects envelope effects into compactDynamicToolOutput and htmlRendersFromToolItem", () => {
+    const htmlPage = {
+      attachmentId: "thread-1-page-1",
+      title: "Latency chart",
+      height: 360,
+    };
+    const item = runCodeItemOutput('[ok · 0.30 s · exec-effects-1]\n"done"', {
+      ok: true,
+      execId: "exec-effects-1",
+      returned: true,
+      effects: {
+        delegated: [
+          { taskId: "task-1", childThreadId: "child-1", mode: "async" },
+          { taskId: "task-2", childThreadId: "child-2", mode: "wait" },
+        ],
+        onlyDelegation: false,
+        htmlRenders: [htmlPage],
+        threadRead: { threadId: "thread-42", title: "Release prep" },
+        prOutcome: { created: false, state: "open" },
+      },
+    });
+
+    const compact = compactDynamicToolOutput(item, "mcp__onicode__run_code");
+    expect(compact).toMatchObject({
+      delegatedTaskIds: ["task-1", "task-2"],
+      htmlRender: htmlPage,
+      htmlRenders: [htmlPage],
+      thread: { threadId: "thread-42", title: "Release prep" },
+      created: false,
+      state: "open",
+    });
+    expect(compact?.onlyDelegation).toBeUndefined();
+    expect(compactDynamicToolOutput(compact, "mcp__onicode__run_code")).toEqual(compact);
+    expect(htmlRendersFromToolItem({ toolName: "run_code", output: item })).toEqual([htmlPage]);
+    expect(htmlRendersFromToolItem({ toolName: "run_code", output: compact })).toEqual([htmlPage]);
+  });
+
+  it("retains multiple htmlRenders even when the script returns a different value", () => {
+    const page1 = { attachmentId: "att-1", title: "Before", height: 240 };
+    const page2 = { attachmentId: "att-2", title: "After", height: 320 };
+    const item = runCodeItemOutput('[ok · 0.40 s · exec-effects-2]\n{"summary":"rendered 2"}', {
+      ok: true,
+      execId: "exec-effects-2",
+      returned: true,
+      effects: {
+        htmlRenders: [page1, page2],
+      },
+    });
+    const compact = compactDynamicToolOutput(item, "run_code");
+    expect(htmlRendersFromToolItem({ toolName: "run_code", output: compact })).toEqual([
+      page1,
+      page2,
+    ]);
   });
 });

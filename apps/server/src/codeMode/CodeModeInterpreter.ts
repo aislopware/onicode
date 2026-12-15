@@ -16,6 +16,7 @@ import { hiddenOpHint, isOpWithheld } from "../mcp/McpToolExposure.ts";
 import { PushHooksPolicy } from "../mcp/PushHooksPolicy.ts";
 import { type ExecContext, innerCallScope } from "./CodeModeContext.ts";
 import { rewriteFlatToolNames } from "./CodeModeDocs.ts";
+import { CodeModeEffects } from "./CodeModeEffects.ts";
 import * as CodeModeLanes from "./CodeModeLanes.ts";
 import { CodeModeLiveProgress } from "./CodeModeLiveProgress.ts";
 import * as CodeModeMedia from "./CodeModeMedia.ts";
@@ -99,17 +100,23 @@ export const takesHint = (op: Pick<CodeModeRegistry.OpSpec, "op" | "inputSchema"
   return `${op.op} takes ${cut}`;
 };
 
+const isWaitingOp = (opName: string, args: unknown): boolean => {
+  if (WAITING_OPS.has(opName)) return true;
+  if (typeof args !== "object" || args === null) return false;
+  if (opName === "oni.tasks.status" || opName === "oni.tasks.acknowledge") {
+    return (args as { timeoutMs?: unknown }).timeoutMs !== undefined;
+  }
+  if (opName === "oni.tasks.delegate") {
+    return (args as { mode?: unknown }).mode === "wait";
+  }
+  return false;
+};
+
 const laneOf = (
   op: Pick<CodeModeRegistry.OpSpec, "op" | "server" | "tool">,
   args: unknown,
 ): CodeModeLanes.LaneKey | undefined => {
-  const waits =
-    WAITING_OPS.has(op.op) ||
-    (op.op === "oni.tasks.status" &&
-      typeof args === "object" &&
-      args !== null &&
-      (args as { timeoutMs?: unknown }).timeoutMs !== undefined);
-  if (waits) return "waits";
+  if (isWaitingOp(op.op, args)) return "waits";
   return op.server === "onicode" && op.tool !== op.op ? "builtins" : undefined;
 };
 
@@ -152,6 +159,7 @@ const make = Effect.gen(function* () {
   const upstream = yield* Effect.serviceOption(UpstreamMcpAdapter);
   const spills = yield* CodeModeSpills.CodeModeSpills;
   const media = yield* CodeModeMedia.CodeModeMedia;
+  const effects = yield* Effect.serviceOption(CodeModeEffects);
   const liveProgress = yield* Effect.serviceOption(CodeModeLiveProgress);
   const states = new WeakMap<ExecContext, ExecState>();
   const decoders = new WeakMap<
@@ -331,6 +339,7 @@ const make = Effect.gen(function* () {
   ) {
     state.count += 1;
     if (call.op === IMAGE_GATE_OP) {
+      if (Option.isSome(effects)) yield* effects.value.recordOtherOp(ctx.execId);
       yield* reportLiveOp(ctx, call, undefined, false);
       const source = yield* decodeImageSource(call.args).pipe(
         Effect.mapError(() =>
@@ -381,9 +390,15 @@ const make = Effect.gen(function* () {
       errors: "all",
     }).pipe(Effect.mapError((error) => decodeFailed(call.op, error.message, takesHint(op))));
     const lane = laneOf(op, decoded);
+    if (Option.isSome(effects) && op.op !== "oni.tasks.delegate") {
+      yield* effects.value.recordOtherOp(ctx.execId);
+    }
     yield* reportLiveOp(ctx, call, op.server === "onicode" ? op.tool : undefined, lane === "waits");
     const running = asInnerCall(ctx, op.run(ctx, decoded), op.server !== "upstream");
     const value = yield* lane === undefined ? running : lanes.withLane(ctx, lane, running);
+    if (Option.isSome(effects)) {
+      yield* effects.value.recordOp(ctx.execId, op.op, decoded, value);
+    }
     // Bytes go back as bytes; anything too large for the IPC is spilled (unless sensitive).
     return yield* toReply(ctx, call, value, op.sensitive === true);
   });

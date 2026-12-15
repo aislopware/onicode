@@ -4759,6 +4759,7 @@ describe("storage retention defaults, grace window, idle code-mode sweep, and pr
             shell({
               id: evictThreadId,
               providerInstanceId: ProviderInstanceId.make("antigravity-work"),
+              archivedAt: at(-20 * DAY_MS),
             }),
           ]);
 
@@ -4779,7 +4780,7 @@ describe("storage retention defaults, grace window, idle code-mode sweep, and pr
               interaction_mode: "default",
               created_at: oldIso,
               updated_at: oldIso,
-              archived_at: null,
+              archived_at: id === evictThreadId ? oldIso : null,
               deleted_at: null,
               payload_json: id === unreadableThreadId ? "{corrupt" : "{}",
             })}`;

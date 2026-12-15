@@ -103,6 +103,7 @@ import {
   leavesNotesForNextPrompt,
   mayBeNativeCommandMessage,
   notesWaitingMessageIds,
+  scheduledResponseContext,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
@@ -1188,19 +1189,21 @@ export const layer: Layer.Layer<
       const slashCommandMessageIds = new Set(
         projection.messages.filter(mayBeNativeCommandMessage).map((candidate) => candidate.id),
       );
-      const keptAcceptedRunsAfter = (ordinal: number) => {
-        const deliveredRunIds = new Set(
+      let deliveredRuns: ReadonlySet<RunId> | undefined;
+      const deliveredRunIds = () =>
+        (deliveredRuns ??= new Set(
           projection.attempts
             .filter((attempt) => deliveredAttemptIds.has(attempt.id))
             .map((attempt) => attempt.runId),
-        );
+        ));
+      const keptAcceptedRunsAfter = (ordinal: number) => {
         return projection.runs.filter(
           (source) =>
             source.providerThreadId === run.providerThreadId &&
             source.ordinal > ordinal &&
             source.ordinal < run.ordinal &&
             source.status !== "rolled_back" &&
-            (source.status === "completed" || deliveredRunIds.has(source.id)),
+            (source.status === "completed" || deliveredRunIds().has(source.id)),
         );
       };
       // A retry delta carries later refused prompts. An accepted prompt and its reply need the full recovery history.
@@ -2004,6 +2007,79 @@ export const layer: Layer.Layer<
           ? ""
           : outputInstructions(run.outputSchema),
       );
+      // A scheduled side session can leave the last visible answer outside the conversation we resume.
+      const followUp = resumeSource ?? run;
+      // An undelivered send stays in the retry handoff until a prompt reaches the provider.
+      const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);
+      let firstSend = followUp;
+      let previous = earlierRuns.pop();
+      while (
+        previous !== undefined &&
+        previous.ordinal === firstSend.ordinal - 1 &&
+        previous.status === "failed" &&
+        !previous.freshContext &&
+        previous.providerThreadId === providerThread.id &&
+        !deliveredRunIds().has(previous.id)
+      ) {
+        firstSend = previous;
+        previous = earlierRuns.pop();
+      }
+      const eligibleReply = (reply: typeof message) =>
+        reply.createdBy === "user" &&
+        reply.scheduledTaskId === undefined &&
+        reply.notification === undefined &&
+        !reply.context?.records.some((record) => record.kind === "response") &&
+        !mayBeNativeCommandMessage(reply);
+      let scheduledContext = "";
+      if (
+        previous?.freshContext === true &&
+        previous.ordinal === firstSend.ordinal - 1 &&
+        previous.status === "completed" &&
+        previous.providerThreadId !== providerThread.id &&
+        previous.completedAt !== null &&
+        DateTime.isGreaterThanOrEqualTo(firstSend.requestedAt, previous.completedAt) &&
+        !run.freshContext &&
+        !followUp.freshContext &&
+        (!manualResume ||
+          (unsentResumeMessage !== undefined && !deliveredRunIds().has(followUp.id))) &&
+        attempt.reason !== "steering_restart" &&
+        eligibleReply(providerMessage)
+      ) {
+        // Let read failures stop the turn. Sending a bare confirmation could approve an older offer.
+        const { turnItems } = yield* projectionStore.getThreadRecords(
+          projection.thread.id,
+          ["turnItems"],
+          {
+            turnItemRunIds: [previous.id],
+            turnItemTypes: ["user_message", "assistant_message"],
+          },
+        );
+        const original =
+          firstSend === followUp
+            ? providerMessage
+            : yield* projectionStore.getRunMessage(projection.thread.id, firstSend.id);
+        if (
+          original &&
+          eligibleReply(original) &&
+          scheduledFreshRunOrdinals({ runs: [previous], turnItems }).has(previous.ordinal)
+        ) {
+          const answer = turnItems.findLast(
+            (item) =>
+              item.type === "assistant_message" &&
+              item.delivery !== "async" &&
+              item.providerThreadId === previous.providerThreadId,
+          );
+          if (
+            answer?.type === "assistant_message" &&
+            answer.status === "completed" &&
+            !answer.streaming &&
+            answer.phase !== "commentary" &&
+            answer.phase !== "partial_answer"
+          ) {
+            scheduledContext = scheduledResponseContext(answer.text);
+          }
+        }
+      }
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,
@@ -2058,6 +2134,7 @@ export const layer: Layer.Layer<
           ? ""
           : restartCancelledBackgroundWorkNote(restartCancelledWork),
         stoppedTasks.length === 0 ? "" : stoppedDelegatedTasksNote(stoppedTasks),
+        scheduledContext,
       ]
         .filter((part) => part !== "")
         .join("\n\n");
@@ -2523,11 +2600,32 @@ export const layer: Layer.Layer<
             candidate.startedAt !== null &&
             candidate.status !== "rolled_back",
         );
-        // When the run already has a provider-switch handoff item, update it in place so
-        // clients never stack two handoff dividers above the same message.
+        // When the run already has a same-thread provider-switch or resume-fallback handoff item,
+        // update it in place so clients never stack two recovery dividers above the same message.
+        // Never overwrite merge-back (`fork_delta_summary`) or cross-thread fork/manual handoffs.
         const existingHandoffItem = projection.turnItems.find(
-          (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "handoff" }> =>
-            item.type === "handoff" && item.runId === runId,
+          (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "handoff" }> => {
+            if (item.type !== "handoff" || item.runId !== runId) return false;
+            if (
+              item.strategy !== "full_thread_summary" &&
+              item.strategy !== "delta_since_target_last_seen"
+            ) {
+              return false;
+            }
+            const record = projection.contextHandoffs.find(
+              (candidate) => candidate.id === item.contextHandoffId,
+            );
+            if (record?.transferId == null) return true;
+            const transfer = projection.contextTransfers.find(
+              (candidate) => candidate.id === record.transferId,
+            );
+            return (
+              transfer === undefined ||
+              (transfer.type === "provider_handoff" &&
+                transfer.sourceThreadId === projection.thread.id &&
+                transfer.targetThreadId === projection.thread.id)
+            );
+          },
         );
         // Stable per run so a retried start reuses the reserved run-start position.
         const handoffTurnItemId =
@@ -2983,7 +3081,8 @@ export const layer: Layer.Layer<
           });
         }
         const resumed = yield* Effect.result(
-          uncertainDelivery ||
+          brokenNativeThread ||
+            uncertainDelivery ||
             (nativeSessionLacksKeptTurns && !nativeSessionUnprompted) ||
             nativeSessionLostImport ||
             rejectedHistory
@@ -2993,13 +3092,15 @@ export const layer: Layer.Layer<
                   threadId: projection.thread.id,
                   providerThreadId: providerThread.id,
                   runId,
-                  cause: uncertainDelivery
-                    ? "Uncertain native history injection"
-                    : nativeSessionLacksKeptTurns && !nativeSessionUnprompted
-                      ? "Native session holds none of the kept conversation"
-                      : nativeSessionLostImport
-                        ? "Native session lost the imported conversation"
-                        : "Rejected native history",
+                  cause: brokenNativeThread
+                    ? "Native session was marked broken"
+                    : uncertainDelivery
+                      ? "Uncertain native history injection"
+                      : nativeSessionLacksKeptTurns && !nativeSessionUnprompted
+                        ? "Native session holds none of the kept conversation"
+                        : nativeSessionLostImport
+                          ? "Native session lost the imported conversation"
+                          : "Rejected native history",
                 }),
               )
             : session.resumeThread({
@@ -3503,7 +3604,27 @@ export const layer: Layer.Layer<
           });
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
           // The history went neither in a prompt nor by injection (declined, or over budget).
-          if ((compact || compaction) && delivery.deferred.some(carriesHistory)) {
+          // Block compaction when the target native session still misses full-thread history or
+          // has no delivered turns yet; an already-populated session can compact safely while
+          // leaving a pending fork_delta_summary or retry delta deferred for the next prompt.
+          const targetNativeId = targetThread.nativeThreadRef?.nativeId;
+          const targetSessionHasDeliveredTurns =
+            targetNativeId != null &&
+            projection.providerTurns.some(
+              (turn) =>
+                turn.providerThreadId === targetThread.id &&
+                isDeliveredProviderTurn(turn) &&
+                (turn.nativeThreadRef === undefined ||
+                  turn.nativeThreadRef.nativeId === targetNativeId),
+            );
+          const deferredRequiresFullHistory = delivery.deferred.some(
+            (handoff) =>
+              carriesHistory(handoff) &&
+              (!targetSessionHasDeliveredTurns ||
+                handoff.strategy === "full_thread_summary" ||
+                handoff.strategy === "manual_context"),
+          );
+          if ((compact || compaction) && deferredRequiresFullHistory) {
             return yield* new ContextHandoffPendingCompactionError();
           }
           const start = compact ? session.compactThread! : session.startTurn;

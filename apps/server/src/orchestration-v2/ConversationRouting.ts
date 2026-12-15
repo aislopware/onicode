@@ -65,10 +65,28 @@ export function conversationProviderThread(
     (candidate) => candidate.id === projection.thread.activeProviderThreadId,
   );
   if (active === undefined) return active;
-  const scheduledFreshOrdinals = scheduledFreshRunOrdinals(projection, promptIndex);
+  const indexed = promptIndex ?? indexPromptTurnItems(projection.turnItems);
+  const scheduledFreshOrdinals = scheduledFreshRunOrdinals(projection, indexed);
+  const freshScheduleIds = new Set(
+    projection.runs
+      .filter((run) => run.status !== "queued" && scheduledFreshOrdinals.has(run.ordinal))
+      .map((run) => indexed.firstPromptByRunId.get(run.id)?.scheduledTaskId)
+      .filter((taskId): taskId is NonNullable<typeof taskId> => taskId !== undefined),
+  );
+  const firstRun = projection.runs.find((run) => run.ordinal === 1);
+  const firstRunScheduledTaskId =
+    firstRun === undefined
+      ? undefined
+      : indexed.firstPromptByRunId.get(firstRun.id)?.scheduledTaskId;
+  // A fresh-session schedule that launched the thread sent its first run without freshContext;
+  // once another run continued that session, it is the thread's conversation.
   const startedByScheduledFreshRun = (providerThread: OrchestrationV2ProviderThread) =>
     providerThread.firstRunOrdinal !== null &&
-    scheduledFreshOrdinals.has(providerThread.firstRunOrdinal);
+    (scheduledFreshOrdinals.has(providerThread.firstRunOrdinal) ||
+      (providerThread.firstRunOrdinal === 1 &&
+        providerThread.lastRunOrdinal === 1 &&
+        firstRunScheduledTaskId !== undefined &&
+        freshScheduleIds.has(firstRunScheduledTaskId)));
   if (!startedByScheduledFreshRun(active) && !providerThreadPredatesBoundary(active, boundary)) {
     return active;
   }

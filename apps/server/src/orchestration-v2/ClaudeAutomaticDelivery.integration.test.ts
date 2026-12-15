@@ -1721,11 +1721,12 @@ it.effect.each([
 
       if (outcome === "Claude cancels it and the user stops") {
         yield* cancel(offers[1]!);
-        const steerStarting = yield* watch(
+        const steerHeld = yield* watch(
           (event) =>
-            event.type === "run.updated" &&
+            event.type === "run.created" &&
             event.payload.userMessageId === steerId &&
-            event.payload.status === "starting",
+            event.payload.status === "queued" &&
+            event.payload.queueHeld === true,
         );
         yield* orchestrator.dispatch({
           type: "run.interrupt",
@@ -1735,13 +1736,14 @@ it.effect.each([
           holdQueue: true,
         });
         yield* worker.drain();
-        yield* Fiber.join(steerStarting);
+        yield* Fiber.join(steerHeld);
         yield* worker.drain();
-        // Stop sends the steer its turn never read as the next turn. The queue stays held.
+        // Stop holds the unread steer with the rest of the queue instead of starting a new turn.
         const after = yield* orchestrator.getThreadProjection(threadId);
         assert.isFalse(after.turnItems.some((item) => item.type === "system_notice"));
         assert.deepEqual(yield* queuedOrder, [
           [MessageId.make("before"), true],
+          [steerId, true],
           [MessageId.make("after"), true],
         ]);
         return;

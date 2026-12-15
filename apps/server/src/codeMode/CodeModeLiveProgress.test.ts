@@ -12,6 +12,9 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as CodeModeLiveProgress from "./CodeModeLiveProgress.ts";
+import { deriveBlockedOnThreadWait } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
+import { TurnItemId } from "@onicode/contracts";
+import * as DateTime from "effect/DateTime";
 
 const THREAD_ID = ThreadId.make("thread-live-progress");
 const RUN_ID = RunId.make("run-live-progress");
@@ -136,6 +139,67 @@ describe("CodeModeLiveProgress", () => {
       const afterIdle = yield* progress.snapshot(THREAD_ID);
       expect(afterIdle[0]?.phase).toBe("idle");
       expect(afterIdle[0]?.waiting).toBeUndefined();
+    }).pipe(Effect.provide(CodeModeLiveProgress.layer)),
+  );
+
+  it.effect("tracks waiting edges and reports isItemWaiting for deriveBlockedOnThreadWait", () =>
+    Effect.gen(function* () {
+      const progress = yield* CodeModeLiveProgress.CodeModeLiveProgress;
+      const edges: Array<{ readonly threadId: ThreadId; readonly waiting: boolean }> = [];
+      const collector = yield* progress.waitingEdges.pipe(
+        Stream.take(2),
+        Stream.runForEach((edge) => Effect.sync(() => void edges.push(edge))),
+        Effect.forkChild,
+      );
+      yield* Effect.yieldNow;
+
+      yield* progress.report(THREAD_ID, makeProgress(1, "oni.tasks.delegate", { waiting: true }));
+      expect(progress.isItemWaiting(THREAD_ID, RUN_ID, "toolu_123")).toBe(true);
+      expect(progress.isItemWaiting(THREAD_ID, RUN_ID, "toolu_other")).toBe(false);
+
+      const now = DateTime.makeUnsafe(0);
+      expect(
+        deriveBlockedOnThreadWait({
+          activeRun: { id: RUN_ID, status: "running" },
+          turnItems: [
+            {
+              id: TurnItemId.make("item-run-code-wait"),
+              threadId: THREAD_ID,
+              runId: RUN_ID,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: {
+                driver: "antigravity" as never,
+                nativeId: "toolu_123",
+                strength: "strong",
+              },
+              parentItemId: null,
+              ordinal: 1,
+              status: "running",
+              title: null,
+              type: "dynamic_tool",
+              toolName: "mcp__onicode__run_code",
+              input: { code: "await oni.tasks.delegate({ mode: 'wait', task: 'audit' })" },
+              output: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+            },
+          ],
+          isCodeModeItemWaiting: (item) =>
+            progress.isItemWaiting(THREAD_ID, RUN_ID, item.nativeItemRef?.nativeId),
+        }),
+      ).toBe(true);
+
+      // Clearing ends the wait and emits the falling edge.
+      yield* progress.clear(THREAD_ID, EXEC_ID);
+      expect(progress.isItemWaiting(THREAD_ID, RUN_ID, "toolu_123")).toBe(false);
+      yield* Fiber.join(collector);
+      expect(edges).toEqual([
+        { threadId: THREAD_ID, waiting: true },
+        { threadId: THREAD_ID, waiting: false },
+      ]);
     }).pipe(Effect.provide(CodeModeLiveProgress.layer)),
   );
 });

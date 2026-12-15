@@ -654,6 +654,9 @@ it.effect(
         // Active idle + prewarm -> exactly 1 pressure subscriber.
         assert.equal(yield* Ref.get(harness.pressureSubscribers), 1);
 
+        // Advance past the freshly-opened setup grace window so both sessions are genuinely idle.
+        yield* TestClock.adjust(Duration.millis(600));
+
         // Elevated memory pressure cancels prewarm and evicts unfocused idle, keeping focused idle.
         yield* PubSub.publish(harness.pressurePubSub, {
           ...CALM_HOST_PRESSURE,
