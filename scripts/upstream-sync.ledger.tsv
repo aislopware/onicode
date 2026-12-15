@@ -9211,3 +9211,4 @@ b0082b697b	take	fix(server): a late Git listing no longer restores a stale Chang
 ca53e56605	take	fix(gitlab): issue activity shows when an issue was closed or reopened (#54932)
 8d80761c26	take	fix(server): preserve leading U+FEFF in Git index filenames (#54940)
 2f40e7e384	take	Dropped mobile-nitro; preserved threadTitleText in mobile CommandPalette and text-muted-foreground + ~/icons in web CommandPaletteResults.
+115af84fd9	take	fix(shared): keep the final cursor-redrawn notebook output (#54947)
