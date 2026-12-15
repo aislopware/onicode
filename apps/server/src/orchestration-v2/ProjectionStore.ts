@@ -13041,7 +13041,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               // Without statistics SQLite prefers scanning another index to this range.
               worktreePath !== undefined && windowsPrefix !== undefined
                 ? sql` INDEXED BY orchestration_v2_projection_threads_worktree_path_key_idx`
-                : sql``
+                : location === "active" &&
+                    threadId === undefined &&
+                    threadIds === undefined &&
+                    worktreePath === undefined &&
+                    familyOf === undefined &&
+                    groupId === undefined &&
+                    (listedOnly || unsettledOnly)
+                  ? // Migration 162 dropped updated_at from active_shell_idx, so SQLite otherwise
+                    // table-scans to satisfy ORDER BY updated_at instead of filtering on the index.
+                    sql` INDEXED BY orchestration_v2_projection_threads_active_shell_idx`
+                  : sql``
             }
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
