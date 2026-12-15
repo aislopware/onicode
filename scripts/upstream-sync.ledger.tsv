@@ -9560,3 +9560,4 @@ ae27e22be8	take	Ported AgentSessionScanner resolveHomes filtering preserving isE
 f6b4b45b71	take	Cleared 24 orchestration-v2 suites from mock-soup allowlist, migrated PR #1016 steer-overtake test to EffectOutbox.test.ts, preserved Code Mode/Cold Payloads/Antigravity/failover tests
 b65b23e33d	skip	Removed mobile-nitro collapsible thread groups; classic RN threadListV2.ts + threadGroupActions.ts already ship identical feature
 ec77b45e5f	skip	Removed mobile-nitro inner dividers only; classic RN gets identical fix in #3885
+00222f8659	take	Ported grouped thread row provider icon fix to classic RN preserving EMPTY_PROVIDERS; omitted removed mobile-nitro

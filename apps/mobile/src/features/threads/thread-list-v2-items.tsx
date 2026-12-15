@@ -1,4 +1,3 @@
-import { formatModelSlugName } from "@onicode/shared/model";
 import type { ThreadGroupRow } from "@onicode/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import { threadTitleText } from "@onicode/client-runtime/operations";
@@ -2270,9 +2269,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? {
           instance: providerInstance,
           iconUrl: providerIconUrl,
-          nameLabel: props.outline?.differences.model
-            ? formatModelSlugName(thread.modelSelection.model)
-            : providerNameLabel,
+          nameLabel: providerNameLabel,
           earlier: props.outline ? EMPTY_PROVIDERS : providerStack.slice(0, -1),
         }
       : null,
