@@ -9227,3 +9227,4 @@ d0ef07d09e	take	perf(shared): avoid a second Node diagnostic report on Linux sta
 57761ea1b2	take	perf(client-runtime): skip rebuilding ordered rows when replay appends an item (#54970)
 f18e158e52	take	Ported PowerShell setup script exit-code tracking with * variable names.
 6d4264cdb8	take	Kept all Onicode punctuatedHeadings cases alongside upstream bold/code heading case.
+20a59d354f	take	fix(web): a right-to-left linked environment name reads in order in Settings (#54983)
