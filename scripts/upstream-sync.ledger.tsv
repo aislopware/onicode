@@ -9482,3 +9482,4 @@ a8d73480d3	take	Ported Ctrl+Shift+comma/period effort keybindings preserving sho
 f5019b8c8a	take	Ported deferred-restart remote update takeover keeping Onicode statfs-unavailable test
 65b36e2915	skip	Removed mobile-nitro dev warning pill and nitro-ui-dev patch; classic RN uses LogBox.ignoreAllLogs()
 60bcac9083	take	Ported composer Home/End scroll-to-conversation-ends preserving gapJournal cleanup in threads.ts and try/finally hold release in useTimelineFollow.ts
+440dcb7aec	take	Ported retired-setting copy with Onicode branding and re-hashed 11-locale web i18n key dc82fe53ac351523
