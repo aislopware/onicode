@@ -9942,3 +9942,4 @@ f66f15bc09	take	fix(shared): preview Terraform, Protocol Buffers and Prisma file
 846aa0ad4a	take	perf(server): reuse unchanged review patches when Git normalizes CRLF (#56453)
 56845d544e	take	fix(cli): onicode uninstall no longer creates userdata directories (#56495)
 65c5912e60	take	Ported dash list streaming fix preserving chunkHasUnmatchedBacktick and insightOpener
+b66f706e6e	take	Ported Windows PATH koffi FFI pinned to workspace koffi@3.5.0 preserving layerEnvironment(stateDir)

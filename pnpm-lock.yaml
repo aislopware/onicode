@@ -501,6 +501,9 @@ importers:
       gt-i18n:
         specifier: 12.0.0-samsara.21
         version: 12.0.0-samsara.21(typescript@7.0.2)
+      koffi:
+        specifier: 3.5.0
+        version: 3.5.0
       playwright-core:
         specifier: 1.66.0
         version: 1.66.0
@@ -2457,6 +2460,9 @@ importers:
       hast-util-to-html:
         specifier: ^9.0.7
         version: 9.0.7
+      koffi:
+        specifier: 3.5.0
+        version: 3.5.0
       micromark-util-types:
         specifier: 'catalog:'
         version: 2.0.3
