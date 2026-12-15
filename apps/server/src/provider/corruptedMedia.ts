@@ -1,6 +1,6 @@
 import type { OrchestrationV2ProviderFailure } from "@onicode/contracts";
 
-import { classifyCodexManagedError } from "./CodexManagedErrors.ts";
+import { classifyCodexManagedError, isCodexRejectedAudioInput } from "./CodexManagedErrors.ts";
 
 export const ANTIGRAVITY_CORRUPTED_MEDIA_CODE = "CORRUPTED_MEDIA";
 export const CLAUDE_CORRUPTED_MEDIA_CODE = "image_error";
@@ -42,7 +42,8 @@ export function isPoisonedHistoryFailure(
   if (driver === "codex") {
     return (
       failure.code === "invalid_encrypted_content" ||
-      classifyCodexManagedError(failure.message)?.code === "invalid_encrypted_content"
+      classifyCodexManagedError(failure.message)?.code === "invalid_encrypted_content" ||
+      isCodexRejectedAudioInput(failure)
     );
   }
   if (driver === "antigravity") {
