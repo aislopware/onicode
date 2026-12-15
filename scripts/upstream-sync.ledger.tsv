@@ -9909,3 +9909,4 @@ a8448eff49	take	Adapted Codex project approvals to CODEX_ONI_MCP_SERVER, re-hash
 b80749a640	take	Ported thread.toggleRead shortcut preserving Onicode keybindings doc style
 b9289ff0af	take	Ported NativeTelemetryClient live ring cache (resourceTelemetry grep hits benign)
 d80877f41b	take	fix(shared): preview version pin dotfiles as text (#56411)
+e58e7cbfbc	take	perf(web): decode inline media escapes in place (#56431)
