@@ -4,11 +4,11 @@ import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import {
-  clearAllComposerDraftHistory,
   replaceChangedRange,
   restoreComposerDraftEditorState,
   saveComposerDraftEditorState,
 } from "./composerDraftHistory";
+import { clearAllComposerDraftHistory } from "./composerDraftHistoryCache";
 
 function createTestSchema(): Schema {
   return new Schema({
