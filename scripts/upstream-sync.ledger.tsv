@@ -9524,3 +9524,4 @@ ab044becfb	take	Ported ~/.gemini/config/rules profile linking and adapted docs/u
 094be7564a	skip	Removed Clerk/cloud Welcome sign-out surface (WelcomeRouteScreen absent on Onicode)
 7d5bfcf0b3	take	Tightened markdownLinks fast-path guard from [ to ](
 aae9c53856	take	perf(mobile): skip the PR autolink parser when no references or emoji are possible (#55592)
+6912dff4ba	take	perf(server): remote status reads the default branch with the upstream (#55588)
