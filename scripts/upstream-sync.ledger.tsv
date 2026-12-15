@@ -9509,3 +9509,4 @@ df03d0a45b	take	Ported findWelcomeThreadId using project_updated_idx + payloadFi
 13ae4da0cb	take	Kept Onicode SharedCheckoutGuard + listThreadsWithActiveRun; adopted only runless provider-native subagent union in ProjectionStore
 3ab777e183	take	fix(web): block characters fill the terminal cell, so block art has no seams (#55544)
 f899b4e929	take	Ported PendingHandoffIndex as Migration 170 on (thread_id) only for Migration 162 invariant and preserved snapshotReady/ServerActivation in ThreadHandoff.ts
+dc0603efba	take	perf(vcs): keep the untracked totals backoff while roots change (#55531)
