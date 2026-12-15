@@ -9460,3 +9460,4 @@ f5d0ef156d	take	perf(server): derive remote names from git config in readStatusI
 2682179a40	take	Ported desktop powerMonitor resume wakeup omitting removed docs/internals/09_connection-runtime.md and keeping Onicode quickSilence/restarted wakeup catch-up in supervisor.ts
 690c92141a	take	Redirected cloud/bootService changes into apps/server/src/service/bootService and kept Onicode CLI copy
 895cf9dbf2	take	perf(web): streaming code blocks keep incremental highlighting between chunks (#55431)
+e03f074674	take	Ported ComposerCommandMenu memoized row highlighting keeping Onicode editsInstructions atom in useComposerMenuItems
