@@ -9891,3 +9891,4 @@ e575d0165d	take	Preserved draftThreadHasTerminal alongside sendingDraftsByThread
 2a1b5e565f	take	Kept Schema import in WorkspaceEntries.test.ts and added PASSIVE_REFRESH_ACTIVE_WINDOW without moved symlink constants
 3e93f059a7	take	Ported workspace scan & readDirectoryEntries perf preserving stalled-mount guards, ClaudeSkills watchedPaths/archive, and omitting 3 removed files
 38de7cbfb6	take	fix(web): keep checkbox states when copying tables (#56407)
+15ae5ee209	take	fix(web): show keyboard focus outlines in forced-colors mode (#47774)
