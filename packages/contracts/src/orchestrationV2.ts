@@ -913,7 +913,21 @@ export const OrchestrationV2RunBackgroundWorkCancelled = Schema.Struct({
 export type OrchestrationV2RunBackgroundWorkCancelled =
   typeof OrchestrationV2RunBackgroundWorkCancelled.Type;
 
-export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
+const WorktreeLaunchStrategy = Schema.Struct({
+  type: Schema.Literal("worktree"),
+  baseRef: GitRefName,
+  branch: Schema.optional(GitRefName),
+  startFromOrigin: Schema.optional(Schema.Boolean),
+  repositories: Schema.optional(
+    Schema.Array(Schema.Struct({ path: TrimmedNonEmptyString }))
+      .check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX))
+      .annotate({
+        description: "Tracked Git folders to give a worktree. Default: all, or none above 8.",
+      }),
+  ),
+});
+
+const ExistingWorkspaceLaunchStrategies = [
   Schema.Struct({
     type: Schema.Literal("root"),
     branch: Schema.optional(GitRefName),
@@ -923,19 +937,10 @@ export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
     worktreePath: TrimmedNonEmptyString,
     branch: Schema.optional(GitRefName),
   }),
-  Schema.Struct({
-    type: Schema.Literal("worktree"),
-    baseRef: GitRefName,
-    branch: Schema.optional(GitRefName),
-    startFromOrigin: Schema.optional(Schema.Boolean),
-    repositories: Schema.optional(
-      Schema.Array(Schema.Struct({ path: TrimmedNonEmptyString }))
-        .check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX))
-        .annotate({
-          description: "Tracked Git folders to give a worktree. Default: all, or none above 8.",
-        }),
-    ),
-  }),
+] as const;
+export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
+  ...ExistingWorkspaceLaunchStrategies,
+  WorktreeLaunchStrategy,
 ]);
 export type OrchestrationV2ThreadLaunchWorkspaceStrategy =
   typeof OrchestrationV2ThreadLaunchWorkspaceStrategy.Type;
@@ -4693,7 +4698,14 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   accountRouting: Schema.optional(Schema.NullOr(ThreadAccountRouting)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
-  workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  workspaceStrategy: Schema.Union([
+    ...ExistingWorkspaceLaunchStrategies,
+    WorktreeLaunchStrategy.mapFields((fields) => ({
+      ...fields,
+      baseRef: Schema.optionalKey(GitRefName),
+      plainProjectBaseRef: Schema.optionalKey(GitRefName),
+    })),
+  ]),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
   initialMessage: Schema.optional(

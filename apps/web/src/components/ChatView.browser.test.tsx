@@ -13,6 +13,7 @@ import {
   type IssueDetail,
   type IssueSummary,
   type IssueRef,
+  type OrchestrationV2ThreadLaunchInput,
   type ThreadIssueLink,
 } from "@onicode/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@onicode/contracts/settings";
@@ -114,7 +115,7 @@ const insertText = (text: string) => cdp().send("Input.insertText", { text });
 class LaunchRefused extends Schema.TaggedError<LaunchRefused>()("LaunchRefused", {}) {}
 
 /** Holds every call to `method` until `release`, then ends it with `end`, until disposed. */
-function holdRpc(method: string, end: Effect.Effect<unknown, Error>) {
+function holdRpc<TInput = unknown>(method: string, end: Effect.Effect<unknown, Error>) {
   let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -123,11 +124,13 @@ function holdRpc(method: string, end: Effect.Effect<unknown, Error>) {
   const called = new Promise<void>((resolve) => {
     markCalled = resolve;
   });
-  const answer = answerRpc(method, () => {
+  const calls: Array<TInput> = [];
+  const answer = answerRpc(method, (input) => {
+    calls.push(input as TInput);
     markCalled();
     return Effect.promise(() => held).pipe(Effect.andThen(end));
   });
-  return { called, release, [Symbol.dispose]: () => answer[Symbol.dispose]() };
+  return { called, calls, release, [Symbol.dispose]: () => answer[Symbol.dispose]() };
 }
 
 // The socket is the only fake layer.
@@ -614,6 +617,50 @@ it("a new draft does not load its reserved thread before the server lists it", a
     .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
+});
+
+it("a first New worktree send reaches launch while Git status is pending", async () => {
+  using _environment = installFakeEnvironment([]);
+  using _layoutCommands = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
+    Effect.succeed({ commands: [] }),
+  );
+  using launch = holdRpc<OrchestrationV2ThreadLaunchInput>(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    Effect.fail(new LaunchRefused()),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-git-status-pending");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-git-status-pending"),
+      envMode: "worktree",
+      workspaceExplicit: true,
+    });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  await userEvent.click(editor);
+  await insertText("Start without waiting for status");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+  expect(launch.calls[0]?.workspaceStrategy).toEqual({ type: "worktree" });
+  const projectCheck = page.getByText("Check project and base branch", { exact: true }).first();
+  await expect.element(projectCheck).toBeVisible();
+  const setup = page.getByRole("region", { name: "Worktree setup" });
+  await expect.element(setup.getByText("Check out files")).toBeVisible();
+  await expect.element(setup.getByText("Start agent")).toBeVisible();
+  await userEvent.click(setup.getByRole("button", { name: "Details" }));
+  await expect.element(setup.getByText("Project", { exact: true })).toBeVisible();
+  launch.release();
+  await expect.element(projectCheck).not.toBeInTheDocument();
+  await expect.element(editor).toHaveTextContent("Start without waiting for status");
 });
 
 it.each([

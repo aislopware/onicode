@@ -2215,6 +2215,7 @@ function WorktreeSetupTimelineRow({
     <WorktreeSetupCard
       environmentId={ctx.activeThreadEnvironmentId}
       snapshot={row.snapshot}
+      projectRoot={ctx.workspaceRoot}
       embedded={row.embedded}
       onCancel={row.embedded ? null : ctx.onCancelWorktreeSetup}
       onWorkLocally={

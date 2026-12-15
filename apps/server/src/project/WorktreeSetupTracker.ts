@@ -1,4 +1,5 @@
 import {
+  pendingWorktreeSetupStage,
   ThreadId,
   WORKTREE_SETUP_DETAIL_MAX_LENGTH,
   WORKTREE_SETUP_ERROR_MAX_LENGTH,
@@ -8,6 +9,7 @@ import {
   type WorktreeSetupStage,
   type WorktreeSetupStageId,
   type WorktreeSetupStageStatus,
+  type WorktreeSetupSubscribeInput,
 } from "@onicode/contracts";
 import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import * as Context from "effect/Context";
@@ -38,6 +40,7 @@ export class WorktreeSetupTracker extends Context.Service<
       readonly branch: string | null;
       readonly baseRef: string | null;
       readonly stages: ReadonlyArray<WorktreeSetupStageId>;
+      readonly projectCheckStartedAt?: string;
       readonly fiber: Fiber.Fiber<unknown, unknown> | null;
     }) => Effect.Effect<void>;
     readonly update: (
@@ -85,7 +88,9 @@ export class WorktreeSetupTracker extends Context.Service<
     >;
     readonly stopWorkspaceRetries: (threadId: ThreadId) => Effect.Effect<void>;
     readonly get: (threadId: ThreadId) => Effect.Effect<WorktreeSetupSnapshot | null>;
-    readonly stream: (threadId: ThreadId) => Stream.Stream<WorktreeSetupSnapshot | null>;
+    readonly stream: (
+      input: WorktreeSetupSubscribeInput,
+    ) => Stream.Stream<WorktreeSetupSnapshot | null>;
   }
 >()("onicode/project/WorktreeSetupTracker") {}
 
@@ -127,18 +132,6 @@ const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 interface TrackedSetup {
   readonly snapshot: WorktreeSetupSnapshot;
   readonly fiber: Fiber.Fiber<unknown, unknown> | null;
-}
-
-function emptyStage(id: WorktreeSetupStageId): WorktreeSetupStage {
-  return {
-    id,
-    status: "pending",
-    startedAt: null,
-    endedAt: null,
-    percent: null,
-    detail: null,
-    tail: [],
-  };
 }
 
 export const make = Effect.gen(function* () {
@@ -238,17 +231,27 @@ export const make = Effect.gen(function* () {
     function* (input) {
       yield* clearRetention(input.threadId);
       const startedAt = yield* nowIso;
-      const ordered = WORKTREE_SETUP_STAGE_ORDER.filter((id) => input.stages.includes(id));
+      const stages = WORKTREE_SETUP_STAGE_ORDER.filter((id) => input.stages.includes(id)).map(
+        pendingWorktreeSetupStage,
+      );
+      if (input.projectCheckStartedAt) {
+        stages.unshift({
+          ...pendingWorktreeSetupStage("check-project"),
+          status: "done",
+          startedAt: input.projectCheckStartedAt,
+          endedAt: startedAt,
+        });
+      }
       const snapshot: WorktreeSetupSnapshot = {
         threadId: input.threadId,
         phase: "running",
-        startedAt,
+        startedAt: input.projectCheckStartedAt ?? startedAt,
         endedAt: null,
         branch: input.branch,
         baseRef: input.baseRef,
         worktreePath: null,
         setupScript: null,
-        stages: ordered.map(emptyStage),
+        stages,
         error: null,
         sequence: (lastSequenceByThread.get(input.threadId) ?? -1) + 1,
         attemptId: SecureRandom.uuidV4Unsafe(),
@@ -596,7 +599,7 @@ export const make = Effect.gen(function* () {
   });
 
   // One-slot sliding mailboxes bound slow WebSockets to the newest setup snapshot.
-  const stream: WorktreeSetupTracker["Service"]["stream"] = (threadId) =>
+  const stream: WorktreeSetupTracker["Service"]["stream"] = ({ threadId, includeProjectCheck }) =>
     Stream.callback<WorktreeSetupSnapshot | null>(
       (mailbox) =>
         Effect.gen(function* () {
@@ -618,6 +621,12 @@ export const make = Effect.gen(function* () {
           );
         }),
       { bufferSize: 1, strategy: "sliding" },
+    ).pipe(
+      Stream.map((snapshot) =>
+        !includeProjectCheck && snapshot?.stages[0]?.id === "check-project"
+          ? { ...snapshot, stages: snapshot.stages.slice(1) }
+          : snapshot,
+      ),
     );
 
   return WorktreeSetupTracker.of({

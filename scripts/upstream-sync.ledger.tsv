@@ -9204,3 +9204,4 @@ b15ca79628	take	fix(web): right-to-left machine names read in order on grouped c
 0d98658146	take	fix(server): avoid counting late Codex usage twice (#54918)
 4330d1e7b6	take	fix(shared): count .NET designer and .g.cs files as generated (#54919)
 b0082b697b	take	fix(server): a late Git listing no longer restores a stale Changes totals backoff (#54930)
+9a0bb3da59	take	Dropped mobile-nitro; preserved accountRouting in ws.ts, composerShown/showStartedInBackground in useComposerSend.ts, environmentId/toServerClock/~/icons in WorktreeSetupCard.tsx, and onicode/ tags in WorktreeSetupTracker.ts; added generic calls capture to holdRpc; formatted 22 i18n JSON files with oxfmt (i18n:check green).
