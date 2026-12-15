@@ -9706,3 +9706,4 @@ a036caa3ed	skip	Revert Pair C: bit-for-bit reverted by #4047 (71b792f1ae7); skip
 908a4d22a2	take	fix(voice): keep Hindi words separate in automatic dictation (#55992)
 d78904d879	take	Keep Windows drive paths as text on Linux hosts (classic RN kept, mobile-nitro omitted)
 e305ce735b	take	Load onicode session MCP server eagerly on Antigravity 1.5.26+ preserving plugin alwaysLoad split
+9da28e7dff	take	Localize PR changed file and diff counts using Onicode cached formatDiffCount
