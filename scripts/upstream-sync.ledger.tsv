@@ -9568,3 +9568,4 @@ a9f959a2d2	take	fix(mobile): drop the lines between rows inside a thread group (
 d45b51089b	skip	Removed Clerk/Welcome screens; Onicode PR #1156 route-options.ts already ships ownsSideInsets
 67a08ed5d8	take	perf(server): git actions skip unused line counts (#55638)
 4fdc358db6	take	Applied titleOnly fast path inside Onicode parsePlanHeadings with fallback when first heading decodes empty
+fdc395d273	take	Ported checkpointing test cleanup onto real SQLite/Git/Story, updated oxlint-plugin-onicode allowlist, preserved submodule pin and side-chat coverage
