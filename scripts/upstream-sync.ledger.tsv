@@ -9837,3 +9837,4 @@ c47666bc76	take	fix(shared): preview NOTICE, AUTHORS, CONTRIBUTORS and CHANGELOG
 dd711edf82	take	Ported Claude stalled MCP bypass with CLAUDE_ONI_MCP_SERVER and COMPUTER_MCP_SERVER_NAME guard
 dadc1bc033	skip	Removed T3 Relay surface (AgentAwarenessRelay absent; Onicode uses PushNotifications.ts)
 b17391fba7	take	Kept both GitLab comment reaction and label pagination tests
+a41a39db91	take	Ported RTL archive entry direction using zipFixture (zero JSZip)
