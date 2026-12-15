@@ -9840,3 +9840,4 @@ b17391fba7	take	Kept both GitLab comment reaction and label pagination tests
 a41a39db91	take	Ported RTL archive entry direction using zipFixture (zero JSZip)
 6658354323	skip	Already localized on origin/main (f3027bd84d2) with cached formatDiffCount
 6160efe333	skip	Already localized on origin/main ApprovalText/PendingApprovalCard (f3027bd84d2)
+da00100f8e	take	fix(voice): dictation spaces around curly double quotes, guillemets and an ellipsis like straight quotes (#56285)
