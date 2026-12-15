@@ -9963,3 +9963,4 @@ d5d7094f3a	skip	Removed T3 Connect surface (apps/server/src/cloud/ConnectReachab
 4028185ae2	take	Preserved Capy text-foreground while adding dir={textDirection(title)}
 710bcb938c	take	Preserved useOpenLink import alongside textDirection in PullRequestTimelineTab
 2e20f3d9dc	take	Remapped pullRequestList timestamp/label perf and tests to classic RN apps/mobile/src/features/pull-requests/pullRequestList.{ts,test.ts}
+b526409b39	skip	Zero-diff revert pair with Wave 125f #4127 (7093fa2887); origin/main already post-revert (a154aa7192)
