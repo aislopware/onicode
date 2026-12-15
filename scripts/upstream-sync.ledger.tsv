@@ -9327,3 +9327,4 @@ ced6b8caa8	take	fix(tailscale): `onicode serve --tailscale-serve` keeps the tail
 b394924a95	take	Removed SlowRpcRequestToastCoordinator, requestLatencyState, and all mocks (including Onicode AppHarness.browser.test.tsx); omitted removed Relay imports in platform.ts; regenerated web i18n
 8046a149fc	take	Replaced LucideIcon with IconComponent from ~/icons; merged 6 web i18n keys cleanly across 11 locales
 d9feff2b48	take	perf(client-runtime): streamed text no longer rebuilds checkpoint summaries or Stop state (#55163)
+405da9a8ee	skip	Kept Onicode RenderedMarkdownFind.tsx (already has fileHighlightsByWindow, ownerDocument.defaultView, scrollRangeIntoView, cross-window guards)
