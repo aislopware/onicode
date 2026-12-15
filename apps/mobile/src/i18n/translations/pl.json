@@ -14323,7 +14323,8 @@
   "951217d1dad24180": "Wzajemny spór o usunięcie",
   "0934582aa2da8be9": "Wykryto duplikat repliki",
   "5d91deb6e6c5cb88": "Gotowe",
-  "bc8a80b073b7c898": "Zsynchronizowano",
+  "b0448bb421176d00": ["Zsynchronizowano · ", ["count"], " maszyn"],
+  "82de051b3539149b": [["reachable"], "/", ["total"], " dostępnych"],
   "631361fd3c8e6929": "Oczekiwanie na peer",
   "3af997dd5e9d4fd5": [
     [
@@ -14376,6 +14377,9 @@
   "26ae99e654c28a70": "Ten komputer",
   "38e3dd905a62005d": "Zawsze online",
   "b700919b0b439148": "Online",
+  "968bc154dca86a5b": "Przez przekaźnik",
+  "6a83528b6d58fdf6": "Przez aplikację",
+  "a3774a17a70ddeed": "Niedawno zsynchronizowano",
   "63017a5a1c6eb4e8": "Offline",
   "0e36a73f51f30816": "Sporny",
   "956adcc722552806": "Usunięty",
@@ -15651,6 +15655,18 @@
   "47e42d183b693f86": "Zezwól raz",
   "24f078c46b1fd531": "Zezwól na czas sesji",
   "92c2bd8b839ab9ac": "Odrzuć",
+  "7c7ed449fe05e981": [
+    "Zmień zsynchronizowane instrukcje na wszystkich Twoich urządzeniach (przez ",
+    ["environment"],
+    ")"
+  ],
+  "3bc0cc77924498e5": "Zmień zsynchronizowane instrukcje na wszystkich Twoich urządzeniach",
+  "d3af5123613e3c45": "Zmień zsynchronizowane instrukcje repozytorium na wszystkich Twoich urządzeniach",
+  "861bd9410893f50e": [
+    "Zmień zsynchronizowane instrukcje repozytorium dla ",
+    ["project"],
+    " na wszystkich Twoich urządzeniach"
+  ],
   "b70c4454e81d7ad2": ["Zmień swoje instrukcje dla wszystkich projektów na ", ["environment"]],
   "069ee2ef41ca8cc6": ["Zmień swoje instrukcje dla tego projektu na ", ["environment"]],
   "3cbd67047b01afc9": ["Zmień swoje instrukcje dla ", ["project"], " na ", ["environment"]],

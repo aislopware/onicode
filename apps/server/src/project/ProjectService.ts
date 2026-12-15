@@ -1114,7 +1114,9 @@ export const make = Effect.gen(function* () {
     serverSettings.getSettings.pipe(
       Effect.flatMap(({ projectSettingsOverrides }) => {
         const patch = deletedProjectOverridePatch(projectId, projectSettingsOverrides[projectId]);
-        return patch === null ? Effect.void : serverSettings.updateSettings(patch);
+        return patch === null
+          ? Effect.void
+          : serverSettings.updateSettings(patch, { origin: "internal" });
       }),
       Effect.asVoid,
       Effect.catchCause((cause) =>

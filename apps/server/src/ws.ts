@@ -4428,7 +4428,7 @@ export const layerWsRpc = (
                 detail: "Provider pool router is not available on this server.",
               });
             }
-            const result = yield* providerPoolRouterOption.value.syncManagedClaudePools().pipe(
+            return yield* providerPoolRouterOption.value.syncManagedClaudePools().pipe(
               Effect.mapError(
                 (error) =>
                   new ProviderSetupError({
@@ -4439,27 +4439,6 @@ export const layerWsRpc = (
                   }),
               ),
             );
-            if (Option.isSome(profileSyncOpt) && result.managed) {
-              const updatedSettings = yield* serverSettings.getSettings.pipe(
-                Effect.orElseSucceed(() => undefined),
-              );
-              if (updatedSettings !== undefined) {
-                yield* profileSyncOpt.value
-                  .publishLocalSettingsChange({
-                    userSettings: updatedSettings,
-                    explicitlyChangedKeys: new Set(["providerInstances", "providerPools"]),
-                  })
-                  .pipe(
-                    Effect.catch((error) =>
-                      Effect.logWarning(
-                        "Failed to publish synced managed Claude pools to profile sync",
-                        { error },
-                      ),
-                    ),
-                  );
-              }
-            }
-            return result;
           },
         ),
         [WS_METHODS.providerAuthStart]: (input) => providerAuth.start(input, currentSessionId),
@@ -4710,6 +4689,7 @@ export const layerWsRpc = (
                   scope: input.scope.type,
                   ...(repoScopeKey !== undefined ? { repoScopeKey } : {}),
                   text: saved.entry.text,
+                  fromLocalStore: true,
                 })
                 .pipe(
                   Effect.catch((error) =>
@@ -5067,40 +5047,16 @@ export const layerWsRpc = (
                 )
               : undefined;
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
+            const writeOptions = {
+              clientSupportsProfileSync: settingsClient.profileSync === true,
+            } as const;
             const settings = yield* providerInstanceMutation === undefined
-              ? serverSettings.updateSettings(nextPatch)
-              : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
-            if (Option.isSome(profileSyncOpt)) {
-              const deferPublish = yield* profileSyncOpt.value
-                .shouldDeferLegacySettingsPublish({
-                  clientSupportsProfileSync: settingsClient.profileSync === true,
-                })
-                .pipe(Effect.orElseSucceed(() => false));
-              if (!deferPublish) {
-                const explicitlyChangedKeys = new Set<string>(Object.keys(nextPatch));
-                if (nextPatch.removeProjectMcpServer !== undefined) {
-                  explicitlyChangedKeys.add("projectSettingsOverrides");
-                }
-                if (providerInstanceMutation !== undefined) {
-                  explicitlyChangedKeys.add("providerInstances");
-                  if (providerInstanceMutation.operation === "remove") {
-                    explicitlyChangedKeys.add("providerPools");
-                  }
-                }
-                yield* profileSyncOpt.value
-                  .publishLocalSettingsChange({
-                    userSettings: settings,
-                    explicitlyChangedKeys,
-                  })
-                  .pipe(
-                    Effect.catch((error) =>
-                      Effect.logWarning("Failed to publish local settings change to profile sync", {
-                        error,
-                      }),
-                    ),
-                  );
-              }
-            }
+              ? serverSettings.updateSettings(nextPatch, writeOptions)
+              : serverSettings.updateProviderInstance(
+                  providerInstanceMutation,
+                  nextPatch,
+                  writeOptions,
+                );
             const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST

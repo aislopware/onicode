@@ -17,15 +17,20 @@ import {
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import type * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
+  EAS_DEVICE_HOST_SECRET_FIELDS,
+  FARM_DEVICE_HOST_SECRET_FIELDS,
   isProviderEnvDestinationVariable,
   mapSettingsSecrets,
   PROVIDER_SECRET_FIELDS,
   SECRET_REDACTED,
+  TEXT_GENERATOR_SECRET_FIELDS,
+  USAGE_LIMIT_SECRET_FIELDS,
 } from "../settingsSecrets.ts";
 import {
   readSecretFieldValues,
@@ -45,6 +50,198 @@ export const PROFILE_CREDENTIAL_SYNC_KEY = "credential-sync";
 
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder();
+
+const OAUTH_EXPIRY_FIELD_NAMES = [
+  "expiresAt",
+  "expires_at",
+  "expiry_date",
+  "expiryDate",
+  "expired_at",
+  "expiredAt",
+] as const;
+
+function parseOAuthExpiryTimestampMs(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    // Distinguish epoch seconds (~1.7e9) from epoch milliseconds (~1.7e12).
+    return raw < 1e12 ? raw * 1000 : raw;
+  }
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    const numeric = Number(raw);
+    if (Number.isFinite(numeric) && numeric > 0) {
+      return numeric < 1e12 ? numeric * 1000 : numeric;
+    }
+    const parsed = Date.parse(raw);
+    if (!Number.isNaN(parsed) && parsed > 0) return parsed;
+  }
+  return null;
+}
+
+/**
+ * Extracts a token expiry timestamp (ms since epoch) from a JSON-encoded OAuth grant or credential
+ * payload, inspecting top-level fields, nested containers (`tokens`, `oauth`, `credentials`,
+ * `token`, `claudeAiOauth`), and Codex ChatGPT `sessions` arrays.
+ */
+function extractOAuthExpiryMs(bytes: Uint8Array): number | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(UTF8_DECODER.decode(bytes));
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return null;
+  }
+  const inspect = (obj: Record<string, unknown>): number | null => {
+    for (const key of OAUTH_EXPIRY_FIELD_NAMES) {
+      const value = parseOAuthExpiryTimestampMs(obj[key]);
+      if (value !== null) return value;
+    }
+    return null;
+  };
+  const root = parsed as Record<string, unknown>;
+  const direct = inspect(root);
+  if (direct !== null) return direct;
+  for (const nestedKey of ["tokens", "oauth", "credentials", "token", "claudeAiOauth"]) {
+    const nested = root[nestedKey];
+    if (nested !== null && typeof nested === "object" && !Array.isArray(nested)) {
+      const nestedExpiry = inspect(nested as Record<string, unknown>);
+      if (nestedExpiry !== null) return nestedExpiry;
+    }
+  }
+  if (Array.isArray(root.sessions)) {
+    const activeClientId = typeof root.activeClientId === "string" ? root.activeClientId : null;
+    if (activeClientId !== null) {
+      for (const session of root.sessions) {
+        if (
+          session !== null &&
+          typeof session === "object" &&
+          !Array.isArray(session) &&
+          (session as Record<string, unknown>).clientId === activeClientId
+        ) {
+          const activeExpiry = inspect(session as Record<string, unknown>);
+          if (activeExpiry !== null) return activeExpiry;
+        }
+      }
+    }
+    let maxSessionExpiry: number | null = null;
+    for (const session of root.sessions) {
+      if (session !== null && typeof session === "object" && !Array.isArray(session)) {
+        const expiry = inspect(session as Record<string, unknown>);
+        if (expiry !== null && (maxSessionExpiry === null || expiry > maxSessionExpiry)) {
+          maxSessionExpiry = expiry;
+        }
+      }
+    }
+    if (maxSessionExpiry !== null) return maxSessionExpiry;
+  }
+  return null;
+}
+
+/**
+ * Decides whether a synced OAuth token replaces the local one: compares parsed expiry first,
+ * then `originUpdatedAtMs` vs `localMtimeMs`, and never blindly clobbers live local tokens
+ * when `localMtimeMs` is unavailable.
+ */
+export function isIncomingOAuthNewer(input: {
+  readonly existingBytes: Uint8Array;
+  readonly incomingBytes: Uint8Array;
+  readonly originUpdatedAtMs: number | undefined;
+  readonly localMtimeMs: number | null;
+  readonly nowMs?: number;
+}): boolean {
+  const nowMs = input.nowMs ?? DateTime.toEpochMillis(DateTime.nowUnsafe());
+  const existingExpiry = extractOAuthExpiryMs(input.existingBytes);
+  const incomingExpiry = extractOAuthExpiryMs(input.incomingBytes);
+  if (existingExpiry !== null && incomingExpiry !== null && existingExpiry !== incomingExpiry) {
+    return incomingExpiry > existingExpiry;
+  }
+  if (input.originUpdatedAtMs === undefined) {
+    return false;
+  }
+  if (input.localMtimeMs !== null && input.localMtimeMs > 0) {
+    return input.originUpdatedAtMs > input.localMtimeMs;
+  }
+  // Unknown local mtime (Keychain / non-file store): accept only when the existing token is
+  // expired (and incoming isn't older) or when incoming supplies a valid future expiry against
+  // an expiry-less local payload. Never clobber an active local session blindly.
+  if (existingExpiry !== null && existingExpiry <= nowMs) {
+    return incomingExpiry === null || incomingExpiry > existingExpiry;
+  }
+  if (existingExpiry === null && incomingExpiry !== null && incomingExpiry > nowMs) {
+    return true;
+  }
+  return false;
+}
+
+function tryDecodeBase64UrlUtf8(encoded: string): string | null {
+  if (encoded.length === 0 || !/^[A-Za-z0-9_-]+$/u.test(encoded)) return null;
+  try {
+    const decoded = Buffer.from(encoded, "base64url").toString("utf8");
+    return b64url(decoded) === encoded ? decoded : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveAllowedFieldFromSecretName(input: {
+  readonly secretName: string;
+  readonly prefix: string;
+  readonly allowedFields: ReadonlyArray<string>;
+  readonly bareField?: string;
+  readonly allowServerHost?: boolean;
+}): { readonly field: string; readonly serverHost: string | null } | null {
+  if (input.bareField !== undefined && input.secretName === input.prefix) {
+    return input.allowedFields.includes(input.bareField)
+      ? { field: input.bareField, serverHost: null }
+      : null;
+  }
+  const dashPrefix = `${input.prefix}-`;
+  if (!input.secretName.startsWith(dashPrefix)) return null;
+  const suffix = input.secretName.slice(dashPrefix.length);
+  for (const field of input.allowedFields) {
+    if (!isSafeRecordKey(field)) continue;
+    const fieldB64 = b64url(field);
+    if (suffix === fieldB64) {
+      return { field, serverHost: null };
+    }
+    if (input.allowServerHost === true && suffix.startsWith(`${fieldB64}-`)) {
+      const hostB64 = suffix.slice(fieldB64.length + 1);
+      const serverHost = tryDecodeBase64UrlUtf8(hostB64);
+      if (serverHost !== null && serverHost.length > 0 && isSafeRecordKey(serverHost)) {
+        return { field, serverHost };
+      }
+    }
+  }
+  return null;
+}
+
+function applyFreshJoinFieldValue(
+  existingObj: Record<string, unknown>,
+  field: string,
+  serverHost: string | null,
+  incomingValue: string,
+):
+  | { readonly status: "settled" }
+  | { readonly status: "updated"; readonly next: Record<string, unknown> } {
+  if (serverHost === null) {
+    if (isSecretReference(existingObj[field]) || existingObj[field] === incomingValue) {
+      return { status: "settled" };
+    }
+    return { status: "updated", next: { ...existingObj, [field]: incomingValue } };
+  }
+  const existingMap =
+    existingObj[field] !== null &&
+    typeof existingObj[field] === "object" &&
+    !Array.isArray(existingObj[field]) &&
+    !isSecretReference(existingObj[field])
+      ? { ...(existingObj[field] as Record<string, unknown>) }
+      : {};
+  if (isSecretReference(existingMap[serverHost]) || existingMap[serverHost] === incomingValue) {
+    return { status: "settled" };
+  }
+  existingMap[serverHost] = incomingValue;
+  return { status: "updated", next: { ...existingObj, [field]: existingMap } };
+}
 
 // Exclude installation_id so each synced machine retains its own distinct device identity.
 const ANTIGRAVITY_SYNC_TOKEN_FILES = ["acp_token.json", "antigravity-oauth-token"] as const;
@@ -389,32 +586,49 @@ function settingsSecretDestination(
     switch (resolved.kind) {
       case "provider-config":
       case "provider-env": {
+        if (!Object.hasOwn(settings.providerInstances, resolved.instanceId)) return "";
         const instance = settings.providerInstances[resolved.instanceId as ProviderInstanceId];
         return providerDestinationFingerprint(instance);
       }
       case "text-generator": {
+        if (!isSafeRecordKey(resolved.id) || !Object.hasOwn(settings.textGenerators, resolved.id)) {
+          return "";
+        }
         const gen = settings.textGenerators[resolved.id as ProviderInstanceId];
         if (gen === undefined) return "";
-        return `text-generator:${gen.kind}:${normalizeUrlDestination(gen.baseUrl)}`;
+        const normalizedUrl = normalizeUrlDestination(gen.baseUrl);
+        return normalizedUrl.length > 0 ? `text-generator:${gen.kind}:${normalizedUrl}` : "";
       }
       case "usage-limit-source": {
+        if (
+          !isSafeRecordKey(resolved.id) ||
+          !Object.hasOwn(settings.usageLimitSources, resolved.id)
+        ) {
+          return "";
+        }
         const source =
           settings.usageLimitSources[resolved.id as keyof typeof settings.usageLimitSources];
         if (source === undefined) return "";
         const record = source as Record<string, unknown>;
-        return `usage:${normalizeUrlDestination(record.baseUrl ?? record.url ?? record.endpoint)}`;
+        const normalizedUrl = normalizeUrlDestination(
+          record.baseUrl ?? record.url ?? record.endpoint,
+        );
+        return normalizedUrl.length > 0 ? `usage:${normalizedUrl}` : "";
       }
       case "device-host": {
         const host = settings.easDeviceHosts.find((h) => h.id === resolved.id);
-        return host !== undefined ? `eas:${host.id}` : "";
+        return host !== undefined && host.id.length > 0 ? `eas:${host.id}` : "";
       }
       case "farm-device-host": {
         const host = settings.farmDeviceHosts.find((h) => h.id === resolved.id);
-        return host !== undefined ? `farm:${normalizeUrlDestination(host.hubUrl)}` : "";
+        if (host === undefined) return "";
+        const normalizedUrl = normalizeUrlDestination(host.hubUrl);
+        return normalizedUrl.length > 0 ? `farm:${normalizedUrl}` : "";
       }
       case "voice-cloud":
         return `voice:${resolved.provider}`;
       case "source-control": {
+        if (!Object.hasOwn(settings.sourceControlHosts, resolved.hostKind)) return "";
         const hostCfg = settings.sourceControlHosts[resolved.hostKind];
         if (hostCfg === undefined) return "";
         return `source-control:${resolved.hostKind}:${resolved.field}:${resolved.serverHost ?? ""}`;
@@ -505,13 +719,42 @@ function validateSettingsSecretSlot(
       );
     }
     case "text-generator":
-      return secretName.startsWith(`text-generator-${b64url(slot.id)}-`);
+      return (
+        isSafeRecordKey(slot.id) &&
+        resolveAllowedFieldFromSecretName({
+          secretName,
+          prefix: `text-generator-${b64url(slot.id)}`,
+          allowedFields: TEXT_GENERATOR_SECRET_FIELDS,
+        }) !== null
+      );
     case "usage-limit-source":
-      return secretName.startsWith(`usage-limit-source-${b64url(slot.id)}`);
+      return (
+        isSafeRecordKey(slot.id) &&
+        resolveAllowedFieldFromSecretName({
+          secretName,
+          prefix: `usage-limit-source-${b64url(slot.id)}`,
+          allowedFields: USAGE_LIMIT_SECRET_FIELDS,
+          bareField: "managementKey",
+        }) !== null
+      );
     case "device-host":
-      return secretName.startsWith(`device-host-${b64url(slot.id)}-`);
+      return (
+        slot.id.length > 0 &&
+        resolveAllowedFieldFromSecretName({
+          secretName,
+          prefix: `device-host-${b64url(slot.id)}`,
+          allowedFields: EAS_DEVICE_HOST_SECRET_FIELDS,
+        }) !== null
+      );
     case "farm-device-host":
-      return secretName.startsWith(`farm-device-host-${b64url(slot.id)}-`);
+      return (
+        slot.id.length > 0 &&
+        resolveAllowedFieldFromSecretName({
+          secretName,
+          prefix: `farm-device-host-${b64url(slot.id)}`,
+          allowedFields: FARM_DEVICE_HOST_SECRET_FIELDS,
+        }) !== null
+      );
   }
 }
 
@@ -1432,10 +1675,15 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
               break;
             }
             const localMtime = secretFileMtimeMs(input.secretStore, secretKey);
+            const nowMs = yield* Clock.currentTimeMillis;
             if (
-              cred.originUpdatedAtMs === undefined ||
-              localMtime === null ||
-              cred.originUpdatedAtMs <= localMtime
+              !isIncomingOAuthNewer({
+                existingBytes: existing,
+                incomingBytes: nextBytes,
+                originUpdatedAtMs: cred.originUpdatedAtMs,
+                localMtimeMs: localMtime,
+                nowMs,
+              })
             ) {
               settledIndexes.add(index);
               break;
@@ -1481,10 +1729,15 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
             }
             // Don't silently overwrite an active local OAuth session on join / stale re-wrap.
             const localMtime = secretFileMtimeMs(input.secretStore, secretKey);
+            const nowMs = yield* Clock.currentTimeMillis;
             if (
-              cred.originUpdatedAtMs === undefined ||
-              localMtime === null ||
-              cred.originUpdatedAtMs <= localMtime
+              !isIncomingOAuthNewer({
+                existingBytes: existing,
+                incomingBytes: rawBytes,
+                originUpdatedAtMs: cred.originUpdatedAtMs,
+                localMtimeMs: localMtime,
+                nowMs,
+              })
             ) {
               settledIndexes.add(index);
               break;
@@ -1509,16 +1762,25 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
           // instead of being masked by file 1's newer local mtime.
           const filesToWrite: Record<string, string> = {};
           const allowedFiles = new Set<string>(ANTIGRAVITY_SYNC_TOKEN_FILES);
+          const nowMs = yield* Clock.currentTimeMillis;
           for (const [fileName, contentB64] of Object.entries(cred.files)) {
             if (!allowedFiles.has(fileName) || typeof contentB64 !== "string") continue;
+            const incomingBytes = tryBase64ToBytes(contentB64);
+            if (incomingBytes === null) continue;
             const existingB64 = existingFiles?.files[fileName];
             if (existingB64 === contentB64) continue;
             if (existingB64 !== undefined) {
               const localFileMtime = existingFiles?.mtimes[fileName] ?? 0;
+              const existingBytes = tryBase64ToBytes(existingB64);
               if (
-                cred.originUpdatedAtMs === undefined ||
-                localFileMtime <= 0 ||
-                cred.originUpdatedAtMs <= localFileMtime
+                existingBytes !== null &&
+                !isIncomingOAuthNewer({
+                  existingBytes,
+                  incomingBytes,
+                  originUpdatedAtMs: cred.originUpdatedAtMs,
+                  localMtimeMs: localFileMtime > 0 ? localFileMtime : null,
+                  nowMs,
+                })
               ) {
                 continue;
               }
@@ -1617,7 +1879,8 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
         });
 
         // Handle structured slots where the receiver doesn't yet have the secret field populated
-        // (e.g., fresh join before a provider-config / voice-cloud / source-control field exists).
+        // (e.g., fresh join before a provider-config / voice-cloud / source-control / generator /
+        // usage-limit-source / device-host field exists in local settings).
         const nextProviderInstances: Record<string, ProviderInstanceConfig> = {
           ...mapped.providerInstances,
         };
@@ -1625,6 +1888,18 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
           ...(mapped.sourceControlHosts as Record<string, Record<string, unknown>>),
         };
         const nextCloudSpeech: Record<string, unknown> = { ...mapped.cloudSpeechCredentials };
+        const nextTextGenerators: Record<string, Record<string, unknown>> = {
+          ...(mapped.textGenerators as Record<string, Record<string, unknown>>),
+        };
+        const nextUsageLimitSources: Record<string, Record<string, unknown>> = {
+          ...(mapped.usageLimitSources as Record<string, Record<string, unknown>>),
+        };
+        const nextEasDeviceHosts: Array<Record<string, unknown>> = mapped.easDeviceHosts.map(
+          (host) => ({ ...(host as Record<string, unknown>) }),
+        );
+        const nextFarmDeviceHosts: Array<Record<string, unknown>> = mapped.farmDeviceHosts.map(
+          (host) => ({ ...(host as Record<string, unknown>) }),
+        );
 
         for (const [secretName, incoming] of settingsSecretsByName) {
           if (matchedSecretNames.has(secretName)) continue;
@@ -1755,6 +2030,109 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
                 batchAppliedDelta += 1;
               }
             }
+          } else if (slot.kind === "text-generator") {
+            if (!isSafeRecordKey(slot.id) || !Object.hasOwn(nextTextGenerators, slot.id)) continue;
+            const resolvedField = resolveAllowedFieldFromSecretName({
+              secretName,
+              prefix: `text-generator-${b64url(slot.id)}`,
+              allowedFields: TEXT_GENERATOR_SECRET_FIELDS,
+            });
+            const existingGen = nextTextGenerators[slot.id];
+            if (resolvedField === null || existingGen === undefined) continue;
+            const localDest = settingsSecretDestination(currentSettingsSnapshot, secretName, slot);
+            if (!destinationMatchesStrict(incoming.destination, localDest)) continue;
+            const applied = applyFreshJoinFieldValue(
+              existingGen,
+              resolvedField.field,
+              resolvedField.serverHost,
+              incoming.value,
+            );
+            if (applied.status === "settled") {
+              settledIndexes.add(incoming.index);
+            } else {
+              nextTextGenerators[slot.id] = applied.next;
+              mutatedContainers.add("textGenerators");
+              pendingSettledAfterSettingsWrite.add(incoming.index);
+              batchAppliedDelta += 1;
+            }
+          } else if (slot.kind === "usage-limit-source") {
+            if (!isSafeRecordKey(slot.id) || !Object.hasOwn(nextUsageLimitSources, slot.id)) {
+              continue;
+            }
+            const resolvedField = resolveAllowedFieldFromSecretName({
+              secretName,
+              prefix: `usage-limit-source-${b64url(slot.id)}`,
+              allowedFields: USAGE_LIMIT_SECRET_FIELDS,
+              bareField: "managementKey",
+            });
+            const existingSource = nextUsageLimitSources[slot.id];
+            if (resolvedField === null || existingSource === undefined) continue;
+            const localDest = settingsSecretDestination(currentSettingsSnapshot, secretName, slot);
+            if (!destinationMatchesStrict(incoming.destination, localDest)) continue;
+            const applied = applyFreshJoinFieldValue(
+              existingSource,
+              resolvedField.field,
+              resolvedField.serverHost,
+              incoming.value,
+            );
+            if (applied.status === "settled") {
+              settledIndexes.add(incoming.index);
+            } else {
+              nextUsageLimitSources[slot.id] = applied.next;
+              mutatedContainers.add("usageLimitSources");
+              pendingSettledAfterSettingsWrite.add(incoming.index);
+              batchAppliedDelta += 1;
+            }
+          } else if (slot.kind === "device-host") {
+            const resolvedField = resolveAllowedFieldFromSecretName({
+              secretName,
+              prefix: `device-host-${b64url(slot.id)}`,
+              allowedFields: EAS_DEVICE_HOST_SECRET_FIELDS,
+            });
+            const hostIndex = nextEasDeviceHosts.findIndex((host) => host.id === slot.id);
+            if (resolvedField === null || hostIndex < 0) continue;
+            const localDest = settingsSecretDestination(currentSettingsSnapshot, secretName, slot);
+            if (!destinationMatchesStrict(incoming.destination, localDest)) continue;
+            const existingHost = nextEasDeviceHosts[hostIndex]!;
+            const applied = applyFreshJoinFieldValue(
+              existingHost,
+              resolvedField.field,
+              resolvedField.serverHost,
+              incoming.value,
+            );
+            if (applied.status === "settled") {
+              settledIndexes.add(incoming.index);
+            } else {
+              nextEasDeviceHosts[hostIndex] = applied.next;
+              mutatedContainers.add("easDeviceHosts");
+              pendingSettledAfterSettingsWrite.add(incoming.index);
+              batchAppliedDelta += 1;
+            }
+          } else if (slot.kind === "farm-device-host") {
+            const resolvedField = resolveAllowedFieldFromSecretName({
+              secretName,
+              prefix: `farm-device-host-${b64url(slot.id)}`,
+              allowedFields: FARM_DEVICE_HOST_SECRET_FIELDS,
+            });
+            const hostIndex = nextFarmDeviceHosts.findIndex((host) => host.id === slot.id);
+            if (resolvedField === null || hostIndex < 0) continue;
+            const localDest = settingsSecretDestination(currentSettingsSnapshot, secretName, slot);
+            if (!destinationMatchesStrict(incoming.destination, localDest)) continue;
+            const existingHost = nextFarmDeviceHosts[hostIndex]!;
+            const applied = applyFreshJoinFieldValue(
+              existingHost,
+              resolvedField.field,
+              resolvedField.serverHost,
+              incoming.value,
+            );
+            if (applied.status === "settled") {
+              settledIndexes.add(incoming.index);
+            } else {
+              nextFarmDeviceHosts[hostIndex] = applied.next;
+              mutatedContainers.add("farmDeviceHosts");
+              pendingSettledAfterSettingsWrite.add(incoming.index);
+              batchAppliedDelta += 1;
+            }
           }
         }
 
@@ -1776,16 +2154,23 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
                 }
               : {}),
             ...(mutatedContainers.has("textGenerators")
-              ? { textGenerators: mapped.textGenerators }
+              ? { textGenerators: nextTextGenerators as ServerSettings["textGenerators"] }
               : {}),
             ...(mutatedContainers.has("usageLimitSources")
-              ? { usageLimitSources: mapped.usageLimitSources }
+              ? {
+                  usageLimitSources: nextUsageLimitSources as ServerSettings["usageLimitSources"],
+                }
               : {}),
             ...(mutatedContainers.has("easDeviceHosts")
-              ? { easDeviceHosts: mapped.easDeviceHosts }
+              ? {
+                  easDeviceHosts: nextEasDeviceHosts as unknown as ServerSettings["easDeviceHosts"],
+                }
               : {}),
             ...(mutatedContainers.has("farmDeviceHosts")
-              ? { farmDeviceHosts: mapped.farmDeviceHosts }
+              ? {
+                  farmDeviceHosts:
+                    nextFarmDeviceHosts as unknown as ServerSettings["farmDeviceHosts"],
+                }
               : {}),
           };
         }

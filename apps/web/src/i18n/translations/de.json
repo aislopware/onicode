@@ -8345,7 +8345,8 @@
   "43bf8f748f083289": "Nächsten Arbeitsbereich fokussieren",
   "b67bb846c01caafa": "Vorherigen Arbeitsbereich fokussieren",
   "534ca1f3a56c84db": "Einstellungen öffnen",
-  "e6dd551661925f09": [["profile"], " · ", ["peers"], " verbunden"],
+  "682d297e59457ed8": [["profile"], " · ", ["reachable"], "/", ["total"], " Geräte erreichbar"],
+  "a0332660060b1512": [["profile"], " · 1 Gerät"],
   "6417f116a1e36ea4": "Synchronisierte Rechner und Profileinstellungen verwalten",
   "0126f4b43b8300da": "Sync: Status",
   "1dcd675544052ac0": "Sync: Offene Punkte prüfen",
@@ -13192,6 +13193,18 @@
   "46f3ce2313cc1fbf": "Mit Thread verknüpfen",
   "3891abbe6d922b98": "Verknüpfung mit Thread lösen",
   "01f7169b86ed1667": "Genehmigung einer Änderung der Anweisungen",
+  "9d215baa73f22369": [
+    "Ihre synchronisierten Anweisungen auf allen Geräten ändern (über ",
+    ["environment"],
+    ")?"
+  ],
+  "686d38f95ec38d77": "Ihre synchronisierten Anweisungen auf allen Geräten ändern?",
+  "c91b372b597bc44d": "Ihre synchronisierten Repository-Anweisungen auf allen Geräten ändern?",
+  "39fddc8bec6890ed": [
+    "Ihre synchronisierten Repository-Anweisungen für ",
+    ["project"],
+    " auf allen Geräten ändern?"
+  ],
   "3645a1cab6073fae": ["Deine Anweisungen für alle Projekte auf ", ["environment"], " ändern?"],
   "9c4a2d52b8680a8d": ["Deine Anweisungen für dieses Projekt auf ", ["environment"], " ändern?"],
   "f85a63fa388698a4": ["Deine Anweisungen für ", ["project"], " auf ", ["environment"], " ändern?"],
@@ -22783,7 +22796,7 @@
   "b9335af9a76bb439": [["reachable"], "/", ["total"], " Geräte erreichbar"],
   "062d35b77066ccc5": "1 Gerät",
   "1e09bda1a46f3985": "Synchronisierungsabdeckung",
-  "a0e0096977bb9611": [
+  "c6e165122cae340f": [
     ["bound"],
     " von ",
     ["totalRepos"],
@@ -22791,10 +22804,15 @@
     ["synced"],
     " von ",
     ["totalNotes"],
-    " Notizen synchronisiert"
+    " Notizen synchronisiert · ",
+    ["syncedInstructions"],
+    " von ",
+    ["totalInstructions"],
+    " Anweisungen synchronisiert"
   ],
   "d83089669a5cd9ca": [["count"], " Remote geändert"],
-  "8b276c8eecc61ac3": [["count"], " zurückgehalten"],
+  "60159d7e799bf746": [["count"], " Notizen zurückgehalten"],
+  "92e642e8d5f339e5": [["count"], " Anweisungen zurückgehalten"],
   "a8fcd117cea78144": [["count"], " verschlüsselt"],
   "bbbe435fa85cb367": "Ende-zu-Ende-verschlüsselt mit dem Schlüssel jedes Geräts. Synchronisiert Provider-API-Schlüssel und OAuth-Tokens, MCP-Header/Env und OAuth-Anmeldungen, Quellcode-Tokens und Sprachschlüssel. Claude-CLI-Anmeldungen bleiben im Schlüsselbund jedes Geräts.",
   "090209815d74f169": "Rechner in diesem Profil",

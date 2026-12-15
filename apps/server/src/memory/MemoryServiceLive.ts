@@ -58,6 +58,7 @@ import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ProfileSyncService from "../profileSync/ProfileSyncService.ts";
+import { screenBackfillInstruction } from "../profileSync/ProfileBackfill.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -2159,30 +2160,103 @@ export const make = Effect.gen(function* () {
           if (note === undefined) return yield* notFound(input.name);
           // One paragraph, so appending the same note twice adds it once.
           const body = note.body.replace(/\n\s*\n/gu, "\n").trim();
-          yield* instructions
-            .append({
-              scope:
-                input.projectId === undefined
-                  ? { type: "environment" }
-                  : { type: "project", projectId: input.projectId },
-              text: body.length > 0 ? `${note.description}\n${body}` : note.description,
-            })
-            .pipe(
-              Effect.mapError(
-                (error) =>
-                  new MemoryError({
-                    code:
-                      error.reason === "project_not_found"
-                        ? "not_found"
-                        : error.reason === "conflict"
-                          ? "conflict"
-                          : error.reason === "too_large"
-                            ? "invalid"
-                            : "unavailable",
-                    message: error.message,
-                  }),
-              ),
-            );
+          const paragraphText = body.length > 0 ? `${note.description}\n${body}` : note.description;
+          const mapInstructionsError = (error: {
+            readonly reason: string;
+            readonly message: string;
+          }) =>
+            new MemoryError({
+              code:
+                error.reason === "project_not_found"
+                  ? "not_found"
+                  : error.reason === "conflict"
+                    ? "conflict"
+                    : error.reason === "too_large"
+                      ? "invalid"
+                      : "unavailable",
+              message: error.message,
+            });
+          const syncOpt = yield* profileSyncService;
+          const syncIdentity = Option.isSome(syncOpt)
+            ? yield* syncOpt.value
+                .profileIdentity()
+                .pipe(Effect.orElseSucceed(() => ({ profileId: null, memberId: null })))
+            : { profileId: null, memberId: null };
+          const isLocalOnlyScope = input.scope.startsWith("repo:local:");
+          const screenedForSync = screenBackfillInstruction(paragraphText);
+          const hasActiveSyncProfile =
+            Option.isSome(syncOpt) &&
+            syncIdentity.profileId !== null &&
+            !isLocalOnlyScope &&
+            screenedForSync.ok;
+          if (hasActiveSyncProfile && input.projectId === undefined) {
+            const written = yield* instructions
+              .appendShared({
+                scope: { type: "shared" },
+                text: paragraphText,
+              })
+              .pipe(Effect.mapError(mapInstructionsError));
+            yield* syncOpt.value
+              .publishLocalSharedInstruction({
+                scope: "shared",
+                text: written.entry.text,
+                fromLocalStore: true,
+              })
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning(
+                    "Failed to publish promoted memory note to shared profile instructions",
+                    { error },
+                  ),
+                ),
+              );
+          } else if (hasActiveSyncProfile && input.projectId !== undefined) {
+            const currentRead = yield* instructions
+              .read({ projectId: input.projectId })
+              .pipe(Effect.mapError(mapInstructionsError));
+            if (currentRead.repoScopeKey !== undefined) {
+              const repoScopeKey = currentRead.repoScopeKey;
+              const written = yield* instructions
+                .appendShared({
+                  scope: { type: "repo", projectId: input.projectId },
+                  repoScopeKey,
+                  text: paragraphText,
+                })
+                .pipe(Effect.mapError(mapInstructionsError));
+              yield* syncOpt.value
+                .publishLocalSharedInstruction({
+                  scope: "repo",
+                  repoScopeKey,
+                  text: written.entry.text,
+                  fromLocalStore: true,
+                })
+                .pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning(
+                      "Failed to publish promoted memory note to synced repo instructions",
+                      { error },
+                    ),
+                  ),
+                );
+            } else {
+              yield* instructions
+                .append({
+                  scope: { type: "project", projectId: input.projectId },
+                  text: paragraphText,
+                })
+                .pipe(Effect.mapError(mapInstructionsError));
+            }
+          } else {
+            yield* instructions
+              .append({
+                scope:
+                  input.projectId === undefined
+                    ? { type: "environment" }
+                    : { type: "project", projectId: input.projectId },
+                text: paragraphText,
+              })
+              .pipe(Effect.mapError(mapInstructionsError));
+          }
           // Once it is an instruction, the note would only repeat it.
           const revisionId = yield* store
             .remove(input.scope, input.name)

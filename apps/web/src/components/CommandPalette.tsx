@@ -41,6 +41,7 @@ import {
   getFilesystemBrowsePath,
   getFilesystemBrowseTabCompletion,
 } from "@onicode/client-runtime/state/filesystem";
+import { deriveProfileSyncHealth } from "@onicode/client-runtime/state/profileSyncHealth";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -2153,9 +2154,24 @@ function OpenCommandPaletteDialog(props: {
   });
 
   if (syncEnvironments.length > 0) {
-    const joinedBucket = syncAttention.buckets.find((bucket) => bucket.status?.profileId !== null);
-    const syncStatusDescription = joinedBucket?.status?.profileName
-      ? gt`${{ profile: joinedBucket.status.profileName }} · ${{ peers: joinedBucket.status.connectedPeerCount }} connected`
+    const joinedStatus =
+      syncAttention.primaryJoinedStatus ??
+      syncAttention.buckets.find(
+        (bucket) => bucket.status != null && bucket.status.profileId !== null,
+      )?.status ??
+      null;
+    const connectedEnvironmentIds = new Set(syncEnvironments.map((entry) => entry.environmentId));
+    const syncHealth = joinedStatus
+      ? deriveProfileSyncHealth(
+          joinedStatus,
+          syncAttention.primaryJoinedMembers ?? [],
+          connectedEnvironmentIds,
+        )
+      : null;
+    const syncStatusDescription = joinedStatus?.profileName
+      ? syncHealth !== null && syncHealth.totalPeerCount > 0
+        ? gt`${{ profile: joinedStatus.profileName }} · ${{ reachable: syncHealth.reachablePeerCount + 1 }}/${{ total: syncHealth.activeMemberCount }} machines reachable`
+        : gt`${{ profile: joinedStatus.profileName }} · 1 machine`
       : gt`Manage synced machines and profile settings`;
 
     actionItems.push({

@@ -1,10 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
+import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
+import { hasMachineOverrideForServerKeys } from "@onicode/client-runtime/state/profileSyncHealth";
+import { AsyncResult } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
 import {
   AuthSettingsWriteScope,
   SERVER_SETTINGS_SYNC,
+  serverSettingsKeysForPatch,
   type EnvironmentId,
   type ProfileId,
 } from "@onicode/contracts";
@@ -53,7 +57,11 @@ import {
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
-import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import {
+  offersProfileSync,
+  profileSyncEnvironment,
+  profileSyncMachineOverridesListAtom,
+} from "../../state/profileSync";
 import {
   environmentProfileIdOf,
   supportsSharedSettingsSync,
@@ -215,7 +223,18 @@ function splitProfileSharedPatch(patch: ServerSettingsPatch): {
   const shared: Record<string, unknown> = {};
   const local: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(patch)) {
-    if (SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared") {
+    if (value === undefined) continue;
+    const mappedKeys = Array.from(
+      serverSettingsKeysForPatch({ [key]: value } as ServerSettingsPatch),
+    );
+    const effectiveKeys = mappedKeys.length > 0 ? mappedKeys : [key as keyof ServerSettings];
+    if (
+      effectiveKeys.every(
+        (targetKey) =>
+          Object.hasOwn(SERVER_SETTINGS_SYNC, targetKey) &&
+          SERVER_SETTINGS_SYNC[targetKey] === "shared",
+      )
+    ) {
       shared[key] = value;
     } else {
       local[key] = value;
@@ -230,9 +249,26 @@ function splitProfileSharedPatch(patch: ServerSettingsPatch): {
 function deduplicateSharedProfileTargets(
   targets: readonly ScopedMobileSettingsTarget[],
   profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>,
+  options?: {
+    readonly writableEnvironmentIds?: ReadonlySet<EnvironmentId>;
+    readonly machineOverridesByEnvironment?: ReadonlyMap<EnvironmentId, ReadonlySet<string>>;
+    readonly sharedServerKeys?: ReadonlyArray<string>;
+  },
 ): readonly ScopedMobileSettingsTarget[] {
+  const writableIds = options?.writableEnvironmentIds;
+  const overridesByEnv = options?.machineOverridesByEnvironment;
+  const sharedKeys = options?.sharedServerKeys ?? [];
+  const score = (target: ScopedMobileSettingsTarget) => {
+    const envId = target.environment.environmentId;
+    const writablePenalty = writableIds === undefined || writableIds.has(envId) ? 0 : 2;
+    const overrides = overridesByEnv?.get(envId);
+    const overridePenalty =
+      overrides !== undefined && hasMachineOverrideForServerKeys(overrides, sharedKeys) ? 1 : 0;
+    return writablePenalty + overridePenalty;
+  };
+  const ordered = [...targets].sort((left, right) => score(left) - score(right));
   const seenProfiles = new Set<ProfileId>();
-  return targets.filter((target) => {
+  return ordered.filter((target) => {
     const profileId = environmentProfileIdOf(target.environment, profileIdByEnvironment);
     if (profileId === null) return true;
     if (seenProfiles.has(profileId)) return false;
@@ -246,6 +282,10 @@ function planServerSettingsWrites(
   projectSelected: boolean,
   patch: ServerSettingsPatch,
   profileIdByEnvironment?: ReadonlyMap<EnvironmentId, ProfileId | null>,
+  options?: {
+    readonly writableEnvironmentIds?: ReadonlySet<EnvironmentId>;
+    readonly machineOverridesByEnvironment?: ReadonlyMap<EnvironmentId, ReadonlySet<string>>;
+  },
 ) {
   const capable = targets.filter((target) => supportsSharedSettingsSync(target.environment));
   const others = targets.filter((target) => !supportsSharedSettingsSync(target.environment));
@@ -268,10 +308,17 @@ function planServerSettingsWrites(
     const hasShared = Object.keys(sharedPatch).length > 0;
     const hasLocal = Object.keys(localPatch).length > 0;
     if (!hasShared) return planMobileScopedSettingsPatch(group, false, localPatch);
+    const sharedServerKeys = Array.from(serverSettingsKeysForPatch(sharedPatch));
     const sharedRecipients = new Set(
-      deduplicateSharedProfileTargets(group, profileIdByEnvironment).map(
-        (target) => target.environment.environmentId,
-      ),
+      deduplicateSharedProfileTargets(group, profileIdByEnvironment, {
+        ...(options?.writableEnvironmentIds !== undefined
+          ? { writableEnvironmentIds: options.writableEnvironmentIds }
+          : {}),
+        ...(options?.machineOverridesByEnvironment !== undefined
+          ? { machineOverridesByEnvironment: options.machineOverridesByEnvironment }
+          : {}),
+        sharedServerKeys,
+      }).map((target) => target.environment.environmentId),
     );
     const writes: Array<{
       readonly environmentId: EnvironmentId;
@@ -332,6 +379,22 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     profileSyncEnvironment.environmentProfileIdMapAtom(profileSyncIds),
   );
   const profileIdByEnvironment = rawProfileIds instanceof Map ? rawProfileIds : undefined;
+  const machineOverrideResults = useAtomValue(
+    profileSyncMachineOverridesListAtom(environmentIdsKey(profileSyncIds)),
+  );
+  const machineOverridesByEnvironment = (() => {
+    const map = new Map<EnvironmentId, ReadonlySet<string>>();
+    for (let index = 0; index < profileSyncIds.length; index += 1) {
+      const envId = profileSyncIds[index]!;
+      const result = machineOverrideResults[index];
+      const overrides =
+        result !== undefined ? AsyncResult.getOrElse(result, () => null)?.overrides : undefined;
+      if (overrides !== undefined && overrides.length > 0) {
+        map.set(envId, new Set(overrides.map((record) => `${record.ns}/${record.key}`)));
+      }
+    }
+    return map;
+  })();
   const [pendingWrites, setPendingWrites] = useState(0);
   const writeInFlight = useRef(false);
   // Closing views can save after controls disable; queue those patches behind the pending write.
@@ -376,6 +439,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       projectSelected,
       patch,
       profileIdByEnvironment,
+      {
+        writableEnvironmentIds: writableEnvironments,
+        machineOverridesByEnvironment,
+      },
     );
     if (writes.length === 0) return;
     writeInFlight.current = true;

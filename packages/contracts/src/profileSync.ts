@@ -25,7 +25,12 @@ import {
   ScheduledTaskThreadMode,
 } from "./scheduledTask.ts";
 import { SecretProviderId } from "./secretReference.ts";
-import type { ClientSettings, ProjectScopedServerSettingKey, ServerSettings } from "./settings.ts";
+import type {
+  ClientSettings,
+  ProjectScopedServerSettingKey,
+  ServerSettings,
+  ServerSettingsPatch,
+} from "./settings.ts";
 
 export const PROFILE_SYNC_PROTOCOL_VERSION = 1;
 export const PROFILE_SYNC_ENVELOPE_VERSION = 1;
@@ -260,6 +265,145 @@ export const PROJECT_SCOPED_SYNC_RULES = {
   mcpServers: "split",
 } as const satisfies { readonly [K in ProjectScopedServerSettingKey]: ProfileSyncRuleKind };
 
+/**
+ * Exhaustive mapping from every `ServerSettingsPatch` key (including synthetic/incremental ops
+ * like `setModelFavorites`, `setModelsHidden`, `setProviderModelOrder`, `migrateModelPreferences`,
+ * `removeProjectMcpServer`, `setAgentMcpServerOff`) to the `ServerSettings` keys it mutates.
+ * Enforced at compile time so new patch ops can never silently skip profile sync publishing.
+ */
+export const SERVER_SETTINGS_PATCH_TARGET_KEYS = {
+  setModelFavorites: ["favorites"],
+  setModelsHidden: ["providerModelPreferences"],
+  setProviderModelOrder: ["providerModelPreferences"],
+  setMcpSignInDismissals: ["dismissedMcpSignIns"],
+  setDisabledAgentMcpServers: ["disabledAgentMcpServers"],
+  setAgentMcpServerOff: ["disabledAgentMcpServers"],
+  migrateModelPreferences: ["favorites", "providerModelPreferences"],
+  favorites: ["favorites"],
+  providerModelPreferences: ["providerModelPreferences"],
+  worktreeCleanup: ["storageCleanup"],
+  storageCleanup: ["storageCleanup"],
+  worktreesDirectory: ["worktreesDirectory"],
+  fastWorktreeCheckout: ["fastWorktreeCheckout"],
+  codeMode: ["codeMode"],
+  responseStreamingMode: ["responseStreamingMode"],
+  enableProviderUpdateChecks: ["enableProviderUpdateChecks"],
+  continueThreadsAfterServerUpdate: ["continueThreadsAfterServerUpdate"],
+  keepAwakeWhileAgentsWork: ["keepAwakeWhileAgentsWork"],
+  enableAgentBrowserAccess: ["enableAgentBrowserAccess"],
+  enablePreviewTunnel: ["enablePreviewTunnel"],
+  cloudSpeechCredentials: ["cloudSpeechCredentials"],
+  speechModelId: ["speechModelId"],
+  speechAcceleration: ["speechAcceleration"],
+  speechModelUnloadTimeout: ["speechModelUnloadTimeout"],
+  speechProjectCustomWords: ["speechProjectCustomWords"],
+  speechPostProcessingModelSelection: ["speechPostProcessingModelSelection"],
+  projectAgentBrowserAccessOverrides: ["projectSettingsOverrides"],
+  defaultAutoPull: ["defaultAutoPull"],
+  defaultProjectScripts: ["defaultProjectScripts"],
+  projectScriptOverrides: ["projectSettingsOverrides"],
+  projectAutoPullOverrides: ["projectSettingsOverrides"],
+  defaultModelSelection: ["defaultModelSelection"],
+  defaultRuntimeMode: ["defaultRuntimeMode"],
+  fallbackModelSelection: ["fallbackModelSelection"],
+  projectSettingsOverrides: ["projectSettingsOverrides"],
+  projectSettingsOverrideKeys: ["projectSettingsOverrides"],
+  enableAgentDeviceAccess: ["enableAgentDeviceAccess"],
+  enableAgentBrowserUse: ["enableAgentBrowserUse"],
+  agentBrowserUseTarget: ["agentBrowserUseTarget"],
+  agentBrowserUsePort: ["agentBrowserUsePort"],
+  enableAgentComputerAccess: ["enableAgentComputerAccess"],
+  agentComputerPermissionMode: ["agentComputerPermissionMode"],
+  agentComputerAccessProviders: ["agentComputerAccessProviders"],
+  tailnetSignIn: ["tailnetSignIn"],
+  enableDeviceSupport: ["enableDeviceSupport"],
+  deviceOnboardingCompleted: ["deviceOnboardingCompleted"],
+  githubStarPromptDismissed: ["githubStarPromptDismissed"],
+  deviceHosts: ["deviceHosts"],
+  easDeviceHosts: ["easDeviceHosts"],
+  farmDeviceHosts: ["farmDeviceHosts"],
+  sidebarAutoSettleAfterDays: ["sidebarAutoSettleAfterDays"],
+  compactIdleThreads: ["idleCompaction"],
+  idleCompaction: ["idleCompaction"],
+  sidebarAutoSettleKeepPullRequests: ["sidebarAutoSettleKeepPullRequests"],
+  sidebarAutoSettleOnMerge: ["sidebarAutoSettleOnMerge"],
+  autoResumeLimitedThreads: ["autoResumeLimitedThreads"],
+  snoozeLimitedThreads: ["snoozeLimitedThreads"],
+  snoozePresets: ["snoozePresets"],
+  hiddenThreadTags: ["hiddenThreadTags"],
+  hideTaggedThreads: ["hideTaggedThreads"],
+  publicWebhooksEnabled: ["publicWebhooksEnabled"],
+  publicAgentsEnabled: ["publicAgentsEnabled"],
+  linkedEnvironmentsEnabled: ["linkedEnvironmentsEnabled"],
+  threadGroupsEnabled: ["threadGroupsEnabled"],
+  workflowsEnabled: ["workflowsEnabled"],
+  workflowSkippedRunsKept: ["workflowSkippedRunsKept"],
+  promptSuggestionsEnabled: ["promptSuggestionsEnabled"],
+  backgroundCompactionEnabled: ["backgroundCompactionEnabled"],
+  mcpGatewayEnabled: ["mcpGatewayEnabled"],
+  dismissedMcpSignIns: ["dismissedMcpSignIns"],
+  disabledAgentMcpServers: ["disabledAgentMcpServers"],
+  backgroundActivity: ["backgroundActivity"],
+  automaticGitFetchInterval: ["backgroundActivity"],
+  providerHealthRefreshInterval: ["backgroundActivity"],
+  backgroundActivityProfile: ["backgroundActivity"],
+  defaultTheme: ["defaultTheme"],
+  defaultThemeSetAt: ["defaultThemeSetAt"],
+  defaultAppearance: ["defaultAppearance"],
+  defaultAppearanceSetAt: ["defaultAppearanceSetAt"],
+  environmentIcon: ["environmentIcon"],
+  environmentName: ["environmentName"],
+  defaultThreadEnvMode: ["defaultThreadEnvMode"],
+  newWorktreesStartFromOrigin: ["newWorktreesStartFromOrigin"],
+  worktreeSubmodules: ["worktreeSubmodules"],
+  addProjectBaseDirectory: ["addProjectBaseDirectory"],
+  ghqCloneLayout: ["ghqCloneLayout"],
+  textGenerationModelSelection: ["textGenerationModelSelection"],
+  threadTitleInstructions: ["threadTitleInstructions"],
+  branchNamingMode: ["branchNamingMode"],
+  branchNamePrefix: ["branchNamePrefix"],
+  branchNameInstructions: ["branchNameInstructions"],
+  removeAgentCreditsOnMerge: ["removeAgentCreditsOnMerge"],
+  sourceControlWritingStyle: ["sourceControlWritingStyle"],
+  sourceControlWriterModelSelection: ["sourceControlWriterModelSelection"],
+  reviewGuidesEnabled: ["reviewGuidesEnabled"],
+  reviewGuideModelSelection: ["reviewGuideModelSelection"],
+  reviewGuideInstructions: ["reviewGuideInstructions"],
+  pullRequestMergeMethod: ["pullRequestMergeMethod"],
+  observability: ["observability"],
+  sourceControlHosts: ["sourceControlHosts"],
+  offeredSourceControlProviders: ["offeredSourceControlProviders"],
+  providerInstances: ["providerInstances"],
+  providerPools: ["providerPools"],
+  usageLimitSources: ["usageLimitSources"],
+  textGenerators: ["textGenerators"],
+  secretProviders: ["secretProviders"],
+  usageHistoryRetentionDays: ["usageHistoryRetentionDays"],
+  usagePriceOverrides: ["usagePriceOverrides"],
+  usageModelAliases: ["usageModelAliases"],
+  mcpServers: ["mcpServers"],
+  removeProjectMcpServer: ["projectSettingsOverrides"],
+  disabledSkills: ["disabledSkills"],
+} as const satisfies {
+  readonly [K in keyof ServerSettingsPatch]-?: ReadonlyArray<keyof ServerSettings>;
+};
+
+export function serverSettingsKeysForPatch(
+  patch: ServerSettingsPatch,
+): ReadonlySet<keyof ServerSettings> {
+  const keys = new Set<keyof ServerSettings>();
+  for (const patchKey of Object.keys(patch) as Array<keyof ServerSettingsPatch>) {
+    if (patch[patchKey] === undefined) continue;
+    const mapped = SERVER_SETTINGS_PATCH_TARGET_KEYS[patchKey];
+    if (mapped !== undefined) {
+      for (const targetKey of mapped) {
+        keys.add(targetKey);
+      }
+    }
+  }
+  return keys;
+}
+
 export const CLIENT_SETTINGS_SYNC = {
   // Portable desktop client preferences (synced)
   diffColorScheme: "shared",
@@ -320,8 +464,9 @@ export const CLIENT_SETTINGS_SYNC = {
   language: "shared",
   wordWrap: "shared",
   mathRenderingEnabled: "shared",
+  sendShortcut: "shared",
 
-  // Device-local (never synced — 35 fields)
+  // Device-local (never synced — 34 fields)
   // Kept device-local so profile sync cannot remotely toggle outbound IP/weather requests or break older servers.
   sidebarSkyWeatherEnabled: "local",
   sidebarSkyWeatherLocation: "local",
@@ -348,7 +493,6 @@ export const CLIENT_SETTINGS_SYNC = {
   onboardingCompletedAt: "local",
   labsWarningAccepted: "local",
   pullRequestMergeMethodOverrides: "local",
-  sendShortcut: "local",
   voiceMicrophone: "local",
   voiceMicrophones: "local",
   voiceShortcutMode: "local",
@@ -575,6 +719,8 @@ export const ProfileSyncStatus = Schema.Struct({
   coverage: Schema.optionalKey(ProfileSyncCoverage),
   relayUsable: Schema.optionalKey(Schema.Boolean),
   relayUnusableReason: Schema.optionalKey(Schema.String),
+  /** Monotonic local ledger feed sequence (`nextFeedSeq - 1`), used by clients to trigger event-driven pipe sync. */
+  feedSeq: Schema.optionalKey(NonNegativeInt),
 });
 export type ProfileSyncStatus = typeof ProfileSyncStatus.Type;
 

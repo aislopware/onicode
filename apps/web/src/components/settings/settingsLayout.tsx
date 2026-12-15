@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
+import { machineOverrideMatchesServerSettingKey } from "@onicode/client-runtime/state/profileSyncHealth";
 import { AsyncResult } from "effect/reactivity";
 import { SettingsGroup } from "./SettingsGroup";
 import {
@@ -486,9 +487,8 @@ export function SettingsRow({
     machineOverridesResults.some((result) => {
       const overrides = AsyncResult.getOrElse(result, () => null)?.overrides;
       return (
-        overrides?.some(
-          (record) =>
-            record.ns === "settings" && settingKeys.some((key) => record.key === String(key)),
+        overrides?.some((record) =>
+          settingKeys.some((key) => machineOverrideMatchesServerSettingKey(record, String(key))),
         ) ?? false
       );
     });

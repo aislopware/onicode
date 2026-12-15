@@ -9254,7 +9254,8 @@
   "43bf8f748f083289": "Przejdź do następnego obszaru workspace",
   "b67bb846c01caafa": "Przejdź do poprzedniego obszaru workspace",
   "534ca1f3a56c84db": "Otwórz ustawienia",
-  "e6dd551661925f09": [["profile"], " · ", ["peers"], " połączono"],
+  "682d297e59457ed8": [["profile"], " · ", ["reachable"], "/", ["total"], " dostępnych maszyn"],
+  "a0332660060b1512": [["profile"], " · 1 maszyna"],
   "6417f116a1e36ea4": "Zarządzaj zsynchronizowanymi komputerami i ustawieniami profilu",
   "0126f4b43b8300da": "Synchronizacja: Stan",
   "1dcd675544052ac0": "Synchronizacja: Przejrzyj elementy wymagające uwagi",
@@ -14335,6 +14336,18 @@
   "46f3ce2313cc1fbf": "Powiąż z wątkiem",
   "3891abbe6d922b98": "Odwiąż od wątku",
   "01f7169b86ed1667": "Zatwierdzenie zmiany instrukcji",
+  "9d215baa73f22369": [
+    "Zmienić zsynchronizowane instrukcje na wszystkich Twoich urządzeniach (przez ",
+    ["environment"],
+    ")?"
+  ],
+  "686d38f95ec38d77": "Zmienić zsynchronizowane instrukcje na wszystkich Twoich urządzeniach?",
+  "c91b372b597bc44d": "Zmienić zsynchronizowane instrukcje repozytorium na wszystkich Twoich urządzeniach?",
+  "39fddc8bec6890ed": [
+    "Zmienić zsynchronizowane instrukcje repozytorium dla ",
+    ["project"],
+    " na wszystkich Twoich urządzeniach?"
+  ],
   "3645a1cab6073fae": [
     "Zmienić Twoje instrukcje dla wszystkich projektów na ",
     ["environment"],
@@ -24469,7 +24482,7 @@
   "b9335af9a76bb439": [["reachable"], "/", ["total"], " maszyn osiągalnych"],
   "062d35b77066ccc5": "1 maszyna",
   "1e09bda1a46f3985": "Zakres synchronizacji",
-  "a0e0096977bb9611": [
+  "c6e165122cae340f": [
     ["bound"],
     " z ",
     ["totalRepos"],
@@ -24477,10 +24490,15 @@
     ["synced"],
     " z ",
     ["totalNotes"],
-    " notatek zsynchronizowanych"
+    " notatek zsynchronizowanych · ",
+    ["syncedInstructions"],
+    " z ",
+    ["totalInstructions"],
+    " instrukcji zsynchronizowanych"
   ],
   "d83089669a5cd9ca": [["count"], " ze zmienionym remote"],
-  "8b276c8eecc61ac3": [["count"], " wstrzymanych"],
+  "60159d7e799bf746": [["count"], " wstrzymanych notatek"],
+  "92e642e8d5f339e5": [["count"], " wstrzymanych instrukcji"],
   "a8fcd117cea78144": [["count"], " zaszyfrowanych"],
   "bbbe435fa85cb367": "Szyfrowane end-to-end kluczem każdej maszyny. Synchronizuje klucze API i tokeny OAuth dostawców, nagłówki/env i logowania OAuth MCP, tokeny kontroli wersji oraz klucze głosowe. Logowania Claude CLI pozostają w pęku kluczy systemu.",
   "090209815d74f169": "Komputery w tym profilu",

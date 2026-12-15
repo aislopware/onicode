@@ -8341,7 +8341,8 @@
   "43bf8f748f083289": "Activer la zone de travail suivante",
   "b67bb846c01caafa": "Activer la zone de travail précédente",
   "534ca1f3a56c84db": "Ouvrir les paramètres",
-  "e6dd551661925f09": [["profile"], " · ", ["peers"], " connectés"],
+  "682d297e59457ed8": [["profile"], " · ", ["reachable"], "/", ["total"], " machines joignables"],
+  "a0332660060b1512": [["profile"], " · 1 machine"],
   "6417f116a1e36ea4": "Gérer les machines synchronisées et les paramètres du profil",
   "0126f4b43b8300da": "Synchronisation : État",
   "1dcd675544052ac0": "Synchronisation : Examiner les éléments en attente",
@@ -13168,6 +13169,18 @@
   "46f3ce2313cc1fbf": "Associer au fil",
   "3891abbe6d922b98": "Dissocier du fil",
   "01f7169b86ed1667": "Approbation d’une modification des instructions",
+  "9d215baa73f22369": [
+    "Modifier vos instructions synchronisées sur toutes vos machines (via ",
+    ["environment"],
+    ") ?"
+  ],
+  "686d38f95ec38d77": "Modifier vos instructions synchronisées sur toutes vos machines ?",
+  "c91b372b597bc44d": "Modifier vos instructions de dépôt synchronisées sur toutes vos machines ?",
+  "39fddc8bec6890ed": [
+    "Modifier vos instructions de dépôt synchronisées pour ",
+    ["project"],
+    " sur toutes vos machines ?"
+  ],
   "3645a1cab6073fae": [
     "Modifier vos instructions pour tous les projets sur ",
     ["environment"],
@@ -22859,7 +22872,7 @@
   "b9335af9a76bb439": [["reachable"], "/", ["total"], " machines joignables"],
   "062d35b77066ccc5": "1 machine",
   "1e09bda1a46f3985": "Couverture de synchronisation",
-  "a0e0096977bb9611": [
+  "c6e165122cae340f": [
     ["bound"],
     " sur ",
     ["totalRepos"],
@@ -22867,10 +22880,15 @@
     ["synced"],
     " sur ",
     ["totalNotes"],
-    " notes synchronisées"
+    " notes synchronisées · ",
+    ["syncedInstructions"],
+    " sur ",
+    ["totalInstructions"],
+    " instructions synchronisées"
   ],
   "d83089669a5cd9ca": [["count"], " distant modifié"],
-  "8b276c8eecc61ac3": [["count"], " en attente"],
+  "60159d7e799bf746": [["count"], " notes en attente"],
+  "92e642e8d5f339e5": [["count"], " instructions en attente"],
   "a8fcd117cea78144": [["count"], " chiffrés"],
   "bbbe435fa85cb367": "Chiffré de bout en bout avec la clé de chaque machine. Synchronise les clés API et jetons OAuth des fournisseurs, en-têtes/env et connexions OAuth MCP, jetons Git et clés vocales. Les connexions Claude CLI restent dans le trousseau système de chaque machine.",
   "090209815d74f169": "Machines dans ce profil",

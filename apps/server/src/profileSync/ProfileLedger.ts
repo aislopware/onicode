@@ -260,6 +260,8 @@ export interface AuthorBatchItem {
   readonly blobHashes?: ReadonlyArray<string>;
   readonly incrementPurgeGen?: boolean;
   readonly forceNewHlc?: boolean;
+  /** When true, skips authoring atomically inside the SQLite transaction if any row (live or tombstoned) already exists. */
+  readonly absentOnly?: boolean;
 }
 
 export type SignPubKeyResolver = (memberId: ProfileMemberId) => Uint8Array | string | null;
@@ -1980,6 +1982,12 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
           detail: `Member ${profile.memberId} is not active in the profile roster.`,
         });
       }
+    }
+
+    // Enforce absent-only writes atomically inside the transaction so concurrent inbound merges
+    // cannot race between a caller's pre-check and authorBatch.
+    if (item.absentOnly === true && existing !== null) {
+      return { entry: existing, nextProfile: profile, mutated: false };
     }
 
     // Skip minting a fresh HLC when re-saving identical content so restarts never clobber remote edits.

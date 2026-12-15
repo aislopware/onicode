@@ -4,7 +4,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
-import * as ProfileSyncService from "../profileSync/ProfileSyncService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { SkillStore } from "./SkillStore.ts";
@@ -38,23 +37,9 @@ const writeSkillSwitch = Effect.fnUntraced(
     const others = current.disabledSkills.filter(
       (name) => name.toLowerCase() !== input.name.toLowerCase(),
     );
-    const updated = yield* settings.updateSettings({
+    return yield* settings.updateSettings({
       disabledSkills: input.enabled ? others : [...others, input.name].toSorted(),
     });
-    const profileSyncOpt = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
-    if (Option.isSome(profileSyncOpt)) {
-      yield* profileSyncOpt.value
-        .publishLocalSettingsChange({
-          userSettings: updated,
-          explicitlyChangedKeys: new Set(["disabledSkills"]),
-        })
-        .pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Failed to publish disabledSkills switch to profile sync", { error }),
-          ),
-        );
-    }
-    return updated;
   },
   Effect.mapError(
     (cause) => new SkillsError({ reason: "io", message: "Couldn't save the skill switch.", cause }),

@@ -8179,7 +8179,8 @@
   "43bf8f748f083289": "Focus Next Workspace Area",
   "b67bb846c01caafa": "Focus Previous Workspace Area",
   "534ca1f3a56c84db": "Open settings",
-  "e6dd551661925f09": [["profile"], " · ", ["peers"], " connected"],
+  "682d297e59457ed8": [["profile"], " · ", ["reachable"], "/", ["total"], " machines reachable"],
+  "a0332660060b1512": [["profile"], " · 1 machine"],
   "6417f116a1e36ea4": "Manage synced machines and profile settings",
   "0126f4b43b8300da": "Sync: Status",
   "1dcd675544052ac0": "Sync: Review Attention Items",
@@ -12942,6 +12943,18 @@
   "46f3ce2313cc1fbf": "Link to thread",
   "3891abbe6d922b98": "Unlink from thread",
   "01f7169b86ed1667": "Instructions change approval",
+  "9d215baa73f22369": [
+    "Change your synced instructions across all your machines (via ",
+    ["environment"],
+    ")?"
+  ],
+  "686d38f95ec38d77": "Change your synced instructions across all your machines?",
+  "c91b372b597bc44d": "Change your synced repository instructions across all your machines?",
+  "39fddc8bec6890ed": [
+    "Change your synced repository instructions for ",
+    ["project"],
+    " across all your machines?"
+  ],
   "3645a1cab6073fae": ["Change your instructions for every project on ", ["environment"], "?"],
   "9c4a2d52b8680a8d": ["Change your instructions for this project on ", ["environment"], "?"],
   "f85a63fa388698a4": ["Change your instructions for ", ["project"], " on ", ["environment"], "?"],
@@ -22496,7 +22509,7 @@
   "b9335af9a76bb439": [["reachable"], "/", ["total"], " machines reachable"],
   "062d35b77066ccc5": "1 machine",
   "1e09bda1a46f3985": "Sync coverage",
-  "a0e0096977bb9611": [
+  "c6e165122cae340f": [
     ["bound"],
     " of ",
     ["totalRepos"],
@@ -22504,10 +22517,15 @@
     ["synced"],
     " of ",
     ["totalNotes"],
-    " notes synced"
+    " notes synced · ",
+    ["syncedInstructions"],
+    " of ",
+    ["totalInstructions"],
+    " instructions synced"
   ],
   "d83089669a5cd9ca": [["count"], " remote changed"],
-  "8b276c8eecc61ac3": [["count"], " held"],
+  "60159d7e799bf746": [["count"], " notes held"],
+  "92e642e8d5f339e5": [["count"], " instructions held"],
   "a8fcd117cea78144": [["count"], " encrypted"],
   "bbbe435fa85cb367": "End-to-end encrypted with each machine's key. Syncs provider API keys and OAuth tokens, MCP headers/env and OAuth sign-ins, source control tokens, and voice keys. Claude CLI logins stay in each machine's OS keychain.",
   "090209815d74f169": "Machines in this profile",

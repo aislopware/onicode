@@ -1,7 +1,23 @@
-import { ProfileId } from "@onicode/contracts";
+import { ProfileId, ProfileSyncError } from "@onicode/contracts";
+import * as Cause from "effect/Cause";
 import { describe, expect, it } from "vite-plus/test";
 
-import { sameClientSyncShadow } from "./clientPrefsSync";
+import { isInvalidClientPrefCause, sameClientSyncShadow } from "./clientPrefsSync";
+
+describe("isInvalidClientPrefCause", () => {
+  it("matches ProfileSyncError(invalid_input) from older servers rejecting new shared keys", () => {
+    const err = new ProfileSyncError({
+      reason: "invalid_input",
+      detail: 'Client preference "sendShortcut" is machine-local and cannot be synced.',
+    });
+    expect(isInvalidClientPrefCause(Cause.fail(err))).toBe(true);
+    expect(
+      isInvalidClientPrefCause(
+        Cause.fail(new ProfileSyncError({ reason: "not_in_profile", detail: "Not joined." })),
+      ),
+    ).toBe(false);
+  });
+});
 
 describe("sameClientSyncShadow", () => {
   const profileId = ProfileId.make("profile-1");

@@ -39,6 +39,11 @@ export const profileSyncMembersListAtom = environmentAtomList(
   (environmentId) => profileSyncEnvironment.members({ environmentId, input: {} }),
 );
 
+export const profileSyncMachineOverridesListAtom = environmentAtomList(
+  "profile-sync:machine-overrides-list",
+  (environmentId) => profileSyncEnvironment.machineOverrides({ environmentId, input: {} }),
+);
+
 const profileSyncApprovePermissionsFamily = Atom.family((cacheKey: string) => {
   const [ns, key, idsKey] = JSON.parse(cacheKey) as readonly [string, string, string];
   const ids = idsKey === "" ? [] : (idsKey.split("\n") as EnvironmentId[]);

@@ -957,7 +957,7 @@ function SyncedMachinesBody({
                   description={
                     <span className="flex flex-wrap items-center gap-1.5 tabular-nums">
                       <span>
-                        {gt`${{ bound: status.coverage.repos.bound }} of ${{ totalRepos: status.coverage.repos.bound + status.coverage.repos.unbound }} repositories linked · ${{ synced: status.coverage.notes.synced }} of ${{ totalNotes: status.coverage.notes.synced + status.coverage.notes.local + status.coverage.notes.held }} notes synced`}
+                        {gt`${{ bound: status.coverage.repos.bound }} of ${{ totalRepos: status.coverage.repos.bound + status.coverage.repos.unbound }} repositories linked · ${{ synced: status.coverage.notes.synced }} of ${{ totalNotes: status.coverage.notes.synced + status.coverage.notes.local + status.coverage.notes.held }} notes synced · ${{ syncedInstructions: status.coverage.instructions.synced }} of ${{ totalInstructions: status.coverage.instructions.synced + status.coverage.instructions.local + status.coverage.instructions.held }} instructions synced`}
                       </span>
                       {status.coverage.repos.remoteChanged > 0 ? (
                         <Badge size="sm" variant="warning">
@@ -966,7 +966,12 @@ function SyncedMachinesBody({
                       ) : null}
                       {status.coverage.notes.held > 0 ? (
                         <Badge size="sm" variant="secondary">
-                          {gt`${{ count: status.coverage.notes.held }} held`}
+                          {gt`${{ count: status.coverage.notes.held }} notes held`}
+                        </Badge>
+                      ) : null}
+                      {status.coverage.instructions.held > 0 ? (
+                        <Badge size="sm" variant="secondary">
+                          {gt`${{ count: status.coverage.instructions.held }} instructions held`}
                         </Badge>
                       ) : null}
                     </span>

@@ -10,6 +10,7 @@ import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as AgentInstructions from "../persistence/AgentInstructions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProfileSyncService from "../profileSync/ProfileSyncService.ts";
 import * as InstructionsProposals from "./InstructionsProposals.ts";
 import * as InstructionsService from "./InstructionsService.ts";
 
@@ -28,6 +29,7 @@ const withAnswers = <A, E, R>(
     withdrawn: Ref.Ref<ReadonlyArray<string>>,
   ) => Effect.Effect<A, E, R>,
   meanwhile: Effect.Effect<void, never, InstructionsService.InstructionsService> = Effect.void,
+  extraLayer: Layer.Layer<never> = Layer.empty,
 ) =>
   Effect.gen(function* () {
     const cards = yield* Ref.make<ReadonlyArray<HubConfirmation>>([]);
@@ -62,6 +64,7 @@ const withAnswers = <A, E, R>(
         InstructionsProposals.layer.pipe(
           Layer.provideMerge(registry),
           Layer.provideMerge(services),
+          Layer.provideMerge(extraLayer),
         ),
       ),
     );
@@ -359,4 +362,61 @@ it.effect(
         assert.deepEqual(yield* Ref.get(withdrawn), [shown[1]?.key ?? "", shown[2]?.key ?? ""]);
       }).pipe(Effect.provide(layer));
     }),
+);
+
+it.effect(
+  "proposes synced shared instructions with legacy card.scope and optional syncedScope when ProfileSync is active",
+  () => {
+    const activeProfileSyncLayer = Layer.succeed(ProfileSyncService.ProfileSyncService, {
+      isActive: Effect.succeed(true),
+      publishLocalSharedInstruction: () => Effect.succeed({ published: true }),
+    } as unknown as ProfileSyncService.ProfileSyncService["Service"]);
+    return withAnswers(
+      "accept",
+      (cards) =>
+        Effect.gen(function* () {
+          const proposals = yield* InstructionsProposals.InstructionsProposals;
+          const instructions = yield* InstructionsService.InstructionsService;
+          const result = yield* proposals.propose({
+            threadId,
+            runId,
+            scope: environment,
+            syncedScope: "shared",
+            text: "Always prefer Effect services.",
+            reason: "Applies across all synced machines.",
+          });
+          assert.strictEqual(result.status, "approved");
+
+          const shown = yield* Ref.get(cards);
+          assert.strictEqual(shown.length, 1);
+          assert.strictEqual(shown[0]?.instructionsProposal?.scope, "environment");
+          assert.strictEqual(shown[0]?.instructionsProposal?.syncedScope, "shared");
+          assert.include(shown[0]?.prompt ?? "", "all your synced machines");
+
+          const read = yield* instructions.read({});
+          assert.strictEqual(read.shared?.text, "Always prefer Effect services.");
+          assert.strictEqual(read.environment.text, "");
+        }),
+      Effect.void,
+      activeProfileSyncLayer as unknown as Layer.Layer<never>,
+    );
+  },
+);
+
+it.effect("rejects synced shared instruction proposals when ProfileSync is inactive", () =>
+  withAnswers("accept", () =>
+    Effect.gen(function* () {
+      const proposals = yield* InstructionsProposals.InstructionsProposals;
+      const error = yield* proposals
+        .propose({
+          threadId,
+          runId,
+          scope: environment,
+          syncedScope: "shared",
+          text: "Should not write without active sync.",
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(error.reason, "not_bound");
+    }),
+  ),
 );

@@ -1037,4 +1037,36 @@ describe("sync profile leader selection", () => {
       cleanPeer.environmentId,
     ]);
   });
+
+  it("maps synthetic model preference patch ops and checks non-settings machine override namespaces", () => {
+    const profileA = ProfileId.make("profile-a");
+    const overriddenPeer = environment("OverriddenFavs");
+    const cleanPeer = environment("CleanFavs");
+    const envs = [overriddenPeer, cleanPeer];
+    const scopeAll = resolveSettingsScope({}, [], envs);
+    const claudeId = ProviderInstanceId.make("claudeAgent");
+
+    const plan = planScopedSettingsPatch(
+      scopeAll,
+      envs,
+      {
+        setModelFavorites: [{ provider: claudeId, model: "claude-opus-5-5", favorite: true }],
+      },
+      {
+        profileIdByEnvironment: new Map<EnvironmentId, ProfileId | null>([
+          [overriddenPeer.environmentId, profileA],
+          [cleanPeer.environmentId, profileA],
+        ]),
+        writableEnvironmentIds: new Set([overriddenPeer.environmentId, cleanPeer.environmentId]),
+        machineOverridesByEnvironment: new Map([
+          [overriddenPeer.environmentId, new Set([`model-favorite/${claudeId}/claude-opus-5-5`])],
+          [cleanPeer.environmentId, new Set()],
+        ]),
+      },
+    );
+
+    expect(plan.serverWrites.map((write) => write.environmentId)).toEqual([
+      cleanPeer.environmentId,
+    ]);
+  });
 });

@@ -170,6 +170,7 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
       'isOrchestratorMcpFailure(error) && error.code !== "orchestration_error",',
       "orchestration_error",
     ],
+    ["The project's linked repository changed before thi", "conflict"],
     ['code: error.changed === true ? "conflict" : "orchestration_error"', "orchestration_error"],
     [': error.reason === "conflict" ? "conflict"', "conflict"],
     ['? "conflict" : error.reason === "too_large"', "conflict"],

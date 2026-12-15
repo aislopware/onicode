@@ -748,7 +748,8 @@ export const profileSyncBackfill = counter(
   "Profile sync backfill outcomes by namespace.",
   {
     ns: ["memory", "instructions", "settings", "repo_settings", "repo_exec", "other"],
-    outcome: ["authored", "present", "tombstoned", "held", "failed"],
+    // Use "written" (not "authored") so Sentry's `auth` substring scrubber never replaces it with "[Filtered]".
+    outcome: ["written", "present", "tombstoned", "held", "failed"],
   },
 );
 

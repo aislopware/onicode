@@ -21,6 +21,7 @@ import {
   ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
+  serverSettingsKeysForPatch,
   type ManagedPolicySummary,
   globalIdleCompaction,
   withIdleCompaction,
@@ -504,6 +505,127 @@ function patchAsStoredForVetting(
   return next;
 }
 
+export type ServerSettingsWriteOrigin = "user" | "sync" | "migration" | "internal";
+
+export interface ServerSettingsWriteOptions {
+  readonly origin?: ServerSettingsWriteOrigin;
+  readonly clientSupportsProfileSync?: boolean;
+}
+
+export interface ServerSettingsMutationEvent {
+  readonly before: ServerSettings;
+  readonly after: ServerSettings;
+  /** Pre-policy-overlay settings with secrets materialized, for credential sync publishing. */
+  readonly materializedAfter?: ServerSettings;
+  /** Effective settings matching `getSettings` (materialized + policy overlays), for replay staleness checks. */
+  readonly effectiveAfter?: ServerSettings;
+  readonly patch: ServerSettingsPatch;
+  readonly origin: ServerSettingsWriteOrigin;
+  readonly clientSupportsProfileSync?: boolean;
+  readonly changedTopLevelKeys: ReadonlySet<string>;
+}
+
+const makeMutationHookDispatcher = Effect.gen(function* () {
+  const mutationHooks = new Set<(event: ServerSettingsMutationEvent) => Effect.Effect<void>>();
+  const hookQueue: Array<{
+    readonly event: ServerSettingsMutationEvent;
+    readonly done: Deferred.Deferred<void>;
+  }> = [];
+  const hookDrainSemaphore = yield* Semaphore.make(1);
+
+  const registerMutationHook = (
+    hook: (event: ServerSettingsMutationEvent) => Effect.Effect<void>,
+  ) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        mutationHooks.add(hook);
+      }),
+      () =>
+        Effect.sync(() => {
+          mutationHooks.delete(hook);
+        }),
+    );
+
+  // Must be called while holding `writeSemaphore` so queue order matches commit order.
+  const enqueue = Effect.fnUntraced(function* (event: ServerSettingsMutationEvent) {
+    if (
+      mutationHooks.size === 0 ||
+      event.origin === "sync" ||
+      event.origin === "internal" ||
+      event.changedTopLevelKeys.size === 0
+    ) {
+      return null;
+    }
+    const done = yield* Deferred.make<void>();
+    hookQueue.push({ event, done });
+    return done;
+  });
+
+  const drainAndAwait = Effect.fnUntraced(function* (done: Deferred.Deferred<void> | null) {
+    if (done === null) return;
+    yield* Effect.uninterruptible(
+      hookDrainSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          while (hookQueue.length > 0) {
+            const item = hookQueue.shift()!;
+            yield* Effect.forEach(
+              Array.from(mutationHooks),
+              (hook) =>
+                hook(item.event).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Server settings mutation hook failed", { cause }),
+                  ),
+                ),
+              { discard: true },
+            );
+            yield* Deferred.succeed(item.done, undefined);
+          }
+        }),
+      ),
+    );
+    yield* Deferred.await(done);
+  });
+
+  return { registerMutationHook, enqueue, drainAndAwait } as const;
+});
+
+const computeChangedTopLevelKeys = (
+  before: ServerSettings,
+  after: ServerSettings,
+  patch: ServerSettingsPatch,
+  origin: ServerSettingsWriteOrigin,
+  mutation?: ProviderInstanceMutation,
+): { readonly keys: ReadonlySet<string>; readonly effectiveOrigin: ServerSettingsWriteOrigin } => {
+  const changed = new Set<string>();
+  for (const key of Object.keys(ServerSettings.fields) as Array<keyof ServerSettings>) {
+    if (
+      !Equal.equals(before[key], after[key]) &&
+      !NodeUtil.isDeepStrictEqual(before[key], after[key])
+    ) {
+      changed.add(key);
+    }
+  }
+  const definedPatchKeys = (Object.keys(patch) as Array<keyof ServerSettingsPatch>).filter(
+    (key) => patch[key] !== undefined,
+  );
+  const isMigrateOnlyPatch =
+    definedPatchKeys.length === 1 && definedPatchKeys[0] === "migrateModelPreferences";
+  const effectiveOrigin: ServerSettingsWriteOrigin =
+    origin === "user" && isMigrateOnlyPatch ? "migration" : origin;
+  if (effectiveOrigin !== "migration") {
+    for (const targetKey of serverSettingsKeysForPatch(patch)) {
+      changed.add(targetKey);
+    }
+    if (mutation !== undefined) {
+      changed.add("providerInstances");
+      if (mutation.operation === "remove") {
+        changed.add("providerPools");
+      }
+    }
+  }
+  return { keys: changed, effectiveOrigin };
+};
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -518,17 +640,20 @@ export class ServerSettingsService extends Context.Service<
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
+      options?: ServerSettingsWriteOptions,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateProviderInstance: (
       mutation: ProviderInstanceMutation,
       patch?: ServerSettingsPatch,
+      options?: ServerSettingsWriteOptions,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     /** Sets keys of one project's stored overrides, atomically with other writes; null removes one. */
     readonly updateProjectSettingsOverride: (
       projectId: ProjectId,
       changes: ProjectSettingsOverrideChanges,
+      options?: ServerSettingsWriteOptions,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
@@ -536,11 +661,20 @@ export class ServerSettingsService extends Context.Service<
       projectId: ProjectId,
       name: McpServerName,
       server: McpServerProjectOverride | null,
+      options?: ServerSettingsWriteOptions,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly withSettingsSnapshot: <A, E, R>(
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | ServerSettingsError, R>;
+
+    /**
+     * Registers a scoped post-write hook invoked synchronously after each committed settings
+     * mutation (outside the write lock). Used by ProfileSync as the single publishing choke point.
+     */
+    readonly registerMutationHook?: (
+      hook: (event: ServerSettingsMutationEvent) => Effect.Effect<void>,
+    ) => Effect.Effect<void, never, Scope.Scope>;
 
     readonly streamChanges: Stream.Stream<ServerSettings>;
 
@@ -572,63 +706,113 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   });
   const currentSettingsRef = yield* Ref.make<ServerSettings>(initialSettings);
   const writeSemaphore = yield* Semaphore.make(1);
+  const hookDispatcher = yield* makeMutationHookDispatcher;
+  const registerMutationHook = hookDispatcher.registerMutationHook;
   const toTestEffective = (settings: ServerSettings): ServerSettings => ({
     ...resolveTextGenerationProvider(settings),
     linkedEnvironmentsEnabled: managedPolicy?.limits?.linkedEnvironments !== false,
   });
   const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(toTestEffective));
 
-  const updateTestSettings = (
+  const updateTestSettings = Effect.fn("ServerSettings.updateTestSettings")(function* (
+    patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
-  ): Effect.Effect<ServerSettings, ServerSettingsError> =>
-    writeSemaphore.withPermits(1)(
-      Ref.get(currentSettingsRef).pipe(
-        Effect.flatMap(update),
-        Effect.flatMap(normalizeServerSettings),
-        Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
-        Effect.map(toTestEffective),
-      ),
+    options?: ServerSettingsWriteOptions,
+    mutation?: ProviderInstanceMutation,
+  ) {
+    const outcome = yield* writeSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const before = yield* Ref.get(currentSettingsRef);
+        const updated = yield* update(before);
+        const after = yield* normalizeServerSettings(updated);
+        const resolved = toTestEffective(after);
+        return yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            yield* Ref.set(currentSettingsRef, after);
+            const { keys, effectiveOrigin } = computeChangedTopLevelKeys(
+              before,
+              after,
+              patch,
+              options?.origin ?? "user",
+              mutation,
+            );
+            const hookDone = yield* hookDispatcher.enqueue({
+              before,
+              after,
+              materializedAfter: after,
+              effectiveAfter: resolved,
+              patch,
+              origin: effectiveOrigin,
+              ...(options?.clientSupportsProfileSync !== undefined
+                ? { clientSupportsProfileSync: options.clientSupportsProfileSync }
+                : {}),
+              changedTopLevelKeys: keys,
+            });
+            return { resolved, hookDone };
+          }),
+        );
+      }),
     );
+    yield* Effect.uninterruptible(hookDispatcher.drainAndAwait(outcome.hookDone));
+    return outcome.resolved;
+  });
 
   return {
     managedPolicy,
     start: Effect.void,
     ready: Effect.void,
     getSettings,
-    updateSettings: (patch) =>
-      updateTestSettings((currentSettings) =>
-        Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+    updateSettings: (patch, options) =>
+      updateTestSettings(
+        patch,
+        (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+        options,
       ),
-    updateProviderInstance: (mutation, patch = {}) =>
-      updateTestSettings((currentSettings) =>
-        Effect.gen(function* () {
-          yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
-          const patched = applyServerSettingsPatch(currentSettings, patch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+    updateProviderInstance: (mutation, patch = {}, options) =>
+      updateTestSettings(
+        patch,
+        (currentSettings) =>
+          Effect.gen(function* () {
+            yield* ensureProviderInstanceMutationAllowed(
+              currentSettings,
+              mutation,
+              "test settings",
+            );
+            const patched = applyServerSettingsPatch(currentSettings, patch);
+            return applyProviderInstanceMutation(patched, mutation);
+          }),
+        options,
+        mutation,
       ),
-    updateProjectSettingsOverride: (projectId, changes) =>
-      updateTestSettings((currentSettings) =>
-        Effect.succeed(
-          applyServerSettingsPatch(
-            currentSettings,
-            projectOverridePatches(currentSettings, projectId, changes)?.apply ?? {},
+    updateProjectSettingsOverride: (projectId, changes, options) =>
+      updateTestSettings(
+        { projectSettingsOverrides: {} },
+        (currentSettings) =>
+          Effect.succeed(
+            applyServerSettingsPatch(
+              currentSettings,
+              projectOverridePatches(currentSettings, projectId, changes)?.apply ?? {},
+            ),
           ),
-        ),
+        options,
       ),
-    updateProjectMcpServer: (projectId, name, server) =>
-      updateTestSettings((currentSettings) =>
-        Effect.succeed(
-          applyServerSettingsPatch(
-            currentSettings,
-            projectOverridePatches(currentSettings, projectId, {
-              mcpServers: projectMcpServersWith(currentSettings, projectId, name, server),
-            })?.apply ?? {},
+    updateProjectMcpServer: (projectId, name, server, options) =>
+      updateTestSettings(
+        { projectSettingsOverrides: {} },
+        (currentSettings) =>
+          Effect.succeed(
+            applyServerSettingsPatch(
+              currentSettings,
+              projectOverridePatches(currentSettings, projectId, {
+                mcpServers: projectMcpServersWith(currentSettings, projectId, name, server),
+              })?.apply ?? {},
+            ),
           ),
-        ),
+        options,
       ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
+    registerMutationHook,
     streamChanges: Stream.empty,
     subscribeChanges: Effect.succeed(Stream.empty),
   } satisfies ServerSettingsService["Service"];
@@ -1223,6 +1407,8 @@ const make = Effect.gen(function* () {
     linkedEnvironmentsEnabled: managedPolicy?.limits?.linkedEnvironments !== false,
   });
   const writeSemaphore = yield* Semaphore.make(1);
+  const hookDispatcher = yield* makeMutationHookDispatcher;
+  const registerMutationHook = hookDispatcher.registerMutationHook;
   const cacheKey = "settings" as const;
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
   const startedRef = yield* Ref.make(false);
@@ -1847,7 +2033,7 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const updateAndPersistSettings = (
+  const updateAndPersistSettings = Effect.fn("ServerSettings.updateAndPersistSettings")(function* (
     patchFor:
       | ServerSettingsPatch
       | ((current: ServerSettings) => {
@@ -1858,8 +2044,10 @@ const make = Effect.gen(function* () {
       current: ServerSettings,
       patch: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>,
-  ): Effect.Effect<ServerSettings, ServerSettingsError> =>
-    writeSemaphore.withPermits(1)(
+    options?: ServerSettingsWriteOptions,
+    mutation?: ProviderInstanceMutation,
+  ) {
+    const committed = yield* writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
         const { settings: current, parseFailure } = yield* reloadSettings;
         if (Option.isSome(parseFailure)) {
@@ -1877,7 +2065,12 @@ const make = Effect.gen(function* () {
                 vet: patchAsStoredForVetting(patchFor, current, managed.applyLocks(current)),
               };
         // Nothing to change: skip the file write and the change broadcast.
-        if (patches === null) return yield* getMaterializedSettings;
+        if (patches === null) {
+          return {
+            resolved: yield* getMaterializedSettings,
+            hookDone: null as Deferred.Deferred<void> | null,
+          };
+        }
         const { apply: patch, vet: vetPatch } = patches;
         // An older client echoes a reference as the redacted marker; restore it before vetting so
         // a removed provider's reference is cleared below rather than restored by persistence.
@@ -1922,7 +2115,7 @@ const make = Effect.gen(function* () {
           withoutRemovedSecretProviderReferences(current, vettedProviders.settings),
         );
         const next = yield* normalizeServerSettings(persisted.settings);
-        const resolved = yield* Effect.uninterruptibleMask(() =>
+        const committedWrite = yield* Effect.uninterruptibleMask(() =>
           Effect.gen(function* () {
             yield* bumpSecretWriteGeneration;
             const rollbackSecretChanges = yield* applySettingsSecretChanges(persisted.changes);
@@ -1941,13 +2134,38 @@ const make = Effect.gen(function* () {
               parseFailure: Option.none(),
             });
             materialized = { source: next, value: toEffective(materializedExit.value) };
-            return materialized.value;
+            yield* emitChange(materialized.value);
+            const { keys, effectiveOrigin } = computeChangedTopLevelKeys(
+              current,
+              next,
+              patch,
+              options?.origin ?? "user",
+              mutation,
+            );
+            const hookDone = yield* hookDispatcher.enqueue({
+              before: current,
+              after: next,
+              materializedAfter: materializedExit.value,
+              effectiveAfter: materialized.value,
+              patch,
+              origin: effectiveOrigin,
+              ...(options?.clientSupportsProfileSync !== undefined
+                ? { clientSupportsProfileSync: options.clientSupportsProfileSync }
+                : {}),
+              changedTopLevelKeys: keys,
+            });
+            return {
+              resolved: materialized.value,
+              hookDone,
+            };
           }).pipe(Effect.ensuring(bumpSecretWriteGeneration)),
         );
-        yield* emitChange(resolved);
-        return resolved;
+        return committedWrite;
       }),
     );
+    yield* Effect.uninterruptible(hookDispatcher.drainAndAwait(committed.hookDone));
+    return committed.resolved;
+  });
 
   const withSettingsSnapshot: ServerSettingsService["Service"]["withSettingsSnapshot"] = (use) =>
     writeSemaphore.withPermits(1)(getMaterializedSettings.pipe(Effect.flatMap(use)));
@@ -2125,35 +2343,45 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    updateSettings: (patch) =>
-      updateAndPersistSettings(patch, (current) =>
-        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          Effect.as(applyServerSettingsPatch(current, patch)),
-        ),
+    updateSettings: (patch, options) =>
+      updateAndPersistSettings(
+        patch,
+        (current) =>
+          ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+            Effect.as(applyServerSettingsPatch(current, patch)),
+          ),
+        options,
       ),
-    updateProjectSettingsOverride: (projectId, changes) =>
+    updateProjectSettingsOverride: (projectId, changes, options) =>
       updateAndPersistSettings(
         (current) => projectOverridePatches(current, projectId, changes),
         (current, patch) => Effect.succeed(applyServerSettingsPatch(current, patch)),
+        options,
       ),
-    updateProviderInstance: (mutation, patch = {}) =>
-      updateAndPersistSettings(patch, (current) =>
-        Effect.gen(function* () {
-          yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
-          yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const patched = applyServerSettingsPatch(current, patch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+    updateProviderInstance: (mutation, patch = {}, options) =>
+      updateAndPersistSettings(
+        patch,
+        (current) =>
+          Effect.gen(function* () {
+            yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
+            yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
+            const patched = applyServerSettingsPatch(current, patch);
+            return applyProviderInstanceMutation(patched, mutation);
+          }),
+        options,
+        mutation,
       ),
-    updateProjectMcpServer: (projectId, name, server) =>
+    updateProjectMcpServer: (projectId, name, server, options) =>
       updateAndPersistSettings(
         (current) =>
           projectOverridePatches(current, projectId, {
             mcpServers: projectMcpServersWith(current, projectId, name, server),
           }),
         (current, patch) => Effect.succeed(applyServerSettingsPatch(current, patch)),
+        options,
       ),
     withSettingsSnapshot,
+    registerMutationHook,
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);
     },
