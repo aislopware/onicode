@@ -107,6 +107,7 @@ interface TextTree {
     readonly href?: unknown;
     readonly alt?: unknown;
     readonly dataInlineCode?: unknown;
+    readonly dataBareDrivePath?: unknown;
   };
   readonly children?: ReadonlyArray<TextTree>;
 }
@@ -256,16 +257,17 @@ function markdownThreadFindText(
       ) {
         candidate = inlineCodeFilePathCandidate(labelText(node));
       }
-      const resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
+      let resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
+      // Chat shows inline and prose `C:\x` as written on a host that cannot open drive paths.
       if (
-        candidate &&
+        (node.tagName === "code" || node.properties?.dataBareDrivePath !== undefined) &&
+        windowsDrivePaths === false &&
         resolved &&
-        !(
-          node.tagName === "code" &&
-          windowsDrivePaths === false &&
-          isWindowsDrivePath(resolved.position.path)
-        )
+        isWindowsDrivePath(resolved.position.path)
       ) {
+        resolved = null;
+      }
+      if (candidate && resolved) {
         // A descriptive link label is the link itself; path, empty, and image-only labels are chips.
         if (node.tagName === "a" && !isMarkdownFileLinkLabel(labelText(node), candidate)) {
           node.children?.forEach((child) => visit(child, inPre, false, true, rawBreak));

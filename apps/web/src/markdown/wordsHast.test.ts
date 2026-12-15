@@ -163,7 +163,7 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
   ],
   [
     "[file](C:\\work\\a.ts) and C:\\Users\\me\\.onicode\\shot.png and \\*kept\\*",
-    '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and C:\\Users\\me\\.onicode\\shot.png and *kept*</p>',
+    '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and <a href="file:///C:/Users/me/.onicode/shot.png" data-bare-drive-path="">C:\\Users\\me\\.onicode\\shot.png</a> and *kept*</p>',
   ],
   [
     '```ts title="a.ts"\nconst a = 1;\n```',

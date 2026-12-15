@@ -9856,3 +9856,4 @@ b689fa7a59	take	Ported 60s thread history timeout with remote link comment
 6209863c32	take	Kept Onicode chevron muted color alongside dir={textDirection(title)}
 c731ea3235	take	Ported NewThreadLinkView live shell decoupling preserving awaitingLookup; keeping useThreadShells in entities.ts until Wave 125e removes ThreadGroupDialog caller
 5abcd473f3	take	Ported bare PR number target resolution and unlink test
+34e59d77a9	take	Ported bare Windows prose file paths preserving changeRequest href resolution and without Wave 125e homeDirectory
