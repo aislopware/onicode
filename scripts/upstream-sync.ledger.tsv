@@ -9567,3 +9567,4 @@ a9f959a2d2	take	fix(mobile): drop the lines between rows inside a thread group (
 1d667c9095	take	Ported streaming block checkpoints preserving scanLineCodeSpans, checkedHeadings guard for linksToHeading, and all 7 document-wide syntax checks
 d45b51089b	skip	Removed Clerk/Welcome screens; Onicode PR #1156 route-options.ts already ships ownsSideInsets
 67a08ed5d8	take	perf(server): git actions skip unused line counts (#55638)
+4fdc358db6	take	Applied titleOnly fast path inside Onicode parsePlanHeadings with fallback when first heading decodes empty
