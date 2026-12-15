@@ -9791,3 +9791,4 @@ e4782119bd	take	fix(web): lock background scroll on the owning window when the m
 3168356a62	take	fix(client-runtime): chat file links resolve after an agent runs cd ~ or cd ~\folder (#56103)
 c3bb57696a	take	Keep ThreadGroupDialog stable across streaming shell ticks preserving ~/icons
 aa2b4a63d1	take	fix(client-runtime): PR diff order puts go.work.sum, MODULE.bazel.lock and pixi.lock last (#56149)
+7e74568eb9	take	Deduplicate threadGroupPullRequestCount across group members with unit test in threadGroups.test.ts
