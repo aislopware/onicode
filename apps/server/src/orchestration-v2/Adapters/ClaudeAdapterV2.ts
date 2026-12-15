@@ -6777,6 +6777,7 @@ interface ActiveClaudeTurnContext {
   // Claude may settle a turn with a result that echoes only a steer's uuid.
   readonly steerUuids: Set<string>;
   readonly steerBackgroundMoves: Set<string>;
+  readonly backgroundedTaskToolUseIds: Set<string>;
   // A completed result whose turn stays open while Claude still holds a steer; it settles the
   // turn if Claude drops that steer instead of starting it.
   heldResult: SDKResultMessage | undefined;
@@ -12202,7 +12203,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 return;
               }
               const moved = yield* live.query.backgroundTasks(toolUseId);
-              if (moved && isForeground()) yield* onMoved;
+              if (moved) {
+                // Serialize state updates with handleSdkMessageFrame so task_started /
+                // recoverResumedClaudeSubagent / tool_result cannot interleave with onMoved.
+                yield* sdkMessageLock.withPermits(1)(
+                  Effect.gen(function* () {
+                    if (live.stopping || (yield* Ref.get(queryContext)) !== live) return;
+                    yield* onMoved;
+                  }),
+                );
+              }
               return moved;
             });
             yield* move.pipe(
@@ -12230,6 +12240,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           ) {
             const call = context.toolCalls.get(toolUseId);
             if (call) call.backgrounded = true;
+            context.backgroundedTaskToolUseIds.add(toolUseId);
             yield* Ref.update(backgroundedSubagentTaskIds, (current) =>
               new Set(current).add(taskId),
             );
@@ -12257,18 +12268,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ) {
               continue;
             }
+            const isSubagentForeground = () => {
+              const current = Ref.getUnsafe(sessionSubagentsByTaskId).get(taskId);
+              return (
+                current?.task.status === "running" &&
+                current.runToolUseId === toolUseId &&
+                !Ref.getUnsafe(backgroundedSubagentTaskIds).has(taskId)
+              );
+            };
             yield* schedule(
               toolUseId,
               subagent.task.startedAt,
-              () => {
-                const current = Ref.getUnsafe(sessionSubagentsByTaskId).get(taskId);
-                return (
-                  current?.task.status === "running" &&
-                  current.runToolUseId === toolUseId &&
-                  !Ref.getUnsafe(backgroundedSubagentTaskIds).has(taskId)
-                );
-              },
-              markSubagentBackgrounded(taskId, toolUseId, subagent.task.runId),
+              isSubagentForeground,
+              Effect.gen(function* () {
+                if (!isSubagentForeground()) return;
+                yield* markSubagentBackgrounded(taskId, toolUseId, subagent.task.runId);
+              }),
             );
           }
           for (const [toolUseId, call] of context.toolCalls) {
@@ -12285,14 +12300,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               call.startedAt,
               () => {
                 const current = context.toolCalls.get(toolUseId);
-                return current !== undefined && !current.backgrounded;
+                return (
+                  current !== undefined &&
+                  !current.backgrounded &&
+                  !context.backgroundedTaskToolUseIds.has(toolUseId)
+                );
               },
               Effect.gen(function* () {
                 const current = context.toolCalls.get(toolUseId);
                 if (current) current.backgrounded = true;
                 if (call.toolName !== "Task") return;
-                // Legacy "Task" calls can enter toolCalls before task_started arrives; sync the
-                // subagent node too once its task id has been registered for this toolUseId.
+                context.backgroundedTaskToolUseIds.add(toolUseId);
+                // Legacy "Task" calls can enter toolCalls before task_started arrives, and the
+                // async-launch tool_result can settle context.toolCalls while backgroundTasks is
+                // in flight; still sync any running root subagent registered for this toolUseId.
                 const taskId = (yield* Ref.get(sessionSubagentTaskIdsByToolUseId)).get(toolUseId);
                 if (taskId === undefined) return;
                 const subagent = (yield* Ref.get(sessionSubagentsByTaskId)).get(taskId);
@@ -12302,6 +12323,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   subagent.runToolUseId !== toolUseId ||
                   subagent.task.parentNodeId !== subagent.rootNodeId ||
                   live.subagentsFromEarlierProcesses.has(subagent) ||
+                  (yield* Ref.get(backgroundedSubagentTaskIds)).has(taskId) ||
                   (yield* isNestedSubagentTask(taskId))
                 ) {
                   return;
@@ -14948,12 +14970,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 message.tool_use_id === undefined
                   ? undefined
                   : context.toolCalls.get(message.tool_use_id);
-              if (taskCall !== undefined && message.is_backgrounded === true) {
-                taskCall.backgrounded = true;
+              const movedTaskBeforeStart =
+                message.tool_use_id !== undefined &&
+                (taskCall?.backgrounded === true ||
+                  context.backgroundedTaskToolUseIds.has(message.tool_use_id));
+              if (message.is_backgrounded === true) {
+                if (taskCall !== undefined) taskCall.backgrounded = true;
+                if (message.tool_use_id !== undefined) {
+                  context.backgroundedTaskToolUseIds.add(message.tool_use_id);
+                }
               }
               if (
                 (message.is_backgrounded === true ||
-                  (owner === undefined && taskCall?.backgrounded === true)) &&
+                  (owner === undefined && movedTaskBeforeStart)) &&
                 !(yield* isNestedSubagentTask(message.task_id))
               ) {
                 yield* Ref.update(backgroundedSubagentTaskIds, (current) =>
@@ -18234,6 +18263,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               pendingSteers: new Map(),
               steerUuids: new Set(),
               steerBackgroundMoves: new Set(),
+              backgroundedTaskToolUseIds: new Set(),
               heldResult: undefined,
               executedModel: undefined,
             };

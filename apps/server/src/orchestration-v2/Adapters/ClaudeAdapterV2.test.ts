@@ -4922,7 +4922,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       >;
     readonly environment?: NodeJS.ProcessEnv;
     readonly onSessionInit?: (cwd: string) => Effect.Effect<void>;
-    readonly subagentLaunchToolUseId?: string;
+    readonly subagentLaunchToolUseId?:
+      | string
+      | ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape["subagentLaunchToolUseId"];
     readonly subagentModel?: string;
     readonly nativeSessionId?: string;
     readonly settings?: ClaudeSettings;
@@ -5155,7 +5157,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               };
             }),
           forkSession: options?.forkSession ?? (() => Effect.die("unused forkSession")),
-          subagentLaunchToolUseId: () => Effect.succeed(options?.subagentLaunchToolUseId ?? null),
+          subagentLaunchToolUseId: (input) =>
+            typeof options?.subagentLaunchToolUseId === "function"
+              ? options.subagentLaunchToolUseId(input)
+              : Effect.succeed(options?.subagentLaunchToolUseId ?? null),
           subagentModel: () => Effect.succeed(options?.subagentModel ?? null),
           assertComplete: Effect.void,
         },
@@ -5783,8 +5788,198 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* TestClock.adjust("2 seconds");
         assert.deepEqual(yield* Queue.takeAll(moved), ["legacy-race-tool"]);
         yield* harness.until(() => subagentBackground("legacy-race-task") === true);
+
+        // 3. Legacy Task moved AND settled by its async tool_result before task_started arrives (Order 4).
+        yield* emitTaskToolUse("legacy-before-start", "00000000-0000-4000-8000-000000039557");
+        yield* TestClock.adjust("3 seconds");
+        assert.deepEqual(yield* Queue.takeAll(moved), ["legacy-before-start-tool"]);
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "user",
+            uuid: "00000000-0000-4000-8000-000000039558",
+            session_id: WAKE_NATIVE_SESSION,
+            parent_tool_use_id: null,
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: "legacy-before-start-tool",
+                  content: "Async agent launched successfully.",
+                  is_error: false,
+                },
+              ],
+            },
+          }),
+        );
+        yield* emitTaskStarted(
+          "legacy-before-start",
+          "00000000-0000-4000-8000-000000039559",
+          false,
+        );
+        yield* harness.until(() => subagentBackground("legacy-before-start-task") === true);
+        yield* TestClock.adjust("3 seconds");
         assert.strictEqual(yield* Queue.size(moved), 0);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "serializes legacy Task onMoved with task_started lookup and survives async tool_result settlement",
+    () =>
+      Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const moved = yield* Queue.unbounded<string>();
+        const lookupEntered = yield* Deferred.make<void>();
+        const releaseLookup = yield* Deferred.make<void>();
+        const inflightMoveStarted = yield* Deferred.make<void>();
+        const releaseInflightMove = yield* Deferred.make<void>();
+        const harness = yield* makeWakeHarnessWithOptions({
+          backgroundTasks: (toolUseId) =>
+            Effect.gen(function* () {
+              yield* Queue.offer(moved, toolUseId);
+              if (toolUseId === "legacy-settled-inflight-tool") {
+                yield* Deferred.succeed(inflightMoveStarted, undefined);
+                yield* Deferred.await(releaseInflightMove);
+              }
+              return true;
+            }),
+          subagentLaunchToolUseId: ({ agentId }) =>
+            agentId === "legacy-lookup-race-task"
+              ? Deferred.succeed(lookupEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseLookup)),
+                  Effect.as(null),
+                )
+              : Effect.succeed(null),
+        });
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("steer-legacy-task-races"),
+          text: "Run legacy Task race scenarios.",
+          attachments: [],
+        });
+        yield* harness.runtime.startTurn(input);
+        const emitTaskToolUse = (name: string, uuid: string) =>
+          harness.offerAndWait(
+            claudeSdkFrame({
+              type: "assistant",
+              uuid,
+              session_id: WAKE_NATIVE_SESSION,
+              parent_tool_use_id: null,
+              message: {
+                id: `msg_${name}`,
+                type: "message",
+                role: "assistant",
+                model: "claude-sonnet-4-6",
+                content: [
+                  {
+                    type: "tool_use",
+                    id: `${name}-tool`,
+                    name: "Task",
+                    input: { description: `Run ${name}`, prompt: "Audit." },
+                  },
+                ],
+              },
+            }),
+          );
+        const taskStartedFrame = (name: string, uuid: string) =>
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_started",
+            task_id: `${name}-task`,
+            tool_use_id: `${name}-tool`,
+            description: `Run ${name}`,
+            subagent_type: "general-purpose",
+            is_backgrounded: false,
+            task_type: "local_agent",
+            prompt: "Audit.",
+            uuid,
+            session_id: WAKE_NATIVE_SESSION,
+          });
+        const subagentBackground = (taskId: string) => {
+          const event = harness.events.findLast(
+            (candidate) =>
+              candidate.type === "turn_item.updated" &&
+              candidate.turnItem.type === "subagent" &&
+              candidate.turnItem.nativeItemRef?.nativeId === taskId,
+          );
+          return event?.type === "turn_item.updated" && event.turnItem.type === "subagent"
+            ? event.turnItem.background
+            : "missing";
+        };
+
+        yield* harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: input.runId,
+          providerThread: harness.providerThread,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeTurnId: `turn:${input.attemptId}`,
+          }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("steer-legacy-races"),
+            text: "Switch to hotfix.",
+            attachments: [],
+          },
+        });
+
+        // A. backgroundTasks resolves while task_started is suspended inside recoverResumedClaudeSubagent.
+        yield* emitTaskToolUse("legacy-lookup-race", "00000000-0000-4000-8000-000000039561");
+        yield* TestClock.adjust("1 second");
+        const taskStartedFiber = yield* Effect.forkScoped(
+          harness.offerAndWait(
+            taskStartedFrame("legacy-lookup-race", "00000000-0000-4000-8000-000000039562"),
+          ),
+        );
+        yield* Deferred.await(lookupEntered);
+        // Trigger backgroundTasks while task_started holds sdkMessageLock during subagentLaunchToolUseId.
+        yield* TestClock.adjust("2 seconds");
+        assert.strictEqual(yield* Queue.take(moved), "legacy-lookup-race-tool");
+        // Release recoverResumedClaudeSubagent; onMoved acquires sdkMessageLock after task_started registers taskId.
+        yield* Deferred.succeed(releaseLookup, undefined);
+        yield* Fiber.join(taskStartedFiber);
+        yield* harness.until(() => subagentBackground("legacy-lookup-race-task") === true);
+        yield* TestClock.adjust("3 seconds");
+        assert.strictEqual(yield* Queue.size(moved), 0);
+
+        // B. Async tool_result settles context.toolCalls while backgroundTasks is in flight.
+        yield* emitTaskToolUse("legacy-settled-inflight", "00000000-0000-4000-8000-000000039563");
+        yield* harness.offerAndWait(
+          taskStartedFrame("legacy-settled-inflight", "00000000-0000-4000-8000-000000039564"),
+        );
+        yield* harness.until(
+          () => subagentBackground("legacy-settled-inflight-task") === undefined,
+        );
+        yield* TestClock.adjust("3 seconds");
+        yield* Deferred.await(inflightMoveStarted);
+        assert.strictEqual(yield* Queue.take(moved), "legacy-settled-inflight-tool");
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "user",
+            uuid: "00000000-0000-4000-8000-000000039565",
+            session_id: WAKE_NATIVE_SESSION,
+            parent_tool_use_id: null,
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: "legacy-settled-inflight-tool",
+                  content: "Async agent launched successfully.",
+                  is_error: false,
+                },
+              ],
+            },
+          }),
+        );
+        yield* Deferred.succeed(releaseInflightMove, undefined);
+        yield* harness.until(() => subagentBackground("legacy-settled-inflight-task") === true);
+        yield* TestClock.adjust("3 seconds");
+        assert.strictEqual(yield* Queue.size(moved), 0);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each(["queued", "reading"] as const)(
