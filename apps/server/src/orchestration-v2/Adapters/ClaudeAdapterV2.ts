@@ -6780,6 +6780,8 @@ interface ActiveClaudeTurnContext {
   readonly steerBackgroundMoves: Map<string, { fiber: Fiber.Fiber<void> | undefined }>;
   // Tool calls currently blocked in `canUseTool` awaiting user approval; steer moves wait for approval.
   readonly awaitingApprovalToolUseIds: Set<string>;
+  // Tool calls denied/cancelled by `canUseTool` (even while held for prompt echo); never background-moved.
+  readonly declinedApprovalToolUseIds: Set<string>;
   readonly backgroundedTaskToolUseIds: Set<string>;
   // A completed result whose turn stays open while Claude still holds a steer; it settles the
   // turn if Claude drops that steer instead of starting it.
@@ -6919,8 +6921,6 @@ interface ActiveClaudeToolCall {
   readonly startedAt: DateTime.Utc;
   /** Stamped when user approval lets the call begin running; steer move timing defaults to `startedAt`. */
   executionStartedAt?: DateTime.Utc;
-  /** True once `canUseTool` rejected the call, before Claude's `tool_result` settles it. */
-  approvalDeclined?: boolean;
   readonly presentation?: ClaudeToolPresentation;
   backgrounded?: boolean;
 }
@@ -12203,66 +12203,70 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             isForeground: () => boolean,
             onMoved: Effect.Effect<void>,
           ) {
-            if (context.steerBackgroundMoves.has(toolUseId) || !isForeground()) return;
-            const entry: { fiber: Fiber.Fiber<void> | undefined } = { fiber: undefined };
-            context.steerBackgroundMoves.set(toolUseId, entry);
-            const delay =
-              DateTime.toEpochMillis(startedAt) +
-              STEER_TOOL_GRACE_MS -
-              (yield* Clock.currentTimeMillis);
-            const move = Effect.gen(function* () {
-              if (
-                !hasPendingUserSteer(context, live) ||
-                context.steersClosed ||
-                live.stopping ||
-                (yield* Ref.get(activeTurn)) !== context ||
-                (yield* Ref.get(queryContext)) !== live ||
-                (yield* Ref.get(interruptedTurns)).has(context.providerTurnId) ||
-                !isForeground()
-              ) {
-                return;
-              }
-              const moved = yield* live.query.backgroundTasks(toolUseId);
-              if (moved) {
-                // Serialize state updates with handleSdkMessageFrame so task_started /
-                // recoverResumedClaudeSubagent / tool_result cannot interleave with onMoved.
-                yield* sdkMessageLock.withPermits(1)(
-                  Effect.gen(function* () {
-                    if (live.stopping || (yield* Ref.get(queryContext)) !== live) return;
-                    yield* onMoved;
-                  }),
-                );
-              }
-              return moved;
-            });
-            const fiber = yield* move.pipe(
-              Effect.repeat({
-                schedule: Schedule.spaced("1 second"),
-                while: (moved) => moved === false,
-              }),
-              Effect.timeoutOption(STEER_MOVE_RETRY_WINDOW),
-              Effect.delay(Math.max(0, delay)),
-              Effect.catch((cause) =>
-                Effect.logWarning("orchestration-v2.claude-steer-background-task-failed", {
-                  toolUseId,
-                  cause,
-                }),
-              ),
-              Effect.ensuring(
-                Effect.sync(() => {
-                  if (context.steerBackgroundMoves.get(toolUseId) === entry) {
-                    context.steerBackgroundMoves.delete(toolUseId);
+            const now = yield* Clock.currentTimeMillis;
+            const delay = DateTime.toEpochMillis(startedAt) + STEER_TOOL_GRACE_MS - now;
+            // Register the map entry and fork its fiber atomically so caller interruption
+            // between `set` and `forkIn` cannot strand an uncleaned entry in `steerBackgroundMoves`.
+            yield* Effect.uninterruptible(
+              Effect.gen(function* () {
+                if (context.steerBackgroundMoves.has(toolUseId) || !isForeground()) return;
+                const entry: { fiber: Fiber.Fiber<void> | undefined } = { fiber: undefined };
+                context.steerBackgroundMoves.set(toolUseId, entry);
+                const move = Effect.gen(function* () {
+                  if (
+                    !hasPendingUserSteer(context, live) ||
+                    context.steersClosed ||
+                    live.stopping ||
+                    (yield* Ref.get(activeTurn)) !== context ||
+                    (yield* Ref.get(queryContext)) !== live ||
+                    (yield* Ref.get(interruptedTurns)).has(context.providerTurnId) ||
+                    !isForeground()
+                  ) {
+                    return;
                   }
-                }),
-              ),
-              Effect.asVoid,
-              Effect.forkIn(sessionScope),
+                  const moved = yield* live.query.backgroundTasks(toolUseId);
+                  if (moved) {
+                    // Serialize state updates with handleSdkMessageFrame so task_started /
+                    // recoverResumedClaudeSubagent / tool_result cannot interleave with onMoved.
+                    yield* sdkMessageLock.withPermits(1)(
+                      Effect.gen(function* () {
+                        if (live.stopping || (yield* Ref.get(queryContext)) !== live) return;
+                        yield* onMoved;
+                      }),
+                    );
+                  }
+                  return moved;
+                });
+                const fiber = yield* move.pipe(
+                  Effect.repeat({
+                    schedule: Schedule.spaced("1 second"),
+                    while: (moved) => moved === false,
+                  }),
+                  Effect.timeoutOption(STEER_MOVE_RETRY_WINDOW),
+                  Effect.delay(Math.max(0, delay)),
+                  Effect.catch((cause) =>
+                    Effect.logWarning("orchestration-v2.claude-steer-background-task-failed", {
+                      toolUseId,
+                      cause,
+                    }),
+                  ),
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      if (context.steerBackgroundMoves.get(toolUseId) === entry) {
+                        context.steerBackgroundMoves.delete(toolUseId);
+                      }
+                    }),
+                  ),
+                  Effect.asVoid,
+                  Effect.forkIn(sessionScope),
+                );
+                if (context.steerBackgroundMoves.get(toolUseId) === entry) {
+                  entry.fiber = fiber;
+                } else {
+                  yield* Fiber.interrupt(fiber);
+                }
+              }),
             );
-            if (context.steerBackgroundMoves.get(toolUseId) === entry) {
-              entry.fiber = fiber;
-            } else {
-              yield* Fiber.interrupt(fiber);
-            }
           });
 
           const markSubagentBackgrounded = Effect.fnUntraced(function* (
@@ -12306,6 +12310,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 current?.task.status === "running" &&
                 current.runToolUseId === toolUseId &&
                 !context.awaitingApprovalToolUseIds.has(toolUseId) &&
+                !context.declinedApprovalToolUseIds.has(toolUseId) &&
                 !Ref.getUnsafe(backgroundedSubagentTaskIds).has(taskId)
               );
             };
@@ -12336,8 +12341,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 return (
                   current !== undefined &&
                   !current.backgrounded &&
-                  !current.approvalDeclined &&
                   !context.awaitingApprovalToolUseIds.has(toolUseId) &&
+                  !context.declinedApprovalToolUseIds.has(toolUseId) &&
                   !context.backgroundedTaskToolUseIds.has(toolUseId)
                 );
               },
@@ -16466,8 +16471,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           if (disposition?.type === "deny") {
-            const call = context.toolCalls.get(nativeRequestId);
-            if (call !== undefined) call.approvalDeclined = true;
+            context.declinedApprovalToolUseIds.add(nativeRequestId);
             yield* cancelSteerBackgroundMove(context, nativeRequestId);
             return {
               behavior: "deny",
@@ -16477,86 +16481,91 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           // Defer steer background-move grace and retry timers until the user approves execution.
-          context.awaitingApprovalToolUseIds.add(nativeRequestId);
-          return yield* Effect.gen(function* () {
-            yield* cancelSteerBackgroundMove(context, nativeRequestId);
-            if (heldForEcho) {
-              // The SDK blocks prompt echoes on permission answers; release held output except for ExitPlanMode.
-              yield* releaseHeldRootFrames(context);
-              if (startToolCall) {
-                yield* ensureToolCallStarted({
+          return yield* Effect.acquireUseRelease(
+            Effect.sync(() => {
+              context.awaitingApprovalToolUseIds.add(nativeRequestId);
+            }),
+            () =>
+              Effect.gen(function* () {
+                yield* cancelSteerBackgroundMove(context, nativeRequestId);
+                if (heldForEcho) {
+                  // The SDK blocks prompt echoes on permission answers; release held output except for ExitPlanMode.
+                  yield* releaseHeldRootFrames(context);
+                  if (startToolCall) {
+                    yield* ensureToolCallStarted({
+                      context,
+                      nativeItemId: nativeRequestId,
+                      toolName,
+                      toolInput: nativeToolInput,
+                      parentToolUseId: null,
+                    });
+                  }
+                }
+                const requestKind = providerRequestKindFromClaudeTool(toolName);
+                // The user approves the command itself; Claude's title and description only summarize it.
+                const command = inputRecordValue(nativeToolInput, "command");
+                const prompt =
+                  (typeof command === "string" && command.trim() !== "" ? command : undefined) ??
+                  callbackOptions.title ??
+                  callbackOptions.description ??
+                  callbackOptions.decisionReason ??
+                  summarizeClaudeToolRequest(toolName, nativeToolInput);
+                const artifacts = yield* buildApprovalRequestArtifacts({
                   context,
                   nativeItemId: nativeRequestId,
-                  toolName,
-                  toolInput: nativeToolInput,
-                  parentToolUseId: null,
+                  nativeRequestId,
+                  requestKind,
+                  prompt,
+                  presentation: claudeApprovalPresentation({
+                    permissionMode: context.queryPolicy.permissionMode,
+                    prompt,
+                    callbackOptions,
+                  }),
                 });
-              }
-            }
-            const requestKind = providerRequestKindFromClaudeTool(toolName);
-            // The user approves the command itself; Claude's title and description only summarize it.
-            const command = inputRecordValue(nativeToolInput, "command");
-            const prompt =
-              (typeof command === "string" && command.trim() !== "" ? command : undefined) ??
-              callbackOptions.title ??
-              callbackOptions.description ??
-              callbackOptions.decisionReason ??
-              summarizeClaudeToolRequest(toolName, nativeToolInput);
-            const artifacts = yield* buildApprovalRequestArtifacts({
-              context,
-              nativeItemId: nativeRequestId,
-              nativeRequestId,
-              requestKind,
-              prompt,
-              presentation: claudeApprovalPresentation({
-                permissionMode: context.queryPolicy.permissionMode,
-                prompt,
-                callbackOptions,
-              }),
-            });
-            const resolvedDecision = yield* awaitApprovalCard(
-              artifacts,
-              requestKind,
-              callbackOptions.signal,
-            );
+                const resolvedDecision = yield* awaitApprovalCard(
+                  artifacts,
+                  requestKind,
+                  callbackOptions.signal,
+                );
+                const effectiveDecision = callbackOptions.signal.aborted
+                  ? { decision: "cancel" as const }
+                  : resolvedDecision;
 
-            const permissionResult = permissionResultFromDecision({
-              toolName,
-              ...resolvedDecision,
-              toolInput,
-              toolUseID: callbackOptions.toolUseID,
-              managedCeiling: context.input.runtimePolicy.maxRuntimeMode !== undefined,
-              ...(callbackOptions.suggestions === undefined
-                ? {}
-                : { suggestions: callbackOptions.suggestions }),
-            });
-            const approved =
-              permissionResult.behavior === "allow" && !callbackOptions.signal.aborted;
-            const approvedAt = approved ? yield* DateTime.now : undefined;
-            const call = context.toolCalls.get(nativeRequestId);
-            if (approvedAt !== undefined) {
-              if (call !== undefined) call.executionStartedAt = approvedAt;
-            } else if (call !== undefined) {
-              call.approvalDeclined = true;
-            }
-            context.awaitingApprovalToolUseIds.delete(nativeRequestId);
-            if (approved) {
-              const live = yield* Ref.get(queryContext);
-              if (
-                live !== null &&
-                (yield* Ref.get(activeTurn)) === context &&
-                hasPendingUserSteer(context, live)
-              ) {
-                yield* scheduleSteerBackgroundMoves(context, live);
-              }
-            }
-            return permissionResult;
-          }).pipe(
-            Effect.ensuring(
+                const permissionResult = permissionResultFromDecision({
+                  toolName,
+                  ...effectiveDecision,
+                  toolInput,
+                  toolUseID: callbackOptions.toolUseID,
+                  managedCeiling: context.input.runtimePolicy.maxRuntimeMode !== undefined,
+                  ...(callbackOptions.suggestions === undefined
+                    ? {}
+                    : { suggestions: callbackOptions.suggestions }),
+                });
+                const approved = permissionResult.behavior === "allow";
+                const approvedAt = approved ? yield* DateTime.now : undefined;
+                if (approvedAt !== undefined) {
+                  const call = context.toolCalls.get(nativeRequestId);
+                  if (call !== undefined) call.executionStartedAt = approvedAt;
+                } else {
+                  context.declinedApprovalToolUseIds.add(nativeRequestId);
+                }
+                context.awaitingApprovalToolUseIds.delete(nativeRequestId);
+                if (approved) {
+                  const live = yield* Ref.get(queryContext);
+                  if (
+                    live !== null &&
+                    (yield* Ref.get(activeTurn)) === context &&
+                    hasPendingUserSteer(context, live)
+                  ) {
+                    yield* scheduleSteerBackgroundMoves(context, live);
+                  }
+                }
+                return permissionResult;
+              }),
+            () =>
               Effect.sync(() => {
                 context.awaitingApprovalToolUseIds.delete(nativeRequestId);
               }),
-            ),
           );
         });
 
@@ -18346,6 +18355,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               steerUuids: new Set(),
               steerBackgroundMoves: new Map(),
               awaitingApprovalToolUseIds: new Set(),
+              declinedApprovalToolUseIds: new Set(),
               backgroundedTaskToolUseIds: new Set(),
               heldResult: undefined,
               executedModel: undefined,

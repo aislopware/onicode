@@ -110,6 +110,11 @@ export class ProviderRegistry extends Context.Service<
        * with `fresh`, refresh only this instance without dropping siblings' snapshots.
        */
       readonly modelsOnly?: boolean;
+      /**
+       * When `fresh` is set by a caller that already invalidated caches and refreshed machine
+       * snapshots, skip the redundant per-instance machine refresh before `snapshotForCwd`.
+       */
+      readonly skipMachineRefresh?: boolean;
     }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /** Drops cached native skills whose `SKILL.md` no longer exists on disk. */
@@ -1484,6 +1489,7 @@ export const layer = Layer.effect(
       readonly scanCwd?: string;
       readonly fresh?: boolean;
       readonly modelsOnly?: boolean;
+      readonly skipMachineRefresh?: boolean;
       // Set by an instance's own report that its workspace skills changed.
       readonly rescan?: ProviderInstance;
     }) {
@@ -1550,17 +1556,18 @@ export const layer = Layer.effect(
       }
       const token = yield* Deferred.make<void>();
       // A machine refresh can change this cwd's snapshot, so the scan publishes against the result.
-      const refreshMachineSnapshot = input.fresh
-        ? (instance.invalidateCaches ?? Effect.void).pipe(
-            Effect.andThen(refreshInstance(input.instanceId)),
-            Effect.andThen(Ref.get(providersRef)),
-            Effect.map((current) =>
-              workspaceSnapshotOf(
-                current.find((candidate) => candidate.instanceId === input.instanceId),
+      const refreshMachineSnapshot =
+        input.fresh && !input.skipMachineRefresh
+          ? (instance.invalidateCaches ?? Effect.void).pipe(
+              Effect.andThen(refreshInstance(input.instanceId)),
+              Effect.andThen(Ref.get(providersRef)),
+              Effect.map((current) =>
+                workspaceSnapshotOf(
+                  current.find((candidate) => candidate.instanceId === input.instanceId),
+                ),
               ),
-            ),
-          )
-        : Effect.succeed(scannedFrom);
+            )
+          : Effect.succeed(scannedFrom);
       const runScan = refreshMachineSnapshot.pipe(
         Effect.zipWith(snapshotForCwd(input.scanCwd ?? input.cwd), (scanBase, scopedSnapshot) => ({
           scanBase,

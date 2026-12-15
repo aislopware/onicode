@@ -8382,6 +8382,303 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "never background-moves a tool call whose approval was aborted or denied while held for prompt echo",
+    () =>
+      Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const moves: Array<string> = [];
+        const harness = yield* makeWakeHarnessWithOptions({
+          backgroundTasks: (id) =>
+            Effect.sync(() => {
+              moves.push(id);
+              return true;
+            }),
+        });
+        const approvalPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: "/workspace",
+          approvalPolicy: "never",
+        });
+        const now = yield* DateTime.now;
+        const stamp = (frame: SDKMessage) =>
+          claudeSdkFrame({ ...frame, user_message_uuid: harness.promptUuid(0) });
+        // Complete turn 1 with an early prompt echo so turn 2 holds root frames until its echo/card.
+        yield* harness.runtime.startTurn({
+          ...makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-steer-held-echo-prime"),
+            text: "First.",
+            attachments: [],
+            runtimePolicy: approvalPolicy,
+          }),
+          appThread: {
+            ...makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now,
+              attemptId: RunAttemptId.make("attempt-steer-held-echo-prime"),
+              text: "First.",
+              attachments: [],
+              runtimePolicy: approvalPolicy,
+            }).appThread,
+            runtimeMode: "approval-required",
+          },
+        });
+        yield* Queue.offer(
+          harness.sdkMessages,
+          stamp(
+            makeAssistantTextFrame({
+              uuid: "00000000-0000-4000-8000-000000015793",
+              text: "One.",
+            }),
+          ),
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          stamp(
+            makeResultFrame({
+              uuid: "00000000-0000-4000-8000-000000015794",
+              result: "One.",
+            }),
+          ),
+        );
+        yield* harness.awaitTerminal(1);
+
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-steer-denied-or-aborted"),
+          text: "Run commands with approval edge cases.",
+          attachments: [],
+          providerTurnOrdinal: 2,
+          runtimePolicy: approvalPolicy,
+        });
+        yield* harness.runtime.startTurn({
+          ...input,
+          appThread: { ...input.appThread, runtimeMode: "approval-required" },
+        });
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          nativeTurnId: `turn:${input.attemptId}`,
+        });
+        const canUseTool = harness.getOpenedOptions()?.canUseTool;
+        assert.isDefined(canUseTool);
+
+        // Held assistant frame contains a Bash call and an AskUserQuestion call.
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "assistant",
+            uuid: "00000000-0000-4000-8000-000000015795",
+            session_id: WAKE_NATIVE_SESSION,
+            parent_tool_use_id: null,
+            message: {
+              id: "msg_held_denied_bash",
+              type: "message",
+              role: "assistant",
+              model: "claude-sonnet-4-6",
+              content: [
+                {
+                  type: "tool_use",
+                  id: "tool-held-denied",
+                  name: "Bash",
+                  input: { command: "sleep 60" },
+                },
+                {
+                  type: "tool_use",
+                  id: "tool-held-question",
+                  name: "AskUserQuestion",
+                  input: {
+                    questions: [
+                      {
+                        header: "Confirm",
+                        question: "Continue?",
+                        options: [{ label: "Yes", description: "Continue" }],
+                        multiSelect: false,
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          }),
+        );
+        assert.isFalse(
+          harness.events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === "tool-held-denied",
+          ),
+          "the tool call was not held for the prompt echo",
+        );
+        // Auto-denied while heldForEcho is true (before tool-held-denied enters context.toolCalls).
+        const deniedResult = yield* Effect.promise(() =>
+          canUseTool!(
+            "Bash",
+            { command: "sleep 60" },
+            {
+              signal: new AbortController().signal,
+              toolUseID: "tool-held-denied",
+              requestId: "req-held-denied",
+            },
+          ),
+        );
+        assert.equal(deniedResult?.behavior, "deny");
+
+        // User steers, then AskUserQuestion releases held root frames into context.toolCalls.
+        yield* harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: input.runId,
+          providerThread: harness.providerThread,
+          providerTurnId,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("steer-held-denied"),
+            text: "Wait.",
+            attachments: [],
+          },
+        });
+        const questionController = yield* Effect.sync(() => new AbortController());
+        const questionDecision = yield* Effect.promise(() =>
+          canUseTool!(
+            "AskUserQuestion",
+            {
+              questions: [
+                {
+                  header: "Confirm",
+                  question: "Continue?",
+                  options: [{ label: "Yes", description: "Continue" }],
+                  multiSelect: false,
+                },
+              ],
+            },
+            {
+              signal: questionController.signal,
+              toolUseID: "tool-held-question",
+              requestId: "req-held-question",
+            },
+          ),
+        ).pipe(Effect.forkScoped);
+        yield* Queue.take(harness.runtimeRequestReceipts);
+        yield* TestClock.adjust("10 seconds");
+        // Denied tool-held-denied must never be moved even after held frames release.
+        assert.deepEqual(moves, []);
+        questionController.abort();
+        yield* Fiber.join(questionDecision);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "does not schedule steer background moves when an approval card aborts via signal",
+    () =>
+      Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const moves: Array<string> = [];
+        const harness = yield* makeWakeHarnessWithOptions({
+          backgroundTasks: (id) =>
+            Effect.sync(() => {
+              moves.push(id);
+              return true;
+            }),
+        });
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-steer-aborted-approval"),
+          text: "Run a command whose approval aborts.",
+          attachments: [],
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: "/workspace",
+          }),
+        });
+        yield* harness.runtime.startTurn({
+          ...input,
+          appThread: { ...input.appThread, runtimeMode: "approval-required" },
+        });
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          nativeTurnId: `turn:${input.attemptId}`,
+        });
+        const canUseTool = harness.getOpenedOptions()?.canUseTool;
+        assert.isDefined(canUseTool);
+
+        // Case 1: SDK signal aborts while waiting on the approval card.
+        const controller = yield* Effect.sync(() => new AbortController());
+        const decision = yield* Effect.promise(() =>
+          canUseTool!(
+            "Bash",
+            { command: "sleep 60" },
+            {
+              signal: controller.signal,
+              toolUseID: "tool-aborted-approval",
+              requestId: "req-aborted-approval",
+            },
+          ),
+        ).pipe(Effect.forkScoped);
+        yield* Queue.take(harness.runtimeRequestReceipts);
+        yield* harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: input.runId,
+          providerThread: harness.providerThread,
+          providerTurnId,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("steer-aborted-approval"),
+            text: "Stop that.",
+            attachments: [],
+          },
+        });
+        controller.abort();
+        assert.equal((yield* Fiber.join(decision))?.behavior, "deny");
+        // Drain the cancelled runtime_request.updated receipt emitted for Case 1.
+        yield* Queue.take(harness.runtimeRequestReceipts);
+        yield* TestClock.adjust("10 seconds");
+        assert.deepEqual(moves, []);
+
+        // Case 2: An acceptForSession response wins the wait right as the SDK signal aborts
+        // during listener cleanup: both PermissionResult and steer state must normalize to cancel/deny.
+        const raceController = yield* Effect.sync(() => new AbortController());
+        const originalRemoveListener = raceController.signal.removeEventListener.bind(
+          raceController.signal,
+        );
+        raceController.signal.removeEventListener = ((
+          ...args: Parameters<AbortSignal["removeEventListener"]>
+        ) => {
+          originalRemoveListener(...args);
+          if (args[0] === "abort") raceController.abort();
+        }) as AbortSignal["removeEventListener"];
+        const racedDecision = yield* Effect.promise(() =>
+          canUseTool!(
+            "Bash",
+            { command: "sleep 60" },
+            {
+              signal: raceController.signal,
+              toolUseID: "tool-raced-abort-approval",
+              requestId: "req-raced-abort-approval",
+            },
+          ),
+        ).pipe(Effect.forkScoped);
+        const racedReceipt = yield* Queue.take(harness.runtimeRequestReceipts);
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: racedReceipt.runtimeRequest.id,
+          decision: "acceptForSession",
+        });
+        const racedResult = yield* Fiber.join(racedDecision);
+        assert.equal(racedResult?.behavior, "deny");
+        yield* TestClock.adjust("10 seconds");
+        assert.deepEqual(moves, []);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #23948 Claude holds a steer behind a running foreground tool
   // call and goes silent, so each steer stays pending until Claude starts it.
   it.effect("keeps a steer pending until Claude starts it", () =>

@@ -136,6 +136,7 @@ describe("OrchestratorMcpService.capabilities refresh", () => {
           prefix: "oni-capabilities-refresh-",
         });
         const scanned = yield* Ref.make<ReadonlyArray<string>>([]);
+        const machineRefreshes = yield* Ref.make<ReadonlyArray<string>>([]);
         const openCodeModels = yield* Ref.make<ReadonlyArray<ServerProvider["models"][number]>>([
           { slug: "opencode/v1", name: "V1", isCustom: false, capabilities: null },
         ]);
@@ -181,7 +182,9 @@ describe("OrchestratorMcpService.capabilities refresh", () => {
                   }),
                 ),
               getSnapshot: Effect.succeed(provider),
-              refresh: Effect.succeed(provider),
+              refresh: Ref.update(machineRefreshes, (ids) => [...ids, input.id]).pipe(
+                Effect.as(provider),
+              ),
               streamChanges: Stream.empty,
               applyUsageLimits: () => Effect.void,
             },
@@ -384,6 +387,7 @@ describe("OrchestratorMcpService.capabilities refresh", () => {
             });
           }
           yield* Ref.set(scanned, []);
+          yield* Ref.set(machineRefreshes, []);
 
           // Update workspace models on both workspace-model providers, then refresh capabilities.
           yield* Ref.set(openCodeModels, [
@@ -415,6 +419,14 @@ describe("OrchestratorMcpService.capabilities refresh", () => {
           assert.deepStrictEqual(modelsOf("opencode"), ["opencode/v2"]);
           assert.deepStrictEqual(modelsOf("opencode-2"), ["opencode-2/v2"]);
           assert.deepStrictEqual((yield* Ref.get(scanned)).toSorted(), ["opencode", "opencode-2"]);
+          // Machine snapshots were already refreshed once by `capabilities({ refresh: true })`;
+          // workspace-model scans must not trigger a redundant second machine refresh per instance.
+          assert.deepStrictEqual((yield* Ref.get(machineRefreshes)).toSorted(), [
+            "claudeAgent",
+            "codex",
+            "opencode",
+            "opencode-2",
+          ]);
 
           const providers = yield* registry.getProviders;
           const snapshotOf = (id: string) =>
