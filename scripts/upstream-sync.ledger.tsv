@@ -9415,3 +9415,4 @@ a6548bca90	take	Ported Antigravity ask_question label & turn-fold fixes and broa
 79c08ee5b0	take	perf(web): timeline rows no longer re-render each time the chat view does (#55337)
 226bcfcacc	take	perf(shared): reuse compiled thread search queries across scanned rows (#55357)
 8076a0da1a	take	Dropped mobile-nitro files; adapted mobileThreadTitle to graphemeFloor+trimCutPrefix, mapped threadTitle helpers into client-runtime threadList.ts, and kept classic RN thread title menu
+2ddbef8858	take	Ported Boring sidebar manual project ordering preserving iconFallbacks, ~/icons, React Compiler memo guard, and desktop-only docs

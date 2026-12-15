@@ -222,6 +222,8 @@ mode, active thread reordering and the Working section are off (dragging a threa
 on desktop still works). On desktop, drop a thread on another project's folder to open **Move to
 project…** with that project chosen. Each device keeps its own choice.
 
+On desktop, set **Settings → General → Project order** to **Manual**, then drag a project heading onto another heading to move the folder and its threads. Pinned projects stay above unpinned projects.
+
 ## Settle finished work
 
 Choose **Settle thread** from its menu to move finished work out of the active list
