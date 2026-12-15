@@ -9936,3 +9936,4 @@ f66f15bc09	take	fix(shared): preview Terraform, Protocol Buffers and Prisma file
 699315f5b9	take	perf(shared): open saved command output faster after progress redraws (#56469)
 0c3fd5a18c	take	fix(pi): keep extension footers out of prompt suggestions (#56481)
 7ba1693701	take	fix(web): keep the callout when copying a list inside it (#56477)
+7a0e1878c8	take	Ported RTL file name dir attribute omitting removed GuestMessageAttachments.tsx
