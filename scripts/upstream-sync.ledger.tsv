@@ -9245,3 +9245,4 @@ fc9d1b57cf	take	Adapted mobile-nitro voice model delete to classic RN VoiceModel
 1221c5787c	take	Preserved opacity 0.85, streamingConfig, threadId/messageId (fixing renderReasoning citationSource mismatch), React Compiler-safe showToast updater, and 11-locale Copy thought key
 9e1d5c222b	take	Dropped removed mobile-nitro files and preserved selectEnvironments in apps/web/src/state/usage.ts
 1d0167c631	take	Omitted isElectron prop and Sidebar.tsx hunk (Onicode desktop is always Electron)
+00c700e8b9	take	Dropped mobile-nitro files; preserved workspaceMutationIdAtom, urlRevision, projectFaviconResource, and assetFileRevisionKey

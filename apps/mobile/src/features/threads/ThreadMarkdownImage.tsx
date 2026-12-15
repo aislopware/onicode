@@ -18,7 +18,7 @@ import { MediaActionsMenu } from "../../components/MediaActionsMenu";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { useMediaActions } from "../../state/mediaActions";
 import type { MediaActionsSource } from "../../lib/mediaActionsSource";
-import { useAssetUrlState } from "../../state/assets";
+import { useImageAssetUrlState } from "../../state/assets";
 import {
   NO_WORKSPACE_MUTATION_ID_ATOM,
   WorkspaceMutationIdContext,
@@ -315,7 +315,7 @@ export function ThreadMarkdownImage(props: {
   const workspaceMutationId = useAtomValue(
     props.resource._tag === "media-file" ? workspaceMutationIdAtom : NO_WORKSPACE_MUTATION_ID_ATOM,
   );
-  const assetUrl = useAssetUrlState(props.environmentId, props.resource, workspaceMutationId);
+  const assetUrl = useImageAssetUrlState(props.environmentId, props.resource, workspaceMutationId);
   const resourceKey =
     props.resource._tag === "attachment"
       ? `attachment:${props.resource.attachmentId}`
