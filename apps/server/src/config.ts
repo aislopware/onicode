@@ -107,6 +107,9 @@ export class ServerConfig extends Context.Service<
     readonly desktopBrowserFd?: number | undefined;
     readonly desktopBrowserControlFd?: number | undefined;
     readonly resourceMonitorPath?: string | undefined;
+    readonly secretBrokerPath?: string | undefined;
+    readonly secretShimPath?: string | undefined;
+    readonly secretApproverPath?: string | undefined;
     readonly autoBootstrapProjectFromCwd: boolean;
     readonly logWebSocketEvents: boolean;
     readonly tailscaleServeEnabled: boolean;
@@ -264,6 +267,9 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
     desktopBrowserFd: undefined,
     desktopBrowserControlFd: undefined,
     resourceMonitorPath: undefined,
+    secretBrokerPath: undefined,
+    secretShimPath: undefined,
+    secretApproverPath: undefined,
     dev: false,
   });
 });

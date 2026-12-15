@@ -1978,4 +1978,48 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
     ),
   );
+
+  it.effect("bundles secret-broker on macOS/Linux and Onicode Approver.app on macOS only", () =>
+    Effect.gen(function* () {
+      const macConfig = yield* createBuildConfig(
+        "mac",
+        "dir",
+        "1.2.3",
+        true,
+        false,
+        undefined,
+        undefined,
+      );
+      const linuxConfig = yield* createBuildConfig(
+        "linux",
+        "AppImage",
+        "1.2.3",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      const winConfig = yield* createBuildConfig(
+        "win",
+        "nsis",
+        "1.2.3",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+
+      const extraTargets = (config: Record<string, unknown>) =>
+        ((config.extraResources ?? []) as ReadonlyArray<{ readonly to?: string }>).map((e) => e.to);
+
+      assert.include(extraTargets(macConfig), "secret-broker");
+      assert.include(extraTargets(macConfig), "approver");
+      assert.include(extraTargets(linuxConfig), "secret-broker");
+      assert.notInclude(extraTargets(linuxConfig), "approver");
+      assert.notInclude(extraTargets(winConfig), "secret-broker");
+      assert.notInclude(extraTargets(winConfig), "approver");
+      assert.include(LINUX_REQUIRED_RESOURCE_EXECUTABLES, "secret-broker/onicode-broker");
+      assert.include(LINUX_REQUIRED_RESOURCE_EXECUTABLES, "secret-broker/oni-secret");
+    }),
+  );
 });

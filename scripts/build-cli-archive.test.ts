@@ -217,4 +217,50 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
       assert.isTrue(notarySubcommands(stub.calls)[0]?.includes("--wait"));
     }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "signs secret-broker binaries with Hardened Runtime and without CLI JIT entitlements",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const content = yield* makeContent();
+        const brokerDir = path.join(content.contentDir, "secret-broker");
+        yield* fs.makeDirectory(brokerDir, { recursive: true });
+        const brokerBin = path.join(brokerDir, "onicode-broker");
+        const shimBin = path.join(brokerDir, "oni-secret");
+        yield* fs.writeFileString(brokerBin, "broker");
+        yield* fs.writeFileString(shimBin, "shim");
+
+        const stub = stubSpawner(() => ({
+          exitCode: 0,
+          stdout: '{"id":"sub","status":"Accepted"}',
+        }));
+        yield* withStubs(
+          signMacArchiveContents({
+            repoRoot: content.root,
+            contentDir: content.contentDir,
+            executablePath: content.executablePath,
+            notarySubmissionFile: Option.some(content.submissionFile),
+          }),
+          stub,
+        );
+
+        const codesignCalls = stub.calls.filter((argv) => argv[0] === "codesign");
+        const brokerSign = codesignCalls.find((argv) => argv.at(-1) === brokerBin);
+        const shimSign = codesignCalls.find((argv) => argv.at(-1) === shimBin);
+        const cliSign = codesignCalls.find((argv) => argv.at(-1) === content.executablePath);
+
+        assert.isDefined(brokerSign);
+        assert.isDefined(shimSign);
+        assert.isDefined(cliSign);
+        assert.include(brokerSign!, "--options");
+        assert.include(brokerSign!, "runtime");
+        assert.notInclude(brokerSign!, "--entitlements");
+        assert.include(shimSign!, "--options");
+        assert.include(shimSign!, "runtime");
+        assert.notInclude(shimSign!, "--entitlements");
+        assert.include(cliSign!, "--entitlements");
+      }).pipe(Effect.scoped),
+  );
 });

@@ -772,6 +772,15 @@ export const vaultProviderLockedReads = counter(
   },
 );
 
+export const vaultBrokerLifecycle = counter(
+  "vault_broker.lifecycle",
+  "Zero-exposure broker supervision and version lifecycle events.",
+  {
+    mode: ["isolated", "managed", "unavailable"],
+    event: ["started", "adopted", "restarted", "crashed", "version_drift", "stopped"],
+  },
+);
+
 export const antigravitySteerNow = counter(
   "antigravity.steer_now",
   "Outcomes of Send now actions on waiting Antigravity steers.",
@@ -1085,6 +1094,7 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   profileSyncBackfill,
   profileSyncCoverage,
   vaultProviderLockedReads,
+  vaultBrokerLifecycle,
   antigravitySteerNow,
   mediaImageRejections,
   providerCorruptedMedia,

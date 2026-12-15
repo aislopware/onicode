@@ -6,7 +6,12 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { type CliShimTarget, renderCliShim } from "./DesktopCliShim.ts";
+import {
+  type CliShimTarget,
+  renderCliShim,
+  renderSecretShim,
+  SECRET_SHIM_MARKER,
+} from "./DesktopCliShim.ts";
 
 const directories: Array<string> = [];
 afterEach(() => {
@@ -231,5 +236,33 @@ describe("renderCliShim", () => {
     );
     expect(bare).toEqual([]);
     expect(lines).toContain('set "ONICODE_CLI_PATH=C:\\Users\\José\\.onicode\\bin\\onicode.cmd"');
+  });
+
+  it("renders direct and CLI-backed oni-secret shims with the Onicode marker", () => {
+    const root = tempRoot();
+    const fakeShim = NodePath.join(root, "resources", "secret-broker", "oni-secret");
+    writeExecutable(fakeShim, '#!/bin/sh\necho "home=$ONICODE_HOME args=$*"\n');
+
+    const directPath = NodePath.join(root, "bin", "oni-secret");
+    const directScript = renderSecretShim({
+      target: { kind: "direct", secretShimBinary: fakeShim },
+      oniHome: `${root}/home`,
+    });
+    expect(directScript).toContain(SECRET_SHIM_MARKER);
+    writeExecutable(directPath, directScript);
+    expect(run(directPath, ["run", "g_123", "--", "echo", "hi"]).stdout.trim()).toBe(
+      `home=${root}/home args=run g_123 -- echo hi`,
+    );
+
+    const cliMock = NodePath.join(root, "bin", "onicode");
+    writeExecutable(cliMock, '#!/bin/sh\necho "cli_args=$*"\n');
+    const appImageShimPath = NodePath.join(root, "bin", "oni-secret-appimage");
+    const appImageScript = renderSecretShim({
+      target: { kind: "cli", cliShimPath: cliMock },
+      oniHome: `${root}/home`,
+    });
+    expect(appImageScript).toContain(SECRET_SHIM_MARKER);
+    writeExecutable(appImageShimPath, appImageScript);
+    expect(run(appImageShimPath, ["env", "g_456"]).stdout.trim()).toBe("cli_args=secret env g_456");
   });
 });

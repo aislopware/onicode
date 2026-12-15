@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <!-- Strict Hardened Runtime entitlements for onicode-broker, oni-secret, and Onicode Approver.app.
+       Intentionally empty: NEVER grant allow-jit, allow-unsigned-executable-memory,
+       disable-library-validation, camera, microphone, or AppleEvents to secret-handling binaries. -->
+  <dict/>
+</plist>

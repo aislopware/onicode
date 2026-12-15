@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
+import * as NodePath from "node:path";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
@@ -78,7 +79,33 @@ if (
     await launcher.runServiceLauncherCli(launcherOptions);
   } else if (process.argv[2] === "secret") {
     // Fast-path: forward `onicode secret ...` directly to the Rust `oni-secret` shim without loading the Effect CLI.
-    const shim = process.env.ONICODE_SECRET_SHIM?.trim() || "oni-secret";
+    const resolveSecretShim = (): string => {
+      const fromEnv = process.env.ONICODE_SECRET_SHIM?.trim();
+      if (fromEnv) return fromEnv;
+      // oxlint-disable-next-line onicode/no-global-process-runtime -- Fast-path runs before the Effect CLI runtime.
+      const platformKey = `${process.platform}-${process.arch}`;
+      const execDir = NodePath.dirname(process.execPath);
+      const moduleDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
+      const candidates = [
+        NodePath.join(execDir, "secret-broker", platformKey, "oni-secret"),
+        NodePath.join(execDir, "secret-broker", "oni-secret"),
+        NodePath.resolve(execDir, "../Resources/secret-broker/oni-secret"),
+        NodePath.resolve(execDir, "resources/secret-broker/oni-secret"),
+        NodePath.resolve(moduleDir, "secret-broker", platformKey, "oni-secret"),
+        NodePath.resolve(moduleDir, "secret-broker", "oni-secret"),
+        NodePath.resolve(moduleDir, "../secret-broker", "oni-secret"),
+        NodePath.resolve(moduleDir, "../../../native/onicode-broker/target/release/oni-secret"),
+        NodePath.resolve(moduleDir, "../../../native/onicode-broker/target/debug/oni-secret"),
+      ];
+      for (const candidate of candidates) {
+        try {
+          NodeFS.accessSync(candidate, NodeFS.constants.X_OK);
+          return candidate;
+        } catch {}
+      }
+      return "oni-secret";
+    };
+    const shim = resolveSecretShim();
     const result = NodeChildProcess.spawnSync(shim, process.argv.slice(3), {
       stdio: "inherit",
     });

@@ -449,7 +449,9 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
         entry.endsWith(".node") ||
         entry.endsWith(".dylib") ||
         entry.endsWith("spawn-helper") ||
-        entry.endsWith("oni-resource-monitor"),
+        entry.endsWith("oni-resource-monitor") ||
+        entry.endsWith("onicode-broker") ||
+        entry.endsWith("oni-secret"),
     )
     .map((entry) => path.join(input.contentDir, entry));
 
@@ -607,6 +609,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly version: string;
   readonly outputDir: string;
   readonly resourceMonitorDir: Option.Option<string>;
+  readonly secretBrokerDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -656,6 +659,27 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
+  if (input.platform === "mac" || input.platform === "linux") {
+    const defaultSecretBrokerDir = path.join(serverDir, "dist/secret-broker");
+    const explicitSecretBrokerDir = Option.getOrUndefined(input.secretBrokerDir);
+    if (explicitSecretBrokerDir !== undefined) {
+      yield* requireInput(
+        explicitSecretBrokerDir,
+        "Build the secret broker or pass --secret-broker-dir.",
+      );
+      yield* fs.copy(explicitSecretBrokerDir, path.join(contentDir, "secret-broker"));
+    } else if (yield* fs.exists(defaultSecretBrokerDir)) {
+      yield* fs.copy(defaultSecretBrokerDir, path.join(contentDir, "secret-broker"));
+    }
+    const stagedBrokerBinaries = yield* fs
+      .readDirectory(path.join(contentDir, "secret-broker"), { recursive: true })
+      .pipe(Effect.orElseSucceed(() => [] as string[]));
+    for (const entry of stagedBrokerBinaries) {
+      if (entry.endsWith("onicode-broker") || entry.endsWith("oni-secret")) {
+        yield* fs.chmod(path.join(contentDir, "secret-broker", entry), 0o755);
+      }
+    }
+  }
   yield* stageRuntimeExternals({
     repoRoot,
     stageDir: contentDir,
@@ -741,6 +765,12 @@ const command = Command.make(
     resourceMonitorDir: Flag.String("resource-monitor-dir").pipe(
       Flag.withDescription(
         "Directory laid out like dist/resource-monitor (defaults to apps/server/dist/resource-monitor).",
+      ),
+      Flag.optional,
+    ),
+    secretBrokerDir: Flag.String("secret-broker-dir").pipe(
+      Flag.withDescription(
+        "Optional directory containing onicode-broker and oni-secret binaries (macOS/Linux/WSL).",
       ),
       Flag.optional,
     ),

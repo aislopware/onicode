@@ -474,6 +474,21 @@ export class ResourceMonitorBuildOutputMissingError extends Schema.TaggedError<R
   }
 }
 
+export class SecretBrokerBuildOutputMissingError extends Schema.TaggedError<SecretBrokerBuildOutputMissingError>()(
+  "SecretBrokerBuildOutputMissingError",
+  {
+    binaryName: Schema.String,
+    binaryPath: Schema.String,
+    rustTarget: Schema.String,
+    platform: BuildPlatform,
+    arch: BuildArch,
+  },
+) {
+  override get message(): string {
+    return `Secret broker build (${this.binaryName}) for ${this.rustTarget} did not produce ${this.binaryPath}.`;
+  }
+}
+
 const desktopIconPlatformNames = {
   mac: "macOS",
   linux: "Linux",
@@ -1124,9 +1139,17 @@ export const LINUX_BROWSER_SECRET_EXTRA_RESOURCES = [
 ] as const;
 export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
   `resource-monitor/${resourceMonitorExecutableName("linux")}`,
+  "secret-broker/onicode-broker",
+  "secret-broker/oni-secret",
   "kde-capture/oni-kde-snap-shot",
   "hyprland-capture/oni-hyprland-snap-shot",
   "browser-secret/oni-browser-secret",
+] as const;
+export const SECRET_BROKER_EXTRA_RESOURCES = [
+  { from: "apps/desktop/prod-resources/secret-broker", to: "secret-broker" },
+] as const;
+export const MAC_APPROVER_EXTRA_RESOURCES = [
+  { from: "apps/desktop/prod-resources/approver", to: "approver" },
 ] as const;
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
@@ -2431,6 +2454,129 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
   );
 });
 
+const SECRET_BROKER_BINARIES = ["onicode-broker", "oni-secret"] as const;
+
+export const stageSecretBroker = Effect.fn("stageSecretBroker")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  if (input.platform !== "mac" && input.platform !== "linux") return;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const manifestPath = path.join(input.repoRoot, "native/onicode-broker/Cargo.toml");
+  const rustTargets = resolveResourceMonitorRustTargets(input.platform, input.arch);
+  const reuseSecretBroker = yield* Config.Boolean("ONICODE_DESKTOP_REUSE_SECRET_BROKER").pipe(
+    Config.withDefault(false),
+  );
+  const builtByBinary = new Map<(typeof SECRET_BROKER_BINARIES)[number], string[]>([
+    ["onicode-broker", []],
+    ["oni-secret", []],
+  ]);
+
+  for (const rustTarget of rustTargets) {
+    if (!reuseSecretBroker) {
+      const spawnCommand = yield* resolveSpawnCommand("cargo", [
+        "build",
+        "--locked",
+        "--release",
+        "--manifest-path",
+        manifestPath,
+        "-p",
+        "onicode-broker",
+        "-p",
+        "oni-secret",
+        "--target",
+        rustTarget,
+      ]);
+      yield* runCommand(
+        ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+          cwd: input.repoRoot,
+          shell: spawnCommand.shell,
+        }),
+        {
+          label: `cargo build secret broker (${rustTarget})`,
+          verbose: input.verbose,
+        },
+      );
+    }
+
+    for (const binaryName of SECRET_BROKER_BINARIES) {
+      const binaryPath = path.join(
+        input.repoRoot,
+        "native/onicode-broker/target",
+        rustTarget,
+        "release",
+        binaryName,
+      );
+      if (!(yield* fs.exists(binaryPath))) {
+        return yield* new SecretBrokerBuildOutputMissingError({
+          binaryName,
+          binaryPath,
+          rustTarget,
+          platform: input.platform,
+          arch: input.arch,
+        });
+      }
+      builtByBinary.get(binaryName)!.push(binaryPath);
+    }
+    if (reuseSecretBroker) {
+      yield* Effect.log(`[desktop-artifact] Reusing cached secret broker (${rustTarget}).`);
+    }
+  }
+
+  const destinationDirectory = path.join(input.stageResourcesDir, "secret-broker");
+  yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
+  yield* fs.makeDirectory(destinationDirectory, { recursive: true });
+
+  for (const binaryName of SECRET_BROKER_BINARIES) {
+    const slices = builtByBinary.get(binaryName)!;
+    const destinationPath = path.join(destinationDirectory, binaryName);
+    if (slices.length === 1) {
+      yield* fs.copyFile(slices[0]!, destinationPath);
+    } else {
+      yield* runCommand(
+        ChildProcess.make("lipo", ["-create", ...slices, "-output", destinationPath]),
+        {
+          label: `lipo ${binaryName} universal binary`,
+          verbose: input.verbose,
+        },
+      );
+    }
+    yield* fs.chmod(destinationPath, 0o755);
+  }
+});
+
+export const stageMacApprover = Effect.fn("stageMacApprover")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly version: string;
+  readonly verbose: boolean;
+}) {
+  if (input.platform !== "mac") return;
+  const path = yield* Path.Path;
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      [
+        path.join(input.repoRoot, "scripts/build-approver-macos.ts"),
+        "--arch",
+        input.arch,
+        "--version",
+        input.version,
+        "--output",
+        path.join(input.stageResourcesDir, "approver", "Onicode Approver.app"),
+      ],
+      { cwd: input.repoRoot },
+    ),
+    { label: "build macOS Onicode Approver.app", verbose: input.verbose },
+  );
+});
+
 const MAC_ICON_COMPOSER_PROJECT = "icon.icon";
 
 const stageMacIcons = Effect.fn("build-desktop-artifact.stageMacIcons")(function* (
@@ -2717,9 +2863,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
+      ...(platform === "mac" || platform === "linux" ? SECRET_BROKER_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
+      ...(platform === "mac" ? MAC_APPROVER_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
@@ -3875,6 +4023,21 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     stageResourcesDir,
     platform: options.platform,
     arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageSecretBroker({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageMacApprover({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    version: appVersion,
     verbose: options.verbose,
   });
 

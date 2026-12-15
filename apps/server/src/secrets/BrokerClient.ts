@@ -17,8 +17,11 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+
+import * as BrokerSupervisor from "./BrokerSupervisor.ts";
 
 const MAX_RESPONSE_BYTES = 24 * 1024 * 1024;
 const DEFAULT_RPC_TIMEOUT_MS = 10_000;
@@ -105,12 +108,14 @@ export class BrokerClient extends Context.Service<
 
 const isSecretBrokerRpcError = Schema.is(SecretBrokerRpcError);
 
-function resolveBrokerSocketPath(platform: NodeJS.Platform): string {
-  const fromEnv = process.env.ONICODE_BROKER_SOCKET?.trim();
-  if (fromEnv) return fromEnv;
-  return platform === "darwin"
-    ? "/var/run/onicode-broker/control.sock"
-    : "/run/onicode-broker/control.sock";
+function resolveIsolatedBrokerSocketPaths(platform: NodeJS.Platform): ReadonlyArray<string> {
+  if (platform === "darwin") {
+    return ["/var/db/onicode-broker/run/control.sock", "/var/run/onicode-broker/control.sock"];
+  }
+  if (platform === "linux") {
+    return ["/run/onicode-broker/control.sock"];
+  }
+  return [];
 }
 
 function sendUdsRpc(
@@ -222,6 +227,8 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
+  const env = yield* HostProcess.Environment;
+  const supervisorOpt = yield* Effect.serviceOption(BrokerSupervisor.BrokerSupervisor);
 
   const findSocket = Effect.fn("BrokerClient.findSocket")(function* () {
     if (overrideSocketPath !== undefined) {
@@ -229,14 +236,30 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
         ? overrideSocketPath
         : undefined;
     }
-    const primary = resolveBrokerSocketPath(platform);
-    if (yield* fs.exists(primary).pipe(Effect.orElseSucceed(() => false))) {
-      return primary;
+    const explicitSocket = env.ONICODE_BROKER_SOCKET?.trim();
+    if (explicitSocket) {
+      return (yield* fs.exists(explicitSocket).pipe(Effect.orElseSucceed(() => false)))
+        ? explicitSocket
+        : undefined;
     }
-    const uid = typeof process.getuid === "function" ? process.getuid() : 0;
-    const dev = path.join(NodeOS.tmpdir(), `onicode-broker-dev-${uid}`, "control.sock");
-    if (yield* fs.exists(dev).pipe(Effect.orElseSucceed(() => false))) {
-      return dev;
+    if (Option.isSome(supervisorOpt)) {
+      const supervisedSocket = yield* supervisorOpt.value.preferredSocketPath;
+      if (supervisedSocket !== undefined) {
+        return supervisedSocket;
+      }
+    }
+    for (const candidate of resolveIsolatedBrokerSocketPaths(platform)) {
+      if (yield* fs.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+        return candidate;
+      }
+    }
+    // Never silently fall back to a user-writable $TMPDIR socket unless explicitly opting into dev mode.
+    if (env.ONICODE_BROKER_DEV?.trim() === "1") {
+      const uid = typeof process.getuid === "function" ? process.getuid() : 0;
+      const dev = path.join(NodeOS.tmpdir(), `onicode-broker-dev-${uid}`, "control.sock");
+      if (yield* fs.exists(dev).pipe(Effect.orElseSucceed(() => false))) {
+        return dev;
+      }
     }
     return undefined;
   });

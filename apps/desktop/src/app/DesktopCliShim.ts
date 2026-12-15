@@ -11,6 +11,8 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
 
 export const MARKER = "Written by Onicode: runs the desktop app's bundled onicode CLI.";
+export const SECRET_SHIM_MARKER =
+  "Written by Onicode: runs the desktop app's bundled oni-secret shim.";
 
 const SERVER_ENTRY = "apps/server/dist/bin.mjs";
 
@@ -187,6 +189,84 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
     environment.platform === "win32" ? "onicode.cmd" : "onicode",
   );
 
+export const secretShimLauncherPath = (
+  environment: DesktopEnvironment.DesktopEnvironment["Service"],
+) => environment.path.join(environment.baseDir, "bin", "oni-secret");
+
+export const renderSecretShim = (input: {
+  readonly target:
+    | { readonly kind: "direct"; readonly secretShimBinary: string }
+    | { readonly kind: "cli"; readonly cliShimPath: string };
+  readonly oniHome: string;
+}) => {
+  const header = [
+    "#!/bin/sh",
+    `# ${SECRET_SHIM_MARKER}`,
+    `home=${shellWord(input.oniHome)}`,
+    'export ONICODE_HOME="${ONICODE_HOME:-$home}"',
+  ];
+  if (input.target.kind === "cli") {
+    return [
+      ...header,
+      `cli=${shellWord(input.target.cliShimPath)}`,
+      'if [ ! -x "$cli" ]; then',
+      `  echo "${MOVED}" >&2`,
+      "  exit 127",
+      "fi",
+      'exec "$cli" secret "$@"',
+      "",
+    ].join("\n");
+  }
+  return [
+    ...header,
+    `bin=${shellWord(input.target.secretShimBinary)}`,
+    'if [ ! -x "$bin" ]; then',
+    `  echo "${MOVED}" >&2`,
+    "  exit 127",
+    "fi",
+    'exec "$bin" "$@"',
+    "",
+  ].join("\n");
+};
+
+const installSecretShim = Effect.fn("desktop.cliShim.installSecretShim")(function* (input: {
+  readonly cliShimPath: string;
+}) {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  if (!environment.isPackaged || environment.platform === "win32") {
+    return Option.none<string>();
+  }
+  const fs = yield* FileSystem.FileSystem;
+  const path = environment.path;
+  const shimPath = secretShimLauncherPath(environment);
+  const bundledBinary = path.join(environment.resourcesPath, "secret-broker", "oni-secret");
+  const isAppImage = Option.isSome(environment.appImagePath);
+  const hasDirectBinary =
+    !isAppImage && (yield* fs.exists(bundledBinary).pipe(Effect.orElseSucceed(() => false)));
+  if (!isAppImage && !hasDirectBinary) {
+    return Option.none<string>();
+  }
+  const content = renderSecretShim({
+    target: hasDirectBinary
+      ? { kind: "direct", secretShimBinary: bundledBinary }
+      : { kind: "cli", cliShimPath: input.cliShimPath },
+    oniHome: environment.baseDir,
+  });
+  const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
+  if (Option.isSome(existing) && !existing.value.includes(SECRET_SHIM_MARKER)) {
+    yield* logWarning("leaving an oni-secret launcher the app did not write", { shimPath });
+    return Option.none<string>();
+  }
+  if (Option.getOrUndefined(existing) !== content) {
+    yield* fs.makeDirectory(path.dirname(shimPath), { recursive: true });
+    const staging = `${shimPath}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
+    yield* fs.writeFileString(staging, content, { mode: 0o755 });
+    yield* fs.rename(staging, shimPath);
+    yield* logInfo("installed oni-secret launcher", { shimPath });
+  }
+  return Option.some(shimPath);
+});
+
 export const install = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   if (!environment.isPackaged) return Option.none<string>();
@@ -221,6 +301,13 @@ export const install = Effect.gen(function* () {
       yield* fs.rename(staging, shimPath);
       yield* logInfo("installed onicode launcher", { shimPath });
     }
+    yield* installSecretShim({ cliShimPath: shimPath }).pipe(
+      Effect.catchCause((cause) =>
+        logWarning("could not install oni-secret launcher", {
+          cause: Cause.pretty(cause),
+        }).pipe(Effect.as(Option.none<string>())),
+      ),
+    );
     return Option.some(shimPath);
   }).pipe(
     Effect.catchCause((cause) =>

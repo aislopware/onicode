@@ -200,12 +200,14 @@ describe("FeatureMetrics", () => {
     assert.ok(typed && named);
   });
 
-  it("forbids Sentry-scrubbed words in profile_sync.* and vault_provider.* names, attributes, and enum values", () => {
+  it("forbids Sentry-scrubbed words in profile_sync.*, vault_provider.*, and vault_broker.* names, attributes, and enum values", () => {
     // Sentry scrubs any substring matching `auth`, `secret`, `token`, `key`, or `password` (including `"authored"`).
     const forbidden = /auth|secret|token|key|password/i;
     const syncAndVault = FeatureMetrics.FEATURE_METRICS.filter(
       (metric) =>
-        metric.name.startsWith("profile_sync.") || metric.name.startsWith("vault_provider."),
+        metric.name.startsWith("profile_sync.") ||
+        metric.name.startsWith("vault_provider.") ||
+        metric.name.startsWith("vault_broker."),
     );
     assert.sameMembers(
       syncAndVault.map((metric) => metric.name),
@@ -222,6 +224,7 @@ describe("FeatureMetrics", () => {
         "profile_sync.backfill",
         "profile_sync.coverage",
         "vault_provider.locked_reads",
+        "vault_broker.lifecycle",
       ],
     );
 

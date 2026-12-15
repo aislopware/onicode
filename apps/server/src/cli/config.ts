@@ -342,6 +342,9 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   const desktopBrowserFd = bootstrap?.desktopBrowserFd;
   const desktopBrowserControlFd = bootstrap?.desktopBrowserControlFd;
   const resourceMonitorPath = bootstrap?.resourceMonitorPath;
+  const secretBrokerPath = bootstrap?.secretBrokerPath;
+  const secretShimPath = bootstrap?.secretShimPath;
+  const secretApproverPath = bootstrap?.secretApproverPath;
   const autoBootstrapProjectFromCwd = Option.getOrElse(
     resolveOptionPrecedence(
       Option.fromUndefinedOr(options?.forceAutoBootstrapProjectFromCwd),
@@ -503,6 +506,9 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     desktopBrowserFd,
     desktopBrowserControlFd,
     resourceMonitorPath,
+    ...(secretBrokerPath === undefined ? {} : { secretBrokerPath }),
+    ...(secretShimPath === undefined ? {} : { secretShimPath }),
+    ...(secretApproverPath === undefined ? {} : { secretApproverPath }),
     autoBootstrapProjectFromCwd,
     logWebSocketEvents,
     tailscaleServeEnabled,
