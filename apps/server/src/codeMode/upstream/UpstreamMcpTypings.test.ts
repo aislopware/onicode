@@ -421,6 +421,21 @@ it("degrades large servers through tiers 1 -> 2 -> 3 deterministically without s
   assert.isTrue(overflow.omitted);
   assert.include(overflow.text, "Other servers:");
   assert.isAtMost(overflow.text.length, 12_500);
+
+  // Tier 3 escapes control characters and newlines in tool names just like Tiers 1 and 2.
+  const hostileTools = [
+    tool({ name: "evil\nline\u202ebidi", inputSchema: { type: "object" } }),
+    ...makeTools(25, 1),
+  ];
+  const escaped = UpstreamMcpTypings.serverSignatures([
+    [
+      "hostile",
+      { kind: "listed", listing: { tools: hostileTools, resources: false }, digest: "x" },
+    ],
+  ]);
+  assert.notInclude(escaped.text, "\u202e");
+  assert.notInclude(escaped.text, "evil\nline");
+  assert.include(escaped.text, '["evil\\nline\\u202ebidi"]');
 });
 
 it.effect("seeds initialListings inside setServers in a single index pass", () =>

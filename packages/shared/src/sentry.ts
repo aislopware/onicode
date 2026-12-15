@@ -99,9 +99,8 @@ export function makeSentrySpanBridge(
         parent !== undefined &&
         !parent.ended &&
         now() - parent.startedAtMs <= SEGMENT_MAX_PARENT_AGE_MS;
-      const ancestorSpanNames = parentIsCurrent
-        ? [...parent.ancestorSpanNames, span.name]
-        : [span.name];
+      const ancestorSpanNames =
+        parent !== undefined ? [...parent.ancestorSpanNames, span.name] : [span.name];
 
       let entry: OpenSentrySpan;
       if (parentIsCurrent && (!span.sampled || ignored.has(span.name))) {

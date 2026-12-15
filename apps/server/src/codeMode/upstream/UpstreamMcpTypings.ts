@@ -314,7 +314,9 @@ const compactSignatureBlock = (server: string, listing: UpstreamListing) =>
 
 /** Tier 3: tool names + typing file pointer so a large server is never silently dropped. */
 const namesOnlyBlock = (server: string, listing: UpstreamListing, split: boolean) => {
-  const names = listing.tools.filter((tool) => !tool.name.startsWith("$")).map((tool) => tool.name);
+  const names = listing.tools
+    .filter((tool) => !tool.name.startsWith("$"))
+    .map((tool) => memberOf(tool.name).replace(/^\./, ""));
   const shown = names.slice(0, NAMES_ONLY_MAX_TOOLS);
   const extra = names.length > shown.length ? `, … (+${names.length - shown.length} more)` : "";
   const where = split ? `${serverDirName(server)}/<tool>.d.ts` : serverFileName(server);
