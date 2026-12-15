@@ -122,14 +122,67 @@ const COMMAND_CALLS: {
   apps: (client, [args], signal) =>
     client.apps.list({ ...defined({ appsFilter: args?.appsFilter }), signal }),
   appState: (client, _args, signal) => client.command.appState({ signal }),
+  capabilities: (client, _args, signal) => client.devices.capabilities({ signal }),
+  artifacts: (client, _args, signal) => client.sessions.artifacts({ signal }),
+  audit: (client, _args, signal) => client.capture.audit({ signal }),
+  diff: (client, [args], signal) =>
+    client.capture.diff({
+      kind: "snapshot",
+      ...defined({
+        interactiveOnly: args?.interactiveOnly,
+        depth: args?.depth,
+        scope: args?.scope,
+        raw: args?.raw,
+      }),
+      signal,
+    }),
   clipboardRead: (client, _args, signal) => client.command.clipboard({ action: "read", signal }),
   logs: (client, [args], signal) => client.observability.logs({ action: args.action, signal }),
+  network: (client, [args], signal) =>
+    client.observability.network({
+      ...defined({ action: args?.action, limit: args?.limit, include: args?.include }),
+      signal,
+    }),
+  events: (client, [args], signal) =>
+    client.observability.events({
+      ...defined({ cursor: args?.cursor, limit: args?.limit }),
+      signal,
+    }),
   clipboardWrite: (client, [args], signal) =>
     client.command.clipboard({ action: "write", text: args.text, signal }),
   logsControl: (client, [args], signal) =>
     client.observability.logs({
       action: args.action,
-      ...defined({ message: args.message }),
+      ...defined({ message: args.message, restart: args.restart }),
+      signal,
+    }),
+  perf: (client, [args], signal) =>
+    client.observability.perf({
+      area: args.area,
+      ...defined({
+        subject: args.subject,
+        action: args.action,
+        kind: args.kind,
+        template: args.template,
+        out: args.out,
+        tracePath: args.tracePath,
+      }),
+      signal,
+    }),
+  audio: (client, [args], signal) =>
+    client.observability.audio({
+      ...defined({
+        action: args.action,
+        probeAction: args.probeAction,
+        durationMs: args.durationMs,
+        bucketMs: args.bucketMs,
+      }),
+      signal,
+    }),
+  trace: (client, [args], signal) =>
+    client.recording.trace({
+      action: args.action,
+      ...defined({ path: args.path }),
       signal,
     }),
   alert: (client, [args], signal) =>
@@ -144,6 +197,22 @@ const COMMAND_CALLS: {
         ? { app: args.url, snapshot: false, signal }
         : { app: args.app, url: args.url, snapshot: false, signal },
     ),
+  push: (client, [args], signal) =>
+    client.apps.push({
+      app: args.app,
+      payload: args.payload as Parameters<AgentDeviceClient["apps"]["push"]>[0]["payload"],
+      signal,
+    }),
+  triggerEvent: (client, [args], signal) =>
+    client.apps.triggerEvent({
+      event: args.event,
+      ...defined({
+        payload: args.payload as Parameters<
+          AgentDeviceClient["apps"]["triggerEvent"]
+        >[0]["payload"],
+      }),
+      signal,
+    }),
   settings: (client, [args], signal) =>
     client.settings.update({
       setting: args.setting,
@@ -163,6 +232,24 @@ const COMMAND_CALLS: {
       ...defined({ mode: args.mode, app: args.app }),
       signal,
     } as Parameters<AgentDeviceClient["settings"]["update"]>[0]),
+  keyboard: (client, [args], signal) =>
+    client.command.keyboard({
+      ...defined({ action: args?.action }),
+      signal,
+    }),
+  scroll: (client, [args], signal) =>
+    client.interactions.scroll({
+      direction: args.direction,
+      ...defined({
+        amount: args.amount,
+        pixels: args.pixels,
+        durationMs: args.durationMs,
+        until: args.until,
+        maxPasses: args.maxPasses,
+      }),
+      ...settleOf(args),
+      signal,
+    }),
   swipe: (client, [args], signal) =>
     client.interactions.swipe({
       from: { x: args.from.x, y: args.from.y },
@@ -188,7 +275,13 @@ const COMMAND_CALLS: {
   record: (client, [args], signal) =>
     client.recording.record({
       action: args.action,
-      ...defined({ path: args.path, fps: args.fps, hideTouches: args.hideTouches }),
+      ...defined({
+        path: args.path,
+        fps: args.fps,
+        quality: args.quality,
+        hideTouches: args.hideTouches,
+        recordingScope: args.recordingScope,
+      }),
       signal,
     }),
   back: (client, _args, signal) => client.command.back({ signal }),

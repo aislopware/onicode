@@ -542,6 +542,21 @@ describe("AgentDeviceProcess health backoff and vphone env isolation", () => {
     expect(physicalEnv.AGENT_DEVICE_IOS_BUNDLE_ID).toBe("com.jmango.agentdevice.runner");
     expect(physicalEnv.AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH).toBeUndefined();
     expect(physicalEnv.VPHONE_ONLY).toBeUndefined();
+
+    const envWithLocale = AgentDeviceProcess.buildProxyEnv({
+      config: { ...config, env: { ...config.env, LANG: "C.UTF-8" } },
+      hostEnv: {
+        HOME: "/Users/farm",
+        USER: "farm",
+        TMPDIR: "/var/folders/private/T/",
+        LANG: "en_US.UTF-8",
+      },
+      pathEnv: "/usr/bin",
+      device: { driver: "ios-physical" },
+      pathApi,
+    });
+    expect(envWithLocale.TMPDIR).toBe("/var/folders/private/T/");
+    expect(envWithLocale.LANG).toBe("C.UTF-8");
   });
 
   it.effect(

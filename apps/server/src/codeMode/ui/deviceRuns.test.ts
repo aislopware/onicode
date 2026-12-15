@@ -44,10 +44,13 @@ const session = (id = deviceId) =>
 
 const GROUPS = [
   "apps",
+  "capture",
   "command",
+  "devices",
   "interactions",
   "observability",
   "recording",
+  "sessions",
   "settings",
 ] as const;
 
@@ -300,18 +303,31 @@ const failure = <A>(exit: Exit.Exit<A, OniError>) => {
 const COMMAND_ARGS: { readonly [K in keyof typeof DEVICE_COMMANDS]: ReadonlyArray<unknown> } = {
   apps: [{ appsFilter: "all" }],
   appState: [],
+  capabilities: [],
+  artifacts: [],
+  audit: [],
+  diff: [{ interactiveOnly: true }],
   clipboardRead: [],
   logs: [{ action: "path" }],
+  network: [{ action: "dump", limit: 20, include: "headers" }],
+  events: [{ cursor: "0", limit: 50 }],
   clipboardWrite: [{ text: "hi" }],
-  logsControl: [{ action: "mark", message: "m" }],
+  logsControl: [{ action: "clear", restart: true }],
+  perf: [{ area: "frames" }],
+  audio: [{ action: "probe", probeAction: "start", durationMs: 5000, bucketMs: 500 }],
+  trace: [{ action: "start", path: "/tmp/session.trace" }],
   alert: [{ action: "accept" }],
   deepLink: [{ url: "onicode-dev://settings" }],
+  push: [{ app: "com.onicode.dev", payload: { aps: { alert: "hi" } } }],
+  triggerEvent: [{ event: "sync", payload: { id: 1 } }],
   settings: [{ setting: "wifi", state: "off" }],
   permission: [{ state: "grant", permission: "photos", mode: "limited" }],
+  keyboard: [{ action: "dismiss" }],
+  scroll: [{ direction: "down", amount: 0.5 }],
   swipe: [{ from: { x: 1, y: 2 }, to: { x: 1, y: 200 } }],
   pinch: [{ scale: 2 }],
   longPress: [{ x: 1, y: 2 }],
-  record: [{ action: "start", path: "/tmp/demo.mp4" }],
+  record: [{ action: "start", path: "/tmp/demo.mp4", quality: "high", recordingScope: "app" }],
   back: [],
   home: [],
   rotate: [{ orientation: "landscape-left" }],
@@ -322,14 +338,27 @@ const COMMAND_ARGS: { readonly [K in keyof typeof DEVICE_COMMANDS]: ReadonlyArra
 const COMMAND_METHODS: { readonly [K in keyof typeof DEVICE_COMMANDS]: string } = {
   apps: "apps.list",
   appState: "command.appState",
+  capabilities: "devices.capabilities",
+  artifacts: "sessions.artifacts",
+  audit: "capture.audit",
+  diff: "capture.diff",
   clipboardRead: "command.clipboard",
   logs: "observability.logs",
+  network: "observability.network",
+  events: "observability.events",
   clipboardWrite: "command.clipboard",
   logsControl: "observability.logs",
+  perf: "observability.perf",
+  audio: "observability.audio",
+  trace: "recording.trace",
   alert: "command.alert",
   deepLink: "apps.open",
+  push: "apps.push",
+  triggerEvent: "apps.triggerEvent",
   settings: "settings.update",
   permission: "settings.update",
+  keyboard: "command.keyboard",
+  scroll: "interactions.scroll",
   swipe: "interactions.swipe",
   pinch: "interactions.pinch",
   longPress: "interactions.longPress",
@@ -448,11 +477,83 @@ describe("deviceRuns", () => {
     expect(Exit.isSuccess(decode({ args: [{ action: "doctor" }] }))).toBe(true);
   });
 
-  it("apps takes a null first argument, which a script skipping it to pass `on` sends", () => {
-    const apps = DEVICE_SURFACE.ops.find((op) => op.op === "device.command.apps")!;
-    const decode = Schema.decodeUnknownExit(apps.inputSchema as Schema.Codec<unknown>);
-    expect(Exit.isSuccess(decode({ args: [null, { deviceId: "sim-1" }] }))).toBe(true);
+  it("apps and optional-arg commands accept a null first argument to pass `on`", () => {
+    for (const opName of [
+      "device.command.apps",
+      "device.command.network",
+      "device.command.events",
+      "device.command.diff",
+      "device.command.keyboard",
+    ]) {
+      const op = DEVICE_SURFACE.ops.find((entry) => entry.op === opName)!;
+      const decode = Schema.decodeUnknownExit(op.inputSchema as Schema.Codec<unknown>);
+      expect(Exit.isSuccess(decode({ args: [null, { deviceId: "sim-1" }] })), opName).toBe(true);
+    }
   });
+
+  it.effect(
+    "perf, logsControl restart, and record options forward their wire arguments through the real SDK",
+    () =>
+      withRuns(({ runs, harness }) =>
+        Effect.gen(function* () {
+          yield* run(runs, "device.command.perf", [
+            {
+              area: "cpu",
+              subject: "profile",
+              action: "start",
+              kind: "xctrace",
+              template: "Time Profiler",
+              out: "/tmp/cpu.trace",
+            },
+          ]).pipe(Effect.exit);
+          yield* run(runs, "device.command.logsControl", [{ action: "clear", restart: true }]).pipe(
+            Effect.exit,
+          );
+          yield* run(runs, "device.command.record", [
+            { action: "start", path: "/tmp/demo.mp4", quality: "high", recordingScope: "device" },
+          ]).pipe(Effect.exit);
+          expect(harness.calls).toEqual([
+            [
+              "observability.perf",
+              {
+                area: "cpu",
+                subject: "profile",
+                action: "start",
+                kind: "xctrace",
+                template: "Time Profiler",
+                out: "/tmp/cpu.trace",
+              },
+            ],
+            ["observability.logs", { action: "clear", restart: true }],
+            [
+              "recording.record",
+              {
+                action: "start",
+                path: "/tmp/demo.mp4",
+                quality: "high",
+                recordingScope: "device",
+              },
+            ],
+          ]);
+          const perfReq = harness.requests.find((request) => request.command === "perf");
+          expect(perfReq?.positionals).toEqual([
+            "cpu",
+            "profile",
+            "start",
+            "xctrace",
+            "Time Profiler",
+            "/tmp/cpu.trace",
+          ]);
+          expect(perfReq?.flags?.kind).toBe("xctrace");
+          const logsReq = harness.requests.find((request) => request.command === "logs");
+          expect(logsReq?.positionals).toEqual(["clear"]);
+          expect(logsReq?.flags?.restart).toBe(true);
+          const recordReq = harness.requests.find((request) => request.command === "record");
+          expect(recordReq?.flags?.quality).toBe("high");
+          expect(recordReq?.flags?.recordingScope).toBe("device");
+        }),
+      ),
+  );
 
   it.effect.each([
     ["only a url", { url: "onicode-dev://settings" }, ["onicode-dev://settings"]],
