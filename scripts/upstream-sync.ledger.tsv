@@ -9690,3 +9690,4 @@ ff03ae0bbe	take	perf(web): skip PDF highlight scans when Find is empty (#55937)
 082ecd49f7	take	Voice dictation perf optimizations preserving oni-speech-reply, bounded CPU replay, PROBE_RETRY, and omitting mobile-nitro
 6f0bb52a57	take	Drop obsolete V2 names from thread lists/sidebars; updated thread-order.ts, mobile reactCompilerCoverage, client-runtime threadList.ts, and preserved rounded-lg
 f7188d9b74	take	Detach background tasks from Claude compaction copies preserving safe JSON.parse and firstUser test
+24b16e5844	take	Keep Codex workers alive through Windows idle release preserving ONICODE_THREAD_ID, makeWindowsKillJob, stoppedUnits guard, and Windows job tests

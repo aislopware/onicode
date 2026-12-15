@@ -128,14 +128,14 @@ describe("windowsKillJob", () => {
       ],
     });
 
-    const endJob = kernel.windowsKillJob(100);
-    expect(endJob).toBeTypeOf("function");
+    const job = kernel.windowsKillJob(100);
+    expect(job?.stop).toBeTypeOf("function");
     expect(kernel.assignedPids).toEqual([100, 101, 102]);
-    // Only the returned job handle stays open until endJob() is called.
+    // Only the returned job handle stays open until job.stop() is called.
     expect([...kernel.openHandles.values()]).toEqual([{ kind: "job" }]);
 
-    endJob?.();
-    endJob?.(); // idempotent
+    job?.stop();
+    job?.stop(); // idempotent
     expect(kernel.terminatedJobs).toHaveLength(1);
     expect(kernel.openHandles.size).toBe(0);
   });
@@ -156,10 +156,10 @@ describe("windowsKillJob", () => {
     const onTargetTimesThrow = makeFakeKernel({
       throwOn: { GetProcessTimes: () => true },
     });
-    const endAfterTimesThrow = onTargetTimesThrow.windowsKillJob(100);
-    expect(endAfterTimesThrow).toBeTypeOf("function");
+    const afterTimesThrow = onTargetTimesThrow.windowsKillJob(100);
+    expect(afterTimesThrow?.stop).toBeTypeOf("function");
     expect([...onTargetTimesThrow.openHandles.values()]).toEqual([{ kind: "job" }]);
-    endAfterTimesThrow?.();
+    afterTimesThrow?.stop();
     expect(onTargetTimesThrow.openHandles.size).toBe(0);
 
     const onChildTimesThrow = makeFakeKernel({
@@ -169,10 +169,10 @@ describe("windowsKillJob", () => {
       ],
       throwOn: { GetProcessTimes: (callIndex) => callIndex === 2 },
     });
-    const endAfterChildThrow = onChildTimesThrow.windowsKillJob(100);
-    expect(endAfterChildThrow).toBeTypeOf("function");
+    const afterChildThrow = onChildTimesThrow.windowsKillJob(100);
+    expect(afterChildThrow?.stop).toBeTypeOf("function");
     expect([...onChildTimesThrow.openHandles.values()]).toEqual([{ kind: "job" }]);
-    endAfterChildThrow?.();
+    afterChildThrow?.stop();
     expect(onChildTimesThrow.openHandles.size).toBe(0);
 
     const onSnapshotThrow = makeFakeKernel({
@@ -182,10 +182,10 @@ describe("windowsKillJob", () => {
       ],
       throwOn: { Process32NextW: () => true },
     });
-    const endAfterSnapshotThrow = onSnapshotThrow.windowsKillJob(100);
-    expect(endAfterSnapshotThrow).toBeTypeOf("function");
+    const afterSnapshotThrow = onSnapshotThrow.windowsKillJob(100);
+    expect(afterSnapshotThrow?.stop).toBeTypeOf("function");
     expect([...onSnapshotThrow.openHandles.values()]).toEqual([{ kind: "job" }]);
-    endAfterSnapshotThrow?.();
+    afterSnapshotThrow?.stop();
     expect(onSnapshotThrow.openHandles.size).toBe(0);
   });
 
@@ -194,11 +194,11 @@ describe("windowsKillJob", () => {
       throwOn: { TerminateJobObject: () => true },
     });
 
-    const endJob = kernel.windowsKillJob(100);
-    expect(endJob).toBeTypeOf("function");
+    const job = kernel.windowsKillJob(100);
+    expect(job?.stop).toBeTypeOf("function");
     expect([...kernel.openHandles.values()]).toEqual([{ kind: "job" }]);
 
-    endJob?.();
+    job?.stop();
     expect(kernel.openHandles.size).toBe(0);
   });
 });
