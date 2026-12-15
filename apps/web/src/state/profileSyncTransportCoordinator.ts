@@ -72,6 +72,46 @@ function pairAntiEntropyJitterMs(pairKey: string): number {
   return (hash >>> 0) % 60_000;
 }
 
+export function evaluatePostClosePipeExchange(input: {
+  readonly existing: BlindPipePairState | undefined;
+  readonly prevLastSyncedAtA: string | null;
+  readonly prevLastSyncedAtB: string | null;
+  readonly curLastSyncedAtA: string | null;
+  readonly curLastSyncedAtB: string | null;
+  readonly prevFeedSeqA: number | null;
+  readonly prevFeedSeqB: number | null;
+  readonly curFeedSeqA: number | null;
+  readonly curFeedSeqB: number | null;
+  readonly nowMs: number;
+}): BlindPipePairState {
+  // Confirm exchange solely from per-peer server sync timestamps; a local ledger write
+  // advancing feedSeq during a failed pipe must not suppress failure backoff.
+  const exchangeConfirmed =
+    input.curLastSyncedAtA !== input.prevLastSyncedAtA ||
+    input.curLastSyncedAtB !== input.prevLastSyncedAtB;
+  if (exchangeConfirmed) {
+    return {
+      lastSyncedAt: input.existing?.lastSyncedAt ?? input.nowMs,
+      lastSyncedFeedSeqA: input.curFeedSeqA,
+      lastSyncedFeedSeqB: input.curFeedSeqB,
+      lastSyncedGenA: input.existing?.lastSyncedGenA ?? -1,
+      lastSyncedGenB: input.existing?.lastSyncedGenB ?? -1,
+      consecutiveFailures: 0,
+      nextRetryAt: input.existing?.nextRetryAt ?? input.nowMs + PIPE_MIN_COOLDOWN_MS,
+    };
+  }
+  const failures = (input.existing?.consecutiveFailures ?? 0) + 1;
+  return {
+    lastSyncedAt: input.existing?.lastSyncedAt ?? 0,
+    lastSyncedFeedSeqA: input.prevFeedSeqA,
+    lastSyncedFeedSeqB: input.prevFeedSeqB,
+    lastSyncedGenA: input.existing?.lastSyncedGenA ?? -1,
+    lastSyncedGenB: input.existing?.lastSyncedGenB ?? -1,
+    consecutiveFailures: failures,
+    nextRetryAt: input.nowMs + computeBlindPipeFailureBackoffMs(failures),
+  };
+}
+
 export function shouldOpenBlindPipe(input: {
   readonly pairKey: string;
   readonly state: BlindPipePairState | undefined;
@@ -444,34 +484,21 @@ export function startProfileSyncTransportCoordinator(): () => void {
                 pendingPostSyncCapturePairs.delete(pairKey);
                 const curLastSyncedA = first.peerLastSyncedAt.get(second.memberId) ?? null;
                 const curLastSyncedB = second.peerLastSyncedAt.get(first.memberId) ?? null;
-                const exchangeConfirmed =
-                  curLastSyncedA !== pendingCapture.prevLastSyncedAtA ||
-                  curLastSyncedB !== pendingCapture.prevLastSyncedAtB ||
-                  (first.feedSeq !== null && first.feedSeq !== pendingCapture.prevFeedSeqA) ||
-                  (second.feedSeq !== null && second.feedSeq !== pendingCapture.prevFeedSeqB);
-                const existing = pipeStateByPair.get(pairKey);
-                if (exchangeConfirmed) {
-                  if (existing !== undefined) {
-                    pipeStateByPair.set(pairKey, {
-                      ...existing,
-                      lastSyncedFeedSeqA: first.feedSeq,
-                      lastSyncedFeedSeqB: second.feedSeq,
-                      consecutiveFailures: 0,
-                    });
-                  }
-                } else {
-                  const failures = (existing?.consecutiveFailures ?? 0) + 1;
-                  const failAt = Date.now();
-                  pipeStateByPair.set(pairKey, {
-                    lastSyncedAt: existing?.lastSyncedAt ?? 0,
-                    lastSyncedFeedSeqA: pendingCapture.prevFeedSeqA,
-                    lastSyncedFeedSeqB: pendingCapture.prevFeedSeqB,
-                    lastSyncedGenA: existing?.lastSyncedGenA ?? -1,
-                    lastSyncedGenB: existing?.lastSyncedGenB ?? -1,
-                    consecutiveFailures: failures,
-                    nextRetryAt: failAt + computeBlindPipeFailureBackoffMs(failures),
-                  });
-                }
+                pipeStateByPair.set(
+                  pairKey,
+                  evaluatePostClosePipeExchange({
+                    existing: pipeStateByPair.get(pairKey),
+                    prevLastSyncedAtA: pendingCapture.prevLastSyncedAtA,
+                    prevLastSyncedAtB: pendingCapture.prevLastSyncedAtB,
+                    curLastSyncedAtA: curLastSyncedA,
+                    curLastSyncedAtB: curLastSyncedB,
+                    prevFeedSeqA: pendingCapture.prevFeedSeqA,
+                    prevFeedSeqB: pendingCapture.prevFeedSeqB,
+                    curFeedSeqA: first.feedSeq,
+                    curFeedSeqB: second.feedSeq,
+                    nowMs: Date.now(),
+                  }),
+                );
                 continue;
               }
 
@@ -549,7 +576,7 @@ export function startProfileSyncTransportCoordinator(): () => void {
                   lastSyncedFeedSeqB: second.feedSeq,
                   lastSyncedGenA: first.generation,
                   lastSyncedGenB: second.generation,
-                  consecutiveFailures: 0,
+                  consecutiveFailures: prevState?.consecutiveFailures ?? 0,
                   nextRetryAt: connectedAt + PIPE_MIN_COOLDOWN_MS,
                 });
                 schedulePostConnectCheck();

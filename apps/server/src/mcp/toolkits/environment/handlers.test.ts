@@ -1298,3 +1298,58 @@ it("preferences cuts writing-style instructions at a whole grapheme", () => {
     truncated: true,
   });
 });
+
+it.effect(
+  "oni_instructions_propose rejects linked repo prepare responses that omit repoScopeKey",
+  () => {
+    const peerEnv = EnvironmentId.make("env-peer-instructions");
+    return Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const result = yield* toolkit
+        .handle("oni_instructions_propose", {
+          environmentId: peerEnv,
+          scope: "project",
+          syncedScope: "repo",
+          projectId: ProjectId.make("project:peer-1"),
+          text: "Always lint.",
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(result.at(-1)?.result).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("repository identity"),
+      });
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provide(
+            Layer.mock(PeerForwarding.PeerForwarding)({
+              linkLabel: () => Effect.succeed("MacBook Pro"),
+              call: () =>
+                Effect.succeed({
+                  text: "",
+                  updatedAt: null,
+                  bytes: 0,
+                  warnBytes: 32_768,
+                  syncedScopeApplied: "repo",
+                } as never),
+            }),
+          ),
+          Layer.provideMerge(
+            Layer.mergeAll(
+              layerEnvironment({
+                getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+              }),
+              Layer.mock(InstructionsService.InstructionsService)({}),
+              Layer.mock(InstructionsProposals.InstructionsProposals)({
+                proposeWith: (input) =>
+                  input.target.read.pipe(
+                    Effect.as({ status: "declined" as const, bytes: 0, oversized: false }),
+                  ),
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+  },
+);

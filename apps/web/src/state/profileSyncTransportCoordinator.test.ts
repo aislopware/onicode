@@ -3,6 +3,7 @@ import { EnvironmentId, ProfileId, ProfileMemberId } from "@onicode/contracts";
 
 import {
   computeBlindPipeFailureBackoffMs,
+  evaluatePostClosePipeExchange,
   serializeSyncTransportNodes,
   shouldOpenBlindPipe,
   type BlindPipePairState,
@@ -155,5 +156,65 @@ describe("profileSyncTransportCoordinator blind pipe scheduling", () => {
     expect(serializeSyncTransportNodes([makeNode(["m-b", "m-a"])])).toBe(
       serializeSyncTransportNodes([makeNode(["m-a", "m-b"])]),
     );
+  });
+
+  it("does not treat a local feedSeq advance as exchange completion and escalates backoff across repeated incomplete exchanges", () => {
+    const firstAttempt = evaluatePostClosePipeExchange({
+      existing: {
+        lastSyncedAt: 10_000,
+        lastSyncedFeedSeqA: 5,
+        lastSyncedFeedSeqB: 5,
+        lastSyncedGenA: 1,
+        lastSyncedGenB: 1,
+        consecutiveFailures: 0,
+        nextRetryAt: 25_000,
+      },
+      prevLastSyncedAtA: "2026-12-15T10:00:00.000Z",
+      prevLastSyncedAtB: "2026-12-15T10:00:00.000Z",
+      curLastSyncedAtA: "2026-12-15T10:00:00.000Z",
+      curLastSyncedAtB: "2026-12-15T10:00:00.000Z",
+      prevFeedSeqA: 5,
+      prevFeedSeqB: 5,
+      // Local ledger write advanced A's feedSeq while the pipe failed.
+      curFeedSeqA: 6,
+      curFeedSeqB: 5,
+      nowMs: 11_000,
+    });
+    expect(firstAttempt.consecutiveFailures).toBe(1);
+    expect(firstAttempt.lastSyncedFeedSeqA).toBe(5);
+    expect(firstAttempt.nextRetryAt).toBe(11_000 + computeBlindPipeFailureBackoffMs(1));
+
+    // A second incomplete exchange preserves prior failure count across connect and doubles backoff.
+    const secondAttempt = evaluatePostClosePipeExchange({
+      existing: firstAttempt,
+      prevLastSyncedAtA: "2026-12-15T10:00:00.000Z",
+      prevLastSyncedAtB: "2026-12-15T10:00:00.000Z",
+      curLastSyncedAtA: "2026-12-15T10:00:00.000Z",
+      curLastSyncedAtB: "2026-12-15T10:00:00.000Z",
+      prevFeedSeqA: 6,
+      prevFeedSeqB: 5,
+      curFeedSeqA: 6,
+      curFeedSeqB: 5,
+      nowMs: 30_000,
+    });
+    expect(secondAttempt.consecutiveFailures).toBe(2);
+    expect(secondAttempt.nextRetryAt).toBe(30_000 + computeBlindPipeFailureBackoffMs(2));
+
+    // Once either server records a peer sync timestamp, failure count resets and settled seqs are captured.
+    const confirmed = evaluatePostClosePipeExchange({
+      existing: secondAttempt,
+      prevLastSyncedAtA: "2026-12-15T10:00:00.000Z",
+      prevLastSyncedAtB: "2026-12-15T10:00:00.000Z",
+      curLastSyncedAtA: "2026-12-15T10:01:05.000Z",
+      curLastSyncedAtB: "2026-12-15T10:00:00.000Z",
+      prevFeedSeqA: 6,
+      prevFeedSeqB: 5,
+      curFeedSeqA: 6,
+      curFeedSeqB: 6,
+      nowMs: 65_000,
+    });
+    expect(confirmed.consecutiveFailures).toBe(0);
+    expect(confirmed.lastSyncedFeedSeqA).toBe(6);
+    expect(confirmed.lastSyncedFeedSeqB).toBe(6);
   });
 });

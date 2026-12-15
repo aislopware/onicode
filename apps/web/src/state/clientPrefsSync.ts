@@ -286,6 +286,38 @@ function reconcilePostWriteReadback(input: {
   };
 }
 
+export function reconcileMultiWriterReadback(input: {
+  readonly batches: ReadonlyArray<{
+    readonly pushed: ReadonlyArray<ProfileSyncWriteClientPrefItem>;
+    readonly remoteEntries: Readonly<Record<string, ProfileSyncClientPrefEntry>> | null;
+  }>;
+  readonly baseKeys: Readonly<Record<string, DesktopClientSyncShadowEntry>>;
+  readonly pendingKeys: ReadonlySet<keyof ClientSettings>;
+  readonly fallbackWall: number;
+}): {
+  readonly nextKeys: Record<string, DesktopClientSyncShadowEntry>;
+  readonly concurrentRemotePatch: ClientSettingsPatch;
+} {
+  let nextKeys: Record<string, DesktopClientSyncShadowEntry> = { ...input.baseKeys };
+  const concurrentRemotePatch: Record<string, unknown> = {};
+  for (const batch of input.batches) {
+    if (batch.pushed.length === 0) continue;
+    const step = reconcilePostWriteReadback({
+      pushed: batch.pushed,
+      remoteEntries: batch.remoteEntries,
+      baseKeys: nextKeys,
+      pendingKeys: input.pendingKeys,
+      fallbackWall: input.fallbackWall,
+    });
+    nextKeys = step.nextKeys;
+    Object.assign(concurrentRemotePatch, step.concurrentRemotePatch);
+  }
+  return {
+    nextKeys,
+    concurrentRemotePatch: concurrentRemotePatch as ClientSettingsPatch,
+  };
+}
+
 interface SyncCandidate {
   readonly environmentId: EnvironmentId;
   readonly profileId: ProfileId;
@@ -513,7 +545,10 @@ export function startClientPrefsSync(): () => void {
 
       let nextShadow = plan.nextShadow;
       if (plan.pushToRemote.length > 0) {
-        let lastWriter: SyncCandidate | null = null;
+        const pushedByWriter: Array<{
+          readonly writer: SyncCandidate;
+          readonly entries: ReadonlyArray<ProfileSyncWriteClientPrefItem>;
+        }> = [];
         const pushedEntries: Array<ProfileSyncWriteClientPrefItem> = [];
         let remainingToPush: ReadonlyArray<ProfileSyncWriteClientPrefItem> = plan.pushToRemote;
         let sawTransientFailure = false;
@@ -521,7 +556,7 @@ export function startClientPrefsSync(): () => void {
           if (remainingToPush.length === 0) break;
           const outcome = await writeEntriesCompat(writer, remainingToPush);
           if (outcome.status === "ok") {
-            lastWriter = writer;
+            pushedByWriter.push({ writer, entries: outcome.wroteEntries });
             pushedEntries.push(...outcome.wroteEntries);
             const wroteSet = new Set(outcome.wroteEntries.map((entry) => entry.key));
             remainingToPush = remainingToPush.filter((entry) => !wroteSet.has(entry.key));
@@ -553,17 +588,25 @@ export function startClientPrefsSync(): () => void {
           keys: adjustedKeys,
         };
 
-        if (lastWriter !== null && pushedEntries.length > 0) {
-          // Read back server-assigned HLCs and verify no concurrent remote edit won while our write was in flight.
-          const readAfter = await runAtomCommand(
-            appAtomRegistry,
-            profileSyncEnvironment.readClientPrefs,
-            { environmentId: lastWriter.environmentId, input: {} },
-            { reportFailure: false },
+        if (pushedByWriter.length > 0) {
+          // Read back each key from the specific writer that accepted it so delayed replication
+          // between mixed-version servers never reverts keys saved by an earlier writer.
+          const readbackBatches = await Promise.all(
+            pushedByWriter.map(async ({ writer, entries: writerEntries }) => {
+              const readAfter = await runAtomCommand(
+                appAtomRegistry,
+                profileSyncEnvironment.readClientPrefs,
+                { environmentId: writer.environmentId, input: {} },
+                { reportFailure: false },
+              );
+              return {
+                pushed: writerEntries,
+                remoteEntries: AsyncResult.isSuccess(readAfter) ? readAfter.value.entries : null,
+              };
+            }),
           );
-          const readback = reconcilePostWriteReadback({
-            pushed: pushedEntries,
-            remoteEntries: AsyncResult.isSuccess(readAfter) ? readAfter.value.entries : null,
+          const readback = reconcileMultiWriterReadback({
+            batches: readbackBatches,
             baseKeys: nextShadow.keys,
             pendingKeys: pendingWriteKeys,
             fallbackWall: Date.now(),
@@ -634,8 +677,10 @@ export function startClientPrefsSync(): () => void {
 
     // Fail over across connected members of the profile (critical when localEnvironmentEnabled === false),
     // carrying any keys rejected by an older server forward to newer connected writers.
-    let lastWriter: SyncCandidate | null = null;
-    const pushedEntries: Array<ProfileSyncWriteClientPrefItem> = [];
+    const pushedByWriter: Array<{
+      readonly writer: SyncCandidate;
+      readonly entries: ReadonlyArray<ProfileSyncWriteClientPrefItem>;
+    }> = [];
     let remainingEntries: ReadonlyArray<ProfileSyncWriteClientPrefItem> = entries;
     let sawTransientFailure = false;
     for (const member of profileMembers) {
@@ -648,26 +693,32 @@ export function startClientPrefsSync(): () => void {
       if (outcome.status === "rejected_all") {
         continue;
       }
-      lastWriter = member;
-      pushedEntries.push(...outcome.wroteEntries);
+      pushedByWriter.push({ writer: member, entries: outcome.wroteEntries });
       const wroteSet = new Set(outcome.wroteEntries.map((entry) => entry.key));
       remainingEntries = remainingEntries.filter((entry) => !wroteSet.has(entry.key));
     }
 
-    if (lastWriter !== null && pushedEntries.length > 0) {
-      const readAfter = await runAtomCommand(
-        appAtomRegistry,
-        profileSyncEnvironment.readClientPrefs,
-        { environmentId: lastWriter.environmentId, input: {} },
-        { reportFailure: false },
+    if (pushedByWriter.length > 0) {
+      const readbackBatches = await Promise.all(
+        pushedByWriter.map(async ({ writer, entries: writerEntries }) => {
+          const readAfter = await runAtomCommand(
+            appAtomRegistry,
+            profileSyncEnvironment.readClientPrefs,
+            { environmentId: writer.environmentId, input: {} },
+            { reportFailure: false },
+          );
+          return {
+            pushed: writerEntries,
+            remoteEntries: AsyncResult.isSuccess(readAfter) ? readAfter.value.entries : null,
+          };
+        }),
       );
       const rawPreviousShadow = await readShadow();
       const previousShadow = rawPreviousShadow ?? emptyShadow(targetProfileId);
       const baseKeys: Record<string, DesktopClientSyncShadowEntry> =
         previousShadow.profileId === targetProfileId ? { ...previousShadow.keys } : {};
-      const readback = reconcilePostWriteReadback({
-        pushed: pushedEntries,
-        remoteEntries: AsyncResult.isSuccess(readAfter) ? readAfter.value.entries : null,
+      const readback = reconcileMultiWriterReadback({
+        batches: readbackBatches,
         baseKeys,
         pendingKeys: pendingWriteKeys,
         fallbackWall: Date.now(),

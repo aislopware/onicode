@@ -965,6 +965,15 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                         "The target linked environment does not support synced instructions yet. Update that server or omit `syncedScope`.",
                       );
                     }
+                    if (
+                      syncedScope === "repo" &&
+                      (prepared.repoScopeKey === undefined ||
+                        prepared.repoScopeKey.trim().length === 0)
+                    ) {
+                      return invalid(
+                        "The target linked environment did not return a repository identity for synced repo instructions.",
+                      );
+                    }
                     return Effect.succeed({
                       text: prepared.text ?? "",
                       updatedAt: prepared.updatedAt,
