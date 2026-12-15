@@ -9209,3 +9209,4 @@ b0082b697b	take	fix(server): a late Git listing no longer restores a stale Chang
 54d36703da	take	Kept clearSearchOnEscape import alongside textDirection.
 55c323d2a1	take	fix(web): empty title quotes on code fences no longer show literal quotes or hide bare filenames (#54941)
 ca53e56605	take	fix(gitlab): issue activity shows when an issue was closed or reopened (#54932)
+8d80761c26	take	fix(server): preserve leading U+FEFF in Git index filenames (#54940)
