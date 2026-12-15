@@ -9437,3 +9437,4 @@ f0dd194443	take	Ported RevertConfirmHost narrow projection preserving trackedFol
 ffc7dcabec	take	perf(web): typing no longer re-renders the composer's file, skill and model chips (#55396)
 19debe8f9e	take	Preserved input.url precedence in PullRequestsToolkit.locate and Onicode shared-project-reads test
 28218e1b04	take	Ported voice audio recordings dropping 23 mobile-nitro files, preserving ACP corruptedNotes, web browserCanPlayAudio/SpeechSetupStore, Hugeicons AudioWaveformIcon, desktop-only voice-input.md, and 11-locale i18n incl. 2d65ecab1d4b2e9e
+d8639f16f9	skip	Removed mobile-nitro only; classic RN apps/mobile/src/lib/composerContext.ts already implements preserveTrailingFrom
