@@ -9538,3 +9538,4 @@ a568185547	take	fix(speech): filler removal preserves names written with decompo
 29b539fc01	take	Ported 0.1s fractional live timers preserving toServerClock environmentId skew compensation across web and mobile (omitted removed mobile-nitro)
 58579bf2bd	take	Ported PR ownership settlement fix and adapted desktop-only docs/user/thread-sidebar.md
 5ca2a2d4dd	take	Ported Windows fixed drives FFI preserving oniDirs/isOnicodeStorage (only grep hit is existing NativeTelemetryClient.layerTest)
+d2428acaec	take	fix(client-runtime): nest Claude agents under the agent that launched them (#52886)
