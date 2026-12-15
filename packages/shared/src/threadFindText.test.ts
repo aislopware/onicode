@@ -246,3 +246,13 @@ it("splits text separated by an sr-only element instead of merging it", () => {
     "bravo",
   ]);
 });
+
+it.each([
+  "- Cache the result\n★ Insight ─────\nThe cache is warm.\n─────",
+  "1. Cache the result\n   ★ Insight ─────\n   The cache is warm.\n   ─────",
+])("hides insight fences that follow a list item: %j", (text) => {
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "Cache the result",
+    "The cache is warm.",
+  ]);
+});
