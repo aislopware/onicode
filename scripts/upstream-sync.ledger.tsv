@@ -9467,3 +9467,4 @@ a981d8f97f	take	fix(shared): mark "exited with code N" command output as failed 
 dfe224efe0	take	fix(editors): finding Cursor under WSL no longer starts a Cursor Server download (#55459)
 a73330969c	take	Ported workflow questionClaimed signalled_at/question_at fix preserving PubSub.publish
 38c45a64aa	skip	Duplicate of Onicode 132_ActiveShellIndexDelegatedFrom + 162_ThreadTouchIndexes (porting upstream 138 would regress 118 and 162)
+bd85f9db29	take	Moved minimap currentIndex/atEnd into TimelineMinimap via imperative handle while keeping Onicode minimapRequested for gutter/hitStrip and hit-strip wheel listener

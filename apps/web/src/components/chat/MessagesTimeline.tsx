@@ -64,6 +64,7 @@ import {
   useId,
   useRef,
   useState,
+  type ComponentRef,
   type ReactNode,
   type SyntheticEvent,
 } from "react";
@@ -965,15 +966,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
           ...(alwaysRenderKeys.length === 0 ? {} : { keys: alwaysRenderKeys }),
         };
   const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
-  const [minimapCurrentIndex, setMinimapCurrentIndex] = useState<number | null>(null);
-  const [minimapAtEnd, setMinimapAtEnd] = useState(false);
   // What the minimap setters last asked for; state read here lags refreshes made before a commit.
   const minimapRequested = useRef({
     hasPersistentGutter: false,
     hitStrip: { left: 0, width: 0 },
-    currentIndex: null as number | null,
-    atEnd: false,
   });
+  const minimapRef = useRef<ComponentRef<typeof TimelineMinimap>>(null);
   const handleAnchorReady = (info: { anchorIndex: number | undefined }) => {
     if (anchorMessageId !== null && info.anchorIndex !== undefined) {
       onAnchorReady(anchorMessageId, info.anchorIndex);
@@ -1056,20 +1054,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
       visibleEnd: currentRange.end,
       rowIndices: minimapRowIndices,
     });
-    // An unchanged value still re-renders when other updates are pending, so set only changes.
-    const requested = minimapRequested.current;
-    if (nextCurrentIndex !== requested.currentIndex) {
-      requested.currentIndex = nextCurrentIndex;
-      setMinimapCurrentIndex(nextCurrentIndex);
-    }
+    minimapRef.current?.setCurrentIndex(nextCurrentIndex);
     // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
-    const nextAtEnd =
+    minimapRef.current?.setAtEnd(
       viewport !== undefined &&
-      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1;
-    if (nextAtEnd !== requested.atEnd) {
-      requested.atEnd = nextAtEnd;
-      setMinimapAtEnd(nextAtEnd);
-    }
+        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1,
+    );
   });
 
   const minimapRefreshFrameRef = useRef<number | null>(null);
@@ -1946,11 +1936,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ListFooterComponent={timelineListFooter}
             />
             <TimelineMinimap
+              ref={minimapRef}
               items={minimapItems}
               hasPersistentGutter={minimapHasPersistentGutter}
               hitStrip={minimapHitStrip}
-              currentIndex={minimapCurrentIndex}
-              atEnd={minimapAtEnd}
               stripMap={minimapStripMap}
               onWheel={forwardMinimapWheel}
               onSelect={(item) => {
