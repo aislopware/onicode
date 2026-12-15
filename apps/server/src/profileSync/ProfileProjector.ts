@@ -2141,8 +2141,10 @@ function mergeProviderInstanceSharedAndExec(
     delete baseRecord.displayName;
     delete baseRecord.accentColor;
     if (typeof shared.desiredEnabled === "boolean") {
-      // Remove any legacy config.enabled conflict so explicit desiredEnabled takes effect cleanly.
+      // Remove any legacy config.enabled conflict and clear stale usageAccess so 0.41+ explicit
+      // desiredEnabled / usageAccess semantics (including revoking usageAccess) propagate cleanly.
       delete mergedConfig.enabled;
+      delete baseRecord.usageAccess;
     }
   }
   if (exec !== undefined || execDeleted) {

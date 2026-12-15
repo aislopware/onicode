@@ -1729,9 +1729,12 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
           }
           const secretKey = mcpClientOAuthSecretName(cred.serverName, server.transport.url);
           const localMeta = input.mcpOAuthMetaBySecretKey?.get(secretKey);
+          const hasIncomingEpoch = cred.epoch !== undefined;
           const incomingEpoch = cred.epoch ?? 0;
           const localEpoch = localMeta?.epoch ?? 0;
-          if (incomingEpoch < localEpoch) {
+          // Only enforce monotonic epoch fencing when the incoming payload carries an explicit epoch;
+          // 0.40.0 peers omit `epoch` and fall back to freshness checks so their sign-ins still replicate.
+          if (hasIncomingEpoch && incomingEpoch < localEpoch) {
             if (input.onMcpOAuthEpochRejected !== undefined) {
               yield* input.onMcpOAuthEpochRejected(secretKey).pipe(Effect.ignore);
             }
@@ -1741,11 +1744,13 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
           const resolvedRefresher = cred.refresherMemberId ?? cred.originMemberId;
           const nowMs = yield* Clock.currentTimeMillis;
           const recordMeta = () =>
-            resolvedRefresher !== undefined && input.onMcpOAuthMetaUpdate !== undefined
+            resolvedRefresher !== undefined &&
+            hasIncomingEpoch &&
+            input.onMcpOAuthMetaUpdate !== undefined
               ? input
                   .onMcpOAuthMetaUpdate(secretKey, {
                     refresherMemberId: resolvedRefresher,
-                    epoch: incomingEpoch,
+                    epoch: Math.max(incomingEpoch, localEpoch),
                     updatedAtMs: cred.originUpdatedAtMs ?? nowMs,
                   })
                   .pipe(Effect.ignore)
@@ -1755,7 +1760,7 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
             Effect.orElseSucceed(() => null),
           );
           const nextBytes = UTF8_ENCODER.encode(cred.tokenJson);
-          // Higher fencing epoch supersedes unconditionally; same epoch uses freshness checks.
+          // Higher fencing epoch supersedes unconditionally; same epoch or legacy peer uses freshness checks.
           if (existing !== null && existing.byteLength > 0) {
             if (
               existing.byteLength === nextBytes.byteLength &&
@@ -1765,7 +1770,7 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
               settledIndexes.add(index);
               break;
             }
-            if (incomingEpoch === localEpoch) {
+            if (!hasIncomingEpoch || incomingEpoch === localEpoch) {
               const localMtime = secretFileMtimeMs(input.secretStore, secretKey);
               if (
                 !isIncomingOAuthNewer({

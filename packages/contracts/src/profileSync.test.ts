@@ -118,6 +118,11 @@ describe("profileSync contracts", () => {
       AuthProvidersManageScope,
       AuthSettingsWriteScope,
     ]);
+    expect(requiredScopesForProfileSyncApproval("relay", "s3")).toEqual([
+      AuthAccessWriteScope,
+      AuthProvidersManageScope,
+      AuthSettingsWriteScope,
+    ]);
   });
 
   it("computes monorepo-safe repoScopeKeyOf", () => {

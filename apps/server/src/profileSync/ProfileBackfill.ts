@@ -964,6 +964,15 @@ export interface ReconcileLocalDriftInput {
   readonly signPrivDer: Uint8Array;
   readonly publishSemaphore: Semaphore.Semaphore;
   readonly getServerSettings?: () => Effect.Effect<ServerSettings, ProfileSyncError>;
+  readonly readRawUserSettings?: () => Effect.Effect<
+    Readonly<Record<string, unknown>> | undefined,
+    ProfileSyncError
+  >;
+  readonly managedDefaults?: ServerSettings | undefined;
+  readonly preserveProviderPools?: (input: {
+    readonly outgoingPools: unknown;
+    readonly existingLedgerPools: unknown;
+  }) => Effect.Effect<unknown, ProfileSyncError>;
   readonly listLocalScheduleIds?: () => Effect.Effect<ReadonlySet<string>, ProfileSyncError>;
   readonly managedPolicySummary?: ManagedPolicySummary | undefined;
   readonly force?: boolean;
@@ -1003,38 +1012,31 @@ const driftMetricNs = (
 export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrift")(function* (
   input: ReconcileLocalDriftInput,
 ) {
-  const cursorKey = backfillCursorKey("drift-reconcile", input.profileId, "v1");
-  if (!input.force) {
-    const completedAt = yield* input.ledger
-      .getCursor(cursorKey)
-      .pipe(Effect.mapError(toStorageError("getDriftReconcileCursor")));
-    if (completedAt > 0) {
-      return {
-        publishedSettings: 0,
-        tombstonedSettings: 0,
-        tombstonedSchedules: 0,
-        scheduleBreakerBlocked: false,
-      } satisfies ReconcileLocalDriftResult;
-    }
+  const settingsCursorKey = backfillCursorKey("drift-reconcile", input.profileId, "v1");
+  const scheduleCursorKey = backfillCursorKey("drift-reconcile", input.profileId, "schedules-v1");
+  const runSettingsDrift =
+    input.force === true ||
+    (yield* input.ledger
+      .getCursor(settingsCursorKey)
+      .pipe(Effect.mapError(toStorageError("getDriftReconcileCursor")))) === 0;
+  const runScheduleDrift =
+    input.force === true ||
+    (yield* input.ledger
+      .getCursor(scheduleCursorKey)
+      .pipe(Effect.mapError(toStorageError("getScheduleDriftReconcileCursor")))) === 0;
+  if (!runSettingsDrift && !runScheduleDrift) {
+    return {
+      publishedSettings: 0,
+      tombstonedSettings: 0,
+      tombstonedSchedules: 0,
+      scheduleBreakerBlocked: false,
+    } satisfies ReconcileLocalDriftResult;
   }
 
   let publishedSettings = 0;
   let tombstonedSettings = 0;
   let tombstonedSchedules = 0;
   let scheduleBreakerBlocked = false;
-
-  const overridesList = yield* input.ledger
-    .listMachineOverrideKeys()
-    .pipe(Effect.mapError(toStorageError("listOverridesForDriftReconcile")));
-  const machineOverrideKeys = new Set(overridesList.map((row) => `${row.ns}/${row.key}`));
-  const appliedHashesList = yield* input.ledger
-    .listAppliedProjectionHashes()
-    .pipe(Effect.mapError(toStorageError("listAppliedHashesForDriftReconcile")));
-  const appliedByKey = new Map(appliedHashesList.map((row) => [`${row.ns}/${row.key}`, row]));
-  const allEntries = yield* input.ledger
-    .listEntries()
-    .pipe(Effect.mapError(toStorageError("listEntriesForDriftReconcile")));
-  const entriesByNsKey = new Map(allEntries.map((entry) => [`${entry.ns}/${entry.key}`, entry]));
 
   const isLocked = (ns: string, key: string): boolean => {
     if (input.managedPolicySummary === undefined) return false;
@@ -1045,24 +1047,82 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
 
   yield* input.publishSemaphore.withPermits(1)(
     Effect.gen(function* () {
+      // Read ledger state INSIDE publishSemaphore so concurrent peer syncs cannot slip between
+      // snapshot inspection and batch authoring.
+      const overridesList = yield* input.ledger
+        .listMachineOverrideKeys()
+        .pipe(Effect.mapError(toStorageError("listOverridesForDriftReconcile")));
+      const machineOverrideKeys = new Set(overridesList.map((row) => `${row.ns}/${row.key}`));
+      const appliedHashesList = yield* input.ledger
+        .listAppliedProjectionHashes()
+        .pipe(Effect.mapError(toStorageError("listAppliedHashesForDriftReconcile")));
+      const appliedByKey = new Map(appliedHashesList.map((row) => [`${row.ns}/${row.key}`, row]));
+      const allEntries = yield* input.ledger
+        .listEntries()
+        .pipe(Effect.mapError(toStorageError("listEntriesForDriftReconcile")));
+      const entriesByNsKey = new Map(
+        allEntries.map((entry) => [`${entry.ns}/${entry.key}`, entry]),
+      );
+
       const batch: Array<AuthorBatchItem> = [];
       const metricEvents: Array<{
         readonly ns: ReturnType<typeof driftMetricNs>;
         readonly action: "published" | "tombstoned";
       }> = [];
 
-      if (input.getServerSettings !== undefined) {
+      if (runSettingsDrift && input.getServerSettings !== undefined) {
         const localSettingsRes = yield* Effect.result(input.getServerSettings());
         if (localSettingsRes._tag === "Success") {
           const localSettings = localSettingsRes.success;
+          const rawStoredSettings =
+            input.readRawUserSettings !== undefined
+              ? yield* input.readRawUserSettings().pipe(Effect.orElseSucceed(() => undefined))
+              : undefined;
+          const managedDefaults = input.managedDefaults ?? DEFAULT_SERVER_SETTINGS;
           const defaultItems = new Map(
             splitServerSettingsForSync(DEFAULT_SERVER_SETTINGS).map((item) => [
               `${item.ns}/${item.key}`,
               canonicalizeJson(item.payload),
             ]),
           );
-          const localItems = splitServerSettingsForSync(localSettings);
-          const localPresentKeys = new Set<string>();
+          // Skip any key whose value came solely from an unlocked ManagedPolicy default (absent from
+          // raw user settings.json), so drift reconcile never leaks policy defaults into the ledger.
+          const policyDefaultOmittedKeys = new Set<string>();
+          if (input.managedDefaults !== undefined) {
+            for (const key of Object.keys(DEFAULT_SERVER_SETTINGS)) {
+              const typedKey = key as keyof ServerSettings;
+              const presentInRaw =
+                rawStoredSettings !== undefined &&
+                Object.hasOwn(rawStoredSettings, key) &&
+                rawStoredSettings[key] !== undefined;
+              if (
+                !presentInRaw &&
+                !Equal.equals(managedDefaults[typedKey], DEFAULT_SERVER_SETTINGS[typedKey])
+              ) {
+                policyDefaultOmittedKeys.add(key);
+              }
+            }
+          }
+          const allLocalItems = splitServerSettingsForSync(localSettings);
+          const localPresentKeys = new Set<string>(
+            allLocalItems.map((item) => `${item.ns}/${item.key}`),
+          );
+          const localItems = allLocalItems.filter((item) => {
+            if (item.ns === "settings" && policyDefaultOmittedKeys.has(item.key)) return false;
+            if (item.ns === "model-favorite" && policyDefaultOmittedKeys.has("favorites")) {
+              return false;
+            }
+            if (
+              item.ns === "model-pref" &&
+              policyDefaultOmittedKeys.has("providerModelPreferences")
+            ) {
+              return false;
+            }
+            if (item.ns === "provider" && policyDefaultOmittedKeys.has("providerInstances")) {
+              return false;
+            }
+            return true;
+          });
 
           for (const item of localItems) {
             if (isClassBApprovalTarget(item.ns, item.key)) continue;
@@ -1079,8 +1139,23 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
             if (isEntryMachineOverridden(machineOverrideKeys, item.ns, item.key)) continue;
             if (isLocked(item.ns, item.key)) continue;
 
-            const canonicalLocal = canonicalizeJson(item.payload);
             const existing = entriesByNsKey.get(composite);
+            let outgoingPayload = item.payload;
+            if (
+              item.ns === "settings" &&
+              item.key === "providerPools" &&
+              existing !== undefined &&
+              existing.deleted === 0 &&
+              input.preserveProviderPools !== undefined
+            ) {
+              outgoingPayload = yield* input
+                .preserveProviderPools({
+                  outgoingPools: item.payload,
+                  existingLedgerPools: decodeEntryJsonPayload(existing.value),
+                })
+                .pipe(Effect.orElseSucceed(() => item.payload));
+            }
+            const canonicalLocal = canonicalizeJson(outgoingPayload);
 
             if (existing === undefined || existing.deleted > 0) {
               // Publish absent non-default settings, favorites, model-prefs, or provider entries.
@@ -1091,7 +1166,7 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
                 batch.push({
                   ns: item.ns,
                   key: item.key,
-                  value: encodeEntryJsonPayload(item.payload),
+                  value: encodeEntryJsonPayload(outgoingPayload),
                 });
                 publishedSettings += 1;
                 metricEvents.push({ ns: driftMetricNs(item.ns), action: "published" });
@@ -1126,7 +1201,7 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
             batch.push({
               ns: item.ns,
               key: item.key,
-              value: encodeEntryJsonPayload(item.payload),
+              value: encodeEntryJsonPayload(outgoingPayload),
             });
             publishedSettings += 1;
             metricEvents.push({ ns: driftMetricNs(item.ns), action: "published" });
@@ -1148,6 +1223,15 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
             ) {
               continue;
             }
+            if (
+              entry.ns === "model-pref" &&
+              Equal.equals(
+                localSettings.providerModelPreferences,
+                DEFAULT_SERVER_SETTINGS.providerModelPreferences,
+              )
+            ) {
+              continue;
+            }
             batch.push({ ns: entry.ns, key: entry.key, value: null, deleted: 1 });
             tombstonedSettings += 1;
             metricEvents.push({ ns: driftMetricNs(entry.ns), action: "tombstoned" });
@@ -1155,7 +1239,7 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
         }
       }
 
-      if (input.listLocalScheduleIds !== undefined) {
+      if (runScheduleDrift && input.listLocalScheduleIds !== undefined) {
         const liveIdsRes = yield* Effect.result(input.listLocalScheduleIds());
         if (liveIdsRes._tag === "Success") {
           const liveIds = liveIdsRes.success;
@@ -1171,9 +1255,8 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
             (entry) => !liveIds.has(entry.key.slice(prefix.length)),
           );
           if (orphaned.length > 0) {
-            // Protect against an empty/unloaded schedule DB wiping all fleet schedule replicas.
-            const looksLikeEmptyStoreWipe =
-              liveIds.size === 0 && selfLiveSchedules.length >= 3 && orphaned.length >= 3;
+            // Protect against an empty/unloaded schedule DB wiping any fleet schedule replicas.
+            const looksLikeEmptyStoreWipe = liveIds.size === 0 && selfLiveSchedules.length >= 1;
             if (looksLikeEmptyStoreWipe) {
               scheduleBreakerBlocked = true;
               yield* FeatureMetrics.count(FeatureMetrics.profileSyncDriftRepaired, {
@@ -1210,11 +1293,16 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
     }),
   );
 
-  if (!scheduleBreakerBlocked) {
-    const doneAtMs = yield* Clock.currentTimeMillis;
+  const doneAtMs = Math.max(1, yield* Clock.currentTimeMillis);
+  if (runSettingsDrift) {
     yield* input.ledger
-      .setCursor(cursorKey, Math.max(1, doneAtMs))
+      .setCursor(settingsCursorKey, doneAtMs)
       .pipe(Effect.mapError(toStorageError("setDriftReconcileCursor")));
+  }
+  if (runScheduleDrift && !scheduleBreakerBlocked) {
+    yield* input.ledger
+      .setCursor(scheduleCursorKey, doneAtMs)
+      .pipe(Effect.mapError(toStorageError("setScheduleDriftReconcileCursor")));
   }
 
   return {

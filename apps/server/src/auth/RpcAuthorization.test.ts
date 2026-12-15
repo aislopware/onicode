@@ -1526,6 +1526,25 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
             key: "deploy",
           }),
         ).toMatchObject({ reverted: true });
+
+        // Relay approval/revert requires access:write so non-admins cannot redirect fleet relay.
+        expect(
+          yield* fullClient[WS_METHODS.profileSyncRevertEntry]({
+            ns: "relay",
+            key: "s3",
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+        const adminClient = yield* clientWith(
+          AuthAccessWriteScope,
+          AuthProvidersManageScope,
+          AuthSettingsWriteScope,
+        );
+        expect(
+          yield* adminClient[WS_METHODS.profileSyncRevertEntry]({
+            ns: "relay",
+            key: "s3",
+          }),
+        ).toMatchObject({ reverted: true });
       }).pipe(Effect.scoped),
   );
 });

@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
+  AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
@@ -516,6 +517,9 @@ export function requiredScopesForProfileSyncApproval(
   ns: string,
   key: string,
 ): ReadonlyArray<AuthEnvironmentScope> {
+  if (ns === "relay") {
+    return [AuthAccessWriteScope, AuthProvidersManageScope, AuthSettingsWriteScope];
+  }
   if (ns === "workflow") {
     return [AuthTerminalOperateScope, AuthProvidersManageScope];
   }

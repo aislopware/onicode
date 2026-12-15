@@ -1546,6 +1546,34 @@ describe("ProfileCredentials end-to-end sync", () => {
         expect(metaUpdates).toEqual([
           { secretKey: mcpKey, refresherMemberId: "member-b", epoch: 3 },
         ]);
+
+        // Legacy 0.40.0 peer omitting `epoch` still replicates a newer sign-in via freshness checks.
+        const legacyRes = yield* materializeSyncedCredentials({
+          credentials: [
+            {
+              kind: "mcp-oauth",
+              serverName: "slack" as McpServerName,
+              url: "https://mcp.slack.com/mcp",
+              destination: slackDest,
+              tokenJson: JSON.stringify({ accessToken: "tok-legacy-newer", expiresAt: 10_000_000 }),
+              originUpdatedAtMs: 10_000_000,
+            },
+          ],
+          currentSettings: settingsWithSlackMcp,
+          secretStore: receiverStore.svc,
+          stateDir: undefined,
+          mcpOAuthMetaBySecretKey: new Map([
+            [mcpKey, { refresherMemberId: "member-b", epoch: 3, updatedAtMs: 4_000_000 }],
+          ]),
+          onMcpOAuthEpochRejected: () =>
+            Effect.sync(() => {
+              rejectedEpochs += 1;
+            }),
+          applyServerSettings: () => Effect.void,
+        });
+        expect(legacyRes.appliedCount).toBe(1);
+        expect(rejectedEpochs).toBe(1);
+        expect(UTF8_DECODER.decode(receiverStore.store.get(mcpKey)!)).toContain("tok-legacy-newer");
       }),
   );
 });

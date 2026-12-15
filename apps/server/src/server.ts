@@ -735,7 +735,6 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
       Stream.runForEach(() =>
         Effect.gen(function* () {
           const active = yield* profileSync.isActive;
-          const applying = active ? yield* profileSync.isApplyingProjection : false;
           const exported = yield* skillStore.exportSyncableSkills().pipe(
             Effect.asSome,
             Effect.catch((error) =>
@@ -744,9 +743,10 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
               ),
             ),
           );
-          if (!active || applying) {
-            // Keep baseline synchronized while standalone or applying projection so pre-join
-            // local removals never turn into spurious tombstones once the machine joins a profile.
+          if (!active) {
+            // Keep baseline synchronized while standalone so pre-join local removals never turn
+            // into spurious tombstones once the machine joins a profile. Projection echoes while
+            // active are filtered per-item by content hash inside publishLocalSkillChange.
             if (Option.isSome(exported)) {
               knownSkillSlugs.clear();
               knownSkillHashes.clear();
@@ -846,11 +846,11 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
       Stream.runForEach(() =>
         Effect.gen(function* () {
           const active = yield* profileSync.isActive;
-          const applying = active ? yield* profileSync.isApplyingProjection : false;
           const exported = yield* environmentTheme.exportSyncableThemes();
-          if (!active || applying) {
-            // Keep baseline synchronized while standalone or applying projection so pre-join
-            // local theme removals never emit spurious tombstones after joining a profile.
+          if (!active) {
+            // Keep baseline synchronized while standalone so pre-join local theme removals never
+            // emit spurious tombstones after joining a profile. Projection echoes while active
+            // are filtered per-item by content hash inside publishLocalThemeChange.
             knownThemeIds.clear();
             knownThemeDigests.clear();
             knownThemeHasCss.clear();

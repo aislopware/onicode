@@ -909,6 +909,38 @@ describe("ProfileBackfill", () => {
         expect(ghostEntry?.deleted).toBe(1);
         const liveEntry = yield* ledger.getEntry("schedule", `${memberId}/sched-live`);
         expect(liveEntry?.deleted).toBe(0);
+
+        // Regression: null providerModelPreferences default MUST NOT wipe self-authored model-pref entries,
+        // and even a 1-schedule store MUST trigger scheduleBreakerBlocked when liveScheduleIds is empty.
+        yield* ledger.authorBatch({
+          items: [
+            {
+              ns: "model-pref",
+              key: "claude/claude-opus-4-6",
+              value: encodeEntryJsonPayload({ effort: "high" }),
+            },
+          ],
+          wallNowMs: wallNowMs + 200,
+          signPrivDer: keys.signPrivDer,
+        });
+        const emptyDefaultRes = yield* reconcileLocalDrift({
+          profileId,
+          localMemberId: memberId,
+          ledger,
+          signPrivDer: keys.signPrivDer,
+          getServerSettings: () =>
+            Effect.succeed({
+              ...driftedSettings,
+              providerModelPreferences: DEFAULT_SERVER_SETTINGS.providerModelPreferences,
+            }),
+          listLocalScheduleIds: () => Effect.succeed(new Set<string>()),
+          publishSemaphore,
+          force: true,
+        });
+        expect(emptyDefaultRes.scheduleBreakerBlocked).toBe(true);
+        expect(emptyDefaultRes.tombstonedSchedules).toBe(0);
+        const prefEntry = yield* ledger.getEntry("model-pref", "claude/claude-opus-4-6");
+        expect(prefEntry?.deleted).toBe(0);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

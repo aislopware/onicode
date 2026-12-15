@@ -2253,6 +2253,36 @@ describe("ProfileProjector", () => {
           });
           expect(projectedProviderSettings?.providerInstances[agy2]?.enabled).toBe(true);
           expect(projectedProviderSettings?.providerInstances[agy2]?.usageAccess).toBe("allowed");
+
+          // Clearing usageAccess on a 0.41+ peer (explicit desiredEnabled) propagates removal cleanly.
+          let projectedClearedUsage = null as ServerSettings | null;
+          yield* projectEntriesToLocalStores({
+            entries: [
+              makeEntry({
+                ns: "provider",
+                key: agy2,
+                value: encodeEntryJsonPayload({
+                  driver: "antigravity",
+                  displayName: "Agy 2",
+                  desiredEnabled: true,
+                }),
+              }),
+            ],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            hooks: {
+              getServerSettings: () => Effect.succeed(projectedProviderSettings!),
+              applyServerSettings: (next) =>
+                Effect.sync(() => {
+                  projectedClearedUsage = next;
+                }),
+            },
+          });
+          expect(projectedClearedUsage?.providerInstances[agy2]?.enabled).toBe(true);
+          expect(projectedClearedUsage?.providerInstances[agy2]?.usageAccess).toBeUndefined();
         }),
     );
   });

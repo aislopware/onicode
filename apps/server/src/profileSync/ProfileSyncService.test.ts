@@ -4069,6 +4069,74 @@ describe("ProfileSyncService", () => {
         expect(linearTransportV1?.type === "http" ? linearTransportV1.url : undefined).toBe(
           "https://mcp.linear.app/v1",
         );
+
+        // Security regressions: non-Class-B targets are rejected on approve/reject/revert,
+        // missing entries fail reject with approval_not_found (never writing wildcard "reject"),
+        // and rejected entries must not inflate attention() / status().attentionCount.
+        const badApprove = yield* nodeB.sync
+          .approve({ ns: "profile", key: "meta", execHash: "a".repeat(64) })
+          .pipe(Effect.flip);
+        expect(badApprove.reason).toBe("invalid_input");
+        const badRevert = yield* nodeB.sync
+          .revertEntry({ ns: "profile", key: "meta" })
+          .pipe(Effect.flip);
+        expect(badRevert.reason).toBe("invalid_input");
+        const missingReject = yield* nodeB.sync
+          .rejectApproval({ ns: "mcp", key: "non-existent" })
+          .pipe(Effect.flip);
+        expect(missingReject.reason).toBe("approval_not_found");
+        // Rejected `temp-mcp` MUST NOT appear in attentionItems() or inflate attentionCount!
+        const attnB = yield* nodeB.sync.attentionItems();
+        expect(attnB.some((item) => item.ns === "mcp" && item.key === "temp-mcp")).toBe(false);
+
+        // MCP OAuth single-refresher coordinator regressions:
+        // On a 2-laptop (0 alwaysOn) fleet, exactly ONE deterministic member owns refreshAhead.
+        const coordA = yield* nodeA.sync.getMcpOAuthCoordinator();
+        const coordB = yield* nodeB.sync.getMcpOAuthCoordinator();
+        yield* nodeA.sync.setCredentialSync({ enabled: true });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        const ownerA = yield* coordA.shouldArmBackgroundRefresh("mcp-client-oauth-testkey");
+        const ownerB = yield* coordB.shouldArmBackgroundRefresh("mcp-client-oauth-testkey");
+        expect(ownerA !== ownerB).toBe(true);
+        const nonOwnerCoord = ownerA ? coordB : coordA;
+        // Non-owner MUST defer when expired < grace, and break idle-owner deadlock at >= 120s.
+        expect(
+          yield* nonOwnerCoord.beforeOnDemandRefresh({
+            secretKey: "mcp-client-oauth-testkey",
+            expiredMsAgo: 10_000,
+            refused: false,
+          }),
+        ).toBe("defer");
+        expect(
+          yield* nonOwnerCoord.beforeOnDemandRefresh({
+            secretKey: "mcp-client-oauth-testkey",
+            expiredMsAgo: 130_000,
+            refused: false,
+          }),
+        ).toBe("allow");
+
+        // Held/unapproved theme-css MUST NOT be tombstoned when publishLocalThemeChange sends css: null.
+        const sampleTheme = {
+          version: 1 as const,
+          name: "Sunset",
+          appearance: "dark" as const,
+        };
+        yield* nodeA.sync.publishLocalThemeChange({
+          themeId: "sunset",
+          theme: sampleTheme,
+          css: "body { color: orange; }",
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        // Node B has NOT approved theme-css/sunset; watcher seeing disk without CSS must not tombstone it!
+        yield* nodeB.sync.publishLocalThemeChange({
+          themeId: "sunset",
+          theme: sampleTheme,
+          css: null,
+        });
+        const cssOnB = yield* nodeB.ledger.getEntry("theme-css", "sunset");
+        expect(cssOnB?.deleted).toBe(0);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
