@@ -9627,3 +9627,4 @@ b9c7ec2907	take	Use run status index for includeLatestRun preserving Cold Payloa
 c8b2e126fb	skip	Removed apps/mobile-nitro Android MarkdownBlocks.kt; classic RN uses native AppCompatTextView/Text
 3d325b4f62	take	Split environment and worktree in thread details with ~/icons and 11-locale web i18n
 5d913a568d	take	perf(server): avoid rehashing unchanged files across threads in the same workspace (#55776)
+8d114692eb	take	Link Bitbucket API token setup with prose docs, ONICODE_BITBUCKET_*, and 11-locale web i18n
