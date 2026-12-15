@@ -9932,3 +9932,4 @@ b1f3cc0c9c	take	Ported UsageLimitsPooled <dl>/<dt>/<dd> preserving Capy border-b
 1f12f9eaae	take	Ported CJK wrapped PDF find without pulling unrelated Turkish I test
 1783b78a8c	take	Ported Word Symbol/Wingdings RTF bullets keeping fonts map name
 f4e4e8df7f	take	Ported AppImage ONICODE_HOME preservation across 5 desktop files
+f66f15bc09	take	fix(shared): preview Terraform, Protocol Buffers and Prisma files as text (#56454)
