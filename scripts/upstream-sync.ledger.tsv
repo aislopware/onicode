@@ -9801,3 +9801,4 @@ e82e651101	take	fix(shared): preview .bash_logout and .zlogout attachments as te
 78bae7c3e9	skip	Removed T3 Agent Feedback surface (FeedbackReport/FeedbackToolkit/agent-feedback.ndjson absent)
 4b44049b76	take	Preserved enrichedRow alongside input.locale in session-logic.ts
 8c2a8a8741	skip	Removed T3 Nightly channel; Onicode uses single-channel better-update
+167a917b29	take	fix(shared): keep read-aloud lead-in within the current Chinese or Japanese sentence (#56205)
