@@ -19401,7 +19401,7 @@
   ],
   "c4119dc5135ee61b": "Buscar ámbitos o notas",
   "30ace1d1f40a393f": "Buscar repositorios o notas…",
-  "7396d44bd1e6a2d7": "Limpiar búsqueda",
+  "7396d44bd1e6a2d7": "Borrar búsqueda",
   "db54cc84af3c4999": "Repositorios activos",
   "7ad760331c9ae2b1": [
     [
@@ -25894,5 +25894,8 @@
   "163de303cac06994": "En la barra lateral, elige «Añadir a un grupo…» o «Mover a un grupo…» (en «Organizar» si aparece). Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "5e44213d3518a6cd": "beta grupo hilos relacionados barra lateral máquinas añadir a un grupo mover a un grupo organizar por tema proyectos bifurcaciones subagentes",
   "ae5217891f33d8de": "Acceso del agente 24 h",
-  "e2e8254c030c566c": "Oculto para el agente"
+  "e2e8254c030c566c": "Oculto para el agente",
+  "a1cf50ddc345b7f3": "Buscar hilos archivados",
+  "17465962a6b31078": "No hay hilos archivados que coincidan",
+  "bf48d23c0e9359d6": "Prueba otro título, proyecto o entorno."
 }
