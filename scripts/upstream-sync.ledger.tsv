@@ -9361,3 +9361,4 @@ d5b731c2c3	take	dropped mobile-nitro LabsScreen and nitro-only mobile i18n key 4
 cfcd22c44f	take	fix(web): show the matching pull request number in thread search (#53569)
 c3e1569788	take	merged useComposerSelection imports cleanly; verified model/composer/draft/mobile tests
 dd972e6322	take	omitted removed guest request status; preserved Onicode text-warning-foreground for input; rewrote On web and desktop -> On desktop
+1dde99c27c	take	perf(acp-registry): back off provisional provider probes (#55160)
