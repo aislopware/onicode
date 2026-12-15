@@ -9446,3 +9446,4 @@ a53baa8e05	take	Ported gate script clock-rollback DateTime.max guard preserving 
 01722f02fd	take	fix(web): open RTF previews that declare ISO-8859 code pages (#55412)
 1f6627cd20	take	Ported Windows iphlpapi FFI TCP listener lookup keeping NodeChildProcess import in PortScanner.test.ts
 4c97f4ed4e	take	fix(shared): preserve encoded Windows paths in Codex sandbox citations (#55379)
+ae93676e4b	take	Preserved Sidebar.tsx React Compiler memo guard (kept useOlderSettledShelfGrowth last at L652) and ported olderSettledFailed across web and mobile
