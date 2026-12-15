@@ -9676,3 +9676,4 @@ af46f77010	take	Count all visible pull requests in thread groups with ~/icons, t
 6de65bc95a	take	Ctrl+V pastes in terminal on Windows preserving isImeKeyDown, blur test, and mobile terminal docs
 67cbebd6bb	take	fix(acp): pre-tool replies with a message ID fold instead of staying pinned (#55914)
 8e2f452ef7	take	Skip cleared Git remote URLs in RepositoryIdentityResolver via sourceControlDefinitions.ts
+acadded90e	take	perf(web): avoid temporary arrays during document XML searches (#55942)
