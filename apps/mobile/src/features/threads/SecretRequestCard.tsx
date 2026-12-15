@@ -6,6 +6,7 @@ import {
   secretRequestFailureMessage,
   secretRequestInputs,
   secretRequestLink,
+  secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReference,
   secretRequestSources,
@@ -34,6 +35,7 @@ import { Pressable, View, type ColorValue } from "react-native";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import type { SecretTextInputHandle } from "../../components/ui/SecretTextInput.types";
 import { useProject, useQuietThreadShell } from "../../state/entities";
@@ -404,7 +406,9 @@ function PendingSecretRequestForm(props: {
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
       <View className="gap-1">
-        <Text className="font-oni-bold text-base text-foreground">{item.label}</Text>
+        <Text className="font-oni-bold text-base text-foreground" numberOfLines={1}>
+          {item.label}
+        </Text>
         {item.reason.trim() ? (
           <Text className="font-sans text-sm leading-5 text-foreground-muted" selectable>
             {item.reason}
@@ -573,20 +577,22 @@ function PendingSecretRequestForm(props: {
           </Text>
         </View>
       ) : null}
-      <View className="flex-row items-end justify-between gap-3">
-        <View className="flex-1 flex-row gap-1.5">
-          <View className="h-4 justify-center">
-            <SymbolView
-              name={PRIVATE_SYMBOL}
-              size={13}
-              tintColor={props.iconColor}
-              type="monochrome"
-            />
-          </View>
-          <Text className="flex-1 font-sans text-xs text-foreground-muted">
-            {secretRequestPrivacyNote(item, m)}
+      <View className="flex-row items-center justify-between gap-2">
+        <Pressable
+          accessibilityRole="button"
+          className="min-h-11 flex-1 flex-row items-center gap-1.5"
+          onPress={() => Dialog.alert(item.label, secretRequestPrivacyNote(item, m))}
+        >
+          <SymbolView
+            name={PRIVATE_SYMBOL}
+            size={13}
+            tintColor={props.iconColor}
+            type="monochrome"
+          />
+          <Text className="flex-1 font-sans text-xs text-foreground-muted" numberOfLines={1}>
+            {secretRequestPrivacyLabel(item, m)}
           </Text>
-        </View>
+        </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ disabled: submitting }}

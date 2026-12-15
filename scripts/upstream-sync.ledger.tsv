@@ -9368,3 +9368,4 @@ b74d298a26	take	migrated Pi suites to AdapterHarness + FakePi testkit; adapted O
 899aaf08c9	take	fix(web): rasterize Word SVG shape fills and cropped SVG pictures at their drawn size (#55212)
 14b7f4a922	take	fix(web): keep unrelated PR status and counts off branch search matches (#55228)
 df13402b99	take	migrated OpenCode and OpenCode2 suites to AdapterHarness; adapted Onicode MCP server hash constants, Code Mode/htmlRender setMcpSession ordering, zero-context-limit test, and oni_* tool presentation; 154/154 PASS
+23294d560b	take	dropped mobile-nitro files; preserved Bitwarden PendingSecretLeaseApproval, destination footer, and font-oni-bold; added 2 secret-request privacy i18n keys across 11 web+mobile locales; check + i18n:check PASS
