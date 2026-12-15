@@ -9552,3 +9552,4 @@ c02b8e489f	take	feat(github): trace the points each GraphQL query costs (#55618)
 9ef6409c5b	take	Merged agy 1.5.30 unified login, --log-file email, and SHA-256 retry preserving all PR #1012 Keychain/multi-account invariants and Onicode antigravityUsageEnvironment
 4160e2f381	take	Ported liveCandidatesOnly MCP thread filtering preserving includeDelegated and indexedField active_shell_idx query
 49e47b2195	take	Applied countLineBreaks fast path in Onicode largeFilePreviewRoute.ts and updated fullFileText.test.ts import
+bac3a9d361	take	Adopted extracted scrollToTimelineBoundary with try/finally hold release
