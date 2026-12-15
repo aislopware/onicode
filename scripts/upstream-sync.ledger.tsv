@@ -9626,3 +9626,4 @@ bc9b51d0e1	take	Use recovery/status indexes in getRuntimeRecoveryProjection pres
 b9c7ec2907	take	Use run status index for includeLatestRun preserving Cold Payloads payloadField
 c8b2e126fb	skip	Removed apps/mobile-nitro Android MarkdownBlocks.kt; classic RN uses native AppCompatTextView/Text
 3d325b4f62	take	Split environment and worktree in thread details with ~/icons and 11-locale web i18n
+5d913a568d	take	perf(server): avoid rehashing unchanged files across threads in the same workspace (#55776)
