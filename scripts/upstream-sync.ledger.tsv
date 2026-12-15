@@ -9884,3 +9884,4 @@ f6b3b38c99	take	Added Next.js intercepting route prefix preserving combining-mar
 08f1ea80cf	take	fix(web): provider download progress uses the app language's decimal separator (#56381)
 1415e8b3ac	take	Added ATOMIC_WRITE_TEMP_PREFIX ('oni-write-') to existing removeSupersededCacheFiles in UsageService.ts
 0227421d66	skip	Removed mobile-nitro surface; classic RN LinkedThreadSheet and git actions already covered
+e575d0165d	take	Preserved draftThreadHasTerminal alongside sendingDraftsByThreadKey in partializeComposerDraftStoreState
