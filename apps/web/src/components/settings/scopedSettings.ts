@@ -475,6 +475,14 @@ export function planScopedSettingsPatch(
               const targetServerKeys = Array.from(serverSettingsKeysForPatch(serverPatch));
               const effectiveServerKeys =
                 targetServerKeys.length > 0 ? targetServerKeys : serverKeys;
+              // Do not deduplicate writes for keys that 0.40.0 servers treat as machine-local, so
+              // mixed-version profiles still apply "All machines" edits to lagging 0.40.0 peers.
+              const NEWLY_SHARED_SERVER_KEYS = new Set<string>([
+                "workflowsEnabled",
+                "disabledAgentMcpServers",
+                "fastWorktreeCheckout",
+                "storageCleanup",
+              ]);
               const allSharedKeys =
                 scope.kind === "all" &&
                 options?.profileIdByEnvironment !== undefined &&
@@ -482,7 +490,8 @@ export function planScopedSettingsPatch(
                 effectiveServerKeys.every(
                   (key) =>
                     Object.hasOwn(SERVER_SETTINGS_SYNC, key) &&
-                    SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared",
+                    SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared" &&
+                    !NEWLY_SHARED_SERVER_KEYS.has(key),
                 );
               // Write once per Sync Profile via a writable non-overridden member so server sync propagates.
               // If every connected writable member in a profile overrides the key locally, write to each

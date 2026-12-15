@@ -352,8 +352,11 @@ const decodeSettingsUpdate = Schema.decodeUnknownSync(Schema.toType(SettingsUpda
 const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
 const decodeAssetCreateUrlInput = Schema.decodeUnknownSync(AssetCreateUrlInput);
 const decodeProfileSyncApproveInput = Schema.decodeUnknownSync(ProfileSyncApproveInput);
-const decodeProfileSyncRejectApprovalInput = Schema.decodeUnknownSync(
+const decodeProfileSyncTargetInput = Schema.decodeUnknownSync(
   Schema.Struct({ ns: Schema.String, key: Schema.String }),
+);
+const decodeProfileSyncBatchTargetsInput = Schema.decodeUnknownSync(
+  Schema.Struct({ items: Schema.Array(Schema.Struct({ ns: Schema.String, key: Schema.String })) }),
 );
 const decodeProfileSyncHistoryInput = Schema.decodeUnknownSync(
   Schema.Struct({ kind: Schema.String }),
@@ -413,9 +416,25 @@ const requiredScopesForRpcCall = (
     const approval = decodeProfileSyncApproveInput(payload);
     return requiredScopesForProfileSyncApproval(approval.ns, approval.key);
   }
-  if (method === WS_METHODS.profileSyncRejectApproval) {
-    const target = decodeProfileSyncRejectApprovalInput(payload);
+  if (
+    method === WS_METHODS.profileSyncRejectApproval ||
+    method === WS_METHODS.profileSyncRevertEntry
+  ) {
+    const target = decodeProfileSyncTargetInput(payload);
     return requiredScopesForProfileSyncApproval(target.ns, target.key);
+  }
+  if (
+    method === WS_METHODS.profileSyncApproveBatch ||
+    method === WS_METHODS.profileSyncRejectBatch
+  ) {
+    const batch = decodeProfileSyncBatchTargetsInput(payload);
+    const scopes = new Set<AuthEnvironmentScope>();
+    for (const item of batch.items) {
+      for (const scope of requiredScopesForProfileSyncApproval(item.ns, item.key)) {
+        scopes.add(scope);
+      }
+    }
+    return scopes.size > 0 ? [...scopes] : [AuthProvidersManageScope, AuthSettingsWriteScope];
   }
   if (method === WS_METHODS.profileSyncHistory) {
     const history = decodeProfileSyncHistoryInput(payload);

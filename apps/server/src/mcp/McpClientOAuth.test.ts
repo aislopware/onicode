@@ -1321,3 +1321,106 @@ it.effect("refuses an authorization response another issuer sent (RFC 9207)", ()
     }
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
+
+it.effect(
+  "single-refresher coordinator suppresses non-owner refresh storms, defers invalid_grant deletion, and allows failover takeover",
+  () => {
+    let ownership: "owner" | "defer" | "takeover" = "defer";
+    const refreshedCalls: Array<{ readonly secretKey: string; readonly tookOver: boolean }> = [];
+    const coordinator: McpClientOAuth.McpOAuthSyncCoordinator["Service"] = {
+      shouldArmBackgroundRefresh: () => Effect.sync(() => ownership === "owner"),
+      beforeOnDemandRefresh: () => Effect.sync(() => (ownership === "defer" ? "defer" : "allow")),
+      onGrantRefreshed: (secretKey, tookOver) =>
+        Effect.sync(() => {
+          refreshedCalls.push({ secretKey, tookOver });
+        }),
+      allowForgetOnRejectedRefresh: () => Effect.sync(() => ownership === "owner"),
+    };
+    const coordinatedLayer = McpClientOAuth.layer.pipe(
+      Layer.provideMerge(ServerSecretStore.layer),
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "oni-mcp-oauth-coord-" })),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          FetchHttpClient.layer,
+          Layer.succeed(McpClientOAuth.McpOAuthSyncCoordinator, coordinator),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const mock = yield* oauthServer();
+      const server: ResolvedMcpServer = {
+        name: "slack",
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      // Fresh interactive sign-in claims ownership and records onGrantRefreshed(key, true).
+      const { authorizationUrl } = yield* oauth.start(server);
+      yield* oauth.complete(server, approve(authorizationUrl).toString());
+      assert.deepStrictEqual(mock.grants, ["authorization_code"]);
+      assert.strictEqual(refreshedCalls.length, 1);
+      assert.isTrue(refreshedCalls[0]!.tookOver);
+
+      // Token expires in 60s (inside the 5-minute refresh margin).
+      // While ownership is "defer" (another member is the refresher), accessToken MUST NOT hit the token endpoint
+      // and MUST still return the cached valid access token.
+      ownership = "defer";
+      assert.strictEqual(yield* oauth.accessToken(server), "first");
+      assert.deepStrictEqual(mock.grants, ["authorization_code"]);
+
+      // Proactive refreshAhead MUST skip when non-owner.
+      const beforeAdvance = mock.grants.length;
+      yield* TestClock.adjust("5 seconds");
+      assert.strictEqual(mock.grants.length, beforeAdvance);
+
+      // Once owner is unreachable past grace ("takeover"), accessToken refreshes and reports tookOver: true.
+      ownership = "takeover";
+      assert.strictEqual(yield* oauth.accessToken(server), "second");
+      assert.deepStrictEqual(mock.grants, ["authorization_code", "refresh_token"]);
+      assert.strictEqual(refreshedCalls.length, 2);
+      assert.isTrue(refreshedCalls[1]!.tookOver);
+
+      // When a non-owner fails with invalid_grant (e.g. token race before replication arrived),
+      // it MUST defer rather than calling forget() and wiping the local grant.
+      const failingMock = yield* oauthServer({ tokenError: "invalid_grant" });
+      const failingServer: ResolvedMcpServer = {
+        name: "linear",
+        transport: { type: "http", url: failingMock.url, headers: [] },
+      };
+      const store = yield* ServerSecretStore.ServerSecretStore;
+      const digest = yield* Digest.Digest;
+      const linearHash = yield* digest.digestHex(
+        Digest.sha256,
+        new TextEncoder().encode(`linear\u0000${failingMock.url}`),
+      );
+      const linearSecretKey = `mcp-client-oauth-${linearHash.slice(0, 32)}`;
+      const now = yield* Clock.currentTimeMillis;
+      yield* store.set(
+        linearSecretKey,
+        new TextEncoder().encode(
+          JSON.stringify({
+            accessToken: "expired-tok",
+            refreshToken: "stale-rt",
+            expiresAt: now - 120_000,
+            tokenEndpoint: `${failingMock.base}/token`,
+            clientId: "registered",
+            issuer: failingMock.base,
+            resource: failingMock.url,
+            url: failingMock.url,
+          }),
+        ),
+      );
+      ownership = "takeover";
+      // Non-owner takeover hitting invalid_grant MUST NOT erase the stored grant!
+      assert.isUndefined(yield* oauth.accessToken(failingServer));
+      assert.isTrue(yield* oauth.holdsToken(failingServer));
+
+      // Owner hitting invalid_grant DOES forget the revoked grant.
+      ownership = "owner";
+      assert.isUndefined(yield* oauth.accessToken(failingServer));
+      assert.isFalse(yield* oauth.holdsToken(failingServer));
+    }).pipe(Effect.scoped, Effect.provide(coordinatedLayer));
+  },
+);

@@ -3945,4 +3945,198 @@ describe("ProfileSyncService", () => {
         ).toBe(false);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "Wave 1 end-to-end: rejectApproval hides until new execHash, Class B map deletions propagate, approveBatch/rejectBatch/revertEntry work, and isApplyingProjection is truthful",
+    () =>
+      Effect.gen(function* () {
+        const nodeA = yield* makeNode({ environmentId: "env-w1-a", label: "Mac mini" });
+        const nodeB = yield* makeNode({ environmentId: "env-w1-b", label: "MacBook Pro" });
+
+        // isApplyingProjection starts false.
+        expect(yield* nodeA.sync.isApplyingProjection).toBe(false);
+
+        const mcpKeep = "linear" as McpServerName;
+        const mcpDrop = "temp-mcp" as McpServerName;
+        const tgKey = "tg-1" as keyof ServerSettings["textGenerators"];
+        const settingsA: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          mcpServers: {
+            [mcpKeep]: {
+              enabled: true,
+              transport: { type: "http", url: "https://mcp.linear.app/v1", headers: [] },
+            },
+            [mcpDrop]: {
+              enabled: true,
+              transport: { type: "http", url: "https://temp.example.com/mcp", headers: [] },
+            },
+          },
+          textGenerators: {
+            [tgKey]: {
+              kind: "openaiCompatible",
+              label: "Fast TG",
+              baseUrl: "https://api.openai.com/v1",
+              apiKey: "",
+              enabled: true,
+            } as ServerSettings["textGenerators"][keyof ServerSettings["textGenerators"]],
+          },
+        };
+        nodeA.setSettings(settingsA);
+        yield* nodeA.sync.createProfile({ profileName: "Wave 1 Fleet" });
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: settingsA,
+          explicitlyChangedKeys: new Set(["mcpServers", "textGenerators"]),
+        });
+        const candB = yield* nodeB.sync.prepareJoin();
+        const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
+        yield* nodeB.sync.completeJoin(bundleB);
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+
+        const pendingInitial = yield* nodeB.sync.pendingApprovals();
+        const pKeep = pendingInitial.find((p) => p.ns === "mcp" && p.key === "linear");
+        const pDrop = pendingInitial.find((p) => p.ns === "mcp" && p.key === "temp-mcp");
+        const pTg = pendingInitial.find((p) => p.ns === "text-generator" && p.key === "tg-1");
+        expect(pKeep).toBeDefined();
+        expect(pDrop).toBeDefined();
+        expect(pTg).toBeDefined();
+
+        // Batch approve linear + tg-1, and reject temp-mcp.
+        const batchRes = yield* nodeB.sync.approveBatch({
+          items: [
+            { ns: "mcp", key: "linear", execHash: pKeep!.execHash },
+            { ns: "text-generator", key: "tg-1", execHash: pTg!.execHash },
+          ],
+        });
+        expect(batchRes.approvedCount).toBe(2);
+        expect(batchRes.failedCount).toBe(0);
+        expect(nodeB.getSettings().mcpServers[mcpKeep]).toBeDefined();
+        expect(nodeB.getSettings().textGenerators[tgKey]).toBeDefined();
+
+        // Reject temp-mcp -> must disappear from pendingApprovals immediately!
+        const rejBatch = yield* nodeB.sync.rejectBatch({
+          items: [{ ns: "mcp", key: "temp-mcp", execHash: pDrop!.execHash }],
+        });
+        expect(rejBatch.rejectedCount).toBe(1);
+        expect(
+          (yield* nodeB.sync.pendingApprovals()).some(
+            (p) => p.ns === "mcp" && p.key === "temp-mcp",
+          ),
+        ).toBe(false);
+
+        // Update linear on Node A -> Node B approves v2 -> then revertEntry restores v1!
+        const settingsAV2: ServerSettings = {
+          ...settingsA,
+          mcpServers: {
+            [mcpKeep]: {
+              enabled: true,
+              transport: { type: "http", url: "https://mcp.linear.app/v2", headers: [] },
+            },
+          },
+          textGenerators: {},
+        };
+        nodeA.setSettings(settingsAV2);
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: settingsAV2,
+          explicitlyChangedKeys: new Set(["mcpServers", "textGenerators"]),
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+
+        // Bug #2: deleted textGenerator `tg-1` was removed from Node B!
+        expect(nodeB.getSettings().textGenerators[tgKey]).toBeUndefined();
+
+        // Approve linear v2 on Node B.
+        const pKeepV2 = (yield* nodeB.sync.pendingApprovals()).find(
+          (p) => p.ns === "mcp" && p.key === "linear",
+        );
+        expect(pKeepV2).toBeDefined();
+        yield* nodeB.sync.approve({
+          ns: "mcp",
+          key: "linear",
+          execHash: pKeepV2!.execHash,
+        });
+        const linearTransportV2 = nodeB.getSettings().mcpServers[mcpKeep]?.transport;
+        expect(linearTransportV2?.type === "http" ? linearTransportV2.url : undefined).toBe(
+          "https://mcp.linear.app/v2",
+        );
+
+        // Revert linear -> restores v1 approval & re-projects v1!
+        const revertRes = yield* nodeB.sync.revertEntry({ ns: "mcp", key: "linear" });
+        expect(revertRes.reverted).toBe(true);
+        expect(revertRes.execHash).toBe(pKeep!.execHash);
+        const linearTransportV1 = nodeB.getSettings().mcpServers[mcpKeep]?.transport;
+        expect(linearTransportV1?.type === "http" ? linearTransportV1.url : undefined).toBe(
+          "https://mcp.linear.app/v1",
+        );
+
+        // Security regressions: non-Class-B targets are rejected on approve/reject/revert,
+        // missing entries fail reject with approval_not_found (never writing wildcard "reject"),
+        // and rejected entries must not inflate attention() / status().attentionCount.
+        const badApprove = yield* nodeB.sync
+          .approve({ ns: "profile", key: "meta", execHash: "a".repeat(64) })
+          .pipe(Effect.flip);
+        expect(badApprove.reason).toBe("invalid_input");
+        const badRevert = yield* nodeB.sync
+          .revertEntry({ ns: "profile", key: "meta" })
+          .pipe(Effect.flip);
+        expect(badRevert.reason).toBe("invalid_input");
+        const missingReject = yield* nodeB.sync
+          .rejectApproval({ ns: "mcp", key: "non-existent" })
+          .pipe(Effect.flip);
+        expect(missingReject.reason).toBe("approval_not_found");
+        // Rejected `temp-mcp` MUST NOT appear in attentionItems() or inflate attentionCount!
+        const attnB = yield* nodeB.sync.attentionItems();
+        expect(attnB.some((item) => item.ns === "mcp" && item.key === "temp-mcp")).toBe(false);
+
+        // MCP OAuth single-refresher coordinator regressions:
+        // On a 2-laptop (0 alwaysOn) fleet, exactly ONE deterministic member owns refreshAhead.
+        const coordA = yield* nodeA.sync.getMcpOAuthCoordinator();
+        const coordB = yield* nodeB.sync.getMcpOAuthCoordinator();
+        yield* nodeA.sync.setCredentialSync({ enabled: true });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        const ownerA = yield* coordA.shouldArmBackgroundRefresh("mcp-client-oauth-testkey");
+        const ownerB = yield* coordB.shouldArmBackgroundRefresh("mcp-client-oauth-testkey");
+        expect(ownerA !== ownerB).toBe(true);
+        const nonOwnerCoord = ownerA ? coordB : coordA;
+        // Non-owner MUST defer when expired < grace, and break idle-owner deadlock at >= 120s.
+        expect(
+          yield* nonOwnerCoord.beforeOnDemandRefresh({
+            secretKey: "mcp-client-oauth-testkey",
+            expiredMsAgo: 10_000,
+            refused: false,
+          }),
+        ).toBe("defer");
+        expect(
+          yield* nonOwnerCoord.beforeOnDemandRefresh({
+            secretKey: "mcp-client-oauth-testkey",
+            expiredMsAgo: 130_000,
+            refused: false,
+          }),
+        ).toBe("allow");
+
+        // Held/unapproved theme-css MUST NOT be tombstoned when publishLocalThemeChange sends css: null.
+        const sampleTheme = {
+          version: 1 as const,
+          name: "Sunset",
+          appearance: "dark" as const,
+        };
+        yield* nodeA.sync.publishLocalThemeChange({
+          themeId: "sunset",
+          theme: sampleTheme,
+          css: "body { color: orange; }",
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        // Node B has NOT approved theme-css/sunset; watcher seeing disk without CSS must not tombstone it!
+        yield* nodeB.sync.publishLocalThemeChange({
+          themeId: "sunset",
+          theme: sampleTheme,
+          css: null,
+        });
+        const cssOnB = yield* nodeB.ledger.getEntry("theme-css", "sunset");
+        expect(cssOnB?.deleted).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

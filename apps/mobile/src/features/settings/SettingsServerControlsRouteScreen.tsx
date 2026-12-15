@@ -228,11 +228,18 @@ function splitProfileSharedPatch(patch: ServerSettingsPatch): {
       serverSettingsKeysForPatch({ [key]: value } as ServerSettingsPatch),
     );
     const effectiveKeys = mappedKeys.length > 0 ? mappedKeys : [key as keyof ServerSettings];
+    const NEWLY_SHARED_SERVER_KEYS = new Set<string>([
+      "workflowsEnabled",
+      "disabledAgentMcpServers",
+      "fastWorktreeCheckout",
+      "storageCleanup",
+    ]);
     if (
       effectiveKeys.every(
         (targetKey) =>
           Object.hasOwn(SERVER_SETTINGS_SYNC, targetKey) &&
-          SERVER_SETTINGS_SYNC[targetKey] === "shared",
+          SERVER_SETTINGS_SYNC[targetKey] === "shared" &&
+          !NEWLY_SHARED_SERVER_KEYS.has(targetKey),
       )
     ) {
       shared[key] = value;

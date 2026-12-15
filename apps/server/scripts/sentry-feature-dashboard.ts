@@ -251,6 +251,18 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
       ),
       widget("Profile sync coverage", FeatureMetrics.profileSyncCoverage, ["ns", "state"]),
       widget(
+        "Profile sync drift repaired",
+        FeatureMetrics.profileSyncDriftRepaired,
+        ["ns", "action"],
+        "categorical_bar",
+      ),
+      widget(
+        "Profile sync grant refresh guard",
+        FeatureMetrics.profileSyncGrantRefreshGuard,
+        ["action"],
+        "bar",
+      ),
+      widget(
         "Vault legacy references cleared",
         FeatureMetrics.vaultLegacyReferencesCleared,
         ["surface"],

@@ -165,9 +165,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.profileSyncImportBackup]: AuthAccessWriteScope,
   // Execution approvals (dynamic per namespace/key) and skill trust / rollback controls.
   [WS_METHODS.profileSyncApprove]: AuthProvidersManageScope,
+  [WS_METHODS.profileSyncApproveBatch]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncRejectApproval]: AuthProvidersManageScope,
+  [WS_METHODS.profileSyncRejectBatch]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncTrustSkillOrigin]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncRollbackSkill]: AuthProvidersManageScope,
+  [WS_METHODS.profileSyncRevertEntry]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncDiscardFutureEntry]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncHistory]: AuthSettingsWriteScope,
   [WS_METHODS.secretBrokerStatus]: AuthProvidersManageScope,
@@ -277,6 +280,9 @@ const PROFILE_SYNC_ADMIN_METHODS: ReadonlySet<string> = new Set([
 const isProfileSyncApproveTarget = Schema.is(
   Schema.Struct({ ns: Schema.String, key: Schema.String }),
 );
+const isProfileSyncBatchTargets = Schema.is(
+  Schema.Struct({ items: Schema.Array(Schema.Struct({ ns: Schema.String, key: Schema.String })) }),
+);
 const isProfileSyncHistoryKind = Schema.is(Schema.Struct({ kind: Schema.String }));
 
 export function clientRpcRequiredScopes(
@@ -286,10 +292,29 @@ export function clientRpcRequiredScopes(
   if (PROFILE_SYNC_ADMIN_METHODS.has(method)) {
     return PROFILE_SYNC_ADMIN_SCOPES;
   }
-  if (method === WS_METHODS.profileSyncApprove || method === WS_METHODS.profileSyncRejectApproval) {
+  if (
+    method === WS_METHODS.profileSyncApprove ||
+    method === WS_METHODS.profileSyncRejectApproval ||
+    method === WS_METHODS.profileSyncRevertEntry
+  ) {
     return isProfileSyncApproveTarget(input)
       ? requiredScopesForProfileSyncApproval(input.ns, input.key)
       : [AuthProvidersManageScope, AuthSettingsWriteScope];
+  }
+  if (
+    method === WS_METHODS.profileSyncApproveBatch ||
+    method === WS_METHODS.profileSyncRejectBatch
+  ) {
+    if (!isProfileSyncBatchTargets(input) || input.items.length === 0) {
+      return [AuthProvidersManageScope, AuthSettingsWriteScope];
+    }
+    const scopes = new Set<AuthEnvironmentScope>();
+    for (const item of input.items) {
+      for (const scope of requiredScopesForProfileSyncApproval(item.ns, item.key)) {
+        scopes.add(scope);
+      }
+    }
+    return [...scopes];
   }
   if (method === WS_METHODS.profileSyncTrustSkillOrigin) {
     return [AuthProvidersManageScope, AuthSettingsWriteScope];

@@ -771,6 +771,23 @@ export const profileSyncCoverage = distribution(
   },
 );
 
+export const profileSyncDriftRepaired = counter(
+  "profile_sync.drift_repaired",
+  "Startup or reconcile anti-entropy repairs by namespace and action.",
+  {
+    ns: ["settings", "favorites", "model_pref", "provider", "schedule", "other"],
+    action: ["published", "tombstoned", "breaker_blocked"],
+  },
+);
+
+export const profileSyncGrantRefreshGuard = counter(
+  "profile_sync.grant_refresh_guard",
+  "Single-refresher MCP grant coordination decisions across synced machines.",
+  {
+    action: ["skipped_non_owner", "takeover", "epoch_rejected", "invalid_grant_deferred"],
+  },
+);
+
 export const vaultLegacyReferencesCleared = counter(
   "vault_broker.legacy_references_cleared",
   "Retired legacy vault references sanitized during settings or managed policy load.",
@@ -1145,6 +1162,8 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   profileSyncRepoBind,
   profileSyncBackfill,
   profileSyncCoverage,
+  profileSyncDriftRepaired,
+  profileSyncGrantRefreshGuard,
   vaultLegacyReferencesCleared,
   vaultBrokerLifecycle,
   vaultBrokerOperations,
