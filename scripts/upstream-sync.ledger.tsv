@@ -9729,3 +9729,4 @@ b15f0741c3	take	Guard waitingScripts.delete(threadId) by waitedIn match (coverSh
 e95a2e14c1	take	Count Codex prompt suggestions in usage totals with onicode/usage/CodexSampleUsage tag
 b6d2b6a213	take	Shorten thread titles with titleStyleRules preserving automatic refresh branch and 4 refresh-* eval cases
 d6934c2db4	skip	Adopt-vs-Keep: kept Onicode RepositoryIdentityResolver negative fingerprinting over upstream #56034 configStamp (covers NotRepository + NoRemote, linked worktrees, config.worktree, global/XDG/env config, includeIf, and TOCTOU pre+post race guards without extra git var spawns)
+292901010e	take	Ship TanStack Source GA preserving secretProviders:true and updating OldMobileWireCompat.test.ts

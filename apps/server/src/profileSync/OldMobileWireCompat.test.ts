@@ -758,7 +758,6 @@ describe("Old-Mobile Wire-Compatibility Matrix (8 frozen shapes)", () => {
         // Server config featureFlags always keeps secretProviders: true for older clients.
         const currentFlags = decodeServerFeatureFlags({
           secretProviders: true,
-          tanstackSource: false,
         });
         const legacyFlags = decodeLegacyServerFeatureFlags(currentFlags);
         assert.strictEqual(legacyFlags.secretProviders, true);
