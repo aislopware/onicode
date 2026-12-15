@@ -9458,3 +9458,4 @@ ef54fc1eb7	take	Switched PR and issue panels to useQuietThreadShell preserving O
 9d4780d551	take	fix(shared): preview shell startup attachments as text (#55439)
 f5d0ef156d	take	perf(server): derive remote names from git config in readStatusInputs (#55384)
 2682179a40	take	Ported desktop powerMonitor resume wakeup omitting removed docs/internals/09_connection-runtime.md and keeping Onicode quickSilence/restarted wakeup catch-up in supervisor.ts
+690c92141a	take	Redirected cloud/bootService changes into apps/server/src/service/bootService and kept Onicode CLI copy

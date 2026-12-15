@@ -563,6 +563,15 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect("reports pinned runtime install progress to the caller", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const stages: Array<string> = [];
+      yield* service.install({ onProgress: (progress) => stages.push(progress.stage) });
+      expect(stages).toEqual(["cached"]);
+    }),
+  );
+
   // regression: #29881
   it.effect.each([
     { logind: "has lingering disabled", linger: "no" },
@@ -632,6 +641,15 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const unitPath = path.join(home, ".config", "systemd", "user", "onicode.service");
       expect(plan.unitPath).toBe(unitPath);
       expect(yield* service.status).toMatchObject({ current: true, unitPath });
+    }),
+  );
+
+  it.effect("reports pinned runtime install progress to the caller", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const stages: Array<string> = [];
+      yield* service.install({ onProgress: (progress) => stages.push(progress.stage) });
+      expect(stages).toEqual(["cached"]);
     }),
   );
 
