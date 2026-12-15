@@ -9491,3 +9491,4 @@ ca4e320a3a	take	Ported ASCII highlight fast-path folding queryChars inside share
 e3b850ca5b	skip	Adopt-vs-Keep: Onicode ProjectionStore.listOlderSettledThreads already reads delegatedFrom from active_shell_idx directly in SQL WHERE with zero json_* calls
 741524d960	take	perf(server): live text deltas match prefixes without startsWith (#55496)
 e99f8bd530	take	Added shared base64Bytes preserving OfficeArchive/fflate (zero JSZip) in extendedDocumentPreview.ts and readImageColorSpace in mediaContent.ts
+fb4c23b6bd	take	fix(web): keep nested items under renumbered composer siblings (#55501)
