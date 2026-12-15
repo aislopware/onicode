@@ -16600,5 +16600,7 @@
   "9f93cd2411723c4a": "Toque e segure uma thread. Escolha “Mais” → “Adicionar ao grupo” ou, se já estiver em um grupo, “Mais” → “Grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "3842b7c563d94e76": "Toque e segure uma thread. Em “Mais” e depois “Organizar”, se aparecer, escolha “Adicionar ao grupo” ou “Mover para o grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "ae5217891f33d8de": "Acesso do agente 24 h",
-  "e2e8254c030c566c": "Oculto para o agente"
+  "e2e8254c030c566c": "Oculto para o agente",
+  "36cb362e5532a52c": "Desativar a barra lateral sem graça",
+  "2538540e3b2f58ed": "Ativar a barra lateral sem graça"
 }
