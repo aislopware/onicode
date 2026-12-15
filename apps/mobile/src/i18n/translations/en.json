@@ -14519,11 +14519,8 @@
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "aa485acaeb072b16": "Drag to reorder, pin, or settle. Changes save when you drop.",
   "c0ba1ec68e4e3faf": "Command",
-  "56a4f42d7088ad75": "Monitor",
-  "51501c6c2d5a471e": "Background task",
   "a3a757da09429992": "Background work",
   "5fd3e9d8430ef53c": "Queued",
-  "f23bdd9e60895d3b": ["Open subagent ", ["label"]],
   "c3ae82e703d6e80b": "Nothing running in the background.",
   "ece450a743ee54dc": [
     "Waiting on you · ",
@@ -16500,5 +16497,8 @@
   "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "025dcc42eb22e58a": "Open threads at your last message",
   "3b2d9ef9d4799c03": "Opening threads",
-  "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end."
+  "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",
+  "9aea90dd2673afd1": "Resize command output",
+  "a97a2bca7216d622": "Open approval",
+  "820ab9da43259b4a": "Open question"
 }

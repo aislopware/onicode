@@ -13218,7 +13218,7 @@
   "eee4c42c963a94db": "Wpisz pełną ścieżkę folderu, zaczynając od /.",
   "81c0015028c3f3ab": "Inni agenci",
   "a1959ad320a84f28": "Polecenia",
-  "9a471246c0b75e69": "Subagenci",
+  "9a471246c0b75e69": "Podagenci",
   "730ad93daf52a148": "Hooki",
   "fdd84b7633150ae6": "Reguły",
   "880da46af12828bc": "Serwery języka",
@@ -16022,11 +16022,8 @@
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "aa485acaeb072b16": "Przeciągnij, aby zmienić kolejność, przypiąć lub dokończyć. Zmiany zapisują się po upuszczeniu.",
   "c0ba1ec68e4e3faf": "Polecenie",
-  "56a4f42d7088ad75": "Monitor",
-  "51501c6c2d5a471e": "Zadanie w tle",
   "a3a757da09429992": "Praca w tle",
   "5fd3e9d8430ef53c": "W kolejce",
-  "f23bdd9e60895d3b": ["Otwórz subagenta ", ["label"]],
   "c3ae82e703d6e80b": "Nic nie działa w tle.",
   "ece450a743ee54dc": [
     "Czeka na ciebie · ",
@@ -18093,5 +18090,8 @@
   "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
   "025dcc42eb22e58a": "Otwieraj wątki od ostatniej wiadomości",
   "3b2d9ef9d4799c03": "Otwieranie wątków",
-  "a4b4399b75cd2179": "Pokazuje Twoją ostatnią wiadomość u góry, a odpowiedź pod nią, zamiast przewijać na koniec."
+  "a4b4399b75cd2179": "Pokazuje Twoją ostatnią wiadomość u góry, a odpowiedź pod nią, zamiast przewijać na koniec.",
+  "9aea90dd2673afd1": "Zmień wysokość danych wyjściowych polecenia",
+  "a97a2bca7216d622": "Otwórz zatwierdzenie",
+  "820ab9da43259b4a": "Otwórz pytanie"
 }
