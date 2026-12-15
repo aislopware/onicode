@@ -9988,3 +9988,4 @@ ec38160c7a	take	fix(web): right-to-left pull request titles keep their opening w
 acddcb4dcb	take	fix(server): environment descriptor answers gzip clients when libuv workers are wedged (#56570)
 5524979833	take	perf(web): avoid rescanning whitespace when restoring a stashed prompt (#56534)
 695890a455	skip	Onicode derives apps/mobile/app.config.ts version from serverPackageJson.version; upstream release bump
+7cc9bb6eb4	take	fix(bitbucket): pull request reads reuse diffstat and conflicts until a commit moves (#56330)
