@@ -52,12 +52,12 @@ export class SkillFetcher extends Context.Service<
 >()("onicode/skills/SkillFetcher") {}
 
 const REGISTRY_ID = /^[\w.-]+\/[\w.-]+@[\w.:-]+$/;
-const URL_IN_WARNING = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
+const URL_IN_WARNING = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
 
 /** Strips embedded credentials, query parameters, and fragments from URLs before logging warnings. */
 export function sanitizeWarningMessage(message: string): string {
   return message.replace(URL_IN_WARNING, (match) => {
-    const trailing = match.match(/[.,;:)\]]+$/)?.[0] ?? "";
+    const trailing = match.match(/[.,;:)\]"'>]+$/)?.[0] ?? "";
     const candidate = trailing.length > 0 ? match.slice(0, -trailing.length) : match;
     try {
       const parsed = new URL(candidate);
