@@ -9693,3 +9693,4 @@ f7188d9b74	take	Detach background tasks from Claude compaction copies preserving
 24b16e5844	take	Keep Codex workers alive through Windows idle release preserving ONICODE_THREAD_ID, makeWindowsKillJob, stoppedUnits guard, and Windows job tests
 0e01c635d4	take	perf(server): skip merge-base while Changes totals wait to retry (#54951)
 8488e6f312	take	Thread group icon, color, and optional tint with ~/icons, 6-key budget, memo guard, and 11-locale web i18n
+26ccb9fb32	take	Shorten update restarts when Tailscale is offline adapted for single-channel updater and server layers

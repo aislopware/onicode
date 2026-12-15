@@ -69,6 +69,7 @@ const AUTO_UPDATE_WAKE_DELAY_MS = Duration.toMillis(Duration.seconds(30));
 const AUTO_UPDATE_POLL_TICK = "1 minute";
 const USER_AWAY_IDLE_SECONDS = 15 * 60;
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
+const INSTALL_CHECK_FRESH_MS = 60_000;
 // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
 // an old-version launch in that window is not a failed install.
 const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
@@ -398,6 +399,10 @@ export const make = Effect.gen(function* () {
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
   const lastCheckFailedRef = yield* Ref.make(false);
   const nextPollAtRef = yield* Ref.make(Number.POSITIVE_INFINITY);
+  const downloadCheckRef = yield* Ref.make<{
+    version: string;
+    checkedAt: number;
+  } | null>(null);
   const updateStateRef = yield* Ref.make<DesktopUpdateState>(
     createInitialDesktopUpdateState(environment.appVersion, environment.runtimeInfo),
   );
@@ -587,6 +592,7 @@ export const make = Effect.gen(function* () {
         yield* updateState((current) => reduceDesktopUpdateStateOnCheckStart(current, checkedAt));
       }
       yield* logUpdaterInfo("checking for updates", { reason });
+      yield* Ref.set(downloadCheckRef, null);
 
       return yield* electronUpdater.checkForUpdates(manualInstall).pipe(
         Effect.andThen(Ref.set(lastCheckFailedRef, false)),
@@ -700,6 +706,7 @@ export const make = Effect.gen(function* () {
       if (refresh) {
         // electron-updater downloads what its last check found, which can be hours old.
         yield* logUpdaterInfo("checking for updates", { reason: "download" });
+        yield* Ref.set(downloadCheckRef, null);
         const checked = yield* electronUpdater.checkForUpdates(false).pipe(
           Effect.as(true),
           // A failed check keeps electron-updater's earlier result, so the known offer still downloads.
@@ -711,6 +718,15 @@ export const make = Effect.gen(function* () {
               }).pipe(Effect.as(false)),
           }),
         );
+        if (checked) {
+          const current = yield* Ref.get(updateStateRef);
+          if (current.status === "available" && current.availableVersion !== null) {
+            yield* Ref.set(downloadCheckRef, {
+              version: current.availableVersion,
+              checkedAt: DateTime.toEpochMillis(yield* DateTime.now),
+            });
+          }
+        }
         // That earlier result can be older than the version a recovery must restore.
         if (!checked && minimumVersion !== undefined) {
           yield* failDownload(`Could not check for ${minimumVersion} again.`);
@@ -1176,6 +1192,14 @@ export const make = Effect.gen(function* () {
     let installVersion = expectedVersion;
     const retained = yield* Ref.get(updateStateRef);
     const retainedVersion = retained.downloadedVersion;
+    const check = yield* Ref.get(downloadCheckRef);
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const freshlyChecked =
+      retained.status === "downloaded" &&
+      check !== null &&
+      check.version === retainedVersion &&
+      now >= check.checkedAt &&
+      now - check.checkedAt < INSTALL_CHECK_FRESH_MS;
     const retainsExpectedDownload =
       retainedVersion !== null &&
       (expectedVersion === undefined || retainedVersion === expectedVersion);
@@ -1211,6 +1235,7 @@ export const make = Effect.gen(function* () {
       // A download can be hours old: a release published since replaces it before restarting.
       !pinned &&
       retainsExpectedDownload &&
+      !freshlyChecked &&
       (yield* checkForUpdates("install")) &&
       (yield* Ref.get(updateStateRef)).status === "available"
     ) {
