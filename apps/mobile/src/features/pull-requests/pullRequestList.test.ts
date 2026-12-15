@@ -341,6 +341,42 @@ describe("mobile PR scan and filters", () => {
       ).map((row) => row.number),
     ).toEqual([11]);
   });
+
+  it("orders by each sort mode, treating unparsable dates as oldest", () => {
+    const dated = [
+      entry(1, {
+        repository: "aislopware/onicode",
+        createdAt: "2026-01-03T00:00:00Z",
+        updatedAt: "2026-02-01T00:00:00Z",
+        labels: [{ name: "Bug", color: null }],
+      }),
+      entry(2, {
+        repository: "aislopware/onicode",
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-02-03T00:00:00Z",
+      }),
+      entry(3, {
+        repository: "aislopware/onicode",
+        createdAt: "2026-01-02T00:00:00Z",
+        updatedAt: "not a date",
+        labels: [{ name: "docs", color: null }],
+      }),
+    ];
+    const numbers = (controls: Partial<typeof DEFAULT_PR_LIST_CONTROLS>, query = "") =>
+      filterPullRequestList(
+        dated,
+        { ...DEFAULT_PR_LIST_CONTROLS, ...controls },
+        {},
+        query,
+        new Set(),
+      ).map((pullRequest) => pullRequest.number);
+
+    expect(numbers({ sort: "updated" })).toEqual([2, 1, 3]);
+    expect(numbers({ sort: "oldest" })).toEqual([3, 1, 2]);
+    expect(numbers({ sort: "created" })).toEqual([1, 3, 2]);
+    expect(numbers({ filters: { labels: [["bug", "DOCS"]] } })).toEqual([1, 3]);
+    expect(numbers({}, "-label:BUG")).toEqual([2, 3]);
+  });
 });
 
 describe("shown PR diff stats", () => {
