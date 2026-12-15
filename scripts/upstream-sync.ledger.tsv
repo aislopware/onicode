@@ -9679,3 +9679,4 @@ af46f77010	take	Count all visible pull requests in thread groups with ~/icons, t
 acadded90e	take	perf(web): avoid temporary arrays during document XML searches (#55942)
 378fa75d64	take	perf(web): encode embedded EPUB fonts without a temporary binary string (#55939)
 bd0d576d91	take	Avoid cleaning saved notebook text twice preserving Onicode grouped stream layout
+2f12a360ce	take	fix(web): keep the selected color when grabbing a picker thumb (#55948)
