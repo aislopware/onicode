@@ -9164,3 +9164,4 @@ a38e8c9583	take	clean port
 ecc513af14	take	kept Onicode text-muted-foreground contrast token
 79a9073584	take	preserved Onicode slash-command steer queueing alongside phase === 'connecting'
 2640f12349	take	adapted reference-transaction hook to use tmp_onicode_ and publishPrivateObjects while preserving Onicode statusSealedRefusals fallback and { outcome, sshEnv } contract; updated sealed-fetch backoff test to exercise fallback path
+7a07df6a5a	take	preserved Onicode focus-visible:outline-ring-inset class
