@@ -9827,3 +9827,4 @@ d5c2b4a066	take	fix(server): discard late answers to closed workflow questions (
 966119c58f	take	Dropped duplicate environmentThreadShells import in BranchToolbar.tsx
 7c9ca2dee8	take	Enabled CLI compile cache in both binMain acp-mcp-call and bin.ts fast acp-mcp-bridge
 3896b36e4f	take	Ported Claude background compaction opt-out and docs preserving PR #1173
+246857f089	skip	Already localized on origin/main:LegacyThreadMigrationToast.ts (f3027bd84d2)
