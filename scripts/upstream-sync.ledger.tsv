@@ -9695,3 +9695,4 @@ f7188d9b74	take	Detach background tasks from Claude compaction copies preserving
 8488e6f312	take	Thread group icon, color, and optional tint with ~/icons, 6-key budget, memo guard, and 11-locale web i18n
 26ccb9fb32	take	Shorten update restarts when Tailscale is offline adapted for single-channel updater and server layers
 c9967b3b74	take	Keep Reply links on fork merge-back using oni.threads.read
+005df83e01	take	Keep both pathspec magic test and vanishing/ignored untracked-file review tests
