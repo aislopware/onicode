@@ -2057,7 +2057,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       routeKind === "server" &&
       activeThreadId !== null &&
       phase !== "running" &&
-      phase !== "connecting" &&
       nextPrompt.length > 0 &&
       selectedProviderStatus?.acceptsDraftActivity === true
     ) {

@@ -21,6 +21,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderSessionId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
   ServerSettingsError,
@@ -1981,6 +1982,7 @@ it.effect(
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const backgroundWork = yield* Ref.make(true);
+      const probeCount = yield* Ref.make(0);
       const pressureRef = yield* SubscriptionRef.make<HostPressure>({
         ...CALM_HOST_PRESSURE,
         memory: "elevated",
@@ -2021,20 +2023,349 @@ it.effect(
           ...CALM_HOST_PRESSURE,
           memory: "severe",
         } satisfies HostPressure);
-        yield* TestClock.adjust("1 millis");
+        yield* TestClock.adjust("10 seconds");
         assert.isTrue(yield* manager.isLive(providerSessionId));
+        // Pinned check must fire once for the severe wake, not spin.
+        assert.equal(yield* Ref.get(probeCount), 1);
 
         // Once background work finishes, ongoing severe pressure prevents viewed extension at the next 2m check.
         yield* Ref.set(backgroundWork, false);
         yield* TestClock.adjust("2 minutes");
         assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.equal(yield* Ref.get(probeCount), 2);
       }).pipe(
         Effect.provide(
           layerTest({
             state,
             capabilities: ClaudeProviderCapabilitiesV2,
             viewedIdlePolicy: claudeViewedIdlePolicy,
+            hasPendingBackgroundWork: Ref.updateAndGet(probeCount, (n) => n + 1).pipe(
+              Effect.andThen(Ref.get(backgroundWork)),
+            ),
+            hostResourcesLayer,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 spares non-resumable and custom-timeout sessions on elevated pressure, releases them on severe, and re-arms after recovery",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
+      const backgroundWork = yield* Ref.make(true);
+      const pressureRef = yield* SubscriptionRef.make<HostPressure>(CALM_HOST_PRESSURE);
+      const hostResourcesLayer = Layer.succeed(
+        HostResources.HostResources,
+        HostResources.HostResources.of({
+          read: Effect.die("unused"),
+          pressure: SubscriptionRef.changes(pressureRef),
+          readPressure: SubscriptionRef.get(pressureRef),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-pressure-non-resumable");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+
+        yield* TestClock.adjust("3 seconds");
+        // Elevated pressure spares a non-resumable session even when unviewed.
+        yield* SubscriptionRef.set(pressureRef, {
+          ...CALM_HOST_PRESSURE,
+          memory: "elevated",
+        } satisfies HostPressure);
+        yield* TestClock.adjust("1 second");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        // Severe pressure wakes while pinned, then pressure calms down across a full timeout retry.
+        yield* SubscriptionRef.set(pressureRef, {
+          ...CALM_HOST_PRESSURE,
+          memory: "severe",
+        } satisfies HostPressure);
+        yield* TestClock.adjust("1 second");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        yield* SubscriptionRef.set(pressureRef, CALM_HOST_PRESSURE);
+        yield* TestClock.adjust("30 minutes");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        // After recovery and unpinning, a subsequent severe spike wakes and releases immediately.
+        yield* Ref.set(backgroundWork, false);
+        yield* SubscriptionRef.set(pressureRef, {
+          ...CALM_HOST_PRESSURE,
+          memory: "severe",
+        } satisfies HostPressure);
+        assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            canResumeAfterRestart: false,
             hasPendingBackgroundWork: Ref.get(backgroundWork),
+            eventStreamsEnded,
+            hostResourcesLayer,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect("ProviderSessionManagerV2 ends viewed idle retention early when policy invalidates", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const invalidated = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const viewers = yield* ThreadViewers.ThreadViewers;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-viewed-invalidated");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      yield* viewers.view(threadId);
+      yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+
+      yield* TestClock.adjust("3 minutes");
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+
+      yield* Deferred.succeed(invalidated, undefined);
+      yield* TestClock.adjust("1 second");
+      assert.isFalse(yield* manager.isLive(providerSessionId));
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          capabilities: ClaudeProviderCapabilitiesV2,
+          viewedIdlePolicy: () => ({
+            timeoutMs: 10 * 60_000,
+            invalidated: Deferred.await(invalidated),
+          }),
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 releases a session when maxIdlePinMs expires even with a pending runtime request",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-pin-expiry-runtime-request");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const requestId = RuntimeRequestId.make("req-pin-expiry");
+        const requestNodeId = idAllocator.derive.nodeFromProviderItem({
+          driver: CODEX_DRIVER,
+          nativeItemId: "req-pin-expiry",
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "runtime-request.updated",
+              threadId,
+              nodeId: requestNodeId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: requestId,
+                nodeId: requestNodeId,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "command",
+                status: "pending",
+                responseCapability: { type: "live", providerSessionId },
+                createdAt: now,
+                resolvedAt: null,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "node.updated",
+              threadId,
+              runId,
+              nodeId: requestNodeId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: requestNodeId,
+                threadId,
+                runId,
+                parentNodeId: null,
+                rootNodeId: idAllocator.derive.rootNode({ runId }),
+                kind: "approval_request",
+                status: "running",
+                countsForRun: false,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                runtimeRequestId: requestId,
+                checkpointScopeId: null,
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+          ],
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+
+        yield* TestClock.adjust("1 second");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        yield* TestClock.adjust("3 seconds");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            maxIdlePinMs: 2_000,
+            backgroundTasksEndWithProcess: false,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 preserves open/get pressure grace across respondToRuntimeRequest and interruptTurn and unloads idle threads under pressure",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const unloads = yield* Queue.unbounded<string>();
+      const pressureRef = yield* SubscriptionRef.make<HostPressure>({
+        ...CALM_HOST_PRESSURE,
+        memory: "severe",
+      });
+      const hostResourcesLayer = Layer.succeed(
+        HostResources.HostResources,
+        HostResources.HostResources.of({
+          read: Effect.die("unused"),
+          pressure: SubscriptionRef.changes(pressureRef),
+          readPressure: SubscriptionRef.get(pressureRef),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-pressure-grace-rpc");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-pressure-unload",
+        });
+
+        // Under ongoing severe pressure, calling get() then respondToRuntimeRequest() or
+        // interruptTurn() keeps the 2s pressure grace instead of tearing down mid-call.
+        const lookedUp = yield* manager.get(providerSessionId);
+        assert.isTrue(Option.isSome(lookedUp));
+        yield* runtime.respondToRuntimeRequest({
+          requestId: RuntimeRequestId.make("req-grace"),
+          decision: "accept",
+        });
+        yield* runtime.interruptTurn({
+          providerThread,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: "turn-grace",
+          }),
+        });
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        // After a thread's turn-start hold ends under ongoing severe pressure, scheduleThreadUnload
+        // registers its generation before checkWhenIdle wakes and unloads cleanly without stranding.
+        const siblingThreadId = ThreadId.make("thread-pressure-unload-sibling");
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId: siblingThreadId, now })],
+        });
+        yield* manager.open({
+          threadId: siblingThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const siblingProviderThread = makeProviderThread({
+          idAllocator,
+          threadId: siblingThreadId,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-pressure-sibling",
+        });
+        yield* runtime.resumeThread({ providerThread, threadId });
+        yield* manager.holdForTurnStart(
+          { providerSessionId, providerThreadId: siblingProviderThread.id, runOrdinal: 1 },
+          Effect.gen(function* () {
+            yield* manager.holdForTurnStart(
+              { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+              Effect.void,
+            );
+            assert.equal(yield* Queue.take(unloads), "unload:native-pressure-unload");
+          }),
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            unloads,
             hostResourcesLayer,
           }),
         ),

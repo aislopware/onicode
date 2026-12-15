@@ -904,10 +904,10 @@ export const providerRecoveryDuration = distribution(
 
 export const providerIdlePool = counter(
   "provider.idle_pool",
-  "Idle provider session releases by cause (TTL or host memory pressure).",
+  "Idle provider session releases by cause (TTL, installation update, or host memory pressure).",
   {
     provider: PROVIDER_KINDS,
-    event: ["evict_ttl", "evict_pressure_elevated", "evict_pressure_severe"],
+    event: ["evict_ttl", "evict_update", "evict_pressure_elevated", "evict_pressure_severe"],
   },
 );
 

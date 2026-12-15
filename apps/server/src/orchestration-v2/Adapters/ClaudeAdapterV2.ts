@@ -17209,8 +17209,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             "createdBy" | "creationSource"
           >;
         };
-        // Serialize query spawns per session so an adopting startTurn waits for an in-flight
-        // prewarm open instead of launching a second `claude --resume` process on the same session.
+        // Serialize query spawns per session so concurrent starts do not launch two
+        // `claude --resume` processes for the same session.
         const queryOpenLock = yield* Semaphore.make(1);
         const openQuery = (
           turnInput: ClaudeOpenQueryInput,
