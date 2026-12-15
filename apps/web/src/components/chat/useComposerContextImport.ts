@@ -79,6 +79,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { countHeldComposerSlots, countReservedComposerSlots } from "./composerThreadImport";
+import { invalidatePendingSubmit } from "./preparingComposerImages";
 import type { QueuedAttachmentContextBinding } from "./composerContextUndo";
 import { matchRestorableQueuedAttachment, trackPastedRestores } from "./queuedMessageEdit";
 
@@ -215,12 +216,8 @@ export function useComposerContextImport(input: {
     sourceEnvironmentId: EnvironmentId,
     questionWork: ReturnType<typeof startQuestionDraftWork> | null,
     pastedRestores: ReturnType<typeof trackPastedRestores>,
+    fail: (reason: string) => void,
   ) => {
-    const fail = (reason: string) => {
-      // The question was answered elsewhere, so nothing waits for this attachment.
-      if (questionWork?.discarded()) return;
-      reportAttachmentImportFailure(record.name, reason, questionWork !== null, m);
-    };
     const copiedFile = copiedComposerAttachmentFile(sourceEnvironmentId, record.attachmentId);
     let file = copiedFile;
     if (!file) {
@@ -410,17 +407,26 @@ export function useComposerContextImport(input: {
             ),
           )
         : undefined;
+    const fail = (reason: string) => {
+      // The question was answered elsewhere, so nothing waits for this attachment.
+      if (questionWork?.discarded()) return;
+      invalidatePendingSubmit(attachmentTargetKey);
+      reportAttachmentImportFailure(record.name, reason, questionWork !== null, m);
+    };
     await runAttachmentImport(
       record,
       localId,
       sourceEnvironmentId,
       questionWork,
       pastedRestores,
-    ).finally(() => {
-      if (questionWork) questionWork.finish();
-      else pendingDraftWork.end(importTargetKey);
-      releaseRequests?.();
-    });
+      fail,
+    )
+      .catch(() => fail(m(msg("Downloading it from the source failed."))))
+      .finally(() => {
+        if (questionWork) questionWork.finish();
+        else pendingDraftWork.end(importTargetKey);
+        releaseRequests?.();
+      });
   };
   const importContextRecords = (
     records: ReadonlyArray<ComposerContextRecord>,

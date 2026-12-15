@@ -4,8 +4,10 @@ import type { ActiveTurnComposerAction } from "@onicode/client-runtime/state/com
 import { useStableCallback } from "../../lib/useStableCallback";
 import {
   nativeImagePasteCount,
+  nativeImagePasteFailureCount,
   nativeImagePasteKey,
   nativeImagePastePending,
+  nativeTextPasteCount,
   onNativeImagePastesChanged,
   onNativeImagePastesSettled,
   startComposerDraftOperation,
@@ -24,6 +26,13 @@ export function useNativeImagesConverting(draftKey: string): boolean {
 export function useNativeImagesConvertingCount(draftKey: string): number {
   return useSyncExternalStore(onNativeImagePastesChanged, () =>
     nativeImagePasteCount(nativeImagePasteKey(draftKey)),
+  );
+}
+
+/** How many pasted-text attachments are still being prepared for the draft. */
+export function useNativeTextPastesPending(draftKey: string): number {
+  return useSyncExternalStore(onNativeImagePastesChanged, () =>
+    nativeTextPasteCount(nativeImagePasteKey(draftKey)),
   );
 }
 
@@ -303,11 +312,71 @@ export function useSubmitAfterNativeImages(props: {
       finishRead(lands);
     };
   });
+  const beginContextPaste = useStableCallback(() => {
+    if (watched.current !== null) cancel();
+    return startNativeImagePaste(props.draftKey, 0);
+  });
+  const beginTextPaste = useStableCallback(() => {
+    if (watched.current !== null) cancel();
+    return startNativeImagePaste(props.draftKey, 0, { text: 1 });
+  });
+  const isPending = useStableCallback(() =>
+    nativeImagePastePending(nativeImagePasteKey(props.draftKey)),
+  );
+  const afterDictation = useStableCallback(
+    (followUp: ActiveTurnComposerAction | undefined, settings: ComposerDraftSendSettings) => {
+      const draftKey = props.draftKey;
+      const generation = props.readResetGeneration();
+      const pasteKey = nativeImagePasteKey(draftKey);
+      const approvalIds = props.approvalIds;
+      // An accepted paste can start and fail entirely between the tap and transcription.
+      const previousFailures = nativeImagePasteFailureCount(pasteKey);
+      return () => {
+        if (
+          draftKey !== props.draftKey ||
+          generation !== props.readResetGeneration() ||
+          pasteKey !== nativeImagePasteKey(draftKey) ||
+          nativeImagePasteFailureCount(pasteKey) !== previousFailures
+        ) {
+          return;
+        }
+        const held: HeldSend = {
+          draftKey,
+          generation,
+          pasteKey,
+          approvalIds,
+          settings,
+          followUp,
+          images: nativeImagePasteCount(pasteKey),
+        };
+        stopWatching.current?.();
+        stopWatching.current = null;
+        watched.current = held;
+        setShownSend(held);
+        if (nativeImagePastePending(pasteKey)) {
+          heldSend.current = held;
+        } else {
+          released.current = held;
+          setReleasedSend(held);
+        }
+      };
+    },
+  );
   const held =
     shownSend?.draftKey === props.draftKey
       ? { images: shownSend.images }
       : parkedSend
         ? { images: parkedSend.ready ? 0 : parkedSend.held.images }
         : null;
-  return { deferSend, pasteImages, readPastedImages, held, cancel };
+  return {
+    deferSend,
+    pasteImages,
+    readPastedImages,
+    beginContextPaste,
+    beginTextPaste,
+    afterDictation,
+    isPending,
+    held,
+    cancel,
+  };
 }
