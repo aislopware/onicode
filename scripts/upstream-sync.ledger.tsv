@@ -9949,3 +9949,4 @@ d52358c64f	take	fix(markdown): file links in folders named with $ stay clickable
 4cea0ff11b	take	fix(desktop): keep stuck settings helpers from blocking Linux startup (#56464)
 8525bd89d9	take	fix(web): keep Mermaid source visible while diagrams load (#56497)
 493708a5f3	take	perf(server): avoid repeated node scans when rewinding long threads (#56471)
+f0f5cc9a3f	take	Ported POSIX backslash markdown image baseDir preserving withMarkdownDefinitions and omitting removed mobile-nitro
