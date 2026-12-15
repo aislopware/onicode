@@ -3369,4 +3369,89 @@ describe("ProfileSyncService", () => {
         ).toBe("final-winner");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "editing a local-only project override does not tombstone unprojected repo-settings or repo-exec in the same scope",
+    () =>
+      Effect.gen(function* () {
+        const ledger = yield* openProfileLedger(":memory:");
+        const crypto = yield* makeMemoryCrypto();
+        const allowedPolicy = yield* ManagedPolicy.fromDocument(
+          "/test/managed-policy.json",
+          undefined,
+        );
+        const persistLayer = Layer.mergeAll(RepoBindings.layer, ProjectStore.layer).pipe(
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+        );
+        const persistCtx = yield* Layer.build(persistLayer);
+        const repoBindings = Context.get(persistCtx, RepoBindings.RepoBindingRepository);
+        const settingsCtx = yield* Layer.build(ServerSettingsModule.layerTest());
+        const settingsService = Context.get(
+          settingsCtx,
+          ServerSettingsModule.ServerSettingsService,
+        );
+
+        const projectId = ProjectId.make("proj-local-edit-scope");
+        const repoScopeKey = "github.com/acme/unprojected-repo";
+        yield* repoBindings.bind({
+          projectId,
+          repoScopeKey,
+          boundVia: "manual",
+          remoteUrlAtBind: "https://github.com/acme/unprojected-repo.git",
+        });
+
+        const sync = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-local-edit-scope"),
+          label: "Scope Host",
+          platform: { os: "darwin", arch: "arm64" },
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ProfileLedger, ledger),
+              Layer.succeed(ProfileCrypto, crypto),
+              Layer.succeed(ManagedPolicy.ManagedPolicy, allowedPolicy),
+              Layer.succeed(RepoBindings.RepoBindingRepository, repoBindings),
+              Layer.succeed(ServerSettingsModule.ServerSettingsService, settingsService),
+            ),
+          ),
+        );
+        yield* sync.createProfile({ profileName: "Scope Fleet" });
+
+        // Seed unprojected repo-settings and repo-exec entries directly into the ledger.
+        const keys = Option.getOrThrow(yield* crypto.loadMemberKeys());
+        const nowMs = yield* Clock.currentTimeMillis;
+        const execKey = `${repoScopeKey}/defaultProjectScripts`;
+        yield* ledger.authorEntry({
+          ns: "repo-settings",
+          key: repoScopeKey,
+          value: encodeEntryJsonPayload({ overrides: { defaultThreadEnvMode: "worktree" } }),
+          wallNowMs: nowMs,
+          signPrivDer: keys.signPrivDer,
+        });
+        yield* ledger.authorEntry({
+          ns: "repo-exec",
+          key: execKey,
+          value: encodeEntryJsonPayload([
+            {
+              id: "test",
+              name: "Test",
+              command: "vp test",
+              icon: "play" as const,
+              runOnWorktreeCreate: false,
+            },
+          ]),
+          wallNowMs: nowMs + 1,
+          signPrivDer: keys.signPrivDer,
+        });
+
+        // Edit a local-only project override on the same bound project before projection runs.
+        yield* settingsService.updateProjectSettingsOverride(projectId, {
+          defaultRuntimeMode: "full-access",
+        });
+
+        // Neither unprojected repo-settings nor repo-exec may be tombstoned.
+        expect((yield* ledger.getEntry("repo-settings", repoScopeKey))?.deleted).toBe(0);
+        expect((yield* ledger.getEntry("repo-exec", execKey))?.deleted).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

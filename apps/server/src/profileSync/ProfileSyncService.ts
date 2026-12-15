@@ -2906,12 +2906,21 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           }
           const bindings = yield* repoBindingsOpt.value.list().pipe(Effect.orElseSucceed(() => []));
           const byScope = new Map<string, Record<string, ProjectSettingsOverrides>>();
+          const prevByScope =
+            prevProjectOverrides !== undefined
+              ? new Map<string, Record<string, ProjectSettingsOverrides>>()
+              : null;
           const touchedScopes = new Set<string>();
           for (const binding of bindings) {
             if (binding.repoScopeKey === null || binding.boundVia === "unlinked") continue;
             const group = byScope.get(binding.repoScopeKey) ?? {};
             group[binding.projectId] = projectOverrides[binding.projectId] ?? {};
             byScope.set(binding.repoScopeKey, group);
+            if (prevByScope !== null && prevProjectOverrides !== undefined) {
+              const prevGroup = prevByScope.get(binding.repoScopeKey) ?? {};
+              prevGroup[binding.projectId] = prevProjectOverrides[binding.projectId] ?? {};
+              prevByScope.set(binding.repoScopeKey, prevGroup);
+            }
             if (changedProjectIds === null || changedProjectIds.has(binding.projectId)) {
               touchedScopes.add(binding.repoScopeKey);
             }
@@ -2919,9 +2928,21 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           for (const [repoScopeKey, grouped] of Array.from(byScope.entries())) {
             if (!touchedScopes.has(repoScopeKey)) continue;
             const promoted = extractPromotableRepoOverrides(grouped);
+            const prevPromoted =
+              prevByScope !== null
+                ? extractPromotableRepoOverrides(prevByScope.get(repoScopeKey) ?? {})
+                : null;
+            const sharedChanged =
+              prevPromoted === null ||
+              canonicalizeJson(prevPromoted.promotedShared) !==
+                canonicalizeJson(promoted.promotedShared);
+            const execChanged =
+              prevPromoted === null ||
+              canonicalizeJson(prevPromoted.promotedExec.defaultProjectScripts) !==
+                canonicalizeJson(promoted.promotedExec.defaultProjectScripts);
             const groupedEntries = Object.values(grouped);
 
-            if (!overrideSet.has(`repo-settings/${repoScopeKey}`)) {
+            if (sharedChanged && !overrideSet.has(`repo-settings/${repoScopeKey}`)) {
               const existingRepoSettings = yield* ledger
                 .getEntry("repo-settings", repoScopeKey)
                 .pipe(Effect.mapError(mapCauseToProfileSyncError("checkRepoCollision")));
@@ -2999,7 +3020,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             }
 
             const execKey = `${repoScopeKey}/defaultProjectScripts`;
-            if (!overrideSet.has(`repo-exec/${execKey}`)) {
+            if (execChanged && !overrideSet.has(`repo-exec/${execKey}`)) {
               const existingRepoExec = yield* ledger
                 .getEntry("repo-exec", execKey)
                 .pipe(Effect.mapError(mapCauseToProfileSyncError("checkRepoExecCollision")));
