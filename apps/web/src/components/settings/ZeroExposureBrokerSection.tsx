@@ -23,7 +23,7 @@ import {
   ShieldCheckIcon,
   SmartphoneIcon,
 } from "~/icons";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { T, useGT, Var } from "gt-react";
 
 import { serverEnvironment } from "../../state/server";
@@ -44,9 +44,21 @@ import { Label } from "../ui/label";
 import { QRCodeSvg } from "../ui/qr-code";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { isLocalEnvironment } from "./providerSignInRouting";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
-function parseTwoFactorProvidersFromDetail(detail: string): ReadonlyArray<number> {
+function extractTwoFactorProviders(failure: unknown, detail: string): ReadonlyArray<number> {
+  if (
+    typeof failure === "object" &&
+    failure !== null &&
+    "twoFactorProviders" in failure &&
+    Array.isArray((failure as { readonly twoFactorProviders?: unknown }).twoFactorProviders)
+  ) {
+    const nums = (
+      failure as { readonly twoFactorProviders: ReadonlyArray<unknown> }
+    ).twoFactorProviders.filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+    if (nums.length > 0) return nums;
+  }
   const match = /\[two_factor_providers=\[([0-9,\s]+)\]\]/.exec(detail);
   if (!match?.[1]) return [];
   return match[1]
@@ -81,7 +93,14 @@ function brokerModeBadgeLabel(
   return gt`Running`;
 }
 
-export function ZeroExposureBrokerSection({
+export function ZeroExposureBrokerSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly readOnly: boolean;
+}) {
+  return <ZeroExposureBrokerSectionInner key={props.environmentId} {...props} />;
+}
+
+function ZeroExposureBrokerSectionInner({
   environmentId,
   readOnly,
 }: {
@@ -89,6 +108,7 @@ export function ZeroExposureBrokerSection({
   readonly readOnly: boolean;
 }) {
   const gt = useGT();
+  const isLocalHost = isLocalEnvironment(environmentId);
   const [status, setStatus] = useState<SecretBrokerStatusResult | null>(null);
   const [approverProbe, setApproverProbe] = useState<SecretBrokerApproverProbeResult | null>(null);
   const [approvers, setApprovers] = useState<ReadonlyArray<SecretBrokerApproverSummary>>([]);
@@ -97,6 +117,10 @@ export function ZeroExposureBrokerSection({
   const [activePassId, setActivePassId] = useState<string | null>(null);
   const [loadedAtMs, setLoadedAtMs] = useState<number>(0);
   const [loading, setLoading] = useState(false);
+
+  const snapshotSeqRef = useRef(0);
+  const activeEnvRef = useRef<EnvironmentId>(environmentId);
+  const syncServerUrlTouchedRef = useRef(false);
 
   // Mobile QR pairing dialog state
   const [pairDialogOpen, setPairDialogOpen] = useState(false);
@@ -186,17 +210,24 @@ export function ZeroExposureBrokerSection({
     reportDefect: false,
   });
 
-  const fetchSnapshot = (targetEnvId: EnvironmentId) =>
-    Promise.all([
+  const fetchSnapshot = (targetEnvId: EnvironmentId) => {
+    const seq = ++snapshotSeqRef.current;
+    const targetIsLocal = isLocalEnvironment(targetEnvId);
+    return Promise.all([
       loadStatus({ environmentId: targetEnvId, input: {} }),
       loadDeferred({ environmentId: targetEnvId, input: {} }),
-      loadApproverProbe({ environmentId: targetEnvId, input: {} }),
+      targetIsLocal
+        ? loadApproverProbe({ environmentId: targetEnvId, input: {} })
+        : Promise.resolve(null),
     ]).then(async ([statusRes, deferredRes, probeRes]) => {
-      if (probeRes._tag === "Success") {
+      if (snapshotSeqRef.current !== seq || activeEnvRef.current !== targetEnvId) return;
+      if (probeRes !== null && probeRes._tag === "Success") {
         setApproverProbe(probeRes.value);
-        if (probeRes.value.serverUrl) {
+        if (probeRes.value.serverUrl && !syncServerUrlTouchedRef.current) {
           setSyncServerUrl(probeRes.value.serverUrl);
         }
+      } else if (!targetIsLocal) {
+        setApproverProbe(null);
       }
       if (statusRes._tag === "Success") {
         setStatus(statusRes.value);
@@ -205,6 +236,7 @@ export function ZeroExposureBrokerSection({
             loadGrants({ environmentId: targetEnvId, input: {} }),
             loadApprovers({ environmentId: targetEnvId, input: {} }),
           ]);
+          if (snapshotSeqRef.current !== seq || activeEnvRef.current !== targetEnvId) return;
           if (grantsRes._tag === "Success") {
             setGrants(grantsRes.value.grants);
           }
@@ -221,24 +253,27 @@ export function ZeroExposureBrokerSection({
       }
       setLoadedAtMs(Date.now());
     });
+  };
 
   const handleRefresh = () => {
     setLoading(true);
     void fetchSnapshot(environmentId).finally(() => setLoading(false));
   };
 
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- loads live zero-exposure broker status, approvers, and grants when environment changes
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- loads live zero-exposure broker status, approvers, and grants on mount (keyed by environmentId)
   useEffect(() => {
-    let active = true;
+    activeEnvRef.current = environmentId;
+    const seq = ++snapshotSeqRef.current;
+    const targetIsLocal = isLocalEnvironment(environmentId);
     void Promise.all([
       loadStatus({ environmentId, input: {} }),
       loadDeferred({ environmentId, input: {} }),
-      loadApproverProbe({ environmentId, input: {} }),
+      targetIsLocal ? loadApproverProbe({ environmentId, input: {} }) : Promise.resolve(null),
     ]).then(async ([statusRes, deferredRes, probeRes]) => {
-      if (!active) return;
-      if (probeRes._tag === "Success") {
+      if (snapshotSeqRef.current !== seq || activeEnvRef.current !== environmentId) return;
+      if (probeRes !== null && probeRes._tag === "Success") {
         setApproverProbe(probeRes.value);
-        if (probeRes.value.serverUrl) {
+        if (probeRes.value.serverUrl && !syncServerUrlTouchedRef.current) {
           setSyncServerUrl(probeRes.value.serverUrl);
         }
       }
@@ -249,10 +284,11 @@ export function ZeroExposureBrokerSection({
             loadGrants({ environmentId, input: {} }),
             loadApprovers({ environmentId, input: {} }),
           ]);
-          if (active && grantsRes._tag === "Success") {
+          if (snapshotSeqRef.current !== seq || activeEnvRef.current !== environmentId) return;
+          if (grantsRes._tag === "Success") {
             setGrants(grantsRes.value.grants);
           }
-          if (active && approversRes._tag === "Success") {
+          if (approversRes._tag === "Success") {
             setApprovers(approversRes.value.approvers);
           }
         } else {
@@ -260,14 +296,11 @@ export function ZeroExposureBrokerSection({
           setApprovers([]);
         }
       }
-      if (active && deferredRes._tag === "Success") {
+      if (deferredRes._tag === "Success") {
         setDeferred(deferredRes.value.items);
       }
-      if (active) setLoadedAtMs(Date.now());
+      setLoadedAtMs(Date.now());
     });
-    return () => {
-      active = false;
-    };
   }, [environmentId, loadApproverProbe, loadApprovers, loadDeferred, loadGrants, loadStatus]);
 
   const handleRevokeGrant = async (grantId: string) => {
@@ -302,10 +335,17 @@ export function ZeroExposureBrokerSection({
     }
   };
 
+  // Require BOTH local pin AND active non-revoked broker registration so unconfirmed or revoked
+  // local pins are never treated as paired.
   const localMacPaired =
+    isLocalHost &&
     approverProbe?.available === true &&
+    approverProbe.approverKeyIdB64 !== undefined &&
     status?.brokerId !== undefined &&
-    approverProbe.pinnedBrokerIds.some((id) => id.toLowerCase() === status.brokerId?.toLowerCase());
+    approverProbe.pinnedBrokerIds.some(
+      (id) => id.toLowerCase() === status.brokerId?.toLowerCase(),
+    ) &&
+    approvers.some((a) => !a.revoked && a.apprKeyIdB64 === approverProbe.approverKeyIdB64);
 
   const handleCreateOvernightPass = async () => {
     const res = localMacPaired
@@ -343,14 +383,16 @@ export function ZeroExposureBrokerSection({
         toastManager.add({
           type: "success",
           title: gt`Mac Touch ID approver paired`,
-          description: gt`Verification code ${{ sas: res.value.pairingSas }}`,
+          ...(res.value.pairingSas
+            ? { description: gt`Verification code ${{ sas: res.value.pairingSas }}` }
+            : {}),
         });
       } else if (res.value.requiresSudoConfirm) {
         setPendingSudoPair(res.value);
         toastManager.add({
           type: "info",
           title: gt`Confirm pairing in Terminal`,
-          description: gt`Isolated mode requires root confirmation with SAS ${{ sas: res.value.pairingSas }}.`,
+          description: gt`Run the command below with the 6-digit SAS shown in the Touch ID prompt.`,
         });
       }
       await fetchSnapshot(environmentId);
@@ -383,7 +425,11 @@ export function ZeroExposureBrokerSection({
     setPairError(null);
     const res = await confirmPair({
       environmentId,
-      input: { pairingId: pairSession.pairingId, sas: sasInput.trim() },
+      input: {
+        pairingId: pairSession.pairingId,
+        sas: sasInput.trim(),
+        ...(isLocalHost && localMacPaired ? { authorizeLocal: true } : {}),
+      },
     }).finally(() => setPairBusy(false));
     if (res._tag === "Success") {
       toastManager.add({
@@ -429,7 +475,7 @@ export function ZeroExposureBrokerSection({
       input: {
         serverUrl: syncServerUrl.trim(),
         auth,
-        publishToBroker: true,
+        publishToBroker: localMacPaired,
       },
     }).finally(() => setSyncBusy(false));
 
@@ -448,8 +494,9 @@ export function ZeroExposureBrokerSection({
       });
       await fetchSnapshot(environmentId);
     } else if (!isAtomCommandInterrupted(res)) {
-      const detail = String(squashAtomCommandFailure(res));
-      const providers = parseTwoFactorProvidersFromDetail(detail);
+      const failure = squashAtomCommandFailure(res);
+      const detail = String(failure);
+      const providers = extractTwoFactorProviders(failure, detail);
       if (providers.length > 0) {
         setSyncTwoFactorProviders(providers);
         setSyncTwoFactorProvider(providers[0] ?? 0);
@@ -460,10 +507,19 @@ export function ZeroExposureBrokerSection({
     }
   };
 
+  const sudoConfirmCommand =
+    pendingSudoPair === null
+      ? ""
+      : `sudo onicode-broker pair${
+          pendingSudoPair.socketPath && status?.mode === "managed"
+            ? ` --socket ${pendingSudoPair.socketPath}`
+            : ""
+        } --confirm-pairing-id ${pendingSudoPair.pairingId} --sas <SAS_FROM_TOUCH_ID>`;
+
   return (
     <SettingsSection
       id="zero-exposure-broker"
-      title={gt`Bitwarden Zero-Exposure Broker`}
+      title={gt`Zero-Exposure Bitwarden Broker`}
       description={gt`Hardware-approved Bitwarden secret leases held strictly in broker RAM. Vault keys and plaintext secrets never enter agent or model context.`}
       headerAction={
         <div className="flex items-center gap-2">
@@ -518,9 +574,16 @@ export function ZeroExposureBrokerSection({
                 </span>
               ) : null}
             </div>
+          ) : status?.detail ? (
+            status.detail
           ) : (
-            (status?.detail ??
-            gt`Broker daemon is offline. Check logs or install isolated mode with \`sudo onicode-broker install\`.`)
+            <T>
+              Broker daemon is offline. Check logs or install isolated mode with{" "}
+              <Var>
+                <code className="font-mono text-2xs">sudo onicode-broker install</code>
+              </Var>
+              .
+            </T>
           )
         }
         control={
@@ -552,12 +615,11 @@ export function ZeroExposureBrokerSection({
             </span>
           }
           description={
-            approverProbe?.available ? (
+            isLocalHost && approverProbe?.available ? (
               <T>
                 Local Touch ID approver ready
                 <Var>{approverProbe.serverUrl ? ` · ${approverProbe.serverUrl}` : ""}</Var>. Pair
-                this Mac or a phone to approve leases and sync Bitwarden without exposing vault keys
-                to Onicode Server.
+                this Mac or a phone to approve leases and sync Bitwarden with hardware biometrics.
               </T>
             ) : (
               <T>
@@ -568,7 +630,7 @@ export function ZeroExposureBrokerSection({
           }
           control={
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {approverProbe?.available && !localMacPaired ? (
+              {isLocalHost && approverProbe?.available && !localMacPaired ? (
                 <Button
                   size="xs"
                   variant="outline"
@@ -579,7 +641,7 @@ export function ZeroExposureBrokerSection({
                   <T>Pair this Mac</T>
                 </Button>
               ) : null}
-              {approverProbe?.available ? (
+              {isLocalHost && approverProbe?.available ? (
                 <Button
                   size="xs"
                   variant="outline"
@@ -607,23 +669,25 @@ export function ZeroExposureBrokerSection({
           title={
             <span className="flex items-center gap-2">
               <LockIcon className="size-3.5 text-warning" aria-hidden />
-              <T>Confirm Isolated Broker pairing</T>
-              <Badge variant="warning">{pendingSudoPair.pairingSas}</Badge>
+              <T>Confirm Broker pairing in Terminal</T>
             </span>
           }
           description={
-            <code className="font-mono text-xs">
-              {`sudo onicode-broker pair --confirm-pairing-id ${pendingSudoPair.pairingId} --sas ${pendingSudoPair.pairingSas}`}
-            </code>
+            <div className="flex flex-col gap-1">
+              <span className="text-xs text-muted-foreground">
+                <T>
+                  Replace the placeholder with the 6-digit SAS code shown in your Touch ID prompt.
+                </T>
+              </span>
+              <code className="font-mono text-xs">{sudoConfirmCommand}</code>
+            </div>
           }
           control={
             <Button
               size="xs"
               variant="outline"
               onClick={() => {
-                void navigator.clipboard.writeText(
-                  `sudo onicode-broker pair --confirm-pairing-id ${pendingSudoPair.pairingId} --sas ${pendingSudoPair.pairingSas}`,
-                );
+                void navigator.clipboard.writeText(sudoConfirmCommand);
                 toastManager.add({ type: "success", title: gt`Command copied` });
               }}
             >
@@ -798,7 +862,19 @@ export function ZeroExposureBrokerSection({
         </DialogPopup>
       </Dialog>
 
-      <Dialog open={syncDialogOpen} onOpenChange={setSyncDialogOpen}>
+      <Dialog
+        open={syncDialogOpen}
+        onOpenChange={(open) => {
+          setSyncDialogOpen(open);
+          if (!open) {
+            setSyncMasterPassword("");
+            setSyncClientSecret("");
+            setSyncTwoFactorToken("");
+            setSyncTwoFactorProviders([]);
+            setSyncError(null);
+          }
+        }}
+      >
         <DialogPopup className="max-w-md">
           <DialogHeader>
             <DialogTitle>
@@ -806,8 +882,9 @@ export function ZeroExposureBrokerSection({
             </DialogTitle>
             <DialogDescription>
               <T>
-                Credentials authenticate read-only inside Onicode Approver and are sealed to your
-                Mac Keychain. Master password and vault keys never touch Onicode Server or agents.
+                Credentials authenticate read-only through your local Onicode Approver and are
+                sealed to your Mac Keychain. Vault keys and plaintext secrets are never stored by
+                Onicode Server or exposed to agents.
               </T>
             </DialogDescription>
           </DialogHeader>
@@ -820,7 +897,10 @@ export function ZeroExposureBrokerSection({
                 <Input
                   id="bw-sync-server"
                   value={syncServerUrl}
-                  onChange={(event) => setSyncServerUrl(event.currentTarget.value)}
+                  onChange={(event) => {
+                    syncServerUrlTouchedRef.current = true;
+                    setSyncServerUrl(event.currentTarget.value);
+                  }}
                   placeholder="https://vault.bitwarden.com"
                   disabled={syncBusy}
                 />

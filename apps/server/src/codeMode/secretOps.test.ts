@@ -136,6 +136,18 @@ describe("CodeMode secretOps", () => {
         assert.strictEqual(binRes.encoding, "base64");
         assert.strictEqual(binRes.body, "");
         assert.strictEqual(binRes.bodyBase64, responseBytes.toString("base64"));
+
+        // 5. Missing Content-Type with NUL bytes is treated conservatively as binary base64.
+        responseContentType = "";
+        const untypedBinRes = (yield* runs["oni.secrets.fetch"](makeCtx("thread-a"), {
+          grantId: "g_mine",
+          url: "https://api.cloudflare.com/raw",
+        })) as {
+          readonly encoding: string;
+          readonly bodyBase64?: string;
+        };
+        assert.strictEqual(untypedBinRes.encoding, "base64");
+        assert.strictEqual(untypedBinRes.bodyBase64, responseBytes.toString("base64"));
       }),
   );
 });

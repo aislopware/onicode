@@ -8,6 +8,8 @@ import {
   type SecretBrokerApproverOvernightPassInput,
   type SecretBrokerApproverPairInput,
   type SecretBrokerApproverPairResult,
+  type SecretBrokerApproverPreviewInput,
+  type SecretBrokerApproverPreviewResult,
   type SecretBrokerApproverProbeResult,
   type SecretBrokerApproverSyncInput,
   type SecretBrokerApproverSyncResult,
@@ -22,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -95,12 +98,35 @@ interface RawCatalogItemData {
   readonly itemId: string;
   readonly name: string;
   readonly folderName?: string | null;
+  readonly orgId?: string | null;
   readonly orgName?: string | null;
   readonly tier: string;
   readonly hosts: ReadonlyArray<string>;
   readonly fields: ReadonlyArray<{ readonly name: string; readonly secret: boolean }>;
   readonly pinned: boolean;
   readonly changedSincePin?: boolean;
+}
+
+interface RawVerifyDescriptorData {
+  readonly desc_hash_hex: string;
+  readonly broker_mode: string;
+  readonly compact_reason: string;
+  readonly verified_items: ReadonlyArray<string>;
+  readonly verified_hosts: ReadonlyArray<string>;
+  readonly exposure_label: string;
+  readonly lifetime_label: string;
+  readonly unverified_agent_note?: string | null;
+  readonly descriptor?: {
+    readonly items?: ReadonlyArray<{
+      readonly cipher_id?: ReadonlyArray<number>;
+    }>;
+  };
+}
+
+function cipherBytesToBoundUuid(bytes: ReadonlyArray<number> | undefined): string | null {
+  if (!bytes || bytes.length !== 16 || bytes.every((b) => b === 0)) return null;
+  const hex = bytes.map((b) => (b & 0xff).toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function encodeBitwardenAuthForApprover(
@@ -147,6 +173,9 @@ export class ApproverClient extends Context.Service<
       input: SecretBrokerApproverSyncInput,
     ) => Effect.Effect<SecretBrokerApproverSyncResult, SecretBrokerRpcError>;
     readonly listScope: Effect.Effect<SecretBrokerCatalogListResult, SecretBrokerRpcError>;
+    readonly preview: (
+      input: SecretBrokerApproverPreviewInput,
+    ) => Effect.Effect<SecretBrokerApproverPreviewResult, SecretBrokerRpcError>;
     readonly approve: (
       input: SecretBrokerApproverApproveInput,
     ) => Effect.Effect<SecretBrokerApproverApproveResult, SecretBrokerRpcError>;
@@ -156,7 +185,12 @@ export class ApproverClient extends Context.Service<
     readonly adminAction: (
       input: SecretBrokerApproverAdminActionInput,
     ) => Effect.Effect<SecretBrokerAdminActionResult, SecretBrokerRpcError>;
-    readonly authorizePairing: (pairingId: string) => Effect.Effect<string, SecretBrokerRpcError>;
+    readonly authorizePairing: (input: {
+      readonly pairingId: string;
+      readonly apprKeyIdB64: string;
+      readonly sas: string;
+      readonly deviceLabel?: string | undefined;
+    }) => Effect.Effect<string, SecretBrokerRpcError>;
   }
 >()("onicode/secrets/ApproverClient") {}
 
@@ -165,6 +199,9 @@ const make = Effect.fn("ApproverClient.make")(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const broker = yield* BrokerClient.BrokerClient;
   const secretRequestsOpt = yield* Effect.serviceOption(SecretRequests.SecretRequests);
+  // Serialize all state-mutating / counter-incrementing approver invocations so concurrent calls
+  // never emit out-of-order replay counters that the broker rejects.
+  const approverLock = yield* Semaphore.make(1);
 
   const runApproverCommand = Effect.fn("ApproverClient.runCommand")(function* <T>(
     args: ReadonlyArray<string>,
@@ -273,11 +310,13 @@ const make = Effect.fn("ApproverClient.make")(function* () {
       const failure = parsed as RawApproverFailure;
       const providers =
         failure.two_factor_providers && failure.two_factor_providers.length > 0
-          ? ` [two_factor_providers=[${failure.two_factor_providers.join(",")}]]`
-          : "";
+          ? [...failure.two_factor_providers]
+          : undefined;
+      const suffix = providers ? ` [two_factor_providers=[${providers.join(",")}]]` : "";
       return yield* new SecretBrokerRpcError({
         code: failure.code ?? "approver_error",
-        detail: `${failure.error ?? "Onicode Approver rejected the request."}${providers}`,
+        detail: `${failure.error ?? "Onicode Approver rejected the request."}${suffix}`,
+        ...(providers === undefined ? {} : { twoFactorProviders: providers }),
       });
     }
 
@@ -335,121 +374,171 @@ const make = Effect.fn("ApproverClient.make")(function* () {
     ),
   );
 
+  const isLocalApproverEnrolledOnBroker = Effect.fn("ApproverClient.isEnrolled")(function* (
+    brokerId: string | undefined,
+  ) {
+    if (!brokerId) return false;
+    const [probeRes, approversOpt] = yield* Effect.all([
+      probe,
+      broker.listApprovers.pipe(Effect.option),
+    ]);
+    const pinnedLocally =
+      probeRes.available &&
+      probeRes.pinnedBrokerIds.some((id) => id.toLowerCase() === brokerId.toLowerCase());
+    if (!pinnedLocally) return false;
+    if (Option.isNone(approversOpt)) return false;
+    if (!probeRes.approverKeyIdB64) return false;
+    return approversOpt.value.approvers.some(
+      (a) => !a.revoked && a.apprKeyIdB64 === probeRes.approverKeyIdB64,
+    );
+  });
+
   const pair: ApproverClient["Service"]["pair"] = Effect.fn("ApproverClient.pair")(
     function* (input) {
-      yield* broker.ensureReady;
-      const status = yield* broker.status;
-      if (!status.available) {
-        return yield* new SecretBrokerRpcError({
-          code: "broker_unavailable",
-          detail: status.detail ?? "Secret broker is offline.",
-        });
-      }
-      const mode = status.mode ?? "unavailable";
-      const session = yield* broker.pairStart;
-      const label = input.deviceLabel ?? `Onicode Desktop (${NodeOS.hostname()})`;
-      const paired = yield* runApproverCommand<RawPairData>(["pair"], {
-        uri: session.uri,
-        device_label: label,
-      }).pipe(
-        Effect.tapError(() =>
-          FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
-            op: "approver_pair",
-            outcome: "failed",
-            mode,
-          }),
-        ),
+      return yield* approverLock.withPermits(1)(
+        Effect.gen(function* () {
+          yield* broker.ensureReady;
+          const status = yield* broker.status;
+          if (!status.available) {
+            return yield* new SecretBrokerRpcError({
+              code: "broker_unavailable",
+              detail: status.detail ?? "Secret broker is offline.",
+            });
+          }
+          const mode = status.mode ?? "unavailable";
+          const runPair = Effect.gen(function* () {
+            const session = yield* broker.pairStart;
+            const label = input.deviceLabel ?? `Onicode Desktop (${NodeOS.hostname()})`;
+            const paired = yield* runApproverCommand<RawPairData>(["pair"], {
+              uri: session.uri,
+              device_label: label,
+            });
+            const submitted = yield* broker.pairSubmit({
+              pairingId: session.pairingId,
+              signedRegistrationB64: paired.signed_registration_b64,
+            });
+
+            // Auto-confirm only for first-time Managed/Dev bootstrap; never relay `pairing_sas`
+            // for Isolated sudo confirmation or add a 2nd approver without explicit authorization.
+            const canAutoConfirm =
+              (mode === "managed" && status.approverCount === 0) || mode === "dev";
+            if (!canAutoConfirm) {
+              return {
+                pairingId: session.pairingId,
+                brokerIdHex: paired.broker_id_hex,
+                paired: false,
+                requiresSudoConfirm: mode === "isolated" || status.approverCount > 0,
+                requiresExistingApprover: status.approverCount > 0,
+                ...(status.socketPath ? { socketPath: status.socketPath } : {}),
+                apprKeyIdB64: submitted.apprKeyIdB64,
+                deviceLabel: submitted.deviceLabel,
+              } satisfies SecretBrokerApproverPairResult;
+            }
+
+            const confirmed = yield* broker.pairConfirm({
+              pairingId: session.pairingId,
+              sas: paired.pairing_sas,
+            });
+
+            return {
+              pairingId: session.pairingId,
+              brokerIdHex: paired.broker_id_hex,
+              pairingSas: paired.pairing_sas,
+              paired: confirmed.paired,
+              requiresSudoConfirm: false,
+              requiresExistingApprover: false,
+              ...(status.socketPath ? { socketPath: status.socketPath } : {}),
+              apprKeyIdB64: submitted.apprKeyIdB64,
+              deviceLabel: submitted.deviceLabel,
+            } satisfies SecretBrokerApproverPairResult;
+          });
+
+          return yield* runPair.pipe(
+            Effect.tap((res) =>
+              FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+                op: "approver_pair",
+                outcome: res.paired ? "ok" : "denied",
+                mode,
+              }),
+            ),
+            Effect.tapError(() =>
+              FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+                op: "approver_pair",
+                outcome: "failed",
+                mode,
+              }),
+            ),
+          );
+        }),
       );
-      const submitted = yield* broker.pairSubmit({
-        pairingId: session.pairingId,
-        signedRegistrationB64: paired.signed_registration_b64,
-      });
-
-      // In Managed / Dev mode with no existing approvers, confirm automatically using the hardware
-      // approver's freshly computed SAS. In Isolated mode (or when adding a 2nd approver), return
-      // the SAS so the user can confirm via `sudo onicode-broker pair` or an existing approver.
-      const confirmed = yield* broker
-        .pairConfirm({
-          pairingId: session.pairingId,
-          sas: paired.pairing_sas,
-        })
-        .pipe(
-          Effect.map((res) => ({ ok: true as const, res })),
-          Effect.catchIf(
-            (err) => err.code === "unauthorized",
-            (err) => Effect.succeed({ ok: false as const, err }),
-          ),
-        );
-
-      yield* FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
-        op: "approver_pair",
-        outcome: "ok",
-        mode,
-      });
-
-      return {
-        pairingId: session.pairingId,
-        brokerIdHex: paired.broker_id_hex,
-        pairingSas: paired.pairing_sas,
-        paired: confirmed.ok && confirmed.res.paired,
-        requiresSudoConfirm: !confirmed.ok,
-        apprKeyIdB64: submitted.apprKeyIdB64,
-        deviceLabel: submitted.deviceLabel,
-      };
     },
   );
 
   const syncVault: ApproverClient["Service"]["syncVault"] = Effect.fn("ApproverClient.syncVault")(
     function* (input) {
-      yield* broker.ensureReady;
-      const status = yield* broker.status;
-      const mode = status.mode ?? "unavailable";
-      const shouldPublish = input.publishToBroker !== false && status.available && status.brokerId;
-      const syncData = yield* runApproverCommand<RawSyncData>(["sync-vault"], {
-        server_url: input.serverUrl,
-        auth: encodeBitwardenAuthForApprover(input.auth),
-        ...(input.deviceName === undefined ? {} : { device_name: input.deviceName }),
-        ...(input.extraCaPem === undefined ? {} : { extra_ca_pem: input.extraCaPem }),
-        ...(shouldPublish ? { publish_to_broker_id_hex: status.brokerId } : {}),
-      }).pipe(
-        Effect.tapError(() =>
-          FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
-            op: "approver_sync",
-            outcome: "failed",
-            mode,
-          }),
-        ),
-      );
+      return yield* approverLock.withPermits(1)(
+        Effect.gen(function* () {
+          yield* broker.ensureReady;
+          const status = yield* broker.status;
+          const mode = status.mode ?? "unavailable";
+          const enrolled =
+            input.publishToBroker !== false && status.available && status.brokerId
+              ? yield* isLocalApproverEnrolledOnBroker(status.brokerId)
+              : false;
+          const warnings: Array<string> = [];
+          if (input.publishToBroker !== false && status.available && !enrolled) {
+            warnings.push(
+              "Vault synced locally to Onicode Approver; pair this Mac with the broker to publish the signed catalog.",
+            );
+          }
 
-      let published = false;
-      const warnings = [...(syncData.warnings ?? [])];
-      if (syncData.signed_catalog_publish_b64) {
-        const pubResult = yield* broker
-          .publishCatalogSigned(syncData.signed_catalog_publish_b64)
-          .pipe(
-            Effect.map((r) => r.saved),
-            Effect.catch((err) => {
-              warnings.push(`Synced locally, but broker catalog publish failed: ${err.detail}`);
-              return Effect.succeed(false);
-            }),
+          const syncData = yield* runApproverCommand<RawSyncData>(["sync-vault"], {
+            server_url: input.serverUrl,
+            auth: encodeBitwardenAuthForApprover(input.auth),
+            ...(input.deviceName === undefined ? {} : { device_name: input.deviceName }),
+            ...(input.extraCaPem === undefined ? {} : { extra_ca_pem: input.extraCaPem }),
+            ...(enrolled && status.brokerId ? { publish_to_broker_id_hex: status.brokerId } : {}),
+          }).pipe(
+            Effect.tapError(() =>
+              FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+                op: "approver_sync",
+                outcome: "failed",
+                mode,
+              }),
+            ),
           );
-        published = pubResult;
-      }
 
-      yield* FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
-        op: "approver_sync",
-        outcome: "ok",
-        mode,
-      });
+          let published = false;
+          warnings.push(...(syncData.warnings ?? []));
+          if (syncData.signed_catalog_publish_b64) {
+            const pubResult = yield* broker
+              .publishCatalogSigned(syncData.signed_catalog_publish_b64)
+              .pipe(
+                Effect.map((r) => r.saved),
+                Effect.catch((err) => {
+                  warnings.push(`Synced locally, but broker catalog publish failed: ${err.detail}`);
+                  return Effect.succeed(false);
+                }),
+              );
+            published = pubResult;
+          }
 
-      return {
-        serverUrl: syncData.server_url,
-        syncedAt: syncData.synced_at,
-        catalogItemCount: syncData.catalog_items?.length ?? 0,
-        warnings,
-        published,
-        publishStatus: published ? "published" : (syncData.publish_status ?? "skipped"),
-      };
+          yield* FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+            op: "approver_sync",
+            outcome: "ok",
+            mode,
+          });
+
+          return {
+            serverUrl: syncData.server_url,
+            syncedAt: syncData.synced_at,
+            catalogItemCount: syncData.catalog_items?.length ?? 0,
+            warnings,
+            published,
+            publishStatus: published ? "published" : (syncData.publish_status ?? "skipped"),
+          };
+        }),
+      );
     },
   );
 
@@ -461,6 +550,7 @@ const make = Effect.fn("ApproverClient.make")(function* () {
         itemId: item.itemId,
         name: item.name,
         ...(item.folderName ? { folderName: item.folderName } : {}),
+        ...(item.orgId ? { orgId: item.orgId } : {}),
         ...(item.orgName ? { orgName: item.orgName } : {}),
         tier:
           item.tier === "tier_a" || item.tier === "TierA"
@@ -474,114 +564,192 @@ const make = Effect.fn("ApproverClient.make")(function* () {
     })),
   );
 
+  const preview: ApproverClient["Service"]["preview"] = Effect.fn("ApproverClient.preview")(
+    function* (input) {
+      yield* broker.ensureReady;
+      const status = yield* broker.status;
+      const verified = yield* runApproverCommand<RawVerifyDescriptorData>(
+        ["verify"],
+        {
+          ...(status.brokerId ? { broker_id_hex: status.brokerId } : {}),
+          signed_descriptor_b64: input.signedDescriptorB64,
+          ...(status.mode === "dev" ? { allow_dev_tag: true } : {}),
+        },
+        PROBE_TIMEOUT_MS,
+      );
+      const boundCipherIds = (verified.descriptor?.items ?? [])
+        .map((item) => cipherBytesToBoundUuid(item.cipher_id))
+        .filter((uuid): uuid is string => uuid !== null);
+      return {
+        descHashHex: verified.desc_hash_hex,
+        brokerMode: verified.broker_mode,
+        compactReason: verified.compact_reason,
+        verifiedItems: [...verified.verified_items],
+        verifiedHosts: [...verified.verified_hosts],
+        exposureLabel: verified.exposure_label,
+        lifetimeLabel: verified.lifetime_label,
+        ...(verified.unverified_agent_note
+          ? { unverifiedAgentNote: verified.unverified_agent_note }
+          : {}),
+        hasBoundItems: boundCipherIds.length > 0,
+        boundCipherIds,
+      };
+    },
+  );
+
   const approve: ApproverClient["Service"]["approve"] = Effect.fn("ApproverClient.approve")(
     function* (input) {
-      const status = yield* broker.status;
-      const verdictLabel = input.verdict === 1 ? "approve" : "decline";
-      const args = input.verdict === 1 ? ["approve", "--ui"] : ["approve"];
-      const approved = yield* runApproverCommand<RawApproveData>(args, {
-        ...(status.brokerId ? { broker_id_hex: status.brokerId } : {}),
-        signed_descriptor_b64: input.signedDescriptorB64,
-        verdict: input.verdict,
-        ...(input.selectedCipherId === undefined
-          ? {}
-          : { selected_cipher_id: input.selectedCipherId }),
-        ...(input.selectedFieldNames === undefined
-          ? {}
-          : { selected_field_names: [...input.selectedFieldNames] }),
-        ...(input.acknowledgeChanged === undefined
-          ? {}
-          : { acknowledge_changed: input.acknowledgeChanged }),
-      }).pipe(
-        Effect.tapError((err) =>
-          FeatureMetrics.count(FeatureMetrics.vaultBrokerApprovals, {
-            surface: "desktop_touch_id",
-            verdict: verdictLabel,
-            outcome: err.code === "user_cancelled" ? "cancelled" : "failed",
-          }),
-        ),
-      );
-
-      if (Option.isNone(secretRequestsOpt)) {
-        return yield* new SecretBrokerRpcError({
-          code: "server_error",
-          detail: "SecretRequests service is unavailable on this server.",
-        });
-      }
-
-      yield* secretRequestsOpt.value
-        .answer(
-          {
+      return yield* approverLock.withPermits(1)(
+        Effect.gen(function* () {
+          if (Option.isNone(secretRequestsOpt)) {
+            return yield* new SecretBrokerRpcError({
+              code: "server_error",
+              detail: "SecretRequests service is unavailable on this server.",
+            });
+          }
+          // Pre-validate card state BEFORE triggering Touch ID so stale/answered cards never
+          // burn a biometric gesture or increment the approver replay counter.
+          const isPending = yield* secretRequestsOpt.value.isCardPending({
             threadId: input.threadId,
             turnItemId: input.turnItemId,
-            answer: {
-              type: "sealed_lease",
-              brokerRequestId: input.brokerRequestId,
-              signedDecisionB64: approved.signed_decision_b64,
-              itemLabel: approved.resolved_item_name || undefined,
-            },
-          },
-          { surface: "desktop_touch_id" },
-        )
-        .pipe(
-          Effect.mapError(
-            (err) =>
-              new SecretBrokerRpcError({
-                code: "broker_error",
-                detail: err.message,
+          });
+          if (!isPending) {
+            return yield* new SecretBrokerRpcError({
+              code: "already_answered",
+              detail: "This secret request is no longer pending.",
+            });
+          }
+
+          yield* broker.ensureReady;
+          const status = yield* broker.status;
+          const verdictLabel = input.verdict === 1 ? "approve" : "decline";
+          const args = input.verdict === 1 ? ["approve", "--ui"] : ["approve"];
+          const approved = yield* runApproverCommand<RawApproveData>(args, {
+            ...(status.brokerId ? { broker_id_hex: status.brokerId } : {}),
+            signed_descriptor_b64: input.signedDescriptorB64,
+            verdict: input.verdict,
+            ...(status.mode === "dev" ? { allow_dev_tag: true } : {}),
+            ...(input.selectedCipherId === undefined
+              ? {}
+              : { selected_cipher_id: input.selectedCipherId }),
+            ...(input.selectedFieldNames === undefined
+              ? {}
+              : { selected_field_names: [...input.selectedFieldNames] }),
+            ...(input.acknowledgeChanged === undefined
+              ? {}
+              : { acknowledge_changed: input.acknowledgeChanged }),
+          }).pipe(
+            Effect.tapError((err) =>
+              FeatureMetrics.count(FeatureMetrics.vaultBrokerApprovals, {
+                surface: "desktop_touch_id",
+                verdict: verdictLabel,
+                outcome: err.code === "user_cancelled" ? "cancelled" : "failed",
               }),
-          ),
-        );
+            ),
+          );
 
-      const saved = yield* secretRequestsOpt.value.savedLease({
-        threadId: input.threadId,
-        turnItemId: input.turnItemId,
-      });
-      const granted = approved.verdict === 1 && Option.isSome(saved);
+          yield* secretRequestsOpt.value
+            .answer(
+              {
+                threadId: input.threadId,
+                turnItemId: input.turnItemId,
+                answer: {
+                  type: "sealed_lease",
+                  brokerRequestId: input.brokerRequestId,
+                  signedDecisionB64: approved.signed_decision_b64,
+                  itemLabel: approved.resolved_item_name || undefined,
+                },
+              },
+              { surface: "desktop_touch_id" },
+            )
+            .pipe(
+              Effect.tapError(() =>
+                FeatureMetrics.count(FeatureMetrics.vaultBrokerApprovals, {
+                  surface: "desktop_touch_id",
+                  verdict: verdictLabel,
+                  outcome: "failed",
+                }),
+              ),
+              Effect.mapError(
+                (err) =>
+                  new SecretBrokerRpcError({
+                    code: "broker_error",
+                    detail: err.message,
+                  }),
+              ),
+            );
 
-      return {
-        status: granted ? ("granted" as const) : ("declined" as const),
-        resolvedItemName: approved.resolved_item_name,
-        ...(Option.isSome(saved) ? { grantId: saved.value.grantId } : {}),
-      };
+          const saved = yield* secretRequestsOpt.value.savedLease({
+            threadId: input.threadId,
+            turnItemId: input.turnItemId,
+          });
+          const granted = approved.verdict === 1 && Option.isSome(saved);
+
+          return {
+            status: granted ? ("granted" as const) : ("declined" as const),
+            resolvedItemName: approved.resolved_item_name,
+            ...(Option.isSome(saved) ? { grantId: saved.value.grantId } : {}),
+          };
+        }),
+      );
     },
   );
 
   const createOvernightPass: ApproverClient["Service"]["createOvernightPass"] = Effect.fn(
     "ApproverClient.createOvernightPass",
   )(function* (input) {
-    const status = yield* broker.status;
-    const envelope = yield* runApproverCommand<RawSignedEnvelopeData>(["create-overnight-pass"], {
-      ...(status.brokerId ? { broker_id_hex: status.brokerId } : {}),
-      max_secs: input.maxSecs,
-    });
-    return yield* broker.createOvernightPassSigned(envelope.signed_cbor_b64);
+    return yield* approverLock.withPermits(1)(
+      Effect.gen(function* () {
+        yield* broker.ensureReady;
+        const status = yield* broker.status;
+        const envelope = yield* runApproverCommand<RawSignedEnvelopeData>(
+          ["create-overnight-pass"],
+          {
+            ...(status.brokerId ? { broker_id_hex: status.brokerId } : {}),
+            max_secs: input.maxSecs,
+          },
+        );
+        return yield* broker.createOvernightPassSigned(envelope.signed_cbor_b64);
+      }),
+    );
   });
 
   const adminAction: ApproverClient["Service"]["adminAction"] = Effect.fn(
     "ApproverClient.adminAction",
   )(function* (input) {
-    const status = yield* broker.status;
-    const envelope = yield* runApproverCommand<RawSignedEnvelopeData>(["sign-admin"], {
-      ...(status.brokerId ? { broker_id_hex: status.brokerId } : {}),
-      action: input.action,
-      ...(input.target === undefined ? {} : { target_id: input.target }),
-      ...(input.useRevokeKey === undefined ? {} : { use_revoke_key: input.useRevokeKey }),
-    });
-    return yield* broker.adminActionSigned(envelope.signed_cbor_b64);
+    return yield* approverLock.withPermits(1)(
+      Effect.gen(function* () {
+        yield* broker.ensureReady;
+        const status = yield* broker.status;
+        const envelope = yield* runApproverCommand<RawSignedEnvelopeData>(["sign-admin"], {
+          ...(status.brokerId ? { broker_id_hex: status.brokerId } : {}),
+          action: input.action,
+          ...(input.target === undefined ? {} : { target_id: input.target }),
+          ...(input.useRevokeKey === undefined ? {} : { use_revoke_key: input.useRevokeKey }),
+        });
+        return yield* broker.adminActionSigned(envelope.signed_cbor_b64);
+      }),
+    );
   });
 
   const authorizePairing: ApproverClient["Service"]["authorizePairing"] = Effect.fn(
     "ApproverClient.authorizePairing",
-  )(function* (pairingId) {
-    const status = yield* broker.status;
-    const envelope = yield* runApproverCommand<RawSignedEnvelopeData>(["sign-admin"], {
-      ...(status.brokerId ? { broker_id_hex: status.brokerId } : {}),
-      action: "authorize_pairing",
-      target_id: pairingId,
-      use_revoke_key: false,
-    });
-    return envelope.signed_cbor_b64;
+  )(function* (input) {
+    return yield* approverLock.withPermits(1)(
+      Effect.gen(function* () {
+        yield* broker.ensureReady;
+        const status = yield* broker.status;
+        const boundTarget = `${input.pairingId}:${input.apprKeyIdB64}:${input.sas.trim()}`;
+        const envelope = yield* runApproverCommand<RawSignedEnvelopeData>(["sign-admin"], {
+          ...(status.brokerId ? { broker_id_hex: status.brokerId } : {}),
+          action: "authorize_pairing",
+          target_id: boundTarget,
+          use_revoke_key: false,
+          ...(input.deviceLabel === undefined ? {} : { display_label: input.deviceLabel }),
+        });
+        return envelope.signed_cbor_b64;
+      }),
+    );
   });
 
   return ApproverClient.of({
@@ -589,6 +757,7 @@ const make = Effect.fn("ApproverClient.make")(function* () {
     pair,
     syncVault,
     listScope,
+    preview,
     approve,
     createOvernightPass,
     adminAction,

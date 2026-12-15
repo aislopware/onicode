@@ -333,7 +333,7 @@ describe("BrokerSupervisor", () => {
         yield* fs.writeFileString(fakeBin, `#!/bin/sh\necho started >> "${markerFile}"\nexit 1\n`);
         yield* fs.chmod(fakeBin, 0o755);
 
-        // With ONICODE_SECRET_BROKER_ENABLED=0, layer initialization must not auto-start.
+        // With ONICODE_SECRET_BROKER_ENABLED=0, neither layer init nor explicit ensureReady spawns.
         const optOutScope = yield* Scope.make();
         try {
           const optOutLayer = BrokerSupervisor.layerWithOptions({
@@ -352,7 +352,7 @@ describe("BrokerSupervisor", () => {
           const optOutServices = yield* Layer.buildWithScope(optOutLayer, optOutScope);
           const optOutSnap = yield* Effect.gen(function* () {
             const sup = yield* BrokerSupervisor.BrokerSupervisor;
-            return yield* sup.snapshot;
+            return yield* sup.ensureReady;
           }).pipe(Effect.provide(optOutServices));
           assert.strictEqual(optOutSnap.mode, "unavailable");
           assert.isFalse(yield* fs.exists(markerFile).pipe(Effect.orElseSucceed(() => false)));

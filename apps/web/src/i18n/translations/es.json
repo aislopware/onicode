@@ -23866,17 +23866,16 @@
   "92274c87ce5f86c0": "Aprobador Touch ID de Mac vinculado",
   "2fdccc4f5405e14e": ["Código de verificación ", ["sas"]],
   "dddbe2d7b11211aa": "Confirmar vinculación en Terminal",
-  "597bd19ae629c5e7": ["El modo aislado requiere confirmación de root con SAS ", ["sas"], "."],
+  "c78cfbcfc58b7d8f": "Ejecuta el comando siguiente con el código SAS de 6 dígitos mostrado en el aviso de Touch ID.",
   "fe52b0ea0879496c": "No se pudo vincular el aprobador de Mac",
   "0e18f93cbe3f2c7c": [["device"], " vinculado"],
   "3953eb83aa71c4df": [["count"], " elementos de Bitwarden sincronizados"],
   "252359ea798d31b5": "Catálogo firmado publicado en el broker.",
   "fb0250227430cc33": "Alcance de bóveda sincronizado localmente con Onicode Approver.",
   "91c4257d984d6e75": "Se requiere verificación en dos pasos. Introduce tu código 2FA abajo.",
-  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
   "6fca7aec97966725": "Los permisos temporales de secretos de Bitwarden aprobados por hardware se mantienen estrictamente en la RAM del broker. Las claves de bóveda y los secretos en texto plano nunca entran en el contexto del agente o del modelo.",
   "69b408175d8e00fd": "Actualización disponible",
-  "88d82d578ea4a9b1": "El daemon del broker está sin conexión. Revisa los registros o instala el modo aislado con `sudo onicode-broker install`.",
   "dceda3199e5a3a4d": [["count"], " elementos en alcance"],
   "e49886f521295c3e": "Comando copiado",
   "9cf4d5aa7762b02f": "Revocado",
@@ -23928,29 +23927,39 @@
     },
     "."
   ],
+  "ea35849a9504e173": [
+    "El daemon del broker está sin conexión. Revisa los registros o instala el modo aislado con",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "d65c30d6ae0e637a": "Shred Overnight Pass",
   "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
   "95d2bd894325ad56": "Aprobadores de hardware y bóveda Bitwarden",
-  "e05b15d3820bfe50": [
+  "2e7159762b6dec0a": [
     "Aprobador local Touch ID listo",
     {
       "i": 1,
       "v": "v"
     },
-    ". Vincula este Mac o un teléfono para aprobar permisos y sincronizar Bitwarden sin exponer las claves de la bóveda a Onicode Server."
+    ". Vincula este Mac o un teléfono para aprobar permisos y sincronizar Bitwarden con biometría de hardware."
   ],
   "34ebc27b93603f5a": "Vincula tu dispositivo iOS o Android para aprobar permisos de Bitwarden sin exposición con Face ID o biometría.",
   "65fe102cb781a2d4": "Vincular este Mac",
   "0a21dfe2172f1a39": "Sincronizar Bitwarden",
   "3677f46b6a2bc158": "Vincular teléfono",
-  "ed6a047c83a97f3b": "Confirmar vinculación del broker aislado",
+  "7fca8431944f2891": "Confirmar vinculación del broker en Terminal",
+  "860536f38d101662": "Reemplaza el marcador por el código SAS de 6 dígitos mostrado en tu aviso de Touch ID.",
   "f854a6bdf7e17f7d": "Morning Digest",
   "1a07d69f1bd4ede0": "Vincular aprobador de hardware",
   "52565b281799c27a": "Escanea este código QR o pega la URI de vinculación en Onicode Mobile e introduce el código de verificación de 6 dígitos que aparece en tu teléfono.",
   "4b4c412e739e6e7d": "Código de verificación de 6 dígitos (SAS)",
   "b8585a2fa8b6d13a": "Confirmar vinculación",
   "254efcd762a64e51": "Sincronizar bóveda Bitwarden",
-  "7c27cb9bc57673a2": "Las credenciales se autentican en modo solo lectura dentro de Onicode Approver y se sellan en el Llavero de tu Mac. La contraseña maestra y las claves de la bóveda nunca tocan Onicode Server ni los agentes.",
+  "59977f630da3502c": "Las credenciales se autentican en modo solo lectura mediante tu Onicode Approver local y se sellan en el Llavero de tu Mac. Las claves de bóveda y los secretos en texto plano nunca son almacenados por Onicode Server ni expuestos a los agentes.",
   "65592ec105e60e87": "URL del servidor Bitwarden",
   "effdcd633af15789": "Correo electrónico",
   "d6325cbcf878c003": "Contraseña maestra",

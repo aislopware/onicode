@@ -4009,23 +4009,47 @@ export const layerWsRpc = (
               broker.pairConfirm(input).pipe(
                 Effect.catchIf(
                   (error) =>
-                    error.code === "unauthorized" &&
+                    error.code === "authorization_required" &&
+                    input.authorizeLocal === true &&
                     input.signedAuthB64 === undefined &&
                     Option.isSome(secretApprover),
                   (originalError) =>
                     Effect.gen(function* () {
                       const approver = Option.getOrThrow(secretApprover);
-                      const [status, probe] = yield* Effect.all([broker.status, approver.probe]);
+                      const [status, probe, approversOpt, inspectedOpt] = yield* Effect.all([
+                        broker.status,
+                        approver.probe,
+                        broker.listApprovers.pipe(Effect.option),
+                        broker.pairInspect(input.pairingId).pipe(Effect.option),
+                      ]);
                       const brokerPinned =
                         probe.available &&
+                        probe.approverKeyIdB64 !== undefined &&
                         status.brokerId !== undefined &&
                         probe.pinnedBrokerIds.some(
                           (id) => id.toLowerCase() === status.brokerId?.toLowerCase(),
                         );
-                      if (!brokerPinned) {
+                      const enrolledOnBroker =
+                        Option.isSome(approversOpt) &&
+                        probe.approverKeyIdB64 !== undefined &&
+                        approversOpt.value.approvers.some(
+                          (a) => !a.revoked && a.apprKeyIdB64 === probe.approverKeyIdB64,
+                        );
+                      if (
+                        !brokerPinned ||
+                        !enrolledOnBroker ||
+                        Option.isNone(inspectedOpt) ||
+                        !inspectedOpt.value.hasSubmitted ||
+                        !inspectedOpt.value.apprKeyIdB64
+                      ) {
                         return yield* originalError;
                       }
-                      const signedAuthB64 = yield* approver.authorizePairing(input.pairingId);
+                      const signedAuthB64 = yield* approver.authorizePairing({
+                        pairingId: input.pairingId,
+                        apprKeyIdB64: inspectedOpt.value.apprKeyIdB64,
+                        sas: input.sas,
+                        deviceLabel: inspectedOpt.value.deviceLabel,
+                      });
                       return yield* broker.pairConfirm({ ...input, signedAuthB64 });
                     }),
                 ),
@@ -4041,6 +4065,7 @@ export const layerWsRpc = (
         [WS_METHODS.secretBrokerRevokeGrant]: (input) =>
           requireSecretBroker.pipe(
             Effect.flatMap((broker) => broker.revokeGrant(input.grantId)),
+            Effect.tap(() => secretRequests.forgetGrant(input.grantId)),
             Effect.tap(() =>
               Metrics.increment(Metrics.secretBrokerOpsTotal, {
                 op: "revoke_grant",
@@ -4051,6 +4076,7 @@ export const layerWsRpc = (
         [WS_METHODS.secretBrokerRevokeAll]: (_input) =>
           requireSecretBroker.pipe(
             Effect.flatMap((broker) => broker.revokeAll),
+            Effect.tap(() => secretRequests.forgetAllGrants),
             Effect.tap(() =>
               Metrics.increment(Metrics.secretBrokerOpsTotal, {
                 op: "revoke_all",
@@ -4075,6 +4101,9 @@ export const layerWsRpc = (
         [WS_METHODS.secretBrokerAdminActionSigned]: (input) =>
           requireSecretBroker.pipe(
             Effect.flatMap((broker) => broker.adminActionSigned(input.signedActionB64)),
+            Effect.tap((res) =>
+              res.action === "revoke_all" ? secretRequests.forgetAllGrants : Effect.void,
+            ),
           ),
         [WS_METHODS.secretBrokerShredOvernightPass]: (input) =>
           requireSecretBroker.pipe(
@@ -4107,6 +4136,8 @@ export const layerWsRpc = (
           requireSecretApprover.pipe(Effect.flatMap((approver) => approver.syncVault(input))),
         [WS_METHODS.secretBrokerApproverListScope]: (_input) =>
           requireSecretApprover.pipe(Effect.flatMap((approver) => approver.listScope)),
+        [WS_METHODS.secretBrokerApproverPreview]: (input) =>
+          requireSecretApprover.pipe(Effect.flatMap((approver) => approver.preview(input))),
         [WS_METHODS.secretBrokerApproverApprove]: (input) =>
           requireSecretApprover.pipe(Effect.flatMap((approver) => approver.approve(input))),
         [WS_METHODS.secretBrokerApproverOvernightPass]: (input) =>
@@ -4114,7 +4145,16 @@ export const layerWsRpc = (
             Effect.flatMap((approver) => approver.createOvernightPass(input)),
           ),
         [WS_METHODS.secretBrokerApproverAdminAction]: (input) =>
-          requireSecretApprover.pipe(Effect.flatMap((approver) => approver.adminAction(input))),
+          requireSecretApprover.pipe(
+            Effect.flatMap((approver) => approver.adminAction(input)),
+            Effect.tap((res) =>
+              res.action === "revoke_all"
+                ? secretRequests.forgetAllGrants
+                : res.action === "revoke_grant" && input.target !== undefined
+                  ? secretRequests.forgetGrant(input.target)
+                  : Effect.void,
+            ),
+          ),
         [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.listWebhookDeliveries(input)),

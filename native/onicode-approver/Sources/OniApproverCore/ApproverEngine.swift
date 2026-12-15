@@ -251,12 +251,20 @@ public struct SignAdminActionInput: Sendable, Codable {
     public let action: String
     public let targetId: String?
     public let useRevokeKey: Bool?
+    public let displayLabel: String?
 
-    public init(brokerIdHex: String? = nil, action: String, targetId: String? = nil, useRevokeKey: Bool? = nil) {
+    public init(
+        brokerIdHex: String? = nil,
+        action: String,
+        targetId: String? = nil,
+        useRevokeKey: Bool? = nil,
+        displayLabel: String? = nil
+    ) {
         self.brokerIdHex = brokerIdHex
         self.action = action
         self.targetId = targetId
         self.useRevokeKey = useRevokeKey
+        self.displayLabel = displayLabel
     }
 
     enum CodingKeys: String, CodingKey {
@@ -264,6 +272,7 @@ public struct SignAdminActionInput: Sendable, Codable {
         case action
         case targetId = "target_id"
         case useRevokeKey = "use_revoke_key"
+        case displayLabel = "display_label"
     }
 }
 
@@ -348,7 +357,7 @@ public final class ApproverEngine: Sendable {
                 scopeCount = items.count
             }
         }
-        let pub = includePublicKeys ? (try? signer.publicKeys()) : nil
+        let pub = includePublicKeys ? (try? signer.publicKeys()) : signer.existingPublicKeys()
         return ApproverProbeResult(
             version: Self.approverVersion,
             abiVersion: bridge.abiVersion(),
@@ -851,11 +860,29 @@ public final class ApproverEngine: Sendable {
         if useRevokeKey {
             presence = nil
         } else if requireBiometric {
-            let safeTarget = input.targetId.map { sanitizePromptFragment($0) }.flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
-            let reason = String(
-                "Authorize Onicode Broker action: \(input.action)\(safeTarget)"
-                    .prefix(WysiwysFormatter.maxLocalizedReasonChars)
-            )
+            let reason: String
+            if input.action == "authorize_pairing", let rawTarget = input.targetId {
+                let parts = rawTarget.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
+                let sasPart = parts.count == 3 ? sanitizePromptFragment(String(parts[2]), maxChars: 16) : ""
+                let labelPart = input.displayLabel.map { sanitizePromptFragment($0, maxChars: 48) } ?? "new approver"
+                if !sasPart.isEmpty {
+                    reason = String(
+                        "Approve pairing '\(labelPart)' (SAS \(sasPart))"
+                            .prefix(WysiwysFormatter.maxLocalizedReasonChars)
+                    )
+                } else {
+                    reason = String(
+                        "Approve pairing '\(labelPart)' (\(sanitizePromptFragment(rawTarget, maxChars: 40)))"
+                            .prefix(WysiwysFormatter.maxLocalizedReasonChars)
+                    )
+                }
+            } else {
+                let safeTarget = input.targetId.map { sanitizePromptFragment($0) }.flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
+                reason = String(
+                    "Authorize Onicode Broker action: \(input.action)\(safeTarget)"
+                        .prefix(WysiwysFormatter.maxLocalizedReasonChars)
+                )
+            }
             presence = try await signer.evaluateFreshPresence(localizedReason: reason)
         } else {
             presence = VerifiedPresenceToken(context: nil)

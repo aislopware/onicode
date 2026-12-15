@@ -13491,10 +13491,16 @@
     },
     " % Fehler)"
   ],
-  "d9baa4fa4798f636": [
+  "82daf5c39cdbc285": "Der Kopplungs-URI fehlt eine Sitzungs-ID. Kopiere die vollständige URI vom Desktop.",
+  "7e5f5a0459b49f5e": [
     "Registrierung signiert. Bestätige den 6-stelligen Code ",
     ["sas"],
-    " unten oder auf dem Desktop."
+    " unten."
+  ],
+  "e00b1d732c9dd05d": [
+    "Registrierung signiert. Gib den 6-stelligen Code ",
+    ["sas"],
+    " auf dem Desktop oder im Terminal ein, um die Kopplung abzuschließen."
   ],
   "f77b828936d7c666": "Dieses Smartphone ist jetzt mit dem Broker gekoppelt.",
   "91c4257d984d6e75": "Zwei-Faktor-Verifizierung erforderlich. Gib unten deinen 2FA-Code ein.",
@@ -13510,17 +13516,17 @@
   "90eb6c5996cd9762": "Signierter 8-Std.-Overnight-Pass aktiviert.",
   "7990a386cdd73db3": "Signierter Not-Aus hat alle aktiven Freigaben widerrufen.",
   "0de4841a43b356ef": "Genehmiger-Identität zurückgesetzt. Kopple dieses Gerät erneut, um Genehmigungen fortzusetzen.",
-  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
-  "aba0a8da08f3d875": "Broker daemon",
   "fcfc9eb66e838d28": "Isolierte UID",
   "1676cc32943cf301": "Verwaltet",
   "8e87a705b94895b2": "Läuft",
-  "02620c0968cf175a": [
-    "Active grants: ",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
+  "aba0a8da08f3d875": "Broker daemon",
+  "8f94c721548ae121": [
+    "Aktive Freigaben: ",
     ["grants"],
-    " · Approvers: ",
+    " · Genehmiger: ",
     ["approvers"],
-    " · Audit log: ",
+    " · Audit: ",
     ["audit"]
   ],
   "305daa092511f8a6": "Starte Onicode auf deinem Rechner, um hardware-genehmigte Zero-Exposure-Leases zu aktivieren.",
@@ -13529,6 +13535,7 @@
   "692d4035a0873cb8": "Nicht gekoppelt",
   "a3720005e6a7d3dc": ["Bitwarden-Elemente im Bereich: ", ["count"]],
   "565c8855a3a8f5f6": "Bitwarden-Tresor noch nicht mit diesem Gerät synchronisiert.",
+  "b4eb591514b82081": "Kopplungs-URI vom Desktop (optional)",
   "bb8afccf34752b2a": ["Bestätigungscode (SAS): ", ["sas"]],
   "d5b18b8d8b4df23c": "Kopplung bestätigen",
   "4864675902af6ac8": "Dieses Smartphone koppeln",

@@ -31,6 +31,7 @@ import * as Schema from "effect/Schema";
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as BrokerSupervisor from "./BrokerSupervisor.ts";
+import * as SecretBrokerBinary from "./SecretBrokerBinary.ts";
 
 const MAX_RESPONSE_BYTES = 24 * 1024 * 1024;
 const DEFAULT_RPC_TIMEOUT_MS = 10_000;
@@ -117,6 +118,15 @@ export class BrokerClient extends Context.Service<
       readonly pairingId: string;
       readonly signedRegistrationB64: string;
     }) => Effect.Effect<SecretBrokerPairSubmitResult, SecretBrokerRpcError>;
+    readonly pairInspect: (pairingId: string) => Effect.Effect<
+      {
+        readonly pairingId: string;
+        readonly hasSubmitted: boolean;
+        readonly apprKeyIdB64?: string | undefined;
+        readonly deviceLabel?: string | undefined;
+      },
+      SecretBrokerRpcError
+    >;
     readonly pairConfirm: (input: {
       readonly pairingId: string;
       readonly sas: string;
@@ -299,6 +309,8 @@ function classifyErrorOutcome(code: string): "denied" | "unavailable" | "failed"
     code === "policy_denied" ||
     code === "host_not_granted" ||
     code === "unauthorized" ||
+    code === "authorization_required" ||
+    code === "sas_mismatch" ||
     code === "lease_expired"
   ) {
     return "denied";
@@ -312,6 +324,7 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
   const platform = yield* HostProcess.Platform;
   const env = yield* HostProcess.Environment;
   const supervisorOpt = yield* Effect.serviceOption(BrokerSupervisor.BrokerSupervisor);
+  const binariesOpt = yield* Effect.serviceOption(SecretBrokerBinary.SecretBrokerBinary);
 
   const findSocket = Effect.fn("BrokerClient.findSocket")(function* () {
     if (overrideSocketPath !== undefined) {
@@ -409,9 +422,14 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
       ? yield* supervisorOpt.value.snapshot
       : null;
     const sock = yield* findSocket();
-    const approverAvailable =
+    const supervisorApproverAvailable =
       supervisorSnapshot?.approverBinaryPath !== null &&
       supervisorSnapshot?.approverBinaryPath !== undefined;
+    const approverAvailable =
+      supervisorApproverAvailable ||
+      (Option.isSome(binariesOpt)
+        ? Option.isSome(yield* binariesOpt.value.resolveApprover.pipe(Effect.option))
+        : false);
 
     return yield* call<{
       readonly version?: string;
@@ -454,42 +472,73 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
           ...(res.auditHeadHex === undefined ? {} : { auditHeadHex: res.auditHeadHex }),
         };
       }),
+      Effect.tap((res) =>
+        FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+          op: "status",
+          outcome: "ok",
+          mode: res.mode ?? "unavailable",
+        }),
+      ),
       Effect.catch((error) =>
-        Effect.succeed({
-          available: false,
+        FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+          op: "status",
+          outcome: classifyErrorOutcome(error.code),
           mode: "unavailable",
-          approverAvailable,
-          activeLeaseCount: 0,
-          overnightPassCount: 0,
-          unattendedSuspended: false,
-          approverCount: 0,
-          auditCount: 0,
-          detail: supervisorSnapshot?.lastError ?? error.detail,
-        } satisfies SecretBrokerStatusResult),
+        }).pipe(
+          Effect.as({
+            available: false,
+            mode: "unavailable",
+            approverAvailable,
+            activeLeaseCount: 0,
+            overnightPassCount: 0,
+            unattendedSuspended: false,
+            approverCount: 0,
+            auditCount: 0,
+            detail: supervisorSnapshot?.lastError ?? error.detail,
+          } satisfies SecretBrokerStatusResult),
+        ),
       ),
     );
   });
 
-  const listGrants: BrokerClient["Service"]["listGrants"] = (threadId?: string) =>
-    call<SecretBrokerGrantsListResult>(
-      "lease.list",
-      threadId === undefined ? {} : { threadId },
-    ).pipe(
-      Effect.map((res) => ({
-        grants: (res.grants ?? []).map((g) => ({
-          grantId: g.grantId,
-          itemLabel: g.itemLabel,
-          threadId: g.threadId,
-          unattended: g.unattended,
-          hosts: [...g.hosts],
-          fieldNames: [...g.fieldNames],
-          createdAt: g.createdAt,
-          expiresAt: g.expiresAt,
-          requestsUsed: g.requestsUsed,
-          maxRequests: g.maxRequests,
+  const listGrants: BrokerClient["Service"]["listGrants"] = Effect.fn("BrokerClient.listGrants")(
+    function* (threadId?: string) {
+      const mode = yield* currentMode;
+      return yield* call<SecretBrokerGrantsListResult>(
+        "lease.list",
+        threadId === undefined ? {} : { threadId },
+      ).pipe(
+        Effect.map((res) => ({
+          grants: (res.grants ?? []).map((g) => ({
+            grantId: g.grantId,
+            itemLabel: g.itemLabel,
+            threadId: g.threadId,
+            unattended: g.unattended,
+            hosts: [...g.hosts],
+            fieldNames: [...g.fieldNames],
+            createdAt: g.createdAt,
+            expiresAt: g.expiresAt,
+            requestsUsed: g.requestsUsed,
+            maxRequests: g.maxRequests,
+          })),
         })),
-      })),
-    );
+        Effect.tap(() =>
+          FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+            op: "list_grants",
+            outcome: "ok",
+            mode,
+          }),
+        ),
+        Effect.tapError((error) =>
+          FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+            op: "list_grants",
+            outcome: classifyErrorOutcome(error.code),
+            mode,
+          }),
+        ),
+      );
+    },
+  );
 
   const listApprovers: BrokerClient["Service"]["listApprovers"] =
     call<SecretBrokerApproversListResult>("approver.list", {}).pipe(
@@ -546,6 +595,17 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
           }),
         ),
       );
+    },
+  );
+
+  const pairInspect: BrokerClient["Service"]["pairInspect"] = Effect.fn("BrokerClient.pairInspect")(
+    function* (pairingId: string) {
+      return yield* call<{
+        readonly pairingId: string;
+        readonly hasSubmitted: boolean;
+        readonly apprKeyIdB64?: string;
+        readonly deviceLabel?: string;
+      }>("approver.pair_inspect", { pairingId });
     },
   );
 
@@ -659,13 +719,67 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
       ...(input.itemLabel === undefined ? {} : { itemLabel: input.itemLabel }),
     });
 
-  const revokeGrant = (grantId: string) =>
-    call<SecretBrokerRevokeGrantResult>("lease.revoke", { grantId });
+  const revokeGrant = Effect.fn("BrokerClient.revokeGrant")(function* (grantId: string) {
+    const mode = yield* currentMode;
+    return yield* call<SecretBrokerRevokeGrantResult>("lease.revoke", { grantId }).pipe(
+      Effect.tap(() =>
+        FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+          op: "revoke_grant",
+          outcome: "ok",
+          mode,
+        }),
+      ),
+      Effect.tapError((error) =>
+        FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+          op: "revoke_grant",
+          outcome: classifyErrorOutcome(error.code),
+          mode,
+        }),
+      ),
+    );
+  });
 
-  const revokeAll = call<SecretBrokerRevokeAllResult>("lease.revoke_all", {});
+  const revokeAll = Effect.gen(function* () {
+    const mode = yield* currentMode;
+    return yield* call<SecretBrokerRevokeAllResult>("lease.revoke_all", {}).pipe(
+      Effect.tap(() =>
+        FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+          op: "revoke_all",
+          outcome: "ok",
+          mode,
+        }),
+      ),
+      Effect.tapError((error) =>
+        FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+          op: "revoke_all",
+          outcome: classifyErrorOutcome(error.code),
+          mode,
+        }),
+      ),
+    );
+  });
 
-  const createOvernightPass = (maxSecs: number) =>
-    call<SecretBrokerOvernightPassResult>("overnight.create_pass", { maxSecs });
+  const createOvernightPass = Effect.fn("BrokerClient.createOvernightPass")(function* (
+    maxSecs: number,
+  ) {
+    const mode = yield* currentMode;
+    return yield* call<SecretBrokerOvernightPassResult>("overnight.create_pass", { maxSecs }).pipe(
+      Effect.tap(() =>
+        FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+          op: "overnight_pass",
+          outcome: "ok",
+          mode,
+        }),
+      ),
+      Effect.tapError((error) =>
+        FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+          op: "overnight_pass",
+          outcome: classifyErrorOutcome(error.code),
+          mode,
+        }),
+      ),
+    );
+  });
 
   const createOvernightPassSigned = Effect.fn("BrokerClient.createOvernightPassSigned")(function* (
     signedRequestB64: string,
@@ -691,8 +805,29 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
     );
   });
 
-  const shredOvernightPass = (passId: string) =>
-    call<SecretBrokerShredOvernightPassResult>("overnight.shred_pass", { passId });
+  const shredOvernightPass = Effect.fn("BrokerClient.shredOvernightPass")(function* (
+    passId: string,
+  ) {
+    const mode = yield* currentMode;
+    return yield* call<SecretBrokerShredOvernightPassResult>("overnight.shred_pass", {
+      passId,
+    }).pipe(
+      Effect.tap(() =>
+        FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+          op: "shred_pass",
+          outcome: "ok",
+          mode,
+        }),
+      ),
+      Effect.tapError((error) =>
+        FeatureMetrics.count(FeatureMetrics.vaultBrokerOperations, {
+          op: "shred_pass",
+          outcome: classifyErrorOutcome(error.code),
+          mode,
+        }),
+      ),
+    );
+  });
 
   const adminActionSigned = Effect.fn("BrokerClient.adminActionSigned")(function* (
     signedActionB64: string,
@@ -779,6 +914,7 @@ const makeWithSocket = Effect.fn("BrokerClient.make")(function* (overrideSocketP
     listApprovers,
     pairStart,
     pairSubmit,
+    pairInspect,
     pairConfirm,
     listCatalog,
     publishCatalogSigned,

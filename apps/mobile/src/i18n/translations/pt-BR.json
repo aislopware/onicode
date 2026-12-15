@@ -13501,10 +13501,12 @@
     },
     "% de erro)"
   ],
-  "d9baa4fa4798f636": [
-    "Registro assinado. Confirme o código de 6 dígitos ",
+  "82daf5c39cdbc285": "A URI de pareamento não contém um ID de sessão. Copie a URI completa do Desktop.",
+  "7e5f5a0459b49f5e": ["Registro assinado. Confirme o código de 6 dígitos ", ["sas"], " abaixo."],
+  "e00b1d732c9dd05d": [
+    "Registro assinado. Digite o código de 6 dígitos ",
     ["sas"],
-    " abaixo ou no Desktop."
+    " no Desktop ou no Terminal para concluir o pareamento."
   ],
   "f77b828936d7c666": "Este telefone agora está pareado com o broker.",
   "91c4257d984d6e75": "Verificação em duas etapas necessária. Digite seu código 2FA abaixo.",
@@ -13517,17 +13519,17 @@
   "90eb6c5996cd9762": "Passe noturno de 8h assinado ativado.",
   "7990a386cdd73db3": "O bloqueio de emergência assinado revogou todas as concessões ativas.",
   "0de4841a43b356ef": "Identidade do aprovador redefinida. Pareie este dispositivo novamente para retomar aprovações.",
-  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
-  "aba0a8da08f3d875": "Broker daemon",
   "fcfc9eb66e838d28": "UID isolado",
   "1676cc32943cf301": "Gerenciado",
   "8e87a705b94895b2": "Em andamento",
-  "02620c0968cf175a": [
-    "Active grants: ",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
+  "aba0a8da08f3d875": "Broker daemon",
+  "8f94c721548ae121": [
+    "Concessões ativas: ",
     ["grants"],
-    " · Approvers: ",
+    " · Aprovadores: ",
     ["approvers"],
-    " · Audit log: ",
+    " · Auditoria: ",
     ["audit"]
   ],
   "305daa092511f8a6": "Inicie o Onicode no seu computador para ativar concessões sem exposição aprovadas por hardware.",
@@ -13536,6 +13538,7 @@
   "692d4035a0873cb8": "Não pareado",
   "a3720005e6a7d3dc": ["Itens do Bitwarden no escopo: ", ["count"]],
   "565c8855a3a8f5f6": "O cofre Bitwarden ainda não foi sincronizado neste dispositivo.",
+  "b4eb591514b82081": "URI de pareamento do Desktop (opcional)",
   "bb8afccf34752b2a": ["Código de verificação (SAS): ", ["sas"]],
   "d5b18b8d8b4df23c": "Confirmar pareamento",
   "4864675902af6ac8": "Parear este telefone",

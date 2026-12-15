@@ -3037,6 +3037,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:secret-broker:approver-list-scope",
       tag: WS_METHODS.secretBrokerApproverListScope,
     }),
+    secretBrokerApproverPreview: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secret-broker:approver-preview",
+      tag: WS_METHODS.secretBrokerApproverPreview,
+    }),
     secretBrokerApproverApprove: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secret-broker:approver-approve",
       tag: WS_METHODS.secretBrokerApproverApprove,

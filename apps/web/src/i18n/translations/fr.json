@@ -23982,21 +23982,16 @@
   "92274c87ce5f86c0": "Approbateur Touch ID du Mac associé",
   "2fdccc4f5405e14e": ["Code de vérification ", ["sas"]],
   "dddbe2d7b11211aa": "Confirmer l'association dans le Terminal",
-  "597bd19ae629c5e7": [
-    "Le mode isolé nécessite une confirmation root avec le code SAS ",
-    ["sas"],
-    "."
-  ],
+  "c78cfbcfc58b7d8f": "Exécutez la commande ci-dessous avec le code SAS à 6 chiffres affiché dans l'invite Touch ID.",
   "fe52b0ea0879496c": "Impossible d'associer l'approbateur Mac",
   "0e18f93cbe3f2c7c": [["device"], " associé"],
   "3953eb83aa71c4df": [["count"], " éléments Bitwarden synchronisés"],
   "252359ea798d31b5": "Catalogue signé publié sur le broker.",
   "fb0250227430cc33": "Périmètre du coffre synchronisé localement dans Onicode Approver.",
   "91c4257d984d6e75": "Vérification en deux étapes requise. Saisissez votre code 2FA ci-dessous.",
-  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
   "6fca7aec97966725": "Les baux de secrets Bitwarden approuvés par matériel restent strictement dans la RAM du broker. Les clés du coffre et les secrets en clair n'entrent jamais dans le contexte de l'agent ni du modèle.",
   "69b408175d8e00fd": "Mise à niveau disponible",
-  "88d82d578ea4a9b1": "Le démon broker est hors ligne. Vérifiez les journaux ou installez le mode isolé avec `sudo onicode-broker install`.",
   "dceda3199e5a3a4d": [["count"], " éléments dans le périmètre"],
   "e49886f521295c3e": "Commande copiée",
   "9cf4d5aa7762b02f": "Révoqué",
@@ -24048,29 +24043,39 @@
     },
     "."
   ],
+  "ea35849a9504e173": [
+    "Le démon broker est hors ligne. Vérifiez les journaux ou installez le mode isolé avec",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "d65c30d6ae0e637a": "Shred Overnight Pass",
   "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
   "95d2bd894325ad56": "Approbateurs matériels et coffre Bitwarden",
-  "e05b15d3820bfe50": [
+  "2e7159762b6dec0a": [
     "Approbateur Touch ID local prêt",
     {
       "i": 1,
       "v": "v"
     },
-    ". Associez ce Mac ou un téléphone pour approuver les baux et synchroniser Bitwarden sans exposer les clés du coffre à Onicode Server."
+    ". Associez ce Mac ou un téléphone pour approuver les baux et synchroniser Bitwarden par biométrie matérielle."
   ],
   "34ebc27b93603f5a": "Associez votre appareil iOS ou Android pour approuver les baux Bitwarden sans exposition avec Face ID ou la biométrie.",
   "65fe102cb781a2d4": "Associer ce Mac",
   "0a21dfe2172f1a39": "Synchroniser Bitwarden",
   "3677f46b6a2bc158": "Associer un téléphone",
-  "ed6a047c83a97f3b": "Confirmer l'association du broker isolé",
+  "7fca8431944f2891": "Confirmer l'association du broker dans le Terminal",
+  "860536f38d101662": "Remplacez l'espace réservé par le code SAS à 6 chiffres affiché dans votre invite Touch ID.",
   "f854a6bdf7e17f7d": "Morning Digest",
   "1a07d69f1bd4ede0": "Associer un approbateur matériel",
   "52565b281799c27a": "Scannez ce code QR ou collez l'URI d'association dans Onicode Mobile, puis saisissez le code de vérification à 6 chiffres affiché sur votre téléphone.",
   "4b4c412e739e6e7d": "Code de vérification à 6 chiffres (SAS)",
   "b8585a2fa8b6d13a": "Confirmer l'association",
   "254efcd762a64e51": "Synchroniser le coffre Bitwarden",
-  "7c27cb9bc57673a2": "Les identifiants s'authentifient en lecture seule dans Onicode Approver et sont scellés dans le Trousseau de votre Mac. Le mot de passe principal et les clés du coffre ne touchent jamais Onicode Server ni les agents.",
+  "59977f630da3502c": "Les identifiants s'authentifient en lecture seule via votre Onicode Approver local et sont scellés dans le Trousseau de votre Mac. Les clés du coffre et les secrets en clair ne sont jamais stockés par Onicode Server ni exposés aux agents.",
   "65592ec105e60e87": "URL du serveur Bitwarden",
   "effdcd633af15789": "E-mail",
   "d6325cbcf878c003": "Mot de passe principal",

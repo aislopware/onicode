@@ -22345,17 +22345,16 @@
   "92274c87ce5f86c0": "已配对 Mac Touch ID 审批器",
   "2fdccc4f5405e14e": ["验证码 ", ["sas"]],
   "dddbe2d7b11211aa": "在终端中确认配对",
-  "597bd19ae629c5e7": ["隔离模式需要使用 SAS ", ["sas"], " 进行 root 确认。"],
+  "c78cfbcfc58b7d8f": "使用 Touch ID 提示中显示的 6 位 SAS 验证码运行下方命令。",
   "fe52b0ea0879496c": "无法配对 Mac 审批器",
   "0e18f93cbe3f2c7c": ["已配对 ", ["device"]],
   "3953eb83aa71c4df": ["已同步 ", ["count"], " 个 Bitwarden 条目"],
   "252359ea798d31b5": "已将签名目录发布到代理。",
   "fb0250227430cc33": "已将保管库范围本地同步到 Onicode Approver。",
   "91c4257d984d6e75": "需要双重验证。请在下方输入你的 2FA 验证码。",
-  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
+  "031c5ca0c688fe7c": "零暴露 Bitwarden 代理",
   "6fca7aec97966725": "经硬件批准的 Bitwarden 密钥租约仅保存在代理内存中。保管库密钥和明文密钥绝不进入代理或模型上下文。",
   "69b408175d8e00fd": "可升级",
-  "88d82d578ea4a9b1": "代理守护进程离线。请检查日志或使用 `sudo onicode-broker install` 安装隔离模式。",
   "dceda3199e5a3a4d": [["count"], " 个范围条目"],
   "e49886f521295c3e": "已复制命令",
   "9cf4d5aa7762b02f": "已撤销",
@@ -22407,29 +22406,39 @@
     },
     "。"
   ],
+  "ea35849a9504e173": [
+    "代理守护进程离线。请检查日志或使用",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 安装隔离模式。"
+  ],
   "d65c30d6ae0e637a": "Shred Overnight Pass",
   "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
   "95d2bd894325ad56": "硬件审批器与 Bitwarden 保管库",
-  "e05b15d3820bfe50": [
+  "2e7159762b6dec0a": [
     "本地 Touch ID 审批器已就绪",
     {
       "i": 1,
       "v": "v"
     },
-    "。配对此 Mac 或手机即可批准租约并同步 Bitwarden，而不会向 Onicode Server 暴露保管库密钥。"
+    "。配对此 Mac 或手机即可使用硬件生物识别批准租约并同步 Bitwarden。"
   ],
   "34ebc27b93603f5a": "配对你的 iOS 或 Android 设备，使用 Face ID 或生物识别批准零暴露 Bitwarden 租约。",
   "65fe102cb781a2d4": "配对此 Mac",
   "0a21dfe2172f1a39": "同步 Bitwarden",
   "3677f46b6a2bc158": "配对手机",
-  "ed6a047c83a97f3b": "确认隔离代理配对",
+  "7fca8431944f2891": "在终端中确认代理配对",
+  "860536f38d101662": "将占位符替换为 Touch ID 提示中显示的 6 位 SAS 验证码。",
   "f854a6bdf7e17f7d": "Morning Digest",
   "1a07d69f1bd4ede0": "配对硬件审批器",
   "52565b281799c27a": "在 Onicode Mobile 中扫描此二维码或粘贴配对 URI，然后输入手机上显示的 6 位验证码。",
   "4b4c412e739e6e7d": "6 位验证码 (SAS)",
   "b8585a2fa8b6d13a": "确认配对",
   "254efcd762a64e51": "同步 Bitwarden 保管库",
-  "7c27cb9bc57673a2": "凭据仅在 Onicode Approver 内部以只读方式进行认证，并封装在 Mac 钥匙串中。主密码和保管库密钥绝不接触 Onicode Server 或代理。",
+  "59977f630da3502c": "凭据通过本地 Onicode Approver 进行只读认证并封装在 Mac 钥匙串中。保管库密钥和明文密钥绝不由 Onicode Server 存储，也绝不暴露给代理。",
   "65592ec105e60e87": "Bitwarden 服务器 URL",
   "effdcd633af15789": "邮箱",
   "d6325cbcf878c003": "主密码",

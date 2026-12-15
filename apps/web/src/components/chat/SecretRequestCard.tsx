@@ -27,6 +27,7 @@ import {
   resolveEnvironmentMachineKind,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
+  type SecretBrokerApproverPreviewResult,
   type SecretBrokerCatalogItem,
   type SecretProviderId,
 } from "@onicode/contracts";
@@ -50,6 +51,7 @@ import { useProject, useQuietThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { isLocalEnvironment } from "../settings/providerSignInRouting";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -113,6 +115,16 @@ function ZeroExposureLeaseCard(props: {
     reportFailure: false,
     reportDefect: false,
   });
+  const loadBrokerStatus = useAtomCommand(serverEnvironment.secretBrokerStatus, {
+    label: "check secret broker status",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const loadBrokerApprovers = useAtomCommand(serverEnvironment.secretBrokerListApprovers, {
+    label: "list secret broker approvers",
+    reportFailure: false,
+    reportDefect: false,
+  });
   const listCatalog = useAtomCommand(serverEnvironment.secretBrokerListCatalog, {
     label: "list secret broker catalog",
     reportFailure: false,
@@ -120,6 +132,11 @@ function ZeroExposureLeaseCard(props: {
   });
   const loadApproverProbe = useAtomCommand(serverEnvironment.secretBrokerApproverProbe, {
     label: "probe local secret approver",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const loadApproverPreview = useAtomCommand(serverEnvironment.secretBrokerApproverPreview, {
+    label: "verify secret descriptor preview",
     reportFailure: false,
     reportDefect: false,
   });
@@ -134,28 +151,69 @@ function ZeroExposureLeaseCard(props: {
     reportDefect: false,
   });
 
+  const isLocalHost = isLocalEnvironment(props.environmentId);
   const [catalog, setCatalog] = useState<ReadonlyArray<SecretBrokerCatalogItem>>([]);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [verifiedPreview, setVerifiedPreview] = useState<SecretBrokerApproverPreviewResult | null>(
+    null,
+  );
   const [localApproverReady, setLocalApproverReady] = useState(false);
   const [acknowledgeChanged, setAcknowledgeChanged] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
 
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- fetches broker Bitwarden catalog candidates and local Touch ID approver availability when card mounts
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- fetches verified descriptor preview, broker enrollment state, and Bitwarden catalog candidates when card mounts
   useEffect(() => {
     let active = true;
+    const local = isLocalEnvironment(props.environmentId);
     void Promise.all([
       listCatalog({ environmentId: props.environmentId, input: { query: item.label } }),
-      loadApproverProbe({ environmentId: props.environmentId, input: {} }),
-    ]).then(async ([catalogRes, probeRes]) => {
+      local
+        ? loadBrokerStatus({ environmentId: props.environmentId, input: {} })
+        : Promise.resolve(null),
+      local
+        ? loadBrokerApprovers({ environmentId: props.environmentId, input: {} })
+        : Promise.resolve(null),
+      local
+        ? loadApproverProbe({ environmentId: props.environmentId, input: {} })
+        : Promise.resolve(null),
+    ]).then(async ([catalogRes, statusRes, approversRes, probeRes]) => {
       if (!active) return;
+      const activeBrokerId =
+        statusRes !== null && statusRes._tag === "Success" && statusRes.value.available
+          ? statusRes.value.brokerId
+          : undefined;
+      const approvers =
+        approversRes !== null && approversRes._tag === "Success"
+          ? approversRes.value.approvers
+          : [];
       const probeReady =
+        local &&
+        probeRes !== null &&
         probeRes._tag === "Success" &&
         probeRes.value.available &&
-        probeRes.value.pinnedBrokerIds.length > 0 &&
-        probeRes.value.hasSyncedScope;
-      setLocalApproverReady(probeReady);
+        probeRes.value.hasSyncedScope &&
+        activeBrokerId !== undefined &&
+        probeRes.value.pinnedBrokerIds.some(
+          (id) => id.toLowerCase() === activeBrokerId.toLowerCase(),
+        ) &&
+        probeRes.value.approverKeyIdB64 !== undefined &&
+        approvers.some((a) => !a.revoked && a.apprKeyIdB64 === probeRes.value.approverKeyIdB64);
+
+      let preview: SecretBrokerApproverPreviewResult | null = null;
+      if (probeReady && item.signedDescriptorB64) {
+        const previewRes = await loadApproverPreview({
+          environmentId: props.environmentId,
+          input: { signedDescriptorB64: item.signedDescriptorB64 },
+        });
+        if (!active) return;
+        if (previewRes._tag === "Success") {
+          preview = previewRes.value;
+        }
+      }
+      setVerifiedPreview(preview);
+      setLocalApproverReady(probeReady && preview !== null);
 
       let items: ReadonlyArray<SecretBrokerCatalogItem> =
         catalogRes._tag === "Success" ? catalogRes.value.items : [];
@@ -167,28 +225,64 @@ function ZeroExposureLeaseCard(props: {
       }
       if (!active) return;
       setCatalog(items);
-      if (items.length > 0) {
+      if (preview?.hasBoundItems) {
+        setSelectedItemId(preview.boundCipherIds[0] ?? null);
+      } else if (items.length > 0) {
         setSelectedItemId(items[0]!.itemId);
+      } else {
+        setSelectedItemId(null);
       }
     });
     return () => {
       active = false;
     };
-  }, [item.label, listCatalog, loadApproverProbe, loadApproverScope, props.environmentId]);
+  }, [
+    item.label,
+    item.signedDescriptorB64,
+    listCatalog,
+    loadApproverPreview,
+    loadApproverProbe,
+    loadApproverScope,
+    loadBrokerApprovers,
+    loadBrokerStatus,
+    props.environmentId,
+  ]);
 
-  const selectedCatalogItem = catalog.find((c) => c.itemId === selectedItemId) ?? null;
+  const hasBoundItems = verifiedPreview?.hasBoundItems === true;
+  const boundCatalogItem = hasBoundItems
+    ? (catalog.find((c) =>
+        verifiedPreview.boundCipherIds.some((id) => id.toLowerCase() === c.itemId.toLowerCase()),
+      ) ?? null)
+    : null;
+  const selectedCatalogItem = hasBoundItems
+    ? boundCatalogItem
+    : (catalog.find((c) => c.itemId === selectedItemId) ?? null);
   const requiresChangedAck = selectedCatalogItem?.changedSincePin === true;
   const canTouchIdApprove =
+    isLocalHost &&
     localApproverReady &&
     item.brokerRequestId !== undefined &&
     item.signedDescriptorB64 !== undefined &&
+    (hasBoundItems || selectedItemId !== null) &&
     (!requiresChangedAck || acknowledgeChanged);
-  const wysiwys = formatWysiwysGrantView({
+  const fallbackWysiwys = formatWysiwysGrantView({
     exposure: "sealed",
     lifetime: "thread",
     targetHosts: item.targetHosts ?? selectedCatalogItem?.hosts ?? [],
     agentReason: item.reason,
   });
+  const wysiwys =
+    verifiedPreview !== null
+      ? {
+          exposureLabel: verifiedPreview.exposureLabel,
+          lifetimeLabel: verifiedPreview.lifetimeLabel,
+          hostsLine:
+            verifiedPreview.verifiedHosts.length > 0
+              ? verifiedPreview.verifiedHosts.join(", ")
+              : fallbackWysiwys.hostsLine,
+          unverifiedAgentNote: verifiedPreview.unverifiedAgentNote ?? item.reason,
+        }
+      : fallbackWysiwys;
 
   const handleTouchIdApprove = async () => {
     if (inFlight.current || !item.brokerRequestId || !item.signedDescriptorB64) return;
@@ -203,7 +297,9 @@ function ZeroExposureLeaseCard(props: {
         brokerRequestId: item.brokerRequestId,
         signedDescriptorB64: item.signedDescriptorB64,
         verdict: 1,
-        ...(selectedItemId ? { selectedCipherId: selectedItemId } : {}),
+        // Never send selectedCipherId when the descriptor already binds a Bitwarden cipher_id;
+        // Onicode Approver resolves the bound cipher directly and refuses mismatched overrides.
+        ...(!hasBoundItems && selectedItemId ? { selectedCipherId: selectedItemId } : {}),
         ...(requiresChangedAck ? { acknowledgeChanged } : {}),
       },
     }).finally(() => {
@@ -267,7 +363,7 @@ function ZeroExposureLeaseCard(props: {
           <span className="text-muted-foreground">{gt`Lifetime`}</span>
           <span className="text-foreground">{wysiwys.lifetimeLabel}</span>
         </div>
-        {catalog.length > 0 ? (
+        {!hasBoundItems && catalog.length > 0 ? (
           <div className="mt-1 flex flex-wrap gap-1.5 border-t border-border/60 pt-2">
             {catalog.map((candidate) => (
               <Button

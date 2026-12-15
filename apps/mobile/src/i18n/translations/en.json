@@ -13312,10 +13312,12 @@
     },
     "% error)"
   ],
-  "d9baa4fa4798f636": [
-    "Registration signed. Confirm 6-digit code ",
+  "82daf5c39cdbc285": "Pairing URI is missing a session id. Copy the full URI from Desktop.",
+  "7e5f5a0459b49f5e": ["Registration signed. Confirm 6-digit code ", ["sas"], " below."],
+  "e00b1d732c9dd05d": [
+    "Registration signed. Enter 6-digit code ",
     ["sas"],
-    " below or on Desktop."
+    " on Desktop or in Terminal to finish pairing."
   ],
   "f77b828936d7c666": "This phone is now paired with the broker.",
   "91c4257d984d6e75": "Two-factor verification required. Enter your 2FA code below.",
@@ -13325,17 +13327,17 @@
   "90eb6c5996cd9762": "Signed 8h Overnight Pass activated.",
   "7990a386cdd73db3": "Signed emergency kill switch revoked all active grants.",
   "0de4841a43b356ef": "Approver identity reset. Pair this device again to resume approvals.",
-  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
-  "aba0a8da08f3d875": "Broker daemon",
   "fcfc9eb66e838d28": "Isolated UID",
   "1676cc32943cf301": "Managed",
   "8e87a705b94895b2": "Running",
-  "02620c0968cf175a": [
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
+  "aba0a8da08f3d875": "Broker daemon",
+  "8f94c721548ae121": [
     "Active grants: ",
     ["grants"],
     " · Approvers: ",
     ["approvers"],
-    " · Audit log: ",
+    " · Audit: ",
     ["audit"]
   ],
   "305daa092511f8a6": "Start Onicode on your machine to enable hardware-approved zero-exposure leases.",
@@ -13344,6 +13346,7 @@
   "692d4035a0873cb8": "Not paired",
   "a3720005e6a7d3dc": ["Scoped Bitwarden items: ", ["count"]],
   "565c8855a3a8f5f6": "Bitwarden vault not synced to this device yet.",
+  "b4eb591514b82081": "Pairing URI from Desktop (optional)",
   "bb8afccf34752b2a": ["Verification code (SAS): ", ["sas"]],
   "d5b18b8d8b4df23c": "Confirm pairing",
   "4864675902af6ac8": "Pair this phone",

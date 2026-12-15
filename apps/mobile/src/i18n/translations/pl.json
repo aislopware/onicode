@@ -14770,10 +14770,12 @@
     },
     "% błędu)"
   ],
-  "d9baa4fa4798f636": [
-    "Rejestracja podpisana. Potwierdź 6-cyfrowy kod ",
+  "82daf5c39cdbc285": "W URI parowania brakuje identyfikatora sesji. Skopiuj pełny URI z komputera.",
+  "7e5f5a0459b49f5e": ["Rejestracja podpisana. Potwierdź 6-cyfrowy kod ", ["sas"], " poniżej."],
+  "e00b1d732c9dd05d": [
+    "Rejestracja podpisana. Wprowadź 6-cyfrowy kod ",
     ["sas"],
-    " poniżej lub na komputerze."
+    " na komputerze lub w Terminalu, aby dokończyć parowanie."
   ],
   "f77b828936d7c666": "Ten telefon jest teraz sparowany z brokerem.",
   "91c4257d984d6e75": "Wymagana weryfikacja dwuetapowa. Wprowadź kod 2FA poniżej.",
@@ -14791,17 +14793,17 @@
   "90eb6c5996cd9762": "Aktywowano podpisany 8-godzinny Overnight Pass.",
   "7990a386cdd73db3": "Podpisany wyłącznik awaryjny odwołał wszystkie aktywne uprawnienia.",
   "0de4841a43b356ef": "Zresetowano tożsamość zatwierdzacza. Sparuj urządzenie ponownie, aby wznowić zatwierdzanie.",
-  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
-  "aba0a8da08f3d875": "Broker daemon",
   "fcfc9eb66e838d28": "Izolowany UID",
   "1676cc32943cf301": "Zarządzany",
   "8e87a705b94895b2": "W toku",
-  "02620c0968cf175a": [
-    "Active grants: ",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
+  "aba0a8da08f3d875": "Broker daemon",
+  "8f94c721548ae121": [
+    "Aktywne uprawnienia: ",
     ["grants"],
-    " · Approvers: ",
+    " · Zatwierdzacze: ",
     ["approvers"],
-    " · Audit log: ",
+    " · Audyt: ",
     ["audit"]
   ],
   "305daa092511f8a6": "Uruchom Onicode na komputerze, aby włączyć zatwierdzane sprzętowo dzierżawy bez ujawniania danych.",
@@ -14810,6 +14812,7 @@
   "692d4035a0873cb8": "Niesparowano",
   "a3720005e6a7d3dc": ["Elementy Bitwarden w zakresie: ", ["count"]],
   "565c8855a3a8f5f6": "Sejf Bitwarden nie został jeszcze zsynchronizowany na tym urządzeniu.",
+  "b4eb591514b82081": "URI parowania z komputera (opcjonalnie)",
   "bb8afccf34752b2a": ["Kod weryfikacyjny (SAS): ", ["sas"]],
   "d5b18b8d8b4df23c": "Potwierdź parowanie",
   "4864675902af6ac8": "Sparuj ten telefon",

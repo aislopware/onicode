@@ -25605,17 +25605,16 @@
   "92274c87ce5f86c0": "Sparowano zatwierdzacz Mac Touch ID",
   "2fdccc4f5405e14e": ["Kod weryfikacyjny ", ["sas"]],
   "dddbe2d7b11211aa": "Potwierdź parowanie w Terminalu",
-  "597bd19ae629c5e7": ["Tryb izolowany wymaga potwierdzenia root z kodem SAS ", ["sas"], "."],
+  "c78cfbcfc58b7d8f": "Uruchom poniższe polecenie z 6-cyfrowym kodem SAS pokazanym w monicie Touch ID.",
   "fe52b0ea0879496c": "Nie udało się sparować zatwierdzacza Mac",
   "0e18f93cbe3f2c7c": ["Sparowano ", ["device"]],
   "3953eb83aa71c4df": ["Zsynchronizowano ", ["count"], " elementów Bitwarden"],
   "252359ea798d31b5": "Podpisany katalog został opublikowany w brokerze.",
   "fb0250227430cc33": "Zakres sejfu zsynchronizowano lokalnie z Onicode Approver.",
   "91c4257d984d6e75": "Wymagana weryfikacja dwuetapowa. Wprowadź kod 2FA poniżej.",
-  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
   "6fca7aec97966725": "Zatwierdzane sprzętowo dzierżawy sekretów Bitwarden są przechowywane wyłącznie w pamięci RAM brokera. Klucze sejfu i jawne sekrety nigdy nie trafiają do kontekstu agenta ani modelu.",
   "69b408175d8e00fd": "Dostępna aktualizacja",
-  "88d82d578ea4a9b1": "Daemon brokera jest offline. Sprawdź logi lub zainstaluj tryb izolowany poleceniem `sudo onicode-broker install`.",
   "dceda3199e5a3a4d": [["count"], " elementów w zakresie"],
   "e49886f521295c3e": "Skopiowano polecenie",
   "9cf4d5aa7762b02f": "Odwołano",
@@ -25667,29 +25666,39 @@
     },
     "."
   ],
+  "ea35849a9504e173": [
+    "Daemon brokera jest offline. Sprawdź logi lub zainstaluj tryb izolowany za pomocą",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "d65c30d6ae0e637a": "Shred Overnight Pass",
   "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
   "95d2bd894325ad56": "Sprzętowe zatwierdzacze i sejf Bitwarden",
-  "e05b15d3820bfe50": [
+  "2e7159762b6dec0a": [
     "Lokalny zatwierdzacz Touch ID gotowy",
     {
       "i": 1,
       "v": "v"
     },
-    ". Sparuj tego Maca lub telefon, aby zatwierdzać dzierżawy i synchronizować Bitwarden bez ujawniania kluczy sejfu serwerowi Onicode."
+    ". Sparuj tego Maca lub telefon, aby zatwierdzać dzierżawy i synchronizować Bitwarden biometrią sprzętową."
   ],
   "34ebc27b93603f5a": "Sparuj urządzenie iOS lub Android, aby zatwierdzać dzierżawy Bitwarden bez ujawniania danych za pomocą Face ID lub biometrii.",
   "65fe102cb781a2d4": "Sparuj tego Maca",
   "0a21dfe2172f1a39": "Synchronizuj Bitwarden",
   "3677f46b6a2bc158": "Sparuj telefon",
-  "ed6a047c83a97f3b": "Potwierdź parowanie izolowanego brokera",
+  "7fca8431944f2891": "Potwierdź parowanie brokera w Terminalu",
+  "860536f38d101662": "Zastąp symbol zastępczy 6-cyfrowym kodem SAS pokazanym w monicie Touch ID.",
   "f854a6bdf7e17f7d": "Morning Digest",
   "1a07d69f1bd4ede0": "Sparuj sprzętowy zatwierdzacz",
   "52565b281799c27a": "Zeskanuj ten kod QR lub wklej URI parowania w Onicode Mobile, a następnie wprowadź 6-cyfrowy kod weryfikacyjny wyświetlany na telefonie.",
   "4b4c412e739e6e7d": "6-cyfrowy kod weryfikacyjny (SAS)",
   "b8585a2fa8b6d13a": "Potwierdź parowanie",
   "254efcd762a64e51": "Synchronizuj sejf Bitwarden",
-  "7c27cb9bc57673a2": "Poświadczenia uwierzytelniają się tylko do odczytu wewnątrz Onicode Approver i są pieczętowane w pęku kluczy Maca. Hasło główne i klucze sejfu nigdy nie trafiają na Onicode Server ani do agentów.",
+  "59977f630da3502c": "Poświadczenia uwierzytelniają się tylko do odczytu przez lokalny Onicode Approver i są pieczętowane w pęku kluczy Maca. Klucze sejfu i jawne sekrety nigdy nie są przechowywane przez Onicode Server ani ujawniane agentom.",
   "65592ec105e60e87": "URL serwera Bitwarden",
   "effdcd633af15789": "E-mail",
   "d6325cbcf878c003": "Hasło główne",

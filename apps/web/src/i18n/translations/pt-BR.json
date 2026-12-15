@@ -23857,17 +23857,16 @@
   "92274c87ce5f86c0": "Aprovador Touch ID do Mac pareado",
   "2fdccc4f5405e14e": ["Código de verificação ", ["sas"]],
   "dddbe2d7b11211aa": "Confirmar pareamento no Terminal",
-  "597bd19ae629c5e7": ["O modo isolado requer confirmação root com SAS ", ["sas"], "."],
+  "c78cfbcfc58b7d8f": "Execute o comando abaixo com o código SAS de 6 dígitos exibido no prompt do Touch ID.",
   "fe52b0ea0879496c": "Não foi possível parear o aprovador do Mac",
   "0e18f93cbe3f2c7c": [["device"], " pareado"],
   "3953eb83aa71c4df": [["count"], " itens do Bitwarden sincronizados"],
   "252359ea798d31b5": "Catálogo assinado publicado no broker.",
   "fb0250227430cc33": "Escopo do cofre sincronizado localmente no Onicode Approver.",
   "91c4257d984d6e75": "Verificação em duas etapas necessária. Digite seu código 2FA abaixo.",
-  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
   "6fca7aec97966725": "Concessões de segredos do Bitwarden aprovadas por hardware ficam estritamente na RAM do broker. Chaves do cofre e segredos em texto simples nunca entram no contexto do agente ou do modelo.",
   "69b408175d8e00fd": "Atualização disponível",
-  "88d82d578ea4a9b1": "O daemon do broker está offline. Verifique os logs ou instale o modo isolado com `sudo onicode-broker install`.",
   "dceda3199e5a3a4d": [["count"], " itens no escopo"],
   "e49886f521295c3e": "Comando copiado",
   "9cf4d5aa7762b02f": "Revogado",
@@ -23919,29 +23918,39 @@
     },
     "."
   ],
+  "ea35849a9504e173": [
+    "O daemon do broker está offline. Verifique os logs ou instale o modo isolado com",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "d65c30d6ae0e637a": "Shred Overnight Pass",
   "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
   "95d2bd894325ad56": "Aprovadores de hardware e cofre Bitwarden",
-  "e05b15d3820bfe50": [
+  "2e7159762b6dec0a": [
     "Aprovador Touch ID local pronto",
     {
       "i": 1,
       "v": "v"
     },
-    ". Pareie este Mac ou um telefone para aprovar concessões e sincronizar o Bitwarden sem expor as chaves do cofre ao Onicode Server."
+    ". Pareie este Mac ou um telefone para aprovar concessões e sincronizar o Bitwarden com biometria de hardware."
   ],
   "34ebc27b93603f5a": "Pareie seu dispositivo iOS ou Android para aprovar concessões Bitwarden sem exposição com Face ID ou biometria.",
   "65fe102cb781a2d4": "Parear este Mac",
   "0a21dfe2172f1a39": "Sincronizar Bitwarden",
   "3677f46b6a2bc158": "Parear telefone",
-  "ed6a047c83a97f3b": "Confirmar pareamento do broker isolado",
+  "7fca8431944f2891": "Confirmar pareamento do broker no Terminal",
+  "860536f38d101662": "Substitua o espaço reservado pelo código SAS de 6 dígitos exibido no prompt do Touch ID.",
   "f854a6bdf7e17f7d": "Morning Digest",
   "1a07d69f1bd4ede0": "Parear aprovador de hardware",
   "52565b281799c27a": "Escaneie este código QR ou cole a URI de pareamento no Onicode Mobile e digite o código de verificação de 6 dígitos exibido no telefone.",
   "4b4c412e739e6e7d": "Código de verificação de 6 dígitos (SAS)",
   "b8585a2fa8b6d13a": "Confirmar pareamento",
   "254efcd762a64e51": "Sincronizar cofre Bitwarden",
-  "7c27cb9bc57673a2": "As credenciais são autenticadas em modo somente leitura dentro do Onicode Approver e seladas nas Chaves do Mac. A senha mestra e as chaves do cofre nunca passam pelo Onicode Server nem pelos agentes.",
+  "59977f630da3502c": "As credenciais são autenticadas em modo somente leitura pelo Onicode Approver local e seladas nas Chaves do Mac. Chaves do cofre e segredos em texto simples nunca são armazenados pelo Onicode Server nem expostos aos agentes.",
   "65592ec105e60e87": "URL do servidor Bitwarden",
   "effdcd633af15789": "E-mail",
   "d6325cbcf878c003": "Senha mestra",

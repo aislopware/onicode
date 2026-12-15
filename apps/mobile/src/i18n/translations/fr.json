@@ -13545,10 +13545,16 @@
     },
     " % d’erreur)"
   ],
-  "d9baa4fa4798f636": [
+  "82daf5c39cdbc285": "L'URI d'association ne contient pas d'identifiant de session. Copiez l'URI complète depuis le bureau.",
+  "7e5f5a0459b49f5e": [
     "Inscription signée. Confirmez le code à 6 chiffres ",
     ["sas"],
-    " ci-dessous ou sur le bureau."
+    " ci-dessous."
+  ],
+  "e00b1d732c9dd05d": [
+    "Inscription signée. Saisissez le code à 6 chiffres ",
+    ["sas"],
+    " sur le bureau ou dans le Terminal pour terminer l'association."
   ],
   "f77b828936d7c666": "Ce téléphone est maintenant associé au broker.",
   "91c4257d984d6e75": "Vérification en deux étapes requise. Saisissez votre code 2FA ci-dessous.",
@@ -13561,17 +13567,17 @@
   "90eb6c5996cd9762": "Pass nocturne de 8 h signé activé.",
   "7990a386cdd73db3": "L'arrêt d'urgence signé a révoqué tous les baux actifs.",
   "0de4841a43b356ef": "Identité de l'approbateur réinitialisée. Associez de nouveau cet appareil pour reprendre les approbations.",
-  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
-  "aba0a8da08f3d875": "Broker daemon",
   "fcfc9eb66e838d28": "UID isolé",
   "1676cc32943cf301": "Géré",
   "8e87a705b94895b2": "En cours",
-  "02620c0968cf175a": [
-    "Active grants: ",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
+  "aba0a8da08f3d875": "Broker daemon",
+  "8f94c721548ae121": [
+    "Baux actifs : ",
     ["grants"],
-    " · Approvers: ",
+    " · Approbateurs : ",
     ["approvers"],
-    " · Audit log: ",
+    " · Audit : ",
     ["audit"]
   ],
   "305daa092511f8a6": "Lancez Onicode sur votre machine pour activer les baux sans exposition approuvés par matériel.",
@@ -13580,6 +13586,7 @@
   "692d4035a0873cb8": "Non associé",
   "a3720005e6a7d3dc": ["Éléments Bitwarden dans le périmètre : ", ["count"]],
   "565c8855a3a8f5f6": "Le coffre Bitwarden n'est pas encore synchronisé sur cet appareil.",
+  "b4eb591514b82081": "URI d'association du bureau (facultatif)",
   "bb8afccf34752b2a": ["Code de vérification (SAS) : ", ["sas"]],
   "d5b18b8d8b4df23c": "Confirmer l'association",
   "4864675902af6ac8": "Associer ce téléphone",

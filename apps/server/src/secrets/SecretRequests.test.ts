@@ -888,7 +888,7 @@ it.effect(
 );
 
 it.effect(
-  "persists non-secret lease metadata and callerToken durably in SQLite across service restarts",
+  "persists non-secret lease metadata durably in SQLite across restarts while keeping callerToken strictly in RAM and cleaning up on revoke",
   () =>
     Effect.gen(function* () {
       const sqlLayer = SqlitePersistence.layerMemory;
@@ -900,45 +900,32 @@ it.effect(
           Effect.succeed({
             status: "granted" as const,
             grantId: "g_durable_456",
-            callerToken: "tok_durable_xyz",
+            callerToken: "tok_ram_only_xyz",
             expiresAt: 2_000_000_000,
             env: { CF_TOKEN: "oni_sec_v1_placeholder" },
           }),
         revokeGrant: () => Effect.succeed({ revoked: true }),
       } as unknown as BrokerClient.BrokerClient["Service"]);
 
-      // Instance 1 saves the sealed lease metadata to SQLite.
-      yield* withService(
-        ({ service }) =>
-          service.answer({
-            threadId,
-            turnItemId,
-            answer: {
-              type: "sealed_lease",
-              brokerRequestId: "broker-req-1",
-              signedDecisionB64: "c2lnbmVk",
-              itemLabel: "Cloudflare",
-            },
-          }),
-        { delivery: "lease", brokerLayer, sqlLayer: sharedSqlLayer },
-      );
-
-      // Fresh Instance 2 (empty RAM maps) reloads savedLease and callerTokenForGrant from SQLite.
+      // Instance 1 saves lease metadata durably and keeps callerToken in RAM.
       yield* withService(
         ({ service }) =>
           Effect.gen(function* () {
-            const leaseOpt = yield* service.savedLease({ threadId, turnItemId });
-            assert.isTrue(Option.isSome(leaseOpt));
-            const lease = Option.getOrThrow(leaseOpt);
-            assert.strictEqual(lease.grantId, "g_durable_456");
-            assert.strictEqual(lease.callerToken, "tok_durable_xyz");
-            assert.deepStrictEqual(lease.env, { CF_TOKEN: "oni_sec_v1_placeholder" });
-
-            const tokenOpt = yield* service.callerTokenForGrant({
+            yield* service.answer({
+              threadId,
+              turnItemId,
+              answer: {
+                type: "sealed_lease",
+                brokerRequestId: "broker-req-1",
+                signedDecisionB64: "c2lnbmVk",
+                itemLabel: "Cloudflare",
+              },
+            });
+            const ramToken = yield* service.callerTokenForGrant({
               grantId: "g_durable_456",
               threadId,
             });
-            assert.strictEqual(Option.getOrUndefined(tokenOpt), "tok_durable_xyz");
+            assert.strictEqual(Option.getOrUndefined(ramToken), "tok_ram_only_xyz");
 
             // Wrong thread must not receive another thread's caller token.
             const wrongThreadToken = yield* service.callerTokenForGrant({
@@ -946,6 +933,24 @@ it.effect(
               threadId: ThreadId.make("thread-other"),
             });
             assert.isTrue(Option.isNone(wrongThreadToken));
+          }),
+        { delivery: "lease", brokerLayer, sqlLayer: sharedSqlLayer },
+      );
+
+      // Fresh Instance 2 reloads non-secret lease metadata from SQLite (with ZERO callerToken persisted on disk).
+      yield* withService(
+        ({ service }) =>
+          Effect.gen(function* () {
+            const leaseOpt = yield* service.savedLease({ threadId, turnItemId });
+            assert.isTrue(Option.isSome(leaseOpt));
+            const lease = Option.getOrThrow(leaseOpt);
+            assert.strictEqual(lease.grantId, "g_durable_456");
+            assert.isUndefined(lease.callerToken);
+            assert.deepStrictEqual(lease.env, { CF_TOKEN: "oni_sec_v1_placeholder" });
+
+            // Revocation cleans up durable SQLite lease row.
+            yield* service.forgetGrant("g_durable_456");
+            assert.isTrue(Option.isNone(yield* service.savedLease({ threadId, turnItemId })));
           }),
         { delivery: "lease", brokerLayer, sqlLayer: sharedSqlLayer },
       );

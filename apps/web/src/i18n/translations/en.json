@@ -23585,17 +23585,16 @@
   "92274c87ce5f86c0": "Mac Touch ID approver paired",
   "2fdccc4f5405e14e": ["Verification code ", ["sas"]],
   "dddbe2d7b11211aa": "Confirm pairing in Terminal",
-  "597bd19ae629c5e7": ["Isolated mode requires root confirmation with SAS ", ["sas"], "."],
+  "c78cfbcfc58b7d8f": "Run the command below with the 6-digit SAS shown in the Touch ID prompt.",
   "fe52b0ea0879496c": "Could not pair Mac approver",
   "0e18f93cbe3f2c7c": ["Paired ", ["device"]],
   "3953eb83aa71c4df": ["Synced ", ["count"], " Bitwarden items"],
   "252359ea798d31b5": "Signed catalog published to broker.",
   "fb0250227430cc33": "Vault scope synced locally to Onicode Approver.",
   "91c4257d984d6e75": "Two-factor verification required. Enter your 2FA code below.",
-  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
   "6fca7aec97966725": "Hardware-approved Bitwarden secret leases held strictly in broker RAM. Vault keys and plaintext secrets never enter agent or model context.",
   "69b408175d8e00fd": "Upgrade available",
-  "88d82d578ea4a9b1": "Broker daemon is offline. Check logs or install isolated mode with `sudo onicode-broker install`.",
   "dceda3199e5a3a4d": [["count"], " scoped items"],
   "e49886f521295c3e": "Command copied",
   "9cf4d5aa7762b02f": "Revoked",
@@ -23647,29 +23646,39 @@
     },
     "."
   ],
+  "ea35849a9504e173": [
+    "Broker daemon is offline. Check logs or install isolated mode with",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "d65c30d6ae0e637a": "Shred Overnight Pass",
   "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
   "95d2bd894325ad56": "Hardware approvers & Bitwarden vault",
-  "e05b15d3820bfe50": [
+  "2e7159762b6dec0a": [
     "Local Touch ID approver ready",
     {
       "i": 1,
       "v": "v"
     },
-    ". Pair this Mac or a phone to approve leases and sync Bitwarden without exposing vault keys to Onicode Server."
+    ". Pair this Mac or a phone to approve leases and sync Bitwarden with hardware biometrics."
   ],
   "34ebc27b93603f5a": "Pair your iOS or Android device to approve zero-exposure Bitwarden leases with Face ID or Biometrics.",
   "65fe102cb781a2d4": "Pair this Mac",
   "0a21dfe2172f1a39": "Sync Bitwarden",
   "3677f46b6a2bc158": "Pair phone",
-  "ed6a047c83a97f3b": "Confirm Isolated Broker pairing",
+  "7fca8431944f2891": "Confirm Broker pairing in Terminal",
+  "860536f38d101662": "Replace the placeholder with the 6-digit SAS code shown in your Touch ID prompt.",
   "f854a6bdf7e17f7d": "Morning Digest",
   "1a07d69f1bd4ede0": "Pair hardware approver",
   "52565b281799c27a": "Scan this QR code or paste the pairing URI in Onicode Mobile, then enter the 6-digit verification code shown on your phone.",
   "4b4c412e739e6e7d": "6-digit verification code (SAS)",
   "b8585a2fa8b6d13a": "Confirm pairing",
   "254efcd762a64e51": "Sync Bitwarden vault",
-  "7c27cb9bc57673a2": "Credentials authenticate read-only inside Onicode Approver and are sealed to your Mac Keychain. Master password and vault keys never touch Onicode Server or agents.",
+  "59977f630da3502c": "Credentials authenticate read-only through your local Onicode Approver and are sealed to your Mac Keychain. Vault keys and plaintext secrets are never stored by Onicode Server or exposed to agents.",
   "65592ec105e60e87": "Bitwarden server URL",
   "effdcd633af15789": "Email",
   "d6325cbcf878c003": "Master Password",

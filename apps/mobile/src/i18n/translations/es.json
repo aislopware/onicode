@@ -13512,10 +13512,12 @@
     },
     "% de error)"
   ],
-  "d9baa4fa4798f636": [
-    "Registro firmado. Confirma el código de 6 dígitos ",
+  "82daf5c39cdbc285": "A la URI de vinculación le falta un ID de sesión. Copia la URI completa desde Desktop.",
+  "7e5f5a0459b49f5e": ["Registro firmado. Confirma el código de 6 dígitos ", ["sas"], " abajo."],
+  "e00b1d732c9dd05d": [
+    "Registro firmado. Introduce el código de 6 dígitos ",
     ["sas"],
-    " abajo o en Desktop."
+    " en Desktop o en Terminal para completar la vinculación."
   ],
   "f77b828936d7c666": "Este teléfono ahora está vinculado con el broker.",
   "91c4257d984d6e75": "Se requiere verificación en dos pasos. Introduce tu código 2FA abajo.",
@@ -13528,17 +13530,17 @@
   "90eb6c5996cd9762": "Pase nocturno de 8 h firmado activado.",
   "7990a386cdd73db3": "El interruptor de emergencia firmado revocó todos los permisos activos.",
   "0de4841a43b356ef": "Identidad del aprobador restablecida. Vincula este dispositivo de nuevo para reanudar aprobaciones.",
-  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
-  "aba0a8da08f3d875": "Broker daemon",
   "fcfc9eb66e838d28": "UID aislado",
   "1676cc32943cf301": "Gestionado",
   "8e87a705b94895b2": "En curso",
-  "02620c0968cf175a": [
-    "Active grants: ",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
+  "aba0a8da08f3d875": "Broker daemon",
+  "8f94c721548ae121": [
+    "Permisos activos: ",
     ["grants"],
-    " · Approvers: ",
+    " · Aprobadores: ",
     ["approvers"],
-    " · Audit log: ",
+    " · Auditoría: ",
     ["audit"]
   ],
   "305daa092511f8a6": "Inicia Onicode en tu equipo para habilitar permisos sin exposición aprobados por hardware.",
@@ -13547,6 +13549,7 @@
   "692d4035a0873cb8": "Sin vincular",
   "a3720005e6a7d3dc": ["Elementos de Bitwarden en alcance: ", ["count"]],
   "565c8855a3a8f5f6": "La bóveda Bitwarden aún no está sincronizada en este dispositivo.",
+  "b4eb591514b82081": "URI de vinculación de Desktop (opcional)",
   "bb8afccf34752b2a": ["Código de verificación (SAS): ", ["sas"]],
   "d5b18b8d8b4df23c": "Confirmar vinculación",
   "4864675902af6ac8": "Vincular este teléfono",

@@ -16,7 +16,7 @@ const isLocalConnection = (connection: PreparedConnection | null) =>
   connection.target._tag !== "SshConnectionTarget" &&
   isLoopbackHost(new URL(connection.httpBaseUrl).hostname);
 
-const isLocalEnvironment = (environmentId: EnvironmentId) =>
+export const isLocalEnvironment = (environmentId: EnvironmentId) =>
   isLocalConnection(readPreparedConnection(environmentId));
 
 /**

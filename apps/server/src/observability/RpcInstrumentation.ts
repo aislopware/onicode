@@ -375,6 +375,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.secretBrokerApproverPair]: "secretBroker",
   [WS_METHODS.secretBrokerApproverSync]: "secretBroker",
   [WS_METHODS.secretBrokerApproverListScope]: "secretBroker",
+  [WS_METHODS.secretBrokerApproverPreview]: "secretBroker",
   [WS_METHODS.secretBrokerApproverApprove]: "secretBroker",
   [WS_METHODS.secretBrokerApproverOvernightPass]: "secretBroker",
   [WS_METHODS.secretBrokerApproverAdminAction]: "secretBroker",

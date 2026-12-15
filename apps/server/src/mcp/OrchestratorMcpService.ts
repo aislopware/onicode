@@ -3264,6 +3264,7 @@ const make = Effect.gen(function* () {
                 : 1;
         const safeFields = (input.fields ?? []).filter((f) => validateSecretEnvName(f.name));
         let boundItemId: string | undefined = input.itemId?.trim() || undefined;
+        let boundOrgId: string | undefined;
         let catalogHosts: ReadonlyArray<string> | undefined;
         const catalogSearch = boundItemId ?? input.label;
         const catalogRes = yield* brokerClient.value.listCatalog(catalogSearch).pipe(Effect.option);
@@ -3276,6 +3277,7 @@ const make = Effect.gen(function* () {
           );
           if (exactMatch !== undefined) {
             boundItemId = exactMatch.itemId;
+            boundOrgId = exactMatch.orgId;
             catalogHosts = exactMatch.hosts;
           }
         }
@@ -3296,6 +3298,7 @@ const make = Effect.gen(function* () {
             runId,
             ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
             ...(boundItemId === undefined ? {} : { itemId: boundItemId }),
+            ...(boundOrgId === undefined ? {} : { orgId: boundOrgId }),
             itemLabel: input.label,
             reason: input.reason,
             fields: safeFields.map((f) => f.name),

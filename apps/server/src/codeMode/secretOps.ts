@@ -54,15 +54,22 @@ export const SECRET_OPS: ReadonlyArray<OpMeta> = [
   },
 ];
 
-function isTextContentType(headers: Readonly<Record<string, string>>): boolean {
+function isTextResponse(headers: Readonly<Record<string, string>>, bodyBytes: Uint8Array): boolean {
   const entry = Object.entries(headers).find(([key]) => key.toLowerCase() === "content-type");
-  if (entry === undefined) return true;
+  if (entry === undefined) {
+    // Without Content-Type, treat payloads containing NUL bytes as binary so we never corrupt bytes.
+    return !bodyBytes.includes(0);
+  }
   const mediaType = (entry[1].split(";")[0] ?? "").trim().toLowerCase();
-  if (mediaType.length === 0) return true;
+  if (mediaType.length === 0) return !bodyBytes.includes(0);
   return (
     mediaType.startsWith("text/") ||
     mediaType === "application/json" ||
     mediaType.endsWith("+json") ||
+    mediaType === "application/x-ndjson" ||
+    mediaType === "application/ndjson" ||
+    mediaType === "application/yaml" ||
+    mediaType === "application/x-yaml" ||
     mediaType === "application/xml" ||
     mediaType.endsWith("+xml") ||
     mediaType === "application/javascript" ||
@@ -137,14 +144,17 @@ export const makeRuns = Effect.gen(function* () {
           { reason: "grant_thread_mismatch", tool: "oni.secrets.fetch" },
         );
       }
-      const callerToken = Option.isSome(secretRequestsOption)
-        ? Option.getOrUndefined(
-            yield* secretRequestsOption.value.callerTokenForGrant({
-              grantId: input.grantId,
-              threadId: ThreadId.make(ctx.threadId),
-            }),
-          )
-        : undefined;
+      // Standing / unattended grants reload on broker restart with a fresh ephemeral caller_token,
+      // so omit cached caller_token for unattended grants to avoid stale-token short-circuiting.
+      const callerToken =
+        !grant.unattended && Option.isSome(secretRequestsOption)
+          ? Option.getOrUndefined(
+              yield* secretRequestsOption.value.callerTokenForGrant({
+                grantId: input.grantId,
+                threadId: ThreadId.make(ctx.threadId),
+              }),
+            )
+          : undefined;
       const bodyB64 =
         input.body === undefined ? undefined : Buffer.from(input.body, "utf8").toString("base64");
       const res = yield* broker
@@ -159,7 +169,8 @@ export const makeRuns = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(mapBrokerError("oni.secrets.fetch")));
 
-      if (!isTextContentType(res.headers)) {
+      const rawBytes = Buffer.from(res.body_b64, "base64");
+      if (!isTextResponse(res.headers, rawBytes)) {
         return {
           status: res.status,
           headers: res.headers,
@@ -169,7 +180,7 @@ export const makeRuns = Effect.gen(function* () {
           scrubbed: res.scrubbed,
         };
       }
-      const text = Buffer.from(res.body_b64, "base64").toString("utf8");
+      const text = rawBytes.toString("utf8");
       return {
         status: res.status,
         headers: res.headers,

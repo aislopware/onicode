@@ -312,16 +312,38 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
   );
 
   it.effect.each([
-    { platform: "darwin", enabled: undefined, advertised: true },
-    { platform: "darwin", enabled: "1", advertised: true },
-    { platform: "darwin", enabled: "0", advertised: undefined },
-    { platform: "linux", enabled: undefined, advertised: true },
-    { platform: "linux", enabled: "0", advertised: undefined },
-    { platform: "win32", enabled: undefined, advertised: undefined },
-    { platform: "win32", enabled: "1", advertised: undefined },
+    { platform: "darwin", libc: "gnu", env: {}, advertised: true },
+    {
+      platform: "darwin",
+      libc: "gnu",
+      env: { ONICODE_SECRET_BROKER_ENABLED: "1" },
+      advertised: true,
+    },
+    {
+      platform: "darwin",
+      libc: "gnu",
+      env: { ONICODE_SECRET_BROKER_ENABLED: "0" },
+      advertised: undefined,
+    },
+    { platform: "darwin", libc: "gnu", env: { ONICODE_BROKER_SUPERVISOR: "0" }, advertised: true },
+    { platform: "linux", libc: "gnu", env: {}, advertised: true },
+    { platform: "linux", libc: "musl", env: {}, advertised: undefined },
+    {
+      platform: "linux",
+      libc: "gnu",
+      env: { ONICODE_SECRET_BROKER_ENABLED: "0" },
+      advertised: undefined,
+    },
+    { platform: "win32", libc: "gnu", env: {}, advertised: undefined },
+    {
+      platform: "win32",
+      libc: "gnu",
+      env: { ONICODE_SECRET_BROKER_ENABLED: "1" },
+      advertised: undefined,
+    },
   ] as const)(
-    "enables secretBroker and secretLeases by default on macOS/Linux and disables on Windows ($platform enabled=$enabled)",
-    ({ platform, enabled, advertised }) =>
+    "enables secretBroker and secretLeases on supported macOS/Linux glibc hosts and disables on Windows/musl/opt-out ($platform $libc)",
+    ({ platform, libc, env, advertised }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const baseDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -333,10 +355,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         }).pipe(
           Effect.provide(layerServerEnvironment(baseDir)),
           Effect.provideService(HostProcess.Platform, platform),
-          Effect.provideService(
-            HostProcess.Environment,
-            enabled ? { ONICODE_SECRET_BROKER_ENABLED: enabled } : {},
-          ),
+          Effect.provideService(HostProcess.LinuxLibc, libc),
+          Effect.provideService(HostProcess.Environment, env),
         );
         expect(descriptor.capabilities.secretBroker).toBe(advertised);
         expect(descriptor.capabilities.secretLeases).toBe(advertised);

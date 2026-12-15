@@ -63,10 +63,20 @@ interface LeaseRow {
   readonly thread_id: string;
   readonly turn_item_id: string;
   readonly grant_id: string;
-  readonly caller_token: string | null;
   readonly env_json: string;
   readonly expires_at: number | null;
   readonly saved_at_ms: number;
+}
+
+function isLeaseExpired(
+  nowMs: number,
+  expiresAtSecs: number | undefined | null,
+  savedAtMs: number,
+): boolean {
+  if (typeof expiresAtSecs === "number" && Number.isFinite(expiresAtSecs)) {
+    return expiresAtSecs * 1000 <= nowMs;
+  }
+  return nowMs - savedAtMs > SECRET_REF_TTL_MS;
 }
 
 export interface SavedLeaseSummary {
@@ -118,6 +128,12 @@ export class SecretRequests extends Context.Service<
       readonly grantId: string;
       readonly threadId: ThreadId;
     }) => Effect.Effect<Option.Option<string>>;
+    readonly isCardPending: (input: {
+      readonly threadId: ThreadId;
+      readonly turnItemId: string;
+    }) => Effect.Effect<boolean>;
+    readonly forgetGrant: (grantId: string) => Effect.Effect<void>;
+    readonly forgetAllGrants: Effect.Effect<void>;
     readonly consume: (input: {
       readonly ref: SecretRef;
       readonly projectId: ProjectId;
@@ -166,6 +182,7 @@ const make = Effect.gen(function* () {
     summary: SavedLeaseSummary,
   ) {
     leasesByCard.set(`${threadId}\u0000${turnItemId}`, summary);
+    // Keep callerToken strictly in server RAM — never persist credentials to SQLite.
     if (summary.callerToken !== undefined) {
       callerTokensByGrant.set(summary.grantId, {
         threadId,
@@ -179,7 +196,6 @@ const make = Effect.gen(function* () {
         thread_id,
         turn_item_id,
         grant_id,
-        caller_token,
         env_json,
         expires_at,
         saved_at_ms
@@ -187,14 +203,12 @@ const make = Effect.gen(function* () {
         ${threadId},
         ${turnItemId},
         ${summary.grantId},
-        ${summary.callerToken ?? null},
         ${envJson},
         ${summary.expiresAt ?? null},
         ${summary.savedAtMs}
       )
       ON CONFLICT(thread_id, turn_item_id) DO UPDATE SET
         grant_id = excluded.grant_id,
-        caller_token = excluded.caller_token,
         env_json = excluded.env_json,
         expires_at = excluded.expires_at,
         saved_at_ms = excluded.saved_at_ms
@@ -481,6 +495,16 @@ const make = Effect.gen(function* () {
           ),
         );
       if (values === undefined) {
+        if (item.delivery === "lease") {
+          yield* Metrics.increment(Metrics.secretLeasesTotal, { outcome: "declined" });
+          yield* FeatureMetrics.count(FeatureMetrics.vaultBrokerApprovals, {
+            surface:
+              options?.surface ??
+              (Option.isSome(pendingDeferred) ? "deferred" : "desktop_touch_id"),
+            verdict: "decline",
+            outcome: "declined",
+          });
+        }
         if (Option.isSome(pendingDeferred) && Option.isSome(deferredRequests)) {
           yield* deferredRequests.value
             .resolveAndWake({
@@ -522,7 +546,7 @@ const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const cached = leasesByCard.get(key);
     if (cached !== undefined) {
-      if (now - cached.savedAtMs > SECRET_REF_TTL_MS) {
+      if (isLeaseExpired(now, cached.expiresAt, cached.savedAtMs)) {
         yield* deleteLeaseMetadata(input.threadId, input.turnItemId, cached.grantId);
         return Option.none();
       }
@@ -530,64 +554,95 @@ const make = Effect.gen(function* () {
     }
     if (Option.isNone(sqlOpt)) return Option.none();
     const rows = yield* sqlOpt.value<LeaseRow>`
-      SELECT thread_id, turn_item_id, grant_id, caller_token, env_json, expires_at, saved_at_ms
+      SELECT thread_id, turn_item_id, grant_id, env_json, expires_at, saved_at_ms
       FROM secret_request_leases
       WHERE thread_id = ${input.threadId} AND turn_item_id = ${input.turnItemId}
       LIMIT 1
     `.pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<LeaseRow>));
     const row = rows[0];
     if (row === undefined) return Option.none();
-    if (now - row.saved_at_ms > SECRET_REF_TTL_MS) {
+    if (isLeaseExpired(now, row.expires_at, row.saved_at_ms)) {
       yield* deleteLeaseMetadata(input.threadId, input.turnItemId, row.grant_id);
       return Option.none();
     }
+    const cachedToken = callerTokensByGrant.get(row.grant_id);
     const summary: SavedLeaseSummary = {
       grantId: row.grant_id,
-      ...(row.caller_token === null ? {} : { callerToken: row.caller_token }),
+      ...(cachedToken !== undefined && cachedToken.threadId === input.threadId
+        ? { callerToken: cachedToken.callerToken }
+        : {}),
       env: Option.getOrElse(decodeEnvJson(row.env_json), () => ({})),
       ...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
       savedAtMs: row.saved_at_ms,
     };
     leasesByCard.set(key, summary);
-    if (summary.callerToken !== undefined) {
-      callerTokensByGrant.set(summary.grantId, {
-        threadId: input.threadId,
-        callerToken: summary.callerToken,
-      });
-    }
     return Option.some(summary);
   });
 
-  const callerTokenForGrant: SecretRequests["Service"]["callerTokenForGrant"] = Effect.fn(
-    "SecretRequests.callerTokenForGrant",
-  )(function* (input) {
-    const cached = callerTokensByGrant.get(input.grantId);
-    if (cached !== undefined) {
-      return cached.threadId === input.threadId ? Option.some(cached.callerToken) : Option.none();
-    }
-    if (Option.isNone(sqlOpt)) return Option.none();
-    const rows = yield* sqlOpt.value<{
-      readonly thread_id: string;
-      readonly caller_token: string | null;
-    }>`
-      SELECT thread_id, caller_token
-      FROM secret_request_leases
-      WHERE grant_id = ${input.grantId}
-      LIMIT 1
-    `.pipe(
-      Effect.orElseSucceed(
-        () =>
-          [] as ReadonlyArray<{ readonly thread_id: string; readonly caller_token: string | null }>,
-      ),
-    );
-    const row = rows[0];
-    if (row === undefined || row.caller_token === null) return Option.none();
-    callerTokensByGrant.set(input.grantId, {
-      threadId: row.thread_id,
-      callerToken: row.caller_token,
+  const callerTokenForGrant: SecretRequests["Service"]["callerTokenForGrant"] = (input) =>
+    Effect.sync(() => {
+      const cached = callerTokensByGrant.get(input.grantId);
+      if (cached !== undefined && cached.threadId === input.threadId) {
+        return Option.some(cached.callerToken);
+      }
+      return Option.none();
     });
-    return row.thread_id === input.threadId ? Option.some(row.caller_token) : Option.none();
+
+  const isCardPending: SecretRequests["Service"]["isCardPending"] = Effect.fn(
+    "SecretRequests.isCardPending",
+  )(function* (input) {
+    const records = yield* threadManagement
+      .getThreadRecords(input.threadId, ["runs", "turnItems"], {
+        turnItemTypes: ["secret_request"],
+        messageRoles: [],
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(records)) return false;
+    const item = records.value.turnItems.find((candidate) => candidate.id === input.turnItemId);
+    if (
+      item?.type !== "secret_request" ||
+      item.runId === null ||
+      item.nodeId === null ||
+      item.secretStatus !== "pending"
+    ) {
+      return false;
+    }
+    const run = records.value.runs.find((candidate) => candidate.id === item.runId);
+    const isRunTerminal =
+      run === undefined || ThreadManagementService.isTerminalRunStatus(run.status);
+    if (!isRunTerminal) return true;
+    const pendingDeferred = Option.isSome(deferredRequests)
+      ? yield* deferredRequests.value
+          .findPendingByCard({ threadId: input.threadId, turnItemId: item.id })
+          .pipe(Effect.orElseSucceed(Option.none))
+      : Option.none();
+    return Option.isSome(pendingDeferred);
   });
+
+  const forgetGrant: SecretRequests["Service"]["forgetGrant"] = Effect.fn(
+    "SecretRequests.forgetGrant",
+  )(function* (grantId) {
+    callerTokensByGrant.delete(grantId);
+    for (const [key, entry] of leasesByCard.entries()) {
+      if (entry.grantId === grantId) {
+        leasesByCard.delete(key);
+      }
+    }
+    if (Option.isSome(sqlOpt)) {
+      yield* sqlOpt.value`
+        DELETE FROM secret_request_leases
+        WHERE grant_id = ${grantId}
+      `.pipe(Effect.ignore);
+    }
+  });
+
+  const forgetAllGrants: SecretRequests["Service"]["forgetAllGrants"] = Effect.gen(function* () {
+    leasesByCard.clear();
+    callerTokensByGrant.clear();
+    if (Option.isSome(sqlOpt)) {
+      yield* sqlOpt.value`DELETE FROM secret_request_leases`.pipe(Effect.ignore);
+    }
+  }).pipe(Effect.withSpan("SecretRequests.forgetAllGrants"));
 
   const savedRef: SecretRequests["Service"]["savedRef"] = Effect.fn("SecretRequests.savedRef")(
     function* (input) {
@@ -776,9 +831,11 @@ const make = Effect.gen(function* () {
     Effect.withSpan("SecretRequests.sweepExpiredFiles"),
   );
   const sweepExpiredLeases = Effect.gen(function* () {
-    const cutoff = (yield* Clock.currentTimeMillis) - SECRET_REF_TTL_MS;
+    const nowMs = yield* Clock.currentTimeMillis;
+    const nowSecs = Math.floor(nowMs / 1000);
+    const cutoffMs = nowMs - SECRET_REF_TTL_MS;
     for (const [key, entry] of leasesByCard.entries()) {
-      if (entry.savedAtMs <= cutoff) {
+      if (isLeaseExpired(nowMs, entry.expiresAt, entry.savedAtMs)) {
         leasesByCard.delete(key);
         callerTokensByGrant.delete(entry.grantId);
       }
@@ -786,7 +843,8 @@ const make = Effect.gen(function* () {
     if (Option.isSome(sqlOpt)) {
       yield* sqlOpt.value`
         DELETE FROM secret_request_leases
-        WHERE saved_at_ms <= ${cutoff}
+        WHERE (expires_at IS NOT NULL AND expires_at <= ${nowSecs})
+           OR (expires_at IS NULL AND saved_at_ms <= ${cutoffMs})
       `.pipe(Effect.ignore);
     }
   }).pipe(Effect.withSpan("SecretRequests.sweepExpiredLeases"));
@@ -806,6 +864,9 @@ const make = Effect.gen(function* () {
     savedRef,
     savedLease,
     callerTokenForGrant,
+    isCardPending,
+    forgetGrant,
+    forgetAllGrants,
     consume,
     saveToFile,
     savePasted,

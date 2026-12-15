@@ -111,6 +111,7 @@ public protocol ApproverSigner: Sendable {
     func probeAvailability() -> BiometricAvailability
     func probeKeyProtection() -> KeyProtectionLevel
     func publicKeys() throws -> ApproverPublicKeys
+    func existingPublicKeys() -> ApproverPublicKeys?
     func evaluateFreshPresence(localizedReason: String) async throws -> VerifiedPresenceToken
     func signWithSigKey(message: Data, presence: VerifiedPresenceToken) throws -> SignedHardwareResult
     func signPresenceFreeRevocation(message: Data) throws -> SignedHardwareResult
@@ -118,6 +119,10 @@ public protocol ApproverSigner: Sendable {
     func loadOrCreateScopeKey() throws -> Data
     /// 32-byte Keychain-held HMAC key used to authenticate `state.json` (pinned brokers, counters, pins).
     func loadOrCreateStateMacKey() throws -> Data
+}
+
+public extension ApproverSigner {
+    func existingPublicKeys() -> ApproverPublicKeys? { nil }
 }
 
 /// P-256 curve order `n` and `n/2` for strict low-S ECDSA canonicalization (matches `oni-proto`).
@@ -473,6 +478,26 @@ public final class BiometricKeychain: ApproverSigner, @unchecked Sendable {
         )
     }
 
+    public func existingPublicKeys() -> ApproverPublicKeys? {
+        lock.lock()
+        defer { lock.unlock() }
+        let protection = probeKeyProtection()
+        let useDataProtection = protection.usesDataProtectionKeychain
+        guard let sigSec1 = try? loadKeychainBlob(account: activeSigKeyPublicAccount, useDataProtection: useDataProtection),
+              sigSec1.count == 65,
+              let revSec1 = try? loadKeychainBlob(account: Self.revokeKeyPublicAccount, useDataProtection: useDataProtection),
+              revSec1.count == 65
+        else {
+            return nil
+        }
+        return ApproverPublicKeys(
+            approverKeyId: P256LowS.approverKeyId(fromSec1: sigSec1),
+            sigPublicKeySec1: sigSec1,
+            revokePublicKeySec1: revSec1,
+            keyProtection: protection
+        )
+    }
+
     public func loadOrCreateMaintKey() throws -> Data {
         lock.lock()
         defer { lock.unlock() }
@@ -738,6 +763,10 @@ public final class EphemeralTestSigner: ApproverSigner, @unchecked Sendable {
             approverKeyId: P256LowS.approverKeyId(fromSec1: sec1),
             keyProtection: .dataProtectionSoftware
         )
+    }
+
+    public func existingPublicKeys() -> ApproverPublicKeys? {
+        try? publicKeys()
     }
 
     public func loadOrCreateMaintKey() throws -> Data { maintKey }

@@ -659,6 +659,8 @@ import {
   SecretBrokerApproverOvernightPassInput,
   SecretBrokerApproverPairInput,
   SecretBrokerApproverPairResult,
+  SecretBrokerApproverPreviewInput,
+  SecretBrokerApproverPreviewResult,
   SecretBrokerApproverProbeResult,
   SecretBrokerApproversListResult,
   SecretBrokerApproverSyncInput,
@@ -1011,6 +1013,7 @@ export const WS_METHODS = {
   secretBrokerApproverPair: "secretBroker.approverPair",
   secretBrokerApproverSync: "secretBroker.approverSync",
   secretBrokerApproverListScope: "secretBroker.approverListScope",
+  secretBrokerApproverPreview: "secretBroker.approverPreview",
   secretBrokerApproverApprove: "secretBroker.approverApprove",
   secretBrokerApproverOvernightPass: "secretBroker.approverOvernightPass",
   secretBrokerApproverAdminAction: "secretBroker.approverAdminAction",
@@ -3608,6 +3611,12 @@ const WsSecretBrokerApproverListScopeRpc = Rpc.make(WS_METHODS.secretBrokerAppro
   error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
 });
 
+const WsSecretBrokerApproverPreviewRpc = Rpc.make(WS_METHODS.secretBrokerApproverPreview, {
+  payload: SecretBrokerApproverPreviewInput,
+  success: SecretBrokerApproverPreviewResult,
+  error: Schema.Union([SecretBrokerRpcError, EnvironmentAuthorizationError]),
+});
+
 const WsSecretBrokerApproverApproveRpc = Rpc.make(WS_METHODS.secretBrokerApproverApprove, {
   payload: SecretBrokerApproverApproveInput,
   success: SecretBrokerApproverApproveResult,
@@ -3969,6 +3978,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSecretBrokerApproverPairRpc,
   WsSecretBrokerApproverSyncRpc,
   WsSecretBrokerApproverListScopeRpc,
+  WsSecretBrokerApproverPreviewRpc,
   WsSecretBrokerApproverApproveRpc,
   WsSecretBrokerApproverOvernightPassRpc,
   WsSecretBrokerApproverAdminActionRpc,

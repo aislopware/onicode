@@ -23744,17 +23744,16 @@
   "92274c87ce5f86c0": "Mac Touch ID-godkännare parkopplad",
   "2fdccc4f5405e14e": ["Verifieringskod ", ["sas"]],
   "dddbe2d7b11211aa": "Bekräfta parkoppling i Terminal",
-  "597bd19ae629c5e7": ["Isolerat läge kräver root-bekräftelse med SAS ", ["sas"], "."],
+  "c78cfbcfc58b7d8f": "Kör kommandot nedan med den 6-siffriga SAS-koden som visas i Touch ID-prompten.",
   "fe52b0ea0879496c": "Kunde inte parkoppla Mac-godkännare",
   "0e18f93cbe3f2c7c": ["Parkopplade ", ["device"]],
   "3953eb83aa71c4df": ["Synkroniserade ", ["count"], " Bitwarden-objekt"],
   "252359ea798d31b5": "Signerad katalog publicerad till mäklaren.",
   "fb0250227430cc33": "Valvomfattning synkroniserad lokalt till Onicode Approver.",
   "91c4257d984d6e75": "Tvåfaktorsautentisering krävs. Ange din 2FA-kod nedan.",
-  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
   "6fca7aec97966725": "Hårdvarugodkända Bitwarden-hemlighetslån hålls strikt i mäklarens RAM. Valvnycklar och klartexthemligheter kommer aldrig in i agentens eller modellens kontext.",
   "69b408175d8e00fd": "Uppgradering tillgänglig",
-  "88d82d578ea4a9b1": "Mäklardaemonen är offline. Kontrollera loggarna eller installera isolerat läge med `sudo onicode-broker install`.",
   "dceda3199e5a3a4d": [["count"], " objekt i omfång"],
   "e49886f521295c3e": "Kommando kopierat",
   "9cf4d5aa7762b02f": "Återkallad",
@@ -23806,29 +23805,39 @@
     },
     "."
   ],
+  "ea35849a9504e173": [
+    "Mäklardaemonen är offline. Kontrollera loggarna eller installera isolerat läge med",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "d65c30d6ae0e637a": "Shred Overnight Pass",
   "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
   "95d2bd894325ad56": "Hårdvarugodkännare och Bitwarden-valv",
-  "e05b15d3820bfe50": [
+  "2e7159762b6dec0a": [
     "Lokal Touch ID-godkännare redo",
     {
       "i": 1,
       "v": "v"
     },
-    ". Parkoppla denna Mac eller en telefon för att godkänna lån och synkronisera Bitwarden utan att exponera valvnycklar för Onicode Server."
+    ". Parkoppla denna Mac eller en telefon för att godkänna lån och synkronisera Bitwarden med hårdvarubiometri."
   ],
   "34ebc27b93603f5a": "Parkoppla din iOS- eller Android-enhet för att godkänna Bitwarden-lån utan exponering med Face ID eller biometri.",
   "65fe102cb781a2d4": "Parkoppla denna Mac",
   "0a21dfe2172f1a39": "Synkronisera Bitwarden",
   "3677f46b6a2bc158": "Parkoppla telefon",
-  "ed6a047c83a97f3b": "Bekräfta parkoppling med isolerad mäklare",
+  "7fca8431944f2891": "Bekräfta mäklarparkoppling i Terminal",
+  "860536f38d101662": "Ersätt platshållaren med den 6-siffriga SAS-koden från din Touch ID-prompt.",
   "f854a6bdf7e17f7d": "Morning Digest",
   "1a07d69f1bd4ede0": "Parkoppla hårdvarugodkännare",
   "52565b281799c27a": "Skanna den här QR-koden eller klistra in parkopplings-URI:n i Onicode Mobile och ange sedan den 6-siffriga verifieringskoden som visas på din telefon.",
   "4b4c412e739e6e7d": "6-siffrig verifieringskod (SAS)",
   "b8585a2fa8b6d13a": "Bekräfta parkoppling",
   "254efcd762a64e51": "Synkronisera Bitwarden-valv",
-  "7c27cb9bc57673a2": "Inloggningsuppgifter autentiseras skrivskyddat i Onicode Approver och förseglas i din Mac-nyckelring. Huvudlösenord och valvnycklar når aldrig Onicode Server eller agenter.",
+  "59977f630da3502c": "Inloggningsuppgifter autentiseras skrivskyddat via din lokala Onicode Approver och förseglas i din Mac-nyckelring. Valvnycklar och klartexthemligheter lagras aldrig av Onicode Server och exponeras aldrig för agenter.",
   "65592ec105e60e87": "Bitwarden-serverns URL",
   "effdcd633af15789": "E-post",
   "d6325cbcf878c003": "Huvudlösenord",

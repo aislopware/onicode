@@ -23895,21 +23895,16 @@
   "92274c87ce5f86c0": "Mac Touch ID-Genehmiger gekoppelt",
   "2fdccc4f5405e14e": ["Bestätigungscode ", ["sas"]],
   "dddbe2d7b11211aa": "Kopplung im Terminal bestätigen",
-  "597bd19ae629c5e7": [
-    "Der isolierte Modus erfordert eine Root-Bestätigung mit SAS ",
-    ["sas"],
-    "."
-  ],
+  "c78cfbcfc58b7d8f": "Führe den folgenden Befehl mit dem 6-stelligen SAS-Code aus der Touch ID-Abfrage aus.",
   "fe52b0ea0879496c": "Mac-Genehmiger konnte nicht gekoppelt werden",
   "0e18f93cbe3f2c7c": [["device"], " gekoppelt"],
   "3953eb83aa71c4df": [["count"], " Bitwarden-Elemente synchronisiert"],
   "252359ea798d31b5": "Signierter Katalog beim Broker veröffentlicht.",
   "fb0250227430cc33": "Tresorbereich lokal mit Onicode Approver synchronisiert.",
   "91c4257d984d6e75": "Zwei-Faktor-Verifizierung erforderlich. Gib unten deinen 2FA-Code ein.",
-  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
   "6fca7aec97966725": "Hardware-genehmigte Bitwarden-Geheimnis-Leases werden strikt im Broker-RAM gehalten. Tresorschlüssel und Klartext-Geheimnisse gelangen niemals in den Agenten- oder Modellkontext.",
   "69b408175d8e00fd": "Upgrade verfügbar",
-  "88d82d578ea4a9b1": "Der Broker-Daemon ist offline. Prüfe die Protokolle oder installiere den isolierten Modus mit `sudo onicode-broker install`.",
   "dceda3199e5a3a4d": [["count"], " Elemente im Bereich"],
   "e49886f521295c3e": "Befehl kopiert",
   "9cf4d5aa7762b02f": "Widerrufen",
@@ -23961,29 +23956,39 @@
     },
     " aus."
   ],
+  "ea35849a9504e173": [
+    "Der Broker-Daemon ist offline. Prüfe die Protokolle oder installiere den isolierten Modus mit",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "d65c30d6ae0e637a": "Shred Overnight Pass",
   "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
   "95d2bd894325ad56": "Hardware-Genehmiger & Bitwarden-Tresor",
-  "e05b15d3820bfe50": [
+  "2e7159762b6dec0a": [
     "Lokaler Touch ID-Genehmiger bereit",
     {
       "i": 1,
       "v": "v"
     },
-    ". Kopple diesen Mac oder ein Smartphone, um Leases zu genehmigen und Bitwarden zu synchronisieren, ohne Tresorschlüssel an Onicode Server weiterzugeben."
+    ". Kopple diesen Mac oder ein Smartphone, um Leases zu genehmigen und Bitwarden mit Hardware-Biometrie zu synchronisieren."
   ],
   "34ebc27b93603f5a": "Kopple dein iOS- oder Android-Gerät, um Zero-Exposure-Bitwarden-Leases mit Face ID oder Biometrie zu genehmigen.",
   "65fe102cb781a2d4": "Diesen Mac koppeln",
   "0a21dfe2172f1a39": "Bitwarden synchronisieren",
   "3677f46b6a2bc158": "Smartphone koppeln",
-  "ed6a047c83a97f3b": "Kopplung des isolierten Brokers bestätigen",
+  "7fca8431944f2891": "Broker-Kopplung im Terminal bestätigen",
+  "860536f38d101662": "Ersetze den Platzhalter durch den 6-stelligen SAS-Code aus deiner Touch ID-Abfrage.",
   "f854a6bdf7e17f7d": "Morning Digest",
   "1a07d69f1bd4ede0": "Hardware-Genehmiger koppeln",
   "52565b281799c27a": "Scanne diesen QR-Code oder füge die Kopplungs-URI in Onicode Mobile ein und gib dann den 6-stelligen Bestätigungscode ein, der auf deinem Smartphone angezeigt wird.",
   "4b4c412e739e6e7d": "6-stelliger Bestätigungscode (SAS)",
   "b8585a2fa8b6d13a": "Kopplung bestätigen",
   "254efcd762a64e51": "Bitwarden-Tresor synchronisieren",
-  "7c27cb9bc57673a2": "Anmeldedaten authentifizieren schreibgeschützt in Onicode Approver und werden in deinem Mac-Schlüsselbund versiegelt. Master-Passwort und Tresorschlüssel erreichen niemals Onicode Server oder Agenten.",
+  "59977f630da3502c": "Anmeldedaten authentifizieren schreibgeschützt über deinen lokalen Onicode Approver und werden im Mac-Schlüsselbund versiegelt. Tresorschlüssel und Klartext-Geheimnisse werden niemals von Onicode Server gespeichert oder Agenten offengelegt.",
   "65592ec105e60e87": "Bitwarden-Server-URL",
   "effdcd633af15789": "E-Mail",
   "d6325cbcf878c003": "Master-Passwort",

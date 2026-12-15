@@ -22670,17 +22670,16 @@
   "92274c87ce5f86c0": "Mac Touch ID 승인기가 페어링됨",
   "2fdccc4f5405e14e": ["확인 코드 ", ["sas"]],
   "dddbe2d7b11211aa": "터미널에서 페어링 확인",
-  "597bd19ae629c5e7": ["격리 모드에서는 SAS ", ["sas"], "로 루트 확인이 필요합니다."],
+  "c78cfbcfc58b7d8f": "Touch ID 프롬프트에 표시된 6자리 SAS 코드로 아래 명령어를 실행하세요.",
   "fe52b0ea0879496c": "Mac 승인기를 페어링할 수 없습니다",
   "0e18f93cbe3f2c7c": [["device"], " 페어링됨"],
   "3953eb83aa71c4df": ["Bitwarden 항목 ", ["count"], "개 동기화됨"],
   "252359ea798d31b5": "서명된 카탈로그가 브로커에 게시되었습니다.",
   "fb0250227430cc33": "볼트 범위가 Onicode Approver에 로컬로 동기화되었습니다.",
   "91c4257d984d6e75": "2단계 인증이 필요합니다. 아래에 2FA 코드를 입력하세요.",
-  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
   "6fca7aec97966725": "하드웨어 승인을 거친 Bitwarden 시크릿 리스는 브로커 RAM에만 보관됩니다. 볼트 키와 평문 시크릿은 에이전트나 모델 컨텍스트에 절대 노출되지 않습니다.",
   "69b408175d8e00fd": "업그레이드 가능",
-  "88d82d578ea4a9b1": "브로커 데몬이 오프라인입니다. 로그를 확인하거나 `sudo onicode-broker install`로 격리 모드를 설치하세요.",
   "dceda3199e5a3a4d": ["범위 항목 ", ["count"], "개"],
   "e49886f521295c3e": "명령어 복사됨",
   "9cf4d5aa7762b02f": "철회됨",
@@ -22732,29 +22731,39 @@
     },
     "을 실행하세요."
   ],
+  "ea35849a9504e173": [
+    "브로커 데몬이 오프라인입니다. 로그를 확인하거나 격리 모드를 설치하세요:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "d65c30d6ae0e637a": "Shred Overnight Pass",
   "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
   "95d2bd894325ad56": "하드웨어 승인기 및 Bitwarden 볼트",
-  "e05b15d3820bfe50": [
+  "2e7159762b6dec0a": [
     "로컬 Touch ID 승인기 준비됨",
     {
       "i": 1,
       "v": "v"
     },
-    ". 이 Mac 또는 휴대폰을 페어링하여 볼트 키를 Onicode Server에 노출하지 않고 리스를 승인하고 Bitwarden을 동기화하세요."
+    ". 이 Mac 또는 휴대폰을 페어링하여 하드웨어 생체 인증으로 리스를 승인하고 Bitwarden을 동기화하세요."
   ],
   "34ebc27b93603f5a": "iOS 또는 Android 기기를 페어링하여 Face ID 또는 생체 인증으로 제로 익스포저 Bitwarden 리스를 승인하세요.",
   "65fe102cb781a2d4": "이 Mac 페어링",
   "0a21dfe2172f1a39": "Bitwarden 동기화",
   "3677f46b6a2bc158": "휴대폰 페어링",
-  "ed6a047c83a97f3b": "격리 브로커 페어링 확인",
+  "7fca8431944f2891": "터미널에서 브로커 페어링 확인",
+  "860536f38d101662": "자리 표시자를 Touch ID 프롬프트에 표시된 6자리 SAS 코드로 바꾸세요.",
   "f854a6bdf7e17f7d": "Morning Digest",
   "1a07d69f1bd4ede0": "하드웨어 승인기 페어링",
   "52565b281799c27a": "이 QR 코드를 스캔하거나 Onicode Mobile에 페어링 URI를 붙여넣은 다음 휴대폰에 표시된 6자리 확인 코드를 입력하세요.",
   "4b4c412e739e6e7d": "6자리 확인 코드 (SAS)",
   "b8585a2fa8b6d13a": "페어링 확인",
   "254efcd762a64e51": "Bitwarden 볼트 동기화",
-  "7c27cb9bc57673a2": "자격 증명은 Onicode Approver 내부에서 읽기 전용으로 인증되어 Mac 키체인에 봉인됩니다. 마스터 비밀번호와 볼트 키는 Onicode Server나 에이전트에 절대 닿지 않습니다.",
+  "59977f630da3502c": "자격 증명은 로컬 Onicode Approver를 통해 읽기 전용으로 인증되어 Mac 키체인에 봉인됩니다. 볼트 키와 평문 시크릿은 Onicode Server에 저장되거나 에이전트에 노출되지 않습니다.",
   "65592ec105e60e87": "Bitwarden 서버 URL",
   "effdcd633af15789": "이메일",
   "d6325cbcf878c003": "마스터 비밀번호",

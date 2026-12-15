@@ -1,12 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  SecretBrokerRpcError,
-  type SecretRequestAnswerInput,
-  ThreadId,
-  TurnItemId,
-} from "@onicode/contracts";
+import { type SecretRequestAnswerInput, ThreadId, TurnItemId } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -51,9 +46,29 @@ if (cmd === "pair") {
     ok: true,
     data: {
       broker_id_hex: "aabbccdd",
-      pairing_sas: "alpha-bravo-charlie-delta-echo-foxtrot",
+      pairing_sas: "482910",
       signed_registration_b64: "c2lnbmVkX3JlZw",
       approver_key_id_b64: "apprKeyId123",
+    },
+  }));
+  process.exit(0);
+}
+
+if (cmd === "verify") {
+  console.log(JSON.stringify({
+    ok: true,
+    data: {
+      desc_hash_hex: "deadbeef",
+      broker_mode: "managed",
+      compact_reason: "Deploy",
+      verified_items: ["Cloudflare"],
+      verified_hosts: ["api.cloudflare.com"],
+      exposure_label: "Sealed (header injection)",
+      lifetime_label: "This thread",
+      unverified_agent_note: "Purge cache",
+      descriptor: {
+        items: [{ cipher_id: [17,34,51,68,85,102,119,136,153,170,187,204,221,238,255,0] }],
+      },
     },
   }));
   process.exit(0);
@@ -81,7 +96,7 @@ if (cmd === "sync-vault") {
       catalog_items: [{ itemId: "1", name: "Cloudflare" }, { itemId: "2", name: "Stripe" }],
       warnings: [],
       signed_catalog_publish_b64: payload.publish_to_broker_id_hex ? "c2lnbmVkX2NhdA" : null,
-      publish_status: "signed",
+      publish_status: payload.publish_to_broker_id_hex ? "signed" : "skipped",
     },
   }));
   process.exit(0);
@@ -118,7 +133,7 @@ process.exit(1);
 
 describe("ApproverClient", () => {
   it.live(
-    "decodes Swift ApproverProbeResult, pairs (Managed & Isolated), syncs with 2FA handling, and approves via Touch ID",
+    "decodes Swift ApproverProbeResult, pairs (never leaking SAS in Isolated mode), previews bound descriptors, syncs with 2FA & enrollment check, and pre-validates cards before Touch ID",
     () =>
       Effect.gen(function* () {
         const platform = yield* HostProcess.Platform;
@@ -130,7 +145,10 @@ describe("ApproverClient", () => {
         yield* fs.writeFileString(fakeApprover, MOCK_APPROVER_SCRIPT);
         yield* fs.chmod(fakeApprover, 0o755);
 
-        let confirmMode: "managed" | "isolated" = "managed";
+        let brokerMode: "managed" | "isolated" = "managed";
+        let approverEnrolled = false;
+        let cardPending = true;
+        let pairConfirmCalls = 0;
         const publishedCatalogs: Array<string> = [];
         const answeredCards: Array<{
           readonly surface?: string;
@@ -140,19 +158,33 @@ describe("ApproverClient", () => {
 
         const mockBroker = Layer.succeed(BrokerClient.BrokerClient, {
           ensureReady: Effect.void,
-          status: Effect.succeed({
+          status: Effect.sync(() => ({
             available: true,
-            mode: confirmMode,
+            mode: brokerMode,
             brokerId: "aabbccdd",
+            socketPath: "/var/db/onicode-broker/run/control.sock",
             activeLeaseCount: 0,
             overnightPassCount: 0,
             unattendedSuspended: false,
-            approverCount: 0,
+            approverCount: approverEnrolled ? 1 : 0,
             auditCount: 0,
-          }),
+          })),
+          listApprovers: Effect.sync(() => ({
+            approvers: approverEnrolled
+              ? [
+                  {
+                    apprKeyIdB64: "apprKeyId123",
+                    deviceLabel: "MacBook Pro",
+                    lastCounter: 1,
+                    revoked: false,
+                    pairedAt: 1700000000,
+                  },
+                ]
+              : [],
+          })),
           pairStart: Effect.succeed({
             pairingId: "pair-99",
-            uri: "onicode://broker-pair?v=1&broker=aabbccdd",
+            uri: "onicode://broker-pair?v=1&broker=aabbccdd&pid=pair-99",
             expiresAt: 1999999999,
           }),
           pairSubmit: (input: { readonly pairingId: string }) =>
@@ -160,21 +192,16 @@ describe("ApproverClient", () => {
               pairingId: input.pairingId,
               apprKeyIdB64: "apprKeyId123",
               deviceLabel: "MacBook Pro",
-              status: "awaiting_confirmation",
+              status: "awaiting_sas_confirmation",
             }),
-          pairConfirm: () =>
-            confirmMode === "isolated"
-              ? Effect.fail(
-                  new SecretBrokerRpcError({
-                    code: "unauthorized",
-                    detail: "sudo required in isolated mode",
-                  }),
-                )
-              : Effect.succeed({
-                  paired: true,
-                  apprKeyIdB64: "apprKeyId123",
-                  deviceLabel: "MacBook Pro",
-                }),
+          pairConfirm: () => {
+            pairConfirmCalls += 1;
+            return Effect.succeed({
+              paired: true,
+              apprKeyIdB64: "apprKeyId123",
+              deviceLabel: "MacBook Pro",
+            });
+          },
           publishCatalogSigned: (b64: string) => {
             publishedCatalogs.push(b64);
             return Effect.succeed({ saved: true, itemCount: 2, updatedAt: 1700000200 });
@@ -185,6 +212,7 @@ describe("ApproverClient", () => {
         } as unknown as BrokerClient.BrokerClient["Service"]);
 
         const mockSecretRequests = Layer.succeed(SecretRequests.SecretRequests, {
+          isCardPending: () => Effect.sync(() => cardPending),
           answer: (
             input: SecretRequestAnswerInput,
             options?: { readonly surface?: "desktop_touch_id" | "mobile_biometric" | "deferred" },
@@ -227,22 +255,35 @@ describe("ApproverClient", () => {
           assert.strictEqual(probe.biometryType, "touch_id");
           assert.isTrue(probe.secureEnclave);
           assert.deepStrictEqual(probe.pinnedBrokerIds, ["aabbccdd"]);
-          assert.isTrue(probe.hasSyncedScope);
-          assert.strictEqual(probe.scopeItemCount, 2);
+          assert.strictEqual(probe.approverKeyIdB64, "apprKeyId123");
 
-          // 2. Pair auto-confirms in Managed mode.
+          // 2. Sync before enrollment syncs locally without failing on broker_not_pinned.
+          const localOnlySync = yield* approver.syncVault({
+            serverUrl: "https://vault.bitwarden.com",
+            auth: { kind: "password", email: "alice@example.com", masterPassword: "good-password" },
+            publishToBroker: true,
+          });
+          assert.isFalse(localOnlySync.published);
+          assert.strictEqual(publishedCatalogs.length, 0);
+          assert.isTrue(localOnlySync.warnings.length > 0);
+
+          // 3. Pair auto-confirms first approver in Managed mode.
           const managedPair = yield* approver.pair({ deviceLabel: "MacBook Pro" });
           assert.isTrue(managedPair.paired);
           assert.isFalse(managedPair.requiresSudoConfirm);
-          assert.strictEqual(managedPair.pairingSas, "alpha-bravo-charlie-delta-echo-foxtrot");
+          assert.strictEqual(managedPair.pairingSas, "482910");
+          assert.strictEqual(pairConfirmCalls, 1);
+          approverEnrolled = true;
 
-          // 3. Pair returns requiresSudoConfirm in Isolated mode when broker returns unauthorized.
-          confirmMode = "isolated";
+          // 4. Pair in Isolated mode NEVER auto-confirms and NEVER relays `pairingSas`.
+          brokerMode = "isolated";
           const isolatedPair = yield* approver.pair({});
           assert.isFalse(isolatedPair.paired);
           assert.isTrue(isolatedPair.requiresSudoConfirm);
+          assert.isUndefined(isolatedPair.pairingSas);
+          assert.strictEqual(pairConfirmCalls, 1);
 
-          // 4. SyncVault propagates 2FA providers cleanly.
+          // 5. SyncVault propagates structured twoFactorProviders on SecretBrokerRpcError.
           const twoFaErr = yield* approver
             .syncVault({
               serverUrl: "https://vault.bitwarden.com",
@@ -250,9 +291,9 @@ describe("ApproverClient", () => {
             })
             .pipe(Effect.flip);
           assert.strictEqual(twoFaErr.code, "two_factor_required");
-          assert.include(twoFaErr.detail, "[two_factor_providers=[0,1]]");
+          assert.deepStrictEqual(twoFaErr.twoFactorProviders, [0, 1]);
 
-          // 5. SyncVault encodes externally-tagged BitwardenAuthPayload and auto-publishes catalog.
+          // 6. SyncVault publishes signed catalog once approver is enrolled on broker.
           const syncRes = yield* approver.syncVault({
             serverUrl: "https://vault.bitwarden.com",
             auth: { kind: "password", email: "alice@example.com", masterPassword: "good-password" },
@@ -262,7 +303,29 @@ describe("ApproverClient", () => {
           assert.isTrue(syncRes.published);
           assert.deepStrictEqual(publishedCatalogs, ["c2lnbmVkX2NhdA"]);
 
-          // 6. Approve submits signed decision through SecretRequests with desktop_touch_id surface.
+          // 7. Preview cryptographically decodes bound cipher_id so Desktop omits selectedCipherId.
+          const previewRes = yield* approver.preview({ signedDescriptorB64: "ZGVzYw" });
+          assert.isTrue(previewRes.hasBoundItems);
+          assert.deepStrictEqual(previewRes.boundCipherIds, [
+            "11223344-5566-7788-99aa-bbccddeeff00",
+          ]);
+
+          // 8. Approve refuses stale (non-pending) card BEFORE triggering Touch ID.
+          cardPending = false;
+          const staleErr = yield* approver
+            .approve({
+              threadId: ThreadId.make("thread-1"),
+              turnItemId: TurnItemId.make("item-1"),
+              brokerRequestId: "req-1",
+              signedDescriptorB64: "ZGVzYw",
+              verdict: 1,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(staleErr.code, "already_answered");
+          assert.strictEqual(answeredCards.length, 0);
+
+          // 9. Approve submits signed decision through SecretRequests with desktop_touch_id surface.
+          cardPending = true;
           const approveRes = yield* approver.approve({
             threadId: ThreadId.make("thread-1"),
             turnItemId: TurnItemId.make("item-1"),
@@ -272,14 +335,20 @@ describe("ApproverClient", () => {
           });
           assert.strictEqual(approveRes.status, "granted");
           assert.strictEqual(approveRes.grantId, "g_touch_id_1");
-          assert.strictEqual(approveRes.resolvedItemName, "Cloudflare API");
           assert.strictEqual(answeredCards.length, 1);
           assert.strictEqual(answeredCards[0]?.surface, "desktop_touch_id");
-          assert.strictEqual(answeredCards[0]?.signedDecisionB64, "c2lnbmVkX2RlYw");
 
-          // 7. AuthorizePairing signs authorize_pairing admin envelope for 2nd-device pairing.
-          const authCbor = yield* approver.authorizePairing("pair-2nd");
-          assert.strictEqual(authCbor, "c2lnbmVkX2FkbWlu_authorize_pairing_pair-2nd");
+          // 10. AuthorizePairing cryptographically binds pairingId + apprKeyIdB64 + sas.
+          const authCbor = yield* approver.authorizePairing({
+            pairingId: "pair-2nd",
+            apprKeyIdB64: "phoneKey123",
+            sas: "482910",
+            deviceLabel: "iPhone",
+          });
+          assert.strictEqual(
+            authCbor,
+            "c2lnbmVkX2FkbWlu_authorize_pairing_pair-2nd:phoneKey123:482910",
+          );
         }).pipe(Effect.provide(testLayer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );

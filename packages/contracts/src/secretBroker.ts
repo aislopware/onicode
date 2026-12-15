@@ -85,6 +85,8 @@ export const SecretBrokerPairConfirmInput = Schema.Struct({
   pairingId: TrimmedNonEmptyString,
   sas: TrimmedNonEmptyString,
   signedAuthB64: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Explicit opt-in from local Desktop UI to sign `authorize_pairing` with this host's Touch ID approver. */
+  authorizeLocal: Schema.optionalKey(Schema.Boolean),
 });
 export type SecretBrokerPairConfirmInput = typeof SecretBrokerPairConfirmInput.Type;
 
@@ -123,6 +125,9 @@ export const SecretBrokerAdminActionResult = Schema.Struct({
   standingRevoked: Schema.optionalKey(Schema.Number),
   activeRevoked: Schema.optionalKey(Schema.Number),
   frozen: Schema.optionalKey(Schema.Boolean),
+  cleared: Schema.optionalKey(Schema.Boolean),
+  added: Schema.optionalKey(Schema.Boolean),
+  removed: Schema.optionalKey(Schema.Boolean),
   unattendedSuspended: Schema.optionalKey(Schema.Boolean),
 });
 export type SecretBrokerAdminActionResult = typeof SecretBrokerAdminActionResult.Type;
@@ -150,13 +155,35 @@ export type SecretBrokerApproverPairInput = typeof SecretBrokerApproverPairInput
 export const SecretBrokerApproverPairResult = Schema.Struct({
   pairingId: TrimmedNonEmptyString,
   brokerIdHex: TrimmedNonEmptyString,
-  pairingSas: TrimmedNonEmptyString,
+  /** Returned only when auto-confirmed in Managed/Dev mode; NEVER relayed for Isolated sudo confirmation. */
+  pairingSas: Schema.optionalKey(TrimmedNonEmptyString),
   paired: Schema.Boolean,
   requiresSudoConfirm: Schema.Boolean,
+  requiresExistingApprover: Schema.optionalKey(Schema.Boolean),
+  socketPath: Schema.optionalKey(Schema.String),
   apprKeyIdB64: TrimmedNonEmptyString,
   deviceLabel: Schema.String,
 });
 export type SecretBrokerApproverPairResult = typeof SecretBrokerApproverPairResult.Type;
+
+export const SecretBrokerApproverPreviewInput = Schema.Struct({
+  signedDescriptorB64: TrimmedNonEmptyString,
+});
+export type SecretBrokerApproverPreviewInput = typeof SecretBrokerApproverPreviewInput.Type;
+
+export const SecretBrokerApproverPreviewResult = Schema.Struct({
+  descHashHex: Schema.String,
+  brokerMode: Schema.String,
+  compactReason: Schema.String,
+  verifiedItems: Schema.Array(Schema.String),
+  verifiedHosts: Schema.Array(Schema.String),
+  exposureLabel: Schema.String,
+  lifetimeLabel: Schema.String,
+  unverifiedAgentNote: Schema.optionalKey(Schema.String),
+  hasBoundItems: Schema.Boolean,
+  boundCipherIds: Schema.Array(Schema.String),
+});
+export type SecretBrokerApproverPreviewResult = typeof SecretBrokerApproverPreviewResult.Type;
 
 export const SecretBrokerBitwardenAuthInput = Schema.Union([
   Schema.Struct({
@@ -267,6 +294,7 @@ export const SecretBrokerCatalogItem = Schema.Struct({
   itemId: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
   folderName: Schema.optionalKey(Schema.String),
+  orgId: Schema.optionalKey(Schema.String),
   orgName: Schema.optionalKey(Schema.String),
   tier: SecretBrokerTier,
   hosts: Schema.Array(Schema.String),
@@ -353,6 +381,7 @@ export class SecretBrokerRpcError extends Schema.TaggedError<SecretBrokerRpcErro
   {
     code: Schema.String,
     detail: Schema.String,
+    twoFactorProviders: Schema.optionalKey(Schema.Array(Schema.Number)),
   },
 ) {
   override get message(): string {

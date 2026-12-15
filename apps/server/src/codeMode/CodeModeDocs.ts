@@ -119,9 +119,9 @@ const NON_TOOL_DOCS: Readonly<
   },
   "oni.secrets.fetch": {
     description:
-      "Executes an HTTPS request inside the separate-UID secret broker using an active grant. Substitutes `${FIELD}` placeholders in headers against pinned hosts and scrubs any secret reflection from the response.",
+      "Executes an HTTPS request inside the secret broker using an active grant. Substitutes `${FIELD}` placeholders in headers against pinned hosts and scrubs any secret reflection from the response. Text responses return UTF-8 in `body` (`encoding: 'utf8'`); binary responses return base64 in `bodyBase64` (`encoding: 'base64'`, `body: ''`).",
     output:
-      "{ readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly body: string; readonly scrubbed: boolean }",
+      "{ readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly body: string; readonly bodyBase64?: string; readonly encoding: 'utf8' | 'base64'; readonly scrubbed: boolean }",
   },
 };
 

@@ -196,6 +196,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.secretBrokerApproverPair]: AuthProvidersManageScope,
   [WS_METHODS.secretBrokerApproverSync]: AuthProvidersManageScope,
   [WS_METHODS.secretBrokerApproverListScope]: AuthProvidersManageScope,
+  [WS_METHODS.secretBrokerApproverPreview]: AuthProvidersManageScope,
   [WS_METHODS.secretBrokerApproverApprove]: AuthProvidersManageScope,
   [WS_METHODS.secretBrokerApproverOvernightPass]: AuthProvidersManageScope,
   [WS_METHODS.secretBrokerApproverAdminAction]: AuthProvidersManageScope,

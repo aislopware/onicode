@@ -13403,10 +13403,12 @@
     },
     " % fel)"
   ],
-  "d9baa4fa4798f636": [
-    "Registrering signerad. Bekräfta den 6-siffriga koden ",
+  "82daf5c39cdbc285": "Parkopplings-URI:n saknar ett sessions-ID. Kopiera hela URI:n från datorn.",
+  "7e5f5a0459b49f5e": ["Registrering signerad. Bekräfta den 6-siffriga koden ", ["sas"], " nedan."],
+  "e00b1d732c9dd05d": [
+    "Registrering signerad. Ange den 6-siffriga koden ",
     ["sas"],
-    " nedan eller på datorn."
+    " på datorn eller i Terminal för att slutföra parkopplingen."
   ],
   "f77b828936d7c666": "Den här telefonen är nu parkopplad med mäklaren.",
   "91c4257d984d6e75": "Tvåfaktorsautentisering krävs. Ange din 2FA-kod nedan.",
@@ -13424,17 +13426,17 @@
   "90eb6c5996cd9762": "Signerat 8-timmars nattpass aktiverat.",
   "7990a386cdd73db3": "Signerad nödstoppsknapp återkallade alla aktiva lån.",
   "0de4841a43b356ef": "Godkännaridentiteten återställd. Parkoppla enheten igen för att återuppta godkännanden.",
-  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
-  "aba0a8da08f3d875": "Broker daemon",
   "fcfc9eb66e838d28": "Isolerat UID",
   "1676cc32943cf301": "Hanterad",
   "8e87a705b94895b2": "Pågår",
-  "02620c0968cf175a": [
-    "Active grants: ",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
+  "aba0a8da08f3d875": "Broker daemon",
+  "8f94c721548ae121": [
+    "Aktiva lån: ",
     ["grants"],
-    " · Approvers: ",
+    " · Godkännare: ",
     ["approvers"],
-    " · Audit log: ",
+    " · Granskning: ",
     ["audit"]
   ],
   "305daa092511f8a6": "Starta Onicode på din dator för att aktivera hårdvarugodkända lån utan exponering.",
@@ -13443,6 +13445,7 @@
   "692d4035a0873cb8": "Inte parkopplad",
   "a3720005e6a7d3dc": ["Bitwarden-objekt i omfång: ", ["count"]],
   "565c8855a3a8f5f6": "Bitwarden-valvet har inte synkroniserats till den här enheten ännu.",
+  "b4eb591514b82081": "Parkopplings-URI från datorn (valfritt)",
   "bb8afccf34752b2a": ["Verifieringskod (SAS): ", ["sas"]],
   "d5b18b8d8b4df23c": "Bekräfta parkoppling",
   "4864675902af6ac8": "Parkoppla denna telefon",
