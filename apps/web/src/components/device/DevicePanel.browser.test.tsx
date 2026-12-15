@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   finishTracking: vi.fn(),
   panelOpen: true,
   panelListeners: new Set<(store: { byThreadKey: Record<string, unknown> }) => void>(),
+  closeStoppedDevice: vi.fn(),
 }));
 const phone = {
   hostId: "local",
@@ -98,6 +99,7 @@ vi.mock("~/rightPanelStore", () => ({
       byThreadKey: {},
       openDevice: mocks.openDevice,
       closeSurface: mocks.closeSurface,
+      closeStoppedDevice: mocks.closeStoppedDevice,
     }),
     subscribe: (listener: (store: { byThreadKey: Record<string, unknown> }) => void) => {
       mocks.panelListeners.add(listener);
