@@ -9188,3 +9188,4 @@ cb2809db16	take	preserved modelsOnly and staleUsage refresh in OrchestratorMcpSe
 e79fcd4f40	take	applied $.needsGlob inside Onicode holdsEveryToken helper while keeping shownInThreadCondition
 7a64b648ce	take	fix(web): right-to-left project and machine names read in order under command palette threads (#54881)
 0dc4bf05b4	take	fix(server): Antigravity usage cache no longer misses after its own read creates an empty WAL (#54895)
+c786eb8a55	take	fix(metrics): fake GitHub answers merge queue fields so the pull request panel renders (#54515)
