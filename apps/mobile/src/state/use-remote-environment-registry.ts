@@ -3,11 +3,10 @@ import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
-import { msg } from "gt-react-native";
+import { msg, getMessages, useMessages, type M } from "gt-react-native";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { runAtomCommand } from "@onicode/client-runtime/state/runtime";
 
-import { m } from "../i18n/messages";
 import { useConnectionController } from "../features/connection/useConnectionController";
 import { useRetryEnvironment } from "../features/connection/useRetryEnvironment";
 import { environmentPresentations } from "./presentation";
@@ -32,12 +31,13 @@ const connectionPairingUrlAtom = Atom.make("").pipe(
   Atom.withLabel("mobile:connection-pairing-url"),
 );
 
-const pendingConnectionErrorAtom = Atom.make<string | null>(null).pipe(
+type PendingConnectionError = string | { readonly resolve: (m: M) => string } | null;
+const pendingConnectionErrorAtom = Atom.make<PendingConnectionError>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:pending-connection-error"),
 );
 
-export function setPendingConnectionError(message: string | null): void {
+export function setPendingConnectionError(message: PendingConnectionError): void {
   appAtomRegistry.set(pendingConnectionErrorAtom, message);
 }
 
@@ -52,6 +52,7 @@ export async function pairEnvironment(
   pairingUrl: string,
   expectedEnvironmentId?: EnvironmentId,
 ): Promise<PairingOutcome> {
+  const m = await getMessages();
   const result = await runAtomCommand(
     appAtomRegistry,
     connectPairingUrlCommand,
@@ -62,7 +63,7 @@ export async function pairEnvironment(
     appAtomRegistry.set(connectionPairingUrlAtom, "");
     return { ok: true, error: null };
   }
-  return pairingFailure(Cause.squash(result.cause));
+  return pairingFailure(Cause.squash(result.cause), m);
 }
 
 /** Forgets a saved environment without asking. Removing an id that is not saved fails silently. */
@@ -78,7 +79,7 @@ function failureReason(error: unknown): unknown {
     : undefined;
 }
 
-function pairingFailure(error: unknown): PairingOutcome {
+function pairingFailure(error: unknown, m: M): PairingOutcome {
   const message = errorDisplayMessage(error, m) ?? m(msg("Failed to pair with the environment."));
   if (failureReason(error) === "unsupported") {
     Dialog.alert(m(msg("Client not supported")), message);
@@ -106,7 +107,7 @@ export async function signInWithTailnet(
   if (AsyncResult.isSuccess(result)) return { ok: true, error: null, refused: false };
   const error = Cause.squash(result.cause);
   if (failureReason(error) === "authentication") return { ok: false, error: null, refused: true };
-  return { ...pairingFailure(error), refused: false };
+  return { ...pairingFailure(error, await getMessages()), refused: false };
 }
 
 const remoteEnvironmentProjections = createRemoteEnvironmentProjectionAtoms({
@@ -183,7 +184,9 @@ export function useRemoteConnectionStatus() {
   const state = useWorkspaceConnectionState();
   const connectedEnvironments: ReadonlyArray<ConnectedEnvironmentSummary> =
     useWorkspaceEnvironments();
-  const pendingConnectionError = useAtomValue(pendingConnectionErrorAtom);
+  const pending = useAtomValue(pendingConnectionErrorAtom);
+  const m = useMessages();
+  const pendingConnectionError = typeof pending === "string" ? pending : pending?.resolve(m);
 
   return {
     connectedEnvironments,
@@ -193,6 +196,7 @@ export function useRemoteConnectionStatus() {
 }
 
 export function useRemoteConnections() {
+  const m = useMessages();
   const controller = useConnectionController();
   const connectionPairingUrl = useAtomValue(connectionPairingUrlAtom);
   const { connectedEnvironments, connectionError, connectionState } = useRemoteConnectionStatus();

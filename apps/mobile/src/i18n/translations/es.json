@@ -13024,16 +13024,16 @@
   "4a23617c29ecbe77": "Revocar aceptación automática",
   "af3b4e84f72a4aa4": "Todavía no se ha unido a un perfil de sincronización.",
   "4aa0de9665ef4c3d": "Todo está al día.",
-  "457b4471cec8cdf5": [
-    "Se activa a las ",
+  "d42a7d0c5b1c4412": [
+    "Activates at ",
     {
       "i": 1,
       "v": "v"
     },
     " (",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     },
     ")"
   ],
@@ -13209,35 +13209,35 @@
   "a743f85130edd983": "Cargando estado de sincronización…",
   "c0cc373effe52208": "Sincronización desactivada por política",
   "acb97b92bf18b75a": "Ninguna otra máquina conectada pertenece todavía a un perfil de sincronización. Crea uno arriba o conecta una máquina ya sincronizada.",
-  "776cd419f04b4e14": [
-    "Última sincronización ",
+  "04927aa3f1bac276": [
+    "Last synced ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "0767804d4d298a90": "Aún no reconciliado",
-  "4d6837c042cf9fd8": [
-    "Visto por última vez ",
+  "423b06c27c80dc99": [
+    "Last seen ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "2ad6112356ca5163": "Host actual",
   "1f1e039fb20e2faa": "Nunca sincronizado directamente",
-  "3b21fecb0abcb384": [
-    "Última sincronización por relay ",
+  "d463df8214577560": [
+    "Last relay sync ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
-  "a73705f5f66aa4a2": [
-    "Próxima ",
+  "174fc0be5b71bbfe": [
+    "Next ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "982f001ae8ae0e6c": "Añadir flujos de trabajo dinámicos a la app móvil",
@@ -13375,8 +13375,8 @@
     ". Puedes revocar o revertir esto en cualquier momento."
   ],
   "67cfa7877cd088c2": ["Aceptar automáticamente futuras actualizaciones de ", ["origin"]],
-  "ad79f8be645e3b12": [
-    "De ",
+  "05afc406d3c0da1e": [
+    "From ",
     {
       "i": 1,
       "v": "v"
@@ -13384,8 +13384,8 @@
     " ·",
     " ",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     }
   ],
   "957abce073351d18": "No se pudo eliminar y revocar esta máquina.",

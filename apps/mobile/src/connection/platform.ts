@@ -1,8 +1,8 @@
 import { ClientCapabilities, PlatformConnectionSource } from "@onicode/client-runtime/platform";
 import { ConnectionBlockedError, Wakeups } from "@onicode/client-runtime/connection";
 import * as Clock from "effect/Clock";
+import { translatableDetail } from "@onicode/client-runtime/errors";
 import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -77,7 +77,7 @@ const layerCapabilities = Layer.succeedContext(
           Effect.fail(
             new ConnectionBlockedError({
               reason: "unsupported",
-              detail: m(
+              ...translatableDetail(
                 msg`${{ feature: "SSH" }} environments are only available in the desktop app.`,
               ),
             }),
@@ -87,7 +87,7 @@ const layerCapabilities = Layer.succeedContext(
           Effect.fail(
             new ConnectionBlockedError({
               reason: "unsupported",
-              detail: m(
+              ...translatableDetail(
                 msg`${{ feature: "SSH" }} environments are only available in the desktop app.`,
               ),
             }),

@@ -31,8 +31,8 @@ import {
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { m, type MessageResolver } from "~/i18n/messages";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
@@ -195,7 +195,7 @@ export function AttachmentFilePreview(props: {
       toastManager.add({
         type: "error",
         title: gt`Could not copy file`,
-        description: error.message,
+        description: thrownErrorMessage(error, messages) ?? error.message,
       }),
   });
   // useAssetUrlRefresh keys its callback on these objects, so they must stay cached. Parents
@@ -364,7 +364,7 @@ export function AttachmentFilePreview(props: {
         toastManager.add({
           type: "error",
           title: gt`Could not save file`,
-          description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
+          description: thrownErrorMessage(cause, messages) ?? gt`Please try again.`,
         });
       }
       setSaving(false);
@@ -587,7 +587,7 @@ export function AttachmentFilePreview(props: {
                 toastManager.add({
                   type: "error",
                   title: gt`Could not copy file`,
-                  description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
+                  description: thrownErrorMessage(cause, messages) ?? gt`Try again.`,
                 }),
               );
           }}

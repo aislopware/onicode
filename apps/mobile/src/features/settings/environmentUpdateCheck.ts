@@ -9,9 +9,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-react-native";
+import { type M, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
 import { findEnvironmentUpdate } from "./environment-maintenance";
 
 export interface EnvironmentReleaseCheck {
@@ -73,9 +72,9 @@ export function releaseCheckValue(
 
 export function releaseCheckError(
   result: AsyncResult.AsyncResult<EnvironmentReleaseCheck, Error>,
-  resolve: MessageResolver = m,
+  m: M,
 ): string | null {
   if (!AsyncResult.isFailure(result) || result.waiting) return null;
   const error = Option.getOrNull(AsyncResult.error(result));
-  return error === null ? null : (errorDisplayMessage(error, resolve) ?? error.message);
+  return error === null ? null : (errorDisplayMessage(error, m) ?? error.message);
 }

@@ -1,5 +1,5 @@
-import { msg } from "gt-react";
-import { getFormattingLocale, m } from "~/i18n/messages";
+import { msg, useMessages } from "gt-react";
+import { getFormattingLocale } from "~/i18n/runtime";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
   type ChatFileAttachment,
@@ -132,6 +132,7 @@ export function useComposerAttachmentIntake(input: {
     readonly draftLeft?: boolean;
   }>;
 }) {
+  const m = useMessages();
   const {
     activeThreadId,
     activePendingProgress,

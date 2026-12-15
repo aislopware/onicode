@@ -58,7 +58,7 @@ import {
   PullRequestSearchInput,
   type PullRequestFilterOption,
 } from "~/components/pullRequest/PullRequestListFilters";
-import { m, type MessageResolver, type Unresolved } from "~/i18n/messages";
+import { type MessageResolver, type Unresolved } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
 import {
@@ -269,12 +269,12 @@ export function IssuesPage() {
     signal: AbortSignal,
   ) => {
     const input = targets.find((target) => target.environmentId === environmentId)?.input;
-    if (!input) return { failure: m(msg("The next page failed.")) };
+    if (!input) return { failure: resolve(msg("The next page failed.")) };
     const result = await loadPage({ environmentId, input: { ...input, cursors } }, { signal });
     if (result._tag !== "Failure") return result.value;
     const failure = squashAtomCommandFailure(result);
     return {
-      failure: failure instanceof Error ? failure.message : m(msg("The next page failed.")),
+      failure: failure instanceof Error ? failure.message : resolve(msg("The next page failed.")),
     };
   };
   const [pageReader] = useState(createIssuePageReader);

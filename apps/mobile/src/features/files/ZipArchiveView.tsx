@@ -1,6 +1,11 @@
 import { filePreviewResponseSize, readFilePreviewSize } from "@onicode/client-runtime/file-preview";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
-import { errorDisplayMessage } from "@onicode/client-runtime/errors";
+import {
+  errorDisplayMessage,
+  Marked,
+  markedTextEnglish,
+  type MarkedText,
+} from "@onicode/client-runtime/errors";
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
 import {
   ARCHIVE_ENTRY_MAX_BYTES,
@@ -21,8 +26,17 @@ import * as Schema from "effect/Schema";
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 import { useNavigation, usePreventRemove } from "@react-navigation/native";
-import { Marked } from "@onicode/client-runtime/errors";
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
+import {
+  type M,
+  getMessages,
+  msg,
+  T,
+  useGT,
+  useMessages,
+  Var,
+  plural,
+  part,
+} from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Keyboard, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
 
@@ -39,7 +53,6 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { m } from "../../i18n/messages";
 import {
   nativeViewerErrorMessage,
   shareGeneratedAttachment,
@@ -113,13 +126,17 @@ class ZipFailureError extends Schema.TaggedError<ZipFailureError>()("ZipFailureE
   failure: ZipFailure,
 }) {
   override get message(): string {
-    return m(this.failure.title);
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [this.failure.title];
   }
 }
 
 const isZipFailureError = Schema.is(ZipFailureError);
 
-function errorMessage(cause: unknown, fallback: string) {
+function errorMessage(cause: unknown, fallback: string, m: M) {
   return cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : fallback;
 }
 
@@ -238,6 +255,7 @@ function useZipArchive(input: {
     // oxlint-disable-next-line react/set-state-in-effect -- A new archive load resets its progress.
     setState({ status: "loading", receivedBytes: 0, timeLeft: null });
     void (async () => {
+      const m = await getMessages();
       if (sizeBytes > limit) throw new ZipFailureError({ failure: { ...TOO_LARGE, sizeBytes } });
       if (isLocal) {
         const file = new File(uri);
@@ -262,11 +280,14 @@ function useZipArchive(input: {
         setState({
           status: "loading",
           receivedBytes,
-          timeLeft: zipDownloadTimeLeft({
-            receivedBytes,
-            totalBytes: sizeBytes,
-            elapsedMs: Date.now() - startedAt,
-          }),
+          timeLeft: zipDownloadTimeLeft(
+            {
+              receivedBytes,
+              totalBytes: sizeBytes,
+              elapsedMs: Date.now() - startedAt,
+            },
+            m,
+          ),
         }),
       );
       abort.signal.throwIfAborted();
@@ -728,7 +749,9 @@ async function addZipEntryToDraft(input: {
     }
     // Rejected attachments are cleaned up by the draft store.
     if (appendComposerDraftAttachments(input.draftKey, [attachment], { appendReference: true }))
-      throw new Error(m(msg("This message already has as many attachments as it can hold.")));
+      throw new Error(
+        (await getMessages())(msg("This message already has as many attachments as it can hold.")),
+      );
   } finally {
     file.dispose();
   }
@@ -848,8 +871,10 @@ function ZipEntryView(props: {
         if (controller.signal.aborted) return;
         setBusy(null);
         Dialog.alert(
-          kind === "save" ? m(msg("Could not save file")) : m(msg("Could not add file to chat")),
-          errorMessage(cause, m(msg("Please try again."))),
+          kind === "save"
+            ? messages(msg("Could not save file"))
+            : messages(msg("Could not add file to chat")),
+          errorMessage(cause, messages(msg("Please try again.")), messages),
         );
       },
     );
@@ -997,7 +1022,7 @@ function ZipEntryView(props: {
           key={uri}
           source={{ kind: viewerKind, name: entry.name, mimeType, uri }}
           onOpenError={(error) => {
-            pendingViewerError.current = nativeViewerErrorMessage(error);
+            pendingViewerError.current = nativeViewerErrorMessage(error, messages);
           }}
           onRequestClose={() => {
             setViewerError(pendingViewerError.current);

@@ -5,7 +5,7 @@ import {
 } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export const DEFAULT_WEBHOOK_PROMPT = "Handle this webhook:\n{{body}}";
@@ -68,7 +68,7 @@ const decodeFilter = Schema.decodeUnknownOption(ScheduledTaskWebhookFilter);
  */
 export function parseWebhookFilterDrafts(
   drafts: ReadonlyArray<WebhookFilterDraft>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { readonly filters: ReadonlyArray<ScheduledTaskWebhookFilter> } | { readonly error: string } {
   if (drafts.length > MAX_WEBHOOK_FILTERS) {
     return { error: resolve(msg`Use at most ${{ max: MAX_WEBHOOK_FILTERS }} filters.`) };

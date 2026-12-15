@@ -26,7 +26,6 @@ import {
 import { msg, T, useGT, useMessages, Var, plural, select, part } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
-import { m } from "~/i18n/messages";
 import {
   useEffect,
   useEffectEvent,
@@ -272,6 +271,7 @@ function ConversationCard({
   reply?: boolean;
   resolveButton?: ReactNode;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const canReact = reactions.canReact(event);
   const [editing, setEditing] = useState(false);

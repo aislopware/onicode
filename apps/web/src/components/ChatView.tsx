@@ -1,7 +1,6 @@
 import { threadTitleText } from "@onicode/client-runtime/operations";
-import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { useGT, useMessages, plural, part as gtPart } from "gt-react";
+import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -1892,7 +1891,7 @@ export default function ChatView(props: ChatViewProps) {
       toastManager.add({
         type: "error",
         title: gt`Could not download ${{ name: attachment.name }}`,
-        description: thrownErrorMessage(error, m) ?? gt`The attachment is unavailable.`,
+        description: thrownErrorMessage(error, messages) ?? gt`The attachment is unavailable.`,
       });
     }
   };
@@ -2270,7 +2269,7 @@ export default function ChatView(props: ChatViewProps) {
       const error = squashAtomCommandFailure(result);
       setThreadError(
         activeThread.id,
-        thrownErrorMessage(error, m) ?? gt`Failed to interrupt the current turn.`,
+        thrownErrorMessage(error, messages) ?? gt`Failed to interrupt the current turn.`,
       );
     }
   };
@@ -2288,7 +2287,7 @@ export default function ChatView(props: ChatViewProps) {
       toastManager.add({
         type: "error",
         title: gt`Could not send steer now`,
-        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+        description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
       });
     }
   };
@@ -3792,7 +3791,7 @@ export default function ChatView(props: ChatViewProps) {
         toastManager.add({
           type: "error",
           title: gt`Unable to add to chat`,
-          description: thrownErrorMessage(error, m) ?? gt`The attachment is unavailable.`,
+          description: thrownErrorMessage(error, messages) ?? gt`The attachment is unavailable.`,
         });
       })
       .finally(() => pendingDraftWork.end(draftKey));
@@ -4901,7 +4900,14 @@ export default function ChatView(props: ChatViewProps) {
           onOpenInMainView={openSurfaceInMainView}
           onRenameDevice={(surfaceId, title) => {
             if (activeThreadRef)
-              useRightPanelStore.getState().renameDevice(activeThreadRef, surfaceId, title);
+              useRightPanelStore
+                .getState()
+                .renameDevice(
+                  activeThreadRef,
+                  surfaceId,
+                  title,
+                  messages(msg({ context: "a simulator or emulator" })`Device`),
+                );
           }}
           onCloseOtherSurfaces={closeOtherRightPanelSurfacesStable}
           onCloseSurfacesToRight={closeRightPanelSurfacesToRightStable}

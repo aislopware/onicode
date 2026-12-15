@@ -1,8 +1,8 @@
 import type { EnvironmentId, ThreadId } from "@onicode/contracts";
 import { resolveFilesystemReadAccess } from "@onicode/client-runtime/state/filesystem";
+import { useMessages } from "gt-react-native";
 import { useContext, useMemo } from "react";
 
-import { m } from "../../i18n/messages";
 import { resolveMobileMarkdownMediaSource } from "../../lib/markdownMediaSource";
 import type { MarkdownImageRevision } from "../../native/SelectableMarkdownText.types";
 import { assetFileRevision } from "../../state/assets";
@@ -26,6 +26,7 @@ export function useMarkdownImageRevision(props: {
   readonly captured?: boolean;
 }): MarkdownImageRevision | undefined {
   const { environmentId, threadId, workspaceRoot, captured } = props;
+  const m = useMessages();
   const mutationIdAtom = useContext(WorkspaceMutationIdContext);
   const environment = useEnvironmentPresentation(environmentId);
   const session = useEnvironmentQuery(environmentSession.sessionStateAtom(environmentId));

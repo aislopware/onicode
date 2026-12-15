@@ -1,6 +1,6 @@
 import * as DateTime from "effect/DateTime";
 
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 import type { ConnectionAttemptError, ConnectionHop, SupervisorConnectionState } from "./model.ts";
 
@@ -193,7 +193,7 @@ function hopLabel(hop: ConnectionHop, host: string, resolve: M): string {
  */
 export function presentConnectionDiagnosis(
   input: ConnectionDiagnosisInput,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ConnectionDiagnosis | null {
   const located = locate(input);
   if (located === null) return null;

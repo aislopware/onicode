@@ -4,7 +4,7 @@ import {
   type HostPressure,
   type ServerConfig,
 } from "@onicode/contracts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -45,7 +45,7 @@ const mac: HostHardwareSnapshot = {
 
 describe("describeHostHardware", () => {
   it("names the machine and gauges its processor, memory, and storage", () => {
-    expect(describeHostHardware(mac, mFallback, "en", null)).toEqual({
+    expect(describeHostHardware(mac, mSource, "en", null)).toEqual({
       name: "Mac mini (2024)",
       facts: ["macOS 15.2", "studio.local", "Up 4 days"],
       gauges: [
@@ -107,7 +107,7 @@ describe("describeHostHardware", () => {
           totalMemoryBytes: 8 * GiB,
         },
       },
-      mFallback,
+      mSource,
       "en",
       null,
     );
@@ -174,13 +174,13 @@ describe("describeHostHardware", () => {
     [withLoad(withFree(16, 60), 45, 50), ["severe", "none", "none"]],
   ])("levels each gauge by how close it is to running out (%#)", (hardware, levels) => {
     expect(
-      describeHostHardware(hardware, mFallback, "en", null).gauges.map((gauge) => gauge.level),
+      describeHostHardware(hardware, mSource, "en", null).gauges.map((gauge) => gauge.level),
     ).toEqual(levels);
   });
 
   it("levels gauges by the server's pressure report where it sends one", () => {
     const levels = (hardware: HostHardwareSnapshot, pressure: HostPressure) =>
-      describeHostHardware(hardware, mFallback, "en", pressure).gauges.map((gauge) => gauge.level);
+      describeHostHardware(hardware, mSource, "en", pressure).gauges.map((gauge) => gauge.level);
     // Memory pressure is measured as stalls, not free bytes; storage stalls count as overload.
     expect(
       levels(withFree(16, 60), {

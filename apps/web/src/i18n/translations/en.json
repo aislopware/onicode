@@ -3632,7 +3632,6 @@
   "5b884a857a42a0ea": "Could not reach the remote repository. Check its address and your network, then try again.",
   "c54803c2bdfabe5b": "A tag with this name already exists and would be overwritten.",
   "6fe2a1d2cdd2b639": "It may be overloaded, asleep, or off the network.",
-  "0fa184e38ea1281b": "Device stream failed.",
   "94bf1f38fc8b649e": [["host"], " did not confirm the message within 60 seconds."],
   "43f8b64a91308514": "Git URL",
   "6e7f53f8debf9323": "URL",

@@ -1,6 +1,5 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
 import Constants from "expo-constants";
 import * as Schema from "effect/Schema";
 import * as Crypto from "expo-crypto";
@@ -12,7 +11,7 @@ import {
   type ResolvedSharePayload,
   type SharePayload,
 } from "expo-sharing";
-import { msg } from "gt-react-native";
+import { type M, getMessages, msg } from "gt-react-native";
 import { Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
@@ -286,7 +285,7 @@ const isIncomingShareUnsupported = Schema.is(IncomingShareUnsupportedError);
 // A failure that persists would otherwise alert again on every resume.
 let refreshFailureReported = false;
 
-function reportRefreshFailure(cause: unknown) {
+function reportRefreshFailure(cause: unknown, m: M) {
   console.warn(
     "[incoming-share] refresh failed",
     cause,
@@ -298,7 +297,7 @@ function reportRefreshFailure(cause: unknown) {
   Dialog.alert(
     m(msg("Could not import shared content")),
     unsupported
-      ? cause.message
+      ? (errorDisplayMessage(cause, m) ?? cause.message)
       : m(msg("The shared content could not be read. Try again, or share it again.")),
     [
       { text: m(msg("Dismiss")), style: "cancel" },
@@ -323,7 +322,7 @@ const refreshIncomingShares = coalescedRun(async () => {
   } catch (cause) {
     const persisted = await incomingShareInbox.refresh({ ingestNative: false }).catch(() => null);
     publish(persisted ?? snapshot.drafts);
-    reportRefreshFailure(cause);
+    reportRefreshFailure(cause, await getMessages());
   }
 });
 
@@ -384,18 +383,23 @@ export const incomingShareImports = makeIncomingShareImports({
   readDraft: getComposerDraftSnapshot,
   undoMerge: undoComposerDraftMerge,
   mergeIntoDraft: mergeComposerDraftContent,
-  selectAttachments: (share, environmentId) =>
-    selectIncomingShareAttachmentsForServer({
-      attachments: share.attachments,
-      serverConfig: appAtomRegistry.get(
-        serverEnvironment.configValueAtom(EnvironmentId.make(environmentId)),
-      ),
-    }),
+  selectAttachments: (share, environmentId, m) =>
+    selectIncomingShareAttachmentsForServer(
+      {
+        attachments: share.attachments,
+        serverConfig: appAtomRegistry.get(
+          serverEnvironment.configValueAtom(EnvironmentId.make(environmentId)),
+        ),
+      },
+      m,
+    ),
   releaseUnusedAttachments: scheduleUnusedComposerAttachmentCleanup,
-  onWarnings: (warnings) => {
+  onWarnings: async (warnings) => {
+    const m = await getMessages();
     Dialog.alert(m(msg("Some shared content was skipped")), warnings.join("\n"));
   },
-  onImportFailure: (target, error) => {
+  onImportFailure: async (target, error) => {
+    const m = await getMessages();
     Dialog.alert(
       m(msg("Could not import shared content")),
       error instanceof Error
@@ -412,7 +416,8 @@ export const incomingShareImports = makeIncomingShareImports({
       { cancelable: false },
     );
   },
-  onCancelFailure: (target, error) => {
+  onCancelFailure: async (target, error) => {
+    const m = await getMessages();
     Dialog.alert(
       m(msg("Could not cancel import")),
       error instanceof Error

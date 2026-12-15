@@ -2,7 +2,7 @@ import { threadTitleText } from "@onicode/client-runtime/operations";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import type { ContextMenuSource } from "@onicode/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
-import { m as resolveMessage } from "~/i18n/messages";
+
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
 import {
@@ -301,7 +301,7 @@ export function ArchivedThreadsPanel() {
         title,
         description:
           error instanceof Error
-            ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+            ? (thrownErrorMessage(error, m) ?? error.message)
             : gt`An error occurred.`,
       }),
     );

@@ -2,6 +2,7 @@ import { EnvironmentId } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { mSource } from "gt-react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("./session", () => ({
@@ -36,7 +37,9 @@ describe("forwardPort", () => {
       .fn()
       .mockRejectedValue(new Error(`Error invoking remote method 'preview:forward': ${detail}`));
     vi.stubGlobal("window", { desktopBridge: { preview: { forwardPort: forwardPortBridge } } });
-    const error = await forwardPort(EnvironmentId.make("env"), 3000).catch((cause) => cause);
+    const error = await forwardPort(EnvironmentId.make("env"), 3000, mSource).catch(
+      (cause) => cause,
+    );
     expect(isSameMachineForwardError(error)).toBe(sameMachine);
   });
 });

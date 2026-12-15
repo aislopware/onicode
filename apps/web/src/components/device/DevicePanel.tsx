@@ -15,7 +15,7 @@ import {
   XIcon as X,
 } from "~/icons";
 import { useAtomMount } from "@effect/atom-react";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
@@ -81,6 +81,7 @@ export function DevicePanel(props: {
 }) {
   const { environmentId, threadId } = props.threadRef;
   const gt = useGT();
+  const m = useMessages();
   const { state, loaded, error: stateError, refresh: refreshState } = useDeviceState(environmentId);
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
   const open = useAtomCommand(deviceEnvironment.open);
@@ -196,7 +197,7 @@ export function DevicePanel(props: {
         finishTracking(openedSession);
         stopWatchingPicker();
       });
-    if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause));
+    if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause, m));
     else {
       // The server opened the device for the starting thread, so its tab opens there.
       if (!pickerClosed) {
@@ -234,7 +235,7 @@ export function DevicePanel(props: {
       }),
     );
     const failure = results.find((result) => result._tag === "Failure");
-    if (failure?._tag === "Failure") setStopError(formatEnvironmentQueryError(failure.cause));
+    if (failure?._tag === "Failure") setStopError(formatEnvironmentQueryError(failure.cause, m));
   };
 
   const floatActive = () => {
@@ -272,7 +273,7 @@ export function DevicePanel(props: {
         shutdown: powerOff,
       },
     }).then((result) => {
-      if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause));
+      if (result._tag === "Failure") settleOperation(formatEnvironmentQueryError(result.cause, m));
       else closeSurface();
     });
   };

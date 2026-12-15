@@ -1,7 +1,7 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@onicode/contracts";
 import { normalizePreviewUrl } from "@onicode/shared/preview";
-import { msg, useGT } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState, type ComponentProps, type RefObject } from "react";
 import { View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -10,7 +10,6 @@ import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { SignInDialog } from "../../components/ui/SignInDialog";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { m } from "../../i18n/messages";
 import { useEnvironments } from "../../state/environments";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
@@ -50,6 +49,7 @@ export function LocalPreviewScreen(props: {
   readonly onClose: () => void;
   readonly onMaximize?: (url: string) => void;
 }) {
+  const m = useMessages();
   const { environmentId, onMaximize } = props;
   const gt = useGT();
   const initialUrl = forDevice(props.url);

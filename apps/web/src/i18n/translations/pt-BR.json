@@ -3684,7 +3684,6 @@
   "5b884a857a42a0ea": "Não foi possível acessar o repositório remoto. Verifique o endereço e sua rede e tente novamente.",
   "c54803c2bdfabe5b": "Já existe uma tag com este nome, e ela seria sobrescrita.",
   "6fe2a1d2cdd2b639": "Ele pode estar sobrecarregado, em repouso ou fora da rede.",
-  "0fa184e38ea1281b": "A transmissão do dispositivo falhou.",
   "94bf1f38fc8b649e": [["host"], " não confirmou a mensagem em 60 segundos."],
   "43f8b64a91308514": "URL do Git",
   "6e7f53f8debf9323": "URL",

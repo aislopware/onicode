@@ -1,4 +1,4 @@
-import { mFallback, msg, plural, part, type M, type Msg } from "gt-i18n";
+import { mSource, msg, plural, part, type M, type Msg } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
 import type {
   PullRequestComment,
@@ -56,7 +56,7 @@ export function pullRequestReactionEmoji(content: PullRequestReactionContent): s
 
 export function pullRequestReactionName(
   content: PullRequestReactionContent,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return resolve(REACTION_NAME[content]);
 }

@@ -4552,7 +4552,6 @@
   "5b884a857a42a0ea": "Nie udało się połączyć ze zdalnym repozytorium. Sprawdź jego adres i sieć, a następnie spróbuj ponownie.",
   "c54803c2bdfabe5b": "Tag o tej nazwie już istnieje i zostałby nadpisany.",
   "6fe2a1d2cdd2b639": "Może być przeciążony, uśpiony lub poza siecią.",
-  "0fa184e38ea1281b": "Strumień urządzenia nie powiódł się.",
   "94bf1f38fc8b649e": [["host"], " nie potwierdził wiadomości w ciągu 60 sekund."],
   "43f8b64a91308514": "Adres URL gita",
   "6e7f53f8debf9323": "URL",

@@ -17,7 +17,7 @@ export {
 } from "@onicode/secret-provider-definitions/zeroExposure";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { mFallback, msg, type Msg } from "gt-i18n";
+import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type SecretRequestItem = Extract<
@@ -27,7 +27,7 @@ export type SecretRequestItem = Extract<
 
 export const secretRequestPrivacyLabel = (
   item: Pick<SecretRequestItem, "delivery">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) =>
   item.delivery === "file"
     ? resolve(msg("Agent access for 24h"))
@@ -39,7 +39,7 @@ export const secretRequestPrivacyLabel = (
  */
 export const secretRequestPrivacyNote = (
   item: Pick<SecretRequestItem, "delivery" | "fields">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) =>
   item.delivery === "lease"
     ? resolve(msg("Sealed in the zero-exposure broker; never visible to the agent or server"))
@@ -88,7 +88,7 @@ export interface SecretRequestInput {
 
 export function secretRequestInputs(
   item: Pick<SecretRequestItem, "label" | "placeholder" | "fields">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SecretRequestInput> {
   if (item.fields === undefined) {
     return [
@@ -274,7 +274,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
 export function secretRequestDisplay(
   item: Pick<SecretRequestItem, "secretStatus" | "delivery">,
   visibility: "local" | "inherited" | "synthetic",
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): SecretRequestDisplay {
   switch (item.secretStatus) {
     case "pending":
@@ -320,7 +320,7 @@ const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
 ]);
 
 /** A secret provider's `invalidReferenceMessage` in the UI language when it is a known one. */
-export function invalidSecretReferenceText(message: string, resolve: M = mFallback): string {
+export function invalidSecretReferenceText(message: string, resolve: M = mSource): string {
   const translated = INVALID_REFERENCE_MESSAGES.get(message);
   return translated === undefined ? message : resolve(translated);
 }
@@ -338,7 +338,7 @@ const decodeConfigByKind = new Map(
 export function secretRequestSources(
   config: Pick<ServerConfig, "featureFlags" | "secretRequestReferences"> | null | undefined,
   providers: ServerSettings["secretProviders"],
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SecretRequestSource> {
   if (!hasFeatureFlag(config, "secretProviders") || config?.secretRequestReferences !== true)
     return NO_SOURCES;
@@ -347,7 +347,7 @@ export function secretRequestSources(
 
 export function configuredSecretSources(
   providers: ServerSettings["secretProviders"],
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SecretRequestSource> {
   return (Object.keys(providers) as Array<SecretProviderId>).flatMap((id) => {
     const provider = providers[id];
@@ -482,7 +482,7 @@ function answerFailureText(failure: object, resolve: M): string | undefined {
  * Only known server errors pass their message through: anything else (transport or encoding
  * failures) gets the generic copy, so the typed value can never surface in the UI.
  */
-export function secretRequestFailureMessage(failure: unknown, resolve: M = mFallback): string {
+export function secretRequestFailureMessage(failure: unknown, resolve: M = mSource): string {
   if (
     typeof failure === "object" &&
     failure !== null &&

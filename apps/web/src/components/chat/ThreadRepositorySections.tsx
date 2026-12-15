@@ -26,7 +26,6 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { memo, useState } from "react";
 
-import { m } from "~/i18n/messages";
 import { textDirection } from "~/textDirection";
 import { cn } from "~/lib/utils";
 import { useQuietThreadProjection } from "~/state/entities";
@@ -242,6 +241,7 @@ function OtherRepositoryItems(props: {
  * the worktrees in its task folder. Folded sections are not rendered, so they hold no subscription.
  */
 export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
+  const m = useMessages();
   const threadRef: ScopedThreadRef = {
     environmentId: props.environmentId,
     threadId: props.threadId,

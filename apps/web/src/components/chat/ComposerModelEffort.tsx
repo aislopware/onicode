@@ -10,9 +10,9 @@ import type { EffortDisplay } from "@onicode/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@onicode/shared/model";
 import { WorkflowIcon } from "~/icons";
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useId, useState } from "react";
-import { msg, useGT, useMessages } from "gt-react";
+import { mSource, msg, useGT, useMessages } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { Switch } from "../ui/switch";
 import type { ComposerControlSize } from "./ComposerControl";
@@ -113,7 +113,7 @@ function resolveEffortTraits(traits: TraitsSelectionInput, resolve: MessageResol
 /** A model row's quiet label in the picker: the level and speed a pick of that model starts at. */
 export function describeModelLevel(
   traits: TraitsSelectionInput | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const resolved = traits ? resolveEffortTraits(traits, resolve) : null;
   if (!resolved) return null;
@@ -130,7 +130,7 @@ export function describeComposerEffort(
   traits: TraitsSelectionInput | null,
   effortDisplay: EffortDisplay,
   size: ComposerControlSize,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { suffix: ReactNode; detail: string | null } {
   const resolved = traits ? resolveEffortTraits(traits, resolve) : null;
   if (!resolved) return { suffix: null, detail: null };

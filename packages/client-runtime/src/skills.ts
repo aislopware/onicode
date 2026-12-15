@@ -1,12 +1,12 @@
 import { PROVIDER_DISPLAY_NAMES, type ServerProvider, type SkillRow } from "@onicode/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 /** One line on how the providers get a skill: loaded natively, delivered by Onicode, or not at all. */
 export function skillProviderSummary(
   row: Pick<SkillRow, "origin" | "providers">,
   providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver" | "displayName">> | null,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (row.origin === "mcp") return resolve(msg("Agents read it through the MCP server."));
   const nameOf = (instanceId: string) => {

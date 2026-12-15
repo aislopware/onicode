@@ -13,9 +13,9 @@ import {
   sessionGrantsScope,
 } from "@onicode/contracts";
 import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 /** The level an approval starts at: Supervised, the one that asks before acting. */
 export const DEFAULT_AGENT_ACCESS: AuthMcpClientAccess = "approval-required";
@@ -31,7 +31,7 @@ export function agentAccessDenials(
     readonly policy: ManagedPolicySummary | undefined;
     readonly environmentLabel: string;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyMap<AuthMcpClientAccess, string> {
   const { session, canGrant, policy, environmentLabel } = input;
   const remoteDenial = managedCapabilityDenial(policy, "remoteClients", resolve);

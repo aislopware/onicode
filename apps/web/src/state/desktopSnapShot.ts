@@ -2,9 +2,8 @@ import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import type { DesktopSnapShotState } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import { Atom, type AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-react";
+import { msg, type M } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
 import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 
 export interface SnapShotSetupError {
@@ -12,12 +11,8 @@ export interface SnapShotSetupError {
   readonly message: string;
 }
 
-export function snapShotSetupError(
-  title: string,
-  error: unknown,
-  resolve: MessageResolver = m,
-): SnapShotSetupError {
-  return { title, message: thrownErrorMessage(error, resolve) ?? resolve(msg("Try again.")) };
+export function snapShotSetupError(title: string, error: unknown, m: M): SnapShotSetupError {
+  return { title, message: thrownErrorMessage(error, m) ?? m(msg("Try again.")) };
 }
 
 export interface DesktopSnapShotLoad {

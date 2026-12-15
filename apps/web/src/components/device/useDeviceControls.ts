@@ -22,12 +22,12 @@ export function useDeviceControls(options: {
   visible: boolean;
 }) {
   const { environmentId, device, access, visible } = options;
+  const m = useMessages();
   const runAction = useAtomCommand(deviceEnvironment.action, { reportFailure: false });
   const { hostId, id: deviceId } = device;
   const key = { environmentId, hostId, deviceId };
   const { detail, failure } = useAtomValue(deviceDetailAtom(key));
-  const messages = useMessages();
-  const error = failure === null ? null : formatEnvironmentQueryError(failure, messages);
+  const error = failure === null ? null : formatEnvironmentQueryError(failure, m);
   const setView = useAtomSet(deviceDetailAtom(key));
   useAtomMount(visible ? deviceDetailReadAtom(key) : NOOP_ATOM);
   const foreground = useAtomValue(

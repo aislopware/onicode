@@ -1095,7 +1095,15 @@ function createMergedEnvironmentQuery<Input, A>(
         if (result._tag === "Failure" && !result.waiting) appAtomRegistry.refresh(atom);
       }
     };
-    return { ...view, refresh, retry };
+    const m = useMessages();
+    const error =
+      view.failure === null
+        ? null
+        : {
+            environmentId: view.failure.environmentId,
+            message: formatEnvironmentQueryError(view.failure.cause, m),
+          };
+    return { ...view, error, refresh, retry };
   };
 }
 

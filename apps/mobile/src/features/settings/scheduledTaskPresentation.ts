@@ -1,6 +1,6 @@
-import { msg, plural, select, part, type Msg } from "gt-react-native";
+import { mSource, msg, plural, select, part, type Msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { hourCycleOption } from "../threads/messageTimestamp";
 
 const MINUTE = 60_000;
@@ -46,7 +46,10 @@ const INTERVAL_UNITS = [
   ],
 ] as const;
 
-export function formatScheduledTaskInterval(everyMs: number, resolve: MessageResolver = m): string {
+export function formatScheduledTaskInterval(
+  everyMs: number,
+  resolve: MessageResolver = mSource,
+): string {
   let remaining = everyMs;
   const parts: string[] = [];
   for (const [size, every, amount] of INTERVAL_UNITS) {
@@ -104,7 +107,7 @@ const WEEKDAY_KEYS = [
 export function formatNextScheduledTaskRun(
   nextRunAt: string,
   now: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   is24Hour?: boolean,
   locale?: string,
 ): string {
@@ -157,7 +160,7 @@ const WEBHOOK_DELIVERY_LABELS: Record<string, string | Msg> = {
 /** What became of one webhook request. Outcomes added later show their server name. */
 export function webhookDeliveryLabel(
   delivery: { readonly outcome: string; readonly pendingWindow?: boolean | undefined },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (delivery.outcome === "accepted") {
     return delivery.pendingWindow

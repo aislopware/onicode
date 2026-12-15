@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
-import { m as resolveMessage } from "../../i18n/messages";
+
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { AuthOrchestrationOperateScope } from "@onicode/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
@@ -120,7 +120,7 @@ function CheckoutGroupingSelect({ member }: { member: SidebarProjectGroupMember 
               title: gt`Could not save grouping rule`,
               description:
                 error instanceof Error
-                  ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+                  ? (thrownErrorMessage(error, m) ?? error.message)
                   : gt`An error occurred.`,
             }),
           );
@@ -278,6 +278,7 @@ function ProjectDetail({
   allMembers: ReadonlyArray<SidebarProjectGroupMember>;
   hasOtherMembers: boolean;
 }) {
+  const resolveMessage = useMessages();
   const gt = useGT();
   const iconFallbacks = useProjectIconFallbacks(group);
   const navigate = useNavigate({ from: "/settings" });
@@ -365,7 +366,7 @@ function ProjectDetail({
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
 
   const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
-    if (checkProjectAccess(members, gt`Failed to remove project`)) return;
+    if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return;
     const api = readLocalApi();
     if (!api) return;
 
@@ -385,7 +386,7 @@ function ProjectDetail({
       api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
     );
     if (confirmed._tag === "Failure" || !confirmed.value) return;
-    if (checkProjectAccess(members, gt`Failed to remove project`)) return;
+    if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return;
 
     const draftStore = useComposerDraftStore.getState();
     const remainingMember = allMembers.find(
@@ -396,7 +397,7 @@ function ProjectDetail({
         ),
     );
     for (const member of members) {
-      if (checkProjectAccess([member], gt`Failed to remove project`)) return;
+      if (checkProjectAccess([member], gt`Failed to remove project`, resolveMessage)) return;
       const memberThreads = projectThreads.filter(
         (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
       );
@@ -411,7 +412,11 @@ function ProjectDetail({
         () => undefined,
       );
       if (result._tag === "Failure") {
-        reportProjectFailure(gt`Failed to remove "${{ title: member.title }}"`, result);
+        reportProjectFailure(
+          gt`Failed to remove "${{ title: member.title }}"`,
+          result,
+          resolveMessage,
+        );
         return;
       }
       const projectRef = scopeProjectRef(member.environmentId, member.id);

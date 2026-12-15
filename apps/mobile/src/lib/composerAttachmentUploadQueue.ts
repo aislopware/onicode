@@ -1,8 +1,8 @@
 import { EnvironmentId, type ServerConfig } from "@onicode/contracts";
 import { clampFileAttachmentUploadBytes } from "@onicode/client-runtime/state/attachments";
 import type { AttachmentUploadStatus } from "@onicode/client-runtime/state/attachment-uploads";
-import { msg } from "gt-react-native";
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource, msg } from "gt-react-native";
+import type { MessageResolver } from "../i18n/messages";
 
 import { parseLegacyNewTaskDraftKey } from "../state/new-task-draft-key";
 import type { DraftComposerAttachment } from "./composerImages";
@@ -85,7 +85,7 @@ export function composerAttachmentUploadBlockReason(
     readonly serverConfig: UploadServerConfig | null;
     readonly states: Readonly<Record<string, ComposerAttachmentUploadState>>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (!input.connected) return null;
   for (const attachment of input.attachments) {

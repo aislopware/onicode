@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import {
   type ConnectionCatalogEntry,
   type ConnectionTarget,
@@ -6,7 +7,7 @@ import {
 import { publicAccessStatusText } from "@onicode/client-runtime/public-access-status";
 import type { PublicAccessStatus } from "@onicode/contracts";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export type McpUrlRowState =
   | { readonly _tag: "hidden" }
@@ -31,7 +32,7 @@ export function mcpUrlRowState(
       readonly status: PublicAccessStatus | null;
     } | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): McpUrlRowState {
   const { publicAccess } = input;
   if (publicAccess?.agents === true) {

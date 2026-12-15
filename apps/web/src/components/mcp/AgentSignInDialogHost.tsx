@@ -10,11 +10,10 @@ import {
 } from "@onicode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as DateTime from "effect/DateTime";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { useNowSecond } from "~/hooks/useNowSecond";
-import { m } from "~/i18n/messages";
 import { useEnvironments } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
@@ -109,6 +108,7 @@ function AgentSignInDialog({
   readonly onSetAside: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const denied = useGrantableAgentAccess(environmentId, environmentLabel);
   const [picked, setPicked] = useState<AuthMcpClientAccess | null>(null);
   const access = picked ?? closestGrantable(DEFAULT_AGENT_ACCESS, denied);

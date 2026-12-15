@@ -12,10 +12,10 @@ import {
   directFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@onicode/client-runtime/state/attachments";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 import type { AttachmentUploadState } from "../../lib/attachmentUploadState";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
@@ -250,7 +250,7 @@ export function fileAttachmentCapabilityBlockReason(
       readonly uploadEnvironmentId?: EnvironmentId | undefined;
     }>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (input.files.length === 0) {
     return null;

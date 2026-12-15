@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedSettingsTargetMember } from "./scopedSettings";
@@ -10,7 +10,7 @@ import {
 } from "@onicode/client-runtime/state/runtime";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@onicode/shared/keybindings";
 import { ChevronDownIcon, PlusIcon } from "~/icons";
-import { T, useGT } from "gt-react";
+import { useMessages, T, useGT } from "gt-react";
 import { useState } from "react";
 import { useOniProjectFileState } from "../../hooks/useOniProjectFileScripts";
 import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
@@ -48,6 +48,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 const ACTION_SETTING_KEYS = ["defaultProjectScripts"] as const;
 
 export function ProjectActionsSettings() {
+  const m = useMessages();
   const gt = useGT();
   const { scope, targets, target, connectedEnvironments } = useSettingsScope();
   const { environments } = useEnvironments();

@@ -12,10 +12,10 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@onicode/contracts";
+import { type M, mSource } from "gt-react-native";
 import { AtomRegistry } from "effect/reactivity";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
-import { mFallback } from "gt-react-native";
 import { onTestFinished, vi } from "vite-plus/test";
 
 const outboxFiles = vi.hoisted(() => new Map<string, string | Error>());
@@ -86,7 +86,6 @@ import {
   shouldRetryThreadOutboxDelivery,
   type QueuedThreadMessage,
 } from "./thread-outbox-model";
-import type { MessageResolver } from "../i18n/messages";
 import { createThreadOutboxManager, ThreadOutboxManagerError } from "./thread-outbox-manager";
 import { expoThreadOutboxStorage, type ThreadOutboxStorage } from "./thread-outbox-storage";
 
@@ -485,31 +484,27 @@ describe("thread outbox", () => {
   });
 
   it("gates a sending file message on the server's file support and limit", () => {
-    expect(
-      resolveThreadOutboxDispatchStep({
-        deliveryAction: "send",
-        fileAttachments: [{ name: "report.pdf", sizeBytes: 42 }],
-        serverConfig: { maxFileUploadBytes: undefined },
-      }),
-    ).toEqual({ step: "restore", reason: "This server does not support file attachments." });
-    expect(
-      resolveThreadOutboxDispatchStep({
-        deliveryAction: "send",
-        fileAttachments: [{ name: "big.zip", sizeBytes: 2 * 1024 * 1024 }],
-        serverConfig: { maxFileUploadBytes: 1024 * 1024 },
-      }),
-    ).toEqual({ step: "restore", reason: "'big.zip' exceeds the 1 MB attachment limit." });
+    const unsupported = resolveThreadOutboxDispatchStep({
+      deliveryAction: "send",
+      fileAttachments: [{ name: "report.pdf", sizeBytes: 42 }],
+      serverConfig: { maxFileUploadBytes: undefined },
+    });
+    expect(unsupported.step === "restore" && unsupported.reason(mSource)).toBe(
+      "This server does not support file attachments.",
+    );
+    const oversized = resolveThreadOutboxDispatchStep({
+      deliveryAction: "send",
+      fileAttachments: [{ name: "big.zip", sizeBytes: 2 * 1024 * 1024 }],
+      serverConfig: { maxFileUploadBytes: 1024 * 1024 },
+    });
+    expect(oversized.step === "restore" && oversized.reason(mSource)).toBe(
+      "'big.zip' exceeds the 1 MB attachment limit.",
+    );
     // The reason and the size inside it are both in the app language.
     expect(
-      resolveThreadOutboxDispatchStep(
-        {
-          deliveryAction: "send",
-          fileAttachments: [{ name: "big.zip", sizeBytes: 2 * 1024 * 1024 }],
-          serverConfig: { maxFileUploadBytes: 1024 * 1024 },
-        },
-        ((message, options) => `[${mFallback(message, options)}]`) as MessageResolver,
-      ),
-    ).toEqual({ step: "restore", reason: "['big.zip' exceeds the [1 MB] attachment limit.]" });
+      oversized.step === "restore" &&
+        oversized.reason(((message, options) => `[${mSource(message, options)}]`) as M),
+    ).toBe("['big.zip' exceeds the [1 MB] attachment limit.]");
     expect(
       resolveThreadOutboxDispatchStep({
         deliveryAction: "send",

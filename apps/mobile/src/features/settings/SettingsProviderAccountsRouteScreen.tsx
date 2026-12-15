@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
-import { T, part, plural, useGT, Var } from "gt-react-native";
+import { T, part, plural, useGT, Var, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   isAtomCommandInterrupted,
@@ -23,7 +23,6 @@ import { useRef, useState } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { m } from "../../i18n/messages";
 
 import type { MenuAction } from "@react-native-menu/menu";
 
@@ -192,6 +191,7 @@ const MOBILE_ANTIGRAVITY_SWATCHES = [
 
 function SyncManagedClaudePoolsRow({ environment }: { readonly environment: SettingsTarget }) {
   const gt = useGT();
+  const m = useMessages();
   const syncCommand = useAtomCommand(serverEnvironment.syncManagedClaudePools, {
     reportFailure: false,
     reportDefect: false,
@@ -255,6 +255,7 @@ function AddGoogleAccountRow({
   readonly providers: ReadonlyArray<ServerProvider>;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const mutate = useAtomCommand(serverEnvironment.mutateProviderInstance, {
     reportFailure: false,
     reportDefect: false,
@@ -407,6 +408,7 @@ function ProviderAccount({
   readonly divider: boolean;
   readonly hasMultipleAntigravityInstances: boolean;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const environmentId = environment.environmentId;
   const instanceId = provider.instanceId;

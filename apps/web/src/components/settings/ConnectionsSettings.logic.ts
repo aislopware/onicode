@@ -1,11 +1,11 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import * as DateTime from "effect/DateTime";
 import type { TimestampFormat } from "@onicode/contracts/settings";
-import { msg, plural, part as gtPart } from "gt-react";
+import { mSource, msg, plural, part as gtPart } from "gt-react";
 
 import { resolveDesktopPairingUrl } from "./pairingUrls";
 import { getPairingTokenFromUrl } from "@onicode/shared/remote";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import {
   type ServerClientSessionRecord,
@@ -74,7 +74,7 @@ export function isQrShareableEndpoint(endpoint: AdvertisedEndpoint): boolean {
  * means unchecked. */
 export function missingTailscaleEndpointDescription(
   state: Pick<DesktopServerExposureState, "mode" | "tailscaleServeEnabled"> | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return state && state.mode === "local-only" && !state.tailscaleServeEnabled
     ? resolve(msg("Turn on Network access to detect Tailscale."))
@@ -111,7 +111,7 @@ export function isWslSettingsRowVisible(input: {
  */
 export function resolveLocalVersionStatusLabel(
   state: DesktopUpdateState | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (!state) return resolve(msg("Up to date"));
   if (state.status === "downloading") {
@@ -191,7 +191,7 @@ export function parseManualDesktopSshTarget(
     readonly username: string;
     readonly port: string;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): DesktopSshEnvironmentTarget {
   const rawHost = input.host.trim();
   if (rawHost.length === 0) {
@@ -274,7 +274,7 @@ export function parseRemotePairingFields(
     readonly host: string;
     readonly pairingCode: string;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): {
   readonly host: string;
   readonly pairingCode: string;
@@ -295,11 +295,11 @@ export function parseRemotePairingFields(
 
 export function formatDesktopSshConnectionError(
   error: unknown,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const fallback = resolve(msg("Failed to connect SSH host."));
   const rawMessage =
-    error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : fallback;
+    error instanceof Error ? (thrownErrorMessage(error, resolve) ?? error.message) : fallback;
   const withoutIpcPrefix = rawMessage.replace(
     /^Error invoking remote method 'desktop:ensure-ssh-environment':\s*/u,
     "",
@@ -317,7 +317,7 @@ export function sortDesktopPairingLinks(links: ReadonlyArray<ServerPairingLinkRe
 export function summarizeAuthorizedClients(
   sessions: ReadonlyArray<ServerClientSessionRecord>,
   links: ReadonlyArray<ServerPairingLinkRecord>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const parts = [
     resolve(
@@ -452,7 +452,7 @@ export function resolveAdvertisedEndpointPairingUrl(
 
 export function endpointShareHint(
   endpoint: AdvertisedEndpoint,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (endpoint.reachability) {
     case "lan":

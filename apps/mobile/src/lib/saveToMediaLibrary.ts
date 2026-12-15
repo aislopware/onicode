@@ -1,8 +1,6 @@
 import { requireNativeModule } from "expo";
-import { msg } from "gt-react-native";
+import { type M, getMessages, msg } from "gt-react-native";
 import { Platform } from "react-native";
-
-import { m } from "../i18n/messages";
 
 const LIBRARY_IMAGE_MIME_TYPE = /^image\/(png|jpe?g|gif|webp|heic|heif)$/i;
 // Photos only takes the containers AVFoundation reads; Android's MediaStore takes any of these.
@@ -36,13 +34,13 @@ export async function saveToMediaLibrary(
       saveToMediaLibrary(uri: string, mimeType: string, name: string): Promise<void>;
     }>("OniNativeControls").saveToMediaLibrary(uri, baseMimeType(mimeType), name);
   } catch (error) {
-    const message = saveErrorMessage(error);
+    const message = saveErrorMessage(error, await getMessages());
     throw message === null ? error : new Error(message, { cause: error });
   }
 }
 
 /** The native error's text in the UI language, or null for system errors to show as they are. */
-function saveErrorMessage(error: unknown): string | null {
+function saveErrorMessage(error: unknown, m: M): string | null {
   const code = typeof error === "object" && error !== null && "code" in error ? error.code : null;
   switch (code) {
     case "ERR_PHOTOS_NOT_ALLOWED":

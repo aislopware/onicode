@@ -22,9 +22,9 @@ import {
   type ServerProvider,
 } from "@onicode/contracts";
 import { resolveSelectableModel } from "@onicode/shared/model";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export type SubagentRowTone = "working" | "completed" | "failed" | "stopped";
 
@@ -93,7 +93,7 @@ export function resolveSubagentRowPresentation(
     | "remoteChild"
   >,
   canOpenRemote = false,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): SubagentRowPresentation {
   const live = isActiveSubagentStatus(subagent.status);
   return {
@@ -129,7 +129,7 @@ function railTone(members: ReadonlyArray<RuntimeSubagent>): WorkflowRailTone {
 
 export function workflowRail(
   group: SubagentWorkflowGroup,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<WorkflowRailItem> {
   const items = group.phases.map((phase) => ({
     key: String(phase.index),
@@ -178,7 +178,7 @@ function capitalize(value: string): string {
 export function workflowMemberMetadata(
   member: Pick<RuntimeSubagent, "model" | "effort" | "speed">,
   provider: Pick<ServerProvider, "driver" | "models"> | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const model = member.model?.trim()
     ? resolveSubagentMetadata({ model: member.model, provider }, resolve).modelLabel

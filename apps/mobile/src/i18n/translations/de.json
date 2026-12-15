@@ -13004,16 +13004,16 @@
   "4a23617c29ecbe77": "Automatische Annahme widerrufen",
   "af3b4e84f72a4aa4": "Noch keinem Sync-Profil beigetreten.",
   "4aa0de9665ef4c3d": "Alles ist auf dem neuesten Stand.",
-  "457b4471cec8cdf5": [
-    "Wird aktiv um ",
+  "d42a7d0c5b1c4412": [
+    "Activates at ",
     {
       "i": 1,
       "v": "v"
     },
     " (",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     },
     ")"
   ],
@@ -13184,35 +13184,35 @@
   "a743f85130edd983": "Sync-Status wird geladen…",
   "c0cc373effe52208": "Sync durch Richtlinie deaktiviert",
   "acb97b92bf18b75a": "Noch kein anderer verbundener Rechner gehört zu einem Sync-Profil. Erstelle oben eines oder verbinde einen bereits synchronisierten Rechner.",
-  "776cd419f04b4e14": [
-    "Zuletzt synchronisiert ",
+  "04927aa3f1bac276": [
+    "Last synced ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "0767804d4d298a90": "Noch nicht abgeglichen",
-  "4d6837c042cf9fd8": [
-    "Zuletzt gesehen ",
+  "423b06c27c80dc99": [
+    "Last seen ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "2ad6112356ca5163": "Aktueller Host",
   "1f1e039fb20e2faa": "Nie direkt synchronisiert",
-  "3b21fecb0abcb384": [
-    "Letzter Relay-Sync ",
+  "d463df8214577560": [
+    "Last relay sync ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
-  "a73705f5f66aa4a2": [
-    "Nächster ",
+  "174fc0be5b71bbfe": [
+    "Next ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "982f001ae8ae0e6c": "Dynamische Workflows zur mobilen App hinzufügen",
@@ -13354,8 +13354,8 @@
     " automatisch zu aktualisieren. Du kannst dies jederzeit widerrufen oder zurücksetzen."
   ],
   "67cfa7877cd088c2": ["Künftige Updates von ", ["origin"], " automatisch akzeptieren"],
-  "ad79f8be645e3b12": [
-    "Von ",
+  "05afc406d3c0da1e": [
+    "From ",
     {
       "i": 1,
       "v": "v"
@@ -13363,8 +13363,8 @@
     " ·",
     " ",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     }
   ],
   "957abce073351d18": "Dieser Rechner konnte nicht entfernt und widerrufen werden.",

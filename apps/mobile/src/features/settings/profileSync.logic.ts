@@ -9,10 +9,10 @@ import {
   type ProfileSyncPendingApproval,
 } from "@onicode/contracts";
 import { isLocalLoopbackHost, isTailnetHost } from "@onicode/shared/hostClassification";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 /** Antigravity drops instructions beyond 24,000 bytes; warn before crossing it. */
 export const ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES = 24_000;
@@ -244,7 +244,7 @@ export function combinedInstructionsByteBudget(
   };
 }
 
-export function profileSyncNamespaceLabel(ns: string, resolve: MessageResolver = m): string {
+export function profileSyncNamespaceLabel(ns: string, resolve: MessageResolver = mSource): string {
   switch (ns) {
     case "skill":
       return resolve(msg("Skill"));

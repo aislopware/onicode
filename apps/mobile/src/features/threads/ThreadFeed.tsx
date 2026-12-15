@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { m } from "../../i18n/messages";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { toServerClock } from "@onicode/client-runtime/clock";
 import { readAloudController } from "../read-aloud/playback";
@@ -905,7 +904,7 @@ function MessageAttachmentFile(props: {
       if (controller.signal.aborted) return finish(null);
       if (result._tag === "Failure") {
         const error = squashAtomCommandFailure(result);
-        return finish(errorDisplayMessage(error, m) ?? gt`The attachment is unavailable.`);
+        return finish(errorDisplayMessage(error, messages) ?? gt`The attachment is unavailable.`);
       }
       const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
       if (url === null) return finish(gt`The attachment could not be opened.`);
@@ -919,7 +918,7 @@ function MessageAttachmentFile(props: {
       );
       if (shared._tag === "Failure") {
         const error = squashAtomCommandFailure(shared);
-        return finish(errorDisplayMessage(error, m) ?? gt`The attachment is unavailable.`);
+        return finish(errorDisplayMessage(error, messages) ?? gt`The attachment is unavailable.`);
       }
       finish(null);
     })();
@@ -1499,6 +1498,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   /** The reply is finished, so a selection in it can be read from. */
   readonly readAloudReadable?: boolean;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const locale = useFormattingLocale();
   const { mathRenderingEnabled } = useAppearancePreferences();
@@ -1571,6 +1571,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                   text,
                   mathRenderingEnabled,
                   Platform.OS === "android" ? "android" : "ios",
+                  m,
                 );
                 if (selectors.length === 0) {
                   Dialog.alert(
@@ -1942,6 +1943,7 @@ function SendSteerNowButton(props: {
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
 }) {
+  const m = useMessages();
   const sendSteerNow = useAtomCommand(threadEnvironment.sendSteerNow, "send steer now");
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);

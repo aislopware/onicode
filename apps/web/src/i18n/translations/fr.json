@@ -3719,7 +3719,6 @@
   "5b884a857a42a0ea": "Impossible de joindre le dépôt distant. Vérifiez son adresse et votre réseau, puis réessayez.",
   "c54803c2bdfabe5b": "Une étiquette portant ce nom existe déjà et serait écrasée.",
   "6fe2a1d2cdd2b639": "Il est peut-être surchargé, en veille ou hors réseau.",
-  "0fa184e38ea1281b": "Le flux de l’appareil a échoué.",
   "94bf1f38fc8b649e": [["host"], " n’a pas confirmé le message dans les 60 secondes."],
   "43f8b64a91308514": "URL Git",
   "6e7f53f8debf9323": "URL",

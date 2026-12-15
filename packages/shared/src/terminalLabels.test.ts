@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { DEFAULT_TERMINAL_ID, type TerminalSummary } from "@onicode/contracts";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { nextTerminalId } from "./terminalLabels.ts";
 import { resolveTerminalSessionLabel } from "./terminalLabelsCopy.ts";
 
 const japanese: M = (encodedMsg, options) => {
-  const english = mFallback(encodedMsg, options);
+  const english = mSource(encodedMsg, options);
   return (
     typeof english === "string" ? english.replace("Terminal", "ターミナル") : english
   ) as typeof english;

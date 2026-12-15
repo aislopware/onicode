@@ -110,9 +110,9 @@ import {
   mcpAppFromToolItem,
 } from "@onicode/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
-import { msg, plural, part, type Msg } from "gt-react-native";
+import { mSource, msg, plural, part, type Msg } from "gt-react-native";
 import { runStopReasonLabel } from "@onicode/client-runtime/contract-labels";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import {
   IDLE_COMPACTION_TITLES,
   IDLE_COMPACTING_LABELS,
@@ -400,7 +400,7 @@ function formatThoughtDurationLabel(durationMs: number, resolve: MessageResolver
 export function workEntryRowLabel(
   entry: WorkLogPresentationEntry,
   expanded = false,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   workspaceRoot?: string | null,
 ): string {
   if (entry.itemType === "fork") return entry.label;
@@ -513,7 +513,7 @@ export function isContextCompactionActivityGroup(entry: ThreadFeedActivityGroup)
 
 export function threadFeedCompactionLabels(
   feed: ReadonlyArray<ThreadFeedEntry>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const labelsByRunId = new Map<RunId, { title: string; compacting: string }>();
   const labelsByEntryId = new Map<string, { title: string; compacting: string }>();
@@ -1005,7 +1005,7 @@ function toWorkLogEntry(
 export function formatItemFullDetail(
   row: OrchestrationV2ProjectedTurnItem,
   item: OrchestrationV2TurnItem,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (item.type === "user_input_request" && item.questionAnswer) {
     return getQuestionAnswerHistory(item.questionAnswer, item.questions, resolve)
@@ -1030,7 +1030,7 @@ export function formatItemFullDetail(
 export function formatItemCopyText(
   row: OrchestrationV2ProjectedTurnItem,
   item: OrchestrationV2TurnItem,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   options?: { readonly isRead?: boolean },
 ): string {
   if (item.type === "proposed_plan") {
@@ -1070,7 +1070,7 @@ export async function resolveWorkRowCopyText(input: {
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
 }): Promise<string | null> {
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve ?? mSource;
   if (input.fetchedItem !== null) {
     return formatItemCopyText(input.row.projectedItem, input.fetchedItem, resolve, {
       isRead: input.isRead,
@@ -1151,7 +1151,7 @@ export function createWorkRowCopyCoordinator(
     activeController?.abort();
     activeController = null;
 
-    const resolve = input.resolve ?? m;
+    const resolve = input.resolve ?? mSource;
     if (input.fetchedItem !== null) {
       input.onCopy(
         input.row.id,
@@ -2365,7 +2365,7 @@ export function deriveThreadFeedPresentation(
   runlessWorkActive = false,
   cache?: ThreadFeedCache,
   display: ThreadFeedDisplay = DEFAULT_THREAD_FEED_DISPLAY,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   locale?: string,
 ): ThreadFeedEntry[] {
   const previous = cache?.presentation ?? null;
@@ -3423,7 +3423,7 @@ export function buildThreadFeed(
   },
 ): ReadonlyArray<ThreadFeedEntry> {
   const anchoredMessages = options?.anchoredMessages ?? [];
-  const resolve = options?.resolve ?? m;
+  const resolve = options?.resolve ?? mSource;
   const locale = options?.locale;
   const planById = new Map((options?.plans ?? []).map((plan) => [plan.id, plan] as const));
   const resolveAttempt = makeTurnItemAttemptResolver(options?.attempts ?? [], options?.nodes ?? []);

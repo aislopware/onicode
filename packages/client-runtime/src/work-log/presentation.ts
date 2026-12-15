@@ -34,7 +34,7 @@ import {
   oniToolResultIndicatesFailure,
   type OniToolSummaryCall,
 } from "@onicode/client-runtime/oniToolSummary";
-import { mFallback, msg, plural, part, select } from "gt-i18n";
+import { mSource, msg, plural, part, select } from "gt-i18n";
 import {
   resolveCodeModeDelegateSummaryAction,
   resolveCodeModeWorkPresentation,
@@ -88,7 +88,7 @@ export function contextCompactionTokenCounts(
 
 export function contextCompactionLabel(
   item: CompactionLabelItem,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale?: string,
 ): string {
   if (item.status === "failed") return resolve(msg("Context compaction failed"));
@@ -277,7 +277,7 @@ export function liveActivityToolStatus(status: string | undefined, presentTense:
 
 export function genericCommandStatusLabel(
   status: ReturnType<typeof liveActivityToolStatus>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   return resolve(
     status === "inProgress"
@@ -300,7 +300,7 @@ export function commandlessCommandLabel(
     "itemType" | "command" | "toolTitle" | "label" | "structuredPayload"
   >,
   status: ReturnType<typeof liveActivityToolStatus>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   if (entry.itemType !== "command_execution" || entry.command?.trim()) return null;
   // The provider's own title, before a client substitutes its translated fallback.
@@ -318,7 +318,7 @@ export function resolveWorkEntryToolPresentation(
     "label" | "toolTitle" | "toolData" | "toolLifecycleStatus" | "structuredPayload"
   >,
   fallbackStatus?: "inProgress" | "completed",
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): CodeModePresentation | null {
   const input = workEntryToolInput(entry);
   const definition = resolveOniMcpToolDefinition(workEntryToolName(entry), input);
@@ -982,7 +982,7 @@ function summarizedSteps(
 
 export function summarizeToolGroup(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale?: string,
 ): {
   summary: string;

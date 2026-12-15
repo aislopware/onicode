@@ -1,5 +1,5 @@
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { type M, useMessages, msg } from "gt-react";
+
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
@@ -95,7 +95,7 @@ async function downloadAttachmentBlob(url: string): Promise<Blob | null> {
   }
 }
 
-function reportAttachmentImportFailure(name: string, reason: string, forQuestion: boolean) {
+function reportAttachmentImportFailure(name: string, reason: string, forQuestion: boolean, m: M) {
   toastManager.add({
     type: "error",
     title: m(msg`Couldn't bring ${{ name }} into this message`),
@@ -133,6 +133,7 @@ export function useComposerContextImport(input: {
   readonly existingAttachmentCount?: number | undefined;
   readonly onRestoreQueuedAttachment?: ((attachment: ChatAttachment) => void) | undefined;
 }) {
+  const m = useStableCallback(useMessages());
   const {
     environmentId,
     linkedEnvironments,
@@ -218,7 +219,7 @@ export function useComposerContextImport(input: {
     const fail = (reason: string) => {
       // The question was answered elsewhere, so nothing waits for this attachment.
       if (questionWork?.discarded()) return;
-      reportAttachmentImportFailure(record.name, reason, questionWork !== null);
+      reportAttachmentImportFailure(record.name, reason, questionWork !== null, m);
     };
     const copiedFile = copiedComposerAttachmentFile(sourceEnvironmentId, record.attachmentId);
     let file = copiedFile;
@@ -584,6 +585,7 @@ export function useComposerContextImport(input: {
                   record.name,
                   m(msg("The attachment limit has been reached.")),
                   false,
+                  m,
                 );
                 break;
               }

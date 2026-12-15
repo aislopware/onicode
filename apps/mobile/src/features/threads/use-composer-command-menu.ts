@@ -70,7 +70,7 @@ import {
 } from "@onicode/client-runtime/composer-model-mentions";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { msg, useGT, useMessages } from "gt-react-native";
+import { mSource, msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
@@ -84,7 +84,7 @@ import {
 } from "../../state/queries";
 import { composerFolderParentPath } from "@onicode/client-runtime/composer-folder-mentions";
 import type { ModelOption } from "../../lib/modelOptions";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
 import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
 
@@ -170,7 +170,7 @@ export function buildComposerSlashCommandItems(
     readonly providerSessionViews?: ReadonlyArray<ProviderSessionView>;
     readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerCommandItem[] {
   const query = input.query.toLowerCase();
   const items: ComposerCommandItem[] = "model".includes(query)

@@ -5,9 +5,9 @@ import type { ThreadStructure } from "@onicode/client-runtime/state/models";
 import { pendingProviderStartup } from "@onicode/client-runtime/state/thread-execution";
 import { threadHasCaughtUpTo } from "@onicode/client-runtime/state/threads";
 import { resolveUserMessageGrouping } from "@onicode/client-runtime/user-message";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 import type {
   AcknowledgedThreadMessage,
   QueuedThreadMessage,
@@ -181,7 +181,7 @@ export function createPendingTurnAppender() {
       readonly dispatchingMessageId: string | null;
       readonly projection: ThreadStructure | null;
     },
-    resolve: MessageResolver = m,
+    resolve: MessageResolver = mSource,
   ): ReadonlyArray<PendingThreadFeedEntry | PendingFoldFeedEntry> => {
     // Queued behind a lost connection or missing access, a message is waiting, not sending.
     // The oldest sent message runs first, so its rows go under it.

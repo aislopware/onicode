@@ -15,7 +15,7 @@ import type {
 } from "@onicode/contracts";
 import { formatTokens } from "@onicode/shared/usageFormat";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
+import { type M, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -26,7 +26,6 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
-import { m } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import { contextChipAccent, contextChipPresentation } from "../../lib/composerChipPresentation";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -358,7 +357,7 @@ export function ThreadMcpServersSheet({ route }: StaticScreenProps<SessionTarget
   );
 }
 
-function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]): string {
+function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0], m: M): string {
   const error = squashAtomCommandFailure(result);
   return error instanceof Error && error.message.length > 0
     ? error.message
@@ -400,7 +399,10 @@ function McpServerRow(props: {
     });
     setBusy(false);
     if (result._tag === "Failure") {
-      Dialog.alert(gt`Could not update ${{ server: server.name }}`, failureMessage(result));
+      Dialog.alert(
+        gt`Could not update ${{ server: server.name }}`,
+        failureMessage(result, messages),
+      );
       return;
     }
     if (action === "authenticate" && result.value.authUrl) {
@@ -429,7 +431,7 @@ function McpServerRow(props: {
           if (result._tag === "Failure") {
             Dialog.alert(
               gt`Could not finish signing in to ${{ server: server.name }}`,
-              failureMessage(result),
+              failureMessage(result, messages),
             );
             return;
           }

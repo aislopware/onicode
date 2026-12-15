@@ -43,7 +43,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { toastManager } from "../ui/toast";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { m } from "../../i18n/messages";
 import { replaceComposerContextReferences } from "@onicode/shared/composerContextReferences";
 import { memo, use, useRef, useState, type ReactNode } from "react";
 import {
@@ -1366,6 +1365,7 @@ function SendSteerNowButton({
   readonly messageId: MessageId;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const sendSteerNow = useAtomCommand(threadEnvironment.sendSteerNow);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const projection = useQuietThreadProjection(threadRef)?.projection;

@@ -4,10 +4,10 @@ import {
   UNKNOWN_SOURCE_CONTROL_CLIENT,
 } from "@onicode/client-runtime/source-control-clients";
 
-import { msg } from "gt-react";
+import { type M, mSource, getMessages, msg } from "gt-react";
 
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 
 import { toastManager } from "../ui/toast";
@@ -16,7 +16,7 @@ export type PullRequestLinkContextMenuAction = "copy-link" | "open-external";
 
 export const openOnHostLabel = (
   host: SourceControlDefinition,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string =>
   host === UNKNOWN_SOURCE_CONTROL_CLIENT
     ? resolve(msg("Open on host"))
@@ -24,6 +24,7 @@ export const openOnHostLabel = (
 
 function pullRequestLinkContextMenuItems(
   openLabel: string,
+  m: M,
 ): readonly ContextMenuItem<PullRequestLinkContextMenuAction>[] {
   return [
     { id: "copy-link", label: m(msg("Copy link")), icon: "copy" },
@@ -45,12 +46,13 @@ export async function showPullRequestLinkContextMenu({
   /** Opens as Settings → "Open links in" says, where a thread is known. */
   readonly open?: (url: string) => Promise<void>;
 }): Promise<void> {
+  const m = await getMessages();
   const api = readLocalApi();
   if (!api) return;
   let action: PullRequestLinkContextMenuAction | null = null;
   try {
     action = await api.contextMenu.show(
-      pullRequestLinkContextMenuItems(openLabel),
+      pullRequestLinkContextMenuItems(openLabel, m),
       position,
       source,
     );

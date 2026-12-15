@@ -1,15 +1,15 @@
 import { foldSearchText } from "@onicode/shared/path";
 import type { DisplayedPlan } from "@onicode/shared/proposedPlanText";
-import { msg } from "gt-react";
+import { msg, mSource } from "gt-react";
 
-import { m, type MessageResolver } from "./i18n/messages";
+import type { MessageResolver } from "./i18n/messages";
 
 export function buildCollapsedProposedPlanPreviewMarkdown(
   { titleMarkdown, markdown, separatorLine }: DisplayedPlan,
   options?: {
     maxLines?: number;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const maxLines = options?.maxLines ?? 8;
   const lines = markdown.split(/\r?\n/);

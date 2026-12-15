@@ -6,13 +6,12 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import type { DesktopAppActivationRequest } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
 import {
   handleDesktopAppActivationRequest,
   resolveLocalWorkspaceState,
 } from "../desktopAppActivation";
-import { m } from "../i18n/messages";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { newProjectId } from "../lib/utils";
 import { readProjects, waitForProject } from "../state/entities";
@@ -60,6 +59,7 @@ const localWorkspaceAtom = Atom.make((get) => {
  * activations and folders dropped on the sidebar. See `resolveLocalWorkspaceState` for `state`.
  */
 export function useOpenLocalWorkspace() {
+  const m = useMessages();
   const { state } = useAtomValue(localWorkspaceAtom);
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
@@ -110,7 +110,9 @@ export function useOpenLocalWorkspace() {
           void updateProject({
             environmentId: projectRef.environmentId,
             input: { projectId: projectRef.projectId, archived: false },
-          }).then((result) => reportProjectFailure(m(msg("Failed to unarchive project")), result));
+          }).then((result) =>
+            reportProjectFailure(m(msg("Failed to unarchive project")), result, m),
+          );
         }
         return openThread(projectRef);
       },

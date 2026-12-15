@@ -25,8 +25,7 @@ import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { draftModelSelectionApplies } from "~/lib/chatThreadActions";
 
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { getMessages, msg } from "gt-react";
 
 /** A link that opens the prompt as a draft in the desktop app, or null when it cannot fit in one. */
 export function promptLinkFor(
@@ -82,6 +81,7 @@ export function composerPromptLink(input: {
 }
 
 export async function copyPromptLink(link: string): Promise<void> {
+  const m = await getMessages();
   try {
     await writeTextToClipboard(link);
   } catch (error) {

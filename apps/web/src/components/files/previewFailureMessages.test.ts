@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { mFallback, msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import { expect, it } from "vite-plus/test";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -8,7 +8,7 @@ import { previewError, previewFailureError } from "./previewFailureMessages";
 
 it("keeps preview failures as errors the viewer words in the current language", () => {
   // Brackets show the text went through the render-time resolver.
-  const resolve = ((message, options) => `[${mFallback(message, options)}]`) as MessageResolver;
+  const resolve = ((message, options) => `[${mSource(message, options)}]`) as MessageResolver;
   const fallback = msg("Unable to open PDF.");
 
   expect(

@@ -1,4 +1,4 @@
-import { msg, type Msg } from "gt-react";
+import { type M, mSource, getMessages, msg, type Msg } from "gt-react";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -43,7 +43,6 @@ import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentUploadState";
-import { m } from "../i18n/messages";
 
 const MAX_UPLOADS_PER_ENVIRONMENT = 3;
 const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
@@ -194,13 +193,13 @@ const canOperate = (environmentId: EnvironmentId) =>
   readEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
 
 const uploadFailureReason = (reasonMessage: string | Msg) => ({
-  reason: m(reasonMessage),
+  reason: mSource(reasonMessage),
   reasonMessage,
 });
 
 /** Records the failure the composer shows, then fails the upload with it. */
 /** One marked sentence stays marked so the composer shows it in the current language. */
-function uploadFailureText(error: Error): string | Msg {
+function uploadFailureText(error: Error, m: M): string | Msg {
   const [sentence, ...rest] = errorI18nMessage(error) ?? [];
   return sentence !== undefined && rest.length === 0
     ? sentence
@@ -212,12 +211,12 @@ const failUpload = (job: UploadJob, reasonMessage: string | Msg, attachmentId?: 
     setUploadState(job.image.id, {
       status: "failed",
       environmentId: job.environmentId,
-      reason: m(reasonMessage),
+      reason: mSource(reasonMessage),
       reasonMessage,
       ...(attachmentId ? { attachmentId } : {}),
       ...(job.previous ? { previous: job.previous } : {}),
     }),
-  ).pipe(Effect.andThen(Effect.fail(attachmentUploadError(new Error(m(reasonMessage))))));
+  ).pipe(Effect.andThen(Effect.fail(attachmentUploadError(translatableError(reasonMessage)))));
 
 /** Uploads one composer attachment, writing the state its composer shows as it goes. */
 const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: UploadJob) {
@@ -255,7 +254,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
       ) {
         // The draft now shows the file as missing, so the composer has no upload to show.
         clearUploadState(job.image.id);
-        return yield* attachmentUploadError(new Error(m(msg("Uploaded file expired."))));
+        return yield* attachmentUploadError(translatableError(msg("Uploaded file expired.")));
       }
     }
     if (verification.status === "failed" || !job.image.file) {
@@ -338,6 +337,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
     }
     return result.attachmentId;
   }
+  const m = yield* Effect.promise(() => getMessages());
   return yield* failUpload(
     job,
     result.step === "mint"
@@ -347,7 +347,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
           ? msg("Not connected")
           : msg("This connection cannot upload attachments.")
         : result.error instanceof Error
-          ? uploadFailureText(result.error)
+          ? uploadFailureText(result.error, m)
           : msg("Upload failed"),
     result.attachmentId ?? undefined,
   ).pipe(

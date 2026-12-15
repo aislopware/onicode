@@ -20,8 +20,8 @@ import {
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@onicode/shared/threadPullRequests";
 import * as React from "react";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "../i18n/messages";
+import { type M, mSource, msg } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 import {
   isAtomCommandInterrupted,
   type AtomCommandResult,
@@ -856,10 +856,13 @@ export async function deleteSelectedThreadEntries<
   return { deletedThreadKeys, firstFailure };
 }
 
-export function buildBulkTitleRegenerationContextMenuItem(input: {
-  supportedCount: number;
-  actionableCount: number;
-}): ContextMenuItem<"regenerate-title"> | null {
+export function buildBulkTitleRegenerationContextMenuItem(
+  input: {
+    supportedCount: number;
+    actionableCount: number;
+  },
+  m: M,
+): ContextMenuItem<"regenerate-title"> | null {
   if (input.supportedCount === 0) return null;
   if (input.actionableCount === 0) {
     return {
@@ -881,9 +884,12 @@ export function selectMarkUnreadThreads<
   return threads.filter((thread) => threadCanMarkUnread(thread));
 }
 
-export function buildBulkMarkUnreadContextMenuItem(input: {
-  markableCount: number;
-}): ContextMenuItem<"mark-unread"> | null {
+export function buildBulkMarkUnreadContextMenuItem(
+  input: {
+    markableCount: number;
+  },
+  m: M,
+): ContextMenuItem<"mark-unread"> | null {
   if (input.markableCount === 0) return null;
   return {
     id: "mark-unread",
@@ -891,9 +897,12 @@ export function buildBulkMarkUnreadContextMenuItem(input: {
   };
 }
 
-export function buildBulkUnpinContextMenuItem(input: {
-  pinnedCount: number;
-}): ContextMenuItem<"unpin"> | null {
+export function buildBulkUnpinContextMenuItem(
+  input: {
+    pinnedCount: number;
+  },
+  m: M,
+): ContextMenuItem<"unpin"> | null {
   if (input.pinnedCount === 0) return null;
   return { id: "unpin", label: m(msg`Unpin (${{ count: input.pinnedCount }})`) };
 }
@@ -1169,7 +1178,7 @@ export function resolveAdjacentThreadId<T>(input: {
 /** What the window title says the open thread is doing, in the words its announcer uses. */
 export function resolveWindowTitleThreadStatus(
   thread: ThreadListStatusInput,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   switch (resolveThreadListStatus(thread)) {
     case "approval":

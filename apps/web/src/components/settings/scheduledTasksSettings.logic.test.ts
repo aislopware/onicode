@@ -14,7 +14,7 @@ import type {
   SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
-import { setActiveLocale } from "../../i18n/messages";
+import * as i18nRuntime from "../../i18n/runtime";
 
 import {
   changeDraftProject,
@@ -501,8 +501,7 @@ const germanWeekday = (day: number) =>
   );
 
 it("names weekdays in the formatting locale, not the catalog language, by default", () => {
-  setActiveLocale("en", "de");
-  using _locale = { [Symbol.dispose]: () => setActiveLocale("en", undefined) };
+  using _locale = vi.spyOn(i18nRuntime, "getFormattingLocale").mockReturnValue("de");
   expect(
     scheduleLabel({ type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 3] }, "24-hour"),
   ).toBe(`${germanWeekday(1)}, ${germanWeekday(3)} at ${clock(false, 9, 0)}`);

@@ -1,3 +1,4 @@
+import { markedTextEnglish, type MarkedText } from "@onicode/client-runtime/errors";
 import type {
   AuthClientMetadata,
   AuthEnvironmentScope,
@@ -12,8 +13,7 @@ import { HttpClientError } from "effect/http";
 
 import { PrimaryEnvironmentHttpClient } from "./httpClient";
 import { runPrimaryHttp } from "../../lib/runtime";
-import { msg } from "gt-react";
-import { m } from "../../i18n/messages";
+import { getMessages, msg } from "gt-react";
 
 const PrimaryEnvironmentRequestOperation = Schema.Literals([
   "fetch-session-state",
@@ -54,9 +54,13 @@ export class PrimaryEnvironmentRequestError extends Schema.TaggedError<PrimaryEn
   }
 
   override get message(): string {
-    return m(
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [
       msg`Primary environment request failed during ${{ operation: this.operation }} (HTTP ${{ status: this.status }}).`,
-    );
+    ];
   }
 }
 
@@ -185,7 +189,9 @@ async function bootstrapServerAuth(): Promise<ServerAuthGateState> {
     ? { status: "authenticated" }
     : {
         status: "requires-auth",
-        errorMessage: m(msg("The server did not accept the credential the desktop app gave it.")),
+        errorMessage: (await getMessages())(
+          msg("The server did not accept the credential the desktop app gave it."),
+        ),
       };
 }
 

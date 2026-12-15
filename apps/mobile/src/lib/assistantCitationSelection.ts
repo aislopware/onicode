@@ -1,7 +1,7 @@
+import { type M, mSource } from "gt-react-native";
 import { markdownMathRanges } from "@onicode/shared/markdownMath";
 import { createAssistantTextSelector } from "@onicode/shared/assistantCitations";
 import { renderCodexInlineDirectivesAsMarkdown } from "@onicode/shared/codexMarkdownDirectives";
-import { m } from "../i18n/messages";
 import { assistantMarkdownBlocks } from "./assistantMarkdownBlocks";
 import {
   markdownForNativeParsing,
@@ -310,6 +310,7 @@ function citationSegments(
   platform: NativePlatform,
   path = "",
   replyDefinitions?: ReadonlyArray<string>,
+  m: M = mSource,
 ): Array<{ path: string; text: string; expansions: string[]; uncertainAttachments: boolean }> {
   // The pieces the reply renders as, so a quote's text and path match what is on screen.
   const { blocks, definitions } = assistantMarkdownBlocks(markdown, m, replyDefinitions);
@@ -321,6 +322,7 @@ function citationSegments(
         platform,
         `${path}${index}/`,
         definitions,
+        m,
       );
     return block.segments.flatMap((segment, segmentIndex) =>
       segment.kind === "markdown"
@@ -354,13 +356,19 @@ export function collectMobileAssistantTextSelectors(
   text: string,
   mathRenderingEnabled: boolean,
   platform: NativePlatform,
+  m: M = mSource,
 ) {
   if (!text.trim()) return [];
   const normalize = (value: string) => value.replace(/\s+/g, " ");
   const quote = normalize(text);
-  const segments = citationSegments(markdown, mathRenderingEnabled, platform).filter(
-    (segment) => segment.text.trim().length > 0,
-  );
+  const segments = citationSegments(
+    markdown,
+    mathRenderingEnabled,
+    platform,
+    "",
+    undefined,
+    m,
+  ).filter((segment) => segment.text.trim().length > 0);
   const segmentIndex = segments.findIndex((segment) => segment.path === path);
   const segment = segments[segmentIndex];
   if (!segment) return [];

@@ -4,10 +4,10 @@ import {
 } from "@onicode/client-runtime/source-control-clients";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { PullRequestDetail, PullRequestLinkedThreadsResult } from "@onicode/contracts";
-import { msg, select } from "gt-react-native";
+import { mSource, msg, select } from "gt-react-native";
 
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 
 export type PullRequestAgentTask = "ask" | "explain" | "feedback" | "conflicts" | "watch";
@@ -27,7 +27,7 @@ export function pullRequestAgentThreadActions(
   task: PullRequestAgentTask,
   canAsk: boolean,
   disabled = false,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): MenuAction[] {
   const active: MenuAction[] = [];
   const settled: MenuAction[] = [];
@@ -82,7 +82,7 @@ export function pullRequestAgentMenuAction(
     readonly chooseThread: boolean;
     readonly android: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   // Android supports only one submenu level beneath each helper action.
   const subactions = input.android
@@ -187,7 +187,7 @@ export function pullRequestAgentPrompt(
 export function pullRequestAgentActions(
   pr: PullRequestDetail,
   canWatch: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const term = changeRequestTermKind(sourceControlClients.get(pr.provider).changeRequest);
   return [

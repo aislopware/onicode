@@ -1,5 +1,5 @@
 import type { SnapShotSource } from "@onicode/contracts";
-import { T, useGT } from "gt-react";
+import { useMessages, T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon, ImageIcon, TextIcon } from "~/icons";
 import { Suspense, useRef, useState } from "react";
 
@@ -85,6 +85,7 @@ export function SnapShotCopyButton({
   side?: "top" | "right" | "bottom" | "left";
   variant?: "default" | "media";
 }) {
+  const m = useMessages();
   const gt = useGT();
   const ref = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState(false);
@@ -108,6 +109,7 @@ export function SnapShotCopyButton({
                   showAnchoredCopyErrorToast(
                     ref,
                     error instanceof Error ? error : new Error(String(error)),
+                    m,
                   ),
               );
             }}

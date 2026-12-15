@@ -3712,7 +3712,6 @@
   "5b884a857a42a0ea": "Das Remote-Repository ist nicht erreichbar. Prüfe seine Adresse und dein Netzwerk und versuche es erneut.",
   "c54803c2bdfabe5b": "Ein Tag mit diesem Namen existiert bereits und würde überschrieben.",
   "6fe2a1d2cdd2b639": "Er ist möglicherweise überlastet, im Ruhezustand oder nicht im Netzwerk.",
-  "0fa184e38ea1281b": "Geräte-Stream fehlgeschlagen.",
   "94bf1f38fc8b649e": [["host"], " hat die Nachricht nicht innerhalb von 60 Sekunden bestätigt."],
   "43f8b64a91308514": "Git-URL",
   "6e7f53f8debf9323": "URL",

@@ -20,7 +20,7 @@ import {
   unansweredUsageAccessRequests,
 } from "@onicode/client-runtime/state/usage-access";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { mFallback, msg, useMessages } from "gt-react";
+import { mSource, msg, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@onicode/shared/usageMerge";
@@ -58,7 +58,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           hasSessionError: sessionResult._tag === "Failure",
         },
         // English: useUsage resolves it, and this atom outlives a language switch.
-        mFallback,
+        mSource,
       );
       if (!access.canReadDiagnostics) {
         statuses.push({

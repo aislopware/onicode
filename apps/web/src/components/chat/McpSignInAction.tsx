@@ -10,7 +10,7 @@ import { mcpSignInDismissalPatch } from "@onicode/client-runtime/mcp-servers";
 import { useAtomValue } from "@effect/atom-react";
 import { writeAgentMcpServerOff } from "@onicode/client-runtime/state/server";
 import { isAgentMcpServerOff, isOniMcpServer } from "@onicode/shared/agentTools";
-import { T, useGT } from "gt-react";
+import { T, useGT, getMessages } from "gt-react";
 import { useState, type KeyboardEvent } from "react";
 
 import { useEnvironment } from "../../state/environments";
@@ -156,13 +156,19 @@ export function McpSessionSignIn({
           start: async () => {
             const result = await start({ environmentId, input });
             return result._tag === "Failure"
-              ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
+              ? {
+                  ok: false,
+                  message: formatEnvironmentQueryError(result.cause, await getMessages()),
+                }
               : { ok: true, value: result.value.authorizationUrl };
           },
           complete: async (callbackUrl) => {
             const result = await complete({ environmentId, input: { ...input, callbackUrl } });
             return result._tag === "Failure"
-              ? { ok: false, message: formatEnvironmentQueryError(result.cause) }
+              ? {
+                  ok: false,
+                  message: formatEnvironmentQueryError(result.cause, await getMessages()),
+                }
               : { ok: true, value: result.value };
           },
         }

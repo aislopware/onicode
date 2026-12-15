@@ -13,9 +13,9 @@ import { isLocalLoopbackHost, isTailnetHost } from "@onicode/shared/hostClassifi
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 const decodeSecretProviderId = Schema.decodeOption(SecretProviderId);
 const decodeOnePasswordConfig = Schema.decodeUnknownOption(OnePasswordSecretProviderConfig);
@@ -25,7 +25,7 @@ const BitwardenAccountSchema = TrimmedString.check(
   Schema.makeFilter((value: string) =>
     value === "" || (!value.startsWith("-") && !/\s/.test(value))
       ? true
-      : m(msg("Bitwarden account must be an email or identifier with no spaces.")),
+      : mSource(msg("Bitwarden account must be an email or identifier with no spaces.")),
   ),
 );
 
@@ -34,14 +34,14 @@ const BitwardenServerUrlSchema = TrimmedString.check(
   Schema.makeFilter((value: string) => {
     if (value === "") return true;
     if (value.startsWith("-") || !URL.canParse(value)) {
-      return m(msg("Bitwarden server URL must be a valid http(s) URL."));
+      return mSource(msg("Bitwarden server URL must be a valid http(s) URL."));
     }
     const parsed = new URL(value);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-      return m(msg("Bitwarden server URL must use https:// or http://."));
+      return mSource(msg("Bitwarden server URL must use https:// or http://."));
     }
     if (parsed.username !== "" || parsed.password !== "") {
-      return m(msg("Bitwarden server URL must not include embedded credentials."));
+      return mSource(msg("Bitwarden server URL must not include embedded credentials."));
     }
     return true;
   }),
@@ -162,7 +162,7 @@ export function secretProviderFromDraft(
   draft: SecretProviderDraft,
   existingIds: ReadonlySet<string>,
   target: SecretProviderTarget,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): Result.Result<
   { readonly id: SecretProviderId; readonly config: SecretProviderConfig },
   SecretProviderDraftIssues

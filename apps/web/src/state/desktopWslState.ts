@@ -7,7 +7,7 @@ import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { msg } from "gt-react";
 
-import { m } from "../i18n/messages";
+import { markedTextEnglish, type MarkedText } from "@onicode/client-runtime/errors";
 
 type DesktopWslStateBridge = Pick<DesktopBridge, "getWslState">;
 const WSL_SEARCH_STALE_TIME_MS = 30_000;
@@ -17,10 +17,10 @@ class DesktopWslStateUnavailableError extends Schema.TaggedError<DesktopWslState
   {},
 ) {
   override get message(): string {
-    return m(msg("Desktop WSL state is unavailable."));
+    return markedTextEnglish(this.i18nMessage);
   }
 
-  get i18nMessage(): ReadonlyArray<string> {
+  get i18nMessage(): MarkedText {
     return [msg("Desktop WSL state is unavailable.")];
   }
 }
@@ -30,10 +30,10 @@ class DesktopWslStateLoadError extends Schema.TaggedError<DesktopWslStateLoadErr
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return m(msg("Failed to load WSL state."));
+    return markedTextEnglish(this.i18nMessage);
   }
 
-  get i18nMessage(): ReadonlyArray<string> {
+  get i18nMessage(): MarkedText {
     return [msg("Failed to load WSL state.")];
   }
 }

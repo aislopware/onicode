@@ -22,7 +22,7 @@ import type { EnvironmentThreadShell } from "./models.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type ApprovalResponder = (
@@ -347,7 +347,7 @@ export interface ApprovalDetailRow {
 /** What a push hooks approval names: the branch, then each hook the push would run. */
 function pushHooksApprovalRows(
   pushHooks: ProviderApprovalPushHooks,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<ApprovalDetailRow> {
   return [
     { label: resolve(msg({ context: "field label" })`Branch`), code: pushHooks.branch },
@@ -363,7 +363,7 @@ function pushHooksApprovalRows(
 /** The push hooks an approval names: one push's, or each checkout's for a script's pushes. */
 export function approvalPushHooksRows(
   approval: Pick<ThreadPendingApproval, "pushHooks" | "pushHooksByCwd">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<ApprovalDetailRow> {
   if (approval.pushHooks) return pushHooksApprovalRows(approval.pushHooks, resolve);
   return Object.entries(approval.pushHooksByCwd ?? {})
@@ -389,7 +389,7 @@ export interface CodeModeCardNote {
 /** What a script runs with beyond its code: a background run. */
 export function codeModeCardNotes(
   card: CodeModeCard,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<CodeModeCardNote> {
   return card.background === true
     ? [
@@ -416,7 +416,7 @@ export const FULL_ACCESS_OVERRIDE_QUESTION = msg("Why am I being asked this?");
 
 export function fullAccessOverrideExplanation(
   override: ProviderApprovalFullAccessOverride,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return override === "ask_rule"
     ? resolve(

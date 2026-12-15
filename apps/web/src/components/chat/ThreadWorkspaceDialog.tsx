@@ -4,12 +4,11 @@ import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import type { ProjectId, ScopedThreadRef } from "@onicode/contracts";
 import { foldSearchText } from "@onicode/shared/path";
-import { T, useGT } from "gt-react";
+import { useMessages, T, useGT } from "gt-react";
 import { FolderXIcon, SearchIcon } from "~/icons";
 import { useRef, useState } from "react";
 import { textDirection } from "~/textDirection";
 
-import { m } from "../../i18n/messages";
 import { isImeKeyDown } from "../../lib/imeKeyDown";
 import { useProject, useProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
@@ -106,6 +105,7 @@ export function ThreadWorkspaceDialogHost() {
 }
 
 function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceDialogRequest }) {
+  const m = useMessages();
   const { thread, mode } = request;
   const gt = useGT();
   const shell = useAtomValue(environmentThreadShells.threadWorkspaceAtom(thread));
