@@ -96,6 +96,8 @@ import * as SourceControlRateLimit from "@onicode/source-control-core/server/Sou
 import {
   type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
+  type ProviderChangeRequestActivity,
+  type ProviderRemarkCursor,
   type ProviderCheckLog,
   type ProviderCheckRerun,
   type ProviderDiffFilePaths,
@@ -264,7 +266,8 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, PullRequestError>;
     readonly activity: (
       input: PullRequestRef,
-    ) => Effect.Effect<PullRequestActivity, PullRequestError>;
+      mode?: "conversation" | ProviderRemarkCursor,
+    ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestError>;
     /** Emits when the host reports a change; empty where the host has no event feed. */
     readonly changes: (input: PullRequestRef) => Stream.Stream<void>;
     /** Whether the project's checkout is on a forge Onicode reads change requests from. */
@@ -280,6 +283,7 @@ export class PullRequestService extends Context.Service<
     >;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
+      mode?: "conversation",
     ) => Effect.Effect<PullRequestThreadCommentsResult, PullRequestError>;
     readonly diff: (
       input: PullRequestDiffInput,
@@ -2392,47 +2396,24 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const activityUncached = (
-    input: PullRequestRef,
-  ): Effect.Effect<
-    { readonly activity: PullRequestActivity; readonly commitsTruncated: boolean | undefined },
-    PullRequestError
-  > =>
+  const activityUncached: PullRequestService["Service"]["activity"] = (input, mode) =>
     requireProject(input).pipe(
       Effect.flatMap((project) =>
         project.api
-          .getChangeRequestActivity({
-            cwd: project.project.workspaceRoot,
-            repository: project.repository,
-            host: project.host,
-            number: input.number,
-          })
-          .pipe(
-            Effect.mapError(toPullRequestError("activity")),
-            Effect.map((activity) => ({
-              commitsTruncated: activity.commitsTruncated,
-              activity: {
-                ...(activity.author === undefined ? {} : { author: activity.author }),
-                ...(activity.reviewers === undefined ? {} : { reviewers: activity.reviewers }),
-                comments: activity.comments,
-                commentCount: activity.commentCount,
-                commentsTruncated: activity.commentsTruncated,
-                ...(activity.reviewThreadsTruncated === undefined
-                  ? {}
-                  : { reviewThreadsTruncated: activity.reviewThreadsTruncated }),
-                reviewThreads: activity.reviewThreads,
-                ...(activity.overviewThreads === undefined
-                  ? {}
-                  : { overviewThreads: activity.overviewThreads }),
-                commits: activity.commits,
-                ...(activity.reactions === undefined ? {} : { reactions: activity.reactions }),
-              } satisfies PullRequestActivity,
-            })),
-          ),
+          .getChangeRequestActivity(
+            {
+              cwd: project.project.workspaceRoot,
+              repository: project.repository,
+              host: project.host,
+              number: input.number,
+            },
+            mode,
+          )
+          .pipe(Effect.mapError(toPullRequestError("activity"))),
       ),
     );
 
-  const threadComments: PullRequestService["Service"]["threadComments"] = (input) =>
+  const threadComments: PullRequestService["Service"]["threadComments"] = (input, mode) =>
     requireProject(input).pipe(
       Effect.flatMap(
         (project): Effect.Effect<PullRequestThreadCommentsResult, PullRequestError> => {
@@ -2445,14 +2426,17 @@ export const make = Effect.gen(function* () {
               }),
             );
           }
-          return read({
-            cwd: project.project.workspaceRoot,
-            repository: project.repository,
-            host: project.host,
-            number: input.number,
-            threadId: input.threadId,
-            cursor: input.cursor,
-          }).pipe(Effect.mapError(toPullRequestError("threadComments")));
+          return read(
+            {
+              cwd: project.project.workspaceRoot,
+              repository: project.repository,
+              host: project.host,
+              number: input.number,
+              threadId: input.threadId,
+              cursor: input.cursor,
+            },
+            mode,
+          ).pipe(Effect.mapError(toPullRequestError("threadComments")));
         },
       ),
     );
@@ -4070,16 +4054,15 @@ export const make = Effect.gen(function* () {
       : lastGoodDetail.serveHeld(key, read);
   };
 
-  const activityCache = yield* Cache.makeWith(
-    (key: string) => {
-      return activityUncached(refOfCacheKey(key));
-    },
-    {
+  const makeActivityCache = (mode?: "conversation") =>
+    Cache.makeWith((key: string) => activityUncached(refOfCacheKey(key), mode), {
       capacity: DETAIL_CACHE_CAPACITY,
       timeToLive: (exit, key) =>
         Exit.isSuccess(exit) ? detailTimeToLive(lastGoodSummary.peek(key)?.state) : Duration.zero,
-    },
-  );
+    });
+
+  const activityCache = yield* makeActivityCache();
+  const conversationCache = yield* makeActivityCache("conversation");
 
   const changeBreakdownCache = yield* Cache.makeWith(
     (key: string) => {
@@ -4128,8 +4111,11 @@ export const make = Effect.gen(function* () {
       ),
     );
   };
-  const activity: PullRequestService["Service"]["activity"] = (input) =>
-    Cache.get(activityCache, refCacheKey(input)).pipe(Effect.map((read) => read.activity));
+  const activity: PullRequestService["Service"]["activity"] = (input, mode) => {
+    if (typeof mode === "object") return activityUncached(input, mode);
+    const key = refCacheKey(input);
+    return Cache.get(mode === "conversation" ? conversationCache : activityCache, key);
+  };
 
   const diffCache = yield* Cache.makeWith(
     (key: string) => {
@@ -4224,7 +4210,7 @@ export const make = Effect.gen(function* () {
       return Cache.get(activityCache, refCacheKey(ref)).pipe(
         Effect.flatMap(
           ({
-            activity: { commits },
+            commits,
             commitsTruncated,
           }): Effect.Effect<Option.Option<string>, PullRequestError | PullRequestProviderError> => {
             const listed = commits.filter((commit) => commit.oid.toLowerCase().startsWith(wanted));
