@@ -9240,3 +9240,4 @@ af958dc882	skip	Already solved in Onicode shared C++ oni_terminal_core.cpp Forma
 3c7cb963a7	skip	ImportProjectsSection does not exist in Onicode ProjectsSettings.tsx
 fc9d1b57cf	take	Adapted mobile-nitro voice model delete to classic RN VoiceModelSection.tsx (ThreadSwipeable + long-press + accessibilityActions + scope/link-aware Dialog.confirm) and merged 11-locale i18n keys
 841975a4c3	take	Kept LinkSeveralEnvironmentsDialog import alongside textDirection
+5e27f62a6e	take	Kept Onicode regression cases alongside upstream bare root cases
