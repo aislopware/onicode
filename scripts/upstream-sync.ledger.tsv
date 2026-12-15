@@ -9391,3 +9391,4 @@ add994eab1	take	ported background compaction for delegate follow-ups; preserved 
 5c4f10b6c1	take	ported single Intl.Collator reuse in WorkspaceEntries.ts; kept Onicode's existing natural-order test in WorkspaceEntries.test.ts
 f4947e0561	take	perf(shared): streamed text finds its run without scanning every run (#55291)
 03e252428e	take	Adapted extracted AppImage manual-update flow for single-channel better-update feed, Onicode branding/icons, and 11-locale GT catalogs
+f361afb0b2	take	Cleanly ported GitHub rate-limit reserve fix

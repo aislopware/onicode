@@ -3690,6 +3690,9 @@ export const make = Effect.gen(function* () {
 
   const worktreeOfBranch = makeWorktreeOfBranch({ gitCore, projects, fileSystem, path });
 
+  // A user is waiting on these, so a host's background rate-limit pause must not refuse them.
+  const asUserAction = Effect.provideService(SourceControlRateLimit.Interactive, true);
+
   const createPullRequest: GitManager["Service"]["createPullRequest"] = Effect.fn(
     "GitManager.createPullRequest",
   )(function* (request) {
@@ -3747,7 +3750,7 @@ export const make = Effect.gen(function* () {
           ),
         ));
     return { ...result, labelsAdded };
-  });
+  }, asUserAction);
 
   /**
    * Makes the pull request a draft, and answers why when it is not one. A host with no draft
@@ -4300,9 +4303,6 @@ export const make = Effect.gen(function* () {
       yield* forgetPrLookupGitState(cwd);
     },
   );
-
-  // A user is waiting on these, so a host's background rate-limit pause must not refuse them.
-  const asUserAction = Effect.provideService(SourceControlRateLimit.Interactive, true);
 
   const resolvePullRequest: GitManager["Service"]["resolvePullRequest"] = Effect.fn(
     "resolvePullRequest",
