@@ -59,10 +59,12 @@
     " no permite comandos de diseño de worktrees de proyectos."
   ],
   "8c98e3bc48894bde": ["La política de ", ["organization"], " no permite entornos vinculados."],
-  "7f077a6f7a5a8548": [
+  "29ca71aaec1a2e0f": [
     "Prepara el contexto mientras el agente trabaja con ",
     ["providers"],
-    ". En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
+    ". En ",
+    ["openCode"],
+    ", los cambios se aplican la próxima vez que Onicode inicia el servidor. En pruebas con Codex, las pausas pasaron de 7–8 segundos a unos 20 ms. Codex necesita compactación remota v2 y aplica los cambios en el siguiente turno."
   ],
   "5d32a2f2dc3fa825": "Usar valor predeterminado",
   "9166fb07e13f1ba7": "Cuando vuelvas",

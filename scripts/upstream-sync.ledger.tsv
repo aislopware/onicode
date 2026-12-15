@@ -9660,3 +9660,4 @@ ab411e5afe	take	Scheduled task editor uses useQuietThreadShell (classic RN kept,
 8ce5e09a4e	take	perf(server): content search checks ignore files once per file while the index warms (#55828)
 e25f19ece7	take	Add migration 175_SubagentResultTransferIndex and optimize startup recovery preserving Cold Payloads payloadField
 40ebf4af51	take	fix(test): Windows fixed-drive gate test no longer flakes when the worker exits before the assertion (#55869)
+a30c17442b	take	Respect OpenCode inline JSONC compaction toggle with Onicode-branded i18n and docs
