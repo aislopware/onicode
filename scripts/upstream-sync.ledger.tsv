@@ -9371,3 +9371,4 @@ df13402b99	take	migrated OpenCode and OpenCode2 suites to AdapterHarness; adapte
 23294d560b	take	dropped mobile-nitro files; preserved Bitwarden PendingSecretLeaseApproval, destination footer, and font-oni-bold; added 2 secret-request privacy i18n keys across 11 web+mobile locales; check + i18n:check PASS
 47a165ab6e	take	fix(shared): a one-row semicolon CSV preview keeps a decimal comma in its cell (#55238)
 4634157f89	take	kept Onicode's linear-time parseInlineGrepMatch in grepOutput.ts (already prefers searchedRoot without regex backtracking); ported timestamped log regression test
+b47ebe97a9	take	dropped mobile-nitro files; applied classic RN muted title styling in thread-list-v2-items.tsx preserving font-oni-medium and Onicode row actions; ThreadListV2Row compiler budget PASS
