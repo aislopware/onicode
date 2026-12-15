@@ -9681,3 +9681,4 @@ acadded90e	take	perf(web): avoid temporary arrays during document XML searches (
 bd0d576d91	take	Avoid cleaning saved notebook text twice preserving Onicode grouped stream layout
 2f12a360ce	take	fix(web): keep the selected color when grabbing a picker thumb (#55948)
 2939d6c3eb	take	fix(web): thread details hides the empty workspace block in plain folders (#55932)
+1bcee2d791	take	Claude background compaction waits past copied task notification for /compact
