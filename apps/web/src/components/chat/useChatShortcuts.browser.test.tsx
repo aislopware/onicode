@@ -6,6 +6,9 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@onicode/contracts";
 import { compileResolvedKeybindingRule } from "@onicode/shared/keybindings";
+import { Schema } from "@tiptap/pm/model";
+import { EditorState } from "@tiptap/pm/state";
+import { EditorView } from "@tiptap/pm/view";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it } from "vite-plus/test";
@@ -106,11 +109,13 @@ function Chat(props: {
     scriptKeybindings: props.scriptKeybindings ?? [],
     getShortcutContext: (target) => {
       props.contextReads?.push("read");
-      const composer = isElementOfAnyWindow(target) && target.tagName === "TEXTAREA";
+      const composer =
+        isElementOfAnyWindow(target) &&
+        (target.tagName === "TEXTAREA" || target.classList.contains("ProseMirror"));
       return {
         ...shortcutContext,
         composerFocus: composer,
-        composerEmpty: composer && "value" in target && !target.value,
+        composerEmpty: composer && ("value" in target ? !target.value : !target.textContent),
       };
     },
     threadFindActive: props.findCloses !== undefined,
@@ -746,4 +751,38 @@ it("lets a side chat find input take Mod+G and Mod+Shift+G before side-chat bind
   await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
   expect(steps).toEqual([1, -1]);
   expect(finds).toEqual(["side"]);
+});
+
+// The real composer is a ProseMirror editor, which calls preventDefault on every Escape keydown.
+function ProseMirrorComposer() {
+  const mount = (element: HTMLDivElement | null) => {
+    if (!element) return;
+    const schema = new Schema({
+      nodes: {
+        doc: { content: "paragraph+" },
+        paragraph: { content: "text*", toDOM: () => ["p", 0] },
+        text: {},
+      },
+    });
+    const view = new EditorView(element, {
+      state: EditorState.create({ schema }),
+      attributes: { "aria-label": "Composer" },
+    });
+    return () => view.destroy();
+  };
+  return <div ref={mount} />;
+}
+
+it("stops the run on bare Escape from an empty ProseMirror composer", async () => {
+  const stops: string[] = [];
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} stops={stops} />
+      <ProseMirrorComposer />
+    </>,
+    options,
+  );
+  await userEvent.click(screen.getByLabelText("Composer"));
+  await userEvent.keyboard("{Escape}");
+  expect(stops).toEqual(["main"]);
 });
