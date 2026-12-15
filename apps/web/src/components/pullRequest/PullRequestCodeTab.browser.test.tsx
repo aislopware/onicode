@@ -67,7 +67,9 @@ const {
     singlePage,
     // An environment query whose refetch returns equal content hands back the previous value
     // itself, so a refresh publishes a new result around the very same page.
-    diffAtom: Atom.make(() => AsyncResult.success(singlePage.current)),
+    diffAtom: Atom.family((_environmentId: string) =>
+      Atom.make(() => AsyncResult.success(singlePage.current)),
+    ),
     whitespaceOnlyDiffAtom: Atom.make(
       AsyncResult.success({ ...firstPage, patch: filePatch("a.ts", "  before()") }),
     ),
@@ -174,14 +176,20 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
     ...actual,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
-      diff: (({ input }: { input: { cursor?: string; commit?: string } }) => {
+      diff: (({
+        environmentId,
+        input,
+      }: {
+        environmentId: string;
+        input: { cursor?: string; commit?: string };
+      }) => {
         mocks.diffCommits.push(input.commit);
         if (mocks.paged) return pagedDiffAtom([mocks.shortPages, input.cursor ?? "first"] as const);
         if (mocks.testFileFirst) return testFileFirstDiffAtom;
         if (mocks.onlyTestFiles) return onlyTestFilesDiffAtom;
         if (mocks.whitespaceOnly) return whitespaceOnlyDiffAtom;
         if (mocks.withLeadingSpaceFile) return leadingSpaceDiffAtom;
-        return mocks.withTestFile ? testFileDiffAtom : diffAtom;
+        return mocks.withTestFile ? testFileDiffAtom : diffAtom(environmentId);
       }) as never,
     },
   };
