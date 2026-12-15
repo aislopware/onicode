@@ -9970,3 +9970,4 @@ aa6a3d91e2	take	fix(web): right-to-left plan titles keep their opening words (#5
 e233cbec04	take	perf(web): skip whitespace removal for identical lines when expanding diffs (#56533)
 9f958a48fd	take	fix(web): keep PDF Fit when pinching past zoom limits (#56532)
 de41c45bcb	take	fix(web): right-to-left created and subagent thread titles keep their opening words in the timeline (#56537)
+9e5b804b49	take	fix(web): grep matches on a comment line link to their file (#56531)
