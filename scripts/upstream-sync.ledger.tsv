@@ -9663,3 +9663,4 @@ e25f19ece7	take	Add migration 175_SubagentResultTransferIndex and optimize start
 a30c17442b	take	Respect OpenCode inline JSONC compaction toggle with Onicode-branded i18n and docs
 bd13277b0b	take	Shared-worktree settle scripts hybrid: keep blocker-indexed waitingScripts + adopt move cleanup, child exclusion, and isQueued
 852d5c9dd8	take	Arm iOS Live Activity on side-chat, resume, and local-work turn starts (classic RN, Onicode fallback, pageStillShows preserved)
+8b22afac80	take	test(server): migrate to head before the 066 repair test rebuilds projections (#55891)
