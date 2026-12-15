@@ -9504,3 +9504,4 @@ ad13de4252	take	Prepended 16KB first tail probe with short-read guard preserving
 7b41f7c345	take	perf(web): skip indexing alias names when diff paths don’t conflict (#55541)
 37847ff7c0	take	Ported reused ZIP/JAR date formatter preserving border-border token in BinaryViewer.tsx
 ccf6d99fde	take	Applied only missing 1-line quietThreadShellAtom fix in mobile entities.ts; preserved Onicode narrower useThreadShellTitle elsewhere
+88eddab0f9	take	Filtered zero-MAC VPN tunnel interfaces directly via Onicode HostProcess.NetworkInterfaces in RemoteOpenTargets (omitting redundant HostProcess.TunnelAddresses)

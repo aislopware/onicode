@@ -89,12 +89,14 @@ export const make = Effect.gen(function* () {
       }
     }
 
+    // Dialing a VPN tunnel address (no link-layer address) can loop inside the VPN client (Zscaler on macOS).
     const lanAddresses = new Set(
       interfaceEntries
         .filter(
           ({ name, entry, tailscale }) =>
             !entry.internal &&
             !tailscale &&
+            entry.mac !== "00:00:00:00:00:00" &&
             !TUNNEL_INTERFACE.test(name) &&
             !isLocalLoopbackHost(entry.address) &&
             !isLinkLocalAddress(entry.address) &&
