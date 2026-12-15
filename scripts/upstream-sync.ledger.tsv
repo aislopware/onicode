@@ -9548,3 +9548,4 @@ ce87a8f83c	take	Ported background checkpoint prepareObjects recovery reusing pub
 c02b8e489f	take	feat(github): trace the points each GraphQL query costs (#55618)
 55371183d9	take	fix(voice): preserve Bangla word spacing in automatic dictation (#55599)
 013fecb269	take	perf(server): use active shell index in searchableThreadCondition (#55606)
+9e6570e3cd	take	perf(shared): Unicode and CRLF command output take the fast path (#55610)
