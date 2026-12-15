@@ -1,10 +1,12 @@
 import { Button } from "../../components/ui/Button";
-import type {
-  CodeModeCard,
-  InstructionsProposalCard,
-  ProviderApprovalDecision,
-  ProviderApprovalOption,
-  RuntimeRequestId,
+import {
+  AuthSettingsWriteScope,
+  type CodeModeCard,
+  type EnvironmentId,
+  type InstructionsProposalCard,
+  type ProviderApprovalDecision,
+  type ProviderApprovalOption,
+  type RuntimeRequestId,
 } from "@onicode/contracts";
 import {
   approvalDecisionBlocked,
@@ -16,6 +18,7 @@ import {
   approvalPushHooksRows,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
+  PROJECT_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@onicode/client-runtime/state/thread-requests";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
@@ -30,8 +33,10 @@ import {
   instructionsPatchPreview,
   type InstructionsPatchLine,
 } from "../settings/instructions.logic";
+import { useEnvironmentScope } from "../../state/session";
 
 export interface PendingApprovalCardProps {
+  readonly environmentId: EnvironmentId;
   readonly canOperateThread: boolean;
   /** Without `providers:manage`, approving an instructions or plugin card is blocked. */
   readonly canManageProviders: boolean;
@@ -46,6 +51,7 @@ export interface PendingApprovalCardProps {
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
+  const canRememberApproval = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const locale = useFormattingLocale();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
     { decision: "accept", label: gt`Allow once` },
@@ -155,22 +161,24 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
       ) : null}
       <View className="gap-2">
-        {options.map((option) => (
-          <Button
-            key={option.decision}
-            label={option.label}
-            tone={
-              option.decision === "accept"
-                ? "primary"
-                : option.decision === "decline"
-                  ? "danger"
-                  : "secondary"
-            }
-            disabled={disabled || !props.canOperateThread || blocked(option)}
-            onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
-            fullWidth
-          />
-        ))}
+        {options
+          .filter((option) => option.scope !== "project" || canRememberApproval)
+          .map((option) => (
+            <Button
+              key={option.decision}
+              label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
+              tone={
+                option.decision === "accept"
+                  ? "primary"
+                  : option.decision === "decline"
+                    ? "danger"
+                    : "secondary"
+              }
+              disabled={disabled || !props.canOperateThread || blocked(option)}
+              onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+              fullWidth
+            />
+          ))}
       </View>
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">

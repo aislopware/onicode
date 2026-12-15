@@ -9905,3 +9905,4 @@ c635788f87	take	Ported useDestinationThreadShells preserving profileSync imports
 f26018db36	take	fix(server): imported Codex sessions are titled after the request, not a shell command or image tag (#56418)
 832de1b1a4	take	fix(voice): dictation no longer glues words to spaced French guillemets or a German „ (#56421)
 ab590d076e	take	fix(web): an open file the agent renamed or deleted no longer comes back on the next keystroke (#56435)
+a8448eff49	take	Adapted Codex project approvals to CODEX_ONI_MCP_SERVER, re-hashed Onicode tools across 11 locales, omitted 2 mobile-nitro files

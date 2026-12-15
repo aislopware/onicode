@@ -4127,6 +4127,8 @@
   "0ba7966abb97cdd6": ["La actualización a onicode@", ["version"], " se revirtió."],
   "d3c7cd1eab8e4c60": ["La actualización a onicode@", ["version"], " falló."],
   "271334d88b8554f9": "Falló la actualización del servidor.",
+  "618f40aa645e4eeb": "Herramientas de Onicode",
+  "4794fd5ae2302a97": ["Siempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "No se pudieron sincronizar los datos del entorno.",
   "1f18ce565b54190e": [
     [
@@ -4271,6 +4273,7 @@
     ]
   ],
   "a413c99814db28ad": "Aprobación de hooks de push",
+  "c28f422543af48ca": "Permitir siempre en este proyecto",
   "a27e1df3756e7612": "¿Ejecutar los hooks de push de este repositorio?",
   "cd0fd292769f4198": "Archivo de hook",
   "86fd5e56fce46f08": "Hook configurado",
@@ -23560,6 +23563,7 @@
   "987a5347ee934741": "Estado del servidor:",
   "20ddf247eea5c25a": "Avisos de inicio de sesión descartados",
   "b6b16f486b5df425": ["Volver a mostrar el aviso de inicio de sesión para ", ["server"]],
+  "87fb3f6be3f8e816": ["Revocar la aprobación de ", ["tool"]],
   "50c4ca8304c74866": ["No se pudo quitar ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " quitado"],
   "bdd62a8bfb353e67": ["Quitar ", ["server"], " de Onicode"],

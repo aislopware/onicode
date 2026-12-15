@@ -49,6 +49,7 @@ import {
   type CodexRateLimitSnapshot,
 } from "../../provider/codexUsageLimits.ts";
 import {
+  codexMcpToolApprovalKey,
   CodexSettings,
   defaultInstanceIdForDriver,
   isOrchestrationV2WorkActive,
@@ -84,6 +85,7 @@ import { oauthCallbackUrl } from "@onicode/shared/oauthCallback";
 import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 import type {
   ChatAttachment,
+  CodexMcpToolApproval,
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ExecutionNode,
@@ -143,6 +145,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as WindowsProcessEnvironment from "../../process/windowsProcessEnvironment.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import { codexAudioExtensions, isCodexAudio } from "../../provider/CodexAudio.ts";
 import {
@@ -151,6 +154,7 @@ import {
 } from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
+  persistableCodexMcpTool,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
 import {
@@ -170,6 +174,7 @@ import {
 } from "@onicode/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@onicode/provider-core/server/mcpSession";
 import { hasDeviceAccess } from "@onicode/provider-core/server/orchestrationInstructions";
+import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import {
   ProviderAdapterDriverCreateError,
@@ -2433,6 +2438,7 @@ export type CodexAdapterDriverEnv =
   | McpProviderSessions.McpProviderSessions
   | Path.Path
   | PortScanner.PortDiscovery
+  | ServerSettings.ServerSettingsService
   | ServerConfig;
 
 export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(function* (
@@ -2537,6 +2543,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   const skillDelivery = Option.getOrUndefined(
     yield* Effect.serviceOption(SkillDelivery.SkillDelivery),
   );
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   // The elicitation handler shows Onicode's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const pluginFileSystem = yield* FileSystem.FileSystem;
@@ -2965,6 +2972,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const pinnedNativeMcpOff = new Map<string, string>();
         /** Async compaction setting each loaded thread started with; in-place resume cannot change it. */
         const pinnedBackgroundCompaction = new Map<string, boolean>();
+        /** Whether each loaded thread was started with Onicode's built-in MCP server. */
+        const pinnedHasOniMcp = new Map<string, boolean>();
         const pinStdioMcpServers = (
           nativeThreadId: string,
           native: CodexNativeMcpServers,
@@ -2979,6 +2988,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             pinnedBackgroundCompaction.set(
               nativeThreadId,
               config["features.async_compaction"] === true,
+            );
+          }
+          if (!pinnedHasOniMcp.has(nativeThreadId)) {
+            pinnedHasOniMcp.set(
+              nativeThreadId,
+              Object.hasOwn(config, `mcp_servers.${CODEX_ONI_MCP_SERVER}`),
             );
           }
         };
@@ -4087,6 +4102,42 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             context.itemPositions.set(nativeItemId, position);
             return position;
           });
+
+        const emitSystemNotice = Effect.fn("CodexAdapter.emitSystemNotice")(function* (
+          context: ActiveCodexTurnContext,
+          nativeItemId: string,
+          title: string,
+          message: string,
+          level?: "warning",
+        ) {
+          const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CODEX_PROVIDER,
+            turnItem: {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: CODEX_PROVIDER,
+                nativeItemId,
+              }),
+              threadId: context.projectionThreadId,
+              runId: context.projectionRunId,
+              nodeId: context.providerNodeId,
+              providerThreadId: context.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef: { ...codexNativeItemRef(nativeItemId), strength: "weak" },
+              parentItemId: null,
+              ordinal,
+              type: "system_notice",
+              status: "completed",
+              title,
+              message,
+              ...(level === undefined ? {} : { level }),
+              startedAt,
+              completedAt: startedAt,
+              updatedAt: startedAt,
+            },
+          });
+        });
 
         const resolveItemOrdinal = (context: ActiveCodexTurnContext, nativeItemId: string) =>
           resolveItemPosition(context, nativeItemId).pipe(
@@ -6403,32 +6454,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (warning) {
               // run.id names the handler, not the run, so a hook firing twice in a turn needs its own item.
               const nativeItemId = `hook-warning:${context.providerTurnId}:${payload.run.id}:${context.itemPositions.size}`;
-              const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
-              yield* emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CODEX_PROVIDER,
-                turnItem: {
-                  id: idAllocator.derive.turnItemFromProviderItem({
-                    driver: CODEX_PROVIDER,
-                    nativeItemId,
-                  }),
-                  threadId: context.projectionThreadId,
-                  runId: context.projectionRunId,
-                  nodeId: context.providerNodeId,
-                  providerThreadId: context.providerThread.id,
-                  providerTurnId: context.providerTurnId,
-                  nativeItemRef: { ...codexNativeItemRef(nativeItemId), strength: "weak" },
-                  parentItemId: null,
-                  ordinal,
-                  type: "system_notice",
-                  status: "completed",
-                  title: hookLabel,
-                  message: warning,
-                  startedAt,
-                  completedAt: startedAt,
-                  updatedAt: startedAt,
-                },
-              });
+              yield* emitSystemNotice(context, nativeItemId, hookLabel, warning);
             }
             if (payload.run.status !== "stopped") return;
             const reason = entryText("stop");
@@ -6721,6 +6747,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             pinnedStdioMcpServers.delete(payload.threadId);
             pinnedNativeMcpOff.delete(payload.threadId);
             pinnedBackgroundCompaction.delete(payload.threadId);
+            pinnedHasOniMcp.delete(payload.threadId);
             yield* endOrphanTurn(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
@@ -7636,6 +7663,34 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ? payload.elicitationId
                 : `mcp-elicitation:${payload.serverName}`;
             const described = describeMcpElicitation(payload);
+            const tool = persistableCodexMcpTool(payload);
+            const server = payload.serverName;
+            const projectApproval: CodexMcpToolApproval | undefined =
+              ownRequest === undefined &&
+              pinnedHasOniMcp.get(payload.threadId) === true &&
+              server === CODEX_ONI_MCP_SERVER &&
+              tool !== undefined &&
+              tool !== "run_code" &&
+              resolveOniMcpToolId(tool) === tool
+                ? {
+                    projectId: context.input.appThread.projectId,
+                    instanceId: adapterOptions.instanceId,
+                    server,
+                    tool,
+                  }
+                : undefined;
+            if (projectApproval !== undefined) {
+              const key = codexMcpToolApprovalKey(projectApproval);
+              const remembered = yield* serverSettings.getSettings.pipe(
+                Effect.map((settings) =>
+                  settings.codexMcpToolApprovals.some(
+                    (approval) => codexMcpToolApprovalKey(approval) === key,
+                  ),
+                ),
+                Effect.orElseSucceed(() => false),
+              );
+              if (remembered) return acceptance;
+            }
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: nativeRequestId,
@@ -7646,12 +7701,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(ownRequest === undefined
                 ? { appName: described.appName }
                 : { pushHooks: ownRequest.pushHooks }),
-              // Codex saves "always" only into config.toml, and Onicode's server exists only as
-              // a per-thread override, so that choice could never stick for it.
-              options:
-                payload.serverName === CODEX_ONI_MCP_SERVER
-                  ? described.options.filter((option) => option.decision !== "acceptAlways")
-                  : described.options,
+              options: described.options.flatMap((option) =>
+                option.decision !== "acceptAlways" || server !== CODEX_ONI_MCP_SERVER
+                  ? [option]
+                  : projectApproval === undefined
+                    ? []
+                    : [{ ...option, label: "Always allow in this project", scope: "project" }],
+              ),
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -7689,7 +7745,28 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
               ),
             );
-            const response = toMcpElicitationResponse(payload, resolved);
+            if (resolved === "acceptAlways" && projectApproval !== undefined) {
+              yield* serverSettings
+                .updateSettings({ rememberCodexMcpToolApproval: projectApproval })
+                .pipe(
+                  Effect.catchTags({
+                    ServerSettingsError: () =>
+                      emitSystemNotice(
+                        context,
+                        `mcp-approval-save-failed:${artifacts.request.id}`,
+                        "Tool approval not saved",
+                        `Approved ${projectApproval.tool} for this call only. Onicode couldn't save the project approval and will ask again next time.`,
+                        "warning",
+                      ),
+                  }),
+                );
+            }
+            // Built-in servers have no entry in Codex's config.toml. Onicode checks its own grant
+            // on every call so revoking one also takes effect in threads that are still open.
+            const response =
+              resolved === "acceptAlways" && server === CODEX_ONI_MCP_SERVER
+                ? acceptance
+                : toMcpElicitationResponse(payload, resolved);
             // The person's answer in the app is what Onicode's own request goes by, so it is
             // left with the request before Codex carries a reply back.
             if (ownRequest !== undefined) {
@@ -9277,6 +9354,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               pinnedStdioMcpServers.delete(nativeThreadId);
               pinnedNativeMcpOff.delete(nativeThreadId);
               pinnedBackgroundCompaction.delete(nativeThreadId);
+              pinnedHasOniMcp.delete(nativeThreadId);
               yield* Deferred.succeed(closing, undefined);
             }
             return closing;
@@ -9358,6 +9436,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               pinnedStdioMcpServers.delete(threadId);
               pinnedNativeMcpOff.delete(threadId);
               pinnedBackgroundCompaction.delete(threadId);
+              pinnedHasOniMcp.delete(threadId);
               yield* resumeNativeThread(threadId, nativeMcpServers, {
                 excludeTurns: true,
                 ...runtimeParams,
@@ -10444,6 +10523,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 pinnedStdioMcpServers.delete(nativeThreadId);
                 pinnedNativeMcpOff.delete(nativeThreadId);
                 pinnedBackgroundCompaction.delete(nativeThreadId);
+                pinnedHasOniMcp.delete(nativeThreadId);
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
