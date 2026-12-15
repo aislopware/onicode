@@ -36,13 +36,16 @@ export function composerDraftAbortGeneration(draftKey: string): number {
 
 export function abortComposerDraftOperations(draftKey: string): void {
   const operations = operationsByDraftKey.get(draftKey);
-  if (!operations) return;
   const pasteKey = nativeImagePasteKey(draftKey);
-  operationsByDraftKey.delete(draftKey);
+  const hadPastes = nativeImagePastes.delete(pasteKey);
+  if (!operations && !hadPastes) return;
+  if (operations) operationsByDraftKey.delete(draftKey);
   abortGenerations.set(draftKey, composerDraftAbortGeneration(draftKey) + 1);
-  for (const controller of operations) controller.abort();
+  if (operations) {
+    for (const controller of operations) controller.abort();
+  }
   // Its pastes can no longer land, so a send held for them drops now, not once they finish.
-  if (nativeImagePastes.delete(pasteKey)) {
+  if (hadPastes) {
     recordNativeImagePasteFailure(pasteKey);
     settleNativeImagePaste(pasteKey, true);
   }
