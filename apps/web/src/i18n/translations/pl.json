@@ -11402,7 +11402,6 @@
   "f5abe37d221769d7": "Nowa grupa…",
   "78b96e6088c4cb45": "Usuń z grupy",
   "53f81ff92ff07943": "Identyfikator wątku",
-  "5d17cc8341b19ee1": "Link do wątku",
   "f9849d33b5718e2e": "Odepnij",
   "1d0c0c1419decff5": "Przypnij",
   "7e902de2e09b5afc": "Wybudź",
@@ -27652,5 +27651,6 @@
   "454bb336dd9f898e": "Wróć",
   "0cba1f5dd57f69fe": "Rozumiem",
   "7fb7ec3e37bcad13": "Nie udało się zapisać. Spróbuj ponownie.",
-  "d168aa43f84324d6": "Sprawdź projekt i gałąź bazową"
+  "d168aa43f84324d6": "Sprawdź projekt i gałąź bazową",
+  "dbffeb94bb6f66bb": "Kopiuj inne"
 }

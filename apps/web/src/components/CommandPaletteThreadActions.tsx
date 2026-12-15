@@ -71,7 +71,11 @@ const ICONS: Record<string, IconComponent> = {
 };
 
 // The palette has its own rows for these, and no inline title editor for rename.
-const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set(["rename", "project-settings"]);
+const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
+  "rename",
+  "project-settings",
+  "copy-thread",
+]);
 
 const FALSE_ATOM = Atom.make(false);
 

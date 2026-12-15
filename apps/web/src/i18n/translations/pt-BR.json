@@ -10311,7 +10311,6 @@
   "f5abe37d221769d7": "Novo grupo…",
   "78b96e6088c4cb45": "Remover do grupo",
   "53f81ff92ff07943": "ID da thread",
-  "5d17cc8341b19ee1": "Link da thread",
   "f9849d33b5718e2e": "Desafixar",
   "1d0c0c1419decff5": "Fixar",
   "7e902de2e09b5afc": "Despertar",
@@ -25771,5 +25770,6 @@
   "454bb336dd9f898e": "Voltar",
   "0cba1f5dd57f69fe": "Entendi",
   "7fb7ec3e37bcad13": "Não foi possível salvar. Tente novamente.",
-  "d168aa43f84324d6": "Verificar o projeto e a branch base"
+  "d168aa43f84324d6": "Verificar o projeto e a branch base",
+  "dbffeb94bb6f66bb": "Copiar outros"
 }

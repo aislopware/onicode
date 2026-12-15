@@ -10318,7 +10318,6 @@
   "f5abe37d221769d7": "Nouveau groupe…",
   "78b96e6088c4cb45": "Retirer du groupe",
   "53f81ff92ff07943": "ID du fil",
-  "5d17cc8341b19ee1": "Lien du fil",
   "f9849d33b5718e2e": "Désépingler",
   "1d0c0c1419decff5": "Épingler",
   "7e902de2e09b5afc": "Réveiller",
@@ -25894,5 +25893,6 @@
   "454bb336dd9f898e": "Retour",
   "0cba1f5dd57f69fe": "J’ai compris",
   "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez.",
-  "d168aa43f84324d6": "Vérifier le projet et la branche de base"
+  "d168aa43f84324d6": "Vérifier le projet et la branche de base",
+  "dbffeb94bb6f66bb": "Copier autre chose"
 }

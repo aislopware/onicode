@@ -10283,7 +10283,6 @@
   "f5abe37d221769d7": "Nuevo grupo…",
   "78b96e6088c4cb45": "Quitar del grupo",
   "53f81ff92ff07943": "ID del hilo",
-  "5d17cc8341b19ee1": "Enlace del hilo",
   "f9849d33b5718e2e": "Desfijar",
   "1d0c0c1419decff5": "Fijar",
   "7e902de2e09b5afc": "Reactivar",
@@ -25787,5 +25786,6 @@
   "454bb336dd9f898e": "Volver",
   "0cba1f5dd57f69fe": "Entendido",
   "7fb7ec3e37bcad13": "No se pudo guardar. Inténtalo de nuevo.",
-  "d168aa43f84324d6": "Comprobar el proyecto y la rama base"
+  "d168aa43f84324d6": "Comprobar el proyecto y la rama base",
+  "dbffeb94bb6f66bb": "Copiar otros"
 }

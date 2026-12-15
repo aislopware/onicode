@@ -10233,7 +10233,6 @@
   "f5abe37d221769d7": "Ny grupp…",
   "78b96e6088c4cb45": "Ta bort från grupp",
   "53f81ff92ff07943": "Tråd-ID",
-  "5d17cc8341b19ee1": "Trådlänk",
   "f9849d33b5718e2e": "Lossa",
   "1d0c0c1419decff5": "Fäst",
   "7e902de2e09b5afc": "Väck",
@@ -25616,5 +25615,6 @@
   "454bb336dd9f898e": "Tillbaka",
   "0cba1f5dd57f69fe": "Jag förstår",
   "7fb7ec3e37bcad13": "Det gick inte att spara. Försök igen.",
-  "d168aa43f84324d6": "Kontrollera projekt och basgren"
+  "d168aa43f84324d6": "Kontrollera projekt och basgren",
+  "dbffeb94bb6f66bb": "Kopiera annat"
 }

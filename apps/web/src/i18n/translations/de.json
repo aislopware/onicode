@@ -10302,7 +10302,6 @@
   "f5abe37d221769d7": "Neue Gruppe…",
   "78b96e6088c4cb45": "Aus Gruppe entfernen",
   "53f81ff92ff07943": "Thread-ID",
-  "5d17cc8341b19ee1": "Thread-Link",
   "f9849d33b5718e2e": "Loslösen",
   "1d0c0c1419decff5": "Anheften",
   "7e902de2e09b5afc": "Wecken",
@@ -25802,5 +25801,6 @@
   "454bb336dd9f898e": "Zurück",
   "0cba1f5dd57f69fe": "Verstanden",
   "7fb7ec3e37bcad13": "Speichern fehlgeschlagen. Versuch es noch einmal.",
-  "d168aa43f84324d6": "Projekt und Basisbranch prüfen"
+  "d168aa43f84324d6": "Projekt und Basisbranch prüfen",
+  "dbffeb94bb6f66bb": "Anderes kopieren"
 }
