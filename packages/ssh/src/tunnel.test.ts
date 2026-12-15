@@ -944,7 +944,7 @@ describe("ssh tunnel scripts", () => {
             makeSuccessfulProcess(`hostname 127.0.0.1\nuser developer\nport 22\n`),
           );
         }
-        if (args.includes("-N")) {
+        if (args.includes("-L")) {
           return Effect.succeed(makeRunningProcess(() => undefined));
         }
         return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
