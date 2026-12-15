@@ -9977,3 +9977,4 @@ bd409cce88	take	Adapted Pi active-tool subagent guidance to Onicode Code Mode on
 68239d8575	take	fix(test): older-listing totals test no longer flakes when Git reads the folder late (#56769)
 8a7ec2a646	take	fix(test): preview typing test no longer flakes when the blur reaches the server late (#56776)
 d935d28541	take	Ported TanStack Router optional param routes in markdownLinks with PARAM_MATCHER_ATOM
+fad28598f2	take	Ported bare-name dash errors terminal link test
