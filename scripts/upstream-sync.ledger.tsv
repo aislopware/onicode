@@ -9670,3 +9670,4 @@ d74b36b35b	take	Drop finished awaited background commands on ACP wake turns pres
 314ce215a1	skip	Removed apps/mobile-nitro only; classic RN outbox persists uploaded IDs and restores safely
 011fbd0a82	take	Readable background work with watched PRs; updated useViewportValue, Capy tokens, setIdleTTL, CodeExecStop preservation, and 11-locale i18n
 e16f45617e	take	Ctrl+Tab recent-thread switcher without when:isDesktop, Capy styling, and 11-locale web i18n
+5f58713105	skip	Adopt-vs-Keep: kept Onicode stronger 4-level ownerDocument fallback & iframe test in ImageAnnotationOverlay/ExpandedImageDialog
