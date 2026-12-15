@@ -9308,3 +9308,4 @@ f37452af9b	take	Ported packages/shared/src/codexFileCitations.{ts,test.ts}; drop
 6d320717c8	take	perf(web): the command palette reuses cached thread search subjects (#55120)
 44c659c654	take	fix(web): pasting a Markdown list into a list item adds every item (#55131)
 effb07eab1	take	take-adapted: migrated ClaudeAdapterV2.test.ts to AdapterHarness + ClaudeQueryFake, omitted retired MCP Gateway/App/ToolSearch tests, preserved all 69 Onicode-only test blocks in ClaudeAdapterV2.onicode.test.ts (mock-soup-free via resolveSettings DI), de-allowlisted ClaudeAdapterV2.test.ts
+820ac892a5	take	perf(server): skip loading the previous run when paging workflow lists (#55128)
