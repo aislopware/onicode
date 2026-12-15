@@ -25837,5 +25837,8 @@
     "."
   ],
   "1b1204273b6c3308": "clima tempo chuva neve tempestade nuvens neblina barra lateral cenário céu",
-  "b3442ac0c72a41b3": "cidade localização clima previsão vpn barra lateral cenário"
+  "b3442ac0c72a41b3": "cidade localização clima previsão vpn barra lateral cenário",
+  "4664bc74668eba7f": "Pergunta",
+  "495fcf43280549d1": [["provider"], " precisa de uma resposta"],
+  "f2491d1cd8ba6272": "O agente precisa de uma resposta"
 }

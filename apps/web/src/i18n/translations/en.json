@@ -25530,5 +25530,8 @@
     "."
   ],
   "1b1204273b6c3308": "weather rain snow storm clouds fog climate sidebar scenery sky",
-  "b3442ac0c72a41b3": "city location weather forecast vpn sidebar scenery"
+  "b3442ac0c72a41b3": "city location weather forecast vpn sidebar scenery",
+  "4664bc74668eba7f": "Question",
+  "495fcf43280549d1": [["provider"], " needs an answer"],
+  "f2491d1cd8ba6272": "The agent needs an answer"
 }

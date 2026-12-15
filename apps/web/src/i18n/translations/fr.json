@@ -25960,5 +25960,8 @@
     "."
   ],
   "1b1204273b6c3308": "météo pluie neige orage nuages brouillard climat barre latérale décor ciel",
-  "b3442ac0c72a41b3": "ville lieu météo prévisions vpn barre latérale décor"
+  "b3442ac0c72a41b3": "ville lieu météo prévisions vpn barre latérale décor",
+  "4664bc74668eba7f": "Question",
+  "495fcf43280549d1": [["provider"], " attend une réponse"],
+  "f2491d1cd8ba6272": "L’agent attend une réponse"
 }

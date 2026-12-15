@@ -25853,5 +25853,8 @@
     "."
   ],
   "1b1204273b6c3308": "clima tiempo lluvia nieve tormenta nubes niebla barra lateral paisaje cielo",
-  "b3442ac0c72a41b3": "ciudad ubicación clima pronóstico vpn barra lateral paisaje"
+  "b3442ac0c72a41b3": "ciudad ubicación clima pronóstico vpn barra lateral paisaje",
+  "4664bc74668eba7f": "Pregunta",
+  "495fcf43280549d1": [["provider"], " necesita una respuesta"],
+  "f2491d1cd8ba6272": "El agente necesita una respuesta"
 }
