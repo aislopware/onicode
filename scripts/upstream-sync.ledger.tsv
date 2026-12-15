@@ -9416,3 +9416,4 @@ a6548bca90	take	Ported Antigravity ask_question label & turn-fold fixes and broa
 226bcfcacc	take	perf(shared): reuse compiled thread search queries across scanned rows (#55357)
 8076a0da1a	take	Dropped mobile-nitro files; adapted mobileThreadTitle to graphemeFloor+trimCutPrefix, mapped threadTitle helpers into client-runtime threadList.ts, and kept classic RN thread title menu
 2ddbef8858	take	Ported Boring sidebar manual project ordering preserving iconFallbacks, ~/icons, React Compiler memo guard, and desktop-only docs
+4d4d012f6e	take	Dropped mobile-nitro files (classic RN already handles inline videos); ported visitMarkdownLines indented-backtick paragraph fence fix with regression test

@@ -524,3 +524,13 @@ describe("absoluteFilePathMatches", () => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
   });
 });
+
+it("does not treat indented backticks inside a paragraph as an unclosed code fence", () => {
+  const markdown = [
+    "Paragraph start",
+    "    ```not-a-fence",
+    "",
+    "See [report](./report.md) after the paragraph.",
+  ].join("\n");
+  expect(extractMarkdownLinkHrefs(markdown)).toEqual(["./report.md"]);
+});
