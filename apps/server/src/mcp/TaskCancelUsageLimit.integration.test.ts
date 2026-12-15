@@ -204,6 +204,7 @@ const makeLayer = (
               const context = yield* Effect.context<R>();
               sweeps.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
             }),
+          kick: () => Effect.void,
         }),
         layerProjectionStore,
         ServerSettings.layerTest({ autoResumeLimitedThreads: true }),

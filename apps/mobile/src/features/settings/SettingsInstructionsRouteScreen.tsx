@@ -5,7 +5,6 @@ import {
   parseInstructionSections,
   splitInstructionsBySelection,
 } from "@onicode/client-runtime/instructions/share-sections";
-import { offersInstructions } from "@onicode/client-runtime/state/instructions";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -42,7 +41,7 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { useProject } from "../../state/entities";
 import { instructionsEnvironment } from "../../state/instructions";
-import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -73,7 +72,6 @@ interface InstructionsEditorGroupTarget {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
-  readonly supportsProfileSync: boolean;
   readonly serverProfileId: ProfileId | null;
   readonly projectId?: ProjectId;
   readonly projectTitle?: string;
@@ -113,29 +111,27 @@ export function SettingsInstructionsRouteScreen({
   const targets = pinned
     ? filter.availableTargets.filter((target) => target.environmentId === pinned.environmentId)
     : filter.selectedTargets;
-  const capable = targets.filter((target) => offersInstructions(target.serverConfig));
   const projectSelected = !pinned && filter.selectedProjectKey !== null;
   const selectedProject = projectSelected
     ? filter.projectGroups.find((group) => group.key === filter.selectedProjectKey)
     : undefined;
 
-  const environmentGroups: ReadonlyArray<InstructionsEditorGroupTarget> = capable.map((target) => ({
+  const environmentGroups: ReadonlyArray<InstructionsEditorGroupTarget> = targets.map((target) => ({
     key: `env:${target.environmentId}`,
     environmentId: target.environmentId,
     environmentLabel: target.label,
-    supportsProfileSync: offersProfileSync(target.serverConfig),
     serverProfileId: target.serverConfig.profileId ?? null,
   }));
 
   const projectGroups: ReadonlyArray<InstructionsEditorGroupTarget> = (
     pinnedProjectId !== undefined
-      ? capable.map((target) => ({
+      ? targets.map((target) => ({
           target,
           projectId: pinnedProjectId,
           projectTitle: pinnedProject?.title ?? gt`This project`,
         }))
       : (selectedProject?.members ?? []).flatMap((member) => {
-          const target = capable.find(
+          const target = targets.find(
             (entry) => entry.environmentId === member.project.environmentId,
           );
           return target === undefined
@@ -146,7 +142,6 @@ export function SettingsInstructionsRouteScreen({
     key: `project:${target.environmentId}:${projectId}`,
     environmentId: target.environmentId,
     environmentLabel: target.label,
-    supportsProfileSync: offersProfileSync(target.serverConfig),
     serverProfileId: target.serverConfig.profileId ?? null,
     projectId,
     projectTitle,
@@ -187,11 +182,9 @@ export function SettingsInstructionsRouteScreen({
       ? pinned
         ? gt`Connect to this environment to edit its instructions.`
         : gt`Use the filter above to select a connected environment.`
-      : capable.length === 0
-        ? gt`Update Onicode on this environment to keep instructions.`
-        : groups.length === 0
-          ? gt`Select a project with a checkout on a connected environment.`
-          : null;
+      : groups.length === 0
+        ? gt`Select a project with a checkout on a connected environment.`
+        : null;
 
   return (
     <SettingsScreen
@@ -240,14 +233,7 @@ function InstructionsTierGroup(props: {
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const {
-    environmentId,
-    environmentLabel,
-    supportsProfileSync,
-    serverProfileId,
-    projectId,
-    projectTitle,
-  } = props.group;
+  const { environmentId, environmentLabel, serverProfileId, projectId, projectTitle } = props.group;
   const [localWritten, setLocalWritten] =
     useState<InstructionsWritten<AgentInstructionsEntry> | null>(null);
   const [sharedWritten, setSharedWritten] =
@@ -274,13 +260,12 @@ function InstructionsTierGroup(props: {
       : null,
   );
   const profileSyncStatusQuery = useEnvironmentQuery(
-    supportsProfileSync ? profileSyncEnvironment.status({ environmentId, input: {} }) : null,
+    profileSyncEnvironment.status({ environmentId, input: {} }),
   );
   const isJoinedToProfile =
-    supportsProfileSync &&
-    (profileSyncStatusQuery.data !== null
+    profileSyncStatusQuery.data !== null
       ? profileSyncStatusQuery.data.profileId !== null
-      : serverProfileId !== null);
+      : serverProfileId !== null;
   const emptyRepoEntry = useMemo<SyncedInstructionsEntry | undefined>(
     () =>
       projectId === undefined

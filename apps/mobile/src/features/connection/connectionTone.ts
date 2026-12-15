@@ -29,9 +29,9 @@ export function connectionTone(
       };
     case "unsupported":
       return {
-        label: resolve(msg("Client not supported")),
-        pillClassName: "bg-subtle",
-        textClassName: "text-foreground-secondary",
+        label: resolve(msg("Version mismatch")),
+        pillClassName: "bg-danger",
+        textClassName: "text-danger-foreground",
       };
     case "error":
       return {

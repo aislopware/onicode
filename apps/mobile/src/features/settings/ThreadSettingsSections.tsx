@@ -28,7 +28,7 @@ import {
   mobilePreferencesAtom,
   saveMobilePreferences,
 } from "../../state/preferences";
-import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
@@ -127,7 +127,6 @@ export function SettingsLabsRouteScreen() {
         <MachineBetaSection
           title={gt`Thread groups`}
           icon="square.grid.2x2"
-          capability="threadGroups"
           setting="threadGroupsEnabled"
           description={
             Platform.OS === "ios"
@@ -188,9 +187,7 @@ export function AutoSettleSettingsRows(props: {
   const projectMembers = projectSelected
     ? (selectedProject?.members.map((member) => member.project) ?? [])
     : null;
-  const profileSyncIds = selectedTargets
-    .filter((target) => offersProfileSync(target.serverConfig))
-    .map((target) => target.environmentId);
+  const profileSyncIds = selectedTargets.map((target) => target.environmentId);
   const rawProfileIds = useAtomValue(
     profileSyncEnvironment.environmentProfileIdMapAtom(profileSyncIds),
   );
@@ -415,7 +412,7 @@ function MachineBetaSection({
 }: {
   readonly title: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability?: "fastWorktreeCheckout" | "threadGroups";
+  readonly capability?: "fastWorktreeCheckout";
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {

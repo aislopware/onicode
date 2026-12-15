@@ -1,7 +1,9 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
   MEMORY_BODY_MAX_BYTES,
   MEMORY_DESCRIPTION_MAX_LENGTH,
   MEMORY_TITLE_MAX_LENGTH,
+  type ManagedPolicySummary,
   type MemoryScopeId,
   type ProfileId,
   type ProfileMemberId,
@@ -10,12 +12,14 @@ import {
   type ProjectSettingsOverrides,
   type ScheduledTaskId,
   type ServerSettings,
+  isManagedSettingPath,
 } from "@onicode/contracts";
 import { findSecret, singleLine, stripInvisible } from "@onicode/shared/memoryText";
 import { extractPromotableRepoOverrides } from "@onicode/shared/projectSettings";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import type * as Semaphore from "effect/Semaphore";
 
@@ -27,6 +31,11 @@ import {
   computeExecHash,
   decodeEntryJsonPayload,
   encodeEntryJsonPayload,
+  isClassBApprovalTarget,
+  isEntryMachineOverridden,
+  policyPathsForEntry,
+  sanitizeMcpProjectOverrideForSync,
+  splitServerSettingsForSync,
 } from "./ProfileProjector.ts";
 
 const DEFAULT_BACKFILL_CHUNK_SIZE = 50;
@@ -41,7 +50,8 @@ export type BackfillCursorKind =
   | "skill"
   | "theme"
   | "keybinding"
-  | "schedule";
+  | "schedule"
+  | "drift-reconcile";
 
 export function backfillCursorKey(
   kind: BackfillCursorKind,
@@ -882,6 +892,31 @@ export const backfillRepoSettings = Effect.fn("ProfileBackfill.backfillRepoSetti
         }
       }
 
+      if (promoted.promotedExec.mcpServers !== undefined) {
+        for (const [serverName, rawOverride] of Object.entries(promoted.promotedExec.mcpServers)) {
+          const sanitized = sanitizeMcpProjectOverrideForSync(rawOverride);
+          if (sanitized === null) continue;
+          const execKey = `${input.repoScopeKey}/mcp/${serverName}`;
+          const existing = yield* input.ledger
+            .getEntry("repo-exec", execKey)
+            .pipe(Effect.mapError(toStorageError("getExistingRepoMcpExec")));
+          if (existing === null) {
+            const encoded = encodeEntryJsonPayload(sanitized);
+            batch.push({ ns: "repo-exec", key: execKey, value: encoded });
+            selfApprovals.push({
+              ns: "repo-exec",
+              key: execKey,
+              payload: sanitized,
+              encoded,
+            });
+          } else if (existing.deleted > 0) {
+            tombstoned += 1;
+          } else {
+            present += 1;
+          }
+        }
+      }
+
       if (batch.length > 0) {
         const wallNowMs = yield* Clock.currentTimeMillis;
         const nowIso = DateTime.formatIso(DateTime.makeUnsafe(wallNowMs));
@@ -920,4 +955,377 @@ export const backfillRepoSettings = Effect.fn("ProfileBackfill.backfillRepoSetti
   yield* emitBackfillCount("settings", "tombstoned", tombstoned);
 
   return { authored, present, tombstoned } satisfies BackfillRepoSettingsResult;
+});
+
+export interface ReconcileLocalDriftInput {
+  readonly profileId: ProfileId;
+  readonly localMemberId: ProfileMemberId;
+  readonly ledger: ProfileLedger["Service"];
+  readonly signPrivDer: Uint8Array;
+  readonly publishSemaphore: Semaphore.Semaphore;
+  readonly getServerSettings?: () => Effect.Effect<ServerSettings, ProfileSyncError>;
+  readonly readRawUserSettings?: () => Effect.Effect<
+    Readonly<Record<string, unknown>> | undefined,
+    ProfileSyncError
+  >;
+  readonly managedDefaults?: ServerSettings | undefined;
+  readonly preserveProviderPools?: (input: {
+    readonly outgoingPools: unknown;
+    readonly existingLedgerPools: unknown;
+  }) => Effect.Effect<unknown, ProfileSyncError>;
+  readonly listLocalScheduleIds?: () => Effect.Effect<ReadonlySet<string>, ProfileSyncError>;
+  readonly managedPolicySummary?: ManagedPolicySummary | undefined;
+  readonly force?: boolean;
+}
+
+export interface ReconcileLocalDriftResult {
+  readonly publishedSettings: number;
+  readonly tombstonedSettings: number;
+  readonly tombstonedSchedules: number;
+  readonly scheduleBreakerBlocked: boolean;
+  readonly scheduleScanSucceeded: boolean;
+}
+
+const driftMetricNs = (
+  ns: string,
+): "settings" | "favorites" | "model_pref" | "provider" | "schedule" | "other" => {
+  switch (ns) {
+    case "settings":
+      return "settings";
+    case "model-favorite":
+      return "favorites";
+    case "model-pref":
+      return "model_pref";
+    case "provider":
+      return "provider";
+    case "schedule":
+      return "schedule";
+    default:
+      return "other";
+  }
+};
+
+/**
+ * Three-way anti-entropy reconciler: publishes genuine unpublished local Class A edits when the
+ * ledger matches the last applied/authored hash, and tombstones orphaned self-owned schedules
+ * behind an empty-store mass-delete circuit breaker.
+ */
+export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrift")(function* (
+  input: ReconcileLocalDriftInput,
+) {
+  const settingsCursorKey = backfillCursorKey("drift-reconcile", input.profileId, "v1");
+  const scheduleCursorKey = backfillCursorKey("drift-reconcile", input.profileId, "schedules-v1");
+  const runSettingsDrift =
+    input.force === true ||
+    (yield* input.ledger
+      .getCursor(settingsCursorKey)
+      .pipe(Effect.mapError(toStorageError("getDriftReconcileCursor")))) === 0;
+  const runScheduleDrift =
+    input.force === true ||
+    (yield* input.ledger
+      .getCursor(scheduleCursorKey)
+      .pipe(Effect.mapError(toStorageError("getScheduleDriftReconcileCursor")))) === 0;
+  if (!runSettingsDrift && !runScheduleDrift) {
+    return {
+      publishedSettings: 0,
+      tombstonedSettings: 0,
+      tombstonedSchedules: 0,
+      scheduleBreakerBlocked: false,
+      scheduleScanSucceeded: false,
+    } satisfies ReconcileLocalDriftResult;
+  }
+
+  let publishedSettings = 0;
+  let tombstonedSettings = 0;
+  let tombstonedSchedules = 0;
+  let scheduleBreakerBlocked = false;
+  let settingsScanSucceeded = false;
+  let scheduleScanSucceeded = false;
+
+  const isLocked = (ns: string, key: string): boolean => {
+    if (input.managedPolicySummary === undefined) return false;
+    return policyPathsForEntry(ns, key).some((path) =>
+      isManagedSettingPath(input.managedPolicySummary!, path),
+    );
+  };
+
+  yield* input.publishSemaphore.withPermits(1)(
+    Effect.gen(function* () {
+      // Read ledger state INSIDE publishSemaphore so concurrent peer syncs cannot slip between
+      // snapshot inspection and batch authoring.
+      const overridesList = yield* input.ledger
+        .listMachineOverrideKeys()
+        .pipe(Effect.mapError(toStorageError("listOverridesForDriftReconcile")));
+      const machineOverrideKeys = new Set(overridesList.map((row) => `${row.ns}/${row.key}`));
+      const appliedHashesList = yield* input.ledger
+        .listAppliedProjectionHashes()
+        .pipe(Effect.mapError(toStorageError("listAppliedHashesForDriftReconcile")));
+      const appliedByKey = new Map(appliedHashesList.map((row) => [`${row.ns}/${row.key}`, row]));
+      const allEntries = yield* input.ledger
+        .listEntries()
+        .pipe(Effect.mapError(toStorageError("listEntriesForDriftReconcile")));
+      const entriesByNsKey = new Map(
+        allEntries.map((entry) => [`${entry.ns}/${entry.key}`, entry]),
+      );
+
+      const batch: Array<AuthorBatchItem> = [];
+      const metricEvents: Array<{
+        readonly ns: ReturnType<typeof driftMetricNs>;
+        readonly action: "published" | "tombstoned";
+      }> = [];
+
+      if (runSettingsDrift && input.getServerSettings !== undefined) {
+        const localSettingsRes = yield* Effect.result(input.getServerSettings());
+        if (localSettingsRes._tag === "Success") {
+          settingsScanSucceeded = true;
+          const localSettings = localSettingsRes.success;
+          const rawStoredSettings =
+            input.readRawUserSettings !== undefined
+              ? yield* input.readRawUserSettings().pipe(Effect.orElseSucceed(() => undefined))
+              : undefined;
+          const managedDefaults = input.managedDefaults ?? DEFAULT_SERVER_SETTINGS;
+          const defaultItems = new Map(
+            splitServerSettingsForSync(DEFAULT_SERVER_SETTINGS).map((item) => [
+              `${item.ns}/${item.key}`,
+              canonicalizeJson(item.payload),
+            ]),
+          );
+          // Skip any key whose value came solely from an unlocked ManagedPolicy default (absent from
+          // raw user settings.json), so drift reconcile never leaks policy defaults into the ledger.
+          const policyDefaultOmittedKeys = new Set<string>();
+          if (input.managedDefaults !== undefined) {
+            for (const key of Object.keys(DEFAULT_SERVER_SETTINGS)) {
+              const typedKey = key as keyof ServerSettings;
+              const presentInRaw =
+                rawStoredSettings !== undefined &&
+                Object.hasOwn(rawStoredSettings, key) &&
+                rawStoredSettings[key] !== undefined;
+              if (
+                !presentInRaw &&
+                !Equal.equals(managedDefaults[typedKey], DEFAULT_SERVER_SETTINGS[typedKey])
+              ) {
+                policyDefaultOmittedKeys.add(key);
+              }
+            }
+          }
+          const allLocalItems = splitServerSettingsForSync(localSettings);
+          const localPresentKeys = new Set<string>(
+            allLocalItems.map((item) => `${item.ns}/${item.key}`),
+          );
+          const localItems = allLocalItems.filter((item) => {
+            if (item.ns === "settings" && policyDefaultOmittedKeys.has(item.key)) return false;
+            if (
+              item.ns === "settings" &&
+              item.key.startsWith("sourceControlHost.") &&
+              policyDefaultOmittedKeys.has("sourceControlHosts")
+            ) {
+              return false;
+            }
+            if (item.ns === "model-favorite" && policyDefaultOmittedKeys.has("favorites")) {
+              return false;
+            }
+            if (
+              item.ns === "model-pref" &&
+              policyDefaultOmittedKeys.has("providerModelPreferences")
+            ) {
+              return false;
+            }
+            if (item.ns === "provider" && policyDefaultOmittedKeys.has("providerInstances")) {
+              return false;
+            }
+            return true;
+          });
+
+          for (const item of localItems) {
+            if (isClassBApprovalTarget(item.ns, item.key)) continue;
+            if (
+              item.ns !== "settings" &&
+              item.ns !== "model-favorite" &&
+              item.ns !== "model-pref" &&
+              item.ns !== "provider"
+            ) {
+              continue;
+            }
+            const composite = `${item.ns}/${item.key}`;
+            localPresentKeys.add(composite);
+            if (isEntryMachineOverridden(machineOverrideKeys, item.ns, item.key)) continue;
+            if (isLocked(item.ns, item.key)) continue;
+
+            const existing = entriesByNsKey.get(composite);
+            let outgoingPayload = item.payload;
+            if (
+              item.ns === "settings" &&
+              item.key === "providerPools" &&
+              existing !== undefined &&
+              existing.deleted === 0 &&
+              input.preserveProviderPools !== undefined
+            ) {
+              outgoingPayload = yield* input
+                .preserveProviderPools({
+                  outgoingPools: item.payload,
+                  existingLedgerPools: decodeEntryJsonPayload(existing.value),
+                })
+                .pipe(Effect.orElseSucceed(() => item.payload));
+            }
+            const canonicalLocal = canonicalizeJson(outgoingPayload);
+
+            if (existing === undefined || existing.deleted > 0) {
+              // Publish absent non-default settings, favorites, model-prefs, or provider entries.
+              const defaultCanonical = defaultItems.get(composite);
+              const isNonDefault =
+                defaultCanonical === undefined || canonicalLocal !== defaultCanonical;
+              if (existing === undefined && isNonDefault) {
+                batch.push({
+                  ns: item.ns,
+                  key: item.key,
+                  value: encodeEntryJsonPayload(outgoingPayload),
+                });
+                publishedSettings += 1;
+                metricEvents.push({ ns: driftMetricNs(item.ns), action: "published" });
+              }
+              continue;
+            }
+
+            const existingPayload = decodeEntryJsonPayload(existing.value);
+            const existingCanonical = canonicalizeJson(existingPayload);
+            if (existingCanonical === canonicalLocal) continue;
+
+            // Legacy 0.40.0 `provider` entries omit `desiredEnabled`: only the originating member
+            // may backfill `desiredEnabled` so a passive receiver where the driver defaulted off
+            // never publishes `desiredEnabled: false` over the creator's active provider.
+            const isLegacyProviderUpgrade =
+              item.ns === "provider" &&
+              (existingPayload === null ||
+                typeof existingPayload !== "object" ||
+                !("desiredEnabled" in existingPayload));
+            if (isLegacyProviderUpgrade && existing.originMemberId !== input.localMemberId) {
+              continue;
+            }
+
+            // Only publish when this machine authored the current head OR already applied it,
+            // so a stale peer never clobbers another member's newer unapplied remote edit.
+            const applied = appliedByKey.get(composite);
+            const ownedOrAppliedHead =
+              existing.originMemberId === input.localMemberId ||
+              (applied !== undefined && applied.entryId === existing.entryId);
+            if (!ownedOrAppliedHead) continue;
+
+            batch.push({
+              ns: item.ns,
+              key: item.key,
+              value: encodeEntryJsonPayload(outgoingPayload),
+            });
+            publishedSettings += 1;
+            metricEvents.push({ ns: driftMetricNs(item.ns), action: "published" });
+          }
+
+          // Reconcile local removals of self-authored favorites / model-prefs made before settings choke point.
+          for (const entry of allEntries) {
+            if (entry.deleted > 0) continue;
+            if (entry.ns !== "model-favorite" && entry.ns !== "model-pref") continue;
+            const composite = `${entry.ns}/${entry.key}`;
+            if (localPresentKeys.has(composite)) continue;
+            if (isEntryMachineOverridden(machineOverrideKeys, entry.ns, entry.key)) continue;
+            if (isLocked(entry.ns, entry.key)) continue;
+            if (entry.originMemberId !== input.localMemberId) continue;
+            // Only tombstone if the local collection is explicitly populated (never wipe on empty default
+            // or when values came from an unlocked ManagedPolicy default absent from raw settings.json).
+            if (
+              entry.ns === "model-favorite" &&
+              (policyDefaultOmittedKeys.has("favorites") ||
+                Equal.equals(localSettings.favorites, DEFAULT_SERVER_SETTINGS.favorites))
+            ) {
+              continue;
+            }
+            if (
+              entry.ns === "model-pref" &&
+              (policyDefaultOmittedKeys.has("providerModelPreferences") ||
+                Equal.equals(
+                  localSettings.providerModelPreferences,
+                  DEFAULT_SERVER_SETTINGS.providerModelPreferences,
+                ))
+            ) {
+              continue;
+            }
+            batch.push({ ns: entry.ns, key: entry.key, value: null, deleted: 1 });
+            tombstonedSettings += 1;
+            metricEvents.push({ ns: driftMetricNs(entry.ns), action: "tombstoned" });
+          }
+        }
+      }
+
+      if (runScheduleDrift && input.listLocalScheduleIds !== undefined) {
+        const liveIdsRes = yield* Effect.result(input.listLocalScheduleIds());
+        if (liveIdsRes._tag === "Success") {
+          scheduleScanSucceeded = true;
+          const liveIds = liveIdsRes.success;
+          const prefix = `${input.localMemberId}/`;
+          const selfLiveSchedules = allEntries.filter(
+            (entry) =>
+              entry.ns === "schedule" &&
+              entry.deleted === 0 &&
+              entry.originMemberId === input.localMemberId &&
+              entry.key.startsWith(prefix),
+          );
+          const orphaned = selfLiveSchedules.filter(
+            (entry) => !liveIds.has(entry.key.slice(prefix.length)),
+          );
+          if (orphaned.length > 0) {
+            // Protect against an empty/unloaded schedule DB wiping any fleet schedule replicas.
+            const looksLikeEmptyStoreWipe = liveIds.size === 0 && selfLiveSchedules.length >= 1;
+            if (looksLikeEmptyStoreWipe) {
+              scheduleBreakerBlocked = true;
+              yield* FeatureMetrics.count(FeatureMetrics.profileSyncDriftRepaired, {
+                ns: "schedule",
+                action: "breaker_blocked",
+              });
+            } else {
+              for (const entry of orphaned) {
+                batch.push({ ns: "schedule", key: entry.key, value: null, deleted: 1 });
+                tombstonedSchedules += 1;
+                metricEvents.push({ ns: "schedule", action: "tombstoned" });
+              }
+            }
+          }
+        }
+      }
+
+      if (batch.length > 0) {
+        const wallNowMs = yield* Clock.currentTimeMillis;
+        yield* input.ledger
+          .authorBatch({
+            items: batch,
+            wallNowMs,
+            signPrivDer: input.signPrivDer,
+          })
+          .pipe(Effect.mapError(toStorageError("authorDriftReconcileBatch")));
+        for (const ev of metricEvents) {
+          yield* FeatureMetrics.count(FeatureMetrics.profileSyncDriftRepaired, {
+            ns: ev.ns,
+            action: ev.action,
+          });
+        }
+      }
+    }),
+  );
+
+  const doneAtMs = Math.max(1, yield* Clock.currentTimeMillis);
+  if (runSettingsDrift && settingsScanSucceeded) {
+    yield* input.ledger
+      .setCursor(settingsCursorKey, doneAtMs)
+      .pipe(Effect.mapError(toStorageError("setDriftReconcileCursor")));
+  }
+  if (runScheduleDrift && scheduleScanSucceeded && !scheduleBreakerBlocked) {
+    yield* input.ledger
+      .setCursor(scheduleCursorKey, doneAtMs)
+      .pipe(Effect.mapError(toStorageError("setScheduleDriftReconcileCursor")));
+  }
+
+  return {
+    publishedSettings,
+    tombstonedSettings,
+    tombstonedSchedules,
+    scheduleBreakerBlocked,
+    scheduleScanSucceeded,
+  } satisfies ReconcileLocalDriftResult;
 });

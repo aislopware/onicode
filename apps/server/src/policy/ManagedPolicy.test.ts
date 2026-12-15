@@ -512,4 +512,159 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         }
       }),
   );
+
+  it.effect(
+    "ignores retired secretProviders policy entries, keeps whole-object cloudSpeechCredentials valid, and disables entities whose sub-paths held retired secret references",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              secretProviders: {
+                value: {
+                  corp: { kind: "bitwarden", label: "Corp" },
+                },
+                locked: true,
+              },
+              "cloudSpeechCredentials.openai": {
+                value: { provider: "corp", reference: "bw://1111/password" },
+                locked: true,
+              },
+              responseStreamingMode: {
+                value: "turn",
+                locked: true,
+              },
+            },
+          }),
+        );
+        assert.deepEqual(policy.summary?.lockedSettings, ["responseStreamingMode"]);
+
+        // Whole-object cloudSpeechCredentials with a legacy reference replaces the key with ""
+        // so CloudSpeechCredentials' required-key schema round-trips without crashing startup.
+        const wholeVoice = yield* loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              cloudSpeechCredentials: {
+                value: {
+                  openai: { provider: "corp", reference: "bw://voice/password" },
+                  xai: "",
+                  openrouter: "",
+                  elevenlabs: "",
+                },
+                locked: true,
+              },
+            },
+          }),
+        );
+        assert.deepEqual(wholeVoice.summary?.lockedSettings, ["cloudSpeechCredentials"]);
+        assert.equal(
+          wholeVoice.settings.applyLocks(DEFAULT_SERVER_SETTINGS).cloudSpeechCredentials.openai,
+          "",
+        );
+
+        // Managed provider instance with a retired env reference fails closed (`enabled: false`).
+        const managedProvider = yield* loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              "providerInstances.codex": {
+                value: {
+                  driver: "codex",
+                  enabled: true,
+                  environment: [
+                    {
+                      name: "OPENAI_API_KEY",
+                      value: "",
+                      sensitive: true,
+                      secret: { provider: "corp", reference: "bw://codex/password" },
+                    },
+                  ],
+                },
+                locked: true,
+              },
+            },
+          }),
+        );
+        const appliedProvider = managedProvider.settings.applyLocks(DEFAULT_SERVER_SETTINGS);
+        assert.strictEqual(
+          appliedProvider.providerInstances[ProviderInstanceId.make("codex")]?.enabled,
+          false,
+        );
+        assert.deepEqual(
+          appliedProvider.providerInstances[ProviderInstanceId.make("codex")]?.environment,
+          [],
+        );
+
+        // Sibling locked sourceControlHosts.github.hosts + tokens with a legacy ref patches the
+        // ancestor entry in place (no round-trip startup crash) and overrides explicit enabled: true.
+        const siblingSourceControl = yield* loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              "sourceControlHosts.github.hosts": {
+                value: { "github.com": { account: "acme-bot", enabled: true } },
+                locked: true,
+              },
+              "sourceControlHosts.github.tokens": {
+                value: {
+                  "github.com": { provider: "corp", reference: "op://Corp/GitHub/token" },
+                },
+                locked: true,
+              },
+            },
+          }),
+        );
+        const appliedGithub = siblingSourceControl.settings.applyLocks(DEFAULT_SERVER_SETTINGS)
+          .sourceControlHosts.github as {
+          readonly hosts?: Record<
+            string,
+            { readonly account?: string; readonly enabled?: boolean }
+          >;
+          readonly tokens?: Record<string, string>;
+        };
+        assert.strictEqual(appliedGithub.hosts?.["github.com"]?.account, "acme-bot");
+        assert.strictEqual(appliedGithub.hosts?.["github.com"]?.enabled, false);
+        assert.deepEqual(appliedGithub.tokens, {});
+
+        // Sibling parent + sub-path legacy reference + explicit enabled: true (in either order)
+        // forces enabled: false without crashing managed-policy round-trip.
+        const explicitEnabled = yield* loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              "textGenerators.fast.enabled": {
+                value: true,
+                locked: true,
+              },
+              "textGenerators.fast": {
+                value: {
+                  kind: "openaiCompatible",
+                  baseUrl: "https://api.openai.com/v1",
+                  apiKey: "",
+                  enabled: true,
+                },
+                locked: true,
+              },
+              "textGenerators.fast.apiKey": {
+                value: { provider: "corp", reference: "op://Corp/OpenAI/key" },
+                locked: true,
+              },
+            },
+          }),
+        );
+        const appliedFast =
+          explicitEnabled.settings.applyLocks(DEFAULT_SERVER_SETTINGS).textGenerators[
+            ProviderInstanceId.make("fast")
+          ];
+        assert.strictEqual(appliedFast?.enabled, false);
+        assert.strictEqual(appliedFast?.apiKey, "");
+      }),
+  );
 });

@@ -33,7 +33,7 @@ import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useEnvironmentPresentation } from "../../state/presentation";
-import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -54,7 +54,6 @@ export function SettingsEnvironmentSkillsRouteScreen({
   const insets = useSafeAreaInsets();
   const { presentation } = useEnvironmentPresentation(route.params.environmentId);
   const connected = presentation?.connection.phase === "connected";
-  const supported = presentation?.serverConfig?.environment.capabilities.skills === true;
   const scrollRef = useRef<ScrollViewInstance>(null);
   return (
     <SettingsScreen title={gt`Skills`}>
@@ -69,10 +68,6 @@ export function SettingsEnvironmentSkillsRouteScreen({
         {!connected ? (
           <Text className="px-2 text-base text-foreground-muted">
             <T>Connect to the environment first.</T>
-          </Text>
-        ) : !supported ? (
-          <Text className="px-2 text-base text-foreground-muted">
-            <T>Update Onicode on this environment to manage skills there.</T>
           </Text>
         ) : (
           <Skills
@@ -114,7 +109,7 @@ function Skills({
   const gt = useGT();
   const navigation = useNavigation();
   const { presentation } = useEnvironmentPresentation(environmentId);
-  const syncCapable = offersProfileSync(presentation?.serverConfig);
+  const syncCapable = presentation?.serverConfig != null;
   const pendingQuery = useEnvironmentQuery(
     syncCapable ? profileSyncEnvironment.pendingApprovals({ environmentId, input: {} }) : null,
   );

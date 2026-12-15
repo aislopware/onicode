@@ -166,7 +166,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
       label: "Test",
       platform: { os: "linux", arch: "x64" },
       serverVersion: "0.0.0",
-      capabilities: { repositoryIdentity: false },
+      capabilities: {},
     },
   });
   const layerSeed = Layer.effectDiscard(

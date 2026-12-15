@@ -17,7 +17,6 @@ import {
   PluginStagingId,
   type PluginSummary,
   ProjectId,
-  OrchestratorMcpFailure,
   ProviderInstanceId,
   ProviderTurnId,
   RunId,
@@ -983,8 +982,8 @@ it.effect("runs any tool that takes a linked environment there", () =>
       });
       expect(cliRead.isError).toBe(false);
       expect((yield* Ref.get(seen)).reads).toEqual([
-        { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "messages" },
-        { beforePosition: Number.MAX_SAFE_INTEGER, limit: 10, view: "messages" },
+        { beforePosition: Number.POSITIVE_INFINITY, limit: 10, view: "messages" },
+        { beforePosition: Number.POSITIVE_INFINITY, limit: 10, view: "messages" },
         { afterPosition: -1, limit: 10, view: "messages" },
       ]);
 
@@ -1067,148 +1066,25 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-const refusedRead = (message: string) =>
-  new OrchestratorMcpFailure({ code: "invalid_request", message });
+it("strips caller-local notifyOnCompletion before forwarding oni_thread_launch", () => {
+  const plainInput = {
+    message: "Run tests",
+    title: "Run tests",
+    notifyOnCompletion: true,
+  };
+  expect(PeerForwarding.stripLocalLaunchOptions(plainInput)).toEqual({
+    message: "Run tests",
+    title: "Run tests",
+  });
+  // Caller's input object stays untouched so afterForwarding still sees notifyOnCompletion.
+  expect(plainInput.notifyOnCompletion).toBe(true);
 
-it.effect.each([
-  {
-    tool: "oni_thread_launch",
-    argument: "generateTitle",
-    retry: PeerForwarding.launchOrRetryWithoutGeneratedTitle,
-    without: { message: "Fix the build", title: "Fix build" },
-  },
-  {
-    tool: "oni_thread_interrupt",
-    argument: "cancelQueued",
-    retry: PeerForwarding.interruptOrRetryWithoutCancelQueued,
-    without: { threadId: "thread:box", stop: true },
-  },
-  {
-    tool: "oni_thread_read",
-    argument: "acknowledge",
-    retry: PeerForwarding.readOrRetryWithoutAcknowledge,
-    without: { threadId: "thread:box", limit: 20 },
-  },
-  {
-    tool: "oni_thread_import",
-    argument: "toolOverrides",
-    retry: PeerForwarding.importOrRetryWithoutToolOverrides,
-    without: { projectId: "project:box", title: "Flaky login test", messages: [] },
-  },
-])("$tool goes without $argument when the peer refuses it", ({ tool, argument, retry, without }) =>
-  Effect.gen(function* () {
-    const sent: Array<unknown> = [];
-    const olderPeer = (args: unknown): Effect.Effect<string, OrchestratorMcpFailure> => {
-      sent.push(args);
-      return argument in (args as object)
-        ? Effect.fail(
-            new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: `Invalid parameters for tool '${tool}': Unknown argument "${argument}". Accepted arguments: message, title.`,
-            }),
-          )
-        : Effect.succeed("sent");
-    };
-    const params = { ...without, [argument]: true };
-
-    expect(yield* retry(olderPeer, params)).toBe("sent");
-    expect(sent).toEqual([params, without]);
-  }),
-);
-
-it.effect("strips caller-local notifyOnCompletion before forwarding oni_thread_launch", () =>
-  Effect.gen(function* () {
-    const sent: Array<unknown> = [];
-    const olderPeer = (args: unknown): Effect.Effect<string, OrchestratorMcpFailure> => {
-      sent.push(args);
-      if ("notifyOnCompletion" in (args as object)) {
-        return Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message:
-              "Invalid parameters for tool 'oni_thread_launch': Unknown argument \"notifyOnCompletion\". Accepted arguments: message, title.",
-          }),
-        );
-      }
-      if ("generateTitle" in (args as object)) {
-        return Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message:
-              "Invalid parameters for tool 'oni_thread_launch': Unknown argument \"generateTitle\". Accepted arguments: message, title.",
-          }),
-        );
-      }
-      return Effect.succeed("sent");
-    };
-
-    const plainInput = {
-      message: "Run tests",
-      title: "Run tests",
-      notifyOnCompletion: true,
-    };
-    expect(yield* PeerForwarding.launchOrRetryWithoutGeneratedTitle(olderPeer, plainInput)).toBe(
-      "sent",
-    );
-    // Caller's input object stays untouched so afterForwarding still sees notifyOnCompletion.
-    expect(plainInput.notifyOnCompletion).toBe(true);
-    expect(sent).toEqual([{ message: "Run tests", title: "Run tests" }]);
-
-    sent.length = 0;
-    const withTitleInput = {
-      message: "Fix build",
-      title: "Fix build",
-      generateTitle: true,
-      notifyOnCompletion: true,
-    };
-    expect(
-      yield* PeerForwarding.launchOrRetryWithoutGeneratedTitle(olderPeer, withTitleInput),
-    ).toBe("sent");
-    expect(withTitleInput.notifyOnCompletion).toBe(true);
-    expect(sent).toEqual([
-      { message: "Fix build", title: "Fix build", generateTitle: true },
-      { message: "Fix build", title: "Fix build" },
-    ]);
-  }),
-);
-
-it.effect("fails a read that must not acknowledge on a peer without acknowledge", () =>
-  Effect.gen(function* () {
-    const sent: Array<unknown> = [];
-    const olderPeer = (args: unknown): Effect.Effect<string, OrchestratorMcpFailure> => {
-      sent.push(args);
-      return Effect.fail(
-        refusedRead(
-          `Invalid parameters for tool 'oni_thread_read': Unknown arguments "beforePosition", "acknowledge". Accepted arguments: threadId, limit.`,
-        ),
-      );
-    };
-    const params = { threadId: "thread:box", limit: 20, acknowledge: false };
-
-    const failure = yield* PeerForwarding.readOrRetryWithoutAcknowledge(olderPeer, params).pipe(
-      Effect.flip,
-    );
-
-    expect(failure.code).toBe("peer_too_old");
-    expect(sent).toEqual([params]);
-  }),
-);
-
-it("asks a peer for the newest page only on a cursorless timeline read", () => {
-  const read = { threadId: "thread:box-auto", limit: 35 };
-  expect(
-    [
-      {},
-      { afterPosition: -1 },
-      { beforePosition: 3 },
-      { itemId: "item-1", textOffset: 20_000 },
-    ].map((cursor) => PeerForwarding.newestPage("oni_thread_read", { ...read, ...cursor })),
-  ).toEqual([
-    { ...read, beforePosition: Number.MAX_SAFE_INTEGER },
-    undefined,
-    undefined,
-    undefined,
-  ]);
+  const withoutFlag = {
+    message: "Fix build",
+    title: "Fix build",
+    generateTitle: true,
+  };
+  expect(PeerForwarding.stripLocalLaunchOptions(withoutFlag)).toBe(withoutFlag);
 });
 
 const remotePluginSurfaces = {
@@ -1364,7 +1240,6 @@ const makeBoxPluginMock = () =>
         rescanNative: Effect.succeed({ plugins: [], native: [] }),
         importNative: () => Effect.die("unused importNative"),
         setShareWithMachines: () => Effect.die("unused setShareWithMachines"),
-        clearRemovedSecretProviderReferences: () => Effect.succeed(0),
         exportSyncablePlugin: () => Effect.die("unused exportSyncablePlugin"),
         applyApprovedSyncedPlugin: () => Effect.die("unused applyApprovedSyncedPlugin"),
         removeSyncedPlugin: () => Effect.die("unused removeSyncedPlugin"),
@@ -1419,7 +1294,6 @@ const layerUnusedPluginService = Layer.succeed(
     rescanNative: Effect.succeed({ plugins: [], native: [] }),
     importNative: () => Effect.die("unused PluginService.importNative"),
     setShareWithMachines: () => Effect.die("unused PluginService.setShareWithMachines"),
-    clearRemovedSecretProviderReferences: () => Effect.succeed(0),
     exportSyncablePlugin: () => Effect.die("unused PluginService.exportSyncablePlugin"),
     applyApprovedSyncedPlugin: () => Effect.die("unused PluginService.applyApprovedSyncedPlugin"),
     removeSyncedPlugin: () => Effect.die("unused PluginService.removeSyncedPlugin"),
@@ -1808,78 +1682,6 @@ it.effect(
             id: "kit",
           }),
         ).toMatchObject({ code: "capability_denied" });
-        expect(yield* Ref.get(host.cards)).toEqual([]);
-      }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect(
-  "fails with peer_too_old before showing a card on older peers while settings-only plugin updates still work",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const oldBoxPlugins = yield* makeBoxPluginMock();
-        // Pre-install one plugin so settings-only oni_plugin_update can toggle it on an older peer.
-        yield* Ref.set(oldBoxPlugins.installed, {
-          id: PluginId.make("kit"),
-          name: "kit",
-          version: "1.0.0",
-          format: "claude",
-          source: { type: "git", url: "https://example.com/kit.git" },
-          enabled: true,
-          surfaces: remotePluginSurfaces,
-          mcpServerNames: [],
-          executables: [],
-          userConfigFields: [],
-          userConfig: {},
-          missingConfig: [],
-          warnings: [],
-          installedAt: "2026-12-08T00:00:00.000Z",
-          updatedAt: "2026-12-08T00:00:00.000Z",
-        });
-        const oldBoxDescriptor = descriptorOf("environment-old-box", "Old Box", {
-          linkInstructionsWrite: false,
-          linkPluginManage: false,
-        });
-        const oldBox = yield* serveEnvPeer(oldBoxDescriptor, oldBoxPlugins.layer);
-        const host = yield* makeLaptopEnvHost(oldBox, "full-access");
-
-        expect(
-          yield* host.callError("oni_instructions_propose", {
-            environmentId: oldBoxDescriptor.environmentId,
-            scope: "environment",
-            text: "Nope",
-          }),
-        ).toMatchObject({ code: "peer_too_old" });
-        expect(
-          yield* host.callError("oni_plugin_install", {
-            environmentId: oldBoxDescriptor.environmentId,
-            source: { url: "https://example.com/kit.git" },
-          }),
-        ).toMatchObject({ code: "peer_too_old" });
-        expect(
-          yield* host.callError("oni_plugin_update", {
-            environmentId: oldBoxDescriptor.environmentId,
-            id: "kit",
-            update: true,
-          }),
-        ).toMatchObject({ code: "peer_too_old" });
-        expect(
-          yield* host.callError("oni_plugin_uninstall", {
-            environmentId: oldBoxDescriptor.environmentId,
-            id: "kit",
-          }),
-        ).toMatchObject({ code: "peer_too_old" });
-        // Settings-only update still forwards to oni_plugin_update and succeeds on older peers.
-        const toggled = yield* host.call("oni_plugin_update", {
-          environmentId: oldBoxDescriptor.environmentId,
-          id: "kit",
-          enabled: false,
-        });
-        expect(toggled.structuredContent).toMatchObject({
-          status: "updated",
-          plugin: { id: "kit", enabled: false },
-        });
         expect(yield* Ref.get(host.cards)).toEqual([]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),

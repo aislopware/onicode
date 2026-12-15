@@ -4,7 +4,6 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId,
   type ThreadId,
-  type OrchestrationV2ThreadLinkMetadata,
   type OrchestrationGetTurnDiffResult,
   type OrchestrationV2GetTurnItemInput,
 } from "@onicode/contracts";
@@ -22,7 +21,6 @@ import {
 } from "./commandOutput.ts";
 
 import {
-  createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
@@ -91,34 +89,12 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       // A removal can also be an archive, so it only prompts a re-check.
       refreshTrigger: refreshThreadLookup,
     }),
-    threadLinkMetadata: createEnvironmentQueryAtomFamily(runtime, {
+    threadLinkMetadata: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-link-metadata",
+      tag: ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
       staleTimeMs: 0,
       idleTtlMs: 0,
       refreshTrigger: refreshThreadLookup,
-      execute: Effect.fn("orchestration.threadLinkMetadata")(function* (input: {
-        readonly threadIds: ReadonlyArray<ThreadId>;
-      }) {
-        const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-        const session = yield* SubscriptionRef.get(supervisor.session);
-        if (Option.isNone(session)) {
-          return yield* new EnvironmentRpcUnavailableError({
-            environmentId: supervisor.target.environmentId,
-            ...translatableMessage(msg("The environment has no session.")),
-          });
-        }
-        const config = yield* session.value.initialConfig;
-        if (config.threadLinkMetadata === true) {
-          return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, input);
-        }
-        const titles = yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadTitles, input);
-        return Object.fromEntries(
-          Object.entries(titles).map(([id, title]) => [
-            id,
-            { title, projectId: null } satisfies OrchestrationV2ThreadLinkMetadata,
-          ]),
-        ) as Readonly<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>>;
-      }),
     }),
     threadTranscript: createEnvironmentCommand(runtime, {
       label: "environment-data:orchestration:thread-transcript",

@@ -9,6 +9,8 @@ import {
   AuthSessionId,
   CheckpointId,
   CheckpointScopeId,
+  CLIENT_VERSION_HEADER,
+  CLIENT_VERSION_QUERY_PARAM,
   CommandId,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
@@ -81,6 +83,7 @@ import { HttpRouter, HttpServer } from "effect/http";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import packageJson from "../package.json" with { type: "json" };
 import { eventStreamResponse } from "../src/eventStreamResponse.ts";
 import * as ServerHttp from "../src/http.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
@@ -188,7 +191,6 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   sparseSettings: true,
   settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
   environmentThemes: true,
-  longThemeCss: true,
   usageLimitSources: true,
   hostPressure: true,
   usageLimitsCommand: true,
@@ -990,7 +992,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
               connection.middleware,
               Ws.layerServerConfigWsRpc({
                 currentSession: connection.session,
-                settingsClient: connection.settingsClient,
                 directFileAttachments: connection.directFileAttachments,
               }),
               Ws.layerServerLifecycleAndTelemetryWsRpc(connection.session.sessionId),
@@ -1031,7 +1032,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         label: "wire-benchmark-env",
         platform: { os: "linux" as const, arch: "x64" as const },
         serverVersion: "0.0.0-benchmark",
-        capabilities: { repositoryIdentity: true },
+        capabilities: {},
       };
       yield* lifecycleEvents.publish({
         version: 1,
@@ -1110,7 +1111,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const address = Context.get(server, HttpServer.HttpServer).address;
       if (!("port" in address)) return yield* Effect.die("Expected TCP server");
       const base = `http://127.0.0.1:${address.port}`;
-      const wsUrl = `${base.replace("http:", "ws:")}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`;
+      const wsUrl = `${base.replace("http:", "ws:")}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=${encodeURIComponent(packageJson.version)}`;
 
       const httpGet = (
         route: string,
@@ -1121,6 +1122,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           acceptEncoding,
           headers: {
             [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+            [CLIENT_VERSION_HEADER]: packageJson.version,
             ...headers,
           },
         }).pipe(Effect.orDie);

@@ -5,8 +5,10 @@ import {
   AuthTokenExchangeGrantType,
   AuthEnvironmentBootstrapTokenType,
   AuthAccessTokenType,
+  CLIENT_VERSION_HEADER,
   EnvironmentHttpApi,
 } from "@onicode/contracts";
+import packageJson from "../../package.json" with { type: "json" };
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -29,6 +31,7 @@ import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as AuthHttp from "./http.ts";
 import * as TailnetAccess from "../tailnet/TailnetAccess.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerVersionPolicy from "../versionPolicy.ts";
 
 class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
 
@@ -76,6 +79,7 @@ it.effect("rejects a token exchange that only requests retired scopes", () =>
           const response = await environment.handler(
             new Request("http://127.0.0.1/oauth/token", {
               method: "POST",
+              headers: { [CLIENT_VERSION_HEADER]: packageJson.version },
               body: new URLSearchParams({
                 grant_type: AuthTokenExchangeGrantType,
                 subject_token: "unused-pairing-credential",
@@ -115,6 +119,7 @@ it.effect("reports expired and revoked sessions on 401 without revealing unverif
         .execute(
           HttpClientRequest.post("/api/auth/websocket-ticket/rpc").pipe(
             HttpClientRequest.setHeader("authorization", authorization),
+            HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, packageJson.version),
           ),
         )
         .pipe(
@@ -148,4 +153,113 @@ it.effect("reports expired and revoked sessions on 401 without revealing unverif
     });
     expect(forgedReply.body).not.toHaveProperty("credentialFailureReason");
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect(
+  "enforces strict version sync and update-only ticket recovery on auth HTTP endpoints",
+  () =>
+    Effect.gen(function* () {
+      const versionedRoutes = HttpApiBuilder.layer(AuthTestApi).pipe(
+        Layer.provide(AuthHttp.layer),
+        Layer.provide(TailnetAccess.layerUnavailable),
+        Layer.provide(AuthHttp.layerAuthenticatedAuth),
+        Layer.provide(
+          ServerVersionPolicy.layerTest({
+            serverVersion: "0.40.0",
+            cliMinClientVersion: "0.40.0",
+            serverCanSelfUpdate: true,
+          }),
+        ),
+        Layer.provideMerge(layerEnvironmentAuth),
+        Layer.provide(layerConfig),
+        Layer.provideMerge(
+          HttpPlatform.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            Layer.provideMerge(Etag.layerWeak),
+          ),
+        ),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+      const services = yield* Layer.build(
+        HttpRouter.serve(versionedRoutes, { disableListenLog: true, disableLogger: true }).pipe(
+          Layer.provideMerge(layerEnvironmentAuth),
+          Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
+          Layer.provideMerge(NodeHttpServer.layerTest),
+        ),
+      );
+      const serverAuth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+      const client = Context.get(services, HttpClient.HttpClient);
+
+      const session = yield* serverAuth.issueSession();
+      const pairing = yield* serverAuth.issuePairingCredential();
+
+      // Older client is rejected with 426 before burning the one-time pairing credential.
+      const olderPair = yield* client.execute(
+        HttpClientRequest.post("/oauth/token").pipe(
+          HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, "0.39.0"),
+          HttpClientRequest.bodyUrlParams({
+            grant_type: AuthTokenExchangeGrantType,
+            subject_token: pairing.credential,
+            subject_token_type: AuthEnvironmentBootstrapTokenType,
+            requested_token_type: AuthAccessTokenType,
+          }),
+        ),
+      );
+      expect(olderPair.status).toBe(426);
+      expect(yield* olderPair.json).toMatchObject({
+        code: "version_incompatible",
+        reason: "client_below_min_version",
+        outdatedSide: "client",
+        action: "update_client",
+        serverVersion: "0.40.0",
+        clientVersion: "0.39.0",
+        minClientVersion: "0.40.0",
+      });
+
+      // Newer client cannot mint a normal RPC ticket...
+      const newerRpcTicket = yield* client.execute(
+        HttpClientRequest.post("/api/auth/websocket-ticket/rpc").pipe(
+          HttpClientRequest.setHeader("authorization", `Bearer ${session.token}`),
+          HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, "0.41.0"),
+        ),
+      );
+      expect(newerRpcTicket.status).toBe(426);
+      expect(yield* newerRpcTicket.json).toMatchObject({
+        code: "version_incompatible",
+        reason: "server_outdated",
+        outdatedSide: "server",
+        action: "update_server",
+      });
+
+      // ...but CAN mint an update-only ticket to upgrade the older server, and read session state.
+      const newerUpdateTicket = yield* client.execute(
+        HttpClientRequest.post("/api/auth/websocket-ticket/update").pipe(
+          HttpClientRequest.setHeader("authorization", `Bearer ${session.token}`),
+          HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, "0.41.0"),
+        ),
+      );
+      expect(newerUpdateTicket.status).toBe(200);
+
+      const newerSession = yield* client.execute(
+        HttpClientRequest.get("/api/auth/session").pipe(
+          HttpClientRequest.setHeader("authorization", `Bearer ${session.token}`),
+          HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, "0.41.0"),
+        ),
+      );
+      expect(newerSession.status).toBe(200);
+
+      // And the unburned pairing code still works for a matching client version.
+      const matchingPair = yield* client.execute(
+        HttpClientRequest.post("/oauth/token").pipe(
+          HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, "0.40.0"),
+          HttpClientRequest.bodyUrlParams({
+            grant_type: AuthTokenExchangeGrantType,
+            subject_token: pairing.credential,
+            subject_token_type: AuthEnvironmentBootstrapTokenType,
+            requested_token_type: AuthAccessTokenType,
+          }),
+        ),
+      );
+      expect(matchingPair.status).toBe(200);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

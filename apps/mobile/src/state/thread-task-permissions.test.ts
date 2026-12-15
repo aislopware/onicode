@@ -475,10 +475,6 @@ describe("mobile task permissions", () => {
 
   it("starts a side chat for /side instead of sending to the thread", async () => {
     state.grantedEnvironments.add("secondary");
-    state.serverConfig = {
-      ...state.serverConfig,
-      environment: { capabilities: { sideChats: true } },
-    } as ServerConfig;
     // The thread gets the composer's mode and model only on its next send.
     const selection: ModelSelection = {
       instanceId: ProviderInstanceId.make("codex"),

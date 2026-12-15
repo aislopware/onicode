@@ -49,7 +49,6 @@ import {
   type EnvironmentPresentation,
 } from "../../state/environments";
 import {
-  offersProfileSync,
   profileSyncEnvironment,
   profileSyncMachineOverridesListAtom,
   useProfileSyncAttentionSummary,
@@ -115,7 +114,7 @@ export function SyncedMachinesSettings({
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const syncEnvironments = environments.filter(
-    (env) => env.connection.phase === "connected" && offersProfileSync(env.serverConfig),
+    (env) => env.connection.phase === "connected" && env.serverConfig !== null,
   );
   const profileIds = useAtomValue(
     profileSyncEnvironment.environmentProfileIdMapAtom(

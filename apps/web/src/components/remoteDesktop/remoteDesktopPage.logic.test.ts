@@ -9,41 +9,41 @@ const host = {
   displays: [{ id: "1", label: "Built-in", width: 2560, height: 1600, primary: true }],
   control: true,
 };
-const environment = (
-  phase: string,
-  serverConfig: { readonly remoteDesktop?: boolean } | null,
-  environmentId = remote,
-) => ({ environmentId, connection: { phase }, serverConfig });
+const environment = (phase: string, serverConfig: object | null, environmentId = remote) => ({
+  environmentId,
+  connection: { phase },
+  serverConfig,
+});
 
 describe("canOpenRemoteDesktop", () => {
   it.each([
     {
       label: "connected server that serves it",
-      env: environment("connected", { remoteDesktop: true }),
+      env: environment("connected", {}),
       dev: false,
       expected: true,
     },
     {
-      label: "server too old to serve it",
-      env: environment("connected", {}),
+      label: "server config still loading",
+      env: environment("connected", null),
       dev: false,
       expected: false,
     },
     {
       label: "not connected",
-      env: environment("reconnecting", { remoteDesktop: true }),
+      env: environment("reconnecting", {}),
       dev: false,
       expected: false,
     },
     {
       label: "this app's own machine",
-      env: environment("connected", { remoteDesktop: true }, primary),
+      env: environment("connected", {}, primary),
       dev: false,
       expected: false,
     },
     {
       label: "this app's own machine in a dev build",
-      env: environment("connected", { remoteDesktop: true }, primary),
+      env: environment("connected", {}, primary),
       dev: true,
       expected: true,
     },
@@ -53,7 +53,7 @@ describe("canOpenRemoteDesktop", () => {
 });
 
 describe("resolveRemoteDesktopPageState", () => {
-  const supported = environment("connected", { remoteDesktop: true });
+  const supported = environment("connected", {});
   it.each([
     {
       label: "an unknown environment",
@@ -79,16 +79,6 @@ describe("resolveRemoteDesktopPageState", () => {
         error: null,
       },
       expected: { kind: "loading" },
-    },
-    {
-      label: "an old server, before checking permission",
-      input: {
-        environment: environment("connected", {}),
-        canConnect: null,
-        state: null,
-        error: null,
-      },
-      expected: { kind: "unsupported" },
     },
     {
       label: "an unknown session",

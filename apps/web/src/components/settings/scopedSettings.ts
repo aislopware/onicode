@@ -3,12 +3,8 @@ import {
   ClientSettingsSchema,
   type ClientSettingsPatch,
   type EnvironmentId,
-  type ExecutionEnvironmentCapabilities,
-  globalIdleCompaction,
-  idleCompactionPatch,
   isNullableProjectSettingsOverride,
   type ProfileId,
-  readsIdleCompactionModes,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectId,
   type ProjectScopedServerSettingKey,
@@ -26,7 +22,6 @@ import {
   filterLegacySharedSettingsTargets,
 } from "@onicode/client-runtime/state/shared-settings";
 import type { EnvironmentConnectionPhase } from "@onicode/client-runtime/connection";
-import { resolveServerBackgroundActivitySettings } from "@onicode/shared/backgroundActivitySettings";
 import {
   clearProjectSettingsOverrides,
   type ProjectOverrideWrite,
@@ -42,7 +37,6 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
 import { m } from "../../i18n/messages";
-import { resolveVersionMismatch } from "../../versionSkew";
 
 import type { ResolvedSettingsScope } from "./settingsScope";
 
@@ -55,13 +49,6 @@ interface ScopedSettingsEnvironment {
   readonly serverConfig: {
     readonly profileId?: ProfileId | null;
     readonly settings: ServerSettings;
-    readonly environment?: {
-      readonly serverVersion?: string;
-      readonly capabilities?: Pick<
-        ExecutionEnvironmentCapabilities,
-        "projectSettingsOverrides" | "projectSettingsOverrideKeys"
-      >;
-    };
   } | null;
 }
 
@@ -149,13 +136,7 @@ export function applyPendingScopedWrites<T extends ScopedSettingsEnvironment>(
       config.settings,
     );
     if (settings === config.settings) return environment;
-    // Legacy servers read `compactIdleThreads`, so project the mode back onto it.
-    const { idleCompaction: _mode, ...legacy } = settings;
-    const projected =
-      config.settings.idleCompaction === undefined
-        ? { ...legacy, ...idleCompactionPatch(config.settings, globalIdleCompaction(settings)) }
-        : settings;
-    return { ...environment, serverConfig: { ...config, settings: projected } };
+    return { ...environment, serverConfig: { ...config, settings } };
   });
 }
 
@@ -252,19 +233,6 @@ export function scopedSettingsAreMixed(
   );
 }
 
-/**
- * Servers store the idle compaction mode differently by version, so selected
- * environments are compared by the mode each resolves to, and "Never" is offered
- * only when every one of them can store it.
- */
-export function scopedIdleCompaction(targets: readonly Pick<ScopedSettingsTarget, "settings">[]) {
-  const modes = targets.map((candidate) => globalIdleCompaction(candidate.settings));
-  return {
-    mixed: modes.some((mode) => mode !== modes[0]),
-    neverAvailable: targets.every((candidate) => readsIdleCompactionModes(candidate.settings)),
-  };
-}
-
 export type ScopedSettingSource = ProjectSettingSource | "mixed";
 
 export function scopedSettingsSource(
@@ -319,7 +287,6 @@ export function scopedSettingFieldSource(
 interface ScopedServerWrite {
   readonly environmentId: EnvironmentId;
   readonly label: string;
-  readonly serverVersion: string | undefined;
   readonly patch: ServerSettingsPatch;
   readonly previous: ServerSettings;
 }
@@ -355,7 +322,6 @@ function groupProjectOverrideWrites(
     EnvironmentId,
     {
       readonly write: Omit<ScopedServerWrite, "patch">;
-      readonly perKey: boolean;
       readonly entries: ProjectOverrideWrite[];
     }
   >();
@@ -364,29 +330,16 @@ function groupProjectOverrideWrites(
     const config = environment?.serverConfig;
     if (!environment || !config || environment.connection.phase !== "connected") continue;
     const pending = writes.get(environmentId) ?? {
-      write: {
-        environmentId,
-        label: environment.label,
-        serverVersion: config.environment?.serverVersion,
-        previous: config.settings,
-      },
-      perKey: config.environment?.capabilities?.projectSettingsOverrideKeys === true,
+      write: { environmentId, label: environment.label, previous: config.settings },
       entries: [],
     };
     pending.entries.push(write(config.settings, projectId));
     writes.set(environmentId, pending);
   }
-  return [...writes.values()].map(({ write, perKey, entries }) => ({
+  return [...writes.values()].map(({ write, entries }) => ({
     ...write,
-    patch: projectOverridesPatch(entries, perKey),
+    patch: projectOverridesPatch(entries),
   }));
-}
-
-/** Puts an idle compaction mode in the form each destination server reads. */
-function forDestination(previous: ServerSettings, patch: ServerSettingsPatch): ServerSettingsPatch {
-  if (patch.idleCompaction === undefined) return patch;
-  const { idleCompaction, compactIdleThreads: _legacy, ...rest } = patch;
-  return { ...rest, ...idleCompactionPatch(previous, idleCompaction) };
 }
 
 export function planScopedSettingsPatch(
@@ -483,6 +436,14 @@ export function planScopedSettingsPatch(
               const targetServerKeys = Array.from(serverSettingsKeysForPatch(serverPatch));
               const effectiveServerKeys =
                 targetServerKeys.length > 0 ? targetServerKeys : serverKeys;
+              // Do not deduplicate writes for keys that 0.40.0 servers treat as machine-local, so
+              // mixed-version profiles still apply "All machines" edits to lagging 0.40.0 peers.
+              const NEWLY_SHARED_SERVER_KEYS = new Set<string>([
+                "workflowsEnabled",
+                "disabledAgentMcpServers",
+                "fastWorktreeCheckout",
+                "storageCleanup",
+              ]);
               const allSharedKeys =
                 scope.kind === "all" &&
                 options?.profileIdByEnvironment !== undefined &&
@@ -490,7 +451,8 @@ export function planScopedSettingsPatch(
                 effectiveServerKeys.every(
                   (key) =>
                     Object.hasOwn(SERVER_SETTINGS_SYNC, key) &&
-                    SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared",
+                    SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared" &&
+                    !NEWLY_SHARED_SERVER_KEYS.has(key),
                 );
               // Write once per Sync Profile via a writable non-overridden member so server sync propagates.
               // If every connected writable member in a profile overrides the key locally, write to each
@@ -564,15 +526,13 @@ export function planScopedSettingsPatch(
                   {
                     environmentId: environment.environmentId,
                     label: environment.label,
-                    serverVersion: environment.serverConfig?.environment?.serverVersion,
                     previous,
-                    patch: forDestination(
-                      previous,
+                    patch:
                       previous.worktreeCleanup != null &&
-                        serverPatch.storageCleanup &&
-                        Object.keys(serverPatch.storageCleanup).some((key) =>
-                          key.startsWith("worktree"),
-                        )
+                      serverPatch.storageCleanup &&
+                      Object.keys(serverPatch.storageCleanup).some((key) =>
+                        key.startsWith("worktree"),
+                      )
                         ? {
                             ...serverPatch,
                             worktreeCleanup: {
@@ -588,7 +548,6 @@ export function planScopedSettingsPatch(
                             },
                           }
                         : serverPatch,
-                    ),
                   },
                 ];
               });
@@ -759,67 +718,6 @@ export function planProjectOverridesClear(
   };
 }
 
-function writeWasDropped(value: unknown, before: unknown, saved: unknown): boolean {
-  if (value === null) return before != null && Equal.equals(saved, before);
-  if (isPlainObject(value) && !Array.isArray(before) && !Array.isArray(saved)) {
-    const field = (source: unknown, key: string) =>
-      isPlainObject(source) ? source[key] : undefined;
-    return Object.entries(value).some(([key, next]) =>
-      writeWasDropped(next, field(before, key), field(saved, key)),
-    );
-  }
-  const unchanged =
-    typeof value === "string" && typeof before === "string"
-      ? value.trim() === before
-      : Equal.equals(value, before);
-  return !unchanged && Equal.equals(saved, before);
-}
-
-/** Older servers silently drop unknown keys; report them so rows cannot stay mixed forever. */
-function droppedSettingKeys(write: ScopedServerWrite, saved: ServerSettings | undefined) {
-  if (saved === undefined) return [];
-  const { projectSettingsOverrideKeys: keys, ...patch } = write.patch;
-  const compared =
-    keys === undefined
-      ? patch
-      : {
-          ...patch,
-          projectSettingsOverrides: Object.fromEntries(
-            Object.entries(keys).map(([projectId, { set, unset }]) => [
-              projectId,
-              { ...Object.fromEntries((unset ?? []).map((key) => [key, null])), ...set },
-            ]),
-          ),
-        };
-  return Object.entries(compared).flatMap(([key, value]) => {
-    if (key === "backgroundActivity" && write.patch.backgroundActivity !== undefined) {
-      // Servers normalize this object, so compare effective values rather than the raw patch.
-      const before = resolveServerBackgroundActivitySettings(write.previous);
-      const expected = resolveServerBackgroundActivitySettings(
-        applyServerSettingsPatch(write.previous, {
-          backgroundActivity: write.patch.backgroundActivity,
-        }),
-      );
-      const after = resolveServerBackgroundActivitySettings(saved);
-      const fields = Object.keys(before) as Array<keyof typeof before>;
-      return fields.some(
-        (field) =>
-          !Equal.equals(expected[field], before[field]) &&
-          Equal.equals(after[field], before[field]),
-      )
-        ? [key]
-        : [];
-    }
-    return writeWasDropped(
-      value,
-      write.previous[key as keyof ServerSettings],
-      saved[key as keyof ServerSettings],
-    )
-      ? [key]
-      : [];
-  });
-}
-
 type ScopedSettingsPlan = ReturnType<typeof planScopedSettingsPatch>;
 
 type ScopedSettingsPersistServer = (input: {
@@ -955,32 +853,11 @@ async function persistScopedSettingsPlan(
   );
   const saved = (index: number) => {
     const result = results[index];
-    return (
-      result?.status === "fulfilled" &&
-      result.value.result._tag === "Success" &&
-      droppedSettingKeys(writes[index]!, result.value.result.value).length === 0
-    );
+    return result?.status === "fulfilled" && result.value.result._tag === "Success";
   };
   const failedEnvironments = writes.flatMap((environment, index) => {
     if (saved(index)) return [];
     const result = results[index];
-    if (result?.status === "fulfilled" && result.value.result._tag === "Success") {
-      return [
-        {
-          ...environment,
-          // A newer server drops keys it retired, so only an older one is fixed by updating it.
-          message:
-            environment.serverVersion !== undefined &&
-            resolveVersionMismatch(environment.serverVersion) === null
-              ? m(
-                  msg(
-                    "This setting no longer exists in the Onicode version this environment runs.",
-                  ),
-                )
-              : m(msg("This environment does not support this setting. Update Onicode on it.")),
-        },
-      ];
-    }
     const error: unknown =
       result?.status === "rejected"
         ? result.reason

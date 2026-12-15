@@ -373,12 +373,6 @@ it.effect("a turn a restart continued there is followed to its continuation's re
         readPage({
           recentRuns: [threadRun("turn-2", "completed", 2), threadRun("turn-1", "interrupted", 1)],
         }),
-        // An older peer refuses a read back from the end, and reads from the start without one.
-        new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            "Invalid parameters for tool 'oni_thread_read': Unknown argument \"beforePosition\". Accepted arguments: threadId, afterPosition, limit.",
-        }),
         readPage({
           items: [assistant(1, "turn-1", "cut off"), assistant(2, "turn-2", "finished")],
         }),
@@ -399,10 +393,7 @@ it.effect("a turn a restart continued there is followed to its continuation's re
     const reads = there.calls.filter((call) => call.tool === "oni_thread_read");
     assert.deepStrictEqual(
       reads.slice(1).map((call) => [call.arguments.beforePosition, call.arguments.afterPosition]),
-      [
-        [Number.MAX_SAFE_INTEGER, undefined],
-        [undefined, undefined],
-      ],
+      [[Number.MAX_SAFE_INTEGER, undefined]],
     );
   }),
 );
@@ -442,7 +433,7 @@ it.effect("collects a linked turn after fifty newer turns push it out of recentR
   }),
 );
 
-it.effect("the reply is read back from the newest page, and from the start on an older peer", () =>
+it.effect("the reply is read back from the newest page", () =>
   Effect.gen(function* () {
     const there = peer({
       oni_thread_wait: [{ ...waited, timedOut: false, output: { head: "abc" } }],
@@ -471,30 +462,6 @@ it.effect("the reply is read back from the newest page, and from the start on an
         .map((call) => call.arguments.beforePosition),
       [Number.MAX_SAFE_INTEGER, 200],
     );
-
-    // A peer that predates the cursor ignores it and pages forward from the start.
-    const older = peer({
-      oni_thread_wait: [{ ...waited, timedOut: false, output: { head: "abc" } }],
-      oni_thread_read: [
-        run("completed"),
-        readPage({ hasMore: true, nextPosition: 99, items: [assistant(1, "turn-1", "a")] }),
-        readPage({ hasMore: false, nextPosition: 150, items: [assistant(100, "turn-1", "b")] }),
-      ],
-    });
-    const fromStart = yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
-      ),
-      older.layer,
-    );
-    assert.equal(fromStart.reply, "b");
-    assert.deepStrictEqual(
-      older.calls
-        .filter((call) => call.tool === "oni_thread_read")
-        .slice(2)
-        .map((call) => call.arguments.afterPosition),
-      [99],
-    );
   }),
 );
 
@@ -509,24 +476,24 @@ it.effect("a peer that answers the same page again fails the reply instead of as
         ...page,
         items: [assistant(1, "turn-0", "other")],
       });
-    // Read back from the end, and forward on a peer that predates reading back.
-    for (const page of [{ earlierPosition: 100 }, { hasMore: true, nextPosition: 100 }]) {
-      const there = peer({
-        oni_thread_wait: [{ ...waited, timedOut: false, output: { head: "abc" } }],
-        oni_thread_read: [run("completed"), ...Array.from({ length: 4 }, () => stuck(page))],
-      });
-      const error = yield* Effect.provide(
-        Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-          links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
-        ),
-        there.layer,
-      ).pipe(Effect.flip);
-      if (error._tag !== "WorkflowAgentError") {
-        assert.fail(`Expected WorkflowAgentError, got ${error._tag}`);
-      }
-      assert.match(error.reason, /answered the same page of thread thread-1 again/);
-      assert.isTrue(there.calls.filter((call) => call.tool === "oni_thread_read").length <= 3);
+    const there = peer({
+      oni_thread_wait: [{ ...waited, timedOut: false, output: { head: "abc" } }],
+      oni_thread_read: [
+        run("completed"),
+        ...Array.from({ length: 4 }, () => stuck({ earlierPosition: 100 })),
+      ],
+    });
+    const error = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+      ),
+      there.layer,
+    ).pipe(Effect.flip);
+    if (error._tag !== "WorkflowAgentError") {
+      assert.fail(`Expected WorkflowAgentError, got ${error._tag}`);
     }
+    assert.match(error.reason, /answered the same page of thread thread-1 again/);
+    assert.isTrue(there.calls.filter((call) => call.tool === "oni_thread_read").length <= 3);
 
     // A long reply whose next piece starts where the last one did.
     const piece = assistant(1, "turn-1", "again", {

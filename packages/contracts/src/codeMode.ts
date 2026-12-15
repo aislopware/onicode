@@ -78,7 +78,6 @@ export const OniErrorReason = Schema.Literals([
   /** The user or the agent stopped the run and its process tree was killed. */
   "stopped",
   "memory_queue_timeout",
-  "peer_too_old",
   "code_mode_off",
   "code_mode_withdrawn",
   "cpu_limit",
@@ -237,30 +236,6 @@ export const CodeModeCard = Schema.Struct({
   offerServers: Schema.optional(Schema.Array(Schema.String)),
 });
 export type CodeModeCard = typeof CodeModeCard.Type;
-
-/** What a thread's scripts saved. Served empty now that scripts keep no state; old clients read it. */
-export const ThreadScriptState = Schema.Struct({
-  values: Schema.Array(
-    Schema.Struct({
-      name: Schema.String,
-      type: Schema.String,
-      size: NonNegativeInt,
-      exec: ExecId,
-      pinned: Schema.Boolean,
-    }),
-  ),
-  declarations: Schema.Array(Schema.Struct({ name: Schema.String, exec: ExecId })),
-  packages: Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String })),
-  totalBytes: NonNegativeInt,
-  /** MCP servers the user let this thread's scripts call without asking; revoke through `/mcp`'s action. */
-  allowedServers: Schema.optional(Schema.Array(Schema.String)),
-});
-export type ThreadScriptState = typeof ThreadScriptState.Type;
-
-export class ThreadScriptStateError extends Schema.TaggedError<ThreadScriptStateError>()(
-  "ThreadScriptStateError",
-  { message: Schema.String, cause: Schema.optionalKey(Schema.Defect()) },
-) {}
 
 export const RUN_CODE_TOOL_NAME = "run_code";
 

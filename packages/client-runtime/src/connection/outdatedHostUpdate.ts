@@ -1,7 +1,6 @@
 import { msg } from "gt-i18n";
 import { MarkedText, translatableMessage } from "../errors/translatable.ts";
 import {
-  ORCHESTRATION_PROTOCOL_VERSION,
   type EnvironmentId,
   type ExecutionEnvironmentDescriptor,
   type ServerSelfUpdateInput,
@@ -23,8 +22,11 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import { ClientAppVersion } from "../platform/capabilities.ts";
 import { makeWsRpcProtocolClient, PING_TIMEOUT } from "../rpc/protocol.ts";
 import { isLegacyUpdateHandoffLoss, resolveServerUpdateProgressResult } from "../state/server.ts";
+import { environmentCompatibilityError } from "./compatibility.ts";
+import { environmentMismatchError } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import { connectionRoutes, routeEntry, routeHttpBaseUrl, usableRoutes } from "./routes.ts";
@@ -60,8 +62,45 @@ const reachOutdatedHost = Effect.fn("clientRuntime.connection.reachOutdatedHost"
 });
 
 // The normal session cannot read config from a host behind the protocol gate.
-export const describeOutdatedHost = (environmentId: EnvironmentId) =>
-  reachOutdatedHost(environmentId).pipe(Effect.map(({ descriptor }) => descriptor));
+// Read the public descriptor directly when a direct HTTP route exists so read-only
+// sessions never need an `update` ticket (which requires `environment:maintain`).
+export const describeOutdatedHost = Effect.fn("clientRuntime.connection.describeOutdatedHost")(
+  function* (environmentId: EnvironmentId) {
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const httpClient = yield* HttpClient.HttpClient;
+    const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+    if (entry === undefined) {
+      return yield* new EnvironmentRegistry.EnvironmentNotRegisteredError({ environmentId });
+    }
+    const routes = usableRoutes(entry);
+    const directUrls = routes
+      .map((route) => routeHttpBaseUrl(route))
+      .filter((url): url is string => url !== null);
+    const hasNonDirectRoute = directUrls.length < routes.length;
+    if (directUrls.length > 0) {
+      const directProbe = Effect.firstSuccessOf(
+        directUrls.map((httpBaseUrl) =>
+          fetchRemoteEnvironmentDescriptor({ httpBaseUrl }).pipe(
+            Effect.filterOrFail(
+              (candidate) => candidate.environmentId === environmentId,
+              environmentMismatchError,
+            ),
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+          ),
+        ),
+      );
+      if (hasNonDirectRoute) {
+        return yield* directProbe.pipe(
+          Effect.catch(() =>
+            reachOutdatedHost(environmentId).pipe(Effect.map(({ descriptor }) => descriptor)),
+          ),
+        );
+      }
+      return yield* directProbe;
+    }
+    return (yield* reachOutdatedHost(environmentId)).descriptor;
+  },
+);
 
 /**
  * The normal session refuses to open against such a host, so this opens a bare
@@ -77,12 +116,12 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const webSocketConstructor = yield* Socket.WebSocketConstructor;
     const httpClient = yield* HttpClient.HttpClient;
+    const clientVersion = yield* ClientAppVersion;
     const { entry, prepared, descriptor } = yield* reachOutdatedHost(environmentId);
     const clearBlock = registry.setCompatibility(environmentId, null);
 
-    // A host updated by hand is already compatible, and a bare socket would be
-    // rejected with 426, so there is nothing to update.
-    if (isCompatibleDescriptor(descriptor)) {
+    // A host updated by hand is already compatible, and an update-only socket is not needed.
+    if (isCompatibleDescriptor(descriptor, clientVersion)) {
       yield* clearBlock;
       return { targetVersion: descriptor.serverVersion };
     }
@@ -197,8 +236,9 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       pollUrls.map((httpBaseUrl) =>
         fetchRemoteEnvironmentDescriptor({ httpBaseUrl }).pipe(
           Effect.filterOrFail(
-            (descriptor) =>
-              descriptor.environmentId === environmentId && isCompatibleDescriptor(descriptor),
+            (candidate) =>
+              candidate.environmentId === environmentId &&
+              isCompatibleDescriptor(candidate, clientVersion),
             () => "not-ready" as const,
           ),
         ),
@@ -208,7 +248,8 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       Effect.option,
       Effect.repeat({
         schedule: Schedule.spaced(Duration.seconds(1)),
-        until: (current) => Option.exists(current, isCompatibleDescriptor),
+        until: (current) =>
+          Option.exists(current, (candidate) => isCompatibleDescriptor(candidate, clientVersion)),
       }),
       Effect.timeoutOption(OUTDATED_HOST_RESTART_TIMEOUT),
       Effect.map(Option.flatten),
@@ -227,6 +268,9 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
   },
 );
 
-function isCompatibleDescriptor(descriptor: ExecutionEnvironmentDescriptor): boolean {
-  return (descriptor.orchestrationProtocolVersion ?? 1) === ORCHESTRATION_PROTOCOL_VERSION;
+function isCompatibleDescriptor(
+  descriptor: ExecutionEnvironmentDescriptor,
+  clientVersion: string,
+): boolean {
+  return environmentCompatibilityError(descriptor, clientVersion) === null;
 }

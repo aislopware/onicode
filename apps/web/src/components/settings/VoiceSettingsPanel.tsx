@@ -1482,9 +1482,7 @@ export function VoiceSettingsPanel() {
     value: JSON.stringify(["environment", environment.environmentId]),
   }));
   const cloudGroups = environments
-    .filter(
-      (environment) => environment.serverConfig?.environment.capabilities.cloudVoiceTranscription,
-    )
+    .filter((environment) => environment.serverConfig !== null)
     .map((environment) => ({
       environment,
       choices: CloudSpeechProvider.literals.map((provider) => ({

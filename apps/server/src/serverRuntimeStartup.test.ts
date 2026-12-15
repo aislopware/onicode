@@ -374,7 +374,7 @@ const layerStartupDependencies = (options: {
           label: "Test environment",
           platform: { os: "linux", arch: "x64" },
           serverVersion: "0.0.0-test",
-          capabilities: { repositoryIdentity: true },
+          capabilities: {},
         }),
       }),
     ),

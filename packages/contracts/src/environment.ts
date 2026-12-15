@@ -1,4 +1,3 @@
-import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
@@ -16,21 +15,6 @@ export const ORCHESTRATION_PROTOCOL_VERSION = 2;
 export const ORCHESTRATION_PROTOCOL_VERSION_TEXT = "2";
 export const ORCHESTRATION_PROTOCOL_QUERY_PARAM = "orchestrationProtocol";
 export const ORCHESTRATION_PROTOCOL_HEADER = "x-oni-orchestration-protocol";
-
-/** Wire shapes a client understands, comma-separated; a client that omits one gets the older shape. */
-export const CLIENT_CAPABILITIES_QUERY_PARAM = "clientCapabilities";
-/** Secret fields may hold a secret provider reference instead of a string. */
-export const SETTINGS_SECRET_REFERENCES_CAPABILITY = "settingsSecretReferences";
-/** Usage limit sources may be of kind "http", not only "cliproxy". */
-export const HTTP_USAGE_LIMIT_SOURCES_CAPABILITY = "httpUsageLimitSources";
-/** MCP server variables and OAuth client secrets may hold a SecretReference. */
-export const MCP_SECRET_REFERENCES_CAPABILITY = "mcpSecretReferences";
-/** Plugin userConfig entries may hold a SecretReference beside `{ stored: true }`. */
-export const PLUGIN_SECRET_REFERENCES_CAPABILITY = "pluginSecretReferences";
-/** Issue tracker account tokens may hold a SecretReference. */
-export const ISSUE_TRACKER_SECRET_REFERENCES_CAPABILITY = "issueTrackerSecretReferences";
-/** Client understands Sync Profiles and skips legacy multi-env fan-out for same-profile environments. */
-export const PROFILE_SYNC_CAPABILITY = "profileSync";
 
 export const ExecutionEnvironmentPlatformOs = Schema.Literals([
   "darwin",
@@ -100,10 +84,6 @@ export const ServerSelfUpdateCapability = Schema.Literals([
 export type ServerSelfUpdateCapability = typeof ServerSelfUpdateCapability.Type;
 
 export const ExecutionEnvironmentCapabilities = Schema.Struct({
-  repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  connectionProbe: Schema.optionalKey(Schema.Boolean),
-  attachmentUploads: Schema.optionalKey(Schema.Boolean),
-  questionAttachments: Schema.optionalKey(Schema.Boolean),
   fileAttachments: Schema.optionalKey(
     Schema.Struct({
       maxUploadBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
@@ -111,214 +91,26 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       tailscalePeer: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
-  pullRequests: Schema.optionalKey(Schema.Boolean),
-  pullRequestChecks: Schema.optionalKey(Schema.Boolean),
-  issues: Schema.optionalKey(Schema.Boolean),
-  /** Serves `issues.summary`; issue link hover cards are left out where it is absent. */
-  issueSummaries: Schema.optionalKey(Schema.Boolean),
-  /** Side chats: hidden `lineage.sideChat` forks. Older servers ignore the fork flag. */
-  sideChats: Schema.optionalKey(Schema.Boolean),
-  vcsBranchStatus: Schema.optionalKey(Schema.Boolean),
-  /** Every protocol-2 server sends this; older mobile builds still read it. */
-  inlineMessageContext: Schema.optionalKey(Schema.Boolean),
-  requiredWorktreeBootstrap: Schema.optionalKey(Schema.Boolean),
-  worktreeLaunchWithoutBaseRef: Schema.optionalKey(Schema.Boolean),
-  threadSettlement: Schema.optionalKey(Schema.Boolean),
-  threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
-  storageCleanup: Schema.optionalKey(Schema.Boolean),
-  storageCleanupRun: Schema.optionalKey(Schema.Boolean),
-  databaseStorage: Schema.optionalKey(Schema.Boolean),
-  otlpEndpointCheck: Schema.optionalKey(Schema.Boolean),
-  /** Settings patches take `{ update }` text generator entries; older servers reject them. */
-  textGeneratorUpdates: Schema.optionalKey(Schema.Boolean),
-  agentMcpServerUpdates: Schema.optionalKey(Schema.Boolean),
-  /** Serves `server.checkSecretSource`; hide the secret check where it is absent. */
-  secretSourceCheck: Schema.optionalKey(Schema.Boolean),
   secretLeases: Schema.optionalKey(Schema.Boolean),
   secretBroker: Schema.optionalKey(Schema.Boolean),
-  projectWorktreeCleanup: Schema.optionalKey(Schema.Boolean),
-  settledWorktreeCleanup: Schema.optionalKey(Schema.Boolean),
-  worktreesDirectory: Schema.optionalKey(Schema.Boolean),
   /** Sent by macOS servers, which honor the fastWorktreeCheckout setting. */
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
-  /** Serves code mode; older servers do not. Released clients read it as "keeps script state". */
-  codeMode: Schema.optionalKey(Schema.Boolean),
-  /** Serves `instructions.read` and `instructions.write`; hide Instructions where it is absent. */
-  instructions: Schema.optionalKey(Schema.Boolean),
-  /** Serves the `memory.*` methods; show an update notice in place of Memory where it is absent. */
-  memory: Schema.optionalKey(Schema.Boolean),
-  /** Serves `memory.tidy` to start an on-demand consolidation thread. */
-  memoryTidy: Schema.optionalKey(Schema.Boolean),
-  threadAutoSettlementScope: Schema.optionalKey(Schema.Boolean),
-  threadRestartContinuation: Schema.optionalKey(Schema.Boolean),
-  projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),
-  /** Reads `projectSettingsOverrideKeys` patches; older servers drop them, so send whole entries. */
-  projectSettingsOverrideKeys: Schema.optionalKey(Schema.Boolean),
-  /** Reads `setMcpSignInDismissals` patches; older servers drop them, so fall back to `dismissedMcpSignIns`. */
-  mcpSignInDismissalChanges: Schema.optionalKey(Schema.Boolean),
-  /** Reads `setDisabledAgentMcpServers` patches; older servers drop them, so fall back to `disabledAgentMcpServers`. */
-  disabledAgentMcpServerChanges: Schema.optionalKey(Schema.Boolean),
-  /** Hide the switch when absent; older servers silently drop per-project provider patches. */
-  projectProviderInstanceOverrides: Schema.optionalKey(Schema.Boolean),
-  threadSnooze: Schema.optionalKey(Schema.Boolean),
-  /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
-  threadForceStop: Schema.optionalKey(Schema.Boolean),
-  /** Sends `hostPressureUpdated` to config subscribers that ask for it. */
-  hostPressure: Schema.optionalKey(Schema.Boolean),
-  /** Every protocol-2 server sends this; older mobile builds still read it. */
-  environmentThemes: Schema.optionalKey(Schema.Boolean),
-  usageLimitSources: Schema.optionalKey(Schema.Boolean),
-  /** Honors `workspaceSnapshotsOnDemand`; older servers send every snapshot and drop them in the stream. */
-  providerWorkspaceSnapshotsOnDemand: Schema.optionalKey(Schema.Boolean),
-  /** Honors `modelCatalogOnly`; older servers drop the field and probe every provider. */
-  modelCatalogRefresh: Schema.optionalKey(Schema.Boolean),
-  /** Serves `server.cancelProviderUpdate`; hide Cancel on a provider update where it is absent. */
-  providerUpdateCancel: Schema.optionalKey(Schema.Boolean),
-  usagePriceOverrides: Schema.optionalKey(Schema.Boolean),
-  usageModelAliases: Schema.optionalKey(Schema.Boolean),
-  threadPinning: Schema.optionalKey(Schema.Boolean),
-  threadPinReorder: Schema.optionalKey(Schema.Boolean),
-  threadActiveReorder: Schema.optionalKey(Schema.Boolean),
-  threadAutoSettleOptOut: Schema.optionalKey(Schema.Boolean),
-  threadProjectFromScratch: Schema.optionalKey(Schema.Boolean),
-  threadTitleRegeneration: Schema.optionalKey(Schema.Boolean),
-  threadVisitedTracking: Schema.optionalKey(Schema.Boolean),
-  threadPullRequestLinking: Schema.optionalKey(Schema.Boolean),
-  serverResolvedCommandContext: Schema.optionalKey(Schema.Boolean),
-  threadStop: Schema.optionalKey(Schema.Boolean),
-  /** Absent on older servers and on Windows hosts, which cannot stop a discovered server. */
+  /** Absent on Windows hosts, which cannot stop a discovered server. */
   localServerStop: Schema.optionalKey(Schema.Boolean),
-  /** Honors `enablePreviewTunnel`; hide the switch where absent, since the tunnel stays on there. */
-  previewTunnelSetting: Schema.optionalKey(Schema.Boolean),
-  threadPullRequests: Schema.optionalKey(Schema.Boolean),
-  threadPullRequestWatch: Schema.optionalKey(Schema.Boolean),
-  pullRequestStackActions: Schema.optionalKey(Schema.Boolean),
   serverSelfUpdate: Schema.optionalKey(ServerSelfUpdateCapability),
   /** Manual commands must update this install, not the host's default global prefix. */
   serverInstallation: ForwardCompatibleOptional(ServerInstallation),
   serverSelfUpdateProgress: Schema.optionalKey(Schema.Boolean),
   serverUpdateStaging: Schema.optionalKey(Schema.Boolean),
-  serverUpdateThreadContinuation: Schema.optionalKey(Schema.Boolean),
-  projectCloneTracking: Schema.optionalKey(Schema.Boolean),
-  /** Server keeps `pinned` and `archived` from project.update. Older servers drop them. */
-  projectOrganization: Schema.optionalKey(Schema.Boolean),
-  threadWorkspaceMoves: Schema.optionalKey(Schema.Boolean),
-  /** Server answers projects.listIgnoredFiles. */
-  ignoredFileListing: Schema.optionalKey(Schema.Boolean),
-  /** projects.listIgnoredFiles honors `query`. Older servers ignore it. */
-  ignoredFileSearch: Schema.optionalKey(Schema.Boolean),
-  /** Opens Windows drive paths (`C:/x`): on Windows, and on Linux under WSL. Older servers omit it. */
+  /** Opens Windows drive paths (`C:/x`): true on Windows and on Linux under WSL. */
   windowsDrivePaths: Schema.optionalKey(Schema.Boolean),
-  environmentIcon: Schema.optionalKey(Schema.Boolean),
-  /** Settings accept `environmentName`, and the descriptor's label follows it live. */
-  environmentName: Schema.optionalKey(Schema.Boolean),
   desktopAppUpdate: Schema.optionalKey(Schema.Boolean),
-  /** Subscribe to command output only when advertised; older servers never send it. */
-  commandOutputStreaming: Schema.optionalKey(Schema.Boolean),
-  /** Hosts headless Chromium tabs streamed over /api/preview-stream for clients without a local runtime. */
-  serverBrowser: Schema.optionalKey(Schema.Boolean),
-  /** Server answers /api/preview/tunnel. Desktop streams older hosts' localhost tabs instead. */
-  previewTunnel: Schema.optionalKey(Schema.Boolean),
-  /** Server links to other environments (`PeerLink`) and its agents can work
-      in them. Absent on servers from before linking, which clients must not
-      offer linking for. */
-  peerLinks: Schema.optionalKey(Schema.Boolean),
-  /** Server has the Thread groups beta and its `threadGroupsEnabled` setting. */
-  threadGroups: Schema.optionalKey(Schema.Boolean),
-  /** Server's `/mcp` narrows an OAuth client's modes from `Onicode-Mode-Limit`, so
-      a linked environment's calls keep its agent's limits. Another environment
-      links to this one only when it is set. */
-  mcpModeLimitHeader: Schema.optionalKey(Schema.Boolean),
-  /** Work a linked environment starts here stays within its link
-      (`linkOrigin`). Another environment links to this one only when it is
-      set, since without it that work could change the user's own threads. */
-  linkFence: Schema.optionalKey(Schema.Boolean),
-  /** Serves a thread's stream, history pages and item detail to a link's session
-      (`PEER_LINK_THREAD_STREAM_ROUTE`), so a client of the linking environment can read it. */
-  linkThreadStream: Schema.optionalKey(Schema.Boolean),
-  /** A full-access link can ask this server for a one-time pairing credential for a client
-      of the linking environment. Absent on servers from before it. */
-  linkClientPairing: Schema.optionalKey(Schema.Boolean),
-  /** Shows a linked environment's agents on its own Live Activity or ongoing notification
-      for the devices that chose it. Absent on servers from before it. */
-  linkPushActivity: Schema.optionalKey(Schema.Boolean),
-  /** The same route also mints a pairing code for a link from another environment. */
-  linkPairingForLink: Schema.optionalKey(Schema.Boolean),
-  /** `oni_thread_wait` with `untilDelegatedWorkSettled` names the waited run's own answer as
-      `resultRun`, never a run another send started or its restart. */
-  runScopedThreadWait: Schema.optionalKey(Schema.Boolean),
-  /** Accepts `oni_thread_import`, for threads handed off here from a linked environment. */
-  threadImport: Schema.optionalKey(Schema.Boolean),
-  /** Accepts `oni_instructions_peer`, so a linked environment can propose instruction changes here. */
-  linkInstructionsWrite: Schema.optionalKey(Schema.Boolean),
-  /** Accepts `oni_plugin_peer`, so a linked environment can install, update or uninstall plugins here. */
-  linkPluginManage: Schema.optionalKey(Schema.Boolean),
-  /** Answers the thread handoff RPCs, so a client offers "Continue on another machine". */
-  threadHandoff: Schema.optionalKey(Schema.Boolean),
-  /** Mints pairing codes only a peer link at a set level can spend. */
-  peerLinkPairingCodes: Schema.optionalKey(Schema.Boolean),
-  /** Server answers server.prepareTriage. */
-  triage: Schema.optionalKey(Schema.Boolean),
-  /** Server accepts `{ type: "once" }` scheduled tasks; older servers reject them on save. */
-  oneTimeSchedules: Schema.optionalKey(Schema.Boolean),
-  /** Server accepts `{ type: "webhook" }` scheduled tasks; older Onicode servers reject them on save. */
-  webhookSchedules: Schema.optionalKey(Schema.Boolean),
-  /** Server answers the plugins RPCs (Settings → Plugins). */
-  plugins: Schema.optionalKey(Schema.Boolean),
-  /** Server answers `tools.repositoryMcpServers`: a project's `.mcp.json` servers to trust. */
-  repositoryMcpServers: Schema.optionalKey(Schema.Boolean),
-  /** Server answers the skills RPCs (Settings → Skills). */
-  skills: Schema.optionalKey(Schema.Boolean),
-  /** Server honors `freshContext` on sends; older servers ignore it and keep the old context. */
-  freshContext: Schema.optionalKey(Schema.Boolean),
-  /** Server holds a steer sent into an automatic compaction until it ends; older servers send it at once. */
-  steersAfterCompaction: Schema.optionalKey(Schema.Boolean),
-  /** Server saves and runs scheduled task `threadMode`; older servers ignore it. */
-  scheduledTaskThreadModes: Schema.optionalKey(Schema.Boolean),
-  /** Server stores a scheduled task's `sendMode`; older servers drop it and always queue. */
-  scheduledTaskSendMode: Schema.optionalKey(Schema.Boolean),
-  /** Server saves and runs scheduled task `gateScript`; older servers ignore it. */
-  scheduledTaskGateScripts: Schema.optionalKey(Schema.Boolean),
   /** Server can transcribe 16 kHz mono PCM audio on the environment machine. */
   voiceTranscription: Schema.optionalKey(Schema.Boolean),
-  cloudVoiceTranscription: Schema.optionalKey(Schema.Boolean),
-  /** Server answers tailnet.listDevices. */
-  tailnetDevices: Schema.optionalKey(Schema.Boolean),
   /** Server signs in tailnet devices its policy allows through the tailnet-identity token type. */
   tailnetSignIn: Schema.optionalKey(Schema.Boolean),
-  /** Server reads 16-bit PCM voice uploads; older servers read only Float32 and reject them. */
-  voicePcm16: Schema.optionalKey(Schema.Boolean),
-  /**
-   * The server config's flags of the same names. A server that names them here lets a client
-   * load the shell snapshot before the socket opens, and answers its `resumeFrom`.
-   */
-  shellThreadFamilies: Schema.optionalKey(Schema.Boolean),
-  shellOlderSettled: Schema.optionalKey(Schema.Boolean),
-  /** Server answers server.getHostHardware. */
-  hostHardware: Schema.optionalKey(Schema.Boolean),
-  htmlPreviewTheme: Schema.optionalKey(Schema.Boolean),
-  /** Publishes a pull request refresh when linked-thread answers change; older servers need polling. */
-  linkedThreadRefreshes: Schema.optionalKey(Schema.Boolean),
-  /** Answers `issues.linkedThreads`, the threads an issue is linked to. */
-  issueLinkedThreads: Schema.optionalKey(Schema.Boolean),
-  /** Reads linked GitLab issues through `issues.summaries`. */
-  gitLabIssueSummaries: Schema.optionalKey(Schema.Boolean),
-  /** Keeps more than one account per standalone issue tracker; older servers keep one. */
-  issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
   /** Max count-windowed stream chunks a single WebSocket Ack releases when `?ackWindow=<n>` is set. */
   wsAckWindow: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
-  /** Server supports cross-environment Sync Profiles (`profileSync.*` and `/profile-sync`). */
-  profileSync: Schema.optionalKey(Schema.Boolean),
-  /** Server accepts `/profile-sync/pipe` blind E2E SIGMA-I pipes for remote-only desktops. */
-  profilePipe: Schema.optionalKey(Schema.Boolean),
-  /** Server supports `SecretReference` in MCP server variables and OAuth client secrets. */
-  mcpSecretReferences: Schema.optionalKey(Schema.Boolean),
-  /** Server supports `SecretReference` in plugin `userConfig` values. */
-  pluginSecretReferences: Schema.optionalKey(Schema.Boolean),
-  /** Server supports `SecretReference` in standalone issue tracker accounts. */
-  issueTrackerSecretReferences: Schema.optionalKey(Schema.Boolean),
-  /** Server exposes interactive secret provider lifecycle RPCs (`status`, `unlock`, `searchItems`). */
-  secretProviderLifecycle: Schema.optionalKey(Schema.Boolean),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 
@@ -327,6 +119,10 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
   label: TrimmedNonEmptyString,
   platform: ExecutionEnvironmentPlatform,
   serverVersion: TrimmedNonEmptyString,
+  /** Effective minimum client version enforced by this server (at least `serverVersion`). */
+  minClientVersion: Schema.optionalKey(TrimmedNonEmptyString),
+  /** True only when a dev server explicitly allows mismatched client versions. */
+  allowVersionMismatch: Schema.optionalKey(Schema.Literal(true)),
   orchestrationProtocolVersion: Schema.optionalKey(Schema.Int),
   /** Highest migration this server's database holds; absent on older servers. */
   databaseMigration: Schema.optionalKey(Schema.Int),

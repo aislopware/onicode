@@ -188,6 +188,7 @@ const withService = <A, E>(
                     work.pipe(Effect.provideContext(context), Effect.orDie),
                   );
                 }),
+              kick: () => Effect.void,
             },
           }),
       decorateLaunch: (real) => ({
@@ -755,7 +756,7 @@ it.effect.each([1, 3])(
           assert.equal(yield* Queue.size(launches), 0);
           yield* workers.get("webhook-coalescing")!;
           assert.equal(yield* Queue.size(launches), 0);
-          yield* TestClock.adjust("6 seconds");
+          yield* TestClock.adjust(count === 1 ? "10 seconds" : "6 seconds");
           yield* workers.get("webhook-coalescing")!;
           const launched = yield* Queue.take(launches);
           assert.equal(

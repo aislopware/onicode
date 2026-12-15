@@ -73,13 +73,7 @@ export function useLinkedEnvironments(
       ? peerLinkEnvironment.names({ environmentId, input: {} })
       : null,
   );
-  const list = useEnvironmentQuery(
-    query === "list" && environmentId !== null
-      ? peerLinkEnvironment.list({ environmentId, input: {} })
-      : null,
-  );
   const registry = useContext(RegistryContext);
-  // Older servers answer only the full list, which asks every linked machine, so only names reread.
   const queried = query === "names" ? environmentId : null;
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- links made outside this client are not pushed, so meeting an unknown machine asks the server again
   useEffect(() => {
@@ -87,12 +81,7 @@ export function useLinkedEnvironments(
     peerLinkEnvironment.refreshNamesLacking(registry, queried, [wanted]);
   }, [registry, queried, wanted]);
   return linkedEnvironmentNames({
-    links:
-      query === "names"
-        ? (names.data?.links ?? [])
-        : query === "list"
-          ? (list.data?.links ?? [])
-          : [],
+    links: query === "names" ? (names.data?.links ?? []) : [],
     environments: identities,
   });
 }

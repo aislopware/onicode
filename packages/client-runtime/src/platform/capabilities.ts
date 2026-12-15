@@ -37,6 +37,12 @@ export class ClientPresentation extends Context.Service<
   }
 >()("@onicode/client-runtime/platform/capabilities/ClientPresentation") {}
 
+/** Release version of this client surface, sent on every HTTP and WebSocket handshake. */
+export const ClientAppVersion = Context.Reference<string>(
+  "@onicode/client-runtime/platform/capabilities/ClientAppVersion",
+  { defaultValue: () => "0.0.0" },
+);
+
 export class PrimaryEnvironmentAuth extends Context.Service<
   PrimaryEnvironmentAuth,
   {

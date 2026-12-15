@@ -9,6 +9,7 @@ import {
 import { errorTag } from "@onicode/shared/observability";
 import { compareSemverVersions } from "@onicode/shared/semver";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import { normalizeStrictSemver } from "@onicode/shared/versionSync";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -116,6 +117,17 @@ const encodeInstallRecord = Schema.encodeEffect(DesktopUpdateInstallRecord);
 const decodeAppUpdateYmlConfig = Schema.decodeUnknownEffect(AppUpdateYmlConfig);
 const decodeUpdateInfo = Schema.decodeUnknownEffect(UpdateInfo);
 const decodeDownloadProgressInfo = Schema.decodeUnknownEffect(DownloadProgressInfo);
+
+function parseFeedMinimumSupportedVersion(raw: unknown): string | null {
+  return typeof raw === "string" ? (normalizeStrictSemver(raw) ?? null) : null;
+}
+
+function readOptionalMinimumSupportedVersion(raw: unknown): string | null | undefined {
+  if (raw === undefined || raw === null || typeof raw !== "object") return undefined;
+  return parseFeedMinimumSupportedVersion(
+    (raw as { readonly minimumSupportedVersion?: unknown }).minimumSupportedVersion,
+  );
+}
 
 const currentIsoTimestamp = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
@@ -1365,16 +1377,20 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fn("desktop.updates.applyUpdateAvailable")(function* (info) {
           const state = yield* Ref.get(updateStateRef);
+          const minimumSupportedVersion = parseFeedMinimumSupportedVersion(
+            info.minimumSupportedVersion,
+          );
           const requiredReason = resolveRequiredReason(
             environment.appVersion,
-            info.minimumSupportedVersion,
+            minimumSupportedVersion,
             state.pendingSince,
             yield* nowMs,
           );
           if (
             isOffered(state) &&
             state.availableVersion === info.version &&
-            (state.requiredReason ?? null) === requiredReason
+            (state.requiredReason ?? null) === requiredReason &&
+            (state.minimumSupportedVersion ?? null) === minimumSupportedVersion
           ) {
             return;
           }
@@ -1401,11 +1417,13 @@ export const make = Effect.gen(function* () {
               releaseNotes,
               omittedReleaseCount,
               requiredReason,
+              minimumSupportedVersion,
             ),
           );
           yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
           yield* logUpdaterInfo("update available", {
             version: info.version,
+            minimumSupportedVersion,
             requiredReason,
             releaseNoteGroups: releaseNotes.length,
             omittedReleaseCount,
@@ -1426,13 +1444,19 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const handleUpdateNotAvailable = Effect.gen(function* () {
+  const handleUpdateNotAvailable = Effect.fn("desktop.updates.handleUpdateNotAvailable")(function* (
+    raw?: unknown,
+  ) {
     const checkedAt = yield* currentIsoTimestamp;
     const state = yield* Ref.get(updateStateRef);
-    yield* setState(reduceDesktopUpdateStateOnNoUpdate(state, checkedAt));
+    const minimumSupportedVersion = readOptionalMinimumSupportedVersion(raw);
+    yield* setState(reduceDesktopUpdateStateOnNoUpdate(state, checkedAt, minimumSupportedVersion));
     yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
-    yield* logUpdaterInfo("no updates available");
-  }).pipe(Effect.withSpan("desktop.updates.handleUpdateNotAvailable"));
+    yield* logUpdaterInfo(
+      "no updates available",
+      minimumSupportedVersion !== undefined ? { minimumSupportedVersion } : {},
+    );
+  });
 
   const handleUpdaterError = Effect.fn("desktop.updates.handleUpdaterError")(function* (
     cause: unknown,
@@ -1651,8 +1675,8 @@ export const make = Effect.gen(function* () {
       yield* electronUpdater.on("update-available", (info: unknown) => {
         runEffect(handleUpdateAvailable(info));
       });
-      yield* electronUpdater.on("update-not-available", () => {
-        runEffect(handleUpdateNotAvailable);
+      yield* electronUpdater.on("update-not-available", (info: unknown) => {
+        runEffect(handleUpdateNotAvailable(info));
       });
       yield* electronUpdater.on("error", (error: unknown) => {
         // A forwarded native error must not restart a backend that is still stopping.

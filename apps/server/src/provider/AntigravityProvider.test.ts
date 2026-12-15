@@ -11,6 +11,8 @@ import {
   type RuntimeMode,
   type ServerProviderUsageLimits,
 } from "@onicode/contracts";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -1042,8 +1044,17 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         };
         const usage = yield* Ref.make(limits);
         const reads = yield* Ref.make(0);
+        const secondReadCompleted = yield* Deferred.make<void>();
         const harness = yield* makeHarness({
-          probeUsage: Ref.update(reads, (count) => count + 1).pipe(Effect.andThen(Ref.get(usage))),
+          probeUsage: Ref.updateAndGet(reads, (count) => count + 1).pipe(
+            Effect.flatMap((count) =>
+              Ref.get(usage).pipe(
+                Effect.tap(() =>
+                  count === 2 ? Deferred.succeed(secondReadCompleted, undefined) : Effect.void,
+                ),
+              ),
+            ),
+          ),
         });
         const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
         yield* harness.initialize;
@@ -1053,26 +1064,15 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* harness.provider.snapshot.refresh;
         expect(yield* Ref.get(reads)).toBe(1);
         yield* TestClock.adjust("5 minutes");
-        // The second health check is the one the failed background read triggers.
-        const checks = yield* Ref.make(0);
-        const failedReadApplied = yield* Deferred.make<void>();
-        yield* Ref.set(
-          harness.probe,
-          Ref.updateAndGet(checks, (count) => count + 1).pipe(
-            Effect.tap((count) =>
-              count === 2 ? Deferred.succeed(failedReadApplied, undefined) : Effect.void,
-            ),
-            Effect.as(initializeResult),
-          ),
-        );
-
-        yield* Ref.set(usage, {
+        const failedLimits: ServerProviderUsageLimits = {
           checkedAt: "2026-10-09T12:01:00.000Z",
           windows: [],
           unavailable: { reason: "probeFailed" },
-        });
+        };
+        yield* Ref.set(usage, failedLimits);
+        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
         yield* harness.provider.snapshot.refresh;
-        yield* Deferred.await(failedReadApplied);
+        yield* Deferred.await(secondReadCompleted);
         expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(limits);
         // Refreshes are serialized: this one waits out the failed read's republish, so only
         // sign-out itself can clear the published limits below.
@@ -1581,6 +1581,90 @@ it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {
           resetAt: "2026-10-09T18:00:00.000Z",
         });
         expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+      }),
+  );
+
+  it.effect(
+    "marks weekly window on long-horizon quota exhaustion and allows immediate fresh sniper probes without health check",
+    () =>
+      Effect.gen(function* () {
+        const nowMs = yield* Clock.currentTimeMillis;
+        const weeklyReset = DateTime.formatIso(DateTime.makeUnsafe(nowMs + 5 * 24 * 60 * 60_000));
+        const initial: ServerProviderUsageLimits = {
+          checkedAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "Gemini Models · 5-hour",
+              usedPercent: 30,
+              windowDurationMins: 300,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs + 4 * 60 * 60_000)),
+            },
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Gemini Models · Weekly",
+              usedPercent: 95,
+              windowDurationMins: 10080,
+              resetsAt: weeklyReset,
+            },
+          ],
+        };
+        const currentUsage = yield* Ref.make(initial);
+        const harness = yield* makeHarness({
+          probeUsage: Ref.get(currentUsage),
+        });
+        const initialPublished = yield* harness.nextPublish((snap) => !!snap.usageLimits);
+        yield* harness.initialize;
+        yield* initialPublished;
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        yield* Effect.yieldNow;
+
+        yield* harness.provider.onQuotaExhausted({
+          model: "gemini-4-neon",
+          resetAt: weeklyReset,
+        });
+        yield* Effect.yieldNow;
+        const exhausted = yield* harness.provider.snapshot.getSnapshot;
+        expect(
+          exhausted.usageLimits?.windows.find((w) => w.id === "gemini-weekly")?.usedPercent,
+        ).toBe(100);
+        expect(exhausted.usageLimits?.windows.find((w) => w.id === "gemini-5h")?.usedPercent).toBe(
+          100,
+        );
+
+        // Fresh probe immediately after exhaustion succeeds without waiting 5 minutes or running a health check.
+        const recovered: ServerProviderUsageLimits = {
+          checkedAt: "2026-10-14T12:01:00.000Z",
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "Gemini Models · 5-hour",
+              usedPercent: 0,
+              windowDurationMins: 300,
+            },
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Gemini Models · Weekly",
+              usedPercent: 0,
+              windowDurationMins: 10080,
+            },
+          ],
+        };
+        yield* Ref.set(currentUsage, recovered);
+        yield* TestClock.adjust("10 seconds");
+        const nextSnap = yield* harness.nextPublish(
+          (snap) =>
+            snap.usageLimits?.windows.find((w) => w.id === "gemini-weekly")?.usedPercent === 0,
+        );
+        yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
+        expect(
+          (yield* nextSnap)?.usageLimits?.windows.find((w) => w.id === "gemini-weekly")
+            ?.usedPercent,
+        ).toBe(0);
       }),
   );
 });

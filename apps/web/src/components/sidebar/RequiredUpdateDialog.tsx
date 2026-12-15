@@ -21,6 +21,8 @@ interface RequiredUpdateDialogProps {
   /** Runs `onAction` by itself this long after the update is ready; null waits for a click. */
   readonly restartDelayMs: number | null;
   readonly onAction: () => void;
+  /** Opens the release download page when automatic updates are unavailable. */
+  readonly onOpenDownloads?: () => void;
   /** Leaves the app usable after a failure, so a broken update cannot lock anyone out. */
   readonly onSkip: () => void;
 }
@@ -31,6 +33,7 @@ export function RequiredUpdateDialog({
   pending,
   restartDelayMs,
   onAction,
+  onOpenDownloads,
   onSkip,
 }: RequiredUpdateDialogProps) {
   // No onOpenChange: Escape and outside presses leave a required update on screen.
@@ -44,6 +47,7 @@ export function RequiredUpdateDialog({
             pending={pending}
             restartDelayMs={restartDelayMs}
             onAction={onAction}
+            {...(onOpenDownloads === undefined ? {} : { onOpenDownloads })}
             onSkip={onSkip}
           />
         )}
@@ -77,6 +81,7 @@ function RequiredUpdateDialogContent({
   pending,
   restartDelayMs,
   onAction,
+  onOpenDownloads,
   onSkip,
 }: RequiredUpdateDialogProps & { readonly view: RequiredDesktopUpdateView }) {
   const gt = useGT();
@@ -88,15 +93,33 @@ function RequiredUpdateDialogContent({
       ) : (
         gt`Downloading…`
       )
+    ) : view.phase === "manual" ? (
+      gt`Automatic updates are unavailable in this build.`
     ) : view.phase === "failed" ? (
       view.retry === "install" ? (
         gt`The update did not install.`
+      ) : view.retry === "check" && view.reason === "version-mismatch" ? (
+        gt`Could not find the required update yet.`
       ) : (
         gt`The update could not be downloaded.`
       )
     ) : restartDelayMs === null ? null : (
       <RestartCountdown delayMs={restartDelayMs} onElapsed={onAction} />
     );
+
+  const description =
+    view.reason === "overdue"
+      ? version === null
+        ? gt`An Onicode update has been waiting for two days. Install it to keep working.`
+        : gt`Onicode ${{ version }} has been waiting for two days. Install it to keep working.`
+      : view.reason === "version-mismatch" && view.mismatch !== undefined
+        ? view.mismatch.reason === "client_below_min_version" &&
+          view.mismatch.minClientVersion !== null
+          ? gt`${{ host: view.hostLabel ?? gt`This server` }} requires Onicode ${{ minVersion: view.mismatch.minClientVersion }} or newer, and this app is on ${{ clientVersion: view.mismatch.clientVersion ?? "unknown" }}. Update Onicode to reconnect.`
+          : gt`${{ host: view.hostLabel ?? gt`This server` }} runs Onicode ${{ serverVersion: view.mismatch.serverVersion }}, and this app is on ${{ clientVersion: view.mismatch.clientVersion ?? "unknown" }}. Both must run the same version to connect.`
+        : version === null
+          ? gt`This version of Onicode is no longer supported. Install the update to keep working.`
+          : gt`This version of Onicode is no longer supported. Install ${{ version }} to keep working.`;
 
   return (
     <>
@@ -105,14 +128,7 @@ function RequiredUpdateDialogContent({
           {view.reason === "overdue" ? gt`Time to update` : gt`Update required`}
         </AlertDialogTitle>
         <AlertDialogDescription>
-          {view.reason === "overdue"
-            ? version === null
-              ? gt`An Onicode update has been waiting for two days. Install it to keep working.`
-              : gt`Onicode ${{ version }} has been waiting for two days. Install it to keep working.`
-            : version === null
-              ? gt`This version of Onicode is no longer supported. Install the update to keep working.`
-              : gt`This version of Onicode is no longer supported. Install ${{ version }} to keep working.`}{" "}
-          {note}
+          {description} {view.phase === "manual" ? null : note}
         </AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
@@ -124,18 +140,26 @@ function RequiredUpdateDialogContent({
             {status}
           </p>
         )}
-        {view.phase === "failed" ? (
+        {view.phase === "failed" || view.phase === "manual" ? (
           <Button variant="outline" onClick={onSkip}>
             <T>Not now</T>
           </Button>
         ) : null}
-        <Button disabled={pending || view.phase === "downloading"} onClick={onAction}>
-          {view.phase === "failed"
-            ? gt`Try again`
-            : restartDelayMs === null
-              ? gt`Restart to update`
-              : gt`Restart now`}
-        </Button>
+        {view.phase === "manual" ? (
+          onOpenDownloads ? (
+            <Button onClick={onOpenDownloads}>
+              <T>Download update</T>
+            </Button>
+          ) : null
+        ) : (
+          <Button disabled={pending || view.phase === "downloading"} onClick={onAction}>
+            {view.phase === "failed"
+              ? gt`Try again`
+              : restartDelayMs === null
+                ? gt`Restart to update`
+                : gt`Restart now`}
+          </Button>
+        )}
       </AlertDialogFooter>
     </>
   );

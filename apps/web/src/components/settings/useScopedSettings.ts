@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import { AuthSettingsWriteScope } from "@onicode/contracts";
 import {
-  offersProfileSync,
   profileSyncEnvironment,
   profileSyncMachineOverridesListAtom,
 } from "../../state/profileSync";
@@ -166,7 +165,7 @@ function useRunScopedPlan() {
 export function useUpdateScopedSettings() {
   const { scope, environments, connectedEnvironments, deviceOnly } = useSettingsScope();
   const syncConnectedIds = connectedEnvironments
-    .filter((environment) => offersProfileSync(environment.serverConfig))
+    .filter((environment) => environment.serverConfig !== null)
     .map((environment) => environment.environmentId);
   const profileIdByEnvironment = useAtomValue(
     profileSyncEnvironment.environmentProfileIdMapAtom(syncConnectedIds),

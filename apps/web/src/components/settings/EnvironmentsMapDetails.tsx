@@ -48,7 +48,13 @@ export const accessLevel = (access: AuthMcpClientAccess) => ACCESS_LEVELS.indexO
 
 /** Colour says how a link is doing; a healthy one stays neutral so trouble stands out. */
 export function healthTone(health: PeerLinkHealth): string {
-  if (health.kind === "expired" || health.kind === "failing") return "text-destructive";
+  if (
+    health.kind === "expired" ||
+    health.kind === "failing" ||
+    health.kind === "version_mismatch"
+  ) {
+    return "text-destructive";
+  }
   if (health.kind === "unreachable") return "text-muted-foreground";
   return health.expiresInDays === null ? "text-foreground/70" : "text-warning";
 }
@@ -57,6 +63,8 @@ export function healthLabel(health: PeerLinkHealth, gt: GT): string {
   switch (health.kind) {
     case "expired":
       return gt({ context: "status of a link between two machines" })`Expired`;
+    case "version_mismatch":
+      return gt({ context: "status of a link between two machines" })`Version mismatch`;
     case "unreachable":
       return gt`Not answering`;
     case "failing":
@@ -98,7 +106,7 @@ export function AccessMeter({
 export function HealthGlyph({ health }: { health: PeerLinkHealth }) {
   const tone = healthTone(health);
   if (health.kind === "expired") return <XIcon aria-hidden className={cn("size-3", tone)} />;
-  if (health.kind === "failing") {
+  if (health.kind === "failing" || health.kind === "version_mismatch") {
     return <TriangleAlertIcon aria-hidden className={cn("size-3", tone)} />;
   }
   if (health.kind === "unreachable") {
@@ -560,16 +568,9 @@ function linksNote(node: FleetEnvironmentNode, gt: GT): string | null {
   }
   switch (node.outgoing) {
     case "off":
-      switch (node.outgoingOffReason?.kind) {
-        case "policy":
-          return node.outgoingOffReason.message;
-        case "unsupported":
-          return gt`${{ label: node.label }} does not support linked environments. Update Onicode on it.`;
-        case "legacy-labs":
-          return gt`To link from ${{ label: node.label }}, turn on Linked environments in its Labs settings.`;
-        default:
-          return gt`Linked environments is unavailable on ${{ label: node.label }}.`;
-      }
+      return node.outgoingOffReason?.kind === "policy"
+        ? node.outgoingOffReason.message
+        : gt`Linked environments is unavailable on ${{ label: node.label }}.`;
     case "unknown":
       return gt`This app may not read the links ${{ label: node.label }} holds.`;
     case "error":

@@ -50,7 +50,6 @@ import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../src/scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../src/scheduling/Scheduler.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
-import * as SecretResolver from "../src/secrets/SecretResolver.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as SourceControlBuiltInDrivers from "../src/sourceControl/builtInDrivers.ts";
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
@@ -109,7 +108,6 @@ const layerFoundation = Layer.mergeAll(
   PendingUploadOwners.layer,
   ThreadSearch.layer,
   ThreadImportService.layer,
-  SecretResolver.layer,
   Scheduler.layer,
 );
 
@@ -169,7 +167,7 @@ const defaultEnvironmentDescriptor: ExecutionEnvironmentDescriptor = {
   label: "Test",
   platform: { os: "linux", arch: "x64" },
   serverVersion: "0.0.0",
-  capabilities: { repositoryIdentity: false },
+  capabilities: {},
 };
 
 export const makeMcpTestBaseLayer = (options?: {

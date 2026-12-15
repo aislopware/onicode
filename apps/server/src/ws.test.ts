@@ -13,12 +13,14 @@ import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
+  AuthEnvironmentMaintainScope,
   AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   AuthSessionId,
   CALM_HOST_PRESSURE,
+  CLIENT_VERSION_QUERY_PARAM,
   CommandId,
   CheckpointId,
   CheckpointRef,
@@ -40,6 +42,7 @@ import {
   ProviderSessionId,
   RunId,
   WS_METHODS,
+  WS_UPDATE_ONLY_QUERY_PARAM,
   WsRpcGroup,
   WsServerRefreshProvidersRpc,
   WsSubscribeServerConfigRpc,
@@ -90,8 +93,12 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { Headers, HttpRouter, HttpServer } from "effect/http";
+import { Headers, HttpClient, HttpRouter, HttpServer } from "effect/http";
 import * as Context from "effect/Context";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import packageJson from "../package.json" with { type: "json" };
+import * as ServerSelfUpdate from "./service/selfUpdate.ts";
+import * as ServerVersionPolicy from "./versionPolicy.ts";
 import * as Ws from "./ws.ts";
 import { type Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 import * as RpcTest from "effect/rpc/RpcTest";
@@ -127,7 +134,6 @@ import * as Keybindings from "./keybindings.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
-import * as SecretResolver from "./secrets/SecretResolver.ts";
 import { USAGE_LIMITS_COMMAND } from "@onicode/shared/usageLimits";
 import * as ServerSettings from "./serverSettings.ts";
 
@@ -473,7 +479,6 @@ const makeServerConfigRpcLayer = (id: string, scopes: ReadonlyArray<AuthEnvironm
       subject: id,
       scopes: [...scopes],
     },
-    settingsClient: { secretReferences: true },
   });
 
 const makeLayerConfigSources = () => {
@@ -531,7 +536,6 @@ const makeLayerConfigSources = () => {
     ),
   ).pipe(Layer.provideMerge(base));
   return Layer.mergeAll(
-    SecretResolver.layer,
     EnvironmentAuth.layer,
     overrideService(ExternalLauncher.ExternalLauncher, {
       resolveAvailableEditors: () => Effect.succeed([]),
@@ -560,7 +564,7 @@ const layerServerConfigRpcServices = (id: string) =>
           label: id,
           platform: { os: "linux", arch: "x64" },
           serverVersion: "1.0.0",
-          capabilities: { repositoryIdentity: false },
+          capabilities: {},
         }),
       }),
     ),
@@ -569,7 +573,6 @@ const layerServerConfigRpcServices = (id: string) =>
         Effect.succeed({
           policy: "loopback",
           bootstrapMethods: [],
-          sessionMethods: ["bearer-access-token"],
         }),
     }),
   );
@@ -1756,7 +1759,7 @@ it.live.each([
       Effect.sync(
         () =>
           new WebSocket(
-            `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
+            `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=${encodeURIComponent(packageJson.version)}`,
             {
               origin: "onicode://app",
             },
@@ -1773,6 +1776,192 @@ it.live.each([
     );
     assert.equal(socket.extensions, extensions);
   }).pipe(Effect.scoped),
+);
+
+it.live(
+  "enforces strict version sync on /ws and isolates updateOnly=1 sockets to update RPCs",
+  () =>
+    Effect.gen(function* () {
+      let updatedTarget: string | undefined;
+      const services = Layer.mergeAll(
+        overrideService(EnvironmentAuth.EnvironmentAuth, {
+          authenticateWebSocketUpgrade: (request, use) => {
+            const url = new URL(request.url, "http://127.0.0.1");
+            const mode = url.searchParams.get("testScopes");
+            const ticketUse = url.searchParams.get("testUse");
+            if (ticketUse !== null && ticketUse !== use) {
+              return Effect.fail(
+                new EnvironmentAuth.ServerAuthInvalidCredentialError({
+                  diagnostic: `wrong audience ${ticketUse} != ${use}`,
+                }),
+              );
+            }
+            return Effect.succeed({
+              sessionId: AuthSessionId.make("version-sync-test"),
+              subject: "one-time-token",
+              method: "bearer-access-token",
+              scopes:
+                mode === "read-only"
+                  ? [AuthOrchestrationReadScope]
+                  : [AuthOrchestrationReadScope, AuthEnvironmentMaintainScope],
+            });
+          },
+        }),
+        overrideService(SessionStore.SessionStore, {
+          markConnected: () => Effect.void,
+          markDisconnected: () => Effect.void,
+          awaitInvalidation: () => Effect.never,
+        }),
+        ServerVersionPolicy.layerTest({
+          serverVersion: "0.40.0",
+          cliMinClientVersion: "0.40.0",
+          serverCanSelfUpdate: true,
+        }),
+      ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
+      const route = Ws.makeWsRoute((connection) =>
+        connection.updateOnly
+          ? RpcServer.make(Ws.UpdateOnlyServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
+              Effect.provide(
+                Layer.merge(
+                  connection.middleware,
+                  Ws.layerUpdateOnlyWsRpc(
+                    ServerSelfUpdate.ServerSelfUpdate.of({
+                      update: (input) =>
+                        Effect.sync(() => {
+                          updatedTarget = input?.targetVersion ?? "latest";
+                          return { targetVersion: updatedTarget, method: "boot-service" as const };
+                        }),
+                      commitDesktopUpdate: () => Effect.die("unused"),
+                    }),
+                  ),
+                ),
+              ),
+            )
+          : RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS),
+      );
+      const context = yield* Layer.build(
+        HttpRouter.serve(route, { disableListenLog: true }).pipe(
+          Layer.provideMerge(
+            NodeHttpServer.layer(NodeHttp.createServer, {
+              host: "127.0.0.1",
+              port: 0,
+            }),
+          ),
+          Layer.provide(services),
+        ),
+      );
+      const server = Context.get(context, HttpServer.HttpServer);
+      const httpOrigin = HttpServer.formatAddress(server.address);
+      const wsOrigin = httpOrigin.replace(/^http/, "ws");
+
+      const probeStatus = (query: string) =>
+        HttpClient.get(`${httpOrigin}/ws?${query}`).pipe(
+          Effect.flatMap((response) =>
+            response.json.pipe(
+              Effect.map((body) => ({
+                status: response.status,
+                body: body as Record<string, unknown>,
+              })),
+            ),
+          ),
+          Effect.provide(FetchHttpClient.layer),
+        );
+
+      // Missing clientVersion -> 426 client_version_required
+      const missing = yield* probeStatus(
+        `${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
+      );
+      assert.equal(missing.status, 426);
+      assert.equal(missing.body.reason, "client_version_required");
+
+      // Older client -> 426 in both normal and updateOnly modes
+      const olderNormal = yield* probeStatus(
+        `${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=0.39.0`,
+      );
+      assert.equal(olderNormal.status, 426);
+      assert.equal(olderNormal.body.reason, "client_below_min_version");
+
+      const olderUpdateOnly = yield* probeStatus(
+        `${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=0.39.0&${WS_UPDATE_ONLY_QUERY_PARAM}=1`,
+      );
+      assert.equal(olderUpdateOnly.status, 426);
+
+      // Newer client on normal /ws -> 426 server_outdated with update_server action
+      const newerNormal = yield* probeStatus(
+        `${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=0.41.0`,
+      );
+      assert.equal(newerNormal.status, 426);
+      assert.equal(newerNormal.body.reason, "server_outdated");
+      assert.equal(newerNormal.body.action, "update_server");
+
+      // Newer client on updateOnly=1 without maintain scope -> 403
+      const noMaintain = yield* probeStatus(
+        `${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=0.41.0&${WS_UPDATE_ONLY_QUERY_PARAM}=1&testScopes=read-only&testUse=update`,
+      );
+      assert.equal(noMaintain.status, 403);
+
+      // Newer client on updateOnly=1 with an "rpc" ticket -> 401
+      const wrongTicket = yield* probeStatus(
+        `${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=0.41.0&${WS_UPDATE_ONLY_QUERY_PARAM}=1&testUse=rpc`,
+      );
+      assert.equal(wrongTicket.status, 401);
+
+      // Newer client on updateOnly=1 with maintain scope & "update" ticket connects even when
+      // orchestrationProtocol has bumped ahead, succeeds on server.updateServer, and cannot call
+      // non-update RPCs (server.getConfig).
+      const socket = yield* Effect.acquireRelease(
+        Effect.sync(
+          () =>
+            new WebSocket(
+              `${wsOrigin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION + 1}&${CLIENT_VERSION_QUERY_PARAM}=0.41.0&${WS_UPDATE_ONLY_QUERY_PARAM}=1&testUse=update`,
+              { origin: "onicode://app" },
+            ),
+        ),
+        (ws) => Effect.sync(() => ws.terminate()),
+      );
+      yield* Effect.promise(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            socket.once("open", resolve);
+            socket.once("error", reject);
+          }),
+      );
+
+      const sendRpc = (id: string, tag: string, payload: unknown) =>
+        Effect.promise(
+          () =>
+            new Promise<Record<string, unknown>>((resolve) => {
+              const onMessage = (raw: Buffer | string) => {
+                const parsed = JSON.parse(String(raw)) as Record<string, unknown>;
+                if (String(parsed.requestId) === id) {
+                  socket.off("message", onMessage);
+                  resolve(parsed);
+                }
+              };
+              socket.on("message", onMessage);
+              socket.send(
+                JSON.stringify({
+                  _tag: "Request",
+                  id,
+                  tag,
+                  payload,
+                  headers: [],
+                }),
+              );
+            }),
+        );
+
+      const updateReply = yield* sendRpc("1", WS_METHODS.serverUpdateServer, {
+        targetVersion: "0.41.0",
+      });
+      assert.equal(updatedTarget, "0.41.0");
+      assert.equal(updateReply._tag, "Exit");
+
+      const forbiddenReply = yield* sendRpc("2", WS_METHODS.serverGetConfig, {});
+      assert.equal(forbiddenReply._tag, "Exit");
+      const exit = forbiddenReply.exit as { readonly _tag?: string } | undefined;
+      assert.equal(exit?._tag, "Failure");
+    }).pipe(Effect.scoped),
 );
 
 it.effect.each([
@@ -1979,7 +2168,7 @@ it.effect.each([
         command: "terminal.split",
       });
       const expectedSettings = [duringDiscovery, latestSettings].map((value) =>
-        ServerSettings.redactServerSettingsForClient(value, { secretReferences: true }),
+        ServerSettings.redactServerSettingsForClient(value),
       );
       const expectedKeybindings = omitKeybindings
         ? []
@@ -2010,7 +2199,7 @@ it.effect.each([
         assert.deepEqual(resolved.config.remoteOpenTargets, targets);
         assert.deepEqual(
           resolved.config.settings,
-          ServerSettings.redactServerSettingsForClient(latestSettings, { secretReferences: true }),
+          ServerSettings.redactServerSettingsForClient(latestSettings),
         );
         assert.deepEqual(resolved.config.keybindings, latestKeybindings.keybindings);
         yield* acknowledge;
@@ -2025,9 +2214,7 @@ it.effect.each([
           assert.deepEqual(resolved.config.directEndpoints, endpoints);
           assert.deepEqual(
             resolved.config.settings,
-            ServerSettings.redactServerSettingsForClient(latestSettings, {
-              secretReferences: true,
-            }),
+            ServerSettings.redactServerSettingsForClient(latestSettings),
           );
           assert.deepEqual(resolved.config.keybindings, latestKeybindings.keybindings);
           yield* acknowledge;
@@ -4529,7 +4716,7 @@ it.effect(
         3,
       );
       assert.isDefined(decodedCompactBootstrap.config.sparseSettings);
-      assert.equal(decodedCompactBootstrap.config.sparseSettings?.idleCompaction, "onReturn");
+      assert.isUndefined(decodedCompactBootstrap.config.sparseSettings?.idleCompaction);
       assert.isAtMost(Object.keys(decodedCompactBootstrap.config.sparseSettings ?? {}).length, 3);
 
       const expandedBootstrap = {

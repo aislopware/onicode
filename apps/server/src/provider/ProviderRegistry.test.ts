@@ -91,7 +91,6 @@ import type {
   ProviderInstance,
   ProviderWorkspaceSnapshot,
 } from "@onicode/provider-core/server/driver";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
@@ -134,9 +133,7 @@ const layerUnusedMutator = Layer.succeed(
   ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
   ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator.of({
     reconcile: () => Effect.void,
-    reloadSecrets: () => Effect.void,
     rebuildOnHostPathChange: () => Effect.void,
-    applySecret: () => Effect.succeed([]),
   }),
 );
 
@@ -2967,12 +2964,10 @@ it.layer(
                     ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
                     ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator.of({
                       reconcile: () => Effect.void,
-                      reloadSecrets: () => Effect.void,
                       rebuildOnHostPathChange: (select) =>
                         select.pipe(
                           Effect.map((selection) => void rebuilt.push(selection.instanceIds)),
                         ),
-                      applySecret: () => Effect.succeed([]),
                     }),
                   ),
                 ),
@@ -3114,11 +3109,7 @@ it.layer(
         const built = yield* ProviderInstanceRegistry.makeProviderInstanceRegistry({
           drivers: [driver],
           configMap: { [instanceId]: { driver: driverKind, enabled: true } },
-        }).pipe(
-          Effect.provide(
-            SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
-          ),
-        );
+        });
         yield* Effect.gen(function* () {
           const registry = yield* ProviderRegistry.ProviderRegistry;
           if (mode === "in-flight missing") yield* registry.refresh();

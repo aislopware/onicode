@@ -37,7 +37,6 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createProfileSyncEnvironmentAtoms } from "./profileSync.ts";
-import { createSecretProvidersEnvironmentAtoms } from "./secretProviders.ts";
 import { environmentProfileIdOf } from "./sharedSettings.ts";
 
 vi.mock("./session.ts", () => ({
@@ -59,7 +58,6 @@ const sessionWithScopes = (scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSes
     bootstrapMethods: [],
   },
   scopes: [...scopes],
-  permissions: [...scopes],
 });
 
 const statusFor = (profileId: ProfileId | null, pendingApprovalCount = 0): ProfileSyncStatus => ({
@@ -216,7 +214,7 @@ describe("profileSync client-runtime state", () => {
   );
 
   it.effect(
-    "computes dynamic permission scopes for profileSync, admin, workflow, and secretProviders commands",
+    "computes dynamic permission scopes for profileSync, admin, and workflow commands",
     () =>
       Effect.gen(function* () {
         const sup = yield* makeSupervisor(ENV_A, {});
@@ -230,7 +228,6 @@ describe("profileSync client-runtime state", () => {
           Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
         );
         const atoms = createProfileSyncEnvironmentAtoms(runtime);
-        const secretProviders = createSecretProvidersEnvironmentAtoms(runtime);
         const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (reg) =>
           Effect.sync(() => reg.dispose()),
         );
@@ -276,7 +273,6 @@ describe("profileSync client-runtime state", () => {
         expect(atoms.setWorkflowTriggersEnabled.requiredScopes()).toEqual([
           AuthTerminalOperateScope,
         ]);
-        expect(secretProviders.unlock.requiredScopes()).toEqual([AuthProvidersManageScope]);
 
         // Workflow approval requires both terminal:operate and providers:manage.
         registry.set(
@@ -297,7 +293,6 @@ describe("profileSync client-runtime state", () => {
         expect(registry.get(atoms.history.permissionAtom(ENV_A, { kind: "instructions" }))).toBe(
           true,
         );
-        expect(registry.get(secretProviders.unlock.permissionAtom(ENV_A))).toBe(true);
 
         registry.set(
           sessions(ENV_A),

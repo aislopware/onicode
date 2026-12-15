@@ -37,7 +37,6 @@ const mockSyncState = vi.hoisted(() => ({
 vi.mock("../../state/profileSync", () => {
   const cmd = { permissionAtom: () => trueAtom };
   return {
-    offersProfileSync: () => true,
     useProfileSyncAttentionSummary: () => ({
       buckets: [],
       joinedEnvironments: mockSyncState.joinedEnvironments,

@@ -4,11 +4,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  CLIENT_VERSION_HEADER,
   DeviceHostId,
   DeviceId,
   LOCAL_DEVICE_HOST_ID,
   type AuthEnvironmentScope,
 } from "@onicode/contracts";
+import packageJson from "../../package.json" with { type: "json" };
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -211,12 +213,19 @@ const makeProxyFixture = Effect.fn("makeProxyFixture")(function* (options?: {
     ),
     ({ dispose }) => Effect.promise(dispose),
   );
+  const versionedHandler = (request: Request) => {
+    if (request.headers.has(CLIENT_VERSION_HEADER)) return handler(request);
+    const nextHeaders = new Headers(request.headers);
+    nextHeaders.set(CLIENT_VERSION_HEADER, packageJson.version);
+    return handler(new Request(request, { headers: nextHeaders }));
+  };
 
   const issueBearer = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
     auth.issueSession({ scopes });
 
   return {
-    handler,
+    handler: versionedHandler,
+    rawHandler: handler,
     auth,
     sessions,
     issueBearer,
@@ -251,6 +260,35 @@ it.layer(makeAuthLayer("oni-device-hub-proxy-"))("device hub proxy", (it) => {
       expect(requests).toEqual(["http://hub.test/api/devices"]);
       expect(finalized()).toBe(1);
     }),
+  );
+
+  it.effect(
+    "rejects Bearer-authenticated media requests missing or mismatching client version with 426",
+    () =>
+      Effect.gen(function* () {
+        const { rawHandler, issueBearer, requests } = yield* makeProxyFixture();
+        const session = yield* issueBearer([AuthOrchestrationReadScope]);
+        const missingVersion = yield* Effect.promise(() =>
+          rawHandler(
+            new Request("http://onicode.test/api/device-hub/api/devices", {
+              headers: { authorization: `Bearer ${session.token}` },
+            }),
+          ),
+        );
+        expect(missingVersion.status).toBe(426);
+        const outdatedVersion = yield* Effect.promise(() =>
+          rawHandler(
+            new Request("http://onicode.test/api/device-hub/api/devices", {
+              headers: {
+                authorization: `Bearer ${session.token}`,
+                [CLIENT_VERSION_HEADER]: "0.0.1",
+              },
+            }),
+          ),
+        );
+        expect(outdatedVersion.status).toBe(426);
+        expect(requests).toEqual([]);
+      }),
   );
 
   it.effect("stops an open HTTP stream and releases its upstream on session invalidation", () =>

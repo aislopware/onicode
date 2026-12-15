@@ -72,7 +72,6 @@ export const environmentSummaries = createEnvironmentSummaryAtoms({
 export const hostPressuresAtom = createHostPressuresAtom({
   serverConfigsAtom: environmentServerConfigsAtom,
   presentationAtom: environmentPresentations.presentationAtom,
-  hostHardwareAtom: serverEnvironment.hostHardwareWatch,
 });
 
 const EMPTY_ENVIRONMENT_PRESENTATION_ATOM = Atom.make<EnvironmentPresentation | null>(null).pipe(

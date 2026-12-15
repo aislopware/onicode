@@ -1,5 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import {
   type ManagedPolicySummary,
@@ -32,8 +30,6 @@ const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySu
       ),
     ),
     Layer.provide(FetchHttpClient.layer),
-    Layer.provide(NodeServices.layer),
-    Layer.provide(NodeCrypto.layer),
   );
 
 const request = {

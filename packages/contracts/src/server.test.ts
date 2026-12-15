@@ -548,13 +548,11 @@ describe("model capability profiles", () => {
             label: "Env",
             platform: { os: "linux", arch: "x64" },
             serverVersion: "1.0.0",
-            capabilities: { repositoryIdentity: true },
+            capabilities: {},
           },
           auth: {
             policy: "loopback",
             bootstrapMethods: [],
-            sessionMethods: ["bearer-access-token"],
-            sessionCookieName: "oni_session",
           },
           cwd: "/tmp",
           keybindingsConfigPath: "/tmp/keybindings.json",
@@ -641,11 +639,6 @@ describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
         "sourceControlWritingStyle",
         "storageCleanup",
       ],
-      legacy: [
-        "projectAgentBrowserAccessOverrides",
-        "projectAutoPullOverrides",
-        "projectScriptOverrides",
-      ],
     };
     expect(SERVER_SETTINGS_DEFAULTS_DIGEST).toBe(canonicalJsonDigest(digestInput));
     expect(
@@ -661,13 +654,13 @@ describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
 });
 
 describe("sparse ServerSettings wire encoding", () => {
-  it("strips default fields and restores defaults and derived legacy maps identically", () => {
+  it("strips default fields and restores defaults identically", () => {
     const serverNormalizedDefault = {
       ...DEFAULT_SERVER_SETTINGS,
       idleCompaction: "onReturn" as const,
     };
     const sparseDefault = encodeSparseServerSettings(serverNormalizedDefault);
-    expect(sparseDefault).toEqual({ idleCompaction: "onReturn" });
+    expect(sparseDefault).toEqual({});
     expect(decodeSparseServerSettings(sparseDefault)).toEqual(serverNormalizedDefault);
 
     const fullBytes = utf8Bytes(JSON.stringify(encodeServerSettingsJson(serverNormalizedDefault)));
@@ -681,7 +674,6 @@ describe("sparse ServerSettings wire encoding", () => {
       enableProviderUpdateChecks: false,
       defaultThreadEnvMode: "worktree" as const,
       idleCompaction: "beforeCacheExpires" as const,
-      compactIdleThreads: true,
       storageCleanup: {
         ...DEFAULT_SERVER_SETTINGS.storageCleanup,
         worktreeOnMerge: true,
@@ -722,19 +714,6 @@ describe("sparse ServerSettings wire encoding", () => {
           ],
         },
       },
-      projectAutoPullOverrides: { [projectId]: true },
-      projectAgentBrowserAccessOverrides: { [projectId]: false },
-      projectScriptOverrides: {
-        [projectId]: [
-          {
-            id: "build",
-            name: "Build",
-            command: "vp build",
-            icon: "build" as const,
-            runOnWorktreeCreate: false,
-          },
-        ],
-      },
       providerInstances: {
         [ProviderInstanceId.make("codex")]: {
           driver: ProviderDriverKind.make("codex"),
@@ -745,10 +724,6 @@ describe("sparse ServerSettings wire encoding", () => {
     };
 
     const sparseCustom = encodeSparseServerSettings(customSettings);
-    // Legacy project override maps mirror `projectSettingsOverrides` and are omitted on the wire.
-    expect(sparseCustom).not.toHaveProperty("projectAutoPullOverrides");
-    expect(sparseCustom).not.toHaveProperty("projectAgentBrowserAccessOverrides");
-    expect(sparseCustom).not.toHaveProperty("projectScriptOverrides");
     expect(sparseCustom.storageCleanup).toEqual({ worktreeOnMerge: true, logsAfterDays: 14 });
     expect(sparseCustom.observability).toEqual({
       otlpTracesUrl: "https://collector.example.test/v1/traces",
@@ -758,15 +733,6 @@ describe("sparse ServerSettings wire encoding", () => {
     expect(roundTripped).toEqual(customSettings);
     expect(Duration.toMillis(roundTripped.automaticGitFetchInterval)).toBe(15_000);
     expect(Duration.toMillis(roundTripped.providerHealthRefreshInterval)).toBe(60_000);
-    expect(roundTripped.projectAutoPullOverrides).toEqual({ [projectId]: true });
-    expect(roundTripped.projectAgentBrowserAccessOverrides).toEqual({ [projectId]: false });
-    expect(roundTripped.projectScriptOverrides).toEqual(customSettings.projectScriptOverrides);
-
-    // Non-derived legacy maps are preserved explicitly instead of being overwritten by derivation.
-    const divergentLegacy = { ...customSettings, projectAutoPullOverrides: {} };
-    const sparseDivergent = encodeSparseServerSettings(divergentLegacy);
-    expect(sparseDivergent.projectAutoPullOverrides).toEqual({});
-    expect(decodeSparseServerSettings(sparseDivergent)).toEqual(divergentLegacy);
   });
 
   it("diffs and applies single-field updates and resets back to defaults", () => {
@@ -814,7 +780,7 @@ describe("sparse ServerSettings wire encoding", () => {
     );
     expect(sparseWire).toEqual({
       _tag: "SparseServerSettings",
-      settings: { idleCompaction: "onReturn", defaultAutoPull: true },
+      settings: { defaultAutoPull: true },
     });
     const decodedSparse = decodeServerSettingsUpdateResult(sparseWire);
     expect(decodedSparse).not.toHaveProperty("sparseWire");
@@ -825,11 +791,7 @@ describe("sparse ServerSettings wire encoding", () => {
     expect(sparseBytes).toBeLessThan(legacyBytes * 0.1);
   });
 
-  it("keeps prompt suggestions off for full settings from servers that predate them", () => {
-    const { promptSuggestionsEnabled: _, ...oldServerWire } = encodeServerSettingsJson(
-      DEFAULT_SERVER_SETTINGS,
-    ) as Record<string, unknown>;
-    expect(decodeServerSettingsUpdateResult(oldServerWire).promptSuggestionsEnabled).toBe(false);
+  it("defaults promptSuggestionsEnabled to true for full and sparse settings", () => {
     expect(
       decodeServerSettingsUpdateResult({ _tag: "SparseServerSettings", settings: {} })
         .promptSuggestionsEnabled,
@@ -845,12 +807,11 @@ describe("sparse ServerSettings wire encoding", () => {
         label: "Env",
         platform: { os: "linux", arch: "x64" },
         serverVersion: "1.0.0",
-        capabilities: { repositoryIdentity: true },
+        capabilities: {},
       },
       auth: {
         policy: "loopback",
         bootstrapMethods: [],
-        sessionMethods: ["bearer-access-token"],
       },
       cwd: "/tmp",
       keybindingsConfigPath: "/tmp/keybindings.json",
@@ -879,13 +840,11 @@ describe("sparse ServerSettings wire encoding", () => {
         label: "Env",
         platform: { os: "linux" as const, arch: "x64" as const },
         serverVersion: "1.0.0",
-        capabilities: { repositoryIdentity: true },
+        capabilities: {},
       },
       auth: {
         policy: "loopback" as const,
         bootstrapMethods: [] as const,
-        sessionMethods: ["bearer-access-token" as const],
-        sessionCookieName: "oni_session",
       },
       cwd: "/tmp",
       keybindingsConfigPath: "/tmp/keybindings.json",

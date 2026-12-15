@@ -6,22 +6,10 @@ import { WorkflowRunDetail, WorkflowRunsSubscribeInput } from "./workflow.ts";
 const decodeInput = Schema.decodeUnknownSync(WorkflowRunsSubscribeInput);
 const encodeDetail = Schema.encodeSync(WorkflowRunDetail);
 const decodeDetail = Schema.decodeUnknownSync(WorkflowRunDetail);
-const encodeInput = Schema.encodeSync(WorkflowRunsSubscribeInput);
-// The inputs of servers from before `diff` (no fields, or v0.25/v0.26 `{ changes?: boolean }`).
-const decodeOlderInput = Schema.decodeUnknownSync(Schema.Struct({}));
-const decodeLegacyChangesInput = Schema.decodeUnknownSync(
-  Schema.Struct({ changes: Schema.optional(Schema.Boolean) }),
-);
 
-describe("workflows.subscribe across versions", () => {
-  it("asks for diffs in a way older servers ignore and fall back to whole lists", () => {
-    const encoded = encodeInput({ diff: true });
-    expect(() => decodeOlderInput(encoded)).not.toThrow();
-    expect(decodeLegacyChangesInput(encoded)).toEqual({});
-  });
-
-  it("accepts legacy changes: true from v0.25/v0.26 clients", () => {
-    expect(decodeInput({ changes: true })).toEqual({ changes: true });
+describe("workflows.subscribe", () => {
+  it("decodes an empty subscribe input", () => {
+    expect(decodeInput({})).toEqual({});
   });
 });
 

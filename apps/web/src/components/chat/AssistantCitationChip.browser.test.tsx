@@ -29,7 +29,7 @@ const mocks = vi.hoisted(() => ({
 const environment = vi.hoisted(() => ({
   environmentId: "environment",
   serverConfig: {
-    environment: { capabilities: { voiceTranscription: true, cloudVoiceTranscription: false } },
+    environment: { capabilities: { voiceTranscription: true } },
   },
 }));
 const preparedConnection = vi.hoisted(() => ({

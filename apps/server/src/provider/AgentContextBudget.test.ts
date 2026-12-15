@@ -4,7 +4,6 @@ import { expect, it } from "@effect/vitest";
 import { ProviderInstanceId, RUN_CODE_TOOL_NAME } from "@onicode/contracts";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
-import * as SecretResolverCore from "@onicode/secret-provider-core/server/SecretResolver";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import * as SourceControlRateLimit from "@onicode/source-control-core/server/SourceControlRateLimit";
 import * as Context from "effect/Context";
@@ -190,7 +189,6 @@ const layerBase = Layer.mergeAll(
   ProcessRunner.layer,
   SqlitePersistence.layerMemory,
   BackgroundPolicy.layer.pipe(Layer.provide(layerHostPowerMonitor)),
-  SecretResolverCore.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
   ServerConfig.layerTest(process.cwd(), { prefix: "oni-agent-context-budget-" }),
 ).pipe(Layer.provideMerge(layerRoot));
 

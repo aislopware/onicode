@@ -12,6 +12,7 @@ import {
   getRequiredDesktopUpdateView,
   installDesktopUpdate,
   isThreadBusyForRestart,
+  resolveClientRequiredVersionMismatch,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
 
@@ -297,6 +298,199 @@ describe("required desktop update", () => {
         requiredReason: "overdue",
       }),
     ).toEqual({ reason: "overdue", phase: "ready", version: "1.1.0" });
+  });
+
+  it("shows server-enforced version-mismatch required updates for auto-update and manual builds", () => {
+    const mismatch = {
+      reason: "client_below_min_version" as const,
+      outdatedSide: "client" as const,
+      action: "update_client" as const,
+      serverVersion: "0.42.0",
+      clientVersion: "0.39.0",
+      minClientVersion: "0.41.0",
+      guidance: "Update Onicode to continue.",
+    };
+    const clientMismatch = { hostLabel: "Studio", mismatch };
+
+    expect(
+      getRequiredDesktopUpdateView(
+        { ...baseState, enabled: false, status: "disabled" },
+        clientMismatch,
+      ),
+    ).toEqual({
+      reason: "version-mismatch",
+      phase: "manual",
+      version: "0.41.0",
+      hostLabel: "Studio",
+      mismatch,
+    });
+
+    expect(
+      getRequiredDesktopUpdateView(
+        { ...baseState, enabled: true, status: "manual" },
+        clientMismatch,
+      ),
+    ).toEqual({
+      reason: "version-mismatch",
+      phase: "manual",
+      version: "0.41.0",
+      hostLabel: "Studio",
+      mismatch,
+    });
+
+    // A stale downloaded update below the required target must not auto-restart into a blocked build.
+    expect(
+      getRequiredDesktopUpdateView(
+        {
+          ...baseState,
+          status: "downloaded",
+          availableVersion: "0.40.5",
+          downloadedVersion: "0.40.5",
+        },
+        clientMismatch,
+      ),
+    ).toEqual({
+      reason: "version-mismatch",
+      phase: "failed",
+      version: "0.41.0",
+      retry: "check",
+      hostLabel: "Studio",
+      mismatch,
+    });
+
+    expect(
+      getRequiredDesktopUpdateView(
+        {
+          ...baseState,
+          status: "downloaded",
+          availableVersion: "0.42.0",
+          downloadedVersion: "0.42.0",
+        },
+        clientMismatch,
+      ),
+    ).toEqual({
+      reason: "version-mismatch",
+      phase: "ready",
+      version: "0.42.0",
+      hostLabel: "Studio",
+      mismatch,
+    });
+
+    expect(
+      getRequiredDesktopUpdateView({ ...baseState, status: "checking" }, clientMismatch),
+    ).toEqual({
+      reason: "version-mismatch",
+      phase: "downloading",
+      version: "0.41.0",
+      percent: null,
+      hostLabel: "Studio",
+      mismatch,
+    });
+  });
+
+  it("resolves client required mismatch for minClientVersion, primary, or all-blocked environments", () => {
+    const clientBelowMin = {
+      reason: "client_below_min_version" as const,
+      outdatedSide: "client" as const,
+      action: "update_client" as const,
+      serverVersion: "0.42.0",
+      clientVersion: "0.39.0",
+      minClientVersion: "0.40.0",
+      guidance: "Update Onicode to continue.",
+    };
+    const clientOutdated = {
+      reason: "client_outdated" as const,
+      outdatedSide: "client" as const,
+      action: "update_client" as const,
+      serverVersion: "0.42.0",
+      clientVersion: "0.41.0",
+      minClientVersion: "0.42.0",
+      guidance: "Update Onicode to connect.",
+    };
+
+    expect(
+      resolveClientRequiredVersionMismatch(
+        [
+          {
+            environmentId: "local",
+            label: "Local",
+            entry: { enabled: true },
+            connection: { phase: "connected" },
+          },
+          {
+            environmentId: "vps",
+            label: "VPS",
+            entry: { enabled: false },
+            connection: { phase: "unsupported", versionMismatch: clientOutdated },
+          },
+        ],
+        "local",
+      ),
+    ).toBeNull();
+
+    // Disabled environments or a secondary remote mismatch when local primary is usable
+    // must not lock out the entire Desktop app with a full-screen modal.
+    expect(
+      resolveClientRequiredVersionMismatch(
+        [
+          {
+            environmentId: "local",
+            label: "Local",
+            entry: { enabled: true },
+            connection: { phase: "connected" },
+          },
+          {
+            environmentId: "vps",
+            label: "VPS",
+            entry: { enabled: false },
+            connection: { phase: "unsupported", versionMismatch: clientBelowMin },
+          },
+        ],
+        "local",
+      ),
+    ).toBeNull();
+
+    // When every enabled environment is blocked, prioritize minClientVersion enforcement.
+    expect(
+      resolveClientRequiredVersionMismatch(
+        [
+          {
+            environmentId: "vps-a",
+            label: "VPS A",
+            entry: { enabled: true },
+            connection: { phase: "unsupported", versionMismatch: clientOutdated },
+          },
+          {
+            environmentId: "vps-b",
+            label: "VPS B",
+            entry: { enabled: true },
+            connection: { phase: "unsupported", versionMismatch: clientBelowMin },
+          },
+        ],
+        "local",
+      ),
+    ).toEqual({ hostLabel: "VPS B", mismatch: clientBelowMin });
+
+    // Primary environment mismatch always blocks immediately when enabled.
+    expect(
+      resolveClientRequiredVersionMismatch(
+        [
+          {
+            environmentId: "local",
+            label: "Local",
+            entry: { enabled: true },
+            connection: { phase: "unsupported", versionMismatch: clientOutdated },
+          },
+          {
+            environmentId: "vps",
+            label: "VPS",
+            entry: { enabled: true },
+            connection: { phase: "connected" },
+          },
+        ],
+        "local",
+      ),
+    ).toEqual({ hostLabel: "Local", mismatch: clientOutdated });
   });
 });
 

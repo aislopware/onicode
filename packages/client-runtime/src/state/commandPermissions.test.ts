@@ -55,7 +55,6 @@ const grant = (allowed: boolean): AuthSessionState => ({
     bootstrapMethods: [],
   },
   scopes: allowed ? [AuthOrchestrationOperateScope] : [],
-  permissions: allowed ? [AuthOrchestrationOperateScope] : [],
 });
 const runtime = Atom.runtime(
   Layer.succeed(EnvironmentRegistry, {
@@ -85,7 +84,6 @@ describe("command permissions", () => {
         AsyncResult.success({
           ...grant(false),
           scopes: [AuthOrchestrationReadScope],
-          permissions: [AuthOrchestrationReadScope],
         }),
       );
       expect(registry.get(refresh.permissionAtom(env))).toBe(true);
@@ -121,10 +119,7 @@ describe("command permissions", () => {
       expect((yield* command.authorize(registry, env).pipe(Effect.flip))._tag).toBe(
         "EnvironmentAuthorizationError",
       );
-      registry.set(
-        sessions(env),
-        AsyncResult.success({ ...grant(true), scopes: [scope], permissions: [scope] }),
-      );
+      registry.set(sessions(env), AsyncResult.success({ ...grant(true), scopes: [scope] }));
       expect(registry.get(command.permissionAtom(env))).toBe(true);
       yield* command.authorize(registry, env);
       registry.set(sessions(other), AsyncResult.success(grant(false)));
@@ -135,8 +130,8 @@ describe("command permissions", () => {
   it.effect.each([
     { method: WS_METHODS.serverCheckOtlpEndpoint, scopes: [AuthSettingsWriteScope] },
     {
-      method: WS_METHODS.serverCheckSecretSource,
-      scopes: [AuthSettingsWriteScope, AuthProvidersManageScope],
+      method: WS_METHODS.memoryTidy,
+      scopes: [AuthProvidersManageScope, AuthOrchestrationOperateScope],
     },
   ])("requires every destination grant in $scopes for $method", ({ method, scopes }) =>
     Effect.gen(function* () {
@@ -144,11 +139,8 @@ describe("command permissions", () => {
       const check = createCommandPermissions(runtime, method);
       registry.set(sessions(env), AsyncResult.success(grant(true)));
       expect(registry.get(check.permissionAtom(env))).toBe(false);
-      const hold = (held: typeof scopes) =>
-        registry.set(
-          sessions(env),
-          AsyncResult.success({ ...grant(false), scopes: held, permissions: held }),
-        );
+      const hold = (held: ReadonlyArray<AuthEnvironmentScope>) =>
+        registry.set(sessions(env), AsyncResult.success({ ...grant(false), scopes: held }));
       for (const missing of scopes) {
         hold(scopes.filter((scope) => scope !== missing));
         expect(registry.get(check.permissionAtom(env))).toBe(false);
@@ -165,12 +157,12 @@ describe("command permissions", () => {
       const update = createCommandPermissions(runtime, WS_METHODS.serverUpdateSettings);
       const scripts = { patch: { defaultProjectScripts: [] } };
       const holding = (...scopes: AuthEnvironmentScope[]) =>
-        AsyncResult.success({ ...grant(false), scopes, permissions: scopes });
+        AsyncResult.success({ ...grant(false), scopes });
       registry.set(sessions(env), holding(AuthSettingsWriteScope));
       expect(registry.get(update.permissionAtom(env))).toBe(true);
       expect(registry.get(update.permissionAtom(env, scripts))).toBe(false);
       expect(
-        (yield* update.authorize(registry, env, scripts).pipe(Effect.flip)).requiredPermission,
+        (yield* update.authorize(registry, env, scripts).pipe(Effect.flip)).requiredScope,
       ).toBe(AuthOrchestrationOperateScope);
       yield* update.authorize(registry, env, { patch: { projectSettingsOverrides: {} } });
       registry.set(sessions(env), holding(AuthOrchestrationOperateScope));
@@ -214,7 +206,6 @@ describe("command permissions", () => {
         AsyncResult.success({
           ...grant(true),
           scopes: [AuthTerminalOperateScope],
-          permissions: [AuthTerminalOperateScope],
         }),
       );
       expect(registry.get(saving.permissionAtom(env))).toBe(true);
@@ -225,7 +216,7 @@ describe("command permissions", () => {
       const registry = yield* setup;
       const typing = createCommandPermissions(runtime, WS_METHODS.providerSessionDraftActivity);
       registry.set(sessions(env), AsyncResult.success(grant(false)));
-      expect((yield* typing.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
+      expect((yield* typing.authorize(registry, env).pipe(Effect.flip)).requiredScope).toBe(
         AuthOrchestrationOperateScope,
       );
       registry.set(sessions(env), AsyncResult.success(grant(true)));
@@ -276,7 +267,7 @@ it.effect(
       const registry = yield* setup;
       registry.set(sessions(env), AsyncResult.success(grant(true)));
       const git = createCommandPermissions(runtime, WS_METHODS.vcsInit);
-      expect((yield* git.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
+      expect((yield* git.authorize(registry, env).pipe(Effect.flip)).requiredScope).toBe(
         AuthSourceControlWriteScope,
       );
       registry.set(
@@ -284,7 +275,6 @@ it.effect(
         AsyncResult.success({
           ...grant(false),
           scopes: [AuthSourceControlWriteScope],
-          permissions: [AuthSourceControlWriteScope],
         }),
       );
       yield* git.authorize(registry, env);
@@ -305,7 +295,6 @@ it.effect(
         AsyncResult.success({
           ...grant(true),
           scopes: [AuthSourceControlWriteScope, AuthOrchestrationOperateScope],
-          permissions: [AuthSourceControlWriteScope, AuthOrchestrationOperateScope],
         }),
       );
       expect(registry.get(prepare.permissionAtom(env, input))).toBe(true);
@@ -332,7 +321,7 @@ it.effect.each([
       expect(registry.get(command.permissionAtom(env, input))).toBe(!changesSignIn);
       if (changesSignIn) {
         expect(yield* command.authorize(registry, env, input).pipe(Effect.flip)).toMatchObject({
-          requiredPermission: AuthProvidersManageScope,
+          requiredScope: AuthProvidersManageScope,
         });
       } else {
         yield* command.authorize(registry, env, input);
@@ -342,7 +331,6 @@ it.effect.each([
         AsyncResult.success({
           ...grant(false),
           scopes: [AuthProvidersManageScope],
-          permissions: [AuthProvidersManageScope],
         }),
       );
       expect(registry.get(command.permissionAtom(env, input))).toBe(false);
@@ -351,7 +339,6 @@ it.effect.each([
         AsyncResult.success({
           ...grant(false),
           scopes: [AuthOrchestrationOperateScope, AuthProvidersManageScope],
-          permissions: [AuthOrchestrationOperateScope, AuthProvidersManageScope],
         }),
       );
       expect(registry.get(command.permissionAtom(env, input))).toBe(true);
@@ -370,7 +357,6 @@ it.effect.each(["commit", "push", "commit_push", "create_pr", "commit_push_pr"] 
       const session = {
         ...grant(false),
         scopes: [AuthSourceControlWriteScope],
-        permissions: [AuthSourceControlWriteScope],
       };
       registry.set(sessions(env), AsyncResult.success(session));
       expect(registry.get(command.permissionAtom(env, input))).toBe(true);
@@ -379,7 +365,7 @@ it.effect.each(["commit", "push", "commit_push", "create_pr", "commit_push_pr"] 
       expect(registry.get(command.permissionAtom(env, withThread))).toBe(!readsThread);
       if (readsThread) {
         expect(yield* command.authorize(registry, env, withThread).pipe(Effect.flip)).toMatchObject(
-          { requiredPermission: AuthOrchestrationReadScope },
+          { requiredScope: AuthOrchestrationReadScope },
         );
       } else {
         yield* command.authorize(registry, env, withThread);
@@ -389,7 +375,6 @@ it.effect.each(["commit", "push", "commit_push", "create_pr", "commit_push_pr"] 
         AsyncResult.success({
           ...session,
           scopes: [AuthSourceControlWriteScope, AuthOrchestrationReadScope],
-          permissions: [AuthSourceControlWriteScope, AuthOrchestrationReadScope],
         }),
       );
       expect(registry.get(command.permissionAtom(env, withThread))).toBe(true);
@@ -463,7 +448,6 @@ it.effect(
           AsyncResult.success({
             ...grant(false),
             scopes: [AuthAccessReadScope, ...(writable ? [AuthAccessWriteScope] : [])],
-            permissions: [AuthAccessReadScope, ...(writable ? [AuthAccessWriteScope] : [])],
           }),
         );
       registry.mount(sessions(other));
@@ -472,7 +456,6 @@ it.effect(
         AsyncResult.success({
           ...grant(false),
           scopes: [AuthAccessWriteScope],
-          permissions: [AuthAccessWriteScope],
         }),
       );
       setAccess(false);
@@ -493,7 +476,7 @@ it.effect(
       if (deniedLink._tag === "Failure") {
         expect(Cause.squash(deniedLink.cause)).toMatchObject({
           _tag: "EnvironmentAuthorizationError",
-          requiredPermission: AuthAccessWriteScope,
+          requiredScope: AuthAccessWriteScope,
         });
       }
       expect(client[WS_METHODS.peerLinksLink]).not.toHaveBeenCalled();
@@ -510,7 +493,7 @@ it.effect(
       if (deniedUnlink._tag === "Failure") {
         expect(Cause.squash(deniedUnlink.cause)).toMatchObject({
           _tag: "EnvironmentAuthorizationError",
-          requiredPermission: AuthAccessWriteScope,
+          requiredScope: AuthAccessWriteScope,
         });
       }
       expect(client[WS_METHODS.peerLinksUnlink]).not.toHaveBeenCalled();
@@ -531,7 +514,7 @@ it.effect("requires access management to answer a link request", () =>
     registry.set(sessions(env), AsyncResult.success(grant(true)));
     const answer = createCommandPermissions(runtime, WS_METHODS.peerLinksAnswerRequest);
     expect(registry.get(answer.permissionAtom(env))).toBe(false);
-    expect((yield* answer.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
+    expect((yield* answer.authorize(registry, env).pipe(Effect.flip)).requiredScope).toBe(
       AuthAccessWriteScope,
     );
     registry.set(
@@ -547,21 +530,16 @@ it.effect("requires access management to answer a link request", () =>
   }),
 );
 
-it.effect("honors exact empty permissions and preserves legacy parent grants", () =>
+it.effect("requires the exact scope without legacy parent expansion", () =>
   Effect.gen(function* () {
     const registry = yield* setup;
     const git = createCommandPermissions(runtime, WS_METHODS.vcsInit);
-    registry.set(sessions(env), AsyncResult.success({ ...grant(true), permissions: [] }));
+    registry.set(sessions(env), AsyncResult.success(grant(true)));
     expect(registry.get(git.permissionAtom(env))).toBe(false);
     const denied = yield* git.authorize(registry, env).pipe(Effect.flip);
     expect(denied).toMatchObject({
-      requiredPermission: AuthSourceControlWriteScope,
-      requiredScope: AuthOrchestrationOperateScope,
+      requiredScope: AuthSourceControlWriteScope,
     });
-    const { permissions: _exact, ...legacy } = grant(true);
-    registry.set(sessions(env), AsyncResult.success(legacy));
-    expect(registry.get(git.permissionAtom(env))).toBe(true);
-    yield* git.authorize(registry, env);
   }),
 );
 

@@ -41,13 +41,8 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useProjects } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
-import {
-  offersProfileSync,
-  profileSyncEnvironment,
-  profileSyncStatusesAtom,
-} from "../../state/profileSync";
+import { profileSyncEnvironment, profileSyncStatusesAtom } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
-import { offersSecretProviderLifecycle } from "../../state/secretProviders";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -200,10 +195,9 @@ function EnvironmentSyncSection(props: {
   const navigation = useNavigation();
   const { environment, allConnected } = props;
   const { environmentId } = environment;
-  const supported = offersProfileSync(environment.serverConfig);
 
   const statusQuery = useEnvironmentQuery(
-    supported ? profileSyncEnvironment.status({ environmentId, input: {} }) : null,
+    profileSyncEnvironment.status({ environmentId, input: {} }),
   );
   const status = statusQuery.data;
   const joined = status?.profileId != null;
@@ -232,9 +226,7 @@ function EnvironmentSyncSection(props: {
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const allProjects = useProjects();
 
-  const otherCapable = allConnected.filter(
-    (entry) => entry.environmentId !== environmentId && offersProfileSync(entry.serverConfig),
-  );
+  const otherCapable = allConnected.filter((entry) => entry.environmentId !== environmentId);
   const otherCapableKey = environmentIdsKey(otherCapable.map((entry) => entry.environmentId));
   const otherStatuses = useAtomValue(profileSyncStatusesAtom(otherCapableKey));
   const admitterPermitted = useEnvironmentsWithScope(otherCapable, PROFILE_ADMIN_SCOPES);
@@ -308,16 +300,6 @@ function EnvironmentSyncSection(props: {
 
   const sectionTitle = (label: string) =>
     props.showMachineTitle ? `${environment.label} · ${label}` : label;
-
-  if (!supported) {
-    return (
-      <SettingsSection {...(props.showMachineTitle ? { title: environment.label } : {})}>
-        <Text className="px-4 py-3 text-sm text-foreground-muted">
-          <T>Update Onicode on this machine to use Synced machines.</T>
-        </Text>
-      </SettingsSection>
-    );
-  }
 
   if (status === null) {
     if (statusQuery.error !== null) {
@@ -775,7 +757,8 @@ function EnvironmentSyncSection(props: {
       .filter((project) => project.environmentId === environmentId)
       .map((project) => [project.id, project]),
   );
-  const offersVaults = offersSecretProviderLifecycle(environment.serverConfig);
+  const offersSecretBroker =
+    environment.serverConfig?.environment.capabilities.secretBroker === true;
 
   return (
     <View className="gap-5">
@@ -978,12 +961,12 @@ function EnvironmentSyncSection(props: {
             onPress={() => navigation.navigate("SettingsSyncAttention", { environmentId })}
           />
         </View>
-        {offersVaults ? (
+        {offersSecretBroker ? (
           <View className="border-t border-border-subtle">
             <ListRow
               icon={{ ios: "lock", android: "lock" }}
-              label={gt`Secret providers`}
-              description={gt`Unlock Bitwarden or inspect vault status on ${{ machine: environment.label }}.`}
+              label={gt`Secrets`}
+              description={gt`Manage Bitwarden broker and active leases on ${{ machine: environment.label }}.`}
               onPress={() => navigation.navigate("SettingsSecretProviders", { environmentId })}
             />
           </View>

@@ -1388,11 +1388,6 @@ export const make = Effect.gen(function* () {
         for (const variable of instance.environment ?? []) {
           const normalizedName = normalizeEnvName(variable.name);
           if (!SAFE_USAGE_ENV_KEYS.has(normalizedName)) continue;
-          // Like mergeProviderInstanceEnvironment, an unresolved secret reference unsets the name.
-          if (typeof variable.value !== "string") {
-            safeEnvMap.set(normalizedName, null);
-            continue;
-          }
           const encodedValue = variable.sensitive
             ? `sha256:${hashCacheDiscriminator(variable.value)}`
             : variable.value;
@@ -1409,14 +1404,9 @@ export const make = Effect.gen(function* () {
                 (variable) => normalizeEnvName(variable.name) === "CURSOR_API_KEY",
               )
             : undefined;
-        const cursorKey = typeof cursorKeyVar?.value === "string" ? cursorKeyVar.value.trim() : "";
-        // An unresolved secret unsets the name instead of inheriting it, so it needs its own key.
+        const cursorKey = cursorKeyVar?.value.trim() ?? "";
         const cursorAccountDiscriminator =
-          cursorKeyVar !== undefined && typeof cursorKeyVar.value !== "string"
-            ? "unresolved"
-            : cursorKey.length > 0
-              ? `sha256:${hashCacheDiscriminator(cursorKey)}`
-              : null;
+          cursorKey.length > 0 ? `sha256:${hashCacheDiscriminator(cursorKey)}` : null;
         return [
           id,
           instance.driver,

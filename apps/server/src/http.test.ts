@@ -26,6 +26,8 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
+import { CLIENT_VERSION_HEADER } from "@onicode/contracts";
+import packageJson from "../package.json" with { type: "json" };
 import { ASSET_ROUTE_PREFIX } from "./assets/AssetAccess.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import {
@@ -493,12 +495,16 @@ it.layer(layerBrowserTraceAuth)("browser trace export", (it) => {
         }).pipe(Layer.provide(routeDeps), Layer.provideMerge(NodeHttpServer.layerTest)),
       );
       const client = Context.get(services, HttpClient.HttpClient);
-      const post = (body: string | Uint8Array<ArrayBuffer>) =>
+      const post = (
+        body: string | Uint8Array<ArrayBuffer>,
+        clientVersion: string | null = packageJson.version,
+      ) =>
         client.execute(
           HttpClientRequest.post("/api/observability/v1/traces", {
             headers: {
               authorization: `Bearer ${session.token}`,
               "content-type": "application/json",
+              ...(clientVersion === null ? {} : { [CLIENT_VERSION_HEADER]: clientVersion }),
               ...(typeof body === "string" ? {} : { "content-encoding": "gzip" }),
             },
             body:
@@ -519,6 +525,8 @@ it.layer(layerBrowserTraceAuth)("browser trace export", (it) => {
         ],
       });
 
+      expect((yield* post(json, null)).status).toBe(426);
+      expect((yield* post(json, "0.0.1")).status).toBe(426);
       expect((yield* post(json)).status).toBe(204);
       expect((yield* post(NodeZlib.gzipSync(json))).status).toBe(204);
       expect(
@@ -548,6 +556,7 @@ it.layer(layerBrowserTraceAuth)("browser trace export", (it) => {
               headers: {
                 authorization: `Bearer ${session.token}`,
                 "content-type": "application/json",
+                [CLIENT_VERSION_HEADER]: packageJson.version,
               },
               body: JSON.stringify({ resourceSpans: [] }),
             }),

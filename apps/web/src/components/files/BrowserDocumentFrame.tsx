@@ -436,7 +436,7 @@ export function HtmlRenderDocument(props: {
         if (openChangeRequestLink(event, url, undefined, environmentId)) return;
         // Only a standalone tracker's link needs the bindings, whose read probes the tracker.
         const connections =
-          environmentConfig?.environment.capabilities.issues === true && isStandaloneIssueLink(url)
+          environmentConfig != null && isStandaloneIssueLink(url)
             ? await readTrackerConnections({ environmentId, input: {} })
             : null;
         const trackers = connections?._tag === "Success" ? connections.value : undefined;

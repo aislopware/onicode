@@ -13,6 +13,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as PushNotifications from "../push/PushNotifications.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ServerVersionPolicy from "../versionPolicy.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
 
 // The response is a credential.
@@ -34,6 +35,7 @@ export const layer = HttpApiBuilder.group(
     const issuer = yield* PeerClientPairing.PeerClientPairingIssuer;
     const push = yield* PushNotifications.PushNotifications;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
     /** A linked environment's own session, as `/mcp` admits one. */
     const linkCaller = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
@@ -43,6 +45,7 @@ export const layer = HttpApiBuilder.group(
           message: "This route does not accept browser requests.",
         });
       }
+      yield* versionPolicy.checkClientRequest({ request, surface: "peer_in", mode: "normal" });
       return yield* auth.authenticateMcpClient(request).pipe(
         Effect.mapError((error) =>
           EnvironmentAuth.isServerAuthCredentialError(error)

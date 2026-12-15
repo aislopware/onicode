@@ -45,11 +45,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
       serverConfig: {
         settings,
         environment: {
-          capabilities: {
-            storageCleanup: true,
-            storageCleanupRun: true,
-            settledWorktreeCleanup: true,
-          },
+          capabilities: {},
         },
       },
     }));

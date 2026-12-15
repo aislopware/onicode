@@ -33,7 +33,6 @@ import {
 import { PullRequestListFilters } from "./pullRequest.ts";
 import {
   ServerEventLoopStall,
-  ServerFeatureFlags,
   ServerLifecycleReadyPayload,
   ServerLifecycleWelcomePayload,
   ServerObservability,
@@ -448,7 +447,6 @@ const CORE_WIRE_SCHEMAS: ReadonlyArray<ContractSchemaEntry> = [
   { name: "AuthMcpTokenResult", schema: AuthMcpTokenResult, isObject: true },
   { name: "ServerObservability", schema: ServerObservability, isObject: true },
   { name: "ServerEventLoopStall", schema: ServerEventLoopStall, isObject: true },
-  { name: "ServerFeatureFlags", schema: ServerFeatureFlags, isObject: true },
   { name: "ServerLifecycleReadyPayload", schema: ServerLifecycleReadyPayload, isObject: true },
   { name: "ServerLifecycleWelcomePayload", schema: ServerLifecycleWelcomePayload, isObject: true },
   { name: "CloudSpeechKeys", schema: CloudSpeechKeys, isObject: true },

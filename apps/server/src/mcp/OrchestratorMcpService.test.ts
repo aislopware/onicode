@@ -113,11 +113,7 @@ const defaultEnvDescriptor: ExecutionEnvironmentDescriptor = {
   label: "MCP Test",
   platform: { os: "linux", arch: "x64" },
   serverVersion: "0.0.0-test",
-  capabilities: {
-    repositoryIdentity: true,
-    mcpModeLimitHeader: true,
-    linkFence: true,
-  },
+  capabilities: {},
 };
 
 const makeStubAdapter = (

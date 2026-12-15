@@ -51,6 +51,7 @@ import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
 } from "./environment.ts";
+import { EnvironmentVersionIncompatibleError } from "./versionSync.ts";
 import {
   AuthSessionId,
   ForwardCompatibleOptional,
@@ -82,7 +83,6 @@ import {
   EnvironmentSpeechTranscriptionResult,
 } from "./speech.ts";
 import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
-import { SecretReference } from "./secretReference.ts";
 import {
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ShellResumable,
@@ -217,7 +217,6 @@ export class EnvironmentScopeRequiredError extends Schema.TaggedError<Environmen
   {
     code: Schema.Literal("insufficient_scope"),
     requiredScope: AuthEnvironmentScope,
-    requiredPermission: Schema.optionalKey(Schema.String),
     traceId: TrimmedNonEmptyString,
   },
   { httpApiStatus: 403 },
@@ -227,7 +226,7 @@ export class EnvironmentScopeRequiredError extends Schema.TaggedError<Environmen
   }
 
   override get message(): string {
-    return `This request needs the ${this.requiredPermission ?? this.requiredScope} scope, which this client does not have.`;
+    return `This request needs the ${this.requiredScope} scope, which this client does not have.`;
   }
 }
 
@@ -299,12 +298,14 @@ export const EnvironmentHttpCommonError = Schema.Union([
   EnvironmentScopeRequiredError,
   EnvironmentOperationForbiddenError,
   EnvironmentResourceNotFoundError,
+  EnvironmentVersionIncompatibleError,
   EnvironmentInternalError,
 ]);
 export type EnvironmentHttpCommonError = typeof EnvironmentHttpCommonError.Type;
 
 const EnvironmentAuthenticationErrors = [
   EnvironmentAuthInvalidError,
+  EnvironmentVersionIncompatibleError,
   EnvironmentInternalError,
 ] as const;
 
@@ -371,6 +372,7 @@ export class EnvironmentHttpConflictError extends Schema.TaggedError<Environment
 const EnvironmentTokenExchangeErrors = [
   EnvironmentRequestInvalidError,
   EnvironmentAuthInvalidError,
+  EnvironmentVersionIncompatibleError,
   EnvironmentInternalError,
 ] as const;
 const EnvironmentScopedOperationErrors = [
@@ -452,7 +454,7 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
     HttpApiEndpoint.get("session", "/api/auth/session", {
       headers: OptionalBearerHeaders,
       success: AuthSessionState,
-      error: [EnvironmentInternalError],
+      error: [EnvironmentVersionIncompatibleError, EnvironmentInternalError],
     }),
   )
   .add(
@@ -463,18 +465,11 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
     }),
   )
   .add(
-    HttpApiEndpoint.post("webSocketTicket", "/api/auth/websocket-ticket", {
-      headers: OptionalBearerHeaders,
-      success: AuthWebSocketTicketResult,
-      error: [EnvironmentInternalError],
-    }).middleware(EnvironmentAuthenticatedAuth),
-  )
-  .add(
     HttpApiEndpoint.post("webSocketTicketFor", "/api/auth/websocket-ticket/:use", {
       headers: OptionalBearerHeaders,
       params: AuthWebSocketTicketParams,
       success: AuthWebSocketTicketResult,
-      error: [EnvironmentInternalError],
+      error: [EnvironmentScopeRequiredError, EnvironmentInternalError],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
@@ -529,7 +524,7 @@ class EnvironmentMcpOAuthHttpApi extends HttpApiGroup.make("mcpOAuth")
     HttpApiEndpoint.post("register", "/oauth/mcp/register", {
       payload: AuthMcpClientRegistration,
       success: AuthMcpRegisteredClient,
-      error: AuthMcpRegistrationError,
+      error: [AuthMcpRegistrationError, EnvironmentVersionIncompatibleError],
     }),
   )
   // The consent pages: HTML the server renders itself, the one browser surface it serves.
@@ -541,14 +536,14 @@ class EnvironmentMcpOAuthHttpApi extends HttpApiGroup.make("mcpOAuth")
     HttpApiEndpoint.post("decision", "/oauth/mcp/decision", {
       payload: AuthMcpApprovalDecisionRequest,
       success: AuthMcpApprovalRedirect,
-      error: AuthMcpApprovalError,
+      error: [AuthMcpApprovalError, EnvironmentVersionIncompatibleError],
     }),
   )
   .add(
     HttpApiEndpoint.post("token", "/oauth/mcp/token", {
       payload: AuthMcpTokenRequest,
       success: AuthMcpTokenResult,
-      error: AuthMcpTokenError,
+      error: [AuthMcpTokenError, EnvironmentVersionIncompatibleError],
     }),
   )
   .add(
@@ -790,9 +785,7 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
       headers: OptionalBearerHeaders,
       params: Schema.Struct({ provider: CloudSpeechProvider }),
       payload: Schema.Struct({
-        key: Schema.NullOr(
-          Schema.Union([Schema.RedactedFromValue(CloudSpeechApiKey), SecretReference]),
-        ),
+        key: Schema.NullOr(Schema.RedactedFromValue(CloudSpeechApiKey)),
       }),
       success: HttpApiSchema.NoContent,
       error: EnvironmentScopedOperationErrors,
@@ -1023,6 +1016,7 @@ class EnvironmentPeerLinkHttpApi extends HttpApiGroup.make("peerLink")
       error: [
         EnvironmentHttpUnauthorizedError,
         EnvironmentHttpForbiddenError,
+        EnvironmentVersionIncompatibleError,
         EnvironmentHttpInternalServerError,
       ],
     }),
@@ -1035,6 +1029,7 @@ class EnvironmentPeerLinkHttpApi extends HttpApiGroup.make("peerLink")
       error: [
         EnvironmentHttpUnauthorizedError,
         EnvironmentHttpForbiddenError,
+        EnvironmentVersionIncompatibleError,
         EnvironmentHttpInternalServerError,
       ],
     }),

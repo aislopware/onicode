@@ -10,8 +10,6 @@ import {
   memoryScopeLabel,
   memoryScopeStats,
   memoryWriterLabel,
-  offersMemory,
-  offersMemoryTidy,
   partitionMemoryScopes,
   searchMemoryScopes,
   splitScopeNotes,
@@ -254,22 +252,10 @@ function EnvironmentMemoryOverview(props: {
   const locale = useFormattingLocale();
   const navigation = useNavigation();
   const { environmentId, label } = props.environment;
-  const offered = offersMemory(props.environment.serverConfig);
-  const query = useEnvironmentQuery(
-    offered ? memoryEnvironment.list({ environmentId, input: {} }) : null,
-  );
+  const query = useEnvironmentQuery(memoryEnvironment.list({ environmentId, input: {} }));
   const projectIds = props.projectIds;
   const [expandedSearchFor, setExpandedSearchFor] = useState<string | null>(null);
 
-  if (!offered) {
-    return (
-      <Text className="px-2 text-sm text-foreground-muted">
-        {props.labelled
-          ? gt`${{ environment: label }}: this server does not keep memory. Update Onicode on it to use it.`
-          : gt`This environment's server does not keep memory. Update Onicode on it to use it.`}
-      </Text>
-    );
-  }
   if (!query.data) {
     return query.error ? (
       <SettingsSection title={props.labelled ? label : undefined} footer={query.error}>
@@ -595,16 +581,10 @@ export function SettingsMemoryScopeRouteScreen({
     memoryEnvironment.setConsolidation.permissionAtom(environmentId),
   );
   const canTidyRpc = useAtomValue(memoryEnvironment.tidy.permissionAtom(environmentId));
-  const canRunScheduledNow = useAtomValue(
-    serverEnvironment.runScheduledTaskNow.permissionAtom(environmentId),
-  );
   const setConsolidation = useAtomCommand(memoryEnvironment.setConsolidation, {
     reportFailure: false,
   });
   const tidyCommand = useAtomCommand(memoryEnvironment.tidy, { reportFailure: false });
-  const runScheduledNow = useAtomCommand(serverEnvironment.runScheduledTaskNow, {
-    reportFailure: false,
-  });
   const action = useMemoryAction();
   const [optimisticNightly, setOptimisticNightly] = useState<{
     readonly enabled: boolean;
@@ -685,11 +665,7 @@ export function SettingsMemoryScopeRouteScreen({
           `${note.title} ${note.description} ${note.name}`.toLowerCase().includes(trimmedFilter),
         );
   const projectId = memoryConsolidationProjectId(scope, selectedProjectIds ?? null);
-  const tidyOffered = offersMemoryTidy(presentation?.serverConfig);
-  const useMemoryTidyRpc = tidyOffered && canTidyRpc;
-  const useScheduledRunNow =
-    !tidyOffered && scope.consolidationTaskId !== undefined && canRunScheduledNow;
-  const canTidyNow = projectId !== undefined && (useMemoryTidyRpc || useScheduledRunNow);
+  const canTidyNow = projectId !== undefined && presentation?.serverConfig != null && canTidyRpc;
   const task: ScheduledTask | undefined =
     scope.consolidationTaskId === undefined
       ? undefined
@@ -717,52 +693,25 @@ export function SettingsMemoryScopeRouteScreen({
     });
 
   const triggerTidyNow = async () => {
-    if (projectId === undefined || action.busy) return;
-    let threadId: ThreadId | null = null;
-    if (useMemoryTidyRpc) {
-      const result = await action.run(gt`Could not start memory tidying`, () =>
-        tidyCommand({ environmentId, input: { projectId } }),
+    if (projectId === undefined || !canTidyNow || action.busy) return;
+    const result = await action.run(gt`Could not start memory tidying`, () =>
+      tidyCommand({ environmentId, input: { projectId } }),
+    );
+    if (result === null) return;
+    if (result.threadId === null) {
+      Dialog.alert(
+        gt`Could not start memory tidying`,
+        gt`Could not start a tidying thread right now.`,
       );
-      if (result === null) return;
-      if (result.threadId === null) {
-        Dialog.alert(
-          gt`Could not start memory tidying`,
-          gt`Could not start a tidying thread right now.`,
-        );
-        return;
-      }
-      threadId = result.threadId;
-    } else if (useScheduledRunNow && scope.consolidationTaskId !== undefined) {
-      const taskId = scope.consolidationTaskId;
-      const result = await action.run(gt`Could not start memory tidying`, () =>
-        runScheduledNow({ environmentId, input: { id: taskId } }),
-      );
-      if (result === null) return;
-      if (result.task.lastRunStatus === "failed") {
-        Dialog.alert(
-          gt`Could not start memory tidying`,
-          result.task.lastRunError ?? gt`Could not start a tidying thread right now.`,
-        );
-        return;
-      }
-      threadId = result.threadId ?? result.task.threadId ?? null;
-    } else {
       return;
     }
-    if (threadId !== null) {
-      refreshedTidyThreadRef.current = null;
-      setWatchingTidyThreadId(threadId);
-      if (navigation.isFocused()) {
-        selectDetail({
-          name: "Thread",
-          params: { environmentId: String(environmentId), threadId: String(threadId) },
-        });
-      }
-    } else if (navigation.isFocused()) {
-      Dialog.alert(
-        gt`Tidying memory`,
-        gt`An agent is checking notes for duplicates and stale facts.`,
-      );
+    refreshedTidyThreadRef.current = null;
+    setWatchingTidyThreadId(result.threadId);
+    if (navigation.isFocused()) {
+      selectDetail({
+        name: "Thread",
+        params: { environmentId: String(environmentId), threadId: String(result.threadId) },
+      });
     }
   };
 

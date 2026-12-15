@@ -1083,7 +1083,6 @@ function makeTestPluginServiceLayer(sessionTools: PluginToolsSnapshot) {
       rescanNative: Effect.die("unused in test"),
       importNative: () => Effect.die("unused in test"),
       setShareWithMachines: () => Effect.die("unused in test"),
-      clearRemovedSecretProviderReferences: () => Effect.succeed(0),
       exportSyncablePlugin: () => Effect.die("unused in test"),
       applyApprovedSyncedPlugin: () => Effect.die("unused in test"),
       removeSyncedPlugin: () => Effect.die("unused in test"),
@@ -3875,7 +3874,6 @@ it.effect(
       const state = yield* Ref.make(emptyState);
       const primed = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
       const settingsLayer = ServerSettings.layerTest({
-        codeMode: false,
         mcpServers: {
           docs: {
             enabled: true,
@@ -4142,9 +4140,7 @@ it.effect(
                           operation: "read-secret",
                         }),
                       )
-                    : // Deliver raw `codeMode: false` past `layerTest`'s normalization so the manager
-                      // itself is proven to ignore the retired switch.
-                      Effect.map(real.getSettings, (current) => ({ ...current, codeMode: false })),
+                    : real.getSettings,
                 ),
               }),
             ),
@@ -4152,8 +4148,6 @@ it.effect(
             Layer.provide(
               ServerSettings.layerTest({
                 enableAgentBrowserAccess: true,
-                // The old Labs switch is ignored: every provider session runs code mode.
-                codeMode: false,
                 mcpServers: { docs },
               }).pipe(Layer.orDie),
             ),
@@ -4261,7 +4255,6 @@ it.effect(
         }) =>
           Effect.gen(function* () {
             const threadId = ThreadId.make("thread-provider-session-manager-code-mode");
-            assert.isFalse((yield* settings.getSettings).codeMode);
             const first = yield* open(threadId);
             assert.isTrue(first.codeMode);
             assert.isTrue(first.backgroundWait);
@@ -4317,14 +4310,12 @@ it.effect(
             assert.isTrue(fresh.codeMode);
             assert.isFalse(fresh.backgroundWait);
             assert.deepEqual(fresh.servers, []);
-            // Once capability reads recover, background-wait is restored; writing the old switch
-            // changes nothing after that.
+            // Once capability reads recover, background-wait is restored.
             yield* Ref.set(readFails, false);
             const recovered = yield* open(threadId);
             assert.notEqual(recovered.credential, carried.credential);
             assert.isTrue(recovered.codeMode);
             assert.isTrue(recovered.backgroundWait);
-            yield* settings.updateSettings({ codeMode: false });
             const still = yield* open(threadId);
             assert.equal(still.credential, recovered.credential);
             assert.isTrue(still.codeMode);

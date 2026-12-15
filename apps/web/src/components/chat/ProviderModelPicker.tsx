@@ -166,9 +166,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const refreshModelCatalog = useEffectEvent(() => {
     const environmentId = props.environmentId;
     if (environmentId === null) return;
-    // An older server drops the field and probes every provider.
     const config = registry.get(serverEnvironment.configValueAtom(environmentId));
-    if (config?.environment.capabilities.modelCatalogRefresh !== true) return;
+    if (config === null) return;
     void refreshProviders({ environmentId, input: { modelCatalogOnly: true } });
   });
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- asks the server for newly released models on every open; a parent, a keybinding or the palette can open the picker, so no one handler sees them all

@@ -439,7 +439,6 @@
   "src/scheduledTasks/webhookTemplate.test.ts": 0.8,
   "src/scheduledTasks/webhookVerification.test.ts": 0.4,
   "src/scheduling/Scheduler.test.ts": 0.5,
-  "src/secrets/SecretCheck.test.ts": 3.1,
   "src/secrets/SecretRequests.test.ts": 2.6,
   "src/serverLogger.test.ts": 2.4,
   "src/serverRuntimeStartup.autoPull.test.ts": 1.3,

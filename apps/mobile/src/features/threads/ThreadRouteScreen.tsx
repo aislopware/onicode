@@ -358,8 +358,8 @@ function ThreadUnavailableScreen(props: {
     // The supervisor pauses an incompatible environment, so Reconnect could not help here.
     return (
       <ThreadRouteMessage
-        title={gt`Client not supported`}
-        detail={gt`Use compatible versions of the app and server to connect.`}
+        title={gt`Version mismatch`}
+        detail={gt`Update the app and server to the same Onicode version to connect.`}
         subtitle={environment}
       >
         <ThreadRouteButton

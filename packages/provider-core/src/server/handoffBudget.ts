@@ -14,12 +14,32 @@ import { graphemeCeil } from "@onicode/shared/String";
 import * as Config from "effect/Config";
 import * as DateTime from "effect/DateTime";
 
-export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000;
-const HANDOFF_BYTE_CAP = 64_000;
+export const DEFAULT_HANDOFF_TOKEN_CAP = 32_000;
+const HANDOFF_MAX_TOKEN_CAP = 64_000;
+const HANDOFF_BYTE_CAP = HANDOFF_MAX_TOKEN_CAP * 4;
 export const handoffTokenCapConfig = Config.Int("ONICODE_CONTEXT_HANDOFF_TOKEN_CAP").pipe(
   Config.withDefault(DEFAULT_HANDOFF_TOKEN_CAP),
-  Config.map((value) => Math.max(1_024, Math.min(HANDOFF_BYTE_CAP, value))),
+  Config.map((value) => Math.max(1_024, Math.min(HANDOFF_MAX_TOKEN_CAP, value))),
 );
+
+/** Computes a window-aware handoff byte cap: `min(25% * targetWindow, 64k tokens)` when known. */
+export function scaledHandoffByteCap(
+  tokenCap: number,
+  targetModelWindowTokens?: number | undefined,
+): number {
+  if (
+    targetModelWindowTokens !== undefined &&
+    Number.isFinite(targetModelWindowTokens) &&
+    targetModelWindowTokens > 0
+  ) {
+    const windowScaledTokens = Math.min(
+      HANDOFF_MAX_TOKEN_CAP,
+      Math.max(tokenCap, Math.floor(targetModelWindowTokens * 0.25)),
+    );
+    return handoffByteCap(windowScaledTokens);
+  }
+  return handoffByteCap(tokenCap);
+}
 
 // Only accepted roots with matching native identity count; row reuse must not revive old usage.
 export function latestNativeContextUsage(
@@ -174,6 +194,26 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
   return { ...item, output: `[truncated]\n${tail}` };
 }
 
+function compactLedgerLabel(value: unknown, maxChars = 160): string {
+  if (value === undefined || value === null) return "";
+  const raw = typeof value === "string" ? value : JSON.stringify(value);
+  if (!raw) return "";
+  const singleLine = raw.replace(/\s+/gu, " ").trim();
+  if (singleLine.length <= maxChars) return singleLine;
+  return `${singleLine.slice(0, maxChars - 3)}...`;
+}
+
+function isNonTerminalItemStatus(status: string): boolean {
+  return (
+    status === "pending" ||
+    status === "in_progress" ||
+    status === "running" ||
+    status === "waiting" ||
+    status === "streaming" ||
+    status === "interrupted"
+  );
+}
+
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
@@ -188,7 +228,7 @@ export function historicalMessage(
     case "command_execution":
       text = [
         `Command: ${item.input}`,
-        `Exit code: ${item.exitCode ?? "unknown"}`,
+        `Exit code: ${item.exitCode ?? (isNonTerminalItemStatus(item.status) ? "outcome unknown; verify before repeating" : "unknown")}`,
         item.output ?? "",
       ].join("\n");
       break;
@@ -198,12 +238,54 @@ export function historicalMessage(
     case "run_interrupt_result":
       text = item.message;
       break;
-    case "file_change":
-      text = `File change: ${item.changes?.length ? item.changes.map((change) => change.path).join(", ") : item.fileName}`;
+    case "file_change": {
+      const files = item.changes?.length
+        ? item.changes.map((change) => change.path).join(", ")
+        : item.fileName;
+      const stats =
+        item.additions !== undefined || item.deletions !== undefined
+          ? ` (+${item.additions ?? 0}/-${item.deletions ?? 0})`
+          : "";
+      const warning = isNonTerminalItemStatus(item.status)
+        ? " [outcome unknown; verify git diff before repeating]"
+        : "";
+      text = `File change: ${files}${stats}${warning}`;
       break;
+    }
     case "proposed_plan":
       text = item.markdown;
       break;
+    case "compaction":
+      if (!item.summary || item.summary.trim().length === 0) return null;
+      text = `Compacted conversation summary:\n${item.summary}`;
+      break;
+    case "todo_list": {
+      const lines = item.steps.map((step) => `- [${step.status}] ${step.text}`);
+      text = [
+        item.explanation ? `Plan: ${item.explanation}` : "Current plan / todo list:",
+        ...lines,
+      ].join("\n");
+      break;
+    }
+    case "dynamic_tool": {
+      const name = item.toolName ?? "tool";
+      const inputSummary = compactLedgerLabel(item.input, 180);
+      const outcomeNote = isNonTerminalItemStatus(item.status)
+        ? "outcome unknown; verify before repeating"
+        : item.status;
+      text = `Tool ledger (${name}; status=${outcomeNote})${inputSummary ? `: ${inputSummary}` : ""}`;
+      break;
+    }
+    case "subagent": {
+      const promptPreview = compactLedgerLabel(item.prompt, 140);
+      const childRef = item.childThreadId ? ` childThread=${item.childThreadId}` : "";
+      const outcomeNote = isNonTerminalItemStatus(item.status)
+        ? "outcome unknown; verify before repeating"
+        : item.status;
+      const resultPreview = item.result ? `\nResult: ${compactLedgerLabel(item.result, 240)}` : "";
+      text = `Subagent ledger (${item.driver}/${item.providerInstanceId}${childRef}; status=${outcomeNote}): ${promptPreview}${resultPreview}`;
+      break;
+    }
     default:
       return null;
   }
@@ -217,6 +299,100 @@ export function historicalMessage(
     status: item.status,
     kind: item.type,
   };
+}
+
+/**
+ * Deterministic working-state continuation packet for cross-account failover handoffs
+ * (replaces bare "Continue where you left off." with zero extra LLM calls).
+ */
+export function buildFailoverContinuationPrompt(input: {
+  readonly failedInstanceId: string;
+  readonly reason: string;
+  readonly failedRunItems: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly latestTodoList?:
+    | Extract<OrchestrationV2TurnItem, { readonly type: "todo_list" }>
+    | undefined;
+  readonly worktreePath?: string | null | undefined;
+}): string {
+  const userMessage = input.failedRunItems.find(
+    (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
+      item.type === "user_message",
+  );
+  const sideEffects: Array<string> = [];
+  for (const item of input.failedRunItems) {
+    if (item.type === "file_change") {
+      const paths = item.changes?.length
+        ? item.changes.map((c) => c.path).join(", ")
+        : item.fileName;
+      const note = isNonTerminalItemStatus(item.status)
+        ? "interrupted (verify git status)"
+        : item.status;
+      sideEffects.push(`- [file_change:${item.id}] ${paths} (${note})`);
+    } else if (item.type === "command_execution") {
+      const note = isNonTerminalItemStatus(item.status)
+        ? "outcome unknown; verify before repeating"
+        : `exit=${item.exitCode ?? "unknown"}`;
+      sideEffects.push(`- [command:${item.id}] ${compactLedgerLabel(item.input, 120)} (${note})`);
+    } else if (item.type === "dynamic_tool") {
+      const note = isNonTerminalItemStatus(item.status)
+        ? "outcome unknown; verify before repeating"
+        : item.status;
+      sideEffects.push(
+        `- [tool:${item.id}] ${item.toolName ?? "tool"} ${compactLedgerLabel(item.input, 100)} (${note})`,
+      );
+    } else if (item.type === "subagent") {
+      const note = isNonTerminalItemStatus(item.status)
+        ? "outcome unknown; verify before repeating"
+        : item.status;
+      const child = item.childThreadId ? ` child=${item.childThreadId}` : "";
+      sideEffects.push(
+        `- [subagent:${item.id}] ${item.driver}${child} ${compactLedgerLabel(item.prompt, 100)} (${note})`,
+      );
+    }
+  }
+  const latestPartial = [...input.failedRunItems]
+    .reverse()
+    .find(
+      (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }> =>
+        item.type === "assistant_message" && item.text.trim().length > 0,
+    );
+
+  const lines: Array<string> = [
+    `The previous account (${input.failedInstanceId}) stopped mid-turn (${input.reason}). Continue the task seamlessly on this account without repeating completed work or external side effects.`,
+  ];
+  if (userMessage && userMessage.text.trim().length > 0) {
+    lines.push("", `Interrupted request: ${compactLedgerLabel(userMessage.text, 400)}`);
+  }
+  if (input.worktreePath) {
+    lines.push(`Workspace: ${input.worktreePath}`);
+  }
+  if (sideEffects.length > 0) {
+    lines.push(
+      "",
+      "Interrupted run side-effect & tool ledger (verify non-terminal items and `git status` before redoing):",
+      ...sideEffects.slice(-20),
+    );
+  }
+  if (input.latestTodoList && input.latestTodoList.steps.length > 0) {
+    const MAX_FAILOVER_TODO_STEPS = 25;
+    const shownSteps = input.latestTodoList.steps
+      .slice(0, MAX_FAILOVER_TODO_STEPS)
+      .map((step) => `- [${step.status}] ${compactLedgerLabel(step.text, 160)}`);
+    const omittedSteps = input.latestTodoList.steps.length - shownSteps.length;
+    lines.push(
+      "",
+      "Latest plan/checklist:",
+      ...shownSteps,
+      ...(omittedSteps > 0 ? [`- ... (${omittedSteps} more steps omitted)`] : []),
+    );
+  }
+  if (latestPartial) {
+    lines.push(
+      "",
+      `Last partial output before interruption: ${compactLedgerLabel(latestPartial.text, 300)}`,
+    );
+  }
+  return lines.join("\n");
 }
 
 function renderHistoricalMessage(
@@ -278,7 +454,15 @@ export function historyCost(
 }
 
 const MAX_LISTED_OMITTED_ITEMS = 20;
-const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
+const CONVERSATION_KINDS = new Set([
+  "user_message",
+  "assistant_message",
+  "proposed_plan",
+  "compaction",
+  "todo_list",
+  "error",
+]);
+const SIDE_EFFECT_KINDS = new Set(["dynamic_tool", "subagent", "file_change", "command_execution"]);
 
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
@@ -334,11 +518,32 @@ export function selectHistory(input: {
   // tool activity, except the latest activity item (the newest outcome) and the latest file change.
   const isTurn = (message: OrchestrationV2HistoricalMessage) =>
     CONVERSATION_KINDS.has(message.kind);
+  const latestRunId = messages.findLast((message) => message.runId !== null)?.runId ?? null;
+  const isCriticalSideEffect = (message: OrchestrationV2HistoricalMessage) =>
+    SIDE_EFFECT_KINDS.has(message.kind) &&
+    (isNonTerminalItemStatus(message.status) ||
+      (latestRunId !== null && message.runId === latestRunId) ||
+      message.kind === "dynamic_tool" ||
+      message.kind === "subagent");
+
+  // Always prioritize the latest turn, latest compaction summary, latest todo list, and first prompt.
   tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
+  tryAdd(messages.findLastIndex((message) => message.kind === "compaction"));
+  tryAdd(messages.findLastIndex((message) => message.kind === "todo_list"));
   tryAdd(messages.findIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => !isTurn(message)));
   tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
+  // Guarantee recent/non-terminal side-effect ledger entries (up to 25) before conversation fills,
+  // so cross-account failover never double-executes tools or loses interrupted run activity.
+  let criticalAdded = 0;
+  for (let index = messages.length - 1; index >= 0 && criticalAdded < 25; index--) {
+    if (isCriticalSideEffect(messages[index]!)) {
+      const before = selected.size;
+      tryAdd(index);
+      if (selected.size > before) criticalAdded += 1;
+    }
+  }
   for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);
   }

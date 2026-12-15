@@ -1338,7 +1338,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         environmentId={environmentId}
         draftKey={threadId === null ? null : scopedThreadKey(environmentId, threadId)}
         maxAttachmentBytes={
-          capabilities?.attachmentUploads && capabilities.fileAttachments
+          capabilities?.fileAttachments
             ? clampFileAttachmentUploadBytes(capabilities.fileAttachments.maxUploadBytes)
             : undefined
         }

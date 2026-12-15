@@ -2,12 +2,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthMcpAuthorizationRequest,
+  CLIENT_VERSION_HEADER,
   EnvironmentHttpApi,
   MCP_PEER_LINK_SOFTWARE_ID,
   mcpApprovalCode,
   type ManagedPolicyDocument,
   mcpClientScopes,
 } from "@onicode/contracts";
+import packageJson from "../../package.json" with { type: "json" };
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -142,7 +144,12 @@ const challenge = "DeB41nTVkPwpbbYecrnqtVq7VXLezustdHAK4SWt13c";
 const at = (path: string, init?: RequestInit) =>
   new Request(`http://127.0.0.1${path}`, {
     ...init,
-    headers: { host: "box.example.ts.net", "x-forwarded-proto": "https", ...init?.headers },
+    headers: {
+      host: "box.example.ts.net",
+      "x-forwarded-proto": "https",
+      [CLIENT_VERSION_HEADER]: packageJson.version,
+      ...init?.headers,
+    },
   });
 const form = (body: Record<string, string>) => ({
   method: "POST",
@@ -402,7 +409,7 @@ it.live("signs in with a pairing code and issues a token only /mcp accepts", () 
       );
       expect(yield* json<unknown>(session)).toMatchObject({ authenticated: false });
       const ticket = yield* handler(
-        at("/api/auth/websocket-ticket", {
+        at("/api/auth/websocket-ticket/rpc", {
           method: "POST",
           headers: { authorization: `Bearer ${token.access_token}` },
         }),
@@ -661,7 +668,7 @@ it.live("an outside agent signs in once the app approves the code its page shows
       });
       // Its token works only on /mcp.
       const ticket = yield* handler(
-        at("/api/auth/websocket-ticket", {
+        at("/api/auth/websocket-ticket/rpc", {
           method: "POST",
           headers: { authorization: `Bearer ${token.access_token}` },
         }),

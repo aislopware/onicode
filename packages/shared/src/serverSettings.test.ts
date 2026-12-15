@@ -4,8 +4,6 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  SecretProviderId,
-  SecretProviderKind,
   ServerSettings,
   ServerSettingsPatch,
   type ServerProvider,
@@ -89,14 +87,11 @@ describe("fallbackTextGenerationModelSelection", () => {
 });
 
 describe("serverSettings helpers", () => {
-  it("translates a shipped client's idle compaction switch into a mode", () => {
+  it("updates idle compaction mode directly", () => {
     const off = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { idleCompaction: "off" });
-    expect([off.idleCompaction, off.compactIdleThreads]).toEqual(["off", false]);
-    // Turning the old switch off keeps "Never" instead of reverting to the default.
-    const stillOff = applyServerSettingsPatch(off, { compactIdleThreads: false });
-    expect(stillOff.idleCompaction).toBe("off");
-    const on = applyServerSettingsPatch(off, { compactIdleThreads: true });
-    expect([on.idleCompaction, on.compactIdleThreads]).toEqual(["beforeCacheExpires", true]);
+    expect(off.idleCompaction).toBe("off");
+    const on = applyServerSettingsPatch(off, { idleCompaction: "beforeCacheExpires" });
+    expect(on.idleCompaction).toBe("beforeCacheExpires");
   });
 
   it("changes a cleanup rule without replacing the machine's other rules", () => {
@@ -187,7 +182,7 @@ describe("serverSettings helpers", () => {
     expect(resolveProjectScripts(defaults, project)).toEqual([action]);
     expect(resolveProjectScripts(defaults, existing)).toEqual([action]);
     const disabled = applyServerSettingsPatch(defaults, {
-      projectScriptOverrides: { [project.id]: [] },
+      projectSettingsOverrides: { [project.id]: { defaultProjectScripts: [] } },
     });
     expect(resolveProjectScripts(disabled, project)).toEqual([]);
     const changedDefault = applyServerSettingsPatch(disabled, {
@@ -195,7 +190,7 @@ describe("serverSettings helpers", () => {
     });
     expect(resolveProjectScripts(changedDefault, project)).toEqual([]);
     const reset = applyServerSettingsPatch(changedDefault, {
-      projectScriptOverrides: { [project.id]: null },
+      projectSettingsOverrides: { [project.id]: null },
     });
     expect(resolveProjectScripts(reset, existing)).toEqual(changedDefault.defaultProjectScripts);
     expect(
@@ -220,22 +215,22 @@ describe("serverSettings helpers", () => {
     const secondAction = { ...defaultAction, command: "npm run build" };
     const firstUpdate = applyServerSettingsPatch(FOLDED_SERVER_SETTINGS, {
       defaultProjectScripts: [defaultAction],
-      projectScriptOverrides: { [firstProject.id]: [firstAction] },
+      projectSettingsOverrides: { [firstProject.id]: { defaultProjectScripts: [firstAction] } },
     });
     const secondUpdate = applyServerSettingsPatch(firstUpdate, {
-      projectScriptOverrides: { [secondProject.id]: [secondAction] },
+      projectSettingsOverrides: { [secondProject.id]: { defaultProjectScripts: [secondAction] } },
     });
     expect(resolveProjectScripts(secondUpdate, firstProject)).toEqual([firstAction]);
     expect(resolveProjectScripts(secondUpdate, secondProject)).toEqual([secondAction]);
 
     const cleared = applyServerSettingsPatch(secondUpdate, {
-      projectScriptOverrides: { [firstProject.id]: [] },
+      projectSettingsOverrides: { [firstProject.id]: { defaultProjectScripts: [] } },
     });
     expect(resolveProjectScripts(cleared, firstProject)).toEqual([]);
     expect(resolveProjectScripts(cleared, secondProject)).toEqual([secondAction]);
 
     const reset = applyServerSettingsPatch(cleared, {
-      projectScriptOverrides: { [firstProject.id]: null },
+      projectSettingsOverrides: { [firstProject.id]: null },
     });
     expect(resolveProjectScripts(reset, { ...firstProject, scripts: [firstAction] })).toEqual([
       defaultAction,
@@ -442,34 +437,6 @@ describe("serverSettings helpers", () => {
     });
   });
 
-  it("keeps a project's providerInstances and tool overrides when a patch entry omits them", () => {
-    const instanceId = ProviderInstanceId.make("codex_work");
-    const projectId = ProjectId.make("project-a");
-    // Older mobile builds replace the whole entry and know none of these keys.
-    const kept = {
-      providerInstances: { [instanceId]: { enabled: false } },
-      mcpServers: { linear: { enabled: false } },
-      disabledSkills: { "grill-me": true },
-    };
-    const current = {
-      ...DEFAULT_SERVER_SETTINGS,
-      projectSettingsOverrides: {
-        [projectId]: { newWorktreesStartFromOrigin: true, ...kept },
-      },
-    };
-
-    const patched = applyServerSettingsPatch(current, {
-      projectSettingsOverrides: {
-        [projectId]: { newWorktreesStartFromOrigin: false },
-      },
-    });
-
-    expect(patched.projectSettingsOverrides[projectId]).toEqual({
-      newWorktreesStartFromOrigin: false,
-      ...kept,
-    });
-  });
-
   it("merges per-key project override writes, so writers of different keys keep each other's", () => {
     const projectId = ProjectId.make("project-a");
     const model = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.1-codex" };
@@ -528,28 +495,6 @@ describe("serverSettings helpers", () => {
         projectSettingsOverrides: { [projectId]: null },
       }).projectSettingsOverrides[projectId],
     ).toBeUndefined();
-  });
-
-  it("upserts and removes secretProviders per entry so concurrent edits cannot clobber", () => {
-    const personal = SecretProviderId.make("personal");
-    const work = SecretProviderId.make("work");
-    const onePassword = (label: string, account: string) => ({
-      kind: SecretProviderKind.make("one_password"),
-      label,
-      config: { account },
-    });
-    const current = {
-      ...DEFAULT_SERVER_SETTINGS,
-      secretProviders: { [personal]: onePassword("Personal", "my.1password.com") },
-    };
-
-    const added = applyServerSettingsPatch(current, {
-      secretProviders: { [work]: onePassword("Work", "team.1password.com") },
-    });
-    expect(Object.keys(added.secretProviders)).toEqual([personal, work]);
-
-    const removed = applyServerSettingsPatch(added, { secretProviders: { [personal]: null } });
-    expect(Object.keys(removed.secretProviders)).toEqual([work]);
   });
 
   it("applies a text generator update only while the generator exists", () => {
@@ -874,6 +819,35 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
     ).toBeNull();
+  });
+
+  it("clears sourceControlHosts credentialRetired when a flat credential is saved or explicitly cleared", () => {
+    const retired = {
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlHosts: {
+        bitbucket: { accessToken: "", email: "dev@acme.test", credentialRetired: true },
+        gitcafe: { token: "", credentialRetired: true },
+      },
+    };
+    // Updating an unrelated field keeps credentialRetired intact.
+    const emailOnly = applyServerSettingsPatch(retired, {
+      sourceControlHosts: { bitbucket: { email: "new@acme.test" } },
+    });
+    expect(emailOnly.sourceControlHosts.bitbucket?.credentialRetired).toBe(true);
+
+    // Saving a new literal token clears credentialRetired.
+    const saved = applyServerSettingsPatch(retired, {
+      sourceControlHosts: { bitbucket: { accessToken: "bb-literal" } },
+    });
+    expect(saved.sourceControlHosts.bitbucket?.accessToken).toBe("bb-literal");
+    expect(saved.sourceControlHosts.bitbucket?.credentialRetired).toBeUndefined();
+
+    // Explicitly clearing the token field also clears credentialRetired so env/CLI auth can be re-enabled.
+    const cleared = applyServerSettingsPatch(retired, {
+      sourceControlHosts: { gitcafe: { token: "" } },
+    });
+    expect(cleared.sourceControlHosts.gitcafe?.token).toBe("");
+    expect(cleared.sourceControlHosts.gitcafe?.credentialRetired).toBeUndefined();
   });
 });
 

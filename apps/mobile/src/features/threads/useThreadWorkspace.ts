@@ -15,10 +15,7 @@ export function useCanMoveThreadWorkspace(environmentId: EnvironmentId | null) {
   );
   return useAtomValue(
     environmentServerConfigsAtom,
-    (configs) =>
-      permitted &&
-      environmentId !== null &&
-      configs.get(environmentId)?.environment.capabilities.threadWorkspaceMoves === true,
+    (configs) => permitted && environmentId !== null && configs.has(environmentId),
   );
 }
 

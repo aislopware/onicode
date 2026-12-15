@@ -21,7 +21,9 @@ export interface OutdatedServerUpdateTarget {
 
 export function createOutdatedServerDescriptionCommand<E>(
   runtime: Atom.AtomRuntime<
-    EnvironmentRegistry.EnvironmentRegistry | ConnectionResolver.ConnectionResolver,
+    | EnvironmentRegistry.EnvironmentRegistry
+    | ConnectionResolver.ConnectionResolver
+    | HttpClient.HttpClient,
     E
   >,
 ) {

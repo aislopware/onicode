@@ -119,7 +119,6 @@ import {
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadEnvironment } from "../../state/threads";
-import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -457,9 +456,6 @@ export function useComposerSend(input: ComposerSendInput) {
     reportFailure: false,
   });
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
-    reportFailure: false,
-  });
-  const refreshLocalStatus = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
     reportFailure: false,
   });
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
@@ -876,8 +872,7 @@ export function useComposerSend(input: ComposerSendInput) {
         : multipleModelSendBlock({
             selectionCount: multipleModelSelections.length,
             serverSupportsWorktreeBootstrap:
-              readEnvironmentPresentation(activeThread.environmentId)?.serverConfig?.environment
-                .capabilities.requiredWorktreeBootstrap === true,
+              readEnvironmentPresentation(activeThread.environmentId)?.serverConfig != null,
             isLocalDraftThread,
             isGitRepo,
             branch: activeThreadBranch,
@@ -1155,44 +1150,7 @@ export function useComposerSend(input: ComposerSendInput) {
       environmentContexts: composerEnvironmentContextsSnapshot,
       messageText: messageTextForSend,
     } = sendSnapshot;
-    let projectIsGitRepo = knownIsGitRepo;
-    if (
-      knownIsGitRepo === undefined &&
-      readEnvironmentPresentation(environmentId)?.serverConfig?.environment.capabilities
-        .worktreeLaunchWithoutBaseRef !== true &&
-      sendEnvMode === "worktree" &&
-      !activeThreadBranch &&
-      !activeThread.worktreePath &&
-      !activeProjectIsScratch
-    ) {
-      // Older environments require a base ref in every worktree launch.
-      projectIsGitRepo = true;
-      const draftBeforeStatus = useComposerDraftStore
-        .getState()
-        .getComposerDraft(composerDraftTarget);
-      sendInFlightRef.current = true;
-      const status = await refreshLocalStatus({
-        environmentId,
-        input: { cwd: activeProject.workspaceRoot, omitResult: false },
-      }).finally(() => {
-        sendInFlightRef.current = false;
-      });
-      if (status._tag === "Success" && !("omitted" in status.value) && !status.value.isRepo) {
-        projectIsGitRepo = false;
-      }
-      if (
-        composerDraftContentChanged(
-          draftBeforeStatus,
-          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
-        )
-      ) {
-        setThreadError(
-          threadIdForSend,
-          m(msg("Draft changed while preparing this message. Review it and send again.")),
-        );
-        return;
-      }
-    }
+    const projectIsGitRepo = knownIsGitRepo;
     const plainProjectBaseBranch = readWorktreeBaseBranch(activeProject);
     const {
       missingWorktreeBaseBranch,

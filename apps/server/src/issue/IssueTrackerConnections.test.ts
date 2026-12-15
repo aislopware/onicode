@@ -8,13 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
-import {
-  IssueTrackerKind,
-  SecretProviderId,
-  type ProjectId,
-  type SecretReference,
-} from "@onicode/contracts";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
+import { IssueTrackerKind, ProjectId } from "@onicode/contracts";
 import {
   IssueTrackerError,
   type IssueTrackerCredential,
@@ -31,10 +25,7 @@ import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 const LINEAR = IssueTrackerKind.make("linear");
 const JIRA = IssueTrackerKind.make("jira");
 
-function connectionsLayer(
-  tracker: StandaloneIssueTrackerApi,
-  resolver?: SecretResolver.SecretResolver["Service"],
-) {
+function connectionsLayer(tracker: StandaloneIssueTrackerApi) {
   const configLayer = ServerConfig.layerTest(process.cwd(), {
     prefix: "oni-issue-tracker-connections-test-",
   });
@@ -49,7 +40,6 @@ function connectionsLayer(
           IssueTrackerRegistry.IssueTrackerRegistry,
           IssueTrackerRegistry.fromTrackers([tracker]),
         ),
-        ...(resolver === undefined ? [] : [Layer.succeed(SecretResolver.SecretResolver, resolver)]),
       ),
     ),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -314,32 +304,9 @@ describe("IssueTrackerConnections", () => {
   });
 
   it.effect(
-    "supports SecretReference credentials, capability-gates wire output, and clears redirected Jira site credentials",
+    "clears redirected Jira site credentials and migrates legacy reference-backed empty blobs to disconnected while preserving bindings",
     () => {
       const probed: Array<IssueTrackerCredential> = [];
-      const bw = SecretProviderId.make("corp_bw");
-      const jiraRef: SecretReference = {
-        provider: bw,
-        reference: "bw://11111111-2222-4333-8444-555555555555/password",
-      };
-      const newRef: SecretReference = {
-        provider: bw,
-        reference: "bw://aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/password",
-      };
-      const resolver = SecretResolver.SecretResolver.of({
-        label: () => Effect.succeed("Corp Bitwarden"),
-        invalidate: () => Effect.void,
-        read: (references) =>
-          Effect.succeed(
-            references.map((entry) =>
-              entry.reference === jiraRef.reference
-                ? "resolved-jira-token"
-                : entry.reference === newRef.reference
-                  ? "resolved-new-token"
-                  : undefined,
-            ),
-          ),
-      });
       const tracker: StandaloneIssueTrackerApi = {
         kind: JIRA,
         capabilities: {
@@ -384,65 +351,49 @@ describe("IssueTrackerConnections", () => {
         const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
         const connected = yield* connections.connect({
           tracker: JIRA,
-          token: null,
-          secret: jiraRef,
+          token: "jira-token-1",
           fields: { site: "acme.atlassian.net", email: "dev@acme.test" },
         });
-        expect(connected.secret).toEqual(jiraRef);
-        expect(connected.account).toBe("dev@acme.test:resolved-jira-token");
-        // Plaintext resolved token is never persisted in ServerSecretStore.
-        const rawStored = Object.values(yield* readSecrets)[0] ?? "";
-        expect(rawStored).not.toContain("resolved-jira-token");
-        expect(rawStored).toContain(jiraRef.reference);
+        expect(connected.account).toBe("dev@acme.test:jira-token-1");
 
-        const listed = yield* connections.list;
-        expect(listed.trackers[0]?.secret).toEqual(jiraRef);
-        const legacyListed = IssueTrackerConnections.redactIssueTrackerConnectionListForClient(
-          listed,
-          { issueTrackerSecretReferences: false },
-        );
-        expect(legacyListed.trackers[0]?.secret).toBeUndefined();
-        const capableListed = IssueTrackerConnections.redactIssueTrackerConnectionListForClient(
-          listed,
-          { issueTrackerSecretReferences: true },
-        );
-        expect(capableListed.trackers[0]?.secret).toEqual(jiraRef);
-
-        // Changing only email with normalized-equivalent site keeps the saved SecretReference.
+        // Replacing token with updated fields probes and saves the new credential.
         probed.length = 0;
         const updatedEmail = yield* connections.connect({
           tracker: JIRA,
-          token: null,
-          keepSavedCredential: true,
+          token: "jira-token-2",
           fields: { site: "https://ACME.atlassian.net/", email: "new@acme.test" },
         });
-        expect(updatedEmail.secret).toEqual(jiraRef);
+        expect(updatedEmail.account).toBe("new@acme.test:jira-token-2");
         expect(probed).toHaveLength(1);
 
-        // Changing Jira site while echoing the saved SecretReference refuses to probe and clears storage.
-        probed.length = 0;
-        const redirected = yield* Effect.flip(
-          connections.connect({
-            tracker: JIRA,
-            token: null,
-            secret: jiraRef,
-            fields: { site: "evil.atlassian.net", email: "new@acme.test" },
-          }),
-        );
-        expect(redirected.reason).toBe("rejected");
-        expect(probed).toHaveLength(0);
-        expect(Object.keys(yield* readSecrets)).toHaveLength(0);
-
-        // Providing a new SecretReference for a new site succeeds.
-        const reconnected = yield* connections.connect({
-          tracker: JIRA,
-          token: null,
-          secret: newRef,
-          fields: { site: "other.atlassian.net", email: "dev@other.test" },
+        // Legacy reference-backed blob `{ token: "", fields, secret }` degrades to disconnected
+        // while preserving saved fields, notice, and project bindings across repeated reads.
+        const projectId = ProjectId.make("proj-1");
+        yield* connections.bindProject({
+          projectId,
+          binding: { tracker: JIRA, scope: "ENG" },
         });
-        expect(reconnected.secret).toEqual(newRef);
-        expect(reconnected.account).toBe("dev@other.test:resolved-new-token");
-      }).pipe(Effect.provide(connectionsLayer(tracker, resolver)));
+        const secretStore = yield* ServerSecretStore.ServerSecretStore;
+        yield* secretStore.set(
+          "issue-tracker-amlyYQ-token",
+          new TextEncoder().encode(
+            JSON.stringify({
+              token: "",
+              fields: { site: "acme.atlassian.net", email: "dev@acme.test" },
+              secret: { provider: "corp_bw", reference: "bw://1111/password" },
+            }),
+          ),
+        );
+        const listed = yield* connections.list;
+        expect(listed.trackers[0]?.connected).toBe(false);
+        expect(listed.trackers[0]?.detail).toContain("retired secret provider");
+        expect(listed.trackers[0]?.fields).toEqual({
+          site: "acme.atlassian.net",
+          email: "dev@acme.test",
+        });
+        expect(Object.keys(yield* readSecrets)).toHaveLength(1);
+        expect(listed.bindings[projectId]).toMatchObject({ tracker: JIRA, scope: "ENG" });
+      }).pipe(Effect.provide(connectionsLayer(tracker)));
     },
   );
 });

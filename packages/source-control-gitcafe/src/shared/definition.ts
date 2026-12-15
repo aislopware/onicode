@@ -56,6 +56,9 @@ export const settings = makeProviderSettingsSchema({
       providerSettingsForm: { control: "password" },
     }),
   ),
+  credentialRetired: Schema.optionalKey(Schema.Boolean).pipe(
+    Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+  ),
 });
 export type GitCafeSettings = typeof settings.Type;
 

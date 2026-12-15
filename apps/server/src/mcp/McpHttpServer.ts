@@ -17,7 +17,13 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import {
+  HttpBody,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerRespondable,
+  HttpServerResponse,
+} from "effect/http";
 import {
   AuthSessionId,
   DeviceToolError,
@@ -42,6 +48,7 @@ import * as SessionStore from "../auth/SessionStore.ts";
 import * as CodeModeDocs from "../codeMode/CodeModeDocs.ts";
 import * as CodeModeService from "../codeMode/CodeModeService.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerVersionPolicy from "../versionPolicy.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
@@ -516,6 +523,20 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const { workflows, threadGroups } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
+    }
+    if (limited.client?.linked === true) {
+      const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
+      const versionChecked = yield* versionPolicy
+        .checkClientRequest({ request, surface: "peer_in", mode: "normal" })
+        .pipe(
+          Effect.as<HttpServerResponse.HttpServerResponse | undefined>(undefined),
+          Effect.catchTags({
+            EnvironmentVersionIncompatibleError: (error) => HttpServerRespondable.toResponse(error),
+          }),
+        );
+      if (versionChecked !== undefined) {
+        return versionChecked;
+      }
     }
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an

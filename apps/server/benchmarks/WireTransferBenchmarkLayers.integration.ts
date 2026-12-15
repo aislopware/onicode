@@ -96,7 +96,6 @@ import * as NativeTelemetryClient from "../src/resourceTelemetry/NativeTelemetry
 import * as ResourceAttribution from "../src/resourceTelemetry/ResourceAttribution.ts";
 import * as ResourceTelemetry from "../src/resourceTelemetry/ResourceTelemetry.ts";
 import * as ReviewService from "../src/review/ReviewService.ts";
-import * as SecretResolver from "../src/secrets/SecretResolver.ts";
 import * as ServerLifecycleEvents from "../src/serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "../src/serverRuntimeStartup.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
@@ -304,16 +303,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
           platform: { os: "linux", arch: "x64", machine: "server" },
           serverVersion: "0.1.14",
           orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-          capabilities: {
-            repositoryIdentity: true,
-            connectionProbe: true,
-            pullRequests: true,
-            commandOutputStreaming: true,
-            shellThreadFamilies: true,
-            shellOlderSettled: true,
-            providerWorkspaceSnapshotsOnDemand: true,
-            environmentThemes: true,
-          },
+          capabilities: {},
         }),
       }),
     ),
@@ -449,7 +439,6 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
   ).pipe(Layer.provideMerge(stageBaseServices));
 
   const stageAuthAndDrivers = Layer.mergeAll(
-    SecretResolver.layer,
     BackgroundPolicy.layer,
     LegacyV1ThreadImporter.layer,
     SourceControlBuiltInDrivers.layer,
@@ -474,7 +463,6 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
             Effect.succeed({
               policy: "loopback",
               bootstrapMethods: [],
-              sessionMethods: ["bearer-access-token"],
             }),
           ),
           authenticateWebSocketUpgrade: Effect.fn(

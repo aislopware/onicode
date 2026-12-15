@@ -7,8 +7,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RpcClientId,
-  SecretProviderId,
-  SecretProviderKind,
   ServerConfigStreamEvent,
   UsageLimitSourceId,
   applyUsageLimitSourceCheckStamps,
@@ -18,7 +16,6 @@ import {
   type ServerSettings as ServerSettingsValue,
   type UsageLimitSourceSnapshot,
 } from "@onicode/contracts";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import { collectLimitAccounts } from "@onicode/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -39,15 +36,6 @@ import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
 
-const layerEmptySecretResolver = Layer.succeed(
-  SecretResolver.SecretResolver,
-  SecretResolver.SecretResolver.of({
-    label: (provider) => Effect.succeed(provider),
-    read: (references) => Effect.succeed(references.map(() => undefined)),
-    invalidate: () => Effect.void,
-  }),
-);
-
 const layerBackgroundPolicy = BackgroundPolicy.layer.pipe(
   Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
 );
@@ -55,11 +43,9 @@ const layerBackgroundPolicy = BackgroundPolicy.layer.pipe(
 const layerUsageTestEnv = (
   overrides: Parameters<typeof ServerSettings.layerTest>[0],
   httpClient: HttpClient.HttpClient,
-  secretResolver: Layer.Layer<SecretResolver.SecretResolver> = layerEmptySecretResolver,
 ) =>
   Layer.mergeAll(
     layerBackgroundPolicy,
-    secretResolver,
     Layer.succeed(HttpClient.HttpClient, httpClient),
     NodeCrypto.layer,
   ).pipe(Layer.provideMerge(ServerSettings.layerTest(overrides)));
@@ -315,70 +301,45 @@ it.effect.each([
   }),
 );
 
-it.effect("reads a management key from its secret provider", () => {
-  const authorizations: Array<string | undefined> = [];
-  const keySource = (reference: string) => ({
-    provider: SecretProviderId.make("homelab"),
-    reference,
-  });
-  return Effect.gen(function* () {
+it.effect("names an anonymous HTTP quota source by its exact path", () =>
+  Effect.gen(function* () {
     const sources = yield* UsageLimitSources.make;
-    const snapshots = yield* sources.streamChanges.pipe(
-      Stream.filter((next) => next.length > 0),
-      Stream.runHead,
-      Effect.flatMap(Effect.fromOption),
-    );
-    expect(snapshots.map(({ id, error }) => ({ id, error }))).toEqual([
-      { id: "resolved-hub", error: undefined },
-      {
-        id: "unresolved-hub",
-        error: "Could not read the management key from its secret provider.",
-      },
+    yield* sources.refresh;
+    expect((yield* sources.current).map((source) => source.endpoint)).toEqual([
+      "https://quota.test/quota",
+      "https://quota.test/quota/",
     ]);
-    expect(authorizations).toEqual(["Bearer resolved-key"]);
   }).pipe(
     Effect.provide(
       layerUsageTestEnv(
         {
           usageLimitSources: {
-            [UsageLimitSourceId.make("resolved-hub")]: {
-              kind: "cliproxy",
-              url: "https://resolved.test",
-              managementKey: keySource("cliproxy#key"),
+            [UsageLimitSourceId.make("bare")]: {
+              kind: "http",
+              url: "https://quota.test/quota",
+              managementKey: "",
               enabled: true,
             },
-            [UsageLimitSourceId.make("unresolved-hub")]: {
-              kind: "cliproxy",
-              url: "https://unresolved.test",
-              managementKey: keySource("missing#key"),
+            [UsageLimitSourceId.make("slash")]: {
+              kind: "http",
+              url: "https://quota.test/quota/",
+              managementKey: "",
               enabled: true,
             },
           },
         },
         HttpClient.make((request) =>
-          Effect.sync(() => {
-            authorizations.push(request.headers.authorization);
-            return HttpClientResponse.fromWeb(request, Response.json({ files: [] }));
-          }),
-        ),
-        Layer.succeed(
-          SecretResolver.SecretResolver,
-          SecretResolver.SecretResolver.of({
-            label: (provider) => Effect.succeed(provider),
-            read: (references) =>
-              Effect.succeed(
-                references.map((reference) =>
-                  reference.reference === "cliproxy#key" ? "resolved-key" : undefined,
-                ),
-              ),
-            invalidate: () => Effect.void,
-          }),
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(JSON.stringify({ version: 1, accounts: [] })),
+            ),
+          ),
         ),
       ),
     ),
-  );
-});
-
+  ),
+);
 const NOW = Date.parse("2026-11-13T12:00:00.000Z");
 const at = (hours: number) => DateTime.formatIso(DateTime.makeUnsafe(NOW + hours * 3_600_000));
 const spent = (id: string, hours: number): ServerProviderUsageWindow => ({
@@ -817,112 +778,6 @@ it.effect(
         const snapshots = yield* Queue.take(emissions);
         expect(snapshots.map((source) => source.id)).toEqual(["late-hub"]);
       }).pipe(Effect.provide(layerUsageTestEnv({}, client)));
-    });
-  },
-);
-
-it.effect(
-  "re-polls secret-backed usage limit sources when secretProviders changes without polling on unrelated settings",
-  () => {
-    let secretReady = false;
-    let pollCount = 0;
-    const providerId = SecretProviderId.make("homelab");
-    const usageLimitSources = {
-      [UsageLimitSourceId.make("hub")]: {
-        kind: "cliproxy" as const,
-        url: "http://hub.test:8317",
-        managementKey: { provider: providerId, reference: "hub-key" },
-        enabled: true,
-      },
-    };
-    const client = HttpClient.make((request) =>
-      Effect.sync(() => {
-        if (new URL(request.url).pathname.endsWith("/auth-files")) {
-          pollCount += 1;
-          return HttpClientResponse.fromWeb(request, Response.json({ files: [] }));
-        }
-        return HttpClientResponse.fromWeb(request, Response.json({ status_code: 200, body: "{}" }));
-      }),
-    );
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      yield* Effect.gen(function* () {
-        const settings = yield* ServerSettings.ServerSettingsService;
-        const settingsChanges = yield* Queue.unbounded<ServerSettingsValue>();
-        const settingsPulled = yield* Queue.unbounded<void>();
-        const sources = yield* UsageLimitSources.make.pipe(
-          Effect.provideService(
-            ServerSettings.ServerSettingsService,
-            ServerSettings.ServerSettingsService.of({
-              ...settings,
-              subscribeChanges: Effect.succeed(
-                Stream.fromQueue(settingsChanges).pipe(
-                  Stream.tap(() => Queue.offer(settingsPulled, undefined)),
-                ),
-              ),
-            }),
-          ),
-        );
-
-        const emissions = yield* Queue.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>();
-        yield* sources.streamChanges.pipe(
-          Stream.filter((snapshot) => snapshot.length > 0),
-          Stream.runForEach((snapshot) => Queue.offer(emissions, snapshot)),
-          Effect.forkScoped,
-        );
-        const initial = yield* Queue.take(emissions);
-        expect(initial[0]?.error).toBe(
-          "Could not read the management key from its secret provider.",
-        );
-        expect(pollCount).toBe(0);
-
-        const currentSettings = yield* settings.getSettings;
-        const unrelated = yield* settings.updateSettings({
-          defaultAutoPull: !currentSettings.defaultAutoPull,
-        });
-        yield* Queue.offer(settingsChanges, {
-          ...unrelated,
-          usageLimitSources: structuredClone(unrelated.usageLimitSources),
-          secretProviders: structuredClone(unrelated.secretProviders),
-        });
-        yield* Queue.take(settingsPulled);
-        yield* Effect.yieldNow;
-        expect(pollCount).toBe(0);
-
-        secretReady = true;
-        const withProvider = yield* settings.updateSettings({
-          secretProviders: {
-            [providerId]: {
-              kind: SecretProviderKind.make("vault"),
-              label: "Homelab",
-              config: { url: "https://vault.test" },
-            },
-          },
-        });
-        yield* Queue.offer(settingsChanges, withProvider);
-        yield* Queue.take(settingsPulled);
-        const recovered = yield* Queue.take(emissions);
-        expect(recovered[0]?.error).toBeUndefined();
-        expect(pollCount).toBe(1);
-      }).pipe(
-        Effect.provide(
-          layerUsageTestEnv(
-            { usageLimitSources },
-            client,
-            Layer.succeed(
-              SecretResolver.SecretResolver,
-              SecretResolver.SecretResolver.of({
-                label: (provider) => Effect.succeed(provider),
-                read: (references) =>
-                  Effect.succeed(
-                    references.map(() => (secretReady ? "resolved-secret" : undefined)),
-                  ),
-                invalidate: () => Effect.void,
-              }),
-            ),
-          ),
-        ),
-      );
     });
   },
 );

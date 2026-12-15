@@ -154,4 +154,27 @@ describe("presentConnectionDiagnosis", () => {
     expect(legacy?.headline).toBe("Onicode on Mac mini did not accept this device");
     expect(legacy?.steps.join(" ")).toContain("expired or was revoked");
   });
+
+  it("renders version-mismatch diagnostics even after the supervisor pauses and clears lastFailure", () => {
+    const diagnosis = presentConnectionDiagnosis({
+      hostLabel: "Mac mini",
+      state: AVAILABLE_CONNECTION_STATE,
+      clientVersion: "0.41.0",
+      serverVersion: "0.40.0",
+      versionMismatch: {
+        reason: "server_outdated",
+        outdatedSide: "server",
+        action: "update_server_manually",
+        serverVersion: "0.40.0",
+        clientVersion: "0.41.0",
+        minClientVersion: "0.40.0",
+        guidance: "Update Onicode on Mac mini.",
+      },
+    });
+    expect(diagnosis?.headline).toBe("Mac mini runs an older Onicode");
+    expect(diagnosis?.steps[0]).toContain("onicode update");
+    expect(diagnosis?.facts).toContainEqual(["App version", "0.41.0"]);
+    expect(diagnosis?.facts).toContainEqual(["Host version", "0.40.0"]);
+    expect(diagnosis?.facts).toContainEqual(["Minimum version", "0.40.0"]);
+  });
 });

@@ -16,7 +16,6 @@ import { EllipsisIcon, PlusIcon } from "~/icons";
 import { useState } from "react";
 
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
-import { useEnvironment } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -60,41 +59,10 @@ export function PluginsSettingsPanel() {
     );
   }
   return (
-    <PluginsGate
+    <PluginsSections
       key={activeEnvironment.environmentId}
       environmentId={activeEnvironment.environmentId}
       onSelectRuntimeEnvironment={setRuntimeEnvId}
-    />
-  );
-}
-
-function PluginsGate({
-  environmentId,
-  onSelectRuntimeEnvironment,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly onSelectRuntimeEnvironment: (environmentId: EnvironmentId) => void;
-}) {
-  const gt = useGT();
-  const serverConfig = useEnvironment(environmentId)?.serverConfig;
-  if (serverConfig !== undefined && serverConfig !== null) {
-    if (serverConfig.environment.capabilities.plugins !== true) {
-      return (
-        <SettingsPageContainer>
-          <SettingsSection id="plugins" title={gt`Plugins`}>
-            <SettingsRow
-              title={<T>This environment's server is older than plugins</T>}
-              description={<T>Update it to install plugins here.</T>}
-            />
-          </SettingsSection>
-        </SettingsPageContainer>
-      );
-    }
-  }
-  return (
-    <PluginsSections
-      environmentId={environmentId}
-      onSelectRuntimeEnvironment={onSelectRuntimeEnvironment}
     />
   );
 }

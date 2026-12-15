@@ -123,26 +123,16 @@ export function useProjectScriptEditing(input: {
     const settingsResult = await updateProjectScriptSettings({
       environmentId,
       input: {
-        patch:
-          serverConfig?.environment.capabilities.projectSettingsOverrides === true
-            ? projectOverridesPatch(
-                [
-                  {
-                    projectId: input.projectId,
-                    keys: ["defaultProjectScripts"],
-                    next: {
-                      ...settings.projectSettingsOverrides[input.projectId],
-                      defaultProjectScripts: input.nextScripts,
-                    },
-                  },
-                ],
-                serverConfig.environment.capabilities.projectSettingsOverrideKeys === true,
-              )
-            : {
-                projectScriptOverrides: {
-                  [input.projectId]: input.nextScripts,
-                },
-              },
+        patch: projectOverridesPatch([
+          {
+            projectId: input.projectId,
+            keys: ["defaultProjectScripts"],
+            next: {
+              ...settings.projectSettingsOverrides[input.projectId],
+              defaultProjectScripts: input.nextScripts,
+            },
+          },
+        ]),
       },
     });
     if (settingsResult._tag === "Success") {

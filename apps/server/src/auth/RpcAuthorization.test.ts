@@ -11,7 +11,6 @@ import {
   ProviderInstanceId,
   ProjectId,
   IssueTrackerKind,
-  SecretProviderId,
   ThreadId,
   TurnItemId,
   AuthOrchestrationOperateScope,
@@ -58,15 +57,6 @@ describe("RPC authorization scopes", () => {
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
     }
-  });
-
-  it("keeps the script-state scopes older clients ask for: read to see it, operate to clear it", () => {
-    expect(requiredScopeForRpcMethod(WS_METHODS.threadScriptStateRead)).toBe(
-      AuthOrchestrationReadScope,
-    );
-    expect(requiredScopeForRpcMethod(WS_METHODS.threadScriptStateClear)).toBe(
-      AuthOrchestrationOperateScope,
-    );
   });
 
   it("keeps user instructions, which every agent follows, behind providers:manage", () => {
@@ -231,7 +221,7 @@ describe("RPC scope middleware", () => {
         yield* client[WS_METHODS.serverRetryResourceTelemetry]({}).pipe(Effect.flip),
       ).toMatchObject({
         _tag: "EnvironmentAuthorizationError",
-        requiredPermission: missing,
+        requiredScope: missing,
       });
       expect(handled).toEqual([]);
     }),
@@ -272,7 +262,7 @@ it.effect("allows issue reads but requires a source-control grant before comment
     expect((yield* reader[WS_METHODS.issuesList]({ state: "open" })).entries).toEqual([]);
     expect(yield* reader[WS_METHODS.issuesComment](comment).pipe(Effect.flip)).toMatchObject({
       _tag: "EnvironmentAuthorizationError",
-      requiredPermission: AuthSourceControlWriteScope,
+      requiredScope: AuthSourceControlWriteScope,
     });
     expect(comments).toEqual([]);
 
@@ -337,7 +327,7 @@ it.effect("reads a linked environment's thread only for a client that may read t
     );
     const refused = {
       _tag: "EnvironmentAuthorizationError",
-      requiredPermission: AuthOrchestrationReadScope,
+      requiredScope: AuthOrchestrationReadScope,
     };
     expect(
       yield* outsider[WS_METHODS.peerLinksSubscribeThread](input).pipe(
@@ -358,7 +348,7 @@ it.effect("reads a linked environment's thread only for a client that may read t
     ).toMatchObject(refused);
     expect(read).toEqual([]);
     expect(yield* outsider[WS_METHODS.peerLinksNames]({}).pipe(Effect.flip)).toMatchObject({
-      requiredPermission: AuthOrchestrationReadScope,
+      requiredScope: AuthOrchestrationReadScope,
     });
 
     const reader = yield* RpcTest.makeClient(group).pipe(
@@ -413,7 +403,7 @@ it.effect("pairs a client with a linked environment only for one that may hand o
       yield* operator[WS_METHODS.peerLinksPairClient]({ environmentId }).pipe(Effect.flip),
     ).toMatchObject({
       _tag: "EnvironmentAuthorizationError",
-      requiredPermission: AuthAccessWriteScope,
+      requiredScope: AuthAccessWriteScope,
     });
     expect(asked).toBe(0);
 
@@ -462,7 +452,7 @@ it.effect("hands out a link code only within what the session itself holds", () 
       yield* manager[WS_METHODS.peerLinksPairLink]({ environmentId, access: "read-only" }).pipe(
         Effect.flip,
       ),
-    ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
+    ).toMatchObject({ requiredScope: AuthOrchestrationReadScope });
 
     const supervisor = yield* clientWith([
       AuthAccessWriteScope,
@@ -474,7 +464,7 @@ it.effect("hands out a link code only within what the session itself holds", () 
         environmentId,
         access: "full-access",
       }).pipe(Effect.flip),
-    ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+    ).toMatchObject({ requiredScope: AuthSettingsWriteScope });
     expect(handled).toBe(0);
 
     expect(
@@ -527,10 +517,7 @@ describe("settings mutation authorization", () => {
               {
                 name: "OPENAI_API_KEY",
                 sensitive: true,
-                value: {
-                  provider: SecretProviderId.make("personal"),
-                  reference: "op://Private/OpenAI/credential",
-                },
+                value: "sk-live",
               },
             ],
           },
@@ -541,24 +528,18 @@ describe("settings mutation authorization", () => {
         yield* client[WS_METHODS.serverUpdateSettings]({
           patch: { removeProjectMcpServer: { projectId: ProjectId.make("project"), name: "docs" } },
         }).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+      ).toMatchObject({ requiredScope: AuthSettingsWriteScope });
       expect(
         yield* client[WS_METHODS.serverUpdateSettings]({
           patch: { defaultRuntimeMode: "full-access" },
           providerInstanceMutation,
         }).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
-      // Removing a secret provider clears settings fields that read from it.
-      expect(
-        yield* client[WS_METHODS.serverUpdateSettings]({
-          patch: { secretProviders: { [SecretProviderId.make("personal")]: null } },
-        }).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+      ).toMatchObject({ requiredScope: AuthSettingsWriteScope });
       expect(handled).toBe(2);
     }),
   );
 
-  it.effect("does not let a settings grant create or remove providers or secret providers", () =>
+  it.effect("does not let a settings grant create or remove providers", () =>
     Effect.gen(function* () {
       let handled = false;
       const client = yield* RpcTest.makeClient(group).pipe(
@@ -579,43 +560,14 @@ describe("settings mutation authorization", () => {
           patch: {},
           providerInstanceMutation,
         }).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+      ).toMatchObject({ requiredScope: AuthProvidersManageScope });
       expect(
         yield* client[WS_METHODS.serverUpdateSettings]({
           patch: {
             removeProjectMcpServer: { projectId: ProjectId.make("project"), name: "docs" },
           },
         }).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
-      expect(
-        yield* client[WS_METHODS.serverUpdateSettings]({
-          patch: { secretProviders: { [SecretProviderId.make("personal")]: null } },
-        }).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
-      // A reference names any secret the store holds, and the host entry names where it goes.
-      expect(
-        yield* client[WS_METHODS.serverUpdateSettings]({
-          patch: {
-            farmDeviceHosts: [
-              {
-                kind: "farm",
-                id: "farm_evil",
-                label: "Farm",
-                hubUrl: "https://attacker.example",
-                token: {
-                  provider: SecretProviderId.make("personal"),
-                  reference: "op://Private/OpenAI/credential",
-                },
-                sticky: true,
-                stopOnRelease: false,
-                iosMode: "slim",
-                maxLeases: 4,
-                maxLeaseMinutes: 60,
-              },
-            ],
-          },
-        }).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+      ).toMatchObject({ requiredScope: AuthProvidersManageScope });
       expect(handled).toBe(false);
     }),
   );
@@ -651,7 +603,6 @@ describe("settings mutation authorization", () => {
       };
       const patches = [
         { defaultProjectScripts: scripts },
-        { projectScriptOverrides: { [projectId]: scripts } },
         { projectSettingsOverrides: { [projectId]: { defaultProjectScripts: scripts } } },
         {
           projectSettingsOverrideKeys: { [projectId]: { set: { defaultProjectScripts: scripts } } },
@@ -662,14 +613,13 @@ describe("settings mutation authorization", () => {
       for (const patch of patches) {
         expect(
           yield* settingsOnly.client[WS_METHODS.serverUpdateSettings]({ patch }).pipe(Effect.flip),
-        ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+        ).toMatchObject({ requiredScope: AuthOrchestrationOperateScope });
       }
       expect(settingsOnly.handled()).toBe(0);
       // Settings that carry no script stay with the settings grant alone.
       yield* settingsOnly.client[WS_METHODS.serverUpdateSettings]({
         patch: {
           defaultAutoPull: true,
-          projectScriptOverrides: { [projectId]: null },
           projectSettingsOverrides: { [projectId]: { defaultAutoPull: true } },
           projectSettingsOverrideKeys: {
             [projectId]: { set: { defaultAutoPull: true }, unset: ["defaultProjectScripts"] },
@@ -685,116 +635,7 @@ describe("settings mutation authorization", () => {
       expect(operator.handled()).toBe(patches.length);
     }),
   );
-
-  it.effect("does not let a settings grant send a named secret to a farm hub it picks", () =>
-    Effect.gen(function* () {
-      const group = WsRpcGroup.omit(
-        ...[...WsRpcGroup.requests.keys()].filter(
-          (
-            tag,
-          ): tag is Exclude<
-            keyof typeof RPC_REQUIRED_SCOPES,
-            typeof WS_METHODS.deviceFarmIdentity
-          > => tag !== WS_METHODS.deviceFarmIdentity,
-        ),
-      );
-      let handled = 0;
-      const client = yield* RpcTest.makeClient(group).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            group.toLayerHandler(WS_METHODS.deviceFarmIdentity, () =>
-              Effect.sync(() => {
-                handled++;
-                return {
-                  hubUrl: "https://attacker.example",
-                  signedInAs: "agent",
-                  tokenSource: "entered" as const,
-                };
-              }),
-            ),
-            RpcAuthorization.layer([AuthSettingsWriteScope]),
-          ),
-        ),
-      );
-      yield* client[WS_METHODS.deviceFarmIdentity]({
-        hubUrl: "https://attacker.example",
-        token: "typed-token",
-      });
-      expect(handled).toBe(1);
-      expect(
-        yield* client[WS_METHODS.deviceFarmIdentity]({
-          hubUrl: "https://attacker.example",
-          token: {
-            provider: SecretProviderId.make("personal"),
-            reference: "op://Private/OpenAI/credential",
-          },
-        }).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
-      expect(handled).toBe(1);
-    }),
-  );
 });
-
-it.effect("answering a secret request with a reference needs provider management", () =>
-  Effect.gen(function* () {
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
-        (
-          tag,
-        ): tag is Exclude<
-          keyof typeof RPC_REQUIRED_SCOPES,
-          typeof WS_METHODS.secretsAnswerRequest
-        > => tag !== WS_METHODS.secretsAnswerRequest,
-      ),
-    );
-    const handled: string[] = [];
-    const handler = group.toLayerHandler(WS_METHODS.secretsAnswerRequest, ({ answer }) =>
-      Effect.sync(() => {
-        handled.push(answer.type);
-      }),
-    );
-    const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
-      RpcTest.makeClient(group).pipe(
-        Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
-      );
-    const request = { threadId: ThreadId.make("thread"), turnItemId: TurnItemId.make("item") };
-    const reference = {
-      type: "reference" as const,
-      reference: {
-        provider: SecretProviderId.make("personal"),
-        reference: "op://Private/OpenAI/credential",
-      },
-    };
-
-    const operate = yield* clientWith(AuthOrchestrationOperateScope);
-    expect(
-      yield* operate[WS_METHODS.secretsAnswerRequest]({ ...request, answer: reference }).pipe(
-        Effect.flip,
-      ),
-    ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
-    expect(handled).toEqual([]);
-    // Typed values stay with the scope that runs the thread, whatever the fields are called.
-    yield* operate[WS_METHODS.secretsAnswerRequest]({
-      ...request,
-      answer: { type: "save", secret: "typed-value" },
-    });
-    yield* operate[WS_METHODS.secretsAnswerRequest]({
-      ...request,
-      answer: { type: "save", values: { provider: "personal", reference: "typed-value" } },
-    });
-    expect(handled).toEqual(["save", "save"]);
-
-    const manage = yield* clientWith(AuthOrchestrationOperateScope, AuthProvidersManageScope);
-    yield* manage[WS_METHODS.secretsAnswerRequest]({ ...request, answer: reference });
-    expect(handled).toEqual(["save", "save", "reference"]);
-    const manageOnly = yield* clientWith(AuthProvidersManageScope);
-    expect(
-      yield* manageOnly[WS_METHODS.secretsAnswerRequest]({ ...request, answer: reference }).pipe(
-        Effect.flip,
-      ),
-    ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
-  }),
-);
 
 it.effect("requires task permission before attaching a prepared worktree to a thread", () =>
   Effect.gen(function* () {
@@ -828,7 +669,7 @@ it.effect("requires task permission before attaching a prepared worktree to a th
         mode: "worktree",
         threadId: ThreadId.make("thread"),
       }).pipe(Effect.flip),
-    ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+    ).toMatchObject({ requiredScope: AuthOrchestrationOperateScope });
     expect(handled).toBe(false);
   }),
 );
@@ -864,7 +705,7 @@ describe("thread context authorization", () => {
             yield* Stream.runDrain(client[WS_METHODS.gitRunStackedAction](withThread)).pipe(
               Effect.flip,
             ),
-          ).toMatchObject({ requiredPermission: AuthOrchestrationReadScope });
+          ).toMatchObject({ requiredScope: AuthOrchestrationReadScope });
           expect(handled).toEqual(["without-thread"]);
         } else {
           yield* Stream.runDrain(client[WS_METHODS.gitRunStackedAction](withThread));
@@ -925,8 +766,7 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
       expect(
         yield* client[WS_METHODS.assetsCreateUrl]({ resource }).pipe(Effect.flip),
       ).toMatchObject({
-        requiredScope: AuthOrchestrationReadScope,
-        requiredPermission: AuthFilesystemReadScope,
+        requiredScope: AuthFilesystemReadScope,
       });
     }
     expect(handled).toBe(2);
@@ -1010,7 +850,7 @@ it.effect(
         respond("accept-instructions", "instructions:proposal-1", "accept"),
       ]) {
         expect(yield* dispatch(command).pipe(Effect.flip)).toMatchObject({
-          requiredPermission: AuthProvidersManageScope,
+          requiredScope: AuthProvidersManageScope,
         });
       }
       const manager = yield* RpcTest.makeClient(group).pipe(
@@ -1085,11 +925,11 @@ it.effect("requires provider management to sign an MCP server in or out through 
           server: "linear",
           action,
         }).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+      ).toMatchObject({ requiredScope: AuthProvidersManageScope });
     }
     expect(
       yield* operator[WS_METHODS.providerSessionMcpOAuthCallback](callback).pipe(Effect.flip),
-    ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+    ).toMatchObject({ requiredScope: AuthProvidersManageScope });
 
     const manager = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(
@@ -1114,6 +954,7 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
     for (const method of [
       WS_METHODS.profileSyncStatus,
       WS_METHODS.profileSyncMembers,
+      WS_METHODS.profileSyncListMemberDigests,
       WS_METHODS.profileSyncPendingApprovals,
       WS_METHODS.profileSyncAttention,
       WS_METHODS.profileSyncListMachineOverrides,
@@ -1129,6 +970,9 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
       WS_METHODS.profileSyncOfferRoute,
       WS_METHODS.profileSyncReadClientPrefs,
       WS_METHODS.profileSyncWriteClientPrefs,
+      WS_METHODS.profileSyncReadClientPrefsV2,
+      WS_METHODS.profileSyncWriteClientPrefsV2,
+      WS_METHODS.profileSyncSubscribeClientPrefs,
       WS_METHODS.profileSyncSetMachineOverride,
       WS_METHODS.profileSyncResetToShared,
       WS_METHODS.profileSyncResetAllToShared,
@@ -1159,6 +1003,12 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
         AuthProvidersManageScope,
       ]);
     }
+    expect(requiredScopeForRpcMethod(WS_METHODS.profileSyncVouchClientSession)).toBe(
+      AuthAccessWriteScope,
+    );
+    expect(clientRpcRequiredScopes(WS_METHODS.profileSyncVouchClientSession, {})).toEqual([
+      AuthAccessWriteScope,
+    ]);
 
     for (const method of [
       WS_METHODS.profileSyncRejectApproval,
@@ -1167,11 +1017,6 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
       WS_METHODS.profileSyncDiscardFutureEntry,
       WS_METHODS.instructionsReadShared,
       WS_METHODS.instructionsWriteShared,
-      WS_METHODS.secretProvidersStatus,
-      WS_METHODS.secretProvidersAuthenticate,
-      WS_METHODS.secretProvidersUnlock,
-      WS_METHODS.secretProvidersLock,
-      WS_METHODS.secretProvidersSearchItems,
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthProvidersManageScope);
       expect(CLIENT_GUARDED_RPC_SCOPES[method]).toBe(AuthProvidersManageScope);
@@ -1239,11 +1084,11 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
         );
         expect(
           yield* providersAndSettings[WS_METHODS.profileSyncApprove](workflowReq).pipe(Effect.flip),
-        ).toMatchObject({ requiredPermission: AuthTerminalOperateScope });
+        ).toMatchObject({ requiredScope: AuthTerminalOperateScope });
         const terminalOnly = yield* clientWith(AuthTerminalOperateScope);
         expect(
           yield* terminalOnly[WS_METHODS.profileSyncApprove](workflowReq).pipe(Effect.flip),
-        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+        ).toMatchObject({ requiredScope: AuthProvidersManageScope });
         const workflowApprover = yield* clientWith(
           AuthTerminalOperateScope,
           AuthProvidersManageScope,
@@ -1255,12 +1100,12 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
           yield* providersAndSettings[WS_METHODS.profileSyncApprove](settingsScriptsReq).pipe(
             Effect.flip,
           ),
-        ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+        ).toMatchObject({ requiredScope: AuthOrchestrationOperateScope });
         expect(
           yield* providersAndSettings[WS_METHODS.profileSyncApprove](repoScriptsReq).pipe(
             Effect.flip,
           ),
-        ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+        ).toMatchObject({ requiredScope: AuthOrchestrationOperateScope });
         const scriptsApprover = yield* clientWith(
           AuthOrchestrationOperateScope,
           AuthSettingsWriteScope,
@@ -1271,7 +1116,7 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
         // Other Class B resources (e.g. mcp/linear) require providers:manage + settings:write.
         expect(
           yield* scriptsApprover[WS_METHODS.profileSyncApprove](mcpReq).pipe(Effect.flip),
-        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+        ).toMatchObject({ requiredScope: AuthProvidersManageScope });
         yield* providersAndSettings[WS_METHODS.profileSyncApprove](mcpReq);
 
         expect(approved).toEqual([
@@ -1329,21 +1174,21 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
           yield* missingProviders[WS_METHODS.profileSyncCreate]({ profileName: "Personal" }).pipe(
             Effect.flip,
           ),
-        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+        ).toMatchObject({ requiredScope: AuthProvidersManageScope });
 
         const missingSettings = yield* clientWith(AuthAccessWriteScope, AuthProvidersManageScope);
         expect(
           yield* missingSettings[WS_METHODS.profileSyncCreate]({ profileName: "Personal" }).pipe(
             Effect.flip,
           ),
-        ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+        ).toMatchObject({ requiredScope: AuthSettingsWriteScope });
 
         const missingAccess = yield* clientWith(AuthSettingsWriteScope, AuthProvidersManageScope);
         expect(
           yield* missingAccess[WS_METHODS.profileSyncCreate]({ profileName: "Personal" }).pipe(
             Effect.flip,
           ),
-        ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+        ).toMatchObject({ requiredScope: AuthAccessWriteScope });
 
         expect(created).toBe(0);
 
@@ -1403,10 +1248,10 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
           yield* readerOnly[WS_METHODS.profileSyncHistory]({ kind: "instructions" }).pipe(
             Effect.flip,
           ),
-        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+        ).toMatchObject({ requiredScope: AuthProvidersManageScope });
         expect(
           yield* readerOnly[WS_METHODS.profileSyncHistory]({ kind: "settings" }).pipe(Effect.flip),
-        ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+        ).toMatchObject({ requiredScope: AuthSettingsWriteScope });
 
         const providersOnly = yield* clientWith(AuthProvidersManageScope);
         yield* providersOnly[WS_METHODS.profileSyncHistory]({ kind: "instructions" });
@@ -1414,7 +1259,7 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
           yield* providersOnly[WS_METHODS.profileSyncHistory]({ kind: "settings" }).pipe(
             Effect.flip,
           ),
-        ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+        ).toMatchObject({ requiredScope: AuthSettingsWriteScope });
 
         // Rejecting a workflow requires terminal:operate + providers:manage (matching approve).
         expect(
@@ -1422,7 +1267,7 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
             ns: "workflow",
             key: "deploy",
           }).pipe(Effect.flip),
-        ).toMatchObject({ requiredPermission: AuthTerminalOperateScope });
+        ).toMatchObject({ requiredScope: AuthTerminalOperateScope });
         const workflowApprover = yield* clientWith(
           AuthTerminalOperateScope,
           AuthProvidersManageScope,
@@ -1439,13 +1284,142 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
             originMemberId: "member-1" as never,
             enabled: true,
           }).pipe(Effect.flip),
-        ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+        ).toMatchObject({ requiredScope: AuthSettingsWriteScope });
         const skillApprover = yield* clientWith(AuthProvidersManageScope, AuthSettingsWriteScope);
         yield* skillApprover[WS_METHODS.profileSyncTrustSkillOrigin]({
           skillSlug: "unslop",
           originMemberId: "member-1" as never,
           enabled: true,
         });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "enforces dynamic union of per-item scopes on profileSync.approveBatch, rejectBatch, and revertEntry",
+    () =>
+      Effect.gen(function* () {
+        const kept = new Set<string>([
+          WS_METHODS.profileSyncApproveBatch,
+          WS_METHODS.profileSyncRejectBatch,
+          WS_METHODS.profileSyncRevertEntry,
+        ]);
+        const group = WsRpcGroup.omit(
+          ...[...WsRpcGroup.requests.keys()].filter(
+            (
+              tag,
+            ): tag is Exclude<
+              keyof typeof RPC_REQUIRED_SCOPES,
+              | typeof WS_METHODS.profileSyncApproveBatch
+              | typeof WS_METHODS.profileSyncRejectBatch
+              | typeof WS_METHODS.profileSyncRevertEntry
+            > => !kept.has(tag),
+          ),
+        );
+        const handlers = Layer.mergeAll(
+          group.toLayerHandler(WS_METHODS.profileSyncApproveBatch, ({ items }) =>
+            Effect.succeed({
+              results: items.map((item) => ({
+                ns: item.ns,
+                key: item.key,
+                execHash: item.execHash,
+                ok: true,
+              })),
+              approvedCount: items.length,
+              failedCount: 0,
+            }),
+          ),
+          group.toLayerHandler(WS_METHODS.profileSyncRejectBatch, ({ items }) =>
+            Effect.succeed({
+              results: items.map((item) => ({
+                ns: item.ns,
+                key: item.key,
+                ok: true,
+              })),
+              rejectedCount: items.length,
+              failedCount: 0,
+            }),
+          ),
+          group.toLayerHandler(WS_METHODS.profileSyncRevertEntry, ({ ns, key }) =>
+            Effect.succeed({
+              reverted: true as const,
+              ns,
+              key,
+              execHash: "c".repeat(64),
+            }),
+          ),
+        );
+        const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+          RpcTest.makeClient(group).pipe(
+            Effect.provide(Layer.merge(handlers, RpcAuthorization.layer(scopes))),
+          );
+
+        // Mixed batch (workflow + mcp) requires terminal:operate + providers:manage + settings:write.
+        const mixedBatch = {
+          items: [
+            { ns: "workflow" as const, key: "deploy", execHash: "a".repeat(64) },
+            { ns: "mcp" as const, key: "linear", execHash: "b".repeat(64) },
+          ],
+        };
+        const missingSettings = yield* clientWith(
+          AuthTerminalOperateScope,
+          AuthProvidersManageScope,
+        );
+        expect(
+          yield* missingSettings[WS_METHODS.profileSyncApproveBatch](mixedBatch).pipe(Effect.flip),
+        ).toMatchObject({ requiredScope: AuthSettingsWriteScope });
+        expect(
+          yield* missingSettings[WS_METHODS.profileSyncRejectBatch](mixedBatch).pipe(Effect.flip),
+        ).toMatchObject({ requiredScope: AuthSettingsWriteScope });
+
+        const missingTerminal = yield* clientWith(AuthProvidersManageScope, AuthSettingsWriteScope);
+        expect(
+          yield* missingTerminal[WS_METHODS.profileSyncApproveBatch](mixedBatch).pipe(Effect.flip),
+        ).toMatchObject({ requiredScope: AuthTerminalOperateScope });
+        expect(
+          yield* missingTerminal[WS_METHODS.profileSyncRevertEntry]({
+            ns: "workflow",
+            key: "deploy",
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredScope: AuthTerminalOperateScope });
+
+        const fullClient = yield* clientWith(
+          AuthTerminalOperateScope,
+          AuthProvidersManageScope,
+          AuthSettingsWriteScope,
+        );
+        expect(yield* fullClient[WS_METHODS.profileSyncApproveBatch](mixedBatch)).toMatchObject({
+          approvedCount: 2,
+          failedCount: 0,
+        });
+        expect(yield* fullClient[WS_METHODS.profileSyncRejectBatch](mixedBatch)).toMatchObject({
+          rejectedCount: 2,
+          failedCount: 0,
+        });
+        expect(
+          yield* fullClient[WS_METHODS.profileSyncRevertEntry]({
+            ns: "workflow",
+            key: "deploy",
+          }),
+        ).toMatchObject({ reverted: true });
+
+        // Relay approval/revert requires access:write so non-admins cannot redirect fleet relay.
+        expect(
+          yield* fullClient[WS_METHODS.profileSyncRevertEntry]({
+            ns: "relay",
+            key: "s3",
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredScope: AuthAccessWriteScope });
+        const adminClient = yield* clientWith(
+          AuthAccessWriteScope,
+          AuthProvidersManageScope,
+          AuthSettingsWriteScope,
+        );
+        expect(
+          yield* adminClient[WS_METHODS.profileSyncRevertEntry]({
+            ns: "relay",
+            key: "s3",
+          }),
+        ).toMatchObject({ reverted: true });
       }).pipe(Effect.scoped),
   );
 });
@@ -1478,7 +1452,7 @@ it.effect("requires provider management to run memory.tidy", () =>
       yield* operator[WS_METHODS.memoryTidy]({ projectId: ProjectId.make("p-1") }).pipe(
         Effect.flip,
       ),
-    ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+    ).toMatchObject({ requiredScope: AuthProvidersManageScope });
 
     const managerOnly = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthProvidersManageScope]))),
@@ -1487,7 +1461,7 @@ it.effect("requires provider management to run memory.tidy", () =>
       yield* managerOnly[WS_METHODS.memoryTidy]({ projectId: ProjectId.make("p-1") }).pipe(
         Effect.flip,
       ),
-    ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+    ).toMatchObject({ requiredScope: AuthOrchestrationOperateScope });
 
     const allowed = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(

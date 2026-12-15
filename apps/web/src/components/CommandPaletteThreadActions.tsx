@@ -80,10 +80,6 @@ const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
 const FALSE_ATOM = Atom.make(false);
 
 const isConfigLoaded = (config: EnvironmentServerConfig | undefined) => config !== undefined;
-const supportsAutoSettleOptOut = (config: EnvironmentServerConfig | undefined) =>
-  config?.environment.capabilities.threadAutoSettleOptOut === true;
-const supportsProjectFromScratch = (config: EnvironmentServerConfig | undefined) =>
-  config?.environment.capabilities.threadProjectFromScratch === true;
 const selectScratchWorkspaceRoot = (config: EnvironmentServerConfig | undefined) =>
   config?.scratchWorkspaceRoot ?? null;
 
@@ -102,8 +98,8 @@ export function useCommandPaletteThreadActions(input: {
     thread === null ? null : scopeProjectRef(thread.environmentId, thread.projectId),
   );
   const configLoaded = useServerConfig(environmentId, isConfigLoaded);
-  const autoSettleOptOut = useServerConfig(environmentId, supportsAutoSettleOptOut);
-  const projectFromScratchSupported = useServerConfig(environmentId, supportsProjectFromScratch);
+  const autoSettleOptOut = configLoaded;
+  const projectFromScratchSupported = configLoaded;
   const scratchWorkspaceRoot = useServerConfig(environmentId, selectScratchWorkspaceRoot);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canTriage = !useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
