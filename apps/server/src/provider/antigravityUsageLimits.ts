@@ -36,6 +36,9 @@ import type { AntigravityInstallationError } from "./AntigravityInstallation.ts"
 /** The first release with `agy usage`. */
 const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
 
+const PROBE_TIMEOUT_MS = 30_000;
+const STATUS_TIMEOUT_MS = 5_000;
+
 const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
 const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
 const FAILED_MESSAGE = "Could not read Antigravity limits. Refresh provider status to retry.";
@@ -164,8 +167,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     "antigravity-oauth-token",
   );
 
+  let cliEmail: string | undefined;
+
   const read = Effect.gen(function* () {
-    const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    const started = yield* DateTime.now;
+    const checkedAt = DateTime.formatIso(started);
     // API-key and Agent Platform sign-ins have no account quota.
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
@@ -237,13 +243,14 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         yield* fs.chmod(usageTokenPath, 0o600);
       }
     }
-    const runUsage = Effect.fn("AntigravityUsageProbe.runUsage")(function* (
+    const runCommand = Effect.fn("AntigravityUsageProbe.runCommand")(function* (
       home: string | undefined,
+      args: ReadonlyArray<string>,
     ) {
       const cwd = home ?? input.profileDirectory;
       yield* fs.makeDirectory(cwd, directoryOptions);
       const usageEnv = antigravityUsageEnvironment(input.environment, home, caBundlePath);
-      const resolved = yield* resolveSpawnCommand(executable.executablePath, ["usage", "--json"], {
+      const resolved = yield* resolveSpawnCommand(executable.executablePath, args, {
         env: usageEnv,
         extendEnv: false,
       }).pipe(Effect.provideService(HostProcess.Platform, platform));
@@ -266,7 +273,19 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       );
       return { stdout: stdout.text, stderr: stderr.text, exitCode: Number(exitCode) };
     });
-    let result = yield* runUsage(hasProfileToken ? usageHome : undefined);
+    // Status verifies the login online. Keep it off the session and health check paths.
+    const statusEmail = runCommand(undefined, ["login", "--status"]).pipe(
+      Effect.scoped,
+      Effect.timeout(STATUS_TIMEOUT_MS),
+      Effect.map(({ stdout, exitCode }) =>
+        exitCode === 0
+          ? /^Signed in as ([^\s@]+@[^\s@]+) \(Google OAuth\)\.$/u.exec(stdout.trim())?.[1]
+          : undefined,
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+    let before = hasProfileToken ? undefined : yield* statusEmail;
+    let result = yield* runCommand(hasProfileToken ? usageHome : undefined, ["usage", "--json"]);
     let fellBackToKeyring = false;
     // Only the default instance (`allowKeyringFallback !== false`) may fall back to the OS keyring
     // when a leftover profile token is stale. Non-default instances stay strictly isolated so an
@@ -283,15 +302,29 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         .readFileString(usageTokenPath)
         .pipe(Effect.orElseSucceed(() => undefined));
       yield* fs.remove(usageTokenPath, { force: true });
-      result = yield* runUsage(undefined);
+      before = yield* statusEmail;
+      result = yield* runCommand(undefined, ["usage", "--json"]);
     }
     if (result.exitCode === 0) {
+      const limits = antigravityUsageOutputToLimits(result.stdout, checkedAt);
       if (hasProfileToken && !fellBackToKeyring) {
         staleProfileToken = undefined;
+        cliEmail = undefined;
+        return limits;
       }
-      return antigravityUsageOutputToLimits(result.stdout, checkedAt);
+      if (!limits.windows.length) return limits;
+
+      // A shared Keychain login can change outside Onicode during the quota read. Only merge
+      // windows when both checks agree, and never let the last check time out the quota.
+      const elapsed = DateTime.toEpochMillis(yield* DateTime.now) - DateTime.toEpochMillis(started);
+      cliEmail =
+        before && elapsed + STATUS_TIMEOUT_MS < PROBE_TIMEOUT_MS && (yield* statusEmail) === before
+          ? before
+          : undefined;
+      return { ...limits, cliEmail };
     }
     if (/please sign in/i.test(result.stderr)) {
+      cliEmail = undefined;
       if (hasProfileToken && !fellBackToKeyring) {
         staleProfileToken = yield* fs
           .readFileString(usageTokenPath)
@@ -322,7 +355,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
 
   return {
     probe: accessGate.withPermit(read.pipe(Effect.scoped)).pipe(
-      Effect.timeout("30 seconds"),
+      Effect.timeout(PROBE_TIMEOUT_MS),
       Effect.catch(() =>
         Effect.map(DateTime.now, (now) =>
           makeUnavailableUsageLimits({
@@ -339,11 +372,13 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         ? fs.readFileString(tokenPath).pipe(
             Effect.map((text) =>
               staleProfileToken !== undefined && text === staleProfileToken
-                ? undefined
+                ? cliEmail
                 : Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() ||
                   undefined,
             ),
-            Effect.orElseSucceed(() => undefined),
+            Effect.orElseSucceed((error) =>
+              error.reason._tag === "NotFound" ? cliEmail : undefined,
+            ),
           )
         : Effect.undefined,
     // Sign-out removes the copied credential with the instance's own.
@@ -351,6 +386,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       .withPermit(
         Effect.sync(() => {
           staleProfileToken = undefined;
+          cliEmail = undefined;
         }).pipe(Effect.andThen(fs.remove(usageTokenPath, { force: true }))),
       )
       .pipe(Effect.ignore),
