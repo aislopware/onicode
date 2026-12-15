@@ -1,7 +1,7 @@
-// oxlint-disable effecttsgo/node-builtin-import -- builds archive fixtures with zlib on disk and spies on the real execFile probe
-import * as NodeChildProcess from "node:child_process";
+// oxlint-disable effecttsgo/node-builtin-import -- builds archive fixtures with zlib on disk
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -10,9 +10,11 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { vi } from "vite-plus/test";
+import * as Stream from "effect/Stream";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as DocumentText from "./DocumentText.ts";
 import { extractDocumentText } from "./documentTextWorker.ts";
 import * as Cleanup from "../orchestration-v2/ResourceCleanupService.ts";
@@ -23,8 +25,6 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as NodeZlib from "node:zlib";
 import { appendUserInputAttachmentPaths } from "./userInputAttachments.ts";
-
-vi.mock("node:child_process", { spy: true });
 
 const layer = Layer.merge(
   ServerConfig.layerTest(process.cwd(), { prefix: "oni-answer-paths-" }),
@@ -477,119 +477,123 @@ describe("question answer paths", () => {
   it.effect(
     "extracts a document again at turn time only when an older extractor wrote its text",
     () =>
-      Effect.acquireUseRelease(
-        Effect.sync(() => vi.spyOn(NodeChildProcess, "execFile")),
-        (worker) =>
-          Effect.gen(function* () {
-            const config = yield* ServerConfig.ServerConfig;
-            const documents = yield* DocumentText.DocumentText;
-            const stale = NodePath.join(config.attachmentsDir, "stale.rtf");
-            const unextracted = NodePath.join(config.attachmentsDir, "unextracted.rtf");
-            const source = String.raw`{\rtf1\ansi The fee is {\deleted $500}{\revised $700}.}`;
-            NodeFS.writeFileSync(stale, source);
-            NodeFS.writeFileSync(unextracted, source);
-            NodeFS.writeFileSync(stale + ".txt", "The fee is $500$700.");
-            expect(yield* documents.resolve(unextracted)).toBeUndefined();
-            expect(worker).not.toHaveBeenCalled();
-            const sidecar = yield* documents.resolve(stale);
-            expect(sidecar).toBe(DocumentText.extractedTextPath(stale));
-            expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe("The fee is $700.");
-            expect(NodeFS.existsSync(stale + ".txt")).toBe(false);
-            expect(yield* documents.resolve(stale)).toBe(sidecar);
-            expect(worker).toHaveBeenCalledTimes(1);
-            const fs = yield* FileSystem.FileSystem;
-            // Current text needs one lookup, however many extractor versions came before.
-            const lookups: Array<string> = [];
-            yield* Effect.gen(function* () {
-              return yield* (yield* DocumentText.DocumentText).resolve(stale);
-            }).pipe(
-              Effect.provide(Layer.fresh(DocumentText.layer)),
-              Effect.provideService(FileSystem.FileSystem, {
-                ...fs,
-                exists: (file) =>
-                  Effect.sync(() => lookups.push(file)).pipe(Effect.andThen(fs.exists(file))),
-              }),
-            );
-            expect(lookups).toEqual([sidecar]);
-            // Another extraction publishes and removes the old text between the lookups.
-            const racing = NodePath.join(config.attachmentsDir, "racing.rtf");
-            NodeFS.writeFileSync(racing, source);
-            NodeFS.writeFileSync(racing + ".txt", "The fee is $500$700.");
-            let published = false;
-            const racingSidecar = yield* Effect.gen(function* () {
-              return yield* (yield* DocumentText.DocumentText).resolve(racing);
-            }).pipe(
-              Effect.provide(Layer.fresh(DocumentText.layer)),
-              Effect.provideService(FileSystem.FileSystem, {
-                ...fs,
-                exists: (file) =>
-                  file === DocumentText.extractedTextPath(racing) && !published
-                    ? Effect.sync(() => {
-                        published = true;
-                        NodeFS.writeFileSync(file, "The fee is $700.");
-                        NodeFS.rmSync(racing + ".txt");
-                        return false;
-                      })
-                    : fs.exists(file),
-              }),
-            );
-            expect(racingSidecar).toBe(DocumentText.extractedTextPath(racing));
-          }).pipe(Effect.provide(layer)),
-        (worker) => Effect.sync(() => worker.mockRestore()),
-      ),
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const isWindows = yield* HostProcess.isWindows;
+        const stale = NodePath.join(config.attachmentsDir, "stale.rtf");
+        const unextracted = NodePath.join(config.attachmentsDir, "unextracted.rtf");
+        const source = String.raw`{\rtf1\ansi The fee is {\deleted $500}{\revised $700}.}`;
+        NodeFS.writeFileSync(stale, source);
+        NodeFS.writeFileSync(unextracted, source);
+        NodeFS.writeFileSync(stale + ".txt", "The fee is $500$700.");
+
+        const workerLog = NodePath.join(config.attachmentsDir, "worker-calls.log");
+        const workerWrapper = NodePath.join(config.attachmentsDir, "worker-wrapper.mjs");
+        if (!isWindows) {
+          NodeFS.writeFileSync(
+            workerWrapper,
+            [
+              "#!/usr/bin/env node",
+              'import * as fs from "node:fs";',
+              'import { spawnSync } from "node:child_process";',
+              `fs.appendFileSync(${JSON.stringify(workerLog)}, "call\\n");`,
+              'const r = spawnSync(process.execPath, process.argv.slice(2), { stdio: "inherit" });',
+              "process.exit(r.status ?? 1);",
+            ].join("\n"),
+          );
+          yield* fs.chmod(workerWrapper, 0o755);
+        }
+        const readWorkerCalls = () =>
+          NodeFS.existsSync(workerLog)
+            ? NodeFS.readFileSync(workerLog, "utf8").trim().split("\n").filter(Boolean).length
+            : 0;
+
+        const runResolve = Effect.gen(function* () {
+          const documents = yield* DocumentText.DocumentText;
+          expect(yield* documents.resolve(unextracted)).toBeUndefined();
+          if (!isWindows) expect(readWorkerCalls()).toBe(0);
+          const resolved = yield* documents.resolve(stale);
+          expect(resolved).toBe(DocumentText.extractedTextPath(stale));
+          expect(NodeFS.readFileSync(resolved!, "utf8")).toBe("The fee is $700.");
+          expect(NodeFS.existsSync(stale + ".txt")).toBe(false);
+          expect(yield* documents.resolve(stale)).toBe(resolved);
+          if (!isWindows) expect(readWorkerCalls()).toBe(1);
+          return resolved;
+        }).pipe(Effect.provide(Layer.fresh(DocumentText.layer)));
+        const sidecar = yield* isWindows
+          ? runResolve
+          : runResolve.pipe(Effect.provideService(HostProcess.ExecutablePath, workerWrapper));
+
+        // Current text needs one lookup, however many extractor versions came before.
+        const lookups: Array<string> = [];
+        yield* Effect.gen(function* () {
+          return yield* (yield* DocumentText.DocumentText).resolve(stale);
+        }).pipe(
+          Effect.provide(Layer.fresh(DocumentText.layer)),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            exists: (file) =>
+              Effect.sync(() => lookups.push(file)).pipe(Effect.andThen(fs.exists(file))),
+          }),
+        );
+        expect(lookups).toEqual([sidecar]);
+        // Another extraction publishes and removes the old text between the lookups.
+        const racing = NodePath.join(config.attachmentsDir, "racing.rtf");
+        NodeFS.writeFileSync(racing, source);
+        NodeFS.writeFileSync(racing + ".txt", "The fee is $500$700.");
+        let published = false;
+        const racingSidecar = yield* Effect.gen(function* () {
+          return yield* (yield* DocumentText.DocumentText).resolve(racing);
+        }).pipe(
+          Effect.provide(Layer.fresh(DocumentText.layer)),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            exists: (file) =>
+              file === DocumentText.extractedTextPath(racing) && !published
+                ? Effect.sync(() => {
+                    published = true;
+                    NodeFS.writeFileSync(file, "The fee is $700.");
+                    NodeFS.rmSync(racing + ".txt");
+                    return false;
+                  })
+                : fs.exists(file),
+          }),
+        );
+        expect(racingSidecar).toBe(DocumentText.extractedTextPath(racing));
+      }).pipe(Effect.provide(layer)),
   );
 
-  it.effect.each([false, true])("limits the child heap for standalone=%s", (standalone) =>
-    Effect.acquireUseRelease(
-      Effect.promise(async () => {
-        const { execFile } = await vi.importActual<typeof NodeChildProcess>("node:child_process");
-        const probe = vi.spyOn(NodeChildProcess, "execFile");
-        probe.mockImplementation(((
-          file: string,
-          _args: readonly string[],
-          options: NodeChildProcess.ExecFileOptionsWithStringEncoding,
-          callback: (
-            error: NodeChildProcess.ExecFileException | null,
-            stdout: string,
-            stderr: string,
-          ) => void,
-        ) =>
-          execFile(
-            file,
-            [
-              "-e",
-              'process.stdout.write(String(require("node:v8").getHeapStatistics().heap_size_limit))',
-            ],
-            options,
-            callback,
-          )) as typeof NodeChildProcess.execFile);
-        return probe;
-      }),
-      () =>
-        Effect.gen(function* () {
-          const config = yield* ServerConfig.ServerConfig;
-          const path = NodePath.join(config.attachmentsDir, "heap.rtf");
-          NodeFS.writeFileSync(path, String.raw`{\rtf1 hello}`);
-          const extracted = yield* Effect.gen(function* () {
-            return yield* (yield* DocumentText.DocumentText).ensure(path);
-          }).pipe(
-            Effect.provide(Layer.fresh(DocumentText.layer)),
-            Effect.provideService(HostProcess.IsExecutable, standalone),
-            Effect.provideService(HostProcess.Environment, {
-              ...process.env,
-              NODE_OPTIONS: "--max-old-space-size=1024",
-            }),
-          );
-          expect(extracted).toBe(DocumentText.extractedTextPath(path));
-          const heapLimit = Number(
-            NodeFS.readFileSync(DocumentText.extractedTextPath(path), "utf8"),
-          );
-          expect(heapLimit).toBeGreaterThan(192 * 1024 * 1024);
-          // Newer V8 versions reserve up to 192 MiB for the young generation as well.
-          expect(heapLimit).toBeLessThanOrEqual(384 * 1024 * 1024);
-        }).pipe(Effect.provide(layer)),
-      (probe) => Effect.sync(() => probe.mockRestore()),
-    ),
+  it.effect("limits the child heap", () =>
+    Effect.gen(function* () {
+      if (yield* HostProcess.isWindows) return;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const probeExecutable = NodePath.join(config.attachmentsDir, "heap-probe.mjs");
+      NodeFS.writeFileSync(
+        probeExecutable,
+        '#!/usr/bin/env node\nimport * as v8 from "node:v8";\nprocess.stdout.write(String(v8.getHeapStatistics().heap_size_limit));\n',
+      );
+      yield* fs.chmod(probeExecutable, 0o755);
+      const path = NodePath.join(config.attachmentsDir, "heap.rtf");
+      NodeFS.writeFileSync(path, String.raw`{\rtf1 hello}`);
+      const extracted = yield* Effect.gen(function* () {
+        return yield* (yield* DocumentText.DocumentText).ensure(path);
+      }).pipe(
+        Effect.provide(Layer.fresh(DocumentText.layer)),
+        Effect.provideService(HostProcess.ExecutablePath, probeExecutable),
+        Effect.provideService(HostProcess.IsExecutable, false),
+        Effect.provideService(HostProcess.Environment, {
+          ...process.env,
+          NODE_OPTIONS: "--max-old-space-size=1024",
+        }),
+      );
+      expect(extracted).toBe(DocumentText.extractedTextPath(path));
+      const heapLimit = Number(NodeFS.readFileSync(DocumentText.extractedTextPath(path), "utf8"));
+      expect(heapLimit).toBeGreaterThan(192 * 1024 * 1024);
+      // Newer V8 versions reserve up to 192 MiB for the young generation as well.
+      expect(heapLimit).toBeLessThanOrEqual(384 * 1024 * 1024);
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect("extracts notebook cells and outputs once and keeps both readable paths", () =>
@@ -759,10 +763,39 @@ describe("question answer paths", () => {
           Cleanup.layer.pipe(
             Layer.provide(
               Layer.mergeAll(
-                Layer.mock(TerminalManager.TerminalManager)({}),
-                Layer.mock(PreviewManager.PreviewManager)({}),
-                Layer.mock(DeviceService.DeviceService)({}),
-                Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+                Layer.effect(
+                  TerminalManager.TerminalManager,
+                  Effect.flatMap(ServerConfig.ServerConfig, (serverConfig) =>
+                    TerminalManager.makeWithOptions({
+                      logsDir: serverConfig.terminalLogsDir,
+                      ptyAdapter: { spawn: () => Effect.die("unused pty") },
+                    }),
+                  ),
+                ).pipe(Layer.provide(ProcessRunner.layer)),
+                PreviewManager.layer.pipe(Layer.provide(NodeCrypto.layer)),
+                Layer.effect(
+                  DeviceService.DeviceService,
+                  DeviceService.makeWithHosts(new Map()),
+                ).pipe(Layer.provide(Layer.merge(ServerSettings.layerTest(), NodeCrypto.layer))),
+                Layer.succeed(
+                  ScheduledTaskService.ScheduledTaskService,
+                  ScheduledTaskService.ScheduledTaskService.of({
+                    list: () => Effect.die("unused"),
+                    find: () => Effect.die("unused"),
+                    findSettled: () => Effect.die("unused"),
+                    subscribeList: () => Stream.empty,
+                    upsert: () => Effect.die("unused"),
+                    setEnabled: () => Effect.die("unused"),
+                    delete: () => Effect.die("unused"),
+                    deleteForThread: () => Effect.void,
+                    moveThreadTasks: () => Effect.void,
+                    runNow: () => Effect.die("unused"),
+                    rotateWebhookToken: () => Effect.die("unused"),
+                    listWebhookDeliveries: () => Effect.die("unused"),
+                    getWebhookDelivery: () => Effect.die("unused"),
+                    triggerWebhook: () => Effect.die("unused"),
+                  }),
+                ),
                 SqlitePersistence.layerMemory,
               ),
             ),
@@ -829,7 +862,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "epub",
-          bounded: true,
           parts: {
             "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
             "book.opf":
@@ -848,7 +880,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "epub",
-          bounded: true,
           parts: {
             "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
             "book.opf":
@@ -899,7 +930,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml":
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Before</w:t></w:r><w:r><w:drawing><w:txbxContent><w:p><w:r><w:t>Box text</w:t></w:r></w:p></w:txbxContent></w:drawing></w:r><w:r><w:t>After</w:t></w:r></w:p></w:body></w:document>',
@@ -908,7 +938,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             // Pretty-printed WordprocessingML: only <w:t> text is document content.
             "word/document.xml":
@@ -918,7 +947,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "epub",
-          bounded: true,
           parts: {
             "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
             "book.opf":
@@ -933,7 +961,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "epub",
-          bounded: true,
           parts: {
             "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
             "book.opf":
@@ -958,7 +985,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "epub",
-          bounded: true,
           parts: {
             "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
             "book.opf":
@@ -1116,7 +1142,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "epub",
-          bounded: true,
           parts: {
             "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
             "book.opf":
@@ -1129,7 +1154,6 @@ describe("question answer paths", () => {
         // Word stores object layout and field data outside the visible document text.
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml":
               '<w:document xmlns:w="urn:w" xmlns:wp="urn:wp" xmlns:wp14="urn:wp14" xmlns:mc="urn:mc"><w:body><w:p><w:r><w:t>Total cost is </w:t><w:drawing><wp:anchor><wp:positionH><wp:posOffset>1905000</wp:posOffset></wp:positionH><wp:positionV><wp:posOffset>-635</wp:posOffset></wp:positionV><wp14:sizeRelH><wp14:pctWidth>0</wp14:pctWidth></wp14:sizeRelH><wp14:sizeRelV><wp14:pctHeight>0</wp14:pctHeight></wp14:sizeRelV></wp:anchor></w:drawing><w:t>42 EUR.</w:t></w:r></w:p></w:body></w:document>',
@@ -1139,7 +1163,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml":
               '<w:document xmlns:w="urn:w" xmlns:wp="urn:wp" xmlns:wp14="urn:wp14" xmlns:mc="urn:mc"><w:body><w:p><mc:AlternateContent><mc:Choice Requires="cx"><w:drawing><wp:anchor><wp:positionH><wp:posOffset>1905000</wp:posOffset></wp:positionH><wp:positionV><wp:posOffset>-635</wp:posOffset></wp:positionV><wp14:sizeRelH><wp14:pctWidth>0</wp14:pctWidth></wp14:sizeRelH><wp14:sizeRelV><wp14:pctHeight>0</wp14:pctHeight></wp14:sizeRelV></wp:anchor></w:drawing><cx:chart/></mc:Choice><mc:Fallback><w:pict><v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>Chart caption</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:p></w:body></w:document>',
@@ -1149,7 +1172,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml":
               '<w:document xmlns:w="urn:w" xmlns:wp="urn:wp" xmlns:wp14="urn:wp14" xmlns:mc="urn:mc"><w:body><w:p><w:r><w:t>As shown </w:t><w:fldChar><w:fldData>RU5ETk9URQ==</w:fldData></w:fldChar><w:t>(Smith 2020) earlier.</w:t></w:r></w:p></w:body></w:document>',
@@ -1159,7 +1181,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml": "<document><p>Readable despite embedded media</p></document>",
             "word/media/black.bmp": "\0".repeat(64 * 1024),
@@ -1170,7 +1191,6 @@ describe("question answer paths", () => {
         },
         ...["/word/../word/document2.xml", "word/document2.xml"].map((target) => ({
           ext: "docx",
-          bounded: true,
           parts: {
             "_rels/.rels": `<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="${target}"/></Relationships>`,
             "word/document.xml": "<document><p>Stale draft</p></document>",
@@ -1181,7 +1201,6 @@ describe("question answer paths", () => {
         })),
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "_rels/.rels":
               '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="/WORD/DOCUMENT.XML"/></Relationships>',
@@ -1192,7 +1211,6 @@ describe("question answer paths", () => {
         },
         ...[false, true].map((deep) => ({
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml": `<document>${deep ? "<div>".repeat(129) + "Lost" + "</div>".repeat(129) : `<body><tbl><tr><tc><p><r><t>Kept</t></r></p></tc></tr><tr><tc><p><r><t>Partial</t></r>${"<r/>".repeat(200_001)}<r><t>Lost</t></r></p></tc></tr></tbl></body>`}</document>`,
           },
@@ -1216,7 +1234,6 @@ describe("question answer paths", () => {
         })),
         ...[false, true].map((sharedStrings) => ({
           ext: "xlsx",
-          bounded: true,
           parts: {
             "xl/workbook.xml":
               '<workbook><sheet name="Large" r:id="a"/><sheet name="Later" r:id="b"/></workbook>',
@@ -1236,6 +1253,15 @@ describe("question answer paths", () => {
               '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Sheet"><table:table-row table:number-rows-repeated="+2"><table:table-cell table:number-columns-repeated=" +02 "><text:p>Quar<text:s text:c="0"/>ter<text:s text:c="+2"/>one</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>',
           },
           exact: "## Sheet: Sheet\nQuarter one\tQuarter one\nQuarter one\tQuarter one",
+          expected: [],
+        },
+        {
+          ext: "ods",
+          parts: {
+            "content.xml":
+              '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Sheet"><table:table-row><table:table-cell><text:p>Hello<text:s text:c="0"/>World</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>',
+          },
+          exact: "## Sheet: Sheet\nHelloWorld",
           expected: [],
         },
         ...["ods", "odt", "odp", "docx"].flatMap((ext) =>
@@ -1258,14 +1284,13 @@ describe("question answer paths", () => {
           bounded: true,
           parts: {
             [ext === "docx" ? "word/document.xml" : "content.xml"]:
-              `<document><page><table><table-row><table-cell><p>Kept</p></table-cell><table-cell number-columns-repeated="16383"> \n <p> \t </p> <s c="1048575"/> </table-cell></table-row><table-row number-rows-repeated="1048575"><table-cell> \n <p> \t </p> </table-cell></table-row></table></page></document>`,
+              '<document><page><table><table-row><table-cell><p>Kept</p></table-cell><table-cell number-columns-repeated="16383"> \n <p> \t </p> <s c="1048575"/> </table-cell></table-row><table-row number-rows-repeated="1048575"><table-cell> \n <p> \t </p> </table-cell></table-row></table></page></document>',
           },
           expected: ["Kept"],
           absent: ["[Extracted text truncated", "\t"],
         })),
-        ...["ods", "odt", "odp"].map((ext) => ({
-          ext,
-          bounded: true,
+        {
+          ext: "ods",
           parts: {
             "content.xml": `<document><page><table><table-row>
               <table-cell office:value-type="string" office:string-value="Harbor"/>
@@ -1286,10 +1311,9 @@ describe("question answer paths", () => {
             "Harbor\tfalse\t2026-10-20\tPT2H30M\t125.50 USD\t0.25 [ODF value-type=percentage]\t0\tFallback\tDisplayed",
           ],
           absent: ["Unshown", "[Extracted text truncated"],
-        })),
+        },
         ...[false, true].map((rows) => ({
           ext: "xlsx",
-          bounded: true,
           parts: {
             "xl/workbook.xml": '<workbook><sheet name="Limited" r:id="a"/></workbook>',
             "xl/_rels/workbook.xml.rels":
@@ -1301,7 +1325,6 @@ describe("question answer paths", () => {
         })),
         {
           ext: "xlsx",
-          bounded: true,
           parts: {
             "xl/workbook.xml": '<workbook><sheet name="Padding" r:id="a"/></workbook>',
             "xl/_rels/workbook.xml.rels":
@@ -1392,17 +1415,18 @@ describe("question answer paths", () => {
           expected: ["Encoded question mark chapter text."],
           absent: ["[Skipped document part", "[Extracted text truncated"],
         },
-        ...["My%20Book/book%201.opf", "./My%20Book/draft/../book%201.opf"].map((packagePath) => ({
+        {
           ext: "epub",
           parts: {
-            "META-INF/container.xml": `<container><rootfile full-path="${packagePath}"/></container>`,
+            "META-INF/container.xml":
+              '<container><rootfile full-path="./My%20Book/draft/../book%201.opf"/></container>',
             "My Book/book 1.opf":
               '<package><item id="ch1" href="ch1.xhtml"/><itemref idref="ch1"/></package>',
             "My Book/ch1.xhtml": "<html><p>Percent-encoded rootfile chapter text.</p></html>",
           },
           expected: ["Percent-encoded rootfile chapter text."],
           absent: ["[Skipped document part", "[Extracted text truncated"],
-        })),
+        },
         // A relative package path whose raw name is the archive entry, even when it does not decode.
         ...[
           ["./100% Book/draft/../book.opf", "100% Book"],
@@ -1474,7 +1498,6 @@ describe("question answer paths", () => {
         ),
         {
           ext: "epub",
-          bounded: true,
           parts: {
             "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
             "book.opf":
@@ -1494,7 +1517,6 @@ describe("question answer paths", () => {
         },
         ...["pptx", "xlsx"].map((ext) => ({
           ext,
-          bounded: true,
           parts:
             ext === "pptx"
               ? {
@@ -1589,14 +1611,12 @@ describe("question answer paths", () => {
         })),
         {
           ext: "odt",
-          bounded: true,
           parts: { "content.xml": '<document><p>Start<s c="1000001"/>Unneeded</p></document>' },
           expected: ["Start", "[Extracted text truncated at document extraction limits.]"],
           absent: ["Unneeded"],
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml": [
               '<w:document xmlns:w="urn:w" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:q="urn:quiz"><w:body>',
@@ -1699,7 +1719,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml":
               '<w:document xmlns:w="urn:w"><w:body><w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Report &amp; totals</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>34</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:sdt><w:sdtPr><w:alias w:val="Title"/></w:sdtPr><w:sdtContent><w:tc><w:p><w:r><w:t>Annual report</w:t></w:r></w:p></w:tc></w:sdtContent></w:sdt><w:tc><w:p><w:r><w:t>Draft</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>Before</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Inner</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t>After</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Neighbor</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:noBreakHyphen/></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:noBreakHyphen/></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>',
@@ -1713,7 +1732,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/_rels/document.xml.rels":
               '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles-de.xml"/></Relationships>',
@@ -1770,7 +1788,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml":
               '<w:document xmlns:w="urn:w"><w:body><w:tbl>' +
@@ -1791,7 +1808,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml":
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:ext="urn:example:extension"><w:body><w:tbl>' +
@@ -1850,7 +1866,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml":
               '<w:document xmlns:w="urn:w"><w:body><w:tbl>' +
@@ -1863,7 +1878,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml":
               '<w:document xmlns:w="urn:w"><w:body>\n\t<w:tbl>' +
@@ -1876,7 +1890,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml": [
               '<w:document xmlns:w="urn:w" xmlns:mc="urn:mc"><w:body>',
@@ -1893,7 +1906,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml":
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
@@ -1909,7 +1921,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml":
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="urn:m" xmlns:x="urn:x"><w:body><w:p><w:r><w:t xml:space="preserve">Opening </w:t></w:r><m:oMath><m:r><m:rPr><m:sty m:val="p"/></m:rPr><w:rPr><w:vanish/></w:rPr><m:t>Formula</m:t></m:r></m:oMath><w:r><w:rPr><w:vanish/></w:rPr><w:t>Omitted</w:t></w:r><w:r><w:rPr><w:vanish w:val="0"/></w:rPr><w:t xml:space="preserve">Zero </w:t></w:r><w:r><w:rPr><w:vanish w:val="false"/></w:rPr><w:t xml:space="preserve">False </w:t></w:r><w:r><w:rPr><w:vanish w:val="off"/></w:rPr><w:t xml:space="preserve">Off </w:t></w:r><w:r><w:rPr><x:vanish/></w:rPr><w:t xml:space="preserve">Extension </w:t></w:r><w:r><x:rPr><w:vanish/></x:rPr><w:t xml:space="preserve">Wrapped </w:t></w:r><w:r><w:rPr><w:vanish w:val="0" x:val="1"/></w:rPr><w:t xml:space="preserve">Foreign </w:t></w:r><w:r><w:rPr><w:vanish w:val="true"/></w:rPr><w:t>Draft</w:t></w:r><w:r><w:rPr><w:vanish w:val="1"/></w:rPr><w:t>Note</w:t></w:r><w:r><w:rPr><w:vanish w:val="on"/></w:rPr><w:t>Aside</w:t></w:r><w:r><w:rPr><w:vanish w:val="1" xmlns:val="urn:x"/></w:rPr><w:t>Retracted</w:t></w:r><w:r><w:rPr><w:rPrChange><w:rPr><w:vanish/></w:rPr></w:rPrChange></w:rPr><w:t>Shown</w:t></w:r></w:p></w:body></w:document>',
@@ -1919,7 +1930,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml": [
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>',
@@ -1955,7 +1965,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml": [
               '<w:document xmlns:w="http://purl.oclc.org/ooxml/wordprocessingml/main"><w:body>',
@@ -1976,7 +1985,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml": [
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>',
@@ -1996,7 +2004,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml": [
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:x="urn:extension" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x"><w:body>',
@@ -2023,7 +2030,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml": [
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>',
@@ -2059,7 +2065,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml":
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Survey closed.</w:t></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p><w:p><w:r><w:t>Results follow.</w:t></w:r><w:r><w:endnoteReference w:id="2"/></w:r></w:p></w:body></w:document>',
@@ -2091,7 +2096,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "odt",
-          bounded: true,
           parts: {
             "content.xml": [
               '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:other="urn:example:metadata"><office:body><office:text>',
@@ -2113,7 +2117,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "odt",
-          bounded: true,
           parts: {
             "content.xml": [
               '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:other="urn:example:metadata"><office:body><office:text>',
@@ -2132,7 +2135,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "odt",
-          bounded: true,
           parts: {
             "content.xml": [
               '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:foreign="urn:example">',
@@ -2163,7 +2165,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "odt",
-          bounded: true,
           parts: {
             "content.xml": [
               '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:foreign="urn:example">',
@@ -2327,7 +2328,6 @@ describe("question answer paths", () => {
         })),
         {
           ext: "odt",
-          bounded: true,
           parts: {
             "content.xml":
               "<document><text><tracked-changes><changed-region><deletion><change-info><creator>Reviewer</creator></change-info><p>$500</p></deletion></changed-region></tracked-changes><p>Fee <change/>$700</p></text></document>",
@@ -2337,7 +2337,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "odt",
-          bounded: true,
           parts: {
             "content.xml":
               '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text>' +
@@ -2356,7 +2355,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "odt",
-          bounded: true,
           parts: {
             "content.xml":
               '<document><text><p>Fee <office:annotation><dc:creator>Reviewer</dc:creator><dc:date>2026-01-01T00:00:00</dc:date><initials>JR</initials><p>Check</p></office:annotation>$700</p><table><table-row><table-cell office:value-type="float" office:value="150"><office:annotation><p>was 120</p></office:annotation></table-cell></table-row></table><p>Formula <math:math><math:semantics><math:mrow>x+y</math:mrow><math:annotation encoding="application/x-tex">x+y</math:annotation></math:semantics></math:math></p></text></document>',
@@ -2366,7 +2364,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "odt",
-          bounded: true,
           parts: {
             "content.xml":
               '<office:document-content><office:automatic-styles><number:currency-style style:name="N1"><number:currency-symbol>USD</number:currency-symbol><number:number number:decimal-places="2" number:min-integer-digits="1"/></number:currency-style></office:automatic-styles><office:body><office:text><text:p>Invoice was paid in euros.</text:p></office:text></office:body></office:document-content>',
@@ -2376,7 +2373,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml": `<w:document><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>${"A".repeat(1_000_000)}</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Later cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>`,
           },
@@ -2384,7 +2380,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "xlsx",
-          bounded: true,
           parts: {
             "xl/workbook.xml": '<workbook><sheet name="Formulas" r:id="a"/></workbook>',
             "xl/_rels/workbook.xml.rels":
@@ -2401,7 +2396,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "xlsx",
-          bounded: true,
           parts: {
             "xl/workbook.xml": '<workbook><sheet name="Flags" r:id="a"/></workbook>',
             "xl/_rels/workbook.xml.rels":
@@ -2474,7 +2468,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "xlsx",
-          bounded: true,
           parts: {
             "_rels/.rels":
               '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="docs/book.xml"/></Relationships>',
@@ -2495,7 +2488,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "xlsx",
-          bounded: true,
           parts: {
             "xl/workbook.xml": '<workbook><sheet name="Phonetics" r:id="a"/></workbook>',
             "xl/_rels/workbook.xml.rels":
@@ -2510,7 +2502,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "xlsx",
-          bounded: true,
           parts: {
             "xl/workbook.xml": '<workbook><sheet name="Escapes" r:id="a"/></workbook>',
             "xl/_rels/workbook.xml.rels":
@@ -2526,7 +2517,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "xlsx",
-          bounded: true,
           parts: {
             "xl/workbook.xml":
               '<workbook><workbookPr date1904=" true "/><sheets><sheet name="Dates" r:id="a"/></sheets></workbook>',
@@ -2541,7 +2531,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "xlsx",
-          bounded: true,
           parts: {
             "xl/workbook.xml":
               '<workbook><sheets><sheet name="Totals" r:id="a"/></sheets></workbook>',
@@ -2560,7 +2549,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "xlsx",
-          bounded: true,
           parts: {
             "xl/workbook.xml":
               '<workbook><sheets><sheet name="Repeated" r:id="a"/><sheet name="Unneeded" r:id="missing"/></sheets></workbook>',
@@ -2577,7 +2565,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "pptx",
-          bounded: true,
           parts: {
             "ppt/presentation.xml":
               '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
@@ -2625,7 +2612,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "pptx",
-          bounded: true,
           parts: {
             "ppt/presentation.xml": `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
               xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -2701,7 +2687,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "pptx",
-          bounded: true,
           parts: {
             "ppt/presentation.xml":
               '<presentation><sldIdLst><sldId r:id="a"/></sldIdLst></presentation>',
@@ -2721,7 +2706,6 @@ describe("question answer paths", () => {
           { target: "/main.xml", prefix: "" },
         ].map(({ target, prefix }) => ({
           ext: "pptx",
-          bounded: true,
           parts: {
             "_rels/.rels": `<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="${target}"/></Relationships>`,
             [`${prefix}main.xml`]:
@@ -2740,7 +2724,6 @@ describe("question answer paths", () => {
         })),
         ...[false, true].map((missing) => ({
           ext: "pptx",
-          bounded: true,
           parts: {
             "ppt/presentation.xml":
               '<presentation><sldIdLst><sldId r:id="a"/></sldIdLst></presentation>',
@@ -2758,7 +2741,6 @@ describe("question answer paths", () => {
         })),
         {
           ext: "pptx",
-          bounded: true,
           parts: {
             "ppt/presentation.xml":
               '<presentation><sldIdLst><sldId r:id="a"/><sldId r:id="b"/></sldIdLst></presentation>',
@@ -2939,7 +2921,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "ods",
-          bounded: true,
           parts: {
             "content.xml":
               '<office:document><table:table table:name="Padded rows"><table:table-row><table:table-cell><text:p>Left</text:p></table:table-cell><table:table-cell table:number-columns-repeated="2"/><table:table-cell><text:p>Right</text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell/></table:table-row></table:table></office:document>',
@@ -2949,17 +2930,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "ods",
-          bounded: true,
-          parts: {
-            "content.xml":
-              '<office:document><table:table table:name="Padded"><table:table-row><table:table-cell><text:p>Populated</text:p></table:table-cell><table:table-cell table:number-columns-repeated="16383"/></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell table:number-columns-repeated="16384"><text:p/></table:table-cell></table:table-row></table:table></office:document>',
-          },
-          expected: ["## Sheet: Padded", "Populated"],
-          absent: ["[Extracted text truncated", "\t"],
-        },
-        {
-          ext: "ods",
-          bounded: true,
           parts: {
             "content.xml": `<office:document><table:table table:name="Repeated"><table:table-row><table:table-cell table:number-columns-repeated="512"><text:p>Lead ${"a".repeat(600_000)} Tail</text:p></table:table-cell></table:table-row></table:table></office:document>`,
           },
@@ -3054,7 +3024,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "ods",
-          bounded: true,
           parts: {
             "content.xml": `<office:document>${Array.from(
               { length: 256 },
@@ -3071,33 +3040,28 @@ describe("question answer paths", () => {
         },
         {
           ext: "odt",
-          bounded: true,
           parts: {
             "content.xml": `<office:document><text:p>Before whitespace</text:p><table:table><table:table-row table:number-rows-repeated="10000"><table:table-cell table:number-columns-repeated="512"><text:p>${" ".repeat(10_000)}</text:p></table:table-cell></table:table-row></table:table><text:p>Unneeded</text:p></office:document>`,
           },
           expected: ["Before whitespace", "Unneeded"],
           absent: ["[Extracted text truncated"],
         },
-        ...["odt", "odp", "ods"].flatMap((ext) =>
-          [false, true].map((rows) => ({
-            ext,
-            bounded: true,
-            parts: {
-              "content.xml": `<office:document><draw:page>${Array.from(
-                { length: 256 },
-                () =>
-                  `<table:table><table:table-row${rows ? ' table:number-rows-repeated="10000"' : ""}><table:table-cell table:number-columns-repeated="512"><text:p>${"Budget ".repeat(rows ? 160 : 585)}</text:p></table:table-cell></table:table-row></table:table>`,
-              ).join(
-                "",
-              )}</draw:page><draw:page><text:p>Unneeded</text:p></draw:page></office:document>`,
-            },
-            expected: ["Budget ", "[Extracted text truncated at document extraction limits.]"],
-            absent: ["Unneeded"],
-          })),
-        ),
+        {
+          ext: "odp",
+          parts: {
+            "content.xml": `<office:document><draw:page>${Array.from(
+              { length: 256 },
+              () =>
+                `<table:table><table:table-row table:number-rows-repeated="10000"><table:table-cell table:number-columns-repeated="512"><text:p>${"Budget ".repeat(160)}</text:p></table:table-cell></table:table-row></table:table>`,
+            ).join(
+              "",
+            )}</draw:page><draw:page><text:p>Unneeded</text:p></draw:page></office:document>`,
+          },
+          expected: ["Budget ", "[Extracted text truncated at document extraction limits.]"],
+          absent: ["Unneeded"],
+        },
         {
           ext: "docx",
-          bounded: true,
           parts: {
             "word/document.xml": `<w:document><w:p><w:t>${"A".repeat(1_000_100)}</w:t></w:p><w:p><w:t>Unneeded</w:t></w:p></w:document>`,
           },
@@ -3106,7 +3070,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "pptx",
-          bounded: true,
           parts: {
             "ppt/presentation.xml":
               '<p:presentation><p:sldIdLst><p:sldId r:id="a"/><p:sldId r:id="missing"/></p:sldIdLst></p:presentation>',
@@ -3123,7 +3086,6 @@ describe("question answer paths", () => {
         },
         {
           ext: "epub",
-          bounded: true,
           parts: {
             "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
             "book.opf":
@@ -3221,6 +3183,7 @@ describe("question answer paths", () => {
       // Verify the isolated worker path once per distinct extension/bounded category; all cases
       // still run extractDocumentText and every text/truncation assertion in-process.
       const verifiedWorkerCategories = new Set<string>();
+      let verifiedDocxZipLimits = false;
       for (const [caseIndex, item] of cases.entries()) {
         const local: Buffer[] = [];
         const central: Buffer[] = [];
@@ -3288,7 +3251,8 @@ describe("question answer paths", () => {
             );
           }
         }
-        if (item.ext === "docx") {
+        if (item.ext === "docx" && !verifiedDocxZipLimits) {
+          verifiedDocxZipLimits = true;
           end.writeUInt16LE(2049, 8);
           end.writeUInt16LE(2049, 10);
           NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));

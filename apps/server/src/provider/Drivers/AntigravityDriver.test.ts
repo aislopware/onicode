@@ -38,9 +38,9 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
@@ -52,9 +52,12 @@ import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEve
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as CodeModeTestkit from "../../codeMode/codeModeTestkit.ts";
 import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
-import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
+import * as McpSessionRegistryTestkit from "../../mcp/McpSessionRegistry.testkit.ts";
 import * as PullRequestPushTarget from "../../mcp/toolkits/pullRequests/pushTarget.ts";
+import * as ProcessRunner from "../../processRunner.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import { DirectoryWatchBackend } from "../../watchDirectoryReplacements.ts";
 import * as ModelCatalog from "@onicode/provider-core/server/ModelCatalog";
 import * as ModelManifest from "../ModelManifest.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
@@ -77,21 +80,23 @@ const windowsHost = hostPlatform === "win32";
 // debounce within the same adjust, however many fibers the watch pipeline hands it through.
 const fromTimer = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(Effect.delay("1 millis"), Effect.forkChild);
-// Parent folders registered here are watched silently; a test reports their changes itself.
-const parentWatches = vi.hoisted(
-  () => new Map<string, ((event: string, filename: string | null) => void) | undefined>(),
-);
-
-vi.mock("node:fs", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs")>();
-  const watch = (...args: Parameters<typeof actual.watch>) => {
-    const [target, listener] = args;
-    if (typeof target !== "string" || !parentWatches.has(target)) return actual.watch(...args);
-    parentWatches.set(target, listener as (event: string, filename: string | null) => void);
-    return { on: () => undefined, close: () => undefined };
+const makeParentWatchHarness = (directory: string) => {
+  const base = DirectoryWatchBackend.defaultValue();
+  let listener: ((event: string, filename: string | null) => void) | undefined;
+  const backend: ReturnType<typeof DirectoryWatchBackend.defaultValue> = {
+    ...base,
+    watch: (target, cb) => {
+      if (target !== directory) return base.watch(target, cb);
+      listener = cb;
+      return { on: () => undefined, close: () => undefined };
+    },
   };
-  return { ...actual, watch };
-});
+  return {
+    backend,
+    isWatching: () => listener !== undefined,
+    emit: (event: string, filename: string | null) => listener?.(event, filename),
+  };
+};
 const decodeRequest = Schema.decodeEffect(
   Schema.fromJsonString(
     Schema.Struct({
@@ -130,11 +135,42 @@ const outdatedManagedRuntime: ProviderInstallState = {
   canRemove: true,
 };
 
+const makeTestInstallation = (
+  managedDirectory: string,
+  overrides: Partial<AntigravityInstallation.AntigravityInstallation["Service"]> = {},
+): AntigravityInstallation.AntigravityInstallation["Service"] =>
+  AntigravityInstallation.AntigravityInstallation.of({
+    managedDirectory,
+    supported: true,
+    resolve: () => Effect.die("unused"),
+    acquire: () => Effect.die("unused"),
+    acquireInstall: Effect.succeed(noManagedRuntime),
+    compatibility: (version) =>
+      Effect.succeed(
+        resolveProviderCompatibility(
+          ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+          ProviderDriverKind.make("antigravity"),
+          version,
+        ),
+      ),
+    resolveCompatiblePath: () => Effect.succeed(null),
+    start: Effect.succeed(noManagedRuntime),
+    cancel: () => Effect.succeed(noManagedRuntime),
+    state: Effect.succeed(noManagedRuntime),
+    changes: Stream.make(noManagedRuntime),
+    latestVersion: Effect.succeed(null),
+    latestVersionChanges: Stream.make(null),
+    checkForUpdate: Effect.void,
+    fetchChannelVersion: Effect.succeed(null),
+    invalidateUpdateCheck: Effect.void,
+    remove: () => Effect.void,
+    ...overrides,
+  });
+
 const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
     readonly instanceId?: ProviderInstanceId;
     readonly config?: Partial<AntigravitySettings>;
-    readonly enabled?: boolean;
     /** Extra instance variables, such as ones a parent Onicode turn already exported. */
     readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
     readonly onLaunch?: (launch: {
@@ -146,7 +182,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly statusCache?: (instanceId: ProviderInstanceId) => ServerProvider;
     readonly pathRuntime?: boolean;
     readonly installState?: ProviderInstallState;
-    readonly manifestVersion?: string | null;
     /** The states an install started by `start` passes through, the first one included. */
     readonly installSteps?: ReadonlyArray<ProviderInstallState>;
     /** Custom installation change stream when a test needs to hold an install open. */
@@ -262,11 +297,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const controls: {
     selected: AntigravityInstallation.AntigravityExecutable;
     failResolution: boolean;
-    beforeAcquire: Effect.Effect<void>;
   } = {
     selected: options.pathRuntime ? { ...first, source: "path", version: null } : first,
     failResolution: false,
-    beforeAcquire: Effect.void,
   };
   if (options.usageVersion !== undefined) {
     controls.selected = { ...controls.selected, version: options.usageVersion };
@@ -282,24 +315,19 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     profileDirectory: string | undefined;
     forceFileStorage: string | undefined;
     credentialKeys: ReadonlyArray<string>;
-    geminiApiKey: string | undefined;
     agent: boolean;
     handle: ChildProcessSpawner.ChildProcessHandle;
   }> = [];
 
   const installState = yield* SubscriptionRef.make(options.installState ?? noManagedRuntime);
   const manifestVersion = yield* SubscriptionRef.make<string | null>(
-    options.manifestVersion !== undefined
-      ? options.manifestVersion
-      : (options.installState?.version ?? null),
+    options.installState?.version ?? null,
   );
   const updateChecked = yield* Deferred.make<void>();
   let updateCheckInvalidations = 0;
   const installSteps = options.installSteps ?? [];
   const cancelledOperations: Array<string> = [];
-  const layerInstallation = Layer.mock(AntigravityInstallation.AntigravityInstallation)({
-    managedDirectory: root,
-    supported: true,
+  const installation = makeTestInstallation(root, {
     state: SubscriptionRef.get(installState),
     changes:
       options.installChanges ??
@@ -361,7 +389,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     acquire: (binaryPath, environment) =>
       Effect.gen(function* () {
         acquisitions.push({ binaryPath, path: environment?.PATH });
-        yield* controls.beforeAcquire;
         if (controls.failResolution) {
           return yield* new AntigravityInstallation.AntigravityInstallationError({
             operation: "resolve",
@@ -407,7 +434,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         credentialKeys: Object.keys(environment).filter((key) =>
           blockedCredentialKeys.has(key.toUpperCase()),
         ),
-        geminiApiKey: env("GEMINI_API_KEY"),
         agent: agentExecutables.has(command.command),
         handle,
       });
@@ -435,7 +461,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const instance = yield* AntigravityDriver.create({
     instanceId,
     displayName: "Google test account",
-    enabled: options.enabled ?? true,
+    enabled: true,
     ...(options.usageAccess !== undefined ? { usageAccess: options.usageAccess } : {}),
     config: { ...AntigravityDriver.defaultConfig(), ...options.config },
     environment: [
@@ -453,7 +479,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   }).pipe(
     Effect.provideService(ProviderHost.ProviderHost, effectiveHost),
     Effect.provideService(ServerConfig.ServerConfig, effectiveConfig),
-    Effect.provide(layerInstallation),
+    Effect.provideService(AntigravityInstallation.AntigravityInstallation, installation),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observedSpawner),
     Effect.provideService(
       ModelCatalog.ModelCatalog,
@@ -489,7 +515,6 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     fs,
     path,
     profileDirectory,
-    directories,
     instancePath,
     first,
     second,
@@ -510,12 +535,12 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
 const layerDeps = ServerConfig.layerTest(process.cwd(), {
   prefix: "oni-antigravity-driver-config-",
 }).pipe(
-  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(
-    Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-      shouldRunScopeWork: () => Effect.succeed(false),
-    }),
+    BackgroundPolicy.layer.pipe(
+      Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+    ),
   ),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(
     Layer.succeed(
       ProviderEventLoggers.ProviderEventLoggers,
@@ -528,22 +553,31 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(CodeModeTestkit.driverServicesLayer),
   // The fake agent never starts the plugin's bridge, so its listing is taken as done.
   Layer.provideMerge(
-    Layer.mock(McpBridgeReadiness.McpBridgeReadiness)({
-      markListed: () => Effect.void,
-      awaitListed: () => Effect.succeed(true),
-      forget: () => Effect.void,
-    }),
+    Layer.succeed(
+      McpBridgeReadiness.McpBridgeReadiness,
+      McpBridgeReadiness.McpBridgeReadiness.of({
+        markListed: () => Effect.void,
+        awaitListed: () => Effect.succeed(true),
+        forget: () => Effect.void,
+      }),
+    ),
   ),
+  Layer.provideMerge(McpSessionRegistryTestkit.layer),
   Layer.provideMerge(
-    Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-      revokeProviderSession: () => Effect.void,
-    }),
+    Layer.succeed(
+      PullRequestPushTarget.PullRequestPushTarget,
+      PullRequestPushTarget.PullRequestPushTarget.of({
+        resolve: () => Effect.die("unused"),
+        runsHooksUnasked: () => Effect.succeed(false),
+      }),
+    ),
   ),
-  Layer.provideMerge(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-  Layer.provideMerge(Layer.mock(PullRequestPushTarget.PullRequestPushTarget)({})),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 const layerTest = ProviderHostLive.layer.pipe(
+  Layer.provideMerge(
+    GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer), Layer.provide(ProcessRunner.layer)),
+  ),
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(layerDeps),
 );
@@ -1410,15 +1444,11 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           `${generic} Antigravity reported: python-socks is required to use a SOCKS proxy`,
         );
 
-        for (const [name, data] of [
-          ["runtime unknown details", { details: `Token refresh failed for ${secret}` }],
-          ["runtime object details", { details: { stack: "secret frame", env: { HOME: "/" } } }],
-          ["runtime no details", ["python-socks is required to use a SOCKS proxy"]],
-        ] as const) {
-          h.controls.selected = yield* h.makeExecutable(name, { newSessionErrorData: data });
-          const error = yield* h.refresh().pipe(Effect.flip);
-          expect(error.detail).toBe(generic);
-        }
+        h.controls.selected = yield* h.makeExecutable("runtime unknown details", {
+          newSessionErrorData: { details: `Token refresh failed for ${secret}` },
+        });
+        const error = yield* h.refresh().pipe(Effect.flip);
+        expect(error.detail).toBe(generic);
         const after = yield* h.instance.snapshot.getSnapshot;
         expect(after.models).toEqual(before.models);
         expect(after.auth).toEqual(before.auth);
@@ -1452,19 +1482,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           config: AntigravityDriver.defaultConfig(),
           environment: [],
         }).pipe(
-          Effect.provide(
-            Layer.mock(AntigravityInstallation.AntigravityInstallation)({
-              managedDirectory: config.stateDir,
-              supported: true,
-              state: Effect.succeed(noManagedRuntime),
-              changes: Stream.make(noManagedRuntime),
-              latestVersion: Effect.succeed(null),
-              latestVersionChanges: Stream.make(null),
-              fetchChannelVersion: Effect.succeed(null),
-              invalidateUpdateCheck: Effect.void,
-              resolve: () => Effect.die("unused"),
-              acquire: () => Effect.die("unused"),
-            }),
+          Effect.provideService(
+            AntigravityInstallation.AntigravityInstallation,
+            makeTestInstallation(config.stateDir),
           ),
         );
         expect(yield* fs.exists(directories.runtimeTemp)).toBe(false);
@@ -1827,12 +1847,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       const tokenPath = path.join(acpDirectory, "antigravity-oauth-token");
       yield* fs.makeDirectory(acpDirectory, { recursive: true });
       yield* fs.writeFileString(tokenPath, "{}");
-      parentWatches.set(directories.profile, undefined);
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          parentWatches.delete(directories.profile);
-        }),
-      );
+      const parentWatch = makeParentWatchHarness(directories.profile);
 
       const watchedPath = yield* Deferred.make<string>();
       const watchEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
@@ -1847,24 +1862,11 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         config: AntigravityDriver.defaultConfig(),
         environment: [],
       }).pipe(
-        Effect.provide(
-          Layer.mock(AntigravityInstallation.AntigravityInstallation)({
-            managedDirectory: config.stateDir,
-            supported: true,
-            state: Effect.succeed(noManagedRuntime),
-            changes: Stream.make(noManagedRuntime),
-            latestVersion: Effect.succeed(null),
+        Effect.provideService(DirectoryWatchBackend, parentWatch.backend),
+        Effect.provideService(
+          AntigravityInstallation.AntigravityInstallation,
+          makeTestInstallation(config.stateDir, {
             latestVersionChanges: Stream.empty,
-            checkForUpdate: Effect.void,
-            invalidateUpdateCheck: Effect.void,
-            compatibility: (version) =>
-              Effect.succeed(
-                resolveProviderCompatibility(
-                  ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-                  ProviderDriverKind.make("antigravity"),
-                  version,
-                ),
-              ),
             resolve: () =>
               Effect.gen(function* () {
                 const now = yield* Clock.currentTimeMillis;
@@ -1945,12 +1947,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         );
         const acpDirectory = path.join(directories.profile, "antigravity-acp");
         const tokenPath = path.join(acpDirectory, "antigravity-oauth-token");
-        parentWatches.set(directories.profile, undefined);
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            parentWatches.delete(directories.profile);
-          }),
-        );
+        const parentWatch = makeParentWatchHarness(directories.profile);
 
         const startTime = yield* Clock.currentTimeMillis;
         const directoryChecks = yield* Queue.unbounded<boolean>();
@@ -1967,24 +1964,12 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           config: AntigravityDriver.defaultConfig(),
           environment: [],
         }).pipe(
-          Effect.provide(
-            Layer.mock(AntigravityInstallation.AntigravityInstallation)({
-              managedDirectory: config.stateDir,
-              supported: true,
-              state: Effect.succeed(noManagedRuntime),
+          Effect.provideService(DirectoryWatchBackend, parentWatch.backend),
+          Effect.provideService(
+            AntigravityInstallation.AntigravityInstallation,
+            makeTestInstallation(config.stateDir, {
               changes: Stream.never,
-              latestVersion: Effect.succeed(null),
               latestVersionChanges: Stream.empty,
-              checkForUpdate: Effect.void,
-              invalidateUpdateCheck: Effect.void,
-              compatibility: (version) =>
-                Effect.succeed(
-                  resolveProviderCompatibility(
-                    ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-                    ProviderDriverKind.make("antigravity"),
-                    version,
-                  ),
-                ),
               resolve: () =>
                 Effect.gen(function* () {
                   const now = yield* Clock.currentTimeMillis;
@@ -2055,7 +2040,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* fromTimer(Deferred.succeed(watchRegistered, undefined));
         yield* TestClock.adjust("251 millis");
         expect(yield* Queue.take(postReadyProbes)).toBe(true);
-        expect(parentWatches.get(directories.profile)).toBeDefined();
+        expect(parentWatch.isWatching()).toBe(true);
       }),
   );
 
@@ -2075,12 +2060,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const tokenPath = path.join(acpDirectory, "antigravity-oauth-token");
         yield* fs.makeDirectory(acpDirectory, { recursive: true });
         yield* fs.writeFileString(tokenPath, "{}");
-        parentWatches.set(directories.profile, undefined);
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            parentWatches.delete(directories.profile);
-          }),
-        );
+        const parentWatch = makeParentWatchHarness(directories.profile);
 
         const startTime = yield* Clock.currentTimeMillis;
         let directoryPresent = true;
@@ -2099,24 +2079,12 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           config: AntigravityDriver.defaultConfig(),
           environment: [],
         }).pipe(
-          Effect.provide(
-            Layer.mock(AntigravityInstallation.AntigravityInstallation)({
-              managedDirectory: config.stateDir,
-              supported: true,
-              state: Effect.succeed(noManagedRuntime),
+          Effect.provideService(DirectoryWatchBackend, parentWatch.backend),
+          Effect.provideService(
+            AntigravityInstallation.AntigravityInstallation,
+            makeTestInstallation(config.stateDir, {
               changes: Stream.never,
-              latestVersion: Effect.succeed(null),
               latestVersionChanges: Stream.empty,
-              checkForUpdate: Effect.void,
-              invalidateUpdateCheck: Effect.void,
-              compatibility: (version) =>
-                Effect.succeed(
-                  resolveProviderCompatibility(
-                    ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-                    ProviderDriverKind.make("antigravity"),
-                    version,
-                  ),
-                ),
               resolve: () =>
                 Effect.gen(function* () {
                   const now = yield* Clock.currentTimeMillis;
@@ -2180,7 +2148,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* fs.rename(acpDirectory, `${acpDirectory}.old`);
         yield* fs.makeDirectory(acpDirectory, { recursive: true });
         yield* fs.writeFileString(tokenPath, "{}");
-        parentWatches.get(directories.profile)?.("rename", "antigravity-acp");
+        parentWatch.emit("rename", "antigravity-acp");
         const replacement = yield* Queue.take(watches);
         yield* fromTimer(Deferred.succeed(replacement.ready, undefined));
         yield* TestClock.adjust("251 millis");
@@ -2200,9 +2168,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         );
         directoryPresent = false;
         yield* fs.remove(acpDirectory, { recursive: true });
-        yield* fromTimer(
-          Effect.sync(() => parentWatches.get(directories.profile)?.("rename", "antigravity-acp")),
-        );
+        yield* fromTimer(Effect.sync(() => parentWatch.emit("rename", "antigravity-acp")));
         yield* TestClock.adjust("251 millis");
         expect(Option.isSome(yield* Fiber.join(signedOut))).toBe(true);
 

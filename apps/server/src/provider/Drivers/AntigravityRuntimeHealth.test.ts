@@ -6,18 +6,21 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as CodeModeTestkit from "../../codeMode/codeModeTestkit.ts";
 import * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
-import * as McpSessionRegistry from "../../mcp/McpSessionRegistry.ts";
+import * as McpSessionRegistryTestkit from "../../mcp/McpSessionRegistry.testkit.ts";
 import * as PullRequestPushTarget from "../../mcp/toolkits/pullRequests/pushTarget.ts";
+import * as ProcessRunner from "../../processRunner.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
@@ -25,15 +28,20 @@ import * as ModelManifest from "../ModelManifest.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 import { AntigravityDriver } from "./AntigravityDriver.ts";
 
-const dependencies = ServerConfig.layerTest(process.cwd(), {
-  prefix: "oni-antigravity-runtime-health-",
-}).pipe(
-  Layer.provideMerge(ServerSettings.layerTest()),
+const dependencies = GitVcsDriver.layer.pipe(
+  Layer.provide(VcsProcess.layer),
+  Layer.provide(ProcessRunner.layer),
   Layer.provideMerge(
-    Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-      shouldRunScopeWork: () => Effect.succeed(false),
+    ServerConfig.layerTest(process.cwd(), {
+      prefix: "oni-antigravity-runtime-health-",
     }),
   ),
+  Layer.provideMerge(
+    BackgroundPolicy.layer.pipe(
+      Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+    ),
+  ),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(
     Layer.succeed(
       ProviderEventLoggers.ProviderEventLoggers,
@@ -45,13 +53,16 @@ const dependencies = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(CodeModeTestkit.driverServicesLayer),
   Layer.provideMerge(McpBridgeReadiness.layer),
+  Layer.provideMerge(McpSessionRegistryTestkit.layer),
   Layer.provideMerge(
-    Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-      revokeProviderSession: () => Effect.void,
-    }),
+    Layer.succeed(
+      PullRequestPushTarget.PullRequestPushTarget,
+      PullRequestPushTarget.PullRequestPushTarget.of({
+        resolve: () => Effect.die("unused"),
+        runsHooksUnasked: () => Effect.succeed(false),
+      }),
+    ),
   ),
-  Layer.provideMerge(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-  Layer.provideMerge(Layer.mock(PullRequestPushTarget.PullRequestPushTarget)({})),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
 );
 const layerTest = ProviderHostLive.layer.pipe(
