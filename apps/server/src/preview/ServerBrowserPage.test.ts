@@ -760,8 +760,14 @@ describe("server browser unanswered page", () => {
       const acted = vi.fn(async () => {});
       const unanswered = () => new Promise(() => {});
       const page = {
-        locator: () => ({ evaluate: unanswered, fill: acted, selectOption: acted }),
+        locator: () => ({
+          evaluate: unanswered,
+          evaluateHandle: unanswered,
+          fill: acted,
+          selectOption: acted,
+        }),
         evaluate: unanswered,
+        evaluateHandle: unanswered,
         keyboard: { type: acted },
       } as unknown as Page;
       let failure: unknown;

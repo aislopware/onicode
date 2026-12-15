@@ -820,12 +820,13 @@ async function discardDatabaseBackup(
   updateId: string,
   removeStaging: (stagingDir: string) => Promise<void> = (stagingDir) =>
     NodeFSP.rm(stagingDir, { recursive: true, force: true }),
+  renameBackup: (from: string, to: string) => Promise<void> = NodeFSP.rename,
 ): Promise<void> {
   const backupDir = databaseBackupDir(baseDir, updateId);
   const stagingDir = `${backupDir}.staging`;
   // Recovery trusts the published directory as a complete snapshot while the update is pending.
   if (await pathExists(backupDir)) {
-    await NodeFSP.rename(backupDir, stagingDir);
+    await renameBackup(backupDir, stagingDir);
     await syncDirectory(NodePath.dirname(backupDir));
   }
   await removeStaging(stagingDir).catch(() => undefined);
@@ -1172,6 +1173,7 @@ export class Launcher {
   readonly #writeLog: ((line: string) => void) | undefined;
   readonly #onChildSpawn: ((child: NodeChildProcess.ChildProcess) => void) | undefined;
   readonly #removeBackupStaging: ((stagingDir: string) => Promise<void>) | undefined;
+  readonly #renameBackup: ((from: string, to: string) => Promise<void>) | undefined;
   readonly #lockPath: string | undefined;
   #servingLock: { readonly close: () => void } | undefined;
   readonly #stopChildOverIpc: boolean;
@@ -1190,6 +1192,7 @@ export class Launcher {
       readonly writeLog?: (line: string) => void;
       readonly onChildSpawn?: (child: NodeChildProcess.ChildProcess) => void;
       readonly removeBackupStaging?: (stagingDir: string) => Promise<void>;
+      readonly renameBackup?: (from: string, to: string) => Promise<void>;
       /** Makes this the only launcher for its home; a replacement waits for the one stopping. */
       readonly lockPath?: string;
       /** Windows `kill()` is TerminateProcess, which skips the server's shutdown finalizers. */
@@ -1206,6 +1209,7 @@ export class Launcher {
     this.#writeLog = options.writeLog;
     this.#onChildSpawn = options.onChildSpawn;
     this.#removeBackupStaging = options.removeBackupStaging;
+    this.#renameBackup = options.renameBackup;
     this.#lockPath = options.lockPath;
     // oxlint-disable-next-line onicode/no-global-process-runtime -- Standalone launcher has no Effect runtime.
     this.#stopChildOverIpc = options.stopChildOverIpc ?? process.platform === "win32";
@@ -1271,7 +1275,12 @@ export class Launcher {
   }
 
   #discardDatabaseBackup(updateId: string): Promise<void> {
-    return discardDatabaseBackup(this.#baseDir, updateId, this.#removeBackupStaging);
+    return discardDatabaseBackup(
+      this.#baseDir,
+      updateId,
+      this.#removeBackupStaging,
+      this.#renameBackup,
+    );
   }
 
   // Diagnostics are best-effort: a full log filesystem must not stop the launcher waiting for space.

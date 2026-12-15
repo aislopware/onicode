@@ -498,7 +498,20 @@ setInterval(() => {}, 1_000);
         expect(runLauncher(root)).rejects.toThrow("Active child exited unexpectedly (0)."),
       );
 
-      assert.equal(yield* fs.readFileString(unitPath), render("1.1.0"));
+      assert.equal(
+        yield* fs.readFileString(unitPath),
+        renderBootServicePlist(
+          {
+            ...unitPlan(root, "1.1.0"),
+            program: [path.join(root, "runtime", "launcher", "onicode"), "__service-launcher"],
+          },
+          { homeDir: home, environmentPath: "" },
+        ),
+      );
+      assert.equal(
+        yield* fs.readFileString(path.join(root, "runtime", "launcher", ".install-complete")),
+        "1.1.0\n",
+      );
     }),
   );
 
@@ -1179,27 +1192,18 @@ setInterval(() => {}, 1_000);
       const discardStarted = Promise.withResolvers<void>();
       const releaseDiscard = Promise.withResolvers<void>();
       const confirmed = Promise.withResolvers<boolean | null>();
-      const rename = NodeFSP.rename;
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi.spyOn(NodeFSP, "rename").mockImplementation(async (from, to) => {
-            if (from === backupPath) {
-              discardStarted.resolve();
-              await releaseDiscard.promise;
-            }
-            return rename(from, to);
-          }),
-        ),
-        (spy) =>
-          Effect.sync(() => {
-            releaseDiscard.resolve();
-            spy.mockRestore();
-          }),
-      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => releaseDiscard.resolve()));
       const launcher = new Launcher(
         root,
         yield* Effect.promise(() => readServiceState(statePath)),
         {
+          renameBackup: async (from, to) => {
+            if (from === backupPath) {
+              discardStarted.resolve();
+              await releaseDiscard.promise;
+            }
+            return NodeFSP.rename(from, to);
+          },
           onChildSpawn: (child) =>
             child.on("message", (message) => {
               const confirms = message as { type?: unknown; backupPresent?: boolean | null };
@@ -1254,24 +1258,15 @@ setInterval(() => {}, 1_000);
         }),
       );
       const refused = Promise.withResolvers<void>();
-      const rename = NodeFSP.rename;
       const blockedBackupPath = path.join(root, "runtime", "db-backup", "update-1");
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi
-            .spyOn(NodeFSP, "rename")
-            .mockImplementation((from, to) =>
-              from === blockedBackupPath
-                ? Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" }))
-                : rename(from, to),
-            ),
-        ),
-        (spy) => Effect.sync(() => spy.mockRestore()),
-      );
       const launcher = new Launcher(
         root,
         yield* Effect.promise(() => readServiceState(statePath)),
         {
+          renameBackup: (from, to) =>
+            from === blockedBackupPath
+              ? Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" }))
+              : NodeFSP.rename(from, to),
           writeLog: (line) => {
             if (line.includes("owns this Onicode home")) refused.resolve();
           },

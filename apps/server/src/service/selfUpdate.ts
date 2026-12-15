@@ -24,7 +24,6 @@ import { HttpClient } from "effect/http";
 import { CLI_RELEASE_BASE_URL_ENV } from "@onicode/shared/cliRelease";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { resolveMirrorVersion, resolveNewestVersion } from "../cli/update.ts";
 import * as ServerConfig from "../config.ts";
 import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as DesktopUpdateMarker from "../desktopUpdate/DesktopUpdateMarker.ts";
@@ -32,6 +31,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { forkParked } from "../serverActivation.ts";
+import { resolveMirrorVersion, resolveNewestVersion } from "./releaseLookup.ts";
 import {
   ensurePinnedRuntimeInstalled,
   isUnpublishedRelease,

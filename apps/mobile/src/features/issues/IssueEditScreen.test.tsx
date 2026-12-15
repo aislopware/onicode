@@ -16,7 +16,11 @@ vi.mock("@react-navigation/native", () => ({
     isFocused: () => state.focused,
   }),
 }));
-vi.mock("gt-react-native", () => ({ useGT: () => (text: string) => text }));
+vi.mock("gt-react-native", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react-native")>();
+  const sourceGT = await gt.getGT();
+  return { ...gt, useGT: () => sourceGT, useMessages: () => gt.mSource };
+});
 vi.mock("../../components/ui/AppText", () => ({
   AppText: () => null,
   AppTextInput: (props: { onChangeText: (value: string) => void }) => {

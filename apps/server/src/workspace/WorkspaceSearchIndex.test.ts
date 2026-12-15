@@ -20,7 +20,7 @@ import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, stat: vi.fn(actual.stat) };
+  return { ...actual, stat: vi.fn(actual.stat), realpath: vi.fn(actual.realpath) };
 });
 
 const testLayer = VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer));

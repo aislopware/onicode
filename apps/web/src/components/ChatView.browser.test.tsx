@@ -1979,6 +1979,7 @@ it("a sent message keeps its prompt in the saved draft until its file finishes u
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
+  await page.viewport(1400, 900);
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
@@ -1994,6 +1995,7 @@ it("a sent message keeps its prompt in the saved draft until its file finishes u
   using _send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(() => {});
   const editor = page.getByTestId("composer-editor");
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await expect.element(editor).toBeVisible();
   await userEvent.click(editor);
   const input = document.querySelector<HTMLInputElement>(
     'form[data-chat-composer-form] input[type="file"]',
