@@ -9922,3 +9922,4 @@ ba20e03593	take	perf(oxlint): batch rule fixtures by test file (#56436)
 10f8963c67	take	fix(shared): read aloud keeps nested closing quotes with their Chinese or Japanese sentence (#56333)
 ec5262f5cf	take	Retargeted Windows ConPTY worker/pipe cleanup onto patches/node-pty@1.2.0-beta.19.patch
 cd044d407b	take	fix(mobile): a <br> that opens an HTML link inside an HTML block stays a line break (#56448)
+8d07ae70e3	take	perf(shared): split ASCII socket prefixes at fixed byte offsets (#56437)
