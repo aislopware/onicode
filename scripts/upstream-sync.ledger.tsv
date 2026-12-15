@@ -9961,3 +9961,4 @@ f4367aca31	take	Ported Antigravity canceled swarm worker stop handling with pare
 20a25f2709	take	Ported private Git LFS temp storage for status scans using tmp_objdir-onicode-status- and oni-lfs-status-
 a503aee062	take	fix(shared): find in decomposed text no longer matches part of a character (#56728)
 037e863e16	take	Ported Escape stop from composer
+1781df15ca	take	fix(shared): preview Godot scripts, shaders and project files as text (#56741)
