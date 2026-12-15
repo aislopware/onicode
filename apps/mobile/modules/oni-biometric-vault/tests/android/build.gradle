@@ -1,0 +1,47 @@
+plugins { id 'java' }
+
+repositories {
+  mavenCentral()
+}
+
+configurations {
+  compiler
+}
+
+dependencies {
+  compiler 'org.jetbrains.kotlin:kotlin-compiler-embeddable:2.2.21'
+  testImplementation 'org.jetbrains.kotlin:kotlin-stdlib:2.2.21'
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'org.json:json:20240303'
+}
+
+def moduleRoot = file('../..')
+def sources = files(
+  fileTree('src/test/kotlin') { include '**/*.kt' },
+  fileTree("${moduleRoot}/android/src/main/java/expo/modules/onibiometricvault") {
+    include '**/*.kt'
+    exclude '**/OniBiometricVaultModule.kt', '**/OniVaultKeystore.kt'
+  },
+)
+
+tasks.register('compileRegression', JavaExec) {
+  classpath = configurations.compiler
+  mainClass = 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler'
+  inputs.files sources, configurations.testCompileClasspath
+  outputs.dir layout.buildDirectory.dir('regression')
+  doFirst {
+    delete layout.buildDirectory.dir('regression')
+    args = [
+      '-no-stdlib', '-no-reflect', '-jvm-target', '17',
+      '-classpath', configurations.testCompileClasspath.asPath,
+      '-d', layout.buildDirectory.dir('regression').get().asFile.absolutePath,
+    ] + sources.files.collect { it.absolutePath }
+  }
+}
+
+test {
+  dependsOn 'compileRegression'
+  testClassesDirs = files(layout.buildDirectory.dir('regression'))
+  classpath = files(testClassesDirs, configurations.testRuntimeClasspath)
+  testLogging { events 'passed', 'failed'; exceptionFormat 'full' }
+}

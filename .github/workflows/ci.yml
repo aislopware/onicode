@@ -102,6 +102,8 @@ jobs:
             /*
             !/.repos/
             !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       - name: Reject repository-owned PR assets
@@ -187,6 +189,8 @@ jobs:
             /*
             !/.repos/
             !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       # Runs in the background while Vite+ installs; the step before the build waits for it.
@@ -367,6 +371,8 @@ jobs:
             /*
             !/.repos/
             !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       # The desktop tests compile the browser secret helper. The install runs in
@@ -460,6 +466,8 @@ jobs:
             /*
             !/.repos/
             !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       - name: Setup Vite+
@@ -565,6 +573,8 @@ jobs:
             /*
             !/.repos/
             !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       - name: Setup Vite+
@@ -696,6 +706,8 @@ jobs:
             /*
             !/.repos/
             !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       - name: Setup Rust
@@ -732,6 +744,8 @@ jobs:
             /*
             !/.repos/
             !/apps/mobile/modules/oni-terminal/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/ios/Vendor/**/*.a
+            !/apps/mobile/modules/oni-biometric-vault/android/src/main/jniLibs/**/*.so
           sparse-checkout-cone-mode: false
 
       - name: Setup Vite+

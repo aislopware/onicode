@@ -1,0 +1,894 @@
+import CryptoKit
+import Foundation
+
+public enum MobileVaultEngineError: Error, LocalizedError, Sendable {
+  case brokerNotPinned(String?)
+  case brokerIdMismatch(expected: String, actual: String)
+  case boundCipherMismatch(bound: String, selected: String)
+  case boundFieldMismatch(bound: [String], selected: [String])
+  case boundItemNotInScope(String)
+  case missingPairingChallenge
+  case missingVaultScope
+  case invalidVerdict(UInt8)
+  case invalidAdminAction(String)
+  case invalidBase64(String)
+
+  public var errorDescription: String? {
+    switch self {
+    case .brokerNotPinned(let id):
+      if let id, !id.isEmpty {
+        return "Broker '\(id)' is not pinned on this device. Pair this broker first."
+      }
+      return "No pinned broker found (or multiple brokers are pinned and brokerIdHex was omitted)."
+    case .brokerIdMismatch(let expected, let actual):
+      return "Descriptor broker_id '\(actual)' does not match pinned broker '\(expected)'."
+    case .boundCipherMismatch(let bound, let selected):
+      return "Selected cipher '\(selected)' conflicts with descriptor-bound cipher '\(bound)'."
+    case .boundFieldMismatch(let bound, let selected):
+      return "Selected fields \(selected) conflict with descriptor-bound fields \(bound)."
+    case .boundItemNotInScope(let uuid):
+      return "Descriptor-bound Bitwarden item '\(uuid)' is not present in the local approved scope."
+    case .missingPairingChallenge:
+      return "Pairing URI is missing required 'challenge' nonce."
+    case .missingVaultScope:
+      return "No synced Bitwarden vault scope found on this device. Sync Bitwarden first."
+    case .invalidVerdict(let verdict):
+      return "Invalid verdict \(verdict) (expected 0=Decline or 1=Approve)."
+    case .invalidAdminAction(let msg):
+      return "Invalid admin action: \(msg)"
+    case .invalidBase64(let field):
+      return "Invalid Base64URL data in field '\(field)'."
+    }
+  }
+}
+
+public struct MobileVaultProbeResult: Sendable, Codable, Equatable {
+  public let version: String
+  public let abiVersion: Int32
+  public let vaultCoreLinked: Bool
+  public let available: Bool
+  public let biometryType: MobileBiometryType
+  public let secureEnclave: Bool
+  public let keyProtection: MobileKeyProtectionLevel?
+  public let approverKeyIdB64: String?
+  public let sigPkSec1B64: String?
+  public let revokePkSec1B64: String?
+  public let pinnedBrokers: [PinnedBroker]
+  public let hasSyncedScope: Bool
+  public let scopeItemCount: Int
+  public let serverUrl: String?
+  public let lastSyncedAt: UInt64?
+}
+
+public struct MobilePairBrokerResult: Sendable, Codable, Equatable {
+  public let brokerIdHex: String
+  public let brokerEd25519PkB64: String
+  public let brokerKemPkB64: String
+  public let mode: String
+  public let pairingSas: String
+  public let signedRegistrationB64: String
+  public let approverKeyIdB64: String
+  public let sigPkSec1B64: String
+  public let revokePkSec1B64: String
+}
+
+public struct MobileSyncVaultInput: Sendable, Codable {
+  public let serverUrl: String
+  public let auth: BitwardenAuthPayload
+  public let deviceName: String?
+  public let collectionPins: [String: CollectionScopePin]?
+  public let itemPins: [String: ItemScopePin]?
+  public let extraCaPem: String?
+  public let publishToBrokerIdHex: String?
+  public let allowLoopbackHttp: Bool?
+
+  public init(
+    serverUrl: String,
+    auth: BitwardenAuthPayload,
+    deviceName: String? = nil,
+    collectionPins: [String: CollectionScopePin]? = nil,
+    itemPins: [String: ItemScopePin]? = nil,
+    extraCaPem: String? = nil,
+    publishToBrokerIdHex: String? = nil,
+    allowLoopbackHttp: Bool? = nil
+  ) {
+    self.serverUrl = serverUrl
+    self.auth = auth
+    self.deviceName = deviceName
+    self.collectionPins = collectionPins
+    self.itemPins = itemPins
+    self.extraCaPem = extraCaPem
+    self.publishToBrokerIdHex = publishToBrokerIdHex
+    self.allowLoopbackHttp = allowLoopbackHttp
+  }
+}
+
+public struct MobileSyncVaultResult: Sendable, Codable, Equatable {
+  public let serverUrl: String
+  public let syncedAt: UInt64
+  public let catalogItems: [CatalogItemSummary]
+  public let organizations: [VaultOrgSummary]
+  public let warnings: [String]
+  public let signedCatalogPublishB64: String?
+  public let publishStatus: String
+}
+
+public struct MobileApproveDescriptorInput: Sendable, Codable {
+  public let brokerIdHex: String?
+  public let signedDescriptorB64: String
+  /// `0 = Decline`, `1 = Approve`
+  public let verdict: UInt8
+  public let selectedCipherId: String?
+  public let selectedFieldNames: [String]?
+  public let acknowledgeChanged: Bool?
+  public let allowDevTag: Bool?
+
+  public init(
+    brokerIdHex: String? = nil,
+    signedDescriptorB64: String,
+    verdict: UInt8 = 1,
+    selectedCipherId: String? = nil,
+    selectedFieldNames: [String]? = nil,
+    acknowledgeChanged: Bool? = nil,
+    allowDevTag: Bool? = nil
+  ) {
+    self.brokerIdHex = brokerIdHex
+    self.signedDescriptorB64 = signedDescriptorB64
+    self.verdict = verdict
+    self.selectedCipherId = selectedCipherId
+    self.selectedFieldNames = selectedFieldNames
+    self.acknowledgeChanged = acknowledgeChanged
+    self.allowDevTag = allowDevTag
+  }
+}
+
+public struct MobileApproveDescriptorResult: Sendable, Codable, Equatable {
+  public let verdict: UInt8
+  public let descHashHex: String
+  public let signedDecisionB64: String
+  public let resolvedItemName: String
+  public let resolvedFieldNames: [String]
+  public let compactReason: String
+  public let brokerMode: String
+  public let keyProtection: MobileKeyProtectionLevel
+}
+
+public struct MobileResolvedApprovalPreview: Sendable, Codable, Equatable {
+  public let broker: PinnedBroker
+  public let verified: VerifyDescriptorResponse
+  public let hasBoundItems: Bool
+  public let boundItems: [CatalogItemSummary]
+  public let anyBoundItemChanged: Bool
+}
+
+public struct MobileSignAdminActionInput: Sendable, Codable {
+  public let brokerIdHex: String?
+  public let action: String
+  public let targetId: String?
+  public let useRevokeKey: Bool?
+
+  public init(
+    brokerIdHex: String? = nil,
+    action: String,
+    targetId: String? = nil,
+    useRevokeKey: Bool? = nil
+  ) {
+    self.brokerIdHex = brokerIdHex
+    self.action = action
+    self.targetId = targetId
+    self.useRevokeKey = useRevokeKey
+  }
+}
+
+public struct MobileSignedEnvelopeResult: Sendable, Codable, Equatable {
+  public let brokerIdHex: String
+  public let signedCborB64: String
+  public let counter: UInt64
+  public let keyRole: UInt8
+}
+
+/// Coordinates iOS Keychain-authenticated broker pinning, statically linked `liboni_vault_core.a`
+/// Bitwarden decryption + HPKE sealing, persistent monotonic counters, and Face ID / Touch ID
+/// WYSIWYS signing. Plaintext Bitwarden keys and secret values never cross into JS.
+public final class OniBiometricVaultEngine: Sendable {
+  public static let approverVersion = "0.2.0"
+  public static let maxLocalizedReasonChars = 150
+
+  private static let revokeKeyAllowedActions: Set<String> = [
+    "revoke_all",
+    "revoke_grant",
+    "freeze_item",
+  ]
+  private static let allAllowedAdminActions: Set<String> = [
+    "revoke_all",
+    "revoke_grant",
+    "freeze_item",
+    "clear_unattended_suspension",
+    "authorize_pairing",
+    "revoke_approver",
+    "add_honey_item",
+  ]
+
+  public let signer: any MobileApproverSigner
+  public let bridge: OniVaultCoreBridge
+  public let store: OniVaultStateStore
+
+  public init(
+    signer: any MobileApproverSigner = IosVaultKeychain(),
+    bridge: OniVaultCoreBridge = .shared,
+    store: OniVaultStateStore? = nil
+  ) {
+    self.signer = signer
+    self.bridge = bridge
+    self.store = store ?? OniVaultStateStore(
+      stateMacKeyProvider: { try signer.loadOrCreateStateMacKey() },
+      counterFloorProvider: { try signer.loadCounterFloor() },
+      counterFloorUpdater: { try signer.advanceCounterFloor(to: $0) }
+    )
+  }
+
+  private func nowUnixSecs() -> UInt64 {
+    UInt64(max(0, Int64(Date().timeIntervalSince1970)))
+  }
+
+  private func sanitizePromptFragment(_ input: String, maxChars: Int = 48) -> String {
+    let filtered = input.unicodeScalars.filter { scalar in
+      scalar.value >= 0x20 && scalar.value != 0x7F
+    }
+    let clean = String(String.UnicodeScalarView(filtered)).trimmingCharacters(in: .whitespaces)
+    if clean.count <= maxChars {
+      return clean
+    }
+    return String(clean.prefix(maxChars - 1)) + "…"
+  }
+
+  private static func formatPassDuration(_ secs: UInt64) -> String {
+    let hours = secs / 3600
+    let mins = (secs % 3600) / 60
+    let remSecs = secs % 60
+    var parts: [String] = []
+    if hours > 0 { parts.append("\(hours)h") }
+    if mins > 0 { parts.append("\(mins)m") }
+    if remSecs > 0 || parts.isEmpty { parts.append("\(remSecs)s") }
+    return parts.joined(separator: " ")
+  }
+
+  public func verifyBrokerEd25519(
+    brokerPkB64Url: String,
+    domainTag: String,
+    payloadB64Url: String,
+    sigB64Url: String
+  ) -> Bool {
+    guard
+      let pkBytes = P256Wire.decodeBase64Url(brokerPkB64Url),
+      let payload = P256Wire.decodeBase64Url(payloadB64Url),
+      let sig = P256Wire.decodeBase64Url(sigB64Url),
+      let pubKey = try? Curve25519.Signing.PublicKey(rawRepresentation: pkBytes)
+    else {
+      return false
+    }
+    var msg = Data(domainTag.utf8)
+    msg.append(0x00)
+    msg.append(payload)
+    return pubKey.isValidSignature(sig, for: msg)
+  }
+
+  public func probe(includePublicKeys: Bool = true) throws -> MobileVaultProbeResult {
+    let bio = signer.probeBiometry()
+    let protection = try? signer.probeKeyProtection()
+    let state = try store.loadState()
+    let sealedScope = try store.loadSealedScopeB64()
+    var scopeCount = 0
+    if let sealedScope, !sealedScope.isEmpty,
+      let kScope = try? signer.loadOrCreateScopeKey(),
+      let items = try? bridge.listScopeItems(
+        kScopeB64: P256Wire.encodeBase64Url(kScope),
+        sealedScopeB64: sealedScope
+      ) {
+      scopeCount = items.count
+    }
+    let pub = includePublicKeys ? (try? signer.publicKeys()) : nil
+    return MobileVaultProbeResult(
+      version: Self.approverVersion,
+      abiVersion: OniVaultCoreBridge.abiVersion,
+      vaultCoreLinked: true,
+      available: bio.available,
+      biometryType: bio.biometryType,
+      secureEnclave: bio.secureEnclave,
+      keyProtection: protection,
+      approverKeyIdB64: pub.map { P256Wire.encodeBase64Url($0.approverKeyId) },
+      sigPkSec1B64: pub.map { P256Wire.encodeBase64Url($0.sigPublicKeySec1) },
+      revokePkSec1B64: pub.map { P256Wire.encodeBase64Url($0.revokePublicKeySec1) },
+      pinnedBrokers: state.pinnedBrokers.values.sorted { $0.pairedAt > $1.pairedAt },
+      hasSyncedScope: sealedScope.map { !$0.isEmpty } ?? false,
+      scopeItemCount: scopeCount,
+      serverUrl: state.serverUrl,
+      lastSyncedAt: state.lastSyncedAt
+    )
+  }
+
+  public func pairBroker(
+    uri: String,
+    deviceLabel: String? = nil,
+    requireBiometric: Bool = true
+  ) async throws -> MobilePairBrokerResult {
+    try store.verifyOrRecordKeyProtection(try signer.probeKeyProtection())
+    let parsed = try bridge.parsePairUri(uri)
+    guard let challengeB64 = parsed.challengeB64, !challengeB64.isEmpty else {
+      throw MobileVaultEngineError.missingPairingChallenge
+    }
+    let keys = try signer.publicKeys()
+    let trimmedLabel = deviceLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let resolvedLabel = trimmedLabel.isEmpty ? "iPhone Approver" : trimmedLabel
+    let signedAt = nowUnixSecs()
+
+    let prepared = try bridge.preparePairing(
+      PreparePairingRequest(
+        brokerIdHex: parsed.brokerIdHex,
+        brokerEd25519PkB64: parsed.brokerEd25519PkB64,
+        brokerKemPkB64: parsed.brokerKemPkB64,
+        challengeB64: challengeB64,
+        apprKeyIdB64: P256Wire.encodeBase64Url(keys.approverKeyId),
+        sigPkSec1B64: P256Wire.encodeBase64Url(keys.sigPublicKeySec1),
+        revokePkSec1B64: P256Wire.encodeBase64Url(keys.revokePublicKeySec1),
+        deviceLabel: resolvedLabel,
+        signedAt: signedAt
+      )
+    )
+
+    guard let signingMessage = P256Wire.decodeBase64Url(prepared.signingMessageB64) else {
+      throw MobileVaultEngineError.invalidBase64("signing_message_b64")
+    }
+
+    let presence: VerifiedPresenceToken
+    if requireBiometric {
+      let reason = "Pair Onicode Broker \(parsed.brokerIdHex.prefix(8)) (SAS \(prepared.pairingSas))"
+      presence = try await signer.evaluateFreshPresence(localizedReason: reason)
+    } else {
+      presence = VerifiedPresenceToken(context: nil)
+    }
+
+    let signed = try signer.signWithSigKey(message: signingMessage, presence: presence)
+    let registrationB64 = try bridge.assemblePairing(
+      payloadCborB64: prepared.payloadCborB64,
+      ecdsaSigRawLowSB64: P256Wire.encodeBase64Url(signed.signatureRawLowS)
+    )
+
+    let pinned = PinnedBroker(
+      brokerIdHex: parsed.brokerIdHex,
+      brokerEd25519PkB64: parsed.brokerEd25519PkB64,
+      brokerKemPkB64: parsed.brokerKemPkB64,
+      mode: parsed.mode ?? "managed",
+      pairedAt: signedAt
+    )
+    try store.pinBroker(pinned, makeActive: false)
+
+    return MobilePairBrokerResult(
+      brokerIdHex: pinned.brokerIdHex,
+      brokerEd25519PkB64: pinned.brokerEd25519PkB64,
+      brokerKemPkB64: pinned.brokerKemPkB64,
+      mode: pinned.mode,
+      pairingSas: prepared.pairingSas,
+      signedRegistrationB64: registrationB64,
+      approverKeyIdB64: P256Wire.encodeBase64Url(keys.approverKeyId),
+      sigPkSec1B64: P256Wire.encodeBase64Url(keys.sigPublicKeySec1),
+      revokePkSec1B64: P256Wire.encodeBase64Url(keys.revokePublicKeySec1)
+    )
+  }
+
+  public func unpinBroker(brokerIdHex: String, requireBiometric: Bool = true) async throws {
+    let normalized = brokerIdHex.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard let broker = try store.resolvePinnedBroker(brokerIdHex: normalized) else {
+      throw MobileVaultEngineError.brokerNotPinned(normalized)
+    }
+    if requireBiometric {
+      _ = try await signer.evaluateFreshPresence(
+        localizedReason: "Remove pinned Onicode Broker \(broker.brokerIdHex.prefix(8))"
+      )
+    }
+    try store.unpinBroker(brokerIdHex: broker.brokerIdHex)
+  }
+
+  public func listScopeItems() throws -> [CatalogItemSummary] {
+    guard let sealedScope = try store.loadSealedScopeB64(), !sealedScope.isEmpty else {
+      return []
+    }
+    let kScope = try signer.loadOrCreateScopeKey()
+    return try bridge.listScopeItems(
+      kScopeB64: P256Wire.encodeBase64Url(kScope),
+      sealedScopeB64: sealedScope
+    )
+  }
+
+  public func setScopePins(
+    collectionPins: [String: CollectionScopePin]? = nil,
+    itemPins: [String: ItemScopePin]? = nil,
+    requireBiometric: Bool = true
+  ) async throws -> PersistedMobileVaultState {
+    if requireBiometric {
+      let colCount = collectionPins?.count ?? 0
+      let itemCount = itemPins?.count ?? 0
+      _ = try await signer.evaluateFreshPresence(
+        localizedReason: "Update Bitwarden scope pins (\(colCount) collections, \(itemCount) items)"
+      )
+    }
+    return try store.mutateState { state in
+      if let collectionPins {
+        state.collectionPins = collectionPins
+      }
+      if let itemPins {
+        state.itemPins = itemPins
+      }
+      state.pinsRevision &+= 1
+      return state
+    }
+  }
+
+  public func syncVault(
+    _ input: MobileSyncVaultInput,
+    requireBiometric: Bool = true
+  ) async throws -> MobileSyncVaultResult {
+    try store.verifyOrRecordKeyProtection(try signer.probeKeyProtection())
+    let state = try store.loadState()
+    let startPinsRevision = state.pinsRevision
+
+    let serverChanged = state.serverUrl.map { existing in
+      !existing.isEmpty && existing.caseInsensitiveCompare(input.serverUrl) != .orderedSame
+    } ?? false
+    let mutatesPins = input.collectionPins != nil || input.itemPins != nil
+    if requireBiometric && (serverChanged || mutatesPins) {
+      let reason = serverChanged
+        ? "Switch Bitwarden server to \(sanitizePromptFragment(input.serverUrl, maxChars: 64))"
+        : "Update Bitwarden scope pins during vault sync"
+      _ = try await signer.evaluateFreshPresence(localizedReason: reason)
+    }
+
+    let publishBroker: PinnedBroker?
+    if let publishBrokerId = input.publishToBrokerIdHex?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !publishBrokerId.isEmpty {
+      guard let resolved = try store.resolvePinnedBroker(brokerIdHex: publishBrokerId) else {
+        throw MobileVaultEngineError.brokerNotPinned(publishBrokerId)
+      }
+      publishBroker = resolved
+    } else {
+      publishBroker = nil
+    }
+
+    let kMaint = try signer.loadOrCreateMaintKey()
+    let kScope = try signer.loadOrCreateScopeKey()
+    let existingMaint = try store.loadSealedMaintB64()
+    let existingScope = try store.loadSealedScopeB64()
+
+    let mergedCollections = input.collectionPins ?? state.collectionPins
+    let mergedItems = input.itemPins ?? state.itemPins
+    let trimmedName = input.deviceName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let resolvedDeviceName = trimmedName.isEmpty ? "Onicode Mobile (iOS)" : trimmedName
+
+    let syncRes = try bridge.bitwardenSync(
+      BitwardenSyncFfiRequest(
+        serverUrl: input.serverUrl,
+        deviceIdentifier: state.deviceIdentifier,
+        deviceName: resolvedDeviceName,
+        auth: input.auth,
+        kMaintB64: P256Wire.encodeBase64Url(kMaint),
+        kScopeB64: P256Wire.encodeBase64Url(kScope),
+        existingSealedMaintB64: existingMaint,
+        existingSealedScopeB64: existingScope,
+        collectionPins: mergedCollections,
+        itemPins: mergedItems,
+        extraCaPem: input.extraCaPem,
+        allowLoopbackHttp: input.allowLoopbackHttp ?? false
+      )
+    )
+
+    let syncedAt = nowUnixSecs()
+    var warnings = syncRes.warnings
+    try store.commitSyncGeneration(
+      sealedMaintB64: syncRes.sealedMaintB64,
+      sealedScopeB64: syncRes.sealedScopeB64
+    ) { stateRef in
+      stateRef.serverUrl = input.serverUrl
+      stateRef.vaultEmail = input.auth.email
+      stateRef.lastSyncedAt = syncedAt
+      stateRef.organizations = syncRes.organizations
+      if input.collectionPins != nil || stateRef.pinsRevision == startPinsRevision {
+        stateRef.collectionPins = mergedCollections
+      } else {
+        warnings.append("Scope collection pins changed concurrently during sync; kept newer pins.")
+      }
+      if input.itemPins != nil || stateRef.pinsRevision == startPinsRevision {
+        stateRef.itemPins = mergedItems
+      } else {
+        warnings.append("Scope item pins changed concurrently during sync; kept newer pins.")
+      }
+      if mutatesPins {
+        stateRef.pinsRevision &+= 1
+      }
+    }
+
+    var signedCatalogB64: String?
+    var publishStatus = "skipped"
+    if let broker = publishBroker {
+      do {
+        let presence: VerifiedPresenceToken
+        if requireBiometric {
+          presence = try await signer.evaluateFreshPresence(
+            localizedReason: "Publish \(syncRes.catalogItems.count) Bitwarden item names to Onicode Broker"
+          )
+        } else {
+          presence = VerifiedPresenceToken(context: nil)
+        }
+        let catalogData = try JSONEncoder().encode(syncRes.catalogItems)
+        let catalogJson = String(data: catalogData, encoding: .utf8) ?? "[]"
+        let keys = try signer.publicKeys()
+        let counter = try store.nextCounter()
+        let prepared = try bridge.prepareCatalogPublish(
+          brokerIdHex: broker.brokerIdHex,
+          apprKeyIdB64: P256Wire.encodeBase64Url(keys.approverKeyId),
+          counter: counter,
+          signedAt: syncedAt,
+          catalogJson: catalogJson
+        )
+        guard let msg = P256Wire.decodeBase64Url(prepared.signingMessageB64) else {
+          throw MobileVaultEngineError.invalidBase64("signing_message_b64")
+        }
+        let signed = try signer.signWithSigKey(message: msg, presence: presence)
+        signedCatalogB64 = try bridge.assembleCatalogPublish(
+          payloadCborB64: prepared.payloadCborB64,
+          ecdsaSigRawLowSB64: P256Wire.encodeBase64Url(signed.signatureRawLowS)
+        )
+        publishStatus = "published"
+      } catch OniBiometricVaultError.userCancelled {
+        publishStatus = "cancelled"
+        warnings.append(
+          "Vault sync succeeded locally, but catalog publication to broker \(broker.brokerIdHex.prefix(8)) was cancelled."
+        )
+      }
+    }
+
+    return MobileSyncVaultResult(
+      serverUrl: input.serverUrl,
+      syncedAt: syncedAt,
+      catalogItems: syncRes.catalogItems,
+      organizations: syncRes.organizations,
+      warnings: warnings,
+      signedCatalogPublishB64: signedCatalogB64,
+      publishStatus: publishStatus
+    )
+  }
+
+  public func previewDescriptor(
+    brokerIdHex: String? = nil,
+    signedDescriptorB64: String,
+    selectedCipherId: String? = nil,
+    allowDevTag: Bool = false
+  ) throws -> MobileResolvedApprovalPreview {
+    guard let broker = try store.resolvePinnedBroker(
+      brokerIdHex: brokerIdHex,
+      requireExplicitWhenMultiple: true
+    ) else {
+      throw MobileVaultEngineError.brokerNotPinned(brokerIdHex)
+    }
+    let initial = try bridge.verifyAndSummarize(
+      brokerEd25519PkB64: broker.brokerEd25519PkB64,
+      signedDescriptorB64: signedDescriptorB64,
+      decryptedItemNames: [],
+      allowDevTag: allowDevTag
+    )
+    if initial.descriptor.brokerIdHex != broker.brokerIdHex {
+      throw MobileVaultEngineError.brokerIdMismatch(
+        expected: broker.brokerIdHex,
+        actual: initial.descriptor.brokerIdHex
+      )
+    }
+
+    let scopeItems = (try? listScopeItems()) ?? []
+    var decryptedNames: [String] = []
+    var boundItems: [CatalogItemSummary] = []
+    var hasBoundItems = false
+
+    for itemReq in initial.descriptor.items {
+      if let boundUuid = itemReq.boundCipherUUID {
+        hasBoundItems = true
+        if let sel = selectedCipherId?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !sel.isEmpty,
+          sel.caseInsensitiveCompare(boundUuid) != .orderedSame {
+          throw MobileVaultEngineError.boundCipherMismatch(bound: boundUuid, selected: sel)
+        }
+        if let matched = scopeItems.first(where: {
+          $0.itemId.caseInsensitiveCompare(boundUuid) == .orderedSame
+        }) {
+          decryptedNames.append(matched.name)
+          boundItems.append(matched)
+        } else {
+          decryptedNames.append("")
+        }
+      } else if let sel = selectedCipherId?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !sel.isEmpty,
+        let matched = scopeItems.first(where: {
+          $0.itemId.caseInsensitiveCompare(sel) == .orderedSame
+        }) {
+        decryptedNames.append(matched.name)
+      } else {
+        decryptedNames.append("")
+      }
+    }
+
+    let resolvedSummary = try bridge.verifyAndSummarize(
+      brokerEd25519PkB64: broker.brokerEd25519PkB64,
+      signedDescriptorB64: signedDescriptorB64,
+      decryptedItemNames: decryptedNames,
+      allowDevTag: allowDevTag
+    )
+    return MobileResolvedApprovalPreview(
+      broker: broker,
+      verified: resolvedSummary,
+      hasBoundItems: hasBoundItems,
+      boundItems: boundItems,
+      anyBoundItemChanged: boundItems.contains { $0.changedSincePin }
+    )
+  }
+
+  public func approveDescriptor(
+    _ input: MobileApproveDescriptorInput,
+    requireBiometric: Bool = true
+  ) async throws -> MobileApproveDescriptorResult {
+    guard input.verdict == 0 || input.verdict == 1 else {
+      throw MobileVaultEngineError.invalidVerdict(input.verdict)
+    }
+    try store.verifyOrRecordKeyProtection(try signer.probeKeyProtection())
+
+    let preview = try previewDescriptor(
+      brokerIdHex: input.brokerIdHex,
+      signedDescriptorB64: input.signedDescriptorB64,
+      selectedCipherId: input.selectedCipherId,
+      allowDevTag: input.allowDevTag ?? false
+    )
+    let broker = preview.broker
+    let verified = preview.verified
+
+    let descriptorFields = verified.descriptor.items
+      .flatMap { $0.fields.map(\.name) }
+      .filter { !$0.isEmpty }
+    if let requestedFields = input.selectedFieldNames, !requestedFields.isEmpty, !descriptorFields.isEmpty {
+      let boundSet = Set(descriptorFields.map { $0.lowercased() })
+      let disallowed = requestedFields.filter { !boundSet.contains($0.lowercased()) }
+      if !disallowed.isEmpty {
+        throw MobileVaultEngineError.boundFieldMismatch(
+          bound: descriptorFields,
+          selected: requestedFields
+        )
+      }
+    }
+
+    let sealedScope: String
+    let kScope: Data
+    if input.verdict == 1 {
+      guard let scope = try store.loadSealedScopeB64(), !scope.isEmpty else {
+        throw MobileVaultEngineError.missingVaultScope
+      }
+      for itemReq in verified.descriptor.items {
+        if let boundUuid = itemReq.boundCipherUUID,
+          !preview.boundItems.contains(where: {
+            $0.itemId.caseInsensitiveCompare(boundUuid) == .orderedSame
+          }) {
+          throw MobileVaultEngineError.boundItemNotInScope(boundUuid)
+        }
+      }
+      sealedScope = scope
+      kScope = try signer.loadOrCreateScopeKey()
+    } else {
+      sealedScope = ""
+      kScope = Data(repeating: 0, count: 32)
+    }
+
+    let presence: VerifiedPresenceToken
+    if requireBiometric {
+      let reason = buildApprovalPromptReason(
+        verdict: input.verdict,
+        verified: verified,
+        descriptorFields: descriptorFields,
+        selectedFieldNames: input.selectedFieldNames
+      )
+      presence = try await signer.evaluateFreshPresence(localizedReason: reason)
+    } else {
+      presence = VerifiedPresenceToken(context: nil)
+    }
+
+    let keys = try signer.publicKeys()
+    let counter = try store.nextCounter()
+    let signedAt = nowUnixSecs()
+
+    let prepared = try bridge.approveFromScope(
+      ApproveFromScopeFfiRequest(
+        brokerEd25519PkB64: broker.brokerEd25519PkB64,
+        signedDescriptorB64: input.signedDescriptorB64,
+        allowDevTag: input.allowDevTag ?? false,
+        kScopeB64: P256Wire.encodeBase64Url(kScope),
+        sealedScopeB64: sealedScope,
+        apprKeyIdB64: P256Wire.encodeBase64Url(keys.approverKeyId),
+        counter: counter,
+        signedAt: signedAt,
+        verdict: input.verdict,
+        selectedCipherId: preview.hasBoundItems ? nil : input.selectedCipherId,
+        selectedFieldNames: input.selectedFieldNames,
+        unixTimeSecs: signedAt,
+        acknowledgeChanged: input.acknowledgeChanged ?? false
+      )
+    )
+
+    guard let signingMessage = P256Wire.decodeBase64Url(prepared.signingMessageB64) else {
+      throw MobileVaultEngineError.invalidBase64("signing_message_b64")
+    }
+
+    let signed = try signer.signWithSigKey(message: signingMessage, presence: presence)
+    let signedDecisionB64 = try bridge.assembleSignedDecision(
+      decisionCborB64: prepared.decisionCborB64,
+      ecdsaSigRawLowSB64: P256Wire.encodeBase64Url(signed.signatureRawLowS),
+      sealedValuesCborB64: prepared.sealedValuesCborB64
+    )
+
+    return MobileApproveDescriptorResult(
+      verdict: input.verdict,
+      descHashHex: prepared.descHashHex,
+      signedDecisionB64: signedDecisionB64,
+      resolvedItemName: prepared.resolvedItemName,
+      resolvedFieldNames: prepared.resolvedFieldNames,
+      compactReason: prepared.compactReason,
+      brokerMode: prepared.brokerMode,
+      keyProtection: signed.keyProtection
+    )
+  }
+
+  public func signAdminAction(
+    _ input: MobileSignAdminActionInput,
+    requireBiometric: Bool = true
+  ) async throws -> MobileSignedEnvelopeResult {
+    guard Self.allAllowedAdminActions.contains(input.action) else {
+      throw MobileVaultEngineError.invalidAdminAction("unsupported action '\(input.action)'")
+    }
+    try store.verifyOrRecordKeyProtection(try signer.probeKeyProtection())
+    guard let broker = try store.resolvePinnedBroker(
+      brokerIdHex: input.brokerIdHex,
+      requireExplicitWhenMultiple: true
+    ) else {
+      throw MobileVaultEngineError.brokerNotPinned(input.brokerIdHex)
+    }
+    let useRevokeKey = (input.useRevokeKey ?? false)
+      && Self.revokeKeyAllowedActions.contains(input.action)
+    let keyRole: UInt8 = useRevokeKey ? 1 : 0
+
+    let presence: VerifiedPresenceToken?
+    if useRevokeKey {
+      presence = nil
+    } else if requireBiometric {
+      let safeTarget = input.targetId
+        .map { sanitizePromptFragment($0) }
+        .flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
+      let reason = String(
+        "Authorize Onicode Broker action: \(input.action)\(safeTarget)"
+          .prefix(Self.maxLocalizedReasonChars)
+      )
+      presence = try await signer.evaluateFreshPresence(localizedReason: reason)
+    } else {
+      presence = VerifiedPresenceToken(context: nil)
+    }
+
+    let keys = try signer.publicKeys()
+    let counter = try store.nextCounter()
+    let signedAt = nowUnixSecs()
+
+    let prepared = try bridge.prepareAdminAction(
+      PrepareAdminActionFfiRequest(
+        brokerIdHex: broker.brokerIdHex,
+        apprKeyIdB64: P256Wire.encodeBase64Url(keys.approverKeyId),
+        counter: counter,
+        signedAt: signedAt,
+        action: input.action,
+        targetId: input.targetId
+      )
+    )
+    guard let msg = P256Wire.decodeBase64Url(prepared.signingMessageB64) else {
+      throw MobileVaultEngineError.invalidBase64("signing_message_b64")
+    }
+
+    let signed: SignedHardwareResult
+    if useRevokeKey {
+      signed = try signer.signPresenceFreeRevocation(message: msg)
+    } else if let verifiedPresence = presence {
+      signed = try signer.signWithSigKey(message: msg, presence: verifiedPresence)
+    } else {
+      throw OniBiometricVaultError.biometryUnavailable("Missing verified biometric presence token.")
+    }
+
+    let envelopeB64 = try bridge.assembleAdminAction(
+      payloadCborB64: prepared.payloadCborB64,
+      ecdsaSigRawLowSB64: P256Wire.encodeBase64Url(signed.signatureRawLowS),
+      keyRole: keyRole
+    )
+    return MobileSignedEnvelopeResult(
+      brokerIdHex: broker.brokerIdHex,
+      signedCborB64: envelopeB64,
+      counter: counter,
+      keyRole: keyRole
+    )
+  }
+
+  public func createOvernightPass(
+    brokerIdHex: String? = nil,
+    maxSecs: UInt64,
+    requireBiometric: Bool = true
+  ) async throws -> MobileSignedEnvelopeResult {
+    guard maxSecs >= 60 && maxSecs <= 24 * 3600 else {
+      throw MobileVaultEngineError.invalidAdminAction(
+        "overnight pass duration must be between 60 and 86400 seconds (got \(maxSecs))"
+      )
+    }
+    try store.verifyOrRecordKeyProtection(try signer.probeKeyProtection())
+    guard let broker = try store.resolvePinnedBroker(
+      brokerIdHex: brokerIdHex,
+      requireExplicitWhenMultiple: true
+    ) else {
+      throw MobileVaultEngineError.brokerNotPinned(brokerIdHex)
+    }
+
+    let presence: VerifiedPresenceToken
+    if requireBiometric {
+      let label = Self.formatPassDuration(maxSecs)
+      presence = try await signer.evaluateFreshPresence(
+        localizedReason: "Create \(label) Onicode Broker Overnight Pass"
+      )
+    } else {
+      presence = VerifiedPresenceToken(context: nil)
+    }
+
+    let keys = try signer.publicKeys()
+    let counter = try store.nextCounter()
+    let signedAt = nowUnixSecs()
+    let prepared = try bridge.prepareOvernightPass(
+      brokerIdHex: broker.brokerIdHex,
+      apprKeyIdB64: P256Wire.encodeBase64Url(keys.approverKeyId),
+      counter: counter,
+      signedAt: signedAt,
+      maxSecs: maxSecs
+    )
+    guard let msg = P256Wire.decodeBase64Url(prepared.signingMessageB64) else {
+      throw MobileVaultEngineError.invalidBase64("signing_message_b64")
+    }
+    let signed = try signer.signWithSigKey(message: msg, presence: presence)
+    let envelopeB64 = try bridge.assembleOvernightPass(
+      payloadCborB64: prepared.payloadCborB64,
+      ecdsaSigRawLowSB64: P256Wire.encodeBase64Url(signed.signatureRawLowS)
+    )
+    return MobileSignedEnvelopeResult(
+      brokerIdHex: broker.brokerIdHex,
+      signedCborB64: envelopeB64,
+      counter: counter,
+      keyRole: 0
+    )
+  }
+
+  private func buildApprovalPromptReason(
+    verdict: UInt8,
+    verified: VerifyDescriptorResponse,
+    descriptorFields: [String],
+    selectedFieldNames: [String]?
+  ) -> String {
+    if verdict == 0 {
+      let hostsText = verified.verifiedHosts.isEmpty
+        ? "broker request"
+        : verified.verifiedHosts.joined(separator: ", ")
+      return String("Decline secret request for \(hostsText)".prefix(Self.maxLocalizedReasonChars))
+    }
+    let baseReason = verified.compactReason.isEmpty
+      ? "Approve secret lease for \(verified.verifiedHosts.joined(separator: ", "))"
+      : verified.compactReason
+    if let requestedFields = selectedFieldNames, !requestedFields.isEmpty, descriptorFields.isEmpty {
+      let fieldList = requestedFields
+        .map { sanitizePromptFragment($0, maxChars: 24) }
+        .joined(separator: ",")
+      return String("\(baseReason) [\(fieldList)]".prefix(Self.maxLocalizedReasonChars))
+    }
+    return String(baseReason.prefix(Self.maxLocalizedReasonChars))
+  }
+}

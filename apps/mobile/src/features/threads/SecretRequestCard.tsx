@@ -44,9 +44,11 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import {
+  approveSecretDescriptor,
+  previewSecretDescriptor,
   probeBiometricVault,
-  signBiometricApproval,
   type BiometryProbeResult,
+  type DescriptorPreviewResult,
 } from "../../../modules/oni-biometric-vault/src/index";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
@@ -122,28 +124,50 @@ function ZeroExposureMobileLeaseCard(props: {
     available: false,
     biometryType: "unavailable",
     secureEnclave: false,
+    vaultCoreLinked: false,
   });
+  const [verifiedPreview, setVerifiedPreview] = useState<DescriptorPreviewResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
 
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- probes native Face ID / BiometricPrompt hardware capability on mount without firing auth
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- probes native Face ID / BiometricPrompt hardware capability and cryptographically verifies broker descriptor on mount without firing auth
   useEffect(() => {
     let active = true;
     void probeBiometricVault().then((res) => {
       if (active) setBiometry(res);
     });
+    if (item.signedDescriptorB64) {
+      void previewSecretDescriptor({
+        signedDescriptorB64: item.signedDescriptorB64,
+      })
+        .then((preview) => {
+          if (active) setVerifiedPreview(preview);
+        })
+        .catch(() => {
+          if (active) setVerifiedPreview(null);
+        });
+    }
     return () => {
       active = false;
     };
-  }, []);
+  }, [item.signedDescriptorB64]);
 
-  const wysiwys = formatWysiwysGrantView({
+  const fallbackWysiwys = formatWysiwysGrantView({
     exposure: "sealed",
     lifetime: "thread",
     targetHosts: item.targetHosts ?? [],
     agentReason: item.reason,
   });
+
+  const exposureLabel = verifiedPreview?.verified.exposureLabel ?? fallbackWysiwys.exposureLabel;
+  const hostsLine =
+    verifiedPreview && verifiedPreview.verified.verifiedHosts.length > 0
+      ? verifiedPreview.verified.verifiedHosts.join(", ")
+      : fallbackWysiwys.hostsLine;
+  const lifetimeLabel = verifiedPreview?.verified.lifetimeLabel ?? fallbackWysiwys.lifetimeLabel;
+  const unverifiedAgentNote =
+    verifiedPreview?.verified.unverifiedAgentNote ?? fallbackWysiwys.unverifiedAgentNote;
 
   const approveLabel =
     biometry.biometryType === "face_id"
@@ -163,24 +187,17 @@ function ZeroExposureMobileLeaseCard(props: {
     inFlight.current = true;
     setSubmitting(true);
     setError(null);
-    const verifiedSummary = `Approve ${item.label} [${wysiwys.hostsLine}]`;
-    void signBiometricApproval({
-      requestId: brokerRequestId,
-      verifiedSummary,
-      messageB64Url: signedDescriptorB64,
+    void approveSecretDescriptor({
+      ...(verifiedPreview ? { brokerIdHex: verifiedPreview.broker.brokerIdHex } : {}),
+      signedDescriptorB64,
+      verdict: 1,
     })
       .then(async (signed) => {
-        if (!signed.signedDecisionB64) {
-          setError(
-            gt`Hardware signature verified, but this mobile build does not yet bundle the Bitwarden vault sealer (liboni_vault_core).`,
-          );
-          return;
-        }
         const input = secretRequestAnswerInput(item, {
           type: "sealed_lease",
           brokerRequestId,
           signedDecisionB64: signed.signedDecisionB64,
-          itemLabel: item.label,
+          itemLabel: signed.resolvedItemName || item.label,
         });
         if (input === null) return;
         const result = await answer({ environmentId: props.environmentId, input });
@@ -225,20 +242,20 @@ function ZeroExposureMobileLeaseCard(props: {
       </View>
 
       <View className="gap-1.5 rounded-xl border border-border bg-card p-3">
-        <Text className="font-oni-medium text-xs text-foreground">{wysiwys.exposureLabel}</Text>
+        <Text className="font-oni-medium text-xs text-foreground">{exposureLabel}</Text>
         <Text className="font-mono text-xs text-foreground-muted">
-          {gt`Hosts: ${{ hosts: wysiwys.hostsLine }}`}
+          {gt`Hosts: ${{ hosts: hostsLine }}`}
         </Text>
-        <Text className="font-sans text-xs text-foreground-muted">{wysiwys.lifetimeLabel}</Text>
+        <Text className="font-sans text-xs text-foreground-muted">{lifetimeLabel}</Text>
       </View>
 
-      {wysiwys.unverifiedAgentNote ? (
+      {unverifiedAgentNote ? (
         <View className="gap-0.5">
           <Text className="font-oni-medium text-xs text-foreground-muted">
             {gt`Agent note (unverified)`}
           </Text>
           <Text className="font-sans text-sm leading-5 text-foreground-muted" selectable>
-            {wysiwys.unverifiedAgentNote}
+            {unverifiedAgentNote}
           </Text>
         </View>
       ) : null}
