@@ -9203,3 +9203,4 @@ aa151131ac	take	Preserved Onicode branch diff timeout backoff test alongside ups
 b15ca79628	take	fix(web): right-to-left machine names read in order on grouped command palette projects (#54915)
 0d98658146	take	fix(server): avoid counting late Codex usage twice (#54918)
 4330d1e7b6	take	fix(shared): count .NET designer and .g.cs files as generated (#54919)
+b0082b697b	take	fix(server): a late Git listing no longer restores a stale Changes totals backoff (#54930)
