@@ -9610,3 +9610,4 @@ ae2ecf44dc	take	Preserve filenames in chat review diff excerpts (classic RN kept
 0502a07aa8	take	Desktop startup DB migration progress with remapped Onicode LONG_MIGRATION_IDS (up 139->169), JSON-only 503, and #boot-splash layout
 1eb16642cb	take	Reveal in File Explorer finds Windows drive paths on a WSL server preserving windowsPowerShellPath
 4c9e373c08	take	fix(web): show pin icon on pinned Boring sidebar folders (#55602)
+e48d63b16a	take	fix(web): heading links work after code blocks in streamed lists (#55741)
