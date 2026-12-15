@@ -239,7 +239,9 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
         getChangeRequest: ({ number, repository }) =>
           Ref.update(reads, (calls) => [...calls, "detail"]).pipe(
             Effect.andThen(
-              options.detailFailure === undefined ? Effect.void : Effect.fail(options.detailFailure),
+              options.detailFailure === undefined
+                ? Effect.void
+                : Effect.fail(options.detailFailure),
             ),
             Effect.as({
               number,
@@ -348,8 +350,14 @@ describe("PullRequestWatchService", () => {
             false,
           ],
           // Only the detail sees GitLab's child pipelines, so an unconfirmed pass is no verdict.
-          [{ readChecksState: "passing", detailFailure: transientError("getChangeRequest") }, undefined],
-          [{ readChecksState: "failing", detailFailure: transientError("getChangeRequest") }, false],
+          [
+            { readChecksState: "passing", detailFailure: transientError("getChangeRequest") },
+            undefined,
+          ],
+          [
+            { readChecksState: "failing", detailFailure: transientError("getChangeRequest") },
+            false,
+          ],
           [{}, undefined],
           [{ readChecksState: null }, undefined],
           [{ readFailure: transientError("getChangeRequestSummary") }, undefined],

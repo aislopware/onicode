@@ -63,7 +63,6 @@ import * as AgentInstructions from "../persistence/AgentInstructions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PluginService from "../plugins/PluginService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1357,7 +1356,10 @@ const makeBoxPluginMock = () =>
               next.delete(stagingId);
               return next;
             });
-            yield* Ref.update(discarded, (all) => [...all, `${stagingId}:${outcome ?? "declined"}`]);
+            yield* Ref.update(discarded, (all) => [
+              ...all,
+              `${stagingId}:${outcome ?? "declined"}`,
+            ]);
           }),
         rescanNative: Effect.succeed({ plugins: [], native: [] }),
         importNative: () => Effect.die("unused importNative"),
@@ -1367,6 +1369,9 @@ const makeBoxPluginMock = () =>
         applyApprovedSyncedPlugin: () => Effect.die("unused applyApprovedSyncedPlugin"),
         removeSyncedPlugin: () => Effect.die("unused removeSyncedPlugin"),
         sessionTools: Effect.succeed({
+          servers: {},
+          plugins: [],
+          nativePluginsOff: { claude: [], codex: [] },
           mcpServers: [],
           skillRoots: [],
           claudePluginDirs: [],
@@ -1387,7 +1392,7 @@ const layerUnusedMcpSignIn = Layer.succeed(
   McpSignIn.McpSignIn.of({
     start: () => Effect.die("unused McpSignIn.start"),
     complete: () => Effect.die("unused McpSignIn.complete"),
-    gatewayServers: Effect.succeed({ servers: [] }),
+    gatewayServers: Effect.succeed({ enabled: false, servers: [] }),
     serverIcons: Effect.succeed({ icons: {} }),
     gatewaySignInStart: () => Effect.die("unused McpSignIn.gatewaySignInStart"),
     gatewaySignInComplete: () => Effect.die("unused McpSignIn.gatewaySignInComplete"),
@@ -1419,6 +1424,9 @@ const layerUnusedPluginService = Layer.succeed(
     applyApprovedSyncedPlugin: () => Effect.die("unused PluginService.applyApprovedSyncedPlugin"),
     removeSyncedPlugin: () => Effect.die("unused PluginService.removeSyncedPlugin"),
     sessionTools: Effect.succeed({
+      servers: {},
+      plugins: [],
+      nativePluginsOff: { claude: [], codex: [] },
       mcpServers: [],
       skillRoots: [],
       claudePluginDirs: [],
@@ -1476,7 +1484,7 @@ const serveEnvPeer = (
       Layer.provideMerge(Layer.merge(AgentInstructions.layer, ProjectStore.layer)),
       Layer.provideMerge(SqlitePersistence.layerMemory),
     );
-    const layerCards = HubApprovalRegistry.layer.pipe(
+    const layerCards = Layer.fresh(HubApprovalRegistry.layer).pipe(
       Layer.provide(layerSupport),
       Layer.provide(layerCore),
     );
@@ -1485,7 +1493,7 @@ const serveEnvPeer = (
         Layer.mergeAll(
           pluginsLayer,
           layerInstructions,
-          InstructionsProposals.layer.pipe(
+          Layer.fresh(InstructionsProposals.layer).pipe(
             Layer.provide(layerInstructions),
             Layer.provide(layerCards),
           ),
@@ -1539,10 +1547,10 @@ const makeLaptopEnvHost = (
         withdrawApproval: (card) => Ref.update(withdrawn, (all) => [...all, card.key]),
       }),
     );
-    const laptopInstructions = InstructionsProposals.layer.pipe(
+    const laptopInstructions = Layer.fresh(InstructionsProposals.layer).pipe(
       Layer.provideMerge(cardsLayer),
       Layer.provideMerge(
-        InstructionsService.layer.pipe(
+        Layer.fresh(InstructionsService.layer).pipe(
           Layer.provideMerge(Layer.merge(AgentInstructions.layer, ProjectStore.layer)),
           Layer.provideMerge(SqlitePersistence.layerMemory),
         ),

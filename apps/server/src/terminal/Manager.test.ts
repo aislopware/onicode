@@ -548,7 +548,8 @@ it.layer(
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const { manager, ptyAdapter, baseDir } = yield* createManager();
-        const cleanupQueued = yield* Deferred.make<Fiber.Fiber<void>>();
+        const cleanupQueued =
+          yield* Deferred.make<Fiber.Fiber<void, PlatformError.PlatformError>>();
         let creations = 0;
 
         const layerGitOnly = Layer.effect(
@@ -562,6 +563,8 @@ it.layer(
                     Effect.gen(function* () {
                       creations++;
                       const cleanup = yield* withWorkspaceLease(
+                        fs,
+                        path,
                         worktree.path,
                         Effect.sync(() => {
                           assert.equal(ptyAdapter.spawnInputs.length, 1);
@@ -595,6 +598,7 @@ it.layer(
               Layer.provide(ManagedPolicy.layerTest()),
             ),
           ),
+          Layer.provideMerge(ProjectionStore.layer),
           Layer.provideMerge(ProjectStore.layer),
           Layer.provideMerge(layerGitOnly),
           Layer.provideMerge(ServerSettings.layerTest()),
@@ -1347,7 +1351,7 @@ it.layer(
 
       yield* manager.closeOnSettle({ threadId: input.threadId });
 
-      expect((yield* manager.listMetadata).map((terminal) => terminal.status)).toEqual(["running"]);
+      expect((yield* manager.list).map((terminal) => terminal.status)).toEqual(["running"]);
     }),
   );
 

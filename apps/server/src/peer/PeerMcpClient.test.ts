@@ -1,6 +1,6 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
-import { OrchestratorMcpFailure, PeerLinkError } from "@onicode/contracts";
+import { PeerLinkError } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -112,11 +112,6 @@ const probeResult = JSON.stringify({
   result: { content: [{ type: "text", text: '{"modes":"approval-required/plan"}' }] },
 });
 
-const refusal = new OrchestratorMcpFailure({
-  code: "thread_not_found",
-  message: "Thread thread-gone was not found.",
-});
-
 it.effect.each([false, true])(
   "reuses an initialized session before its first call finishes (cancelled: %s)",
   (cancelFirst) =>
@@ -132,49 +127,48 @@ it.effect.each([false, true])(
         );
         const handlers = McpToolAccess.toLayer(toolkit, {
           probe: McpToolAccess.reads(() => modes),
-          refuse: McpToolAccess.reads(() => Effect.fail(refusal)),
           hold: McpToolAccess.reads(() =>
             Deferred.succeed(entered, undefined).pipe(
               Effect.andThen(Deferred.await(release)),
               Effect.andThen(modes),
             ),
           ),
-        ),
-      });
-      const box = descriptorOf("environment-box", "Box");
-      const b = yield* servePeer(box, McpHttpServer.toolkitRegistration(toolkit, handlers));
-      const context = yield* Layer.build(
-        layerLinkingEnvironment(descriptorOf("environment-a", "A")),
-      );
-      const links = Context.get(context, PeerLinks.PeerLinks);
-      const client = Context.get(context, PeerMcpClient.PeerMcpClient);
-      yield* linkTo(links, b);
-      const held = yield* client
-        .call({
-          environmentId: box.environmentId,
-          tool: "hold",
-          arguments: {},
-          limits: { runtimeMode: "full-access", interactionMode: "default" },
-          success: Result,
-        })
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(entered);
-      const before = (yield* Ref.get(b.bearers)).length;
-      expect(
-        yield* client.call({
-          environmentId: box.environmentId,
-          tool: "probe",
-          arguments: {},
-          limits: { runtimeMode: "approval-required", interactionMode: "plan" },
-          success: Result,
-        }),
-      ).toEqual({ modes: "approval-required/plan" });
-      // One tool POST; no second initialize or initialized notification.
-      expect((yield* Ref.get(b.bearers)).length - before).toBe(1);
-      yield* Deferred.succeed(release, undefined);
-      expect(yield* Fiber.join(held)).toEqual({ modes: "auto/default" });
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+        });
+        const box = descriptorOf("environment-box", "Box");
+        const b = yield* servePeer(box, McpHttpServer.toolkitRegistration(toolkit, handlers));
+        const context = yield* Layer.build(
+          layerLinkingEnvironment(descriptorOf("environment-a", "A")),
+        );
+        const links = Context.get(context, PeerLinks.PeerLinks);
+        const client = Context.get(context, PeerMcpClient.PeerMcpClient);
+        yield* linkTo(links, b);
+        const held = yield* client
+          .call({
+            environmentId: box.environmentId,
+            tool: "hold",
+            arguments: {},
+            limits: { runtimeMode: "full-access", interactionMode: "default" },
+            success: Result,
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(entered);
+        if (cancelFirst) yield* Fiber.interrupt(held);
+        const before = (yield* Ref.get(b.bearers)).length;
+        expect(
+          yield* client.call({
+            environmentId: box.environmentId,
+            tool: "probe",
+            arguments: {},
+            limits: { runtimeMode: "approval-required", interactionMode: "plan" },
+            success: Result,
+          }),
+        ).toEqual({ modes: "approval-required/plan" });
+        // One tool POST; no second initialize or initialized notification.
+        expect((yield* Ref.get(b.bearers)).length - before).toBe(1);
+        yield* Deferred.succeed(release, undefined);
+        if (!cancelFirst) expect(yield* Fiber.join(held)).toEqual({ modes: "auto/default" });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("keeps the expiry the peer answers with, so a used link outlives its first 30 days", () =>

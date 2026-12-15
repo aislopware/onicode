@@ -8,7 +8,6 @@ import {
   SecretRequestError,
   ThreadId,
 } from "@onicode/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -733,56 +732,57 @@ it.effect.each([1, 3])(
                 query: `version=${value}`,
               }),
             );
-          if (value < count) yield* TestClock.adjust("2 seconds");
-        }
-        const owner = (yield* service.listWebhookDeliveries({
-          id: task.id,
-          acceptAnyOutcome: true,
-        })).deliveries.find((delivery) => delivery.outcome === "accepted")!;
-        assert.isTrue(owner.pendingWindow);
-        const beforeDispatch = (yield* service.getWebhookDelivery({
-          id: task.id,
-          deliveryId: owner.id,
-          acceptAnyOutcome: true,
-        })).delivery;
-        assert.isTrue(beforeDispatch.pendingWindow);
-        assert.equal(beforeDispatch.body, JSON.stringify({ key: "B", value: count }));
-        assert.equal(beforeDispatch.headers.version, String(count));
-        assert.equal(beforeDispatch.query, `version=${count}`);
-        assert.equal(
-          beforeDispatch.bodyBytes,
-          new TextEncoder().encode(beforeDispatch.body).byteLength,
-        );
-        assert.equal(yield* Queue.size(launches), 0);
-        yield* workers.get("webhook-coalescing")!;
-        assert.equal(yield* Queue.size(launches), 0);
-        yield* TestClock.adjust("6 seconds");
-        yield* workers.get("webhook-coalescing")!;
-        const launched = yield* Queue.take(launches);
-        assert.equal(
-          (launched.initialMessage!.text.match(new RegExp(`>${count}<`, "g")) ?? []).length,
-          3,
-        );
-        yield* workers.get("webhook-coalescing")!;
-        assert.equal(yield* Queue.size(launches), 0);
-        const outcomes = (yield* service.listWebhookDeliveries({
-          id: task.id,
-          acceptAnyOutcome: true,
-        })).deliveries.map((d) => d.outcome);
-        const afterDispatch = (yield* service.getWebhookDelivery({
-          id: task.id,
-          deliveryId: owner.id,
-          acceptAnyOutcome: true,
-        })).delivery;
-        assert.isFalse(afterDispatch.pendingWindow);
-        assert.equal(afterDispatch.body, beforeDispatch.body);
-        assert.include(afterDispatch.renderedPrompt!, `>${count}<`);
-        assert.equal(outcomes.filter((o) => o === "accepted").length, 1);
-        assert.equal(outcomes.filter((o) => o === "coalesced").length, count - 1);
-      }),
-    { workers },
-  );
-});
+            if (value < count) yield* TestClock.adjust("2 seconds");
+          }
+          const owner = (yield* service.listWebhookDeliveries({
+            id: task.id,
+            acceptAnyOutcome: true,
+          })).deliveries.find((delivery) => delivery.outcome === "accepted")!;
+          assert.isTrue(owner.pendingWindow);
+          const beforeDispatch = (yield* service.getWebhookDelivery({
+            id: task.id,
+            deliveryId: owner.id,
+            acceptAnyOutcome: true,
+          })).delivery;
+          assert.isTrue(beforeDispatch.pendingWindow);
+          assert.equal(beforeDispatch.body, JSON.stringify({ key: "B", value: count }));
+          assert.equal(beforeDispatch.headers.version, String(count));
+          assert.equal(beforeDispatch.query, `version=${count}`);
+          assert.equal(
+            beforeDispatch.bodyBytes,
+            new TextEncoder().encode(beforeDispatch.body).byteLength,
+          );
+          assert.equal(yield* Queue.size(launches), 0);
+          yield* workers.get("webhook-coalescing")!;
+          assert.equal(yield* Queue.size(launches), 0);
+          yield* TestClock.adjust("6 seconds");
+          yield* workers.get("webhook-coalescing")!;
+          const launched = yield* Queue.take(launches);
+          assert.equal(
+            (launched.initialMessage!.text.match(new RegExp(`>${count}<`, "g")) ?? []).length,
+            3,
+          );
+          yield* workers.get("webhook-coalescing")!;
+          assert.equal(yield* Queue.size(launches), 0);
+          const outcomes = (yield* service.listWebhookDeliveries({
+            id: task.id,
+            acceptAnyOutcome: true,
+          })).deliveries.map((d) => d.outcome);
+          const afterDispatch = (yield* service.getWebhookDelivery({
+            id: task.id,
+            deliveryId: owner.id,
+            acceptAnyOutcome: true,
+          })).delivery;
+          assert.isFalse(afterDispatch.pendingWindow);
+          assert.equal(afterDispatch.body, beforeDispatch.body);
+          assert.include(afterDispatch.renderedPrompt!, `>${count}<`);
+          assert.equal(outcomes.filter((o) => o === "accepted").length, 1);
+          assert.equal(outcomes.filter((o) => o === "coalesced").length, count - 1);
+        }),
+      { workers },
+    );
+  },
+);
 
 it.effect("recovers a persisted coalescing window after restarting the service", () => {
   const workers = new Map<string, Effect.Effect<void>>();

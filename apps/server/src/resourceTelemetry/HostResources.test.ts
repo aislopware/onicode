@@ -80,9 +80,7 @@ const layerHostProbes = Layer.succeed(HostResources.HostSystemProbes, {
       : exact
         ? { ...exact }
         : {
-            ...(path.endsWith("/worktrees") && host.worktreesDisk
-              ? host.worktreesDisk
-              : host.disk),
+            ...(path.endsWith("/worktrees") && host.worktreesDisk ? host.worktreesDisk : host.disk),
           };
     if (host.deferredStatfs.has(path)) {
       return new Promise<typeof resolved>((resolve) => {

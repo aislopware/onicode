@@ -3,7 +3,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { it as effectIt } from "@effect/vitest";
-import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

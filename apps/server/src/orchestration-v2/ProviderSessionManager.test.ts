@@ -67,10 +67,7 @@ import * as SkillStore from "../skills/SkillStore.ts";
 import * as PluginService from "../plugins/PluginService.ts";
 import { EMPTY_PLUGIN_TOOLS, type PluginToolsSnapshot } from "../plugins/PluginMcpServers.ts";
 import { antigravityViewedIdlePolicy } from "./Adapters/AntigravityAdapter.ts";
-import {
-  ClaudeProviderCapabilities,
-  claudeViewedIdlePolicy,
-} from "./Adapters/ClaudeAdapter.ts";
+import { ClaudeProviderCapabilities, claudeViewedIdlePolicy } from "./Adapters/ClaudeAdapter.ts";
 import {
   codexViewedIdlePolicy,
   CodexProviderCapabilities,

@@ -24,6 +24,11 @@ import * as WorkflowHandlers from "./handlers.ts";
 import { WorkflowToolkit } from "./tools.ts";
 
 const fullAccess = { sessionId: "session-1", label: "onicode CLI", access: "full-access" } as const;
+const supervised = {
+  sessionId: "session-2",
+  label: "onicode CLI",
+  access: "approval-required",
+} as const;
 
 const handlersWith = (
   workflows: Partial<Workflows.Workflows["Service"]>,
@@ -178,7 +183,7 @@ it.effect("withholds hook URLs when the policy turns webhook tasks off", () =>
 it.effect("hook paths go only to a caller at the broadest mode", () =>
   Effect.gen(function* () {
     const hooks: ReadonlyArray<WorkflowHook> = [
-      { workflow: "release", name: "push", path: "/api/hooks/wf-release.push/token" },
+      { workflow: "release", name: "push", path: "/api/hooks/wf-release.push/token", url: null },
     ];
     const read = (client: McpInvocationContext.McpClientCaller) =>
       call({ action: "hooks" }).pipe(

@@ -188,7 +188,7 @@ const makeProxyFixture = Effect.fn("makeProxyFixture")(function* (options?: {
     Effect.map(DeviceService.DeviceService, (real) =>
       DeviceService.DeviceService.of({
         ...real,
-        reconcileEndedDevice: (hostId, deviceId) =>
+        reconcileEndedDevices: (hostId, deviceId) =>
           Effect.sync(() => {
             reconciliations.push({ hostId, deviceId });
           }),
@@ -262,9 +262,12 @@ it.layer(makeAuthLayer("oni-device-hub-proxy-"))("device hub proxy", (it) => {
       const session = yield* issueBearer([AuthOrchestrationReadScope]);
       const response = yield* Effect.promise(() =>
         handler(
-          new Request("http://onicode.test/api/device-hub/vendor/serve-sim/helper/device/stream.avcc", {
-            headers: { authorization: `Bearer ${session.token}` },
-          }),
+          new Request(
+            "http://onicode.test/api/device-hub/vendor/serve-sim/helper/device/stream.avcc",
+            {
+              headers: { authorization: `Bearer ${session.token}` },
+            },
+          ),
         ),
       );
       expect(response.status).toBe(200);
@@ -332,14 +335,17 @@ it.layer(makeAuthLayer("oni-device-hub-proxy-"))("device hub proxy", (it) => {
       const session = yield* issueBearer([AuthOrchestrationReadScope]);
       const offer = yield* Effect.promise(() =>
         handler(
-          new Request("http://onicode.test/api/device-hub/vendor/serve-sim/helper/udid-1/webrtc/offer", {
-            method: "POST",
-            headers: {
-              authorization: `Bearer ${session.token}`,
-              "content-type": "application/json",
+          new Request(
+            "http://onicode.test/api/device-hub/vendor/serve-sim/helper/udid-1/webrtc/offer",
+            {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${session.token}`,
+                "content-type": "application/json",
+              },
+              body: '{"type":"offer"}',
             },
-            body: '{"type":"offer"}',
-          }),
+          ),
         ),
       );
       expect(offer.status).toBe(200);
@@ -423,9 +429,12 @@ it.layer(makeAuthLayer("oni-device-hub-proxy-"))("device hub proxy", (it) => {
       expect(headers[0]?.authorization).toBe("Bearer session-token");
       const unrouted = yield* Effect.promise(() =>
         handler(
-          new Request("http://onicode.test/api/device-hub/vendor/serve-sim/helper/udid-2/stream.mjpeg", {
-            headers: { authorization: `Bearer ${session.token}` },
-          }),
+          new Request(
+            "http://onicode.test/api/device-hub/vendor/serve-sim/helper/udid-2/stream.mjpeg",
+            {
+              headers: { authorization: `Bearer ${session.token}` },
+            },
+          ),
         ),
       );
       expect(unrouted.status).toBe(404);

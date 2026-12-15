@@ -93,6 +93,7 @@ interface HarnessOptions {
   readonly dispatchInterrupts?: boolean;
   readonly dispatchGate?: Effect.Effect<void>;
   readonly existingBranchWorktreePath?: string | null;
+  readonly fetchWorktreeBaseFails?: boolean;
   readonly worktreeBaseMissing?: boolean;
 }
 
@@ -113,9 +114,11 @@ const makeHarness = (options: HarnessOptions = {}) => {
   const removeWorktree = vi.fn((_: unknown) => Effect.void);
   const deleteLocalBranch = vi.fn((_: unknown) => Effect.void);
   const fetchWorktreeBaseCommit = vi.fn((_: unknown) =>
-    options.worktreeBaseMissing
-      ? Effect.succeed(null)
-      : Effect.succeed({ commitSha: "abc123", remoteRefName: "origin/dev" }),
+    options.fetchWorktreeBaseFails
+      ? (Effect.fail("simulated fetch failure") as never)
+      : options.worktreeBaseMissing
+        ? Effect.succeed(null)
+        : Effect.succeed({ commitSha: "abc123", remoteRefName: "origin/dev" }),
   );
   const createWorktree = vi.fn(
     (input: { readonly newRefName?: string | undefined; readonly path: string | null }) =>

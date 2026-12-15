@@ -31,6 +31,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http";
 
 import * as AssetSigner from "./AssetSigner.ts";
+import { MediaFileStat } from "./MediaFile.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -634,17 +635,25 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         yield* fs.makeDirectory(root);
         yield* fs.writeFileString(path.join(root, "page.html"), '<img src="nas/diagram.png">');
         // A typed link is made without reading its target, and `.invalid` never resolves.
-        yield* Effect.promise(() =>
-          NodeFSP.symlink("\\\\attacker.invalid\\share", path.join(root, "nas"), "dir"),
-        );
+        yield* fs.symlink("\\\\attacker.invalid\\share", path.join(root, "nas"));
         const resolved: Array<string> = [];
+        const statCalls: Array<string> = [];
         const recordingFileSystem = FileSystem.FileSystem.of({
           ...fs,
           realPath: (requestedPath) => {
             resolved.push(requestedPath);
             return fs.realPath(requestedPath);
           },
+          stat: (requestedPath) => {
+            statCalls.push(requestedPath);
+            return fs.stat(requestedPath);
+          },
         });
+        const defaultStat = MediaFileStat.defaultValue();
+        const recordingMediaStat = (requestedPath: string) => {
+          statCalls.push(requestedPath);
+          return defaultStat(requestedPath);
+        };
 
         for (const resource of [
           { _tag: "workspace-file", threadId: ThreadId.make("thread-1"), path: "nas/diagram.png" },
@@ -657,6 +666,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         ] as const) {
           const error = yield* issueAssetUrl({ resource, workspaceRoot: root }).pipe(
             Effect.provideService(FileSystem.FileSystem, recordingFileSystem),
+            Effect.provideService(MediaFileStat, recordingMediaStat),
             Effect.flip,
           );
           expect(error._tag).toBe("AssetWorkspaceAssetNotFoundError");
@@ -670,15 +680,16 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
           workspaceRoot: root,
         });
         const suffix = page.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-        const stat = vi.mocked(NodeFSP.stat).mockClear();
+        statCalls.length = 0;
         expect(
           yield* resolveAsset(suffix.slice(0, suffix.indexOf("/")), "nas/diagram.png").pipe(
             Effect.provideService(FileSystem.FileSystem, recordingFileSystem),
+            Effect.provideService(MediaFileStat, recordingMediaStat),
           ),
         ).toBeNull();
         const throughLink = (target: unknown) => String(target).split(path.sep).includes("nas");
         expect(resolved.filter(throughLink)).toEqual([]);
-        expect(stat.mock.calls.map(([target]) => target).filter(throughLink)).toEqual([]);
+        expect(statCalls.filter(throughLink)).toEqual([]);
       }).pipe(Effect.provide(layerTest)),
   );
 
@@ -1419,10 +1430,19 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       expect(afterRemove[1]).toBe(afterPageEdit[1]);
       // A file that went away is no longer read: old hashed bundles do not pile up.
       const canonicalPages = path.join(yield* fileSystem.realPath(root), "pages");
+      const statCalls: Array<string> = [];
+      const defaultStat = MediaFileStat.defaultValue();
+      const recordingMediaStat = (target: string) => {
+        statCalls.push(target);
+        return defaultStat(target);
+      };
       const statsUnder = (prefix: string) =>
-        vi.mocked(NodeFSP.stat).mock.calls.filter(([target]) => String(target).startsWith(prefix));
-      vi.mocked(NodeFSP.stat).mockClear();
-      expect((yield* mint("a.html")).fileRevision).toBe(afterRemove[0]);
+        statCalls.filter((target) => target.startsWith(prefix));
+      statCalls.length = 0;
+      expect(
+        (yield* mint("a.html").pipe(Effect.provideService(MediaFileStat, recordingMediaStat)))
+          .fileRevision,
+      ).toBe(afterRemove[0]);
       expect(statsUnder(path.join(canonicalPages, "a.css"))).toEqual([]);
       expect(statsUnder(canonicalPages)).not.toEqual([]);
 
@@ -1446,9 +1466,14 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       expect((yield* mint("b.html")).fileRevision).toBeUndefined();
       expect((yield* mint("a.html")).fileRevision).toBe(overlapping[0]?.fileRevision);
       // Once it has given up on the page, it stops reading the files the page asks for.
-      vi.mocked(NodeFSP.stat).mockClear();
-      yield* load("b.html", ["chunk-0.js", "more.js"]);
-      expect((yield* mint("b.html")).fileRevision).toBeUndefined();
+      statCalls.length = 0;
+      yield* load("b.html", ["chunk-0.js", "more.js"]).pipe(
+        Effect.provideService(MediaFileStat, recordingMediaStat),
+      );
+      expect(
+        (yield* mint("b.html").pipe(Effect.provideService(MediaFileStat, recordingMediaStat)))
+          .fileRevision,
+      ).toBeUndefined();
       expect(statsUnder(canonicalPages)).toEqual([]);
     }).pipe(Effect.provide(layerTest)),
   );

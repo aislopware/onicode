@@ -10,6 +10,7 @@ import * as SchemaGetter from "effect/SchemaGetter";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import {
+  AssetImageDimensions,
   GitRefName,
   CheckpointId,
   CheckpointRef,
@@ -46,7 +47,6 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
-import { AssetImageDimensions } from "./assets.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { CodeModeCard, CodeModeLiveProgress, CodeModeScriptSummary, ExecId } from "./codeMode.ts";
 import { InstructionsProposalCard } from "./instructions.ts";

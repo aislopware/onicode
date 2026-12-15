@@ -498,9 +498,7 @@ export function makeAntigravityAcpAdapterFlavor(
   /** The folders of the skills each thread's view serves, which agy reads through it. */
   const deliveredSkillDirs = new Map<ThreadId, ReadonlyArray<string>>();
   /** The thread's skill view; agy reads it once, at spawn, and a change restarts the session. */
-  const skillAddDirs = Effect.fn("AntigravityAdapter.skillAddDirs")(function* (
-    threadId: ThreadId,
-  ) {
+  const skillAddDirs = Effect.fn("AntigravityAdapter.skillAddDirs")(function* (threadId: ThreadId) {
     if (skillDelivery === undefined || mcpSessions === undefined) {
       return {
         addDirs: [] as ReadonlyArray<string>,

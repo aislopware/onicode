@@ -241,8 +241,8 @@ describe("IssueTrackerConnections", () => {
           label: "API token",
           helpUrl: null,
           fields: [
-            { key: "site", label: "Site" },
-            { key: "email", label: "Account email" },
+            { key: "site", label: "Site", placeholder: "" },
+            { key: "email", label: "Account email", placeholder: "" },
           ],
         },
       },
@@ -363,8 +363,8 @@ describe("IssueTrackerConnections", () => {
             label: "API token",
             helpUrl: null,
             fields: [
-              { key: "site", label: "Site" },
-              { key: "email", label: "Account email" },
+              { key: "site", label: "Site", placeholder: null },
+              { key: "email", label: "Account email", placeholder: null },
             ],
           },
         },

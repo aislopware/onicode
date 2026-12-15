@@ -406,6 +406,10 @@ const makeImporter = Effect.fn(function* (
           Layer.succeed(
             CheckpointService.CheckpointServiceV2,
             CheckpointService.CheckpointServiceV2.of({
+              prepareRootRunScope: () => Effect.die("unused in AgentSessionImporter tests"),
+              repositoryScopes: () => Effect.succeed([]),
+              repositoryScopesIfReadable: () => Effect.succeed([]),
+              nestedScopePaths: () => Effect.succeed(new Map()),
               captureBaseline: () => Effect.die("unused in AgentSessionImporter tests"),
               materializeBaselineCheckpoint: () =>
                 Effect.die("unused in AgentSessionImporter tests"),

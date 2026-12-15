@@ -115,7 +115,6 @@ import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as AcpRegistryRuntimeCoordinator from "@onicode/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@onicode/provider-acp-registry/server/AcpRegistrySupport";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
-import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import {
@@ -589,10 +588,9 @@ const layerServerConfigRpcServices = (id: string) =>
       makeEnvironmentAuth({
         getDescriptor: () =>
           Effect.succeed({
-            policy: "loopback-browser",
+            policy: "loopback",
             bootstrapMethods: [],
-            sessionMethods: ["browser-session-cookie"],
-            sessionCookieName: `${id}-session`,
+            sessionMethods: ["bearer-access-token"],
           }),
       }),
     ),
@@ -4708,7 +4706,6 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     });
     const dependencies = Layer.mergeAll(
       layerWsRpcTestDefaults,
-      Layer.fresh(layerConfigSources),
       Layer.succeed(
         ProjectService.ProjectService,
         makeProjectService({
@@ -4757,7 +4754,9 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
             Effect.sync(() => repaired.push({ threadId, workspaceRoot })).pipe(Effect.as(1)),
         }),
       ),
-      Layer.succeed(SqlClient.SqlClient, sql),
+    ).pipe(
+      Layer.provideMerge(Layer.succeed(SqlClient.SqlClient, sql)),
+      Layer.provideMerge(Layer.fresh(layerConfigSources)),
     );
     const services = AcpRegistrySessions.layer.pipe(Layer.provideMerge(dependencies));
     const client = yield* RpcTest.makeClient(acpSessionRpcs).pipe(
@@ -5092,7 +5091,6 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
     });
   const services = Layer.mergeAll(
     layerWsRpcTestDefaults,
-    Layer.fresh(layerConfigSources),
     Layer.succeed(
       ThreadManagement.ThreadManagementService,
       makeThreadManagementService({
@@ -5114,7 +5112,9 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
       }),
     ),
     Layer.succeed(OrchestrationEventStore.OrchestrationEventStore, applicationEvents),
-    Layer.succeed(SqlClient.SqlClient, sql),
+  ).pipe(
+    Layer.provideMerge(Layer.succeed(SqlClient.SqlClient, sql)),
+    Layer.provideMerge(Layer.fresh(layerConfigSources)),
   );
   const responses = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
   const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();

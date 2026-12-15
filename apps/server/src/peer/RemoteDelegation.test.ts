@@ -74,7 +74,6 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
@@ -157,6 +156,7 @@ interface BoxThread {
   readonly finished: Deferred.Deferred<void>;
   /** Ends the later run a message sent there started, for a wait pinned to it. */
   readonly laterFinished: Deferred.Deferred<void>;
+  readonly holdRead: Ref.Ref<boolean>;
   readonly readStarted: Deferred.Deferred<void>;
   readonly releaseRead: Deferred.Deferred<void>;
   /** Messages sent to the thread there after its launch, each starting a later run. */
@@ -176,6 +176,7 @@ const makeBoxThread = Effect.gen(function* () {
     timeline: yield* Ref.make<ReadonlyArray<TimelineEntry> | null>(null),
     pageSize: yield* Ref.make(1),
     holdRefill: yield* Ref.make(false),
+    holdRead: yield* Ref.make(false),
     beforeTail: yield* Ref.make<Effect.Effect<void>>(Effect.void),
     launched: yield* Ref.make<ThreadId | null>(null),
     linkOrigin: yield* Ref.make<{ readonly sessionId: string; readonly label: string } | null>(
@@ -495,7 +496,10 @@ const boxToolkitLayer = (thread: BoxThread) => {
         if (options.afterPosition === 299 && options.itemId === undefined) {
           yield* Ref.getAndSet(thread.beforeTail, Effect.void).pipe(Effect.flatten);
         }
-        if (options.itemId !== undefined && (yield* Ref.get(thread.holdRefill))) {
+        if (
+          (options.itemId !== undefined && (yield* Ref.get(thread.holdRefill))) ||
+          (yield* Ref.get(thread.holdRead))
+        ) {
           yield* Deferred.succeed(thread.readStarted, undefined);
           yield* Deferred.await(thread.releaseRead);
         }
@@ -1483,61 +1487,100 @@ it.effect.each(["no active parent run", "a newer run owned by another provider"]
         const { thread, offers, a } = yield* setupDelegation();
         const delegated = yield* delegateToBox(a);
 
-      yield* Ref.set(thread.reply, "Remote result remains available.");
-      yield* Ref.set(thread.status, "completed");
-      yield* Deferred.succeed(thread.finished, undefined);
-      yield* taskResult(a, delegated.taskId);
-      yield* SubscriptionRef.changes(offers).pipe(
-        Stream.filter((seen) => seen.some((offer) => offer.threadId === parentThreadId)),
-        Stream.runHead,
-      );
+        yield* Ref.set(thread.reply, "Remote result remains available.");
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        yield* taskResult(a, delegated.taskId);
+        yield* SubscriptionRef.changes(offers).pipe(
+          Stream.filter((seen) => seen.some((offer) => offer.threadId === parentThreadId)),
+          Stream.runHead,
+        );
 
-      const parent = yield* a.projections.getThreadRecords(parentThreadId, ["runs", "subagents"], {
-        subagentIds: [delegated.taskId],
-      });
-      expect(parent.subagents[0]?.completionDelivery?.state).not.toBe("acknowledged");
-      const parentRun = parent.runs.find((run) => run.id === parentRunId);
-      if (parentRun === undefined) return yield* Effect.die("The parent run was not seeded.");
-      const now = yield* DateTime.now;
-      const completedParentRun: OrchestrationV2Run = {
-        ...parentRun,
-        status: "completed",
-        completedAt: now,
-      };
-      yield* a.sink.write({
-        commandId: CommandId.make("command:change-remote-result-observer"),
-        events: [
+        const parent = yield* a.projections.getThreadRecords(
+          parentThreadId,
+          ["runs", "subagents"],
           {
-            id: EventId.make("event:change-remote-result-observer"),
-            type: "run.updated",
-            threadId: parentThreadId,
-            runId: completedParentRun.id,
-            providerInstanceId: completedParentRun.providerInstanceId,
-            occurredAt: now,
-            payload: completedParentRun,
+            subagentIds: [delegated.taskId],
           },
-        ],
-      });
+        );
+        expect(parent.subagents[0]?.completionDelivery?.state).not.toBe("acknowledged");
+        const parentRun = parent.runs.find((run) => run.id === parentRunId);
+        if (parentRun === undefined) return yield* Effect.die("The parent run was not seeded.");
+        const now = yield* DateTime.now;
+        const otherInstanceId = ProviderInstanceId.make("codex-other");
+        const observingRun: OrchestrationV2Run =
+          observer === "no active parent run"
+            ? { ...parentRun, status: "completed", completedAt: now }
+            : {
+                id: RunId.make("run:laptop-other-provider"),
+                threadId: parentThreadId,
+                ordinal: parentRun.ordinal + 1,
+                providerInstanceId: otherInstanceId,
+                modelSelection: { instanceId: otherInstanceId, model: "gpt-5.4" },
+                providerThreadId: null,
+                userMessageId: MessageId.make("message:laptop-other-provider"),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "preparing",
+                requestedAt: now,
+                startedAt: null,
+                completedAt: null,
+                checkpointId: null,
+                contextHandoffId: null,
+              };
+        yield* a.sink.write({
+          commandId: CommandId.make("command:change-remote-result-observer"),
+          events: [
+            {
+              id: EventId.make("event:change-remote-result-observer"),
+              type: observer === "no active parent run" ? "run.updated" : "run.created",
+              threadId: parentThreadId,
+              runId: observingRun.id,
+              providerInstanceId: observingRun.providerInstanceId,
+              occurredAt: now,
+              payload: observingRun,
+            },
+          ],
+        });
 
-      const status = yield* a.call("task_status", { taskId: delegated.taskId });
-      expect(status.isError).toBe(true);
-      expect(status.content).toEqual([
-        {
-          type: "text",
-          text: JSON.stringify({
-            _tag: "OrchestratorMcpFailure",
-            code: "parent_not_active",
-            message: "The calling provider no longer owns an active thread run.",
-          }),
-        },
-      ]);
-      const unacknowledged = yield* a.projections.getThreadRecords(parentThreadId, ["subagents"], {
-        subagentIds: [delegated.taskId],
-      });
-      expect(unacknowledged.subagents[0]?.result).toBe("Remote result remains available.");
-      expect(unacknowledged.subagents[0]?.completionDelivery?.state).not.toBe("acknowledged");
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+        const status = yield* a.call("task_status", { taskId: delegated.taskId });
+        if (observer === "no active parent run") {
+          expect(status.isError).toBe(true);
+          expect(status.content).toEqual([
+            {
+              type: "text",
+              text: JSON.stringify({
+                _tag: "OrchestratorMcpFailure",
+                code: "parent_not_active",
+                message: "The calling provider no longer owns an active thread run.",
+              }),
+            },
+          ]);
+          const unacknowledged = yield* a.projections.getThreadRecords(
+            parentThreadId,
+            ["subagents"],
+            {
+              subagentIds: [delegated.taskId],
+            },
+          );
+          expect(unacknowledged.subagents[0]?.result).toBe("Remote result remains available.");
+          expect(unacknowledged.subagents[0]?.completionDelivery?.state).not.toBe("acknowledged");
+          return;
+        }
+        expect(status.isError, JSON.stringify(status.content)).not.toBe(true);
+        expect(status.structuredContent).toMatchObject({
+          status: "completed",
+          summary: "Remote result remains available.",
+        });
+        const acknowledged = yield* a.projections.getThreadRecords(parentThreadId, ["subagents"], {
+          subagentIds: [delegated.taskId],
+        });
+        expect(acknowledged.subagents[0]?.completionDelivery).toEqual({
+          state: "acknowledged",
+          observedByRunId: parentRunId,
+        });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("a task named only by environment inherits the parent's model, within the link", () =>

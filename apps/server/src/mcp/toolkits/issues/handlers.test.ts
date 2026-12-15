@@ -276,13 +276,12 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
       ),
     ).pipe(Layer.provide(layerSupport)),
   );
+  const layerTrackerRegistry = Layer.succeed(
+    IssueTrackerRegistry.IssueTrackerRegistry,
+    IssueTrackerRegistry.fromTrackers(options.trackers ?? []),
+  );
   const layerRealIssueService = IssueService.layer.pipe(
-    Layer.provide(
-      Layer.succeed(
-        IssueTrackerRegistry.IssueTrackerRegistry,
-        IssueTrackerRegistry.fromTrackers(options.trackers ?? []),
-      ),
-    ),
+    Layer.provideMerge(layerTrackerRegistry),
     Layer.provideMerge(layerProjects),
   );
   const overrides =
@@ -315,6 +314,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
   const built = yield* Layer.build(
     McpToolAccess.HandlersLayer.layer(IssuesHandlers.layer).pipe(
       Layer.provide(ForgeRetryKeys.layer),
+      Layer.provide(layerTrackerRegistry),
       Layer.provideMerge(layerThreadIssues),
     ),
   );

@@ -73,10 +73,7 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerTurnId: ProviderTurnId;
     readonly messageId: MessageId;
     readonly modelSelection?: ModelSelection;
-  }) => Effect.Effect<
-    void | ProviderAdapter.ProviderAdapterSteerResult,
-    ProviderTurnControlError
-  >;
+  }) => Effect.Effect<void | ProviderAdapter.ProviderAdapterSteerResult, ProviderTurnControlError>;
   /** A turn that ended or a session that is gone needs nothing: the unread steer is queued again. */
   readonly sendSteerNow: (input: {
     readonly threadId: ThreadId;

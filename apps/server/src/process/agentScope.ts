@@ -121,9 +121,7 @@ const unitName = (name: string, suffix: string) =>
 const MAX_STOPPED_WINDOWS_UNITS = 500;
 
 // A job is created only once the agent runs, so a unit that is never held costs nothing.
-function makeWindows(
-  createKillJob: (pid: number) => WindowsKillJob | undefined,
-): AgentScopeShape {
+function makeWindows(createKillJob: (pid: number) => WindowsKillJob | undefined): AgentScopeShape {
   const jobs = new Map<string, WindowsKillJob>();
   // Units stopped before `hold` (for example an exit or scope close racing spawn).
   // Bounded because a failed spawn can call `stop` without ever calling `hold`.

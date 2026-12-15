@@ -177,7 +177,11 @@ const layerCheckoutWorkflow = (harness: CheckoutHarness) => {
               ),
             pullCurrentBranch: () =>
               Effect.sync(() => harness.events.push("pull")).pipe(
-                Effect.as({ status: "pulled" as const, refName: "main", upstreamRef: "origin/main" }),
+                Effect.as({
+                  status: "pulled" as const,
+                  refName: "main",
+                  upstreamRef: "origin/main",
+                }),
               ),
             statusDetailsLocal: () =>
               Effect.sync(
@@ -237,6 +241,12 @@ const layerCheckoutWorkflow = (harness: CheckoutHarness) => {
         }),
       ),
     ),
+    Layer.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "oni-git-workflow-" }).pipe(
+        Layer.provide(NodeServices.layer),
+      ),
+    ),
+    Layer.provide(NodeServices.layer),
   );
 };
 

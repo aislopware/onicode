@@ -23,6 +23,7 @@ import {
   databaseBackupBlocker,
   fileAppender,
   Launcher,
+  type BackupSpaceProbe,
   makeAppender,
   main,
   readServiceEnvironment,
@@ -1172,13 +1173,17 @@ setInterval(() => {}, 1_000);
             spy.mockRestore();
           }),
       );
-      const launcher = new Launcher(root, yield* Effect.promise(() => readServiceState(statePath)), {
-        onChildSpawn: (child) =>
-          child.on("message", (message) => {
-            const confirms = message as { type?: unknown; backupPresent?: boolean | null };
-            if (confirms.type === "confirms") confirmed.resolve(confirms.backupPresent ?? null);
-          }),
-      });
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          onChildSpawn: (child) =>
+            child.on("message", (message) => {
+              const confirms = message as { type?: unknown; backupPresent?: boolean | null };
+              if (confirms.type === "confirms") confirmed.resolve(confirms.backupPresent ?? null);
+            }),
+        },
+      );
       const running = launcher.run();
       yield* Effect.addFinalizer(() =>
         Effect.promise(async () => {
@@ -1240,11 +1245,15 @@ setInterval(() => {}, 1_000);
         ),
         (spy) => Effect.sync(() => spy.mockRestore()),
       );
-      const launcher = new Launcher(root, yield* Effect.promise(() => readServiceState(statePath)), {
-        writeLog: (line) => {
-          if (line.includes("owns this Onicode home")) refused.resolve();
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          writeLog: (line) => {
+            if (line.includes("owns this Onicode home")) refused.resolve();
+          },
         },
-      });
+      );
       const running = launcher.run();
       yield* Effect.promise(() => refused.promise);
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
@@ -1752,7 +1761,7 @@ if (context.update?.status === "pending") {
       }),
   );
 
-  it.effect("refuses a backup that cannot fit and leaves the server running", () =>
+  const requestRejectedUpdate = (backupSpaceProbe: Partial<BackupSpaceProbe>) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1802,12 +1811,7 @@ if (context.update?.status === "pending") {
       const launcher = new Launcher(
         root,
         yield* Effect.promise(() => readServiceState(statePath)),
-        {
-          backupSpaceProbe: {
-            readFreeBytes: () => Promise.resolve(0),
-            canClone: () => Promise.resolve(true),
-          },
-        },
+        { backupSpaceProbe },
       );
       yield* Effect.promise(() =>
         launcher.run().then(
@@ -1816,11 +1820,23 @@ if (context.update?.status === "pending") {
         ),
       );
 
-      const reason = yield* fs.readFileString(replyPath);
-      const state = yield* Effect.promise(() => readServiceState(statePath));
+      return {
+        reason: yield* fs.readFileString(replyPath),
+        trialStarted: yield* fs.exists(trialMarker),
+        state: yield* Effect.promise(() => readServiceState(statePath)),
+      };
+    });
+
+  it.effect("refuses a backup that cannot fit and leaves the server running", () =>
+    Effect.gen(function* () {
+      const { reason, trialStarted, state } = yield* requestRejectedUpdate({
+        readFreeBytes: () => Promise.resolve(0),
+        canClone: () => Promise.resolve(true),
+      });
+
       assert.include(reason, "Not enough free disk space");
       assert.include(reason, "The server was not stopped");
-      assert.isFalse(yield* fs.exists(trialMarker));
+      assert.isFalse(trialStarted);
       assert.equal(state.activeVersion, "1.0.0");
       assert.isUndefined(state.update);
     }),
@@ -2092,7 +2108,10 @@ setInterval(() => {}, 1_000);
         }),
       );
       let activeChild:
-        | { readonly connected: boolean; once: (event: "disconnect", listener: () => void) => unknown }
+        | {
+            readonly connected: boolean;
+            once: (event: "disconnect", listener: () => void) => unknown;
+          }
         | undefined;
       const launcher = new Launcher(
         root,

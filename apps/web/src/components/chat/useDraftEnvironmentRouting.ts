@@ -306,6 +306,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
                 pending: false,
                 threadContexts: referencedThreadContexts,
                 candidateEnvironmentIds: [],
+                draftEnvironmentId,
+                linkedEnvironments,
               }),
             });
             return false;

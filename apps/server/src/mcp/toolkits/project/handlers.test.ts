@@ -82,7 +82,9 @@ const clientLaunchHarness = (input: {
   readonly importThread?: ThreadImportService.ThreadImportService["Service"]["importThread"];
   readonly gitExecute?: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly projectOverrides?: Partial<Project.ProjectService["Service"]>;
-  readonly managedFoldersOverrides?: Partial<ManagedProjectFolders.ManagedProjectFolders["Service"]>;
+  readonly managedFoldersOverrides?: Partial<
+    ManagedProjectFolders.ManagedProjectFolders["Service"]
+  >;
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -1305,7 +1307,10 @@ it.effect(
   "P0-3: oni_project_create/update/delete run shared repo-binding create, workspace_root_changed, and delete hooks",
   () =>
     Effect.gen(function* () {
-      const harness = yield* clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
+      const harness = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched: [],
+      });
       const persistCtx = yield* Layer.build(
         RepoBindings.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
       );

@@ -126,11 +126,14 @@ const layerEnvironment = (
   overrides: {
     readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
     readonly settings?: Partial<ServerSettings>;
+    readonly realSettings?: boolean;
     readonly getThreadShell?: ThreadManagement.ThreadManagementService["Service"]["getThreadShell"];
     readonly getLiveThreadRecords?: ThreadManagement.ThreadManagementService["Service"]["getLiveThreadRecords"];
     readonly repository?: Partial<RepositoryMcpServers.RepositoryMcpServers["Service"]>;
     readonly instructions?: Partial<InstructionsService.InstructionsService["Service"]>;
-    readonly instructionsProposals?: Partial<InstructionsProposals.InstructionsProposals["Service"]>;
+    readonly instructionsProposals?: Partial<
+      InstructionsProposals.InstructionsProposals["Service"]
+    >;
     readonly plugins?: Partial<PluginService.PluginService["Service"]>;
     readonly hubApproval?: Partial<HubApprovalRegistry.HubApprovalRegistry["Service"]>;
     readonly peerForwarding?: Partial<PeerForwarding.PeerForwarding["Service"]>;
@@ -147,6 +150,7 @@ const layerEnvironment = (
       capabilities: { repositoryIdentity: false },
     },
     ...(overrides.settings === undefined ? {} : { settings: overrides.settings }),
+    ...(overrides.realSettings === undefined ? {} : { realSettings: overrides.realSettings }),
   });
   const layerSupport = seedState.pipe(Layer.provideMerge(layerBase));
   const layerThreads =
@@ -465,11 +469,16 @@ it.effect(
       return transport?.type === "http" ? transport.oauth : undefined;
     };
     const runWithGmail = <A, E>(
-      program: Effect.Effect<A, E, EnvironmentToolkit | Settings.ServerSettingsService>,
+      program: Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerEnvironment>>>,
     ) =>
       program.pipe(
         Effect.provideService(HostProcess.Environment, {}),
-        Effect.provide(layerEnvironment({ settings: { mcpServers: { gmail: initialGmail } } })),
+        Effect.provide(
+          layerEnvironment({
+            realSettings: true,
+            settings: { mcpServers: { gmail: initialGmail } },
+          }),
+        ),
       );
     const save = (
       toolkit: Effect.Success<typeof EnvironmentToolkit>,

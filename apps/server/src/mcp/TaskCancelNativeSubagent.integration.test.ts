@@ -83,7 +83,7 @@ const cancelBackgroundOnlyTask = (
     remote = false,
   }: {
     readonly remote?: boolean;
-    readonly cancelAt?: "settled" | "checkpoint" | "recorded" | "delegate";
+    readonly cancelAt?: "settled" | "checkpoint" | "recorded" | "delegate" | "turn" | "monitor";
   } = {},
 ) =>
   Effect.scoped(

@@ -285,6 +285,7 @@ const serveBox = (
     );
     return {
       ...served,
+      settings: Context.get(core, ServerSettings.ServerSettingsService),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
     };
   });
@@ -1187,36 +1188,36 @@ it.live.each(["branch diverged", "worktree unavailable"] as const)(
           yield* b.settings.updateSettings({ worktreesDirectory: checkoutParent });
         }
 
-      const failed = yield* a.handoff
-        .start({ threadId, environmentId: box.environmentId })
-        .pipe(Effect.flip);
-      expect(failed.message).toContain(
-        reason === "branch diverged"
-          ? "commits the handed-off work lacks"
-          : "A checkout already sits where this one would go.",
-      );
-      const here = yield* a.orchestrator.getThreadProjection(threadId);
-      expect(here.thread.handoff).toMatchObject({ state: "failed" });
-      // Released: the thread takes turns here again.
-      yield* a.orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("command:send:after-failure"),
-        threadId,
-        messageId: MessageId.make("message:after-failure"),
-        text: "Keep going here then.",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-      });
-      // Nothing was created on the box.
-      expect(
-        (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
-          shell.title.includes("Flaky"),
-        ),
-      ).toEqual([]);
-    }),
-  ).pipe(Effect.provide(layerTestHost)),
+        const failed = yield* a.handoff
+          .start({ threadId, environmentId: box.environmentId })
+          .pipe(Effect.flip);
+        expect(failed.message).toContain(
+          reason === "branch diverged"
+            ? "commits the handed-off work lacks"
+            : "A checkout already sits where this one would go.",
+        );
+        const here = yield* a.orchestrator.getThreadProjection(threadId);
+        expect(here.thread.handoff).toMatchObject({ state: "failed" });
+        // Released: the thread takes turns here again.
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:send:after-failure"),
+          threadId,
+          messageId: MessageId.make("message:after-failure"),
+          text: "Keep going here then.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        // Nothing was created on the box.
+        expect(
+          (yield* b.orchestrator.getShellSnapshot()).threads.filter((shell) =>
+            shell.title.includes("Flaky"),
+          ),
+        ).toEqual([]);
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a refused retry of a move whose import reply was lost releases the source thread", () =>

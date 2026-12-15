@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { SourceControlProviderKind } from "@onicode/contracts";
 import { assert, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -21,6 +22,7 @@ import { ProjectId, PullRequestOperationError } from "@onicode/contracts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import {
+  fakeDiscovery,
   fakePullRequestProvider,
   fakeSourceControlProvider,
 } from "@onicode/source-control-testing/fakeSourceControlDriver";
@@ -742,6 +744,34 @@ it.effect("reads a checkout's own change request by the host its repository iden
             return Effect.succeed(hostedChangeRequest("Body"));
           },
         }),
+      ],
+      sourceControlRegistrations: [
+        {
+          kind: SourceControlProviderKind.make("forgejo"),
+          provider: fakeSourceControlProvider("forgejo", {
+            resolveRemoteWebHost: ({ cwd, context, resolveContext }) =>
+              context.remoteUrl.startsWith("ssh://")
+                ? resolveContext({
+                    cwd,
+                    context: {
+                      ...context,
+                      provider: {
+                        kind: SourceControlProviderKind.make("unknown"),
+                        name: "",
+                        baseUrl: "",
+                      },
+                    },
+                  }).pipe(
+                    Effect.map((resolved) =>
+                      resolved === null || resolved.provider.kind === "unknown"
+                        ? null
+                        : new URL(resolved.provider.baseUrl).host,
+                    ),
+                  )
+                : Effect.succeed(null),
+          }),
+          discovery: fakeDiscovery("forgejo"),
+        },
       ],
       resolveHandle: ({ context }) =>
         Effect.succeed({
@@ -1549,40 +1579,52 @@ it.effect.each(["list", "listStats"] as const)(
               Effect.andThen(Deferred.await(finishShutdown)),
             ),
           ),
-        ),
-      );
-    });
-    const service = yield* makeService({
-      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          listChangeRequests: () =>
-            lookup.pipe(
-              Effect.as({
-                items: [changeRequest(1, "2026-07-02T00:00:00Z")],
-                truncated: false,
-                continues: false,
-              }),
-            ),
-        }),
-      ],
-    });
-    const read = service
-      .list({ state: "open" })
-      .pipe(Effect.map((result) => result.entries.map((entry) => entry.number)));
-    const original = yield* Effect.forkScoped(read);
-    yield* Deferred.await(started);
-    const cancellation = yield* Effect.forkScoped(Fiber.interrupt(original));
-    yield* Deferred.await(stopping);
-    const replacement = yield* Effect.forkScoped(read, { startImmediately: true });
-    yield* Deferred.succeed(finishShutdown, undefined);
-    yield* Fiber.join(cancellation);
-    const canceled = yield* Fiber.await(original);
-    assert.isTrue(Exit.isFailure(canceled));
-    if (Exit.isFailure(canceled)) assert.isTrue(Cause.hasInterruptsOnly(canceled.cause));
-    assert.deepStrictEqual(yield* Fiber.join(replacement), [1]);
-    assert.strictEqual(hostCalls, 2);
-  }),
+        );
+      });
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            listChangeRequests: () =>
+              lookup.pipe(
+                Effect.as({
+                  items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+                  truncated: false,
+                  continues: false,
+                }),
+              ),
+            listChangeRequestStats: () =>
+              lookup.pipe(
+                Effect.as([{ repository: "acme/web", number: 1, additions: 3, deletions: 1 }]),
+              ),
+          }),
+        ],
+      });
+      const read =
+        operation === "list"
+          ? service
+              .list({ state: "open" })
+              .pipe(Effect.map((result) => result.entries.map((entry) => entry.number)))
+          : service
+              .listStats({
+                refs: [{ projectId: "p1" as ProjectId, repository: "acme/web", number: 1 }],
+              })
+              .pipe(Effect.map((result) => result.stats.map((entry) => entry.number)));
+      const original = yield* Effect.forkScoped(read);
+      yield* Deferred.await(started);
+      const cancellation = yield* Effect.forkScoped(Fiber.interrupt(original));
+      yield* Deferred.await(stopping);
+      const replacement = yield* Effect.forkScoped(read, { startImmediately: true });
+      yield* Deferred.succeed(finishShutdown, undefined);
+      yield* Fiber.join(cancellation);
+      const canceled = yield* Fiber.await(original);
+      assert.isTrue(Exit.isFailure(canceled));
+      if (Exit.isFailure(canceled)) assert.isTrue(Cause.hasInterruptsOnly(canceled.cause));
+      assert.deepStrictEqual(yield* Fiber.join(replacement), [1]);
+      assert.strictEqual(hostCalls, 2);
+    }),
 );
 
 it.effect("a listing narrowed to some projects is its own cache entry", () =>

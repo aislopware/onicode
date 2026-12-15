@@ -18,7 +18,6 @@ import {
   ProjectListEntriesInput,
   ProjectListEntriesResult,
 } from "@onicode/contracts";
-import { vi } from "vite-plus/test";
 
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { symlinksSupported } from "@onicode/shared/testing/symlinks";
@@ -63,7 +62,7 @@ function writeTextFile(
   });
 }
 
-const git = (cwd: string, args: ReadonlyArray<string>) =>
+const git = (cwd: string, args: ReadonlyArray<string>, env?: Readonly<Record<string, string>>) =>
   Effect.gen(function* () {
     const process = yield* VcsProcess.VcsProcess;
     const result = yield* process.run({
@@ -72,6 +71,7 @@ const git = (cwd: string, args: ReadonlyArray<string>) =>
       cwd,
       args,
       timeoutMs: 10_000,
+      ...(env ? { env } : {}),
     });
     return result.stdout.trim();
   });
@@ -1066,35 +1066,41 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* writeTextFile(cwd, "src/index.ts");
         let rescans = 0;
         let destroyed = 0;
-        const createFinder = FileFinder.create.bind(FileFinder);
-        vi.spyOn(FileFinder, "create").mockImplementation((options) => {
-          const created = createFinder(options);
-          if (created.ok) {
-            const finder = created.value;
-            const scanFilesAsync = finder.scanFilesAsync.bind(finder);
-            finder.scanFilesAsync = () => {
-              rescans += 1;
-              return scanFilesAsync();
-            };
-            const destroy = finder.destroy.bind(finder);
-            finder.destroy = () => {
-              destroyed += 1;
-              destroy();
-            };
+        const layer = Layer.effect(WorkspaceEntries.WorkspaceEntries, WorkspaceEntries.make).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(
+            Layer.succeed(WorkspaceSearchIndex.FileFinderCreate, (options) => {
+              const created = FileFinder.create(options);
+              if (created.ok) {
+                const finder = created.value;
+                const scanFilesAsync = finder.scanFilesAsync.bind(finder);
+                finder.scanFilesAsync = () => {
+                  rescans += 1;
+                  return scanFilesAsync();
+                };
+                const destroy = finder.destroy.bind(finder);
+                finder.destroy = () => {
+                  destroyed += 1;
+                  destroy();
+                };
+              }
+              return created;
+            }),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+          yield* TestClock.adjust("1 hour");
+          yield* searchWorkspaceEntries({ cwd, query: "index", limit: 10 });
+
+          for (let run = 0; run < 3; run++) {
+            yield* TestClock.adjust("6 minutes");
+            yield* workspaceEntries.refresh(cwd, "passive");
+            yield* workspaceEntries.refresh(cwd, "passive");
           }
-          return created;
-        });
-        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
-        yield* TestClock.adjust("1 hour");
-        yield* searchWorkspaceEntries({ cwd, query: "index", limit: 10 });
 
-        for (let run = 0; run < 3; run++) {
-          yield* TestClock.adjust("6 minutes");
-          yield* workspaceEntries.refresh(cwd, "passive");
-          yield* workspaceEntries.refresh(cwd, "passive");
-        }
-
-        expect({ rescans, destroyed }).toEqual({ rescans: 2, destroyed: 1 });
+          expect({ rescans, destroyed }).toEqual({ rescans: 2, destroyed: 1 });
+        }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(TestClock.layer())),
     );
 
@@ -1438,72 +1444,78 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         const finishWait = Promise.withResolvers<void>();
         let finders = 0;
         let rescans = 0;
-        const createFinder = FileFinder.create.bind(FileFinder);
-        vi.spyOn(FileFinder, "create").mockImplementation((options) => {
-          const created = createFinder(options);
-          if (created.ok) {
-            const finder = created.value;
-            finders += 1;
-            // The synchronous rescan and grep wait on fff's picker lock on the event loop.
-            finder.scanFiles = () => {
-              throw new Error("refresh must not rescan on the JS thread");
-            };
-            finder.grep = () => {
-              throw new Error("search must not grep on the JS thread");
-            };
-            const scanFilesAsync = finder.scanFilesAsync.bind(finder);
-            finder.scanFilesAsync = () => {
-              rescans += 1;
-              return scanFilesAsync();
-            };
-            const waitForIndexReady = finder.waitForIndexReady.bind(finder);
-            finder.waitForIndexReady = async (timeoutMs) => {
-              if (!scansOutlastWait) return waitForIndexReady(timeoutMs);
-              waiting.resolve();
-              await finishWait.promise;
-              return { ok: true, value: false };
-            };
-            const getScanProgressAsync = finder.getScanProgressAsync.bind(finder);
-            finder.getScanProgressAsync = () =>
-              scansOutlastWait
-                ? Promise.resolve({
-                    ok: true,
-                    value: {
-                      isScanning: true,
-                      scannedFilesCount: 0,
-                      isWatcherReady: false,
-                      isWarmupComplete: false,
-                    },
-                  })
-                : getScanProgressAsync();
-          }
-          return created;
-        });
-        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
-        const searchNeedle = workspaceEntries.searchContents({
-          cwd,
-          query: "needle",
-          limit: 100,
-          caseSensitive: true,
-          wholeWord: false,
-          useRegex: false,
-        });
-        yield* searchNeedle;
+        const layer = Layer.effect(WorkspaceEntries.WorkspaceEntries, WorkspaceEntries.make).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(
+            Layer.succeed(WorkspaceSearchIndex.FileFinderCreate, (options) => {
+              const created = FileFinder.create(options);
+              if (created.ok) {
+                const finder = created.value;
+                finders += 1;
+                // The synchronous rescan and grep wait on fff's picker lock on the event loop.
+                finder.scanFiles = () => {
+                  throw new Error("refresh must not rescan on the JS thread");
+                };
+                finder.grep = () => {
+                  throw new Error("search must not grep on the JS thread");
+                };
+                const scanFilesAsync = finder.scanFilesAsync.bind(finder);
+                finder.scanFilesAsync = () => {
+                  rescans += 1;
+                  return scanFilesAsync();
+                };
+                const waitForIndexReady = finder.waitForIndexReady.bind(finder);
+                finder.waitForIndexReady = async (timeoutMs) => {
+                  if (!scansOutlastWait) return waitForIndexReady(timeoutMs);
+                  waiting.resolve();
+                  await finishWait.promise;
+                  return { ok: true, value: false };
+                };
+                const getScanProgressAsync = finder.getScanProgressAsync.bind(finder);
+                finder.getScanProgressAsync = () =>
+                  scansOutlastWait
+                    ? Promise.resolve({
+                        ok: true,
+                        value: {
+                          isScanning: true,
+                          scannedFilesCount: 0,
+                          isWatcherReady: false,
+                          isWarmupComplete: false,
+                        },
+                      })
+                    : getScanProgressAsync();
+              }
+              return created;
+            }),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+          const searchNeedle = workspaceEntries.searchContents({
+            cwd,
+            query: "needle",
+            limit: 100,
+            caseSensitive: true,
+            wholeWord: false,
+            useRegex: false,
+          });
+          yield* searchNeedle;
 
-        scansOutlastWait = true;
-        const refresh = yield* workspaceEntries.refresh(cwd).pipe(Effect.forkChild);
-        yield* Effect.promise(() => waiting.promise);
-        yield* workspaceEntries.refresh(cwd, "passive");
-        finishWait.resolve();
-        yield* Fiber.join(refresh);
-        yield* TestClock.adjust("2 minutes");
-        yield* workspaceEntries.refresh(cwd, "passive");
-        scansOutlastWait = false;
-        const result = yield* searchNeedle;
+          scansOutlastWait = true;
+          const refresh = yield* workspaceEntries.refresh(cwd).pipe(Effect.forkChild);
+          yield* Effect.promise(() => waiting.promise);
+          yield* workspaceEntries.refresh(cwd, "passive");
+          finishWait.resolve();
+          yield* Fiber.join(refresh);
+          yield* TestClock.adjust("2 minutes");
+          yield* workspaceEntries.refresh(cwd, "passive");
+          scansOutlastWait = false;
+          const result = yield* searchNeedle;
 
-        expect(result.matches.map((match) => match.path)).toEqual(["src/notes.ts"]);
-        // The second search ran on the rescanned live finder, not a rebuild.
-        expect({ finders, rescans }).toEqual({ finders: 1, rescans: 1 });
+          expect(result.matches.map((match) => match.path)).toEqual(["src/notes.ts"]);
+          // The second search ran on the rescanned live finder, not a rebuild.
+          expect({ finders, rescans }).toEqual({ finders: 1, rescans: 1 });
+        }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(TestClock.layer())),
     );
 

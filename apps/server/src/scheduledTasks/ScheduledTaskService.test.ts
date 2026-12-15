@@ -22,9 +22,6 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import * as SqlClient from "effect/sql/SqlClient";
-import * as Deferred from "effect/Deferred";
-import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -1414,6 +1411,7 @@ it.effect("a Run Now whose caller goes away mid-launch still binds the launched 
       }),
     });
     yield* Effect.gen(function* () {
+      yield* seedThread(launched, ProjectId.make("project:test"));
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:caller-gone"),

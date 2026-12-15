@@ -251,10 +251,8 @@ it.effect("starts a thread there by the project's folder, with the step's key as
     // An administrator's ceiling here holds over a full-access link too.
     const capped = peer(
       {
-        oni_project_list: [
-          { projects: [{ id: "p-app", workspaceRoot: "/work/app" }], nextCursor: null },
-        ],
-        oni_thread_launch: [{ threadId: "thread-1", runId: "turn-1" }],
+        oni_project_list: [{ projects: [project("p-app", "/work/app")], nextCursor: null }],
+        oni_thread_launch: [launched],
       },
       undefined,
       "auto",
@@ -313,6 +311,9 @@ it.effect("does not start anything while a policy turns links off", () =>
       ),
       there.layer,
     ).pipe(Effect.flip);
+    if (error._tag !== "WorkflowAgentError") {
+      assert.fail(`Expected WorkflowAgentError, got ${error._tag}`);
+    }
     assert.match(error.reason, /Example Corp/);
     assert.deepStrictEqual(there.calls, []);
   }),
@@ -369,28 +370,18 @@ it.effect("a turn a restart continued there is followed to its continuation's re
     const there = peer({
       oni_thread_wait: [{ ...waited, runId: "turn-2", timedOut: false, output: { head: "abc" } }],
       oni_thread_read: [
-        {
-          recentRuns: [
-            { runId: "turn-2", status: "completed" },
-            { runId: "turn-1", status: "interrupted" },
-          ],
-          items: [],
-        },
+        readPage({
+          recentRuns: [threadRun("turn-2", "completed", 2), threadRun("turn-1", "interrupted", 1)],
+        }),
         // An older peer refuses a read back from the end, and reads from the start without one.
         new OrchestratorMcpFailure({
           code: "invalid_request",
           message:
             "Invalid parameters for tool 'oni_thread_read': Unknown argument \"beforePosition\". Accepted arguments: threadId, afterPosition, limit.",
         }),
-        {
-          recentRuns: [],
-          hasMore: false,
-          nextPosition: null,
-          items: [
-            { type: "assistant_message", runId: "turn-1", text: "cut off", textTruncated: false },
-            { type: "assistant_message", runId: "turn-2", text: "finished", textTruncated: false },
-          ],
-        },
+        readPage({
+          items: [assistant(1, "turn-1", "cut off"), assistant(2, "turn-2", "finished")],
+        }),
       ],
     });
     const result = yield* Effect.provide(
@@ -415,13 +406,6 @@ it.effect("a turn a restart continued there is followed to its continuation's re
     );
   }),
 );
-
-const assistant = (runId: string, text: string) => ({
-  type: "assistant_message",
-  runId,
-  text,
-  textTruncated: false,
-});
 
 it.effect("collects a linked turn after fifty newer turns push it out of recentRuns", () =>
   Effect.gen(function* () {
@@ -537,6 +521,9 @@ it.effect("a peer that answers the same page again fails the reply instead of as
         ),
         there.layer,
       ).pipe(Effect.flip);
+      if (error._tag !== "WorkflowAgentError") {
+        assert.fail(`Expected WorkflowAgentError, got ${error._tag}`);
+      }
       assert.match(error.reason, /answered the same page of thread thread-1 again/);
       assert.isTrue(there.calls.filter((call) => call.tool === "oni_thread_read").length <= 3);
     }
@@ -569,6 +556,9 @@ it.effect("a peer that answers the same page again fails the reply instead of as
       ),
       long.layer,
     ).pipe(Effect.flip);
+    if (stalled._tag !== "WorkflowAgentError") {
+      assert.fail(`Expected WorkflowAgentError, got ${stalled._tag}`);
+    }
     assert.match(stalled.reason, /answered the same page of thread thread-1 again/);
     assert.deepStrictEqual(
       long.calls.flatMap((call) => call.arguments.textOffset ?? []),
@@ -611,6 +601,9 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
       ),
       revoked.layer,
     ).pipe(Effect.flip);
+    if (error._tag !== "WorkflowAgentError") {
+      assert.fail(`Expected WorkflowAgentError, got ${error._tag}`);
+    }
     assert.match(error.reason, /link revoked/);
     // A cancelled run's sweep counts it as stopped instead of asking forever.
     assert.isTrue(error.final);
@@ -628,6 +621,9 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
       ),
       notRunning.layer,
     ).pipe(Effect.flip);
+    if (refusal._tag !== "WorkflowAgentError") {
+      assert.fail(`Expected WorkflowAgentError, got ${refusal._tag}`);
+    }
     assert.isTrue(refusal.final);
   }),
 );
@@ -709,7 +705,11 @@ it.effect("a cancellation stop asks once and distinguishes missing turns from li
       if (ended) {
         assert.strictEqual(yield* stop, "ended");
       } else {
-        assert.strictEqual((yield* Effect.flip(stop)).final, final);
+        const failed = yield* Effect.flip(stop);
+        if (failed._tag !== "WorkflowAgentError") {
+          assert.fail(`Expected WorkflowAgentError, got ${failed._tag}`);
+        }
+        assert.strictEqual(failed.final, final);
       }
       assert.lengthOf(there.calls, 1);
     }

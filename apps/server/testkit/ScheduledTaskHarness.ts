@@ -362,7 +362,6 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
       : Layer.succeed(Scheduler.Scheduler, Scheduler.Scheduler.of(options.scheduler));
 
   const base = Layer.mergeAll(
-    layerDatabase,
     layerScheduler,
     layerThreadLaunch,
     layerThreadManagement,
@@ -371,6 +370,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
     layerSecretStore,
     layerProjectService,
   ).pipe(
+    Layer.provideMerge(layerDatabase),
     Layer.provideMerge(layerOrchestrator),
     Layer.provideMerge(layerManagedPolicy),
     Layer.provideMerge(NodeCrypto.layer),

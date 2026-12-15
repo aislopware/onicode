@@ -195,14 +195,13 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
   const stagePlatform = Layer.mergeAll(
     NodeCrypto.layer,
     FetchHttpClient.layer,
-    SqlitePersistence.layerMemory,
     ServerConfigModule.layerTest(input.terminalCwd, {
       prefix: `oni-wire-bench-cfg-${input.mode}-`,
     }),
     ManagedPolicy.layerTest(),
     DesktopTelemetryReceiver.layerTest(),
     layerWsRpcTestDefaults,
-  ).pipe(Layer.provideMerge(NodeServices.layer));
+  ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory), Layer.provideMerge(NodeServices.layer));
 
   const stageCore = Layer.mergeAll(
     ServerSecretStore.layer,
@@ -363,6 +362,12 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
         }),
         save: unusedMethod,
         remove: unusedMethod,
+        setWorkflowTriggersEnabled: unusedMethod,
+        getWorkflowControlState: unusedMethod,
+        clearTriggerQuarantine: unusedMethod,
+        applyApprovedSyncedWorkflow: unusedMethod,
+        drainAndDeleteSyncedWorkflow: unusedMethod,
+        reconcileDrainingWorkflows: unusedMethod,
       }),
     ),
     Layer.succeed(
