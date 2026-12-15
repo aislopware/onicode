@@ -9926,3 +9926,4 @@ e553b5b8ae	skip	Removed T3 Relay deploy workflows and infra/relay E2E
 891b0192b5	take	fix(shared): find an accent stored as its own mark the same as a composed one (#56644)
 339cb84b6a	take	Ported startup theme read retry preserving syncDocumentBackground and direct theme:next
 824b5c004b	take	Ported Perl/Zig/Julia/Nim/Crystal/Gleam/Solidity text previews
+c2c8c4c469	take	Ported italic math padding preserving MATH_SCROLL keyboard focus-ring classes
