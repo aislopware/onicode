@@ -1484,7 +1484,6 @@ it.layer(
       const input = openInput();
       const original = yield* manager.open(input);
       if (original.pid === null) throw new Error("Expected a running terminal");
-      expect(original.supportsConditionalWrites).toBe(true);
       const pasteChunk = {
         threadId: input.threadId,
         terminalId: original.terminalId,
@@ -2736,20 +2735,22 @@ it.layer(
         event.type === "output" ? Queue.offer(outputs, undefined).pipe(Effect.asVoid) : Effect.void,
       );
       yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-      const historyAfter = Effect.fnUntraced(function* (data: string) {
+      const snapshotAfter = Effect.fnUntraced(function* (data: string) {
         process.emitData(data);
         yield* Queue.take(outputs);
-        return (yield* manager.open(openInput())).history;
+        return yield* manager.open(openInput());
       });
 
-      expect(yield* historyAfter("A\u001b]0;ti")).toBe("A\u001b]0;ti");
-      // A long string would push history out of the client's budget, so its payload is left out.
-      expect(yield* historyAfter("x".repeat(4_096))).toBe("A\u001b]");
-      // Past the limit only the introducer is left to replay.
-      expect(yield* historyAfter("x".repeat(DEFAULT_MAX_TERMINAL_BUFFER_BYTES))).toBe(
-        "A\u001b\\\u001b]",
-      );
-      expect(yield* historyAfter("\u0007B")).toBe("A\u001b\\B");
+      expect((yield* snapshotAfter("A\u001b]0;ti")).history).toBe("A\u001b]0;ti");
+      // A long string would push history out of the client's budget, so it is omitted and carried
+      // via historySequenceState.
+      const longString = yield* snapshotAfter("x".repeat(4_096));
+      expect(longString.history).toBe("A");
+      expect(longString.historySequenceState).toBeDefined();
+      const oversized = yield* snapshotAfter("x".repeat(DEFAULT_MAX_TERMINAL_BUFFER_BYTES));
+      expect(oversized.history).toBe("A\u001b\\");
+      expect(oversized.historySequenceState).toBeDefined();
+      expect((yield* snapshotAfter("\u0007B")).history).toBe("A\u001b\\B");
 
       // Saved history has no live output to finish the sequence.
       process.emitData("\u001b]0;open");
@@ -4430,29 +4431,18 @@ it.layer(
       budget: 0,
       history: "",
       viewer: "attach",
-      supportsSnapshotSequenceState: true,
     },
-    {
-      name: "title beyond the pending prefix limit",
+    ...(["attach", "observe", "resync"] as const).map((viewer) => ({
+      name: `title beyond the pending prefix limit for ${viewer}`,
       pending: "\u001b]0;" + "x".repeat(4_096),
       tail: "progress\u0007",
       budget: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
       history: "before\r\n",
-      viewer: "attach",
-      supportsSnapshotSequenceState: true,
-    },
-    ...(["attach", "observe", "resync"] as const).map((viewer) => ({
-      name: `long title for a legacy ${viewer} viewer`,
-      pending: "\u001b]0;" + "x".repeat(4_096),
-      tail: "progress\u0007",
-      budget: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-      history: "before\r\n\u001b]",
       viewer,
-      supportsSnapshotSequenceState: false,
     })),
   ] as const)(
     "keeps a snapshot's $name out of visible output",
-    ({ pending, tail, budget, history, viewer, supportsSnapshotSequenceState }) =>
+    ({ pending, tail, budget, history, viewer }) =>
       Effect.gen(function* () {
         const { manager, ptyAdapter } = yield* createManager();
         const input = openInput();
@@ -4462,14 +4452,13 @@ it.layer(
         process.emitData("before\r\n" + pending);
         yield* live;
 
-        const viewerInput = { ...input, supportsSnapshotSequenceState };
         const joining = yield* Stream.toPull(
           viewer === "attach"
-            ? manager.attachOutputStream({ ...viewerInput, maxHistoryBytes: budget }, "joining")
+            ? manager.attachOutputStream({ ...input, maxHistoryBytes: budget }, "joining")
             : terminalOutputStream((listener, cleanup) =>
                 viewer === "observe"
-                  ? manager.observeStream(viewerInput, listener, cleanup)
-                  : manager.resyncStream(viewerInput, listener, cleanup),
+                  ? manager.observeStream(input, listener, cleanup)
+                  : manager.resyncStream(input, listener, cleanup),
               ),
         );
         const [event] = yield* joining;
@@ -4482,7 +4471,7 @@ it.layer(
         if (decoded.type !== "snapshot") throw new Error("Expected a terminal snapshot");
         expect(decoded.snapshot.history).toBe(history);
         const omitted = decoded.snapshot.historySequenceState;
-        expect(omitted !== undefined).toBe(supportsSnapshotSequenceState);
+        expect(omitted).toBeDefined();
         const state = omitted ?? terminalSequenceStateAfter(0, decoded.snapshot.history);
 
         process.emitData(tail + "ready");
@@ -4648,7 +4637,6 @@ it.layer(
           threadId: opened.threadId,
           terminalId: opened.terminalId,
           maxHistoryBytes: 16,
-          supportsSnapshotSequenceState: true,
         },
         (event) =>
           Effect.sync(() => {

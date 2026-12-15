@@ -101,10 +101,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
   } as unknown as WsRpcProtocolClient;
   const session: RpcSession = {
     client,
-    initialConfig: Effect.succeed({
-      threadResumeCompletionMarker: true,
-      threadSnapshotPagination: true,
-    } as never),
+    initialConfig: Effect.succeed({} as never),
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
     probe: Effect.void,

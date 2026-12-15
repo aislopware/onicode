@@ -91,7 +91,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadsMoveWorkspace]: AuthOrchestrationOperateScope,
-  [WS_METHODS.threadScriptStateClear]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlPublishRepository]: AuthSourceControlWriteScope,
   [WS_METHODS.sourceControlStar]: AuthSourceControlWriteScope,
@@ -146,6 +145,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.profileSyncOfferRoute]: AuthSettingsWriteScope,
   [WS_METHODS.profileSyncReadClientPrefs]: AuthSettingsWriteScope,
   [WS_METHODS.profileSyncWriteClientPrefs]: AuthSettingsWriteScope,
+  [WS_METHODS.profileSyncReadClientPrefsV2]: AuthSettingsWriteScope,
+  [WS_METHODS.profileSyncWriteClientPrefsV2]: AuthSettingsWriteScope,
+  [WS_METHODS.profileSyncSubscribeClientPrefs]: AuthSettingsWriteScope,
   [WS_METHODS.profileSyncSetMachineOverride]: AuthSettingsWriteScope,
   [WS_METHODS.profileSyncResetToShared]: AuthSettingsWriteScope,
   [WS_METHODS.profileSyncResetAllToShared]: AuthSettingsWriteScope,
@@ -164,6 +166,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.profileSyncSetCredentialSync]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncExportBackup]: AuthAccessWriteScope,
   [WS_METHODS.profileSyncImportBackup]: AuthAccessWriteScope,
+  [WS_METHODS.profileSyncVouchClientSession]: AuthAccessWriteScope,
   // Execution approvals (dynamic per namespace/key) and skill trust / rollback controls.
   [WS_METHODS.profileSyncApprove]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncApproveBatch]: AuthProvidersManageScope,
@@ -199,8 +202,6 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.secretBrokerApproverAdminAction]: AuthProvidersManageScope,
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
-  // Prewarm can spawn a resumed provider process for the thread.
-  [ORCHESTRATION_V2_WS_METHODS.prewarmThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.providerSessionMcpServerAction]: AuthOrchestrationOperateScope,
   // Finishing /mcp's sign-in stores the credential, as provider.mcpSignIn.complete does.
   [WS_METHODS.providerSessionMcpOAuthCallback]: AuthProvidersManageScope,

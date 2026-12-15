@@ -4742,11 +4742,7 @@ const make = Effect.gen(function* () {
       const view = input.view ?? "messages";
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
-      // Older linked environments page a cursorless read forward and stop when hasMore is false;
-      // newer ones send a cursor whenever the direction matters.
-      const newestFirst =
-        input.beforePosition !== undefined ||
-        (input.afterPosition === undefined && scope.client?.linked !== true);
+      const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
       const timeline = yield* threadManagement
         .getTimelinePage(shell.id, {
           ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
@@ -4945,18 +4941,7 @@ const make = Effect.gen(function* () {
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
-      // Older linked peers send 50 s wait slices and treat invalid_request as terminal; all callers
-      // above MAX_WAIT_TIMEOUT_MS are clamped so waits stay within MCP/proxy timeout bounds.
-      const { timeoutMs, clamped } =
-        scope.client?.linked === true
-          ? {
-              timeoutMs: Math.min(
-                MAX_WAIT_TIMEOUT_MS,
-                Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
-              ),
-              clamped: input.timeoutMs !== undefined && input.timeoutMs > MAX_WAIT_TIMEOUT_MS,
-            }
-          : yield* validateThreadWaitTimeoutMs(input.timeoutMs);
+      const { timeoutMs, clamped } = yield* validateThreadWaitTimeoutMs(input.timeoutMs);
       const result = yield* threadManagement
         .waitForThread({
           projectId: target.thread.projectId,

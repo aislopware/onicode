@@ -130,11 +130,11 @@ function fullestVolume(
   return fullest;
 }
 
-/** A server's pressure report, calm until it sends one; null from servers that predate it. */
+/** A server's pressure report, calm until it sends one; null when no config is loaded. */
 export function reportedHostPressure(
   config: Pick<ServerConfig, "environment" | "hostPressure"> | null | undefined,
 ): HostPressure | null {
-  if (config?.environment.capabilities.hostPressure !== true) return null;
+  if (config == null) return null;
   return config.hostPressure ?? CALM_HOST_PRESSURE;
 }
 

@@ -28,33 +28,20 @@ export const issueEnvironment = createIssueEnvironmentAtoms(
 
 type IssueReadScope = "sidebar" | "thread-details" | "linked-items" | "sidebar-tooltip";
 
-/**
- * An issue's live summary, for rows and icons that show its state rather than its conversation.
- * A server without `issues.summary` serves the detail instead, which carries the same fields.
- */
+/** An issue's live summary, for rows and icons that show its state rather than its conversation. */
 export function useIssueSummary(
   environmentId: EnvironmentId | null,
   input: IssueRef | null,
   mountScope?: IssueReadScope,
 ): IssueSummary | null {
-  const capabilities = useServerConfig(
+  const hasConfig = useServerConfig(
     input === null ? null : environmentId,
-    (config) => config?.environment.capabilities,
+    (config) => config != null,
   );
   const target =
-    environmentId === null || input === null || capabilities?.issues !== true
-      ? null
-      : { environmentId, input };
-  const readsSummary =
-    capabilities?.issueSummaries === true ||
-    (input?.tracker === "gitlab" && capabilities?.gitLabIssueSummaries === true);
-  const summary = useEnvironmentQuery(
-    target !== null && readsSummary ? issueEnvironment.summary(target, mountScope) : null,
-  ).data;
-  const detail = useEnvironmentQuery(
-    target !== null && !readsSummary ? issueEnvironment.detail(target, mountScope) : null,
-  ).data;
-  return summary ?? detail;
+    environmentId === null || input === null || !hasConfig ? null : { environmentId, input };
+  return useEnvironmentQuery(target !== null ? issueEnvironment.summary(target, mountScope) : null)
+    .data;
 }
 
 /** A link's reference, read in the workspace it kept, or for older links the one its URL names. */
@@ -96,30 +83,17 @@ export function useSidebarLinkedIssue(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
-  const capabilities = useServerConfig(
+  const hasConfig = useServerConfig(
     links?.length ? environmentId : null,
-    (config) => config?.environment.capabilities,
+    (config) => config != null,
   );
-  const canReadSummary = (link: ThreadIssueLink) =>
-    capabilities?.issueSummaries === true ||
-    (link.tracker === "gitlab" && capabilities?.gitLabIssueSummaries === true);
   const countedLinks = links?.slice(0, SIDEBAR_GROUP_STATUS_LINKS);
-  // Without summaries a group would read every issue's full detail just to pick an icon.
-  const readable =
-    capabilities?.issues === true &&
-    (links?.length === 1 || countedLinks?.every(canReadSummary) === true);
   const aggregate =
-    countedLinks?.length && readable
+    countedLinks?.length && hasConfig
       ? Atom.make((get): IssueSummary | null => {
           const summaries = countedLinks.map((link) => {
             const target = { environmentId, input: linkedIssueRef(link) };
-            return selectEnvironmentQueryData(
-              get(
-                canReadSummary(link)
-                  ? issueEnvironment.summary(target, "sidebar")
-                  : issueEnvironment.detail(target, "sidebar"),
-              ),
-            );
+            return selectEnvironmentQueryData(get(issueEnvironment.summary(target, "sidebar")));
           });
           const open = summaries.find((summary) => summary?.state.category === "open");
           if (open) return open;

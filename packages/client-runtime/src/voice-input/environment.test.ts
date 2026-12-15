@@ -4,7 +4,7 @@ import {
   EnvironmentId,
   type EnvironmentSpeechModel,
 } from "@onicode/contracts";
-import { encodeSpeechPcmRequest, speechPcm16ToFloat32 } from "@onicode/shared/speech";
+import { encodeSpeechPcmRequest } from "@onicode/shared/speech";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -221,10 +221,7 @@ describe("transcribeCloudPcm", () => {
 
 describe("transcribeEnvironmentPcm", () => {
   const s16le = new Uint8Array(new Int16Array([16384, -32768]).buffer);
-  it.effect.each([
-    { name: "uploads 16-bit PCM as recorded to a server that reads it", voicePcm16: true },
-    { name: "widens 16-bit PCM to Float32 for an older server", voicePcm16: false },
-  ])("$name", ({ voicePcm16 }) =>
+  it.effect("uploads 16-bit PCM as recorded", () =>
     Effect.gen(function* () {
       let body: ArrayBuffer | undefined;
       yield* transcribeEnvironmentPcm(
@@ -235,7 +232,7 @@ describe("transcribeEnvironmentPcm", () => {
             label: "Speech",
             platform: { os: "linux", arch: "x64" },
             serverVersion: "1.0.0",
-            capabilities: { repositoryIdentity: true, voicePcm16 },
+            capabilities: {},
           },
         },
         { s16le },
@@ -250,10 +247,7 @@ describe("transcribeEnvironmentPcm", () => {
         ),
       );
       expect(new Uint8Array(body!)).toEqual(
-        encodeSpeechPcmRequest(
-          voicePcm16 ? { s16le } : speechPcm16ToFloat32(s16le),
-          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        ),
+        encodeSpeechPcmRequest({ s16le }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
       );
     }),
   );

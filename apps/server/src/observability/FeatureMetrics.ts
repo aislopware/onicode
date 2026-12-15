@@ -534,6 +534,9 @@ const PROFILE_SYNC_CLASS_B_NAMESPACES: ReadonlySet<string> = new Set([
 const PROFILE_SYNC_CLASS_A_NAMESPACES: ReadonlySet<string> = new Set([
   "settings",
   "client",
+  "client-pref",
+  "client-device",
+  "member-digest",
   "provider",
   "model-favorite",
   "model-pref",
@@ -785,6 +788,29 @@ export const profileSyncGrantRefreshGuard = counter(
   "Single-refresher MCP grant coordination decisions across synced machines.",
   {
     action: ["skipped_non_owner", "takeover", "epoch_rejected", "invalid_grant_deferred"],
+  },
+);
+
+export const profileSyncConvergenceMs = distribution(
+  "profile_sync.convergence_ms",
+  "millisecond",
+  "Observed end-to-end delivery latency from entry HLC wall time to peer merge.",
+  {
+    transport: ["direct", "ssh_offer", "blind_pipe", "relay"],
+  },
+);
+
+export const profileSyncSessionFallback = counter(
+  "profile_sync.session_fallback",
+  "Persistent session lifecycle fallbacks, tie-break supersessions, stale replacements, and planned reconnects.",
+  {
+    reason: [
+      "peer_legacy",
+      "upgrade_rejected",
+      "superseded",
+      "stale_replaced",
+      "planned_reconnect",
+    ],
   },
 );
 
@@ -1120,6 +1146,46 @@ export const storageCleanupBytes = counter(
   "byte",
 );
 
+export const versionSyncChecks = counter(
+  "version_sync.check",
+  "Client and peer version-sync handshake checks by surface, outcome, and mismatch reason.",
+  {
+    surface: [
+      "ws",
+      "ws_update",
+      "http",
+      "pairing",
+      "session",
+      "peer_in",
+      "peer_out",
+      "profile_sync",
+    ],
+    outcome: ["ok", "rejected", "dev_bypass", "update_only"],
+    reason: [
+      "none",
+      "client_version_required",
+      "client_below_min_version",
+      "client_outdated",
+      "server_outdated",
+      "peer_version_required",
+      "peer_below_min_version",
+      "local_below_min_version",
+      "peer_outdated",
+      "local_outdated",
+    ],
+    side: ["none", "client", "server", "peer", "local", "both"],
+  },
+);
+
+export const versionSyncMinSource = counter(
+  "version_sync.min_source",
+  "Minimum client version updates observed by policy source.",
+  {
+    source: ["cli", "policy", "desktop_feed", "remote_feed"],
+    outcome: ["ok", "failed"],
+  },
+);
+
 export type AnyFeatureMetric = FeatureMetric<Readonly<Record<string, Domain>>>;
 
 export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
@@ -1175,6 +1241,8 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   profileSyncCoverage,
   profileSyncDriftRepaired,
   profileSyncGrantRefreshGuard,
+  profileSyncConvergenceMs,
+  profileSyncSessionFallback,
   vaultLegacyReferencesCleared,
   vaultBrokerLifecycle,
   vaultBrokerOperations,
@@ -1202,6 +1270,8 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   storageAgyGcFamilies,
   storageAgyGcBytes,
   storageCleanupBytes,
+  versionSyncChecks,
+  versionSyncMinSource,
 ];
 
 const byName = new Map(FEATURE_METRICS.map((metric) => [metric.name, metric]));

@@ -291,7 +291,7 @@ const SupportedSpeechStatus = Schema.Struct({
   supportsModelLinking: Schema.optionalKey(Schema.Boolean),
   /**
    * The live `SPEECH_STREAM_PATH` socket reads `audioEncoding: "pcm16"` and `partialText: false` in
-   * its start message. Uploads are separate: the environment's `voicePcm16` capability covers them.
+   * its start message.
    */
   supportsStreamPcm16: Schema.optionalKey(Schema.Boolean),
   /** Preparing the selected model can share its load with a recording that starts meanwhile. */

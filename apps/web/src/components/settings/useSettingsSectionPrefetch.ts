@@ -3,7 +3,7 @@ import { useRouter } from "@tanstack/react-router";
 import { useContext } from "react";
 
 import { peerLinkEnvironment, usePeerLinkHosts } from "../../state/peerLinks";
-import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { serverEnvironment } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import type { SettingsPath } from "./settingsSearch";
@@ -41,7 +41,7 @@ export function useSettingsSectionPrefetch() {
     }
     if (to === "/settings/sync") {
       for (const entry of scope?.environments ?? []) {
-        if (entry.connection.phase !== "connected" || !offersProfileSync(entry.serverConfig)) {
+        if (entry.connection.phase !== "connected" || entry.serverConfig === null) {
           continue;
         }
         const input = { environmentId: entry.environmentId, input: {} };

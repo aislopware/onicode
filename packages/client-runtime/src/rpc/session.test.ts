@@ -147,10 +147,7 @@ const SERVER_CONFIG: ServerConfigType = {
       arch: "arm64",
     },
     serverVersion: "0.0.0-test",
-    capabilities: {
-      repositoryIdentity: true,
-      connectionProbe: true,
-    },
+    capabilities: {},
   },
   auth: {
     policy: "loopback",
@@ -195,21 +192,10 @@ const encodeDefect = Schema.encodeSync(Schema.Defect());
 const ENCODED_SERVER_CONFIG = encodeServerConfig(SERVER_CONFIG);
 const THEME_SERVER_CONFIG: ServerConfigType = {
   ...SERVER_CONFIG,
-  environment: {
-    ...SERVER_CONFIG.environment,
-    capabilities: {
-      ...SERVER_CONFIG.environment.capabilities,
-      environmentThemes: true,
-    },
-  },
 };
 const ENCODED_THEME_SERVER_CONFIG = encodeServerConfig(THEME_SERVER_CONFIG);
 const SOURCE_SERVER_CONFIG: ServerConfigType = {
   ...THEME_SERVER_CONFIG,
-  environment: {
-    ...THEME_SERVER_CONFIG.environment,
-    capabilities: { ...THEME_SERVER_CONFIG.environment.capabilities, usageLimitSources: true },
-  },
 };
 const PROVIDER = Schema.decodeSync(ServerProvider)({
   instanceId: "codex",

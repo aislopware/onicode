@@ -80,7 +80,7 @@ const withServer = Effect.fn("test.speech.withServer")(function* (
   const server = yield* HttpServer.HttpServer;
   const address = server.address as NetAddress.InetAddress;
   const host = address._tag === "InetAddressV6" ? "[::1]" : "127.0.0.1";
-  const url = `ws://${host}:${address.port}${SPEECH_STREAM_PATH}`;
+  const url = `ws://${host}:${address.port}${SPEECH_STREAM_PATH}?wsTicket=speech-ticket`;
   yield* Effect.promise(() => run(url));
 });
 
@@ -253,7 +253,7 @@ it.live("answers a failed session lookup as a server error, not a rejected crede
           new EnvironmentAuth.ServerAuthSessionCredentialValidationError({ cause: "db down" }),
         ),
     );
-    const response = yield* HttpClient.get(SPEECH_STREAM_PATH);
+    const response = yield* HttpClient.get(`${SPEECH_STREAM_PATH}?wsTicket=speech-ticket`);
     expect(response.status).toBe(500);
   }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
 );

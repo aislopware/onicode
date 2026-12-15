@@ -164,6 +164,10 @@
       "types": "./src/semver.ts",
       "import": "./src/semver.ts"
     },
+    "./versionSync": {
+      "types": "./src/versionSync.ts",
+      "import": "./src/versionSync.ts"
+    },
     "./Net": {
       "types": "./src/Net.ts",
       "import": "./src/Net.ts"

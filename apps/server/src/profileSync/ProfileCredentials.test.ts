@@ -402,7 +402,7 @@ describe("ProfileCredentials end-to-end sync", () => {
           expect(createdA.syncCredentials).toBe(true);
           expect((createdA.syncedCredentialCount ?? 0) > 0).toBe(true);
 
-          // Verify .oniprofile.enc backup excludes ALL credential (plus system member/profile) entries.
+          // Verify .oniprofile.enc backup excludes ALL credential (plus system member/profile & ephemeral member-digest) entries.
           const backupExport = yield* nodeA.sync.exportBackup({
             passphrase: "strong-backup-passphrase",
           });
@@ -410,7 +410,11 @@ describe("ProfileCredentials end-to-end sync", () => {
           const credEntriesA = allEntriesA.filter((e) => e.ns === "credential");
           const exportableEntriesA = allEntriesA.filter(
             (e) =>
-              e.deleted === 0 && e.ns !== "credential" && e.ns !== "member" && e.ns !== "profile",
+              e.deleted === 0 &&
+              e.ns !== "credential" &&
+              e.ns !== "member" &&
+              e.ns !== "profile" &&
+              e.ns !== "member-digest",
           );
           expect(credEntriesA.length).toBeGreaterThan(0);
           expect(backupExport.entryCount).toBe(exportableEntriesA.length);

@@ -3,7 +3,6 @@ import {
   AuthProvidersManageScope,
   type EnvironmentId,
   type ProjectId,
-  type ProviderInstanceConfig,
   type ProviderInstanceId,
   sessionGrantsScope,
   type ServerSettings,
@@ -102,28 +101,11 @@ export function resolveRemoteOperateAccess(input: {
   return sessionGrantsScope(input.session, AuthProvidersManageScope) ? "granted" : "denied";
 }
 
-/** Send providerInstances even when empty; omission preserves the stored map for older clients. */
-
-/** Older servers save an instance without the fields their schema lacks (e.g. `usageAccess`). */
-export function providerInstanceFieldsDropped(
-  sent: ProviderInstanceConfig,
-  saved: ProviderInstanceConfig | undefined,
-): boolean {
-  if (saved === undefined) return false;
-  return Object.entries(sent).some(
-    ([key, value]) =>
-      key !== "config" &&
-      value !== undefined &&
-      saved[key as keyof ProviderInstanceConfig] === undefined,
-  );
-}
-
 export function buildProviderInstanceOverridePatch(
   settings: Pick<ServerSettings, "projectSettingsOverrides">,
   projectIds: readonly ProjectId[],
   instanceId: ProviderInstanceId,
   value: boolean | undefined,
-  perKey: boolean,
 ): ServerSettingsPatch {
   return projectOverridesPatch(
     projectIds.map((projectId) => {
@@ -145,7 +127,6 @@ export function buildProviderInstanceOverridePatch(
             : { ...rest, providerInstances: instances },
       };
     }),
-    perKey,
   );
 }
 

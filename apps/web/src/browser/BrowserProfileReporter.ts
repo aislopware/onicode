@@ -24,8 +24,7 @@ export interface ProfileReport {
 /** Server-browser environments this client may operate, keyed by live RPC session generation. */
 const reportTargetsAtom = Atom.make((get) => {
   const targets = new Map<EnvironmentId, number>();
-  for (const [environmentId, config] of get(environmentPresentations.serverConfigsAtom)) {
-    if (!config.environment.capabilities.serverBrowser) continue;
+  for (const [environmentId] of get(environmentPresentations.serverConfigsAtom)) {
     const session = get(environmentSession.sessionStateAtom(environmentId));
     if (!sessionHasScope(session, AuthPreviewOperateScope)) continue;
     const sessionGeneration = get(environmentCatalog.sessionGenerationAtom(environmentId));

@@ -8,6 +8,7 @@ export * from "./acpRegistry.ts";
 export * from "./auth.ts";
 export * from "./agentSignIn.ts";
 export * from "./environment.ts";
+export * from "./versionSync.ts";
 export * from "./environmentHttp.ts";
 export * from "./desktopBootstrap.ts";
 export * from "./desktopBrowser.ts";

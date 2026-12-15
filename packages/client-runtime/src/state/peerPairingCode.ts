@@ -3,7 +3,7 @@
  * user's own session there, so a link card can be answered without fetching a code by hand.
  * It carries exactly what an agent sign-in with the chosen access needs.
  */
-import { type AuthMcpClientAccess, mcpClientScopes } from "@onicode/contracts";
+import type { AuthMcpClientAccess } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -39,8 +39,6 @@ const mintPeerPairingCode = Effect.fn("clientRuntime.state.mintPeerPairingCode")
   prepared: PreparedConnection,
   access: AuthMcpClientAccess,
 ): Effect.fn.Return<string, PeerPairingCodeError, HttpClient.HttpClient> {
-  // Servers without peer-link codes get a plain code scoped to the access, as before.
-  const bound = prepared.descriptor?.capabilities.peerLinkPairingCodes === true;
   const minted = yield* executeAuthenticatedEnvironmentHttpRequest({
     prepared,
     group: "auth",
@@ -50,9 +48,7 @@ const mintPeerPairingCode = Effect.fn("clientRuntime.state.mintPeerPairingCode")
     request: ({ client, headers }) =>
       client.pairingCredential({
         headers,
-        payload: bound
-          ? { label: PEER_PAIRING_CODE_LABEL, access, purpose: "peer-link" }
-          : { label: PEER_PAIRING_CODE_LABEL, scopes: mcpClientScopes(access) },
+        payload: { label: PEER_PAIRING_CODE_LABEL, access, purpose: "peer-link" },
       }),
   }).pipe(
     Effect.mapError(
@@ -67,7 +63,7 @@ const mintPeerPairingCode = Effect.fn("clientRuntime.state.mintPeerPairingCode")
         }),
     ),
   );
-  if (bound && (minted.purpose !== "peer-link" || minted.access !== access)) {
+  if (minted.purpose !== "peer-link" || minted.access !== access) {
     return yield* new PeerPairingCodeError({
       reason: "unavailable",
       cause: "The environment did not issue a peer-link code.",

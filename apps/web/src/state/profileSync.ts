@@ -1,18 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { issueWebSocketTicketWithFallback } from "@onicode/client-runtime/authorization";
 import { environmentEndpointUrl } from "@onicode/client-runtime/environment";
 import {
   environmentAtomList,
   environmentIdsKey,
 } from "@onicode/client-runtime/state/environment-atom-list";
 import { executeAuthenticatedEnvironmentHttpRequest } from "@onicode/client-runtime/state/environmentHttpAuth";
-import {
-  createProfileSyncEnvironmentAtoms,
-  offersProfilePipe,
-  offersProfileSync,
-} from "@onicode/client-runtime/state/profile-sync";
+import { createProfileSyncEnvironmentAtoms } from "@onicode/client-runtime/state/profile-sync";
 import { createEnvironmentCommand, runAtomCommand } from "@onicode/client-runtime/state/runtime";
 import {
+  CLIENT_VERSION_QUERY_PARAM,
   type EnvironmentId,
   type ProfileMemberId,
   type ProfileSyncAttentionItem,
@@ -20,6 +16,7 @@ import {
   type ProfileSyncPendingApproval,
   type ProfileSyncStatus,
 } from "@onicode/contracts";
+import { APP_VERSION } from "../branding";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -29,8 +26,6 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironments } from "./environments";
 import { environmentSession } from "./session";
-
-export { offersProfilePipe, offersProfileSync };
 
 export const profileSyncEnvironment = createProfileSyncEnvironmentAtoms(connectionAtomRuntime);
 
@@ -68,7 +63,7 @@ export function useHasJoinedSyncProfile(): boolean {
   const { environments } = useEnvironments();
   const syncEnvs = environments.filter(
     (environment) =>
-      environment.connection?.phase === "connected" && offersProfileSync(environment.serverConfig),
+      environment.connection?.phase === "connected" && environment.serverConfig !== null,
   );
   const profileIds = useAtomValue(
     profileSyncEnvironment.environmentProfileIdMapAtom(
@@ -117,7 +112,7 @@ export function useProfileSyncAttentionSummary(): {
   const { environments } = useEnvironments();
   const eligible = environments.filter(
     (environment) =>
-      environment.connection.phase === "connected" && offersProfileSync(environment.serverConfig),
+      environment.connection.phase === "connected" && environment.serverConfig !== null,
   );
   const key = environmentIdsKey(eligible.map((entry) => entry.environmentId));
   const statuses = useAtomValue(profileSyncStatusesAtom(key));
@@ -211,27 +206,21 @@ const mintProfilePipeUrlCommand = createEnvironmentCommand(connectionAtomRuntime
         registry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
       );
       if (prepared === null) return null;
-      const ticket = yield* issueWebSocketTicketWithFallback("profile-pipe", (use) =>
-        executeAuthenticatedEnvironmentHttpRequest({
-          prepared,
-          group: "auth",
-          method: "POST",
-          url: (urls) =>
-            use === undefined
-              ? urls.webSocketTicket()
-              : urls.webSocketTicketFor({ params: { use } }),
-          timeoutMs: PIPE_TICKET_TIMEOUT_MS,
-          request: ({ client, headers }) =>
-            use === undefined
-              ? client.webSocketTicket({ headers })
-              : client.webSocketTicketFor({ headers, params: { use } }),
-        }),
-      );
+      const ticket = yield* executeAuthenticatedEnvironmentHttpRequest({
+        prepared,
+        group: "auth",
+        method: "POST",
+        url: (urls) => urls.webSocketTicketFor({ params: { use: "profile-pipe" } }),
+        timeoutMs: PIPE_TICKET_TIMEOUT_MS,
+        request: ({ client, headers }) =>
+          client.webSocketTicketFor({ headers, params: { use: "profile-pipe" } }),
+      });
       const url = new URL(
         environmentEndpointUrl(prepared.httpBaseUrl, "/profile-sync/pipe").replace(/^http/, "ws"),
       );
       url.searchParams.set("peerMemberId", input.peerMemberId);
       url.searchParams.set("wsTicket", Redacted.value(ticket.ticket));
+      url.searchParams.set(CLIENT_VERSION_QUERY_PARAM, APP_VERSION);
       return url.toString();
     },
     Effect.orElseSucceed(() => null),

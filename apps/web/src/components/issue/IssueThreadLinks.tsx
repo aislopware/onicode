@@ -54,10 +54,7 @@ export function IssueThreadLinks({
   const gt = useGT();
   const thread = useQuietThreadShell(threadRef?.environmentId === environmentId ? threadRef : null);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const listsThreads = useServerConfig(
-    environmentId,
-    (config) => config?.environment.capabilities.issueLinkedThreads === true,
-  );
+  const listsThreads = useServerConfig(environmentId, (config) => config != null);
   const link = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
   const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: false });
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);

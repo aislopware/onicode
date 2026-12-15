@@ -62,19 +62,17 @@ export function IssueTrackerSection(props: { readonly environments: readonly Set
   const gt = useGT();
   return (
     <>
-      {props.environments.map((environment) =>
-        environment.serverConfig.environment.capabilities.issues === true ? (
-          <EnvironmentTrackers
-            key={environment.environmentId}
-            environment={environment}
-            title={
-              props.environments.length > 1
-                ? gt`Issue trackers · ${{ environment: environment.label }}`
-                : gt`Issue trackers`
-            }
-          />
-        ) : null,
-      )}
+      {props.environments.map((environment) => (
+        <EnvironmentTrackers
+          key={environment.environmentId}
+          environment={environment}
+          title={
+            props.environments.length > 1
+              ? gt`Issue trackers · ${{ environment: environment.label }}`
+              : gt`Issue trackers`
+          }
+        />
+      ))}
     </>
   );
 }

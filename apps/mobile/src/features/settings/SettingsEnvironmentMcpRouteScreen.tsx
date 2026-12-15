@@ -107,7 +107,6 @@ function UseInAnotherApp({ environmentId }: { readonly environmentId: Environmen
   const { presentation } = useEnvironmentPresentation(environmentId);
   const label = presentation?.entry.target.label ?? "Onicode";
   const connected = presentation?.connection.phase === "connected";
-  const supported = presentation?.serverConfig?.environment.capabilities.webhookSchedules === true;
   return (
     <SettingsScreen title={gt`Use in another app`}>
       <ScreenScrollView
@@ -120,10 +119,6 @@ function UseInAnotherApp({ environmentId }: { readonly environmentId: Environmen
         {!connected ? (
           <Text className="px-2 text-base text-foreground-muted">
             <T>Connect to the environment first.</T>
-          </Text>
-        ) : !supported ? (
-          <Text className="px-2 text-base text-foreground-muted">
-            <T>Update Onicode on this environment to use it from other apps.</T>
           </Text>
         ) : (
           <McpSetup environmentId={environmentId} environmentLabel={label} />
@@ -584,7 +579,7 @@ function ConnectedAgentRow(props: {
       ? gt`Added ${{ time: formatTime(DateTime.formatIso(session.issuedAt)) }}`
       : gt`Last connected ${{ time: formatTime(DateTime.formatIso(session.lastConnectedAt)) }}`;
   // Older clients read the few scopes they know; the whole grant is in permissions.
-  const scopes = session.permissions ?? session.scopes;
+  const scopes = session.scopes;
   const level = agentSessionAccess(scopes);
   const accessText =
     level === "read-only"

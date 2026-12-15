@@ -39,14 +39,12 @@ import {
   TextGeneratorConfig,
   UsageLimitSourceConfig,
   UsageLimitSourceId,
-  globalIdleCompaction,
   isManagedDriverAllowed,
   isManagedSettingPath,
   managedCapabilityDenial,
   managedSyncMaxPluginBundleBytes,
   requiredScopesForProfileSyncApproval,
   resolveProviderInstanceEnabled,
-  withIdleCompaction,
 } from "@onicode/contracts";
 import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
 import { resolveClampedProjectProviderInstanceEnabled } from "@onicode/shared/projectSettings";
@@ -572,6 +570,11 @@ export function evaluateProjectionDetailed(
 
   // Schedule entries (both live and tombstone) are strictly single-writer by their owner member.
   if (entry.ns === "schedule" && !hasValidScheduleOwnership(entry, payload)) {
+    return { held: "unsupported_schema", execHash: null, autoAcceptedSkillUpdate: false };
+  }
+
+  // Member digest entries are strictly single-writer by their own member ID.
+  if (entry.ns === "member-digest" && entry.key !== entry.originMemberId) {
     return { held: "unsupported_schema", execHash: null, autoAcceptedSkillUpdate: false };
   }
 
@@ -1311,11 +1314,6 @@ export function splitServerSettingsForSync(
       if (settings.githubStarPromptDismissed === true) {
         items.push({ ns: "settings", key, payload: true });
       }
-      continue;
-    }
-
-    if (key === "compactIdleThreads") {
-      // Derived from idleCompaction; synced atomically through idleCompaction.
       continue;
     }
 
@@ -2587,15 +2585,6 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             }
             if (workingSettings !== null) {
               workingSettings[entry.key] = validated;
-              if (entry.key === "idleCompaction" && typeof validated === "string") {
-                Object.assign(
-                  workingSettings,
-                  withIdleCompaction(
-                    workingSettings as unknown as ServerSettings,
-                    validated as NonNullable<ServerSettings["idleCompaction"]>,
-                  ),
-                );
-              }
             }
             settingsMutated = true;
             if (providerPoolsDeferred) {
@@ -3871,8 +3860,6 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             continue;
           }
           if (presentSettingKeys.has(key)) continue;
-          // `compactIdleThreads` is derived from `idleCompaction`; don't clobber an explicit idleCompaction.
-          if (key === "compactIdleThreads" && presentSettingKeys.has("idleCompaction")) continue;
           if (overrides.has(`settings/${key}`)) continue;
           if (
             input.managedPolicySummary !== undefined &&
@@ -3881,10 +3868,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             continue;
           }
           const typedKey = key as keyof ServerSettings;
-          const defaultVal =
-            key === "idleCompaction"
-              ? globalIdleCompaction(DEFAULT_SERVER_SETTINGS)
-              : DEFAULT_SERVER_SETTINGS[typedKey];
+          const defaultVal = DEFAULT_SERVER_SETTINGS[typedKey];
           if (!Equal.equals(nextSettings[typedKey], defaultVal)) {
             if (
               (key === "providerPools" ||

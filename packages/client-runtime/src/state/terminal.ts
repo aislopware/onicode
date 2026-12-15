@@ -197,7 +197,6 @@ export function createTerminalEnvironmentAtoms<R, E>(
             ...input,
             maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
             ...incrementalCursor(latest),
-            supportsSnapshotSequenceState: true,
           }),
           (makeInput) => subscribeDynamicWithInput(WS_METHODS.terminalObserve, makeInput),
         );
@@ -238,7 +237,6 @@ export function createTerminalEnvironmentAtoms<R, E>(
             ...(replied ? { resume: true } : {}),
             ...incrementalCursor(latest),
             maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-            supportsSnapshotSequenceState: true,
           }),
           (makeInput) => subscribeDynamicWithInput(WS_METHODS.terminalAttach, makeInput),
           {

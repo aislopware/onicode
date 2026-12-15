@@ -4,6 +4,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import packageJson from "../package.json" with { type: "json" };
 import { assert, it } from "@effect/vitest";
 import * as AcpRegistryRuntimeCoordinator from "@onicode/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@onicode/provider-acp-registry/server/AcpRegistrySupport";
@@ -15,6 +16,8 @@ import {
   AuthSessionId,
   CheckpointId,
   CheckpointScopeId,
+  CLIENT_VERSION_HEADER,
+  CLIENT_VERSION_QUERY_PARAM,
   CommandId,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
@@ -319,7 +322,6 @@ const CLIENT_SERVER_CONFIG_OPT_INS = {
   sparseSettings: true,
   settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
   environmentThemes: true,
-  longThemeCss: true,
   usageLimitSources: true,
   hostPressure: true,
   usageLimitsCommand: true,
@@ -1523,16 +1525,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
             platform: { os: "linux", arch: "x64", machine: "server" },
             serverVersion: "0.1.14",
             orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-            capabilities: {
-              repositoryIdentity: true,
-              connectionProbe: true,
-              pullRequests: true,
-              commandOutputStreaming: true,
-              shellThreadFamilies: true,
-              shellOlderSettled: true,
-              providerWorkspaceSnapshotsOnDemand: true,
-              environmentThemes: true,
-            },
+            capabilities: {},
           }),
         }),
         Layer.mock(EnvironmentAuth.EnvironmentAuth)({
@@ -1540,7 +1533,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
             Effect.succeed({
               policy: "loopback",
               bootstrapMethods: [],
-              sessionMethods: ["bearer-access-token"],
             }),
           authenticateWebSocketUpgrade: () =>
             Effect.succeed({
@@ -1605,7 +1597,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         label: "wire-benchmark-env",
         platform: { os: "linux" as const, arch: "x64" as const },
         serverVersion: "0.0.0-benchmark",
-        capabilities: { repositoryIdentity: true },
+        capabilities: {},
       };
       yield* lifecycleEvents.publish({
         version: 1,
@@ -1684,7 +1676,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const address = Context.get(server, HttpServer.HttpServer).address;
       if (!("port" in address)) return yield* Effect.die("Expected TCP server");
       const base = `http://127.0.0.1:${address.port}`;
-      const wsUrl = `${base.replace("http:", "ws:")}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`;
+      const wsUrl = `${base.replace("http:", "ws:")}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=${encodeURIComponent(packageJson.version)}`;
 
       const httpGet = (
         route: string,
@@ -1695,6 +1687,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           acceptEncoding,
           headers: {
             [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+            [CLIENT_VERSION_HEADER]: packageJson.version,
             ...headers,
           },
         }).pipe(Effect.orDie);

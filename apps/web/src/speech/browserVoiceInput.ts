@@ -59,10 +59,8 @@ export function createBrowserVoiceInputPlatform(input: {
       try {
         const response = await fetch(uri, { signal: transcriptionSignal });
         const recording = await response.arrayBuffer();
-        // PCM16 halves the upload; older environments only take the recorder's Float32.
-        const pcm = input.prepared.descriptor?.capabilities.voicePcm16
-          ? { s16le: encodeSpeechPcm16(new Float32Array(recording)) }
-          : new Uint8Array(recording);
+        // PCM16 halves the upload size vs raw Float32 from the browser recorder.
+        const pcm = { s16le: encodeSpeechPcm16(new Float32Array(recording)) };
         const result = await runEnvironmentSpeech(
           input.cloudProvider
             ? transcribeCloudPcm(

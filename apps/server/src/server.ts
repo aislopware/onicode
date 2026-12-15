@@ -41,6 +41,7 @@ import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as KeepAwake from "./background/KeepAwake.ts";
 import { saveUptime } from "./environment/alwaysOn.ts";
 import * as ServerConfig from "./config.ts";
+import * as ServerVersionPolicy from "./versionPolicy.ts";
 import packageJson from "../package.json" with { type: "json" };
 import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -947,6 +948,16 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
       Effect.asVoid,
       Effect.forkScoped,
     );
+
+    // Keep member/<self>/self origins and capabilities fresh as Tailscale/LAN interfaces change.
+    yield* Effect.sleep(Duration.seconds(5)).pipe(
+      Effect.andThen(
+        profileSync
+          .refreshSelfOrigins({ fullResolve: true })
+          .pipe(Effect.ignore, Effect.repeat(Schedule.spaced(Duration.seconds(30))), Effect.asVoid),
+      ),
+      Effect.forkScoped,
+    );
   }),
 );
 
@@ -1180,7 +1191,13 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
   Layer.provide(OniProjectFileLoader.layer),
 );
 
+const layerServerVersionPolicy = ServerVersionPolicy.layer.pipe(
+  Layer.provide(ManagedPolicy.layer),
+  Layer.provide(layerDesktopTelemetryReceiver),
+);
+
 const layerServerEnvironment = ServerEnvironment.layer.pipe(
+  Layer.provide(layerServerVersionPolicy),
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(layerServerSettings),
 );
@@ -1529,6 +1546,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerRepositoryIdentityResolver),
   Layer.provideMerge(CodexManagedTokenBroker.layer),
   Layer.provideMerge(layerServerEnvironment),
+  Layer.provideMerge(layerServerVersionPolicy),
   // Agent sign-ins: begun over HTTP, answered over WebSocket, one instance for both.
   Layer.provideMerge(McpOAuth.layer),
   Layer.provideMerge(layerAuth),
@@ -1593,7 +1611,9 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     ServerHttp.layerProfileSyncRoute,
+    ServerHttp.layerProfileSyncPersistentRoute,
     ServerHttp.layerProfilePipeRoute,
+    ServerHttp.layerProfileSyncVouchExchangeRoute,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,

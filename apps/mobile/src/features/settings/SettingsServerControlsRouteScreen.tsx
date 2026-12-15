@@ -58,7 +58,6 @@ import {
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
-  offersProfileSync,
   profileSyncEnvironment,
   profileSyncMachineOverridesListAtom,
 } from "../../state/profileSync";
@@ -379,9 +378,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     selectedTargets,
     projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
   );
-  const profileSyncIds = selectedTargets
-    .filter((target) => offersProfileSync(target.serverConfig))
-    .map((target) => target.environmentId);
+  const profileSyncIds = selectedTargets.map((target) => target.environmentId);
   const rawProfileIds = useAtomValue(
     profileSyncEnvironment.environmentProfileIdMapAtom(profileSyncIds),
   );
@@ -795,14 +792,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
 
             {props.page === "maintenance" ? (
               <>
-                {!projectSelected ? (
-                  <DatabaseStorageNotice
-                    targets={selectedTargets.filter(
-                      (target) =>
-                        target.serverConfig.environment.capabilities.databaseStorage === true,
-                    )}
-                  />
-                ) : null}
+                {!projectSelected ? <DatabaseStorageNotice targets={selectedTargets} /> : null}
                 {!projectSelected ? (
                   <SettingsSection title={gt`Manage environments`}>
                     {selectedTargets.map((target) => (

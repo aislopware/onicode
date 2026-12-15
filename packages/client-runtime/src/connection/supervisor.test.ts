@@ -115,7 +115,7 @@ const LAN_ENTRY: ConnectionCatalogEntry = {
 };
 
 const PROBE_CAPABLE_CONFIG = {
-  environment: { capabilities: { connectionProbe: true } },
+  environment: { capabilities: {} },
 } as ServerConfig;
 
 function preparedFor(target: ConnectionTarget): PreparedConnection {

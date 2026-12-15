@@ -27,7 +27,7 @@ const trueAtom = Atom.make(true);
 const presentationAtom = Atom.make({
   serverConfig: {
     profileId: null as ProfileId | null,
-    environment: { capabilities: { profileSync: true } },
+    environment: { capabilities: {} },
   },
 });
 
@@ -41,7 +41,6 @@ const mockProviders = vi.hoisted(() => ({
 const mockInstructions = vi.hoisted(() => ({
   readData: null as InstructionsReadResult | null,
   profileId: null as ProfileId | null,
-  offersSync: true,
   writeShared: vi.fn(),
   writeLocal: vi.fn(),
   repoBindings: [] as ReadonlyArray<{
@@ -126,7 +125,6 @@ vi.mock("../../state/use-atom-command", () => ({
 }));
 
 vi.mock("../../state/profileSync", () => ({
-  offersProfileSync: () => mockInstructions.offersSync,
   profileSyncMachineOverridesListAtom: () =>
     Atom.make([AsyncResult.success({ overrides: mockInstructions.machineOverrides })]),
   repoBindingsListAtom: () =>
@@ -160,7 +158,7 @@ function makeEnvironment(
       ...(managedPolicy ? { managedPolicy } : {}),
       environment: {
         platform: "darwin" as const,
-        capabilities: { profileSync: true },
+        capabilities: {},
       },
     } as never,
   };
@@ -582,7 +580,6 @@ describe("ShareSectionsDialog", () => {
 
 describe("TieredInstructionsEditors", () => {
   it("renders empty All my machines editor and Share sections button on a joined profile even when data.shared is undefined", async () => {
-    mockInstructions.offersSync = true;
     mockInstructions.profileId = profileId;
     mockInstructions.readData = {
       environment: {
@@ -745,7 +742,6 @@ describe("TieredInstructionsEditors", () => {
 
   it("renders empty This repo, all machines editor for bound checkouts on a joined profile and hides synced editors when unjoined", async () => {
     const repoProjectId = ProjectId.make("proj-repo");
-    mockInstructions.offersSync = true;
     mockInstructions.profileId = profileId;
     mockInstructions.readData = {
       environment: {

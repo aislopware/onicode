@@ -310,36 +310,6 @@ export function createIssueEnvironmentAtoms<R, E>(
     collectWhile: () => true,
     runAll: Effect.fnUntraced(function* (entries) {
       const { session, supervisor } = entries[0].request;
-      // Mounted badges can reconnect before the sidebar sees the replacement server's config.
-      const config = yield* Effect.exit(session.initialConfig);
-      if (Exit.isFailure(config)) {
-        const unavailable = Exit.map(config, () => null);
-        for (const entry of entries) entry.completeUnsafe(unavailable);
-        return;
-      }
-      if (config.value.environment.capabilities.gitLabIssueSummaries !== true) {
-        if (config.value.environment.capabilities.issueSummaries !== true) {
-          const unavailable = Exit.succeed(null);
-          for (const entry of entries) entry.completeUnsafe(unavailable);
-          return;
-        }
-        yield* Effect.forEach(
-          entries,
-          Effect.fnUntraced(function* (entry) {
-            const result = yield* requestInSession(
-              session,
-              WS_METHODS.issuesSummary,
-              entry.request.ref,
-            ).pipe(
-              Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-              Effect.exit,
-            );
-            entry.completeUnsafe(result);
-          }),
-          { concurrency: 8, discard: true },
-        );
-        return;
-      }
       // Short-circuit keys that would fail IssueSummariesInput validation so one malformed key
       // cannot reject the rest of the 64-key batch.
       const validEntries: Array<{
@@ -389,8 +359,7 @@ export function createIssueEnvironmentAtoms<R, E>(
   const ISSUE_SUMMARY_STALE_TIME_MS = 30_000;
   /**
    * An issue's live summary, without its conversation. GitLab reads batch per project and session
-   * when the server supports `issues.summaries`; other trackers and older Onicode servers use
-   * `issues.summary`.
+   * via `issues.summaries`; other trackers use `issues.summary`.
    */
   const summary = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:summary",
@@ -404,8 +373,6 @@ export function createIssueEnvironmentAtoms<R, E>(
           resolver,
         );
       }
-      const config = yield* session.initialConfig;
-      if (config.environment.capabilities.issueSummaries !== true) return null;
       return yield* requestInSession(session, WS_METHODS.issuesSummary, ref);
     }),
   });

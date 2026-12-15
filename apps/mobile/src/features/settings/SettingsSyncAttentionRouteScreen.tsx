@@ -30,7 +30,7 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { environmentPresentations } from "../../state/presentation";
-import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -54,11 +54,10 @@ export function SettingsSyncAttentionRouteScreen({
   const environmentMenu = useSettingsEnvironmentMenu();
   const filter = useSettingsEnvironmentFilter();
   const pinnedId = route.params?.environmentId;
-  const targets = (
+  const targets =
     pinnedId !== undefined
       ? filter.availableTargets.filter((target) => target.environmentId === pinnedId)
-      : filter.selectedTargets
-  ).filter((target) => offersProfileSync(target.serverConfig));
+      : filter.selectedTargets;
 
   return (
     <SettingsScreen

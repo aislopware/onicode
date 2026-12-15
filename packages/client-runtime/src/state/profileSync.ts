@@ -17,22 +17,6 @@ export interface EnvironmentProfileInfo {
   readonly syncCredentials: boolean;
 }
 
-/** Whether an environment supports cross-environment Profile Sync. */
-export const offersProfileSync = (
-  config:
-    | { readonly environment: { readonly capabilities: { readonly profileSync?: boolean } } }
-    | null
-    | undefined,
-): boolean => config?.environment.capabilities.profileSync === true;
-
-/** Whether an environment serves the authenticated `/profile-sync/pipe` relay endpoint. */
-export const offersProfilePipe = (
-  config:
-    | { readonly environment: { readonly capabilities: { readonly profilePipe?: boolean } } }
-    | null
-    | undefined,
-): boolean => config?.environment.capabilities.profilePipe === true;
-
 /**
  * Profile Sync, sticky repo bindings, workflow local trigger controls, and remote schedule
  * replicas per environment. Every mutating RPC is wrapped with `createEnvironmentRpcCommand`
@@ -84,6 +68,11 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
   const remoteSchedules = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:scheduled-tasks:remote",
     tag: WS_METHODS.scheduledTasksListRemote,
+    staleTimeMs: 10_000,
+  });
+  const memberDigests = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:profile-sync:member-digests",
+    tag: WS_METHODS.profileSyncListMemberDigests,
     staleTimeMs: 10_000,
   });
 
@@ -141,6 +130,7 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
       registry.refresh(pendingApprovals({ environmentId, input: {} }));
       registry.refresh(attention({ environmentId, input: {} }));
       registry.refresh(machineOverrides({ environmentId, input: {} }));
+      registry.refresh(memberDigests({ environmentId, input: {} }));
     });
 
   const refreshApprovals = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
@@ -171,6 +161,7 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
     repoBindings,
     workflowControlState,
     remoteSchedules,
+    memberDigests,
     profileSyncStatusAtom: status,
     profileSyncMembersAtom: members,
     profileSyncPendingApprovalsAtom: pendingApprovals,
@@ -310,6 +301,22 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
         Effect.sync(() => {
           registry.refresh(status({ environmentId, input: {} }));
         }),
+    }),
+    readClientPrefsV2: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:profile-sync:read-client-prefs-v2",
+      tag: WS_METHODS.profileSyncReadClientPrefsV2,
+    }),
+    writeClientPrefsV2: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:profile-sync:write-client-prefs-v2",
+      tag: WS_METHODS.profileSyncWriteClientPrefsV2,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => {
+          registry.refresh(status({ environmentId, input: {} }));
+        }),
+    }),
+    vouchClientSession: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:profile-sync:vouch-client-session",
+      tag: WS_METHODS.profileSyncVouchClientSession,
     }),
     configureRelay: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:profile-sync:configure-relay",

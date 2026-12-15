@@ -134,8 +134,6 @@ vi.mock(import("~/state/session"), async (importOriginal) => {
       auth: {
         policy: "remote-reachable",
         bootstrapMethods: ["one-time-token"],
-        sessionMethods: ["bearer-access-token"],
-        sessionCookieName: "oni_session",
       },
     } as const satisfies AuthSessionState),
   );

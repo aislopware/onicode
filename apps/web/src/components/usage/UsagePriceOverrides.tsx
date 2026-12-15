@@ -61,10 +61,7 @@ const priceTargetsAtom = Atom.make((get): readonly UsagePriceTarget[] =>
       environmentId,
       label: environment.entry.target.label,
       prices: settings?.usagePriceOverrides ?? null,
-      aliases:
-        environment.serverConfig?.environment.capabilities.usageModelAliases === true
-          ? (settings?.usageModelAliases ?? null)
-          : null,
+      aliases: settings?.usageModelAliases ?? null,
       unavailable:
         environment.connection.phase !== "connected"
           ? msg("Offline")

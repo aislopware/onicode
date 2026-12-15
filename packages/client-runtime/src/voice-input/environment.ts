@@ -1,9 +1,5 @@
 import type { SpeechSynthesisProvider, SpeechSynthesisRequest } from "@onicode/contracts";
-import {
-  encodeSpeechPcmRequest,
-  speechPcm16ToFloat32,
-  type SpeechPcm,
-} from "@onicode/shared/speech";
+import { encodeSpeechPcmRequest, type SpeechPcm } from "@onicode/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -201,12 +197,6 @@ export const getOpenRouterSignInStatus = (prepared: PreparedConnection, state: s
     run: ({ client, headers }) => client.openRouterSignInStatus({ headers, payload: { state } }),
   });
 
-// Older servers read only Float32, so 16-bit PCM is widened for them before upload.
-const uploadablePcm = (prepared: PreparedConnection, pcm: SpeechPcm) =>
-  "s16le" in pcm && prepared.descriptor?.capabilities.voicePcm16 !== true
-    ? speechPcm16ToFloat32(pcm.s16le)
-    : pcm;
-
 export const transcribeCloudPcm = (
   prepared: PreparedConnection,
   provider: CloudSpeechProvider,
@@ -228,7 +218,7 @@ export const transcribeCloudPcm = (
         headers,
         params: { provider },
         query,
-        payload: encodeSpeechPcmRequest(uploadablePcm(prepared, pcm), options),
+        payload: encodeSpeechPcmRequest(pcm, options),
       }),
   }).pipe(
     Effect.mapError((error) =>
@@ -346,7 +336,7 @@ export const transcribeEnvironmentPcm = (
     run: ({ client, headers }) =>
       client.transcribe({
         headers,
-        payload: encodeSpeechPcmRequest(uploadablePcm(prepared, pcm), options),
+        payload: encodeSpeechPcmRequest(pcm, options),
       }),
   });
 

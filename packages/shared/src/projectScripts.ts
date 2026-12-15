@@ -2,10 +2,7 @@ import type { ProjectId, ProjectScript, ServerSettings } from "@onicode/contract
 
 type ProjectScriptSettings = Pick<
   ServerSettings,
-  | "defaultProjectScripts"
-  | "projectScriptOverrides"
-  | "projectSettingsOverrides"
-  | "projectSettingsFolded"
+  "defaultProjectScripts" | "projectSettingsOverrides" | "projectSettingsFolded"
 >;
 
 export function resolveProjectScripts(
@@ -15,9 +12,7 @@ export function resolveProjectScripts(
   const override = settings.projectSettingsOverrides[project.id]?.defaultProjectScripts;
   if (override !== undefined) return override;
   if (settings.projectSettingsFolded) return settings.defaultProjectScripts;
-  const legacy = settings.projectScriptOverrides[project.id];
-  if (legacy === null) return settings.defaultProjectScripts;
-  return legacy ?? (project.scripts.length > 0 ? project.scripts : settings.defaultProjectScripts);
+  return project.scripts.length > 0 ? project.scripts : settings.defaultProjectScripts;
 }
 
 interface ProjectScriptRuntimeEnvInput {

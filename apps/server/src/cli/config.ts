@@ -10,7 +10,7 @@ import {
   noPersistedServerObservabilitySettings,
   parsePersistedServerObservabilitySettings,
 } from "@onicode/shared/serverSettings";
-import { DesktopBackendBootstrap, PortSchema } from "@onicode/contracts";
+import { DesktopBackendBootstrap, PortSchema, SemverVersionString } from "@onicode/contracts";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -54,6 +54,19 @@ export const baseDirFlag = Flag.String("base-dir").pipe(
 const devFlag = Flag.Boolean("dev").pipe(
   Flag.withDescription(
     "Run as a development server from a checkout: dev state directory and dev-only providers (equivalent to ONICODE_DEV).",
+  ),
+  Flag.optional,
+);
+const minClientVersionFlag = Flag.String("min-client-version").pipe(
+  Flag.withSchema(SemverVersionString),
+  Flag.withDescription(
+    "Minimum Onicode client version allowed to connect (equivalent to ONICODE_MIN_CLIENT_VERSION).",
+  ),
+  Flag.optional,
+);
+const allowVersionMismatchFlag = Flag.Boolean("allow-version-mismatch").pipe(
+  Flag.withDescription(
+    "Dev-only: allow clients and peers with mismatched versions to connect (requires --dev; equivalent to ONICODE_ALLOW_VERSION_MISMATCH).",
   ),
   Flag.optional,
 );
@@ -146,6 +159,14 @@ const EnvServerConfig = Config.all({
   host: Config.String("ONICODE_HOST").pipe(Config.option, Config.map(Option.getOrUndefined)),
   oniHome: Config.String("ONICODE_HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
   dev: Config.Boolean("ONICODE_DEV").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  minClientVersion: Config.schema(SemverVersionString, "ONICODE_MIN_CLIENT_VERSION").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
+  allowVersionMismatch: Config.Boolean("ONICODE_ALLOW_VERSION_MISMATCH").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
   bootstrapFd: Config.Int("ONICODE_BOOTSTRAP_FD").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
@@ -180,6 +201,8 @@ export interface CliServerFlags {
   readonly baseDir: Option.Option<string>;
   readonly cwd: Option.Option<string>;
   readonly dev: Option.Option<boolean>;
+  readonly minClientVersion: Option.Option<string>;
+  readonly allowVersionMismatch: Option.Option<boolean>;
   readonly bootstrapFd: Option.Option<number>;
   readonly autoBootstrapProjectFromCwd: Option.Option<boolean>;
   readonly logWebSocketEvents: Option.Option<boolean>;
@@ -215,6 +238,8 @@ export const sharedServerCommandFlags = {
     Argument.optional,
   ),
   dev: devFlag,
+  minClientVersion: minClientVersionFlag,
+  allowVersionMismatch: allowVersionMismatchFlag,
   bootstrapFd: bootstrapFdFlag,
   autoBootstrapProjectFromCwd: autoBootstrapProjectFromCwdFlag,
   logWebSocketEvents: logWebSocketEventsFlag,
@@ -241,7 +266,8 @@ const loadPersistedObservabilitySettings = Effect.fn(function* (settingsPath: st
 });
 
 export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(function* (
-  flags: CliServerFlags,
+  flags: Omit<CliServerFlags, "minClientVersion" | "allowVersionMismatch"> &
+    Partial<Pick<CliServerFlags, "minClientVersion" | "allowVersionMismatch">>,
   cliLogLevel: Option.Option<LogLevel.LogLevel>,
   options?: {
     readonly forceAutoBootstrapProjectFromCwd?: boolean;
@@ -265,6 +291,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     baseDir: flags.baseDir ?? Option.none(),
     cwd: flags.cwd ?? Option.none(),
     dev: flags.dev ?? Option.none(),
+    minClientVersion: flags.minClientVersion ?? Option.none(),
+    allowVersionMismatch: flags.allowVersionMismatch ?? Option.none(),
     bootstrapFd: flags.bootstrapFd ?? Option.none(),
     autoBootstrapProjectFromCwd: flags.autoBootstrapProjectFromCwd ?? Option.none(),
     logWebSocketEvents: flags.logWebSocketEvents ?? Option.none(),
@@ -293,6 +321,25 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     resolveOptionPrecedence(normalizedFlags.dev, Option.fromUndefinedOr(env.dev)),
     () => false,
   );
+  const minClientVersion = Option.getOrUndefined(
+    resolveOptionPrecedence(
+      normalizedFlags.minClientVersion,
+      Option.fromUndefinedOr(env.minClientVersion),
+    ),
+  );
+  const allowVersionMismatchRequested = Option.getOrElse(
+    resolveOptionPrecedence(
+      normalizedFlags.allowVersionMismatch,
+      Option.fromUndefinedOr(env.allowVersionMismatch),
+    ),
+    () => false,
+  );
+  if (allowVersionMismatchRequested && !dev) {
+    yield* Effect.logWarning(
+      "Ignoring --allow-version-mismatch / ONICODE_ALLOW_VERSION_MISMATCH because --dev mode is not enabled.",
+    );
+  }
+  const allowVersionMismatch = dev && allowVersionMismatchRequested;
   const explicitBaseDir = resolveOptionPrecedence(
     normalizedFlags.baseDir,
     Option.fromUndefinedOr(env.oniHome),
@@ -496,6 +543,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     ...(privateNetworkOnly ? { privateNetworkOnly } : {}),
     ...(tailnetOnly ? { tailnetOnly } : {}),
     dev,
+    ...(minClientVersion === undefined ? {} : { minClientVersion }),
+    ...(allowVersionMismatch ? { allowVersionMismatch } : {}),
     desktopBootstrapToken,
     ...(desktopBootstrapSecret === undefined ? {} : { desktopBootstrapSecret }),
     ...(desktopReadinessSecret === undefined ? {} : { desktopReadinessSecret }),
@@ -531,6 +580,8 @@ export const resolveCliAuthConfig = (
       baseDir: flags.baseDir,
       cwd: Option.none(),
       dev: flags.dev ?? Option.none(),
+      minClientVersion: Option.none(),
+      allowVersionMismatch: Option.none(),
       bootstrapFd: Option.none(),
       autoBootstrapProjectFromCwd: Option.none(),
       logWebSocketEvents: Option.none(),

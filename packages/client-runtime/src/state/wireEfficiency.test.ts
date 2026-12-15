@@ -34,7 +34,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   type PullRequestRef,
-  type PullRequestRefreshSignal,
+  type PullRequestRefreshEvent,
   type PullRequestSubscribeRefreshesInput,
   type PullRequestSummary,
   type ReviewDiffPreviewInput,
@@ -141,15 +141,12 @@ const BASE_SERVER_CONFIG: ServerConfigType = {
     platform: { os: "darwin", arch: "arm64" },
     serverVersion: "0.0.0-test",
     capabilities: {
-      repositoryIdentity: true,
-      connectionProbe: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   },
   auth: {
     policy: "loopback",
     bootstrapMethods: ["one-time-token"],
-    sessionMethods: ["bearer-access-token"],
   },
   cwd: "/workspace/wire-efficiency",
   keybindingsConfigPath: "/workspace/wire-efficiency/keybindings.json",
@@ -833,7 +830,7 @@ const measureClientStreamAcks = Effect.fn("WireEfficiency.measureClientStreamAck
 
   const received = yield* Queue.unbounded<number>();
   const streamFiber = yield* session.client[WS_METHODS.pullRequestsSubscribeRefreshes]({}).pipe(
-    Stream.runForEach((value) => Queue.offer(received, value as number)),
+    Stream.runForEach((value) => Queue.offer(received, value.revision)),
     Effect.forkChild,
   );
   const streamRequest = yield* awaitSocketRequest(
@@ -847,7 +844,7 @@ const measureClientStreamAcks = Effect.fn("WireEfficiency.measureClientStreamAck
       encodeJson({
         _tag: "Chunk",
         requestId: streamRequest.id,
-        values: [index],
+        values: [{ revision: index }],
       }),
     );
     const value = yield* Queue.take(received);
@@ -961,8 +958,7 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
   const prNumbers = [101, 102, 103, 104] as const;
   const readsByNumber = new Map<number, number>(prNumbers.map((n) => [n, 0]));
   const pr101Refreshed = yield* Deferred.make<void>();
-  const refreshQueue = yield* Queue.unbounded<PullRequestRefreshSignal>();
-  let subscribedWithScoped = false;
+  const refreshQueue = yield* Queue.unbounded<PullRequestRefreshEvent>();
 
   const makeSummary = (number: number): PullRequestSummary => ({
     provider: SourceControlProviderKind.make("github"),
@@ -988,10 +984,8 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
         }
         return makeSummary(input.number);
       }),
-    [WS_METHODS.pullRequestsSubscribeRefreshes]: (input: PullRequestSubscribeRefreshesInput) => {
-      subscribedWithScoped = input.scoped === true;
-      return Stream.fromQueue(refreshQueue);
-    },
+    [WS_METHODS.pullRequestsSubscribeRefreshes]: (_input: PullRequestSubscribeRefreshesInput) =>
+      Stream.fromQueue(refreshQueue),
   } as unknown as WsRpcProtocolClient;
 
   const { runtime, registry } = yield* makeRpcRuntime(client);
@@ -1010,23 +1004,18 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
     expect(readsByNumber.get(number)).toBe(1);
   }
 
-  // Emit one single-PR mutation refresh signal, scoped when the client opted in and legacy integer otherwise.
-  yield* Queue.offer(
-    refreshQueue,
-    subscribedWithScoped
-      ? {
-          revision: 1,
-          streamId: "wire-efficiency-stream",
-          scope: {
-            projectId: PROJECT_ID,
-            projectIds: [PROJECT_ID],
-            repositories: [{ host: "github.com", repository: "onicode/onicode" }],
-            reference: refs[0],
-          },
-          reason: "mutation",
-        }
-      : 1,
-  );
+  // Emit one single-PR mutation refresh signal.
+  yield* Queue.offer(refreshQueue, {
+    revision: 1,
+    streamId: "wire-efficiency-stream",
+    scope: {
+      projectId: PROJECT_ID,
+      projectIds: [PROJECT_ID],
+      repositories: [{ host: "github.com", repository: "onicode/onicode" }],
+      reference: refs[0],
+    },
+    reason: "mutation",
+  });
 
   yield* Deferred.await(pr101Refreshed);
   yield* Effect.yieldNow;
@@ -1076,22 +1065,7 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
       },
     } as unknown as WsRpcProtocolClient;
 
-    const { runtime, registry, supervisor } = yield* makeRpcRuntime(client);
-    const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
-    const connect = (summaries: boolean) => {
-      const { environment } = BASE_SERVER_CONFIG;
-      const capabilities = {
-        ...environment.capabilities,
-        issues: true,
-        ...(summaries ? { gitLabIssueSummaries: true } : {}),
-      };
-      const config = { ...BASE_SERVER_CONFIG, environment: { ...environment, capabilities } };
-      return SubscriptionRef.set(
-        supervisor.session,
-        Option.some({ ...session, initialConfig: Effect.succeed(config) }),
-      );
-    };
-    yield* connect(true);
+    const { runtime, registry } = yield* makeRpcRuntime(client);
     const issues = createIssueEnvironmentAtoms(runtime);
     const refs = [
       ...["1", "2", "3", "4"].map((key) => [PROJECT_ID, key] as const),
@@ -1115,11 +1089,6 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
         [otherProject, ["1", "2"]],
       ]),
     );
-    // The sidebar can still be mounted when a reconnect brings back an older server.
-    yield* connect(false);
-    const first = atoms[0]!;
-    registry.refresh(first);
-    expect(yield* readAtomValue(registry, first)).toBeNull();
     return reads.length + detailReads;
   },
 );

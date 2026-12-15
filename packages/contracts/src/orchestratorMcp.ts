@@ -925,7 +925,7 @@ export const OrchestratorMcpEnvironmentLink = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
   /** Whether it answered just now. An expired link must be linked again there. */
-  status: Schema.Literals(["reachable", "unreachable", "expired"]),
+  status: Schema.Literals(["reachable", "unreachable", "expired", "version_mismatch"]),
   /** The most the linked environment lets this one's agents do there. */
   access: AuthMcpClientAccess,
   expiresAt: IsoDateTime,
@@ -1304,7 +1304,6 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "target_required",
       "not_found",
       "conflict",
-      "peer_too_old",
     ]),
     message: Schema.String,
   },

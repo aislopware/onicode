@@ -69,9 +69,9 @@ function EnvironmentHardware({ environment }: { readonly environment: Environmen
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
-  const supported = environment.serverConfig?.environment.capabilities.hostHardware === true;
+  const ready = environment.serverConfig !== null;
   const { data, error } = useEnvironmentQuery(
-    supported
+    ready
       ? serverEnvironment.hostHardware({ environmentId: environment.environmentId, input: {} })
       : null,
     messages,
@@ -89,13 +89,7 @@ function EnvironmentHardware({ environment }: { readonly environment: Environmen
     <EnvironmentRow
       kind={resolveEnvironmentMachineKind(environment.serverConfig)}
       label={environment.label}
-      subtitle={
-        view
-          ? [view.name, ...view.facts].join(" · ")
-          : !supported
-            ? gt`Update Onicode on this machine to see its hardware.`
-            : (error ?? gt`Reading hardware…`)
-      }
+      subtitle={view ? [view.name, ...view.facts].join(" · ") : (error ?? gt`Reading hardware…`)}
       detail={
         view ? (
           <ul className="mt-1.5 divide-y divide-border">

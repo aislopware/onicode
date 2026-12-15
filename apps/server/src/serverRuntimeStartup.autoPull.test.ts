@@ -132,7 +132,7 @@ it.effect("parks automatic pull until activation without delaying command readin
           label: "Test environment",
           platform: { os: "darwin", arch: "arm64" },
           serverVersion: "0.0.0-test",
-          capabilities: { repositoryIdentity: true },
+          capabilities: {},
         }),
       }),
       Layer.mock(ProjectionStore.ProjectionStoreV2)({}),

@@ -128,8 +128,7 @@ function readActiveCopyReferenceTarget(
       : panelEnvironmentId;
     const issuesSupported =
       issueEnvironmentId !== null &&
-      registry.get(environmentServerConfigsAtom).get(issueEnvironmentId)?.environment.capabilities
-        .issues === true;
+      registry.get(environmentServerConfigsAtom).has(issueEnvironmentId);
     const issueDetail =
       issueEnvironmentId !== null && issuesSupported
         ? AsyncResult.getOrElse(
@@ -217,9 +216,7 @@ export function useActiveCopyReferenceTarget(
         : panelEnvironmentId
       : null;
   const serverConfigs = useServerConfigs();
-  const issuesSupported =
-    issueEnvironmentId !== null &&
-    serverConfigs.get(issueEnvironmentId)?.environment.capabilities.issues === true;
+  const issuesSupported = issueEnvironmentId !== null && serverConfigs.has(issueEnvironmentId);
   const issueDetail = useEnvironmentQuery(
     activeSurface?.kind === "issue" && issueEnvironmentId !== null && issuesSupported
       ? issueEnvironment.detail({

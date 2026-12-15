@@ -17,7 +17,6 @@ interface ListEnvironment {
   readonly isConnected: boolean;
   readonly providers: ReadonlyArray<ThreadListProvider>;
   readonly machineKind: EnvironmentMachineKind;
-  readonly threadAutoSettleOptOut: boolean;
   readonly snoozePresets: ServerConfig["settings"]["snoozePresets"];
 }
 
@@ -94,7 +93,6 @@ function selectEnvironment(
           }),
         );
   const machineKind = resolveEnvironmentMachineKind(config);
-  const threadAutoSettleOptOut = config.environment.capabilities.threadAutoSettleOptOut === true;
   const snoozePresets =
     prior !== undefined && sameSnoozePresets(prior.snoozePresets, config.settings.snoozePresets)
       ? prior.snoozePresets
@@ -104,7 +102,6 @@ function selectEnvironment(
     isConnected,
     providers,
     machineKind,
-    threadAutoSettleOptOut,
     snoozePresets,
   };
 }
@@ -130,21 +127,16 @@ function collectEnvironments(
   const nextMachineByEnvironmentId = new Map<EnvironmentId, EnvironmentMachineKind>();
   // Every protocol-2 server supports these thread actions; they only wait for its config.
   const nextLoadedEnvironmentIds = new Set<EnvironmentId>();
-  const nextAutoSettleOptOutEnvironmentIds = new Set<EnvironmentId>();
   const nextReorderableEnvironmentIds = new Set<EnvironmentId>();
   const nextSnoozePresetsByEnvironmentId = new Map<
     EnvironmentId,
     ListEnvironment["snoozePresets"]
   >();
-  for (const [
-    id,
-    { providers, machineKind, threadAutoSettleOptOut, isConnected, snoozePresets },
-  ] of environments) {
+  for (const [id, { providers, machineKind, isConnected, snoozePresets }] of environments) {
     nextProvidersByEnvironmentId.set(id, providers);
     nextSnoozePresetsByEnvironmentId.set(id, snoozePresets);
     nextMachineByEnvironmentId.set(id, machineKind);
     nextLoadedEnvironmentIds.add(id);
-    if (threadAutoSettleOptOut) nextAutoSettleOptOutEnvironmentIds.add(id);
     if (isConnected) nextReorderableEnvironmentIds.add(id);
   }
   const providersByEnvironmentId =
@@ -160,11 +152,6 @@ function collectEnvironments(
     previous !== undefined && sameSet(previous.settlementEnvironmentIds, nextLoadedEnvironmentIds)
       ? previous.settlementEnvironmentIds
       : nextLoadedEnvironmentIds;
-  const autoSettleOptOutEnvironmentIds =
-    previous !== undefined &&
-    sameSet(previous.autoSettleOptOutEnvironmentIds, nextAutoSettleOptOutEnvironmentIds)
-      ? previous.autoSettleOptOutEnvironmentIds
-      : nextAutoSettleOptOutEnvironmentIds;
   const reorderableEnvironmentIds =
     previous !== undefined &&
     sameSet(previous.pinReorderEnvironmentIds, nextReorderableEnvironmentIds)
@@ -180,7 +167,6 @@ function collectEnvironments(
     providersByEnvironmentId === previous.providersByEnvironmentId &&
     machineByEnvironmentId === previous.machineByEnvironmentId &&
     loadedEnvironmentIds === previous.settlementEnvironmentIds &&
-    autoSettleOptOutEnvironmentIds === previous.autoSettleOptOutEnvironmentIds &&
     reorderableEnvironmentIds === previous.pinReorderEnvironmentIds &&
     snoozePresetsByEnvironmentId === previous.snoozePresetsByEnvironmentId
   ) {
@@ -192,7 +178,7 @@ function collectEnvironments(
     settlementEnvironmentIds: loadedEnvironmentIds,
     snoozeEnvironmentIds: loadedEnvironmentIds,
     pinningEnvironmentIds: loadedEnvironmentIds,
-    autoSettleOptOutEnvironmentIds,
+    autoSettleOptOutEnvironmentIds: loadedEnvironmentIds,
     pinReorderEnvironmentIds: reorderableEnvironmentIds,
     activeReorderEnvironmentIds: reorderableEnvironmentIds,
     titleRegenerationEnvironmentIds: loadedEnvironmentIds,
@@ -219,8 +205,7 @@ export function createThreadListEnvironmentsAtom(
         prior.providers === selected.providers &&
         prior.machineKind === selected.machineKind &&
         prior.isConnected === selected.isConnected &&
-        prior.snoozePresets === selected.snoozePresets &&
-        prior.threadAutoSettleOptOut === selected.threadAutoSettleOptOut;
+        prior.snoozePresets === selected.snoozePresets;
       next.set(id, selected);
       if (!unchanged) changed = true;
     }
