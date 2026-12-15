@@ -9928,3 +9928,4 @@ e553b5b8ae	skip	Removed T3 Relay deploy workflows and infra/relay E2E
 824b5c004b	take	Ported Perl/Zig/Julia/Nim/Crystal/Gleam/Solidity text previews
 c2c8c4c469	take	Ported italic math padding preserving MATH_SCROLL keyboard focus-ring classes
 7d74ec0d40	skip	Adopt-vs-Keep: kept Onicode ensureDetachedAwaitedHoldExpiry + expiredDetachedToolIds (c6b171460a1..c9ddc72f8ac)
+490be6eb81	take	Kept Onicode graphemeFloor in WireProjection.ts; ported upgraded flag-boundary test
