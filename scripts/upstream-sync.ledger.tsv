@@ -9993,3 +9993,4 @@ d35f69820a	take	Ported second Codex websocket interruption recovery preserving c
 de6a73ad43	take	fix(shared): preview Nushell and CUE attachments as text on Linux (#56782)
 e4fad91b98	take	Ported cross-tab pending screenshot wait in promptStashStore
 45639b3a4b	take	fix(web): keep sidebar and merge preferences saved in another tab (#56804)
+b2bb65cac2	take	fix(web): keep the quote when copying from a quoted list item into its sub-list (#56794)
