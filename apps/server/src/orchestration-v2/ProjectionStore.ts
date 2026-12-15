@@ -14341,19 +14341,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE t.thread_id IN (
               SELECT active.thread_id FROM orchestration_v2_projection_runs active
               WHERE active.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+              UNION ALL
+              SELECT n.thread_id FROM orchestration_v2_projection_nodes n
+                INDEXED BY orchestration_v2_projection_nodes_live_idx
+              WHERE n.status IN ('pending', 'starting', 'running', 'waiting')
+                AND n.kind = 'root_turn' AND n.run_id IS NULL
             )
             AND t.deleted_at IS NULL
-            AND EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_runs r
-                INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-              WHERE r.thread_id = t.thread_id
-                AND r.status IN ('preparing', 'starting', 'running', 'waiting')
-                AND NOT (
-                  r.status = 'preparing'
-                  AND ${payloadField("r.payload_json", "$.workspacePreparation.type")} IS 'worktree'
-                  AND ${payloadField("t.payload_json", "$.worktreePath")} IS NULL
+            AND (
+              EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs r
+                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                WHERE r.thread_id = t.thread_id
+                  AND r.status IN ('preparing', 'starting', 'running', 'waiting')
+                  AND NOT (
+                    r.status = 'preparing'
+                    AND ${payloadField("r.payload_json", "$.workspacePreparation.type")} IS 'worktree'
+                    AND ${payloadField("t.payload_json", "$.worktreePath")} IS NULL
+                  )
+                  AND NOT ${isSilentShellRun("r")}
+              )
+              OR (
+                ${payloadField("t.payload_json", "$.creationSource")} = 'provider'
+                AND ${payloadField("t.payload_json", "$.lineage.relationshipToParent")} = 'subagent'
+                AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_nodes n
+                    INDEXED BY orchestration_v2_projection_nodes_live_idx
+                  WHERE n.thread_id = t.thread_id
+                    AND n.status IN ('pending', 'starting', 'running', 'waiting')
+                    AND n.kind = 'root_turn' AND n.run_id IS NULL
                 )
-                AND NOT ${isSilentShellRun("r")}
+              )
             )
         `;
         return rows.map((row): ActiveRunThread => ({
