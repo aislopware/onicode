@@ -9956,3 +9956,4 @@ a0597f621f	take	Hybrid PortScanner: kept PR #1112 lifecycle and adopted listener
 856c4f36d0	take	Ported RTF ISO-8859 decoding bumping DocumentText.VERSION 44->45
 6b64497aef	take	Ported live stream perf preserving ShellStream active-streaming throttle and PR #1163
 cb2725b7b3	take	fix(voice): dictation no longer glues a word to an opening French guillemet (#56521)
+f555f5662c	take	fix(web): show the text of RTF placeholder fields saved as MACROBUTTON (#56501)
