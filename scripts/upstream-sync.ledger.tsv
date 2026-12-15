@@ -9919,3 +9919,4 @@ dfb4185363	take	Wired isCodexRejectedAudioInput into Onicode corruptedMedia.ts
 299bc577f8	take	perf(shared): blank fenced code a line at a time during link scans (#56634)
 41144cb8fa	take	Ported currency-symbol guard for skill token matching
 4e323609df	take	fix(web): stepping PDF zoom out from a wide Fit lands within the zoom limits (#56632)
+bd65b699cb	take	perf(shared): split plain Markdown table rows without scanning math and escapes (#56635)
