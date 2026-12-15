@@ -9281,3 +9281,4 @@ d18fcd3e25	take	fix(web): repeated emphasis openers in the composer pair with th
 cf3804b242	take	perf(server): project-scoped thread searches use the project index (#55088)
 f492c28a59	take	Hybrid Adopt-vs-Keep: kept Onicode icon-in-footer placement, kind-specific ~/icons, controlled popover + mobile close, Hardware settings link, SidebarSyncAttentionBadge; adopted accessible dismiss group ghost buttons, PopoverPopup width=md, wrap-anywhere title, agent truncation, and tight-width footer guards
 d6f205312c	skip	Adopt-vs-Keep: Onicode already uses IDLE_SIDEBAR_SORTING_STRATEGY in Sidebar.drag.ts + Sidebar.tsx preserving Sidebar React Compiler memoization
+cdbe14b522	take	perf(server): commit diffs open with one fewer git spawn (#55095)
