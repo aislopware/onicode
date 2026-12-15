@@ -9816,3 +9816,4 @@ b0445b7636	take	fix(server): keep the last exchange when moving threads with lar
 4f13c47232	take	Preserved Onicode outline focus ring alongside dir={textDirection(file.name)}
 f0fbf25a16	take	perf(web): the new thread headline no longer re-renders on every streaming tick (#56228)
 375bb92701	take	Ported Git-quoted filename handling in check-changed.ts
+994926253a	take	Ported opt-in autoUpdateProviders with hoisted ProviderMaintenanceRunner.layer and ~/.onicode/provider-updates
