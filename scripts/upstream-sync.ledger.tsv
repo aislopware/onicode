@@ -9353,3 +9353,4 @@ a5268f66b0	take	Kept existing fullDetail declaration; translated oxlint directiv
 37e208b580	take	applied exact web i18n JSON delta (+1/-1)
 775c99a898	take	applied exact web i18n JSON delta (+2/-2)
 7c2aab93e2	take	dropped mobile-nitro UsageScreen; bumped USAGE_SCAN_CACHE_VERSION 19->20 (usage-scan-cache-v20.json, claude < 20, kept grok < 19) and synced usageCacheDb.ts CURRENT_SCAN_CACHE_JSON_VERSION to USAGE_SCAN_CACHE_VERSION; applied exact web+mobile i18n JSON delta (+1)
+85f883902e	take	dropped mobile-nitro PullRequestScreen; kept classic RN pullRequestReviewDrafts import and gitCommandErrorMessage; verified PR link tests
