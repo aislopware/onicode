@@ -4,35 +4,35 @@ import type { ViewStyle } from "react-native";
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { MobileThemeVariables } from "../../lib/mobileTheme";
 
-export const THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME = "px-3 py-2.5";
-export const THREAD_LIST_V2_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[37px] pr-3";
-export const THREAD_LIST_V2_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[30px] pr-3";
-export const THREAD_LIST_V2_ROW_DIVIDERS = false;
-export const THREAD_LIST_V2_SIDEBAR_ROW_STYLE = {
+export const THREAD_LIST_ROW_CONTENT_CLASS_NAME = "px-3 py-2.5";
+export const THREAD_LIST_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[37px] pr-3";
+export const THREAD_LIST_SIDEBAR_FOLDER_ROW_CONTENT_CLASS_NAME = "pl-[30px] pr-3";
+export const THREAD_LIST_ROW_DIVIDERS = false;
+export const THREAD_LIST_SIDEBAR_ROW_STYLE = {
   borderRadius: 20,
   paddingHorizontal: 12,
   paddingVertical: 10,
 } satisfies ViewStyle;
-export const THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE = {
+export const THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE = {
   borderRadius: 20,
   overflow: "hidden",
   marginHorizontal: 8,
   marginVertical: 2,
 } satisfies ViewStyle;
-const THREAD_LIST_V2_GROUPED_SIDEBAR_ROW_CONTAINER_STYLE = {
-  ...THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE,
+const THREAD_LIST_GROUPED_SIDEBAR_ROW_CONTAINER_STYLE = {
+  ...THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE,
   marginVertical: 0,
 } satisfies ViewStyle;
 
-export const THREAD_LIST_V2_GROUP_INSETS = {
+export const THREAD_LIST_GROUP_INSETS = {
   headingClassName: "pl-3",
   railClassName: "left-3",
   // Match the inset around each Android row so the chevron stays above the rail.
-  marginLeft: THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE.marginHorizontal,
+  marginLeft: THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE.marginHorizontal,
 };
 
 /** The group connector's opacity in light mode; dark mode uses 0.2 and 0.4. */
-export const THREAD_LIST_V2_GROUP_RAIL_LIGHT_OPACITY = { idle: 0.3, active: 0.5 };
+export const THREAD_LIST_GROUP_RAIL_LIGHT_OPACITY = { idle: 0.3, active: 0.5 };
 
 export const selectedThreadRowColors = {
   foregroundClassName: "text-thread-selected-foreground",
@@ -41,11 +41,11 @@ export const selectedThreadRowColors = {
   mutedIconTintClassName: "accent-thread-selected-foreground-muted",
 };
 
-export function getThreadListV2NewBranchMenuTitle(branch: string, resolve: MessageResolver = m) {
+export function getThreadListNewBranchMenuTitle(branch: string, resolve: MessageResolver = m) {
   return resolve(msg`New thread on ${{ branch }}`);
 }
 
-export function getThreadListV2RowAppearance(
+export function getThreadListRowAppearance(
   theme: MobileThemeVariables,
   sidebarPane: boolean,
   selected: boolean,
@@ -55,11 +55,11 @@ export function getThreadListV2RowAppearance(
   const backgroundColor = theme[sidebarPane ? "--color-drawer" : "--color-screen"];
   const style: ViewStyle = {
     backgroundColor: selected ? selectedBackgroundColor : backgroundColor,
-    borderRadius: THREAD_LIST_V2_SIDEBAR_ROW_STYLE.borderRadius,
+    borderRadius: THREAD_LIST_SIDEBAR_ROW_STYLE.borderRadius,
   };
   const swipeContainerStyle = grouped
-    ? THREAD_LIST_V2_GROUPED_SIDEBAR_ROW_CONTAINER_STYLE
-    : THREAD_LIST_V2_SIDEBAR_ROW_CONTAINER_STYLE;
+    ? THREAD_LIST_GROUPED_SIDEBAR_ROW_CONTAINER_STYLE
+    : THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE;
 
   return {
     className: undefined,
@@ -79,7 +79,7 @@ export function getThreadListV2RowAppearance(
       ? "accent-drawer-foreground-muted"
       : "accent-foreground-tertiary",
     style,
-    cardStyle: sidebarPane ? { ...style, ...THREAD_LIST_V2_SIDEBAR_ROW_STYLE } : style,
+    cardStyle: sidebarPane ? { ...style, ...THREAD_LIST_SIDEBAR_ROW_STYLE } : style,
     swipeContainerStyle,
     swipeBackgroundColor: backgroundColor,
     providerIconSurfaceColor: selected ? selectedBackgroundColor : backgroundColor,
