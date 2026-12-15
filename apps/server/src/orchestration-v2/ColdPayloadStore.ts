@@ -116,12 +116,15 @@ export interface CompactColdPayloadsResult {
   readonly verifyFailedCount: number;
 }
 
-// Mirrors ProjectionStore.runAttachmentIds (and user/assistant attachment queries) so a cold
-// stub can never hide a row that references a stored attachment.
-const ATTACHMENT_REFERENCE_PATTERN = new RegExp(
-  `htmlRender|${MCP_APP_OUTPUT_KEY}|preview_recording_stop|run_code|"attachmentId"|attachmentsByQuestionId`,
+// Mirrors ProjectionStore.runAttachmentIds (dynamic_tool + user_input_request) and
+// user/assistant attachment queries so a cold stub can never hide a stored attachment reference.
+// Plain `run_code` dynamic_tool items stay eligible: buildTurnItemColdStub preserves `toolName`,
+// so ProjectionStore.runAttachmentIds still matches `%run_code%` and hydrates them on demand.
+const DYNAMIC_TOOL_ATTACHMENT_PATTERN = new RegExp(
+  `htmlRender|${MCP_APP_OUTPUT_KEY}|preview_recording_stop|"attachmentId"`,
   "i",
 );
+const QUESTION_ATTACHMENT_PATTERN = /attachmentsByQuestionId/i;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -272,20 +275,51 @@ export function buildTurnItemColdStub(
 }
 
 /**
- * Returns true if a turn item's JSON payload may hold an attachment reference inspected by
- * `ProjectionStore.runAttachmentIds`, `getTimelinePage(attachmentId)`, or `assistantHasAttachmentsSql`.
+ * True if a turn item may hold an attachment reference read without hydration by `ProjectionStore`.
+ * Scoped by item `type`; plain `run_code` items stay eligible since stubs preserve `toolName`.
  */
-export function turnItemPayloadHasAttachmentReference(raw: string): boolean {
-  if (ATTACHMENT_REFERENCE_PATTERN.test(raw)) return true;
-  if (!raw.includes('"attachments"')) return false;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
+export function turnItemPayloadHasAttachmentReference(raw: string, itemType?: string): boolean {
+  let parsed: Record<string, unknown> | undefined;
+  let resolvedType = itemType;
+  if (resolvedType === undefined) {
+    let decoded: unknown;
+    try {
+      decoded = JSON.parse(raw);
+    } catch {
+      return true;
+    }
+    if (!isPlainRecord(decoded)) return true;
+    parsed = decoded;
+    resolvedType = typeof decoded.type === "string" ? decoded.type : undefined;
+  }
+
+  if (resolvedType === "dynamic_tool") {
+    return DYNAMIC_TOOL_ATTACHMENT_PATTERN.test(raw);
+  }
+  if (resolvedType === "user_input_request") {
+    return QUESTION_ATTACHMENT_PATTERN.test(raw);
+  }
+  if (resolvedType === "user_message" || resolvedType === "assistant_message") {
+    if (!raw.includes('"attachments"')) return false;
+    if (parsed === undefined) {
+      let decoded: unknown;
+      try {
+        decoded = JSON.parse(raw);
+      } catch {
+        return true;
+      }
+      if (!isPlainRecord(decoded)) return true;
+      parsed = decoded;
+    }
+    return Array.isArray(parsed.attachments) && parsed.attachments.length > 0;
+  }
+  if (resolvedType !== undefined) {
+    return false;
+  }
+  if (DYNAMIC_TOOL_ATTACHMENT_PATTERN.test(raw) || QUESTION_ATTACHMENT_PATTERN.test(raw)) {
     return true;
   }
-  if (!isPlainRecord(parsed)) return true;
-  return Array.isArray(parsed.attachments) && parsed.attachments.length > 0;
+  return Array.isArray(parsed?.attachments) && parsed.attachments.length > 0;
 }
 
 /**
@@ -802,15 +836,20 @@ const compactChunkBatch = Effect.fnUntraced(function* (
 
       const currentTurnItems = new Map<
         string,
-        { readonly payload_json: string; readonly inline_work_output: number }
+        {
+          readonly type: string;
+          readonly payload_json: string;
+          readonly inline_work_output: number;
+        }
       >();
       for (const idBatch of Arr.chunksOf(turnItemIds, CHUNK_SELECT_BATCH_SIZE)) {
         const rows = yield* sql<{
           readonly turn_item_id: string;
+          readonly type: string;
           readonly payload_json: string;
           readonly inline_work_output: number;
         }>`
-          SELECT turn_item_id, payload_json, inline_work_output
+          SELECT turn_item_id, payload_json, inline_work_output, type
           FROM orchestration_v2_projection_turn_items
           WHERE thread_id = ${threadId} AND turn_item_id IN ${sql.in(idBatch)}
         `;
@@ -837,7 +876,7 @@ const compactChunkBatch = Effect.fnUntraced(function* (
             current.inline_work_output !== 1 &&
             current.payload_json === candidate.payloadJson &&
             !isColdStubJson(current.payload_json) &&
-            !turnItemPayloadHasAttachmentReference(current.payload_json)
+            !turnItemPayloadHasAttachmentReference(current.payload_json, current.type)
           ) {
             unchanged.push(candidate);
           } else {
@@ -1051,15 +1090,23 @@ const eligibleTurnItemPredicate = (
     AND octet_length(${col("payload_json")}) >= ${minPayloadBytes}
     AND substr(${col("payload_json")}, 1, 10) <> ${COLD_STUB_PREFIX}
     AND json_valid(${col("payload_json")})
-    AND ${col("payload_json")} NOT LIKE '%htmlRender%'
-    AND ${col("payload_json")} NOT LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
-    AND ${col("payload_json")} NOT LIKE '%preview_recording_stop%'
-    AND ${col("payload_json")} NOT LIKE '%run_code%'
-    AND ${col("payload_json")} NOT LIKE '%"attachmentId"%'
-    AND ${col("payload_json")} NOT LIKE '%attachmentsByQuestionId%'
     AND CASE
+      WHEN ${col("type")} = 'dynamic_tool'
+        THEN CASE
+          WHEN ${col("payload_json")} LIKE '%htmlRender%'
+            OR ${col("payload_json")} LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
+            OR ${col("payload_json")} LIKE '%preview_recording_stop%'
+            OR ${col("payload_json")} LIKE '%"attachmentId"%'
+            THEN 1
+          ELSE 0
+        END
+      WHEN ${col("type")} = 'user_input_request'
+        THEN CASE
+          WHEN ${col("payload_json")} LIKE '%attachmentsByQuestionId%'
+            THEN 1
+          ELSE 0
+        END
       WHEN ${col("type")} IN ('user_message', 'assistant_message')
-        AND json_valid(${col("payload_json")})
         THEN CASE
           WHEN json_type(${col("payload_json")}, '$.attachments') = 'array'
             AND json_array_length(${col("payload_json")}, '$.attachments') > 0
@@ -1159,9 +1206,10 @@ export const compactColdPayloads = Effect.fn("ColdPayloadStore.compactColdPayloa
       const rows = yield* sql<{
         readonly row_id: number;
         readonly turn_item_id: string;
+        readonly type: string;
         readonly payload_json: string;
       }>`
-        SELECT rowid AS row_id, turn_item_id, payload_json
+        SELECT rowid AS row_id, turn_item_id, type, payload_json
         FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ${threadId}
           AND rowid > ${afterItemRowId}
@@ -1175,7 +1223,7 @@ export const compactColdPayloads = Effect.fn("ColdPayloadStore.compactColdPayloa
         if (abortThread) break;
         if (
           isColdStubJson(row.payload_json) ||
-          turnItemPayloadHasAttachmentReference(row.payload_json)
+          turnItemPayloadHasAttachmentReference(row.payload_json, row.type)
         ) {
           continue;
         }

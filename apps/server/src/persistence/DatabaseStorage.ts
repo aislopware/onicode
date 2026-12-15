@@ -31,6 +31,8 @@ const RECLAIM_MAX_DURATION_MS = 50;
 export const RECLAIM_CHUNK_PAGES = 256;
 const RECLAIM_MAX_DURATION_NS = BigInt(RECLAIM_MAX_DURATION_MS) * 1_000_000n;
 const COMPACTION_INTERVAL = Duration.hours(6);
+const RECLAIM_BLOCKED_REPORT_INTERVAL_NS =
+  BigInt(Duration.toMillis(COMPACTION_INTERVAL)) * 1_000_000n;
 
 export function computeReclaimPageBudget(freelistCount: number): number {
   if (freelistCount <= 0) return 0;
@@ -152,15 +154,52 @@ const make = Effect.gen(function* () {
   );
 
   const reclaimLock = yield* Semaphore.make(1);
+  let lastBlockedScheduledReportNanos: bigint | undefined;
 
   const reclaimWithTrigger = (trigger: "scheduled" | "backfill") =>
     reclaimLock.withPermits(1)(
       Effect.suspend(() => {
         let reclaimedPages = 0;
         let reclaimedBytes = 0;
+        let reclaimBlockedReason: "auto_vacuum_none" | undefined;
+        let blockedReclaimableBytes = 0;
         return Effect.gen(function* () {
           const currentLayout = yield* readLayout;
-          if (!currentLayout.incrementalVacuum) return;
+          if (!currentLayout.incrementalVacuum) {
+            if (currentLayout.autoVacuum === 0) {
+              const freeRows = yield* sql<{ readonly freelist_count: number }>`
+                PRAGMA freelist_count
+              `;
+              blockedReclaimableBytes = (freeRows[0]?.freelist_count ?? 0) * currentLayout.pageSize;
+              if (blockedReclaimableBytes > 0) {
+                reclaimBlockedReason = "auto_vacuum_none";
+                const nowNanos = yield* Clock.monotonicTimeNanos;
+                const shouldReport =
+                  trigger === "backfill" ||
+                  lastBlockedScheduledReportNanos === undefined ||
+                  nowNanos - lastBlockedScheduledReportNanos >= RECLAIM_BLOCKED_REPORT_INTERVAL_NS;
+                if (shouldReport) {
+                  if (trigger === "scheduled") {
+                    lastBlockedScheduledReportNanos = nowNanos;
+                  }
+                  yield* FeatureMetrics.count(FeatureMetrics.storageReclaimBlocked, {
+                    reason: "auto_vacuum_none",
+                    trigger,
+                  });
+                  yield* Effect.logInfo(
+                    "Database space reclamation blocked because auto_vacuum is disabled; offline compaction required",
+                    {
+                      autoVacuum: currentLayout.autoVacuum,
+                      reclaimableBytes: blockedReclaimableBytes,
+                      compactCommand,
+                      trigger,
+                    },
+                  );
+                }
+              }
+            }
+            return;
+          }
           const metrics = yield* DatabaseStorageMetricsRef;
           const initialFreeRows = yield* sql<{ readonly freelist_count: number }>`
             PRAGMA freelist_count
@@ -230,6 +269,12 @@ const make = Effect.gen(function* () {
               Effect.annotateCurrentSpan({
                 "db.reclaimed_pages": reclaimedPages,
                 "db.reclaimed_bytes": reclaimedBytes,
+                ...(reclaimBlockedReason === undefined
+                  ? {}
+                  : {
+                      "db.reclaim_blocked_reason": reclaimBlockedReason,
+                      "db.reclaimable_bytes": blockedReclaimableBytes,
+                    }),
               }),
             ),
           ),
@@ -271,7 +316,9 @@ const make = Effect.gen(function* () {
     if (
       result.compactedColdTurnItemCount > 0 ||
       result.compactedColdNodeCount > 0 ||
-      result.deletedOrphanColdChunkCount > 0
+      result.deletedOrphanColdChunkCount > 0 ||
+      result.deletedEventCount > 0 ||
+      result.purgedRowCount > 0
     ) {
       yield* reclaimWithTrigger("backfill");
     }

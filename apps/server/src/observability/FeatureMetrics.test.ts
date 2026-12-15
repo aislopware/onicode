@@ -485,6 +485,7 @@ describe("FeatureMetrics", () => {
             "storage.cold_batches",
             "storage.cold_hydrate_ms",
             "storage.reclaimed_bytes",
+            "storage.reclaim_blocked",
             "storage.agy_gc_families",
             "storage.agy_gc_bytes",
             "storage.cleanup_bytes",
@@ -518,6 +519,10 @@ describe("FeatureMetrics", () => {
           FeatureMetrics.count(FeatureMetrics.storageColdBatches, { outcome: "committed" }),
           FeatureMetrics.sample(FeatureMetrics.storageColdHydrateMs, 12, { table: "nodes" }),
           FeatureMetrics.sample(FeatureMetrics.storageReclaimedBytes, 65_536, {
+            trigger: "scheduled",
+          }),
+          FeatureMetrics.count(FeatureMetrics.storageReclaimBlocked, {
+            reason: "auto_vacuum_none",
             trigger: "scheduled",
           }),
           FeatureMetrics.count(FeatureMetrics.storageAgyGcFamilies, {
@@ -577,6 +582,12 @@ describe("FeatureMetrics", () => {
             value: 65_536,
             unit: "byte",
             attributes: { trigger: "scheduled" },
+          },
+          {
+            type: "count",
+            name: "storage.reclaim_blocked",
+            value: 1,
+            attributes: { reason: "auto_vacuum_none", trigger: "scheduled" },
           },
           {
             type: "count",
