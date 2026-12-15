@@ -1,6 +1,6 @@
 import { isActiveSubagentStatus } from "@onicode/client-runtime/state/subagentRuntime";
 import type { OrchestrationV2Subagent } from "@onicode/contracts";
-import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
+import { formatDuration, formatLiveDuration } from "@onicode/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -33,5 +33,6 @@ export function subagentCardElapsed(
     return endAt ? [DateTime.toEpochMillis(endAt)] : [];
   });
   const duration = (live ? nowMs : Math.max(...ends)) - Math.min(...starts);
+  if (live) return formatLiveDuration(duration, resolve);
   return duration > 0 ? formatDuration(duration, resolve) : null;
 }

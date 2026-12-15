@@ -60,11 +60,51 @@ function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
   };
 }
 
+/** Shared by running timers that display tenths of a second. */
+const tenthSecondTick = makeTickStore(() => Math.floor(Date.now() / 100) * 100, 100);
+
 /** Epoch ms floored to the second, advancing on each wall-clock second. */
 export const secondTick: ClockStore<number> = makeTickStore(
   () => Math.floor(Date.now() / 1000) * 1000,
   1000,
 );
+
+/** Live durations show tenths for the first ten seconds, then share the second tick. */
+export function durationClock(
+  startedAtMs: number,
+  environmentId?: EnvironmentId,
+): ClockStore<number> {
+  if (!Number.isFinite(startedAtMs)) return secondTick;
+  const switchAt = startedAtMs + 10_000;
+  const toClock = (clientMs: number) =>
+    environmentId === undefined ? clientMs : toServerClock(environmentId, clientMs);
+  const getSnapshot = () => {
+    const second = secondTick.getSnapshot();
+    // Between the cutoff and the next whole second, never step back into tenths.
+    return toClock(second) >= switchAt
+      ? second
+      : Math.min(
+          tenthSecondTick.getSnapshot(),
+          environmentId === undefined
+            ? switchAt
+            : switchAt - (serverClockOffsets.get(environmentId) ?? 0),
+        );
+  };
+  return {
+    getSnapshot,
+    subscribe(listener) {
+      if (toClock(getSnapshot()) >= switchAt) return secondTick.subscribe(listener);
+      let unsubscribe = tenthSecondTick.subscribe(() => {
+        if (toClock(getSnapshot()) >= switchAt) {
+          unsubscribe();
+          unsubscribe = secondTick.subscribe(listener);
+        }
+        listener();
+      });
+      return () => unsubscribe();
+    },
+  };
+}
 
 /** ISO timestamp truncated to the minute (`YYYY-MM-DDTHH:mm`). */
 export const minuteTick: ClockStore<string> = makeTickStore(

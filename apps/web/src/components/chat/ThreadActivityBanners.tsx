@@ -20,7 +20,6 @@ import {
 } from "@onicode/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@onicode/client-runtime/state/threads";
 import { commandDisplayText } from "@onicode/client-runtime/work-log/command-label";
-import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 import { msg, T, Var } from "gt-react";
 import {
@@ -34,9 +33,8 @@ import {
   TriangleAlertIcon,
 } from "~/icons";
 import { Fragment } from "react";
-import { toServerClock } from "@onicode/client-runtime/clock";
 import { m, type MessageResolver } from "~/i18n/messages";
-import { tickTextContent } from "~/lib/tickTextContent";
+import { tickLiveDuration } from "~/lib/tickTextContent";
 import { isMacPlatform } from "~/lib/utils";
 import { BackgroundWorkDetails } from "./BackgroundWorkDetails";
 import { Button, InlineButton } from "../ui/button";
@@ -214,17 +212,7 @@ export function runStopNowItem(input: {
     ) : undefined,
     actions: (
       <>
-        <span
-          ref={tickTextContent(
-            (nowMs) =>
-              formatDuration(
-                Math.max(1_000, toServerClock(input.environmentId, nowMs) - requestedAtMs),
-                m,
-              ),
-            true,
-          )}
-          className="tabular-nums"
-        />
+        <span ref={tickLiveDuration(requestedAtMs, m, input.environmentId)} className="tabular-nums" />
         {unresponsive && input.canForceStop ? (
           <InlineButton disabled={input.forceStopping} onClick={input.onForceStop}>
             {input.forceStopping ? <T>Force stopping…</T> : <T>Force stop</T>}
@@ -325,17 +313,7 @@ export function backgroundWorkNowItem(
     actions: (
       <>
         {startedAtMs === null ? null : (
-          <span
-            ref={tickTextContent(
-              (nowMs) =>
-                formatDuration(
-                  Math.max(1_000, toServerClock(input.environmentId, nowMs) - startedAtMs),
-                  m,
-                ),
-              true,
-            )}
-            className="tabular-nums"
-          />
+          <span ref={tickLiveDuration(startedAtMs, m, input.environmentId)} className="tabular-nums" />
         )}
         <BackgroundWorkDetails
           environmentId={input.environmentId}
