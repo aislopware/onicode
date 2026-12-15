@@ -1251,14 +1251,14 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         signOuts.set(key, (signOuts.get(key) ?? 0) + 1);
         pending.delete(key);
+        backgroundGrants.delete(key);
+        yield* FiberMap.remove(backgroundRefreshes, key);
         // Unlike a lapsed grant's cleanup, a sign-out the user asked for must not pretend.
         yield* store
           .remove(key)
           .pipe(Effect.mapError(() => fail(server, `Couldn't sign out of ${server.name}.`)));
         // Only now: if the removal failed, a rotated grant held here is still the current one.
         unsaved.delete(key);
-        backgroundGrants.delete(key);
-        yield* FiberMap.remove(backgroundRefreshes, key);
       }),
     );
   });

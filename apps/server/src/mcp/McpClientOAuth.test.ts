@@ -957,6 +957,50 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
+it.effect("stops background refresh on signOut even when secret store deletion fails", () => {
+  const failingRemoveStoreLayer = Layer.effect(
+    ServerSecretStore.ServerSecretStore,
+    Effect.map(ServerSecretStore.ServerSecretStore, (real) =>
+      ServerSecretStore.ServerSecretStore.of({
+        ...real,
+        remove: (name) =>
+          Effect.fail(
+            new ServerSecretStore.SecretStoreRemoveError({
+              resource: name,
+              cause: new Error("simulated keychain lock"),
+            }),
+          ),
+      }),
+    ),
+  );
+  const failingRemoveLayer = McpClientOAuth.layer.pipe(
+    Layer.provideMerge(failingRemoveStoreLayer),
+    Layer.provide(ServerSecretStore.layer),
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "oni-mcp-oauth-rm-test-" })),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
+  );
+  return Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const server: ResolvedMcpServer = {
+      name: "locked-store",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const oauth = yield* signedIn(server);
+    const waitForNoSleeps = TestClock.testClockWith((clock) =>
+      Effect.promise(async () => {
+        await expect.poll(() => clock.stateUnsafe().sleeps.length, { timeout: 5_000 }).toBe(0);
+      }),
+    );
+
+    const error = yield* Effect.flip(oauth.signOut(server));
+    assert.include(error.detail, "Couldn't sign out");
+    yield* waitForNoSleeps;
+    const grantsAfterSignOut = mock.grants.length;
+    yield* TestClock.adjust("2 hours");
+    assert.strictEqual(mock.grants.length, grantsAfterSignOut);
+  }).pipe(Effect.scoped, Effect.provide(failingRemoveLayer));
+});
+
 it.effect("keeps one grant per server address, even when two share a name", () =>
   Effect.gen(function* () {
     const first = yield* oauthServer();
