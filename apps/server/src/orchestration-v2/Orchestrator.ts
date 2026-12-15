@@ -193,6 +193,7 @@ import {
   nativeSessionHoldsImportedHistory,
   readForkHistoryItems,
   readInheritedHandoffItems,
+  readSideChatDigest,
   visibleConversationItems,
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
@@ -11424,7 +11425,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const sideChatParentRunIds = [
       // Queued messages have not reached the main thread yet.
       ...sourceRunsAfterFork
-        .filter((run) => run.status !== "queued" && run.ordinal >= sideChatParentBoundary)
+        .filter(
+          (run) =>
+            run.status !== "queued" &&
+            run.status !== "rolled_back" &&
+            run.ordinal >= sideChatParentBoundary,
+        )
         .map((run) => run.id),
       ...(sourceRun === null &&
       sideChatParentBoundary === 0 &&
@@ -11439,18 +11445,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       sideChatParentBoundary === 0
         ? yield* readInheritedItems(sourceProjection.thread, true)
         : undefined;
-    const sideChatParentItems =
+    const sideChatSideRunIds = new Set([
+      ...sideConversationRunIds(sideChatParentContext, sourceRun),
+      ...(sideChatInherited?.sideRunIds ?? []),
+    ]);
+    const sideChatDigest =
       !sideChatFork || sourceProjection === null
         ? []
-        : [
-            ...(sideChatInherited?.items ?? []),
-            ...(sideChatParentRunIds.length === 0
-              ? []
-              : visibleConversationItems(
-                  sourceProjection,
-                  yield* readHandoffItems(sourceProjection.thread.id, sideChatParentRunIds),
-                )),
-          ];
+        : yield* readSideChatDigest(
+            projectionStore,
+            sourceProjection,
+            sideChatParentRunIds,
+            sideChatSideRunIds,
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorProjectionError({ threadId: sourceProjection.thread.id, cause }),
+            ),
+          );
     // The framing note goes in even when the parent has no activity after the fork point.
     const sideChatContextHandoff =
       !sideChatFork || pendingForkTransfer === undefined || sourceProjection === null
@@ -11465,12 +11477,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               fromProviderInstanceId:
                 pendingForkTransfer.sourceProviderInstanceId ?? modelSelection.instanceId,
               toProviderInstanceId: modelSelection.instanceId,
-              coveredRunOrdinals: visibleDeltaRunOrdinals(sourceProjection, sideChatParentItems),
-              parentItems: sideChatParentItems,
-              sideConversationRunIds: new Set([
-                ...sideConversationRunIds(sideChatParentContext, sourceRun),
-                ...(sideChatInherited?.sideRunIds ?? []),
+              coveredRunOrdinals: visibleDeltaRunOrdinals(sourceProjection, [
+                ...(sideChatInherited?.items ?? []),
+                ...sideChatDigest,
               ]),
+              parentItems: [...(sideChatInherited?.items ?? []), ...sideChatDigest],
+              sideConversationRunIds: sideChatSideRunIds,
               createdAt: now,
             })
             .pipe(mapDispatchError(command));
