@@ -7,6 +7,7 @@ import * as Tracer from "effect/Tracer";
 import { FetchHttpClient } from "effect/http";
 
 import { downloadText, nextMarkdownSplit, nextShownFileText } from "./fullFileText";
+import { countLineBreaks } from "./largeFilePreviewRoute";
 import { RENDERED_MAX_LINES } from "./largeTextProtocol";
 import { MAX_SHOWN_LINE_CHARS } from "./shownText";
 
@@ -190,5 +191,12 @@ describe("nextMarkdownSplit", () => {
     const first = nextMarkdownSplit(null, swap(sections(0, 4)));
     const past = swap("\n".repeat(RENDERED_MAX_LINES), RENDERED_MAX_LINES + 1, true);
     expect(nextMarkdownSplit(first, past)).toBeNull();
+  });
+});
+
+describe("countLineBreaks", () => {
+  it("counts a CRLF split across chunks once", () => {
+    expect(countLineBreaks("a\r") + countLineBreaks("\nb\nc", true)).toBe(2);
+    expect(countLineBreaks("a\r\nb\rc\n")).toBe(3);
   });
 });

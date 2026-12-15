@@ -8,6 +8,10 @@ export const HIGHLIGHT_MAX_LINES = DEFAULT_TOKENIZE_MAX_LENGTH;
 
 export function countLineBreaks(text: string, prevCr = false): number {
   let lines = 0;
+  if (!text.includes("\r")) {
+    for (let i = prevCr ? 1 : 0; (i = text.indexOf("\n", i)) !== -1; i++) lines++;
+    return lines;
+  }
   for (let i = 0; i < text.length; i += 1) {
     const code = text.charCodeAt(i);
     if (code === 13 || (code === 10 && !prevCr)) lines += 1;
