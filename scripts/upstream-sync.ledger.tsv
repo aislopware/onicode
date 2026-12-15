@@ -9163,3 +9163,4 @@ a38e8c9583	take	clean port
 103f22442c	take	ported micromark-extension-gfm-footnote@2.1.0 patch and regenerated pnpm-lock.yaml; omitted micromark-core-commonmark@2.0.3 patch because Onicode's micromark-core-commonmark@2.0.4 already uses O(1) self._labelStarts
 ecc513af14	take	kept Onicode text-muted-foreground contrast token
 79a9073584	take	preserved Onicode slash-command steer queueing alongside phase === 'connecting'
+2640f12349	take	adapted reference-transaction hook to use tmp_onicode_ and publishPrivateObjects while preserving Onicode statusSealedRefusals fallback and { outcome, sshEnv } contract; updated sealed-fetch backoff test to exercise fallback path
