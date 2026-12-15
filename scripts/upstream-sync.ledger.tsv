@@ -9888,3 +9888,4 @@ e575d0165d	take	Preserved draftThreadHasTerminal alongside sendingDraftsByThread
 9de62a59ef	skip	Removed mobile-nitro surface; classic RN olderSettledShelf.ts already implements Show more
 22ebdc041e	take	fix(desktop): preview clicks no longer interrupt IME composition (#56372)
 0725763bd2	take	Kept all NUL-interleaved and character-erase notebookOutput test cases
+2a1b5e565f	take	Kept Schema import in WorkspaceEntries.test.ts and added PASSIVE_REFRESH_ACTIVE_WINDOW without moved symlink constants
