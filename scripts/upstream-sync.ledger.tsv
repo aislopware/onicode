@@ -9644,3 +9644,4 @@ b1e7e2c9b8	take	Refresh open PR detail description edited outside Onicode
 0f7d6681b3	take	fix(web): a fork that never ran no longer shows as Queued in Lineage (#55796)
 dfd6cd6aee	take	Undoing past a citation comment no longer wipes the composer draft
 f4f33942b0	take	fix(web): largeText worker type-checks under tsc (#55823)
+9516158934	take	fix(shared): formulas joined in brackets after an amount or skill no longer hide file and skill chips (#55801)
