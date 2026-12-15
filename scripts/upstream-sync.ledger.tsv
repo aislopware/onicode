@@ -9301,3 +9301,4 @@ fc42d986a7	take	perf(client-runtime): unchanged threads keep their inbox sort ke
 18a3322168	take	Adapted AdapterContract.test.ts with CodeModeTestkit.inertClaudeCodeMode and ClaudeQueryFake.ts to Onicode ClaudeAgentSdkQuerySession (omitted pruned docs/internals/03_providers.md).
 6cffa10cdf	take	Ported #53322 (paired with #3619 already landed in PR #1165), resolved 11 web translation JSONs and verified i18n:check.
 35fb9a8223	take	Replaced Layer.mock in ACP/Antigravity/Registry suites, kept EventLoopMonitor.test.ts in allowlist, and added explicit RPC param types in provider-muse/adapterContract.test.ts.
+712e5dd348	take	Migrated CodexAdapterV2.test.ts to AdapterHarness/CodexFakeClient, adapted MCP config test to Onicode PR #968 Unified MCP Hub (no user MCP injection, native servers off, mcp_servers.onicode + computerMcpServer), dropped retired mcpApps tests, and preserved all 47 Onicode-only regression test cases in CodexAdapterV2.onicode.test.ts
