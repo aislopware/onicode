@@ -9310,3 +9310,4 @@ f37452af9b	take	Ported packages/shared/src/codexFileCitations.{ts,test.ts}; drop
 effb07eab1	take	take-adapted: migrated ClaudeAdapterV2.test.ts to AdapterHarness + ClaudeQueryFake, omitted retired MCP Gateway/App/ToolSearch tests, preserved all 69 Onicode-only test blocks in ClaudeAdapterV2.onicode.test.ts (mock-soup-free via resolveSettings DI), de-allowlisted ClaudeAdapterV2.test.ts
 820ac892a5	take	perf(server): skip loading the previous run when paging workflow lists (#55128)
 6caf0e1865	take	take-adapted: remapped composerPromptHistory.{ts,test.ts} changes into packages/client-runtime/src/composerPromptHistory.{ts,test.ts} and updated synthetic review_comment fixture with required sectionId/startIndex/endIndex attributes
+fa77c500bf	take	Migrated ACP/Registry/Antigravity test suites to AdapterHarness+FakeAcpRuntime; preserved Onicode-only tests in *.onicode.test.ts; fixed FakeAcpRuntime.start resumeSessionId and cleared acpDelivered on rollbackThread

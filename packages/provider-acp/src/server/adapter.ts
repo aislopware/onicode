@@ -19419,6 +19419,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     }),
                   );
                   const now = yield* DateTime.now;
+                  const { acpDelivered: _clearedDelivered, ...restNativeMetadata } =
+                    rollbackInput.providerThread.nativeMetadata ?? {};
                   return {
                     providerThread: {
                       ...rollbackInput.providerThread,
@@ -19429,7 +19431,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       },
                       nativeConversationHeadRef: null,
                       nativeMetadata: {
-                        ...rollbackInput.providerThread.nativeMetadata,
+                        ...restNativeMetadata,
                         itemIdentityVersion: 2 as const,
                       },
                       status: "idle" as const,
