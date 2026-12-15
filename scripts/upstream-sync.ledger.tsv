@@ -9640,3 +9640,4 @@ ed917ee4b8	take	perf(cli): skip the message page for thread show --messages 0 (#
 da61353566	take	Add scrollbar-gutter-stable to HtmlRenderDialog preserving Capy ring-border
 96b8ff602d	take	fix(client-runtime): thread cache write order no longer keeps tickets after saves finish (#55806) (omitted removed: apps/mobile-nitro/src/connection/cache.ts)
 2462976ac5	take	Keep Reply linked across provider switches using oni.threads.read and oni-context://
+b1e7e2c9b8	take	Refresh open PR detail description edited outside Onicode
