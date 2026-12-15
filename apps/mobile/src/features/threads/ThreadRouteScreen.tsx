@@ -58,7 +58,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vcs-action-state";
 import { vcsEnvironment } from "../../state/vcs";
 import { LoadingScreen } from "../../components/LoadingScreen";
-import { Platform, Pressable, View } from "react-native";
+import { Keyboard, Platform, Pressable, View } from "react-native";
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -99,7 +99,7 @@ import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./T
 import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
-import { ThreadAgentsSheet } from "./ThreadAgentsSheet";
+import { ThreadAgentsSheet, useThreadHasSubagents } from "./ThreadAgentsSheet";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
@@ -708,7 +708,11 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 }
 
 function ThreadRouteHeader(
-  props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
+  props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle" | "hasSubagents"> & {
+    readonly detailRef: {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+    } | null;
     readonly project: EnvironmentProject | null;
     readonly statusLabel: string | null;
     readonly statusAccent: boolean;
@@ -718,8 +722,16 @@ function ThreadRouteHeader(
 ) {
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const { project, statusLabel, statusAccent, environmentLabel, originLabel, ...headerProps } =
-    props;
+  const hasSubagents = useThreadHasSubagents(props.detailRef);
+  const {
+    detailRef: _detailRef,
+    project,
+    statusLabel,
+    statusAccent,
+    environmentLabel,
+    originLabel,
+    ...headerProps
+  } = props;
   const projectTitle = project
     ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
     : null;
@@ -728,6 +740,7 @@ function ThreadRouteHeader(
   return (
     <ThreadHeader
       {...headerProps}
+      hasSubagents={hasSubagents}
       subtitle={subtitle}
       subtitleAccent={statusLabel !== null && statusAccent}
     />
@@ -1017,6 +1030,7 @@ function ThreadRouteContent(
     if (selectedThread === null) {
       return;
     }
+    Keyboard.dismiss();
     navigation.setParams({ inspector: undefined });
     setChosenInspectorMode("agents");
     showInspector();
@@ -1604,6 +1618,7 @@ function ThreadRouteContent(
         header={
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader
+              detailRef={selectedThreadDetailRef}
               title={threadTitleText(selectedThread.title, m)}
               project={selectedThreadProject}
               statusLabel={threadStatusLabel}
@@ -1615,6 +1630,7 @@ function ThreadRouteContent(
               cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
+              onOpenAgentsInspector={handleOpenAgentsInspector}
               onReturnToThread={props.onReturnToThread}
             />
           )

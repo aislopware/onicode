@@ -327,6 +327,10 @@ export default function SideThreadPane(props: {
             : reconciledSubagent !== null
               ? reconciledSubagent.completedAt
               : (timingSource?.latestRunCompletedAt ?? null),
+          updatedAt:
+            reconciledSubagent !== null
+              ? reconciledSubagent.updatedAt
+              : (timingSource?.updatedAt ?? null),
         });
   const showSubagentElapsed =
     subagentTiming !== null && deriveSubagentElapsedMs(subagentTiming, 0) !== null;

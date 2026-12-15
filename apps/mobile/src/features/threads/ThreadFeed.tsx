@@ -2305,8 +2305,8 @@ function renderFeedEntry(
   }
 
   if (entry.type === "run-fold") {
-    const active = !entry.expanded && entry.agents?.active;
-    const count = !entry.expanded && (active || entry.agents?.total);
+    const active = entry.agents?.active ?? 0;
+    const count = active || (entry.agents?.total ?? 0);
     const agentsLabel = entry.agentsOnly
       ? entry.label
       : !count

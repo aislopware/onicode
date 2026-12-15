@@ -104,6 +104,15 @@ export function isTerminalSubagentStatus(status: RuntimeSubagentStatus): boolean
   return TERMINAL_STATUSES.has(status);
 }
 
+/**
+ * True when a subagent is no longer actively executing: either terminal or Antigravity's
+ * revivable `idle` state. Keep `isTerminalSubagentStatus` distinct for lifecycle transitions
+ * where `idle` can still resume.
+ */
+export function isSettledSubagentStatus(status: RuntimeSubagentStatus): boolean {
+  return TERMINAL_STATUSES.has(status) || status === "idle";
+}
+
 export function isActiveSubagentStatus(status: RuntimeSubagentStatus): boolean {
   return isOrchestrationV2WorkActive(status);
 }

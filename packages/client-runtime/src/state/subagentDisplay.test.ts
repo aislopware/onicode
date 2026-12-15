@@ -162,4 +162,14 @@ describe("subagent card text", () => {
       `${"**a**b ".repeat(40).trimEnd()}…`,
     );
   });
+
+  it("prefers result over progress for Antigravity idle subagents", () => {
+    expect(
+      subagentCardPreview({
+        status: "idle",
+        progress: "Still searching...",
+        result: "Found the root cause.",
+      }),
+    ).toBe("Found the root cause.");
+  });
 });
