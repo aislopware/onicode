@@ -9806,3 +9806,4 @@ e82e651101	take	fix(shared): preview .bash_logout and .zlogout attachments as te
 fe6520a805	take	perf(client-runtime): stop scoring model fields when none can beat the current match (#56234)
 97aa498a25	take	fix(web): HTML previews keep their place when you switch chats (#56230)
 898688a2e3	take	Ported planCodeFenceOpenAfterLine keeping DisplayedPlan signature
+a4eb11a6a2	take	perf(web): FirstRunGate stops subscribing to live workspace atoms once onboarding is complete (#56214)
