@@ -9852,3 +9852,4 @@ ee5383639d	take	Ported Cmd+A IME composition fix keeping all 3 selection surroun
 cdfa6b3191	take	Ported ChunkedMarkdown windowsDrivePaths without Wave 125e homeDirectory
 b689fa7a59	take	Ported 60s thread history timeout with remote link comment
 5667e59b3e	take	Ported review guide slow status polling; omitted mobile-nitro
+4013896636	skip	Already O(1) via coveredRunIds Set in ProviderTurnStartService.ts (with steering_restart & omittedResentUserMessageIds)
