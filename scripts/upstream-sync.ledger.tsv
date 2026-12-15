@@ -9957,3 +9957,4 @@ db1c7a40a8	take	test(server): quiet-shell setup test no longer flakes on slow CI
 a6e614f751	skip	Removed T3 Relay service (infra/relay/stories/LiveStage.e2e.test.ts absent on Onicode)
 675cda86ff	take	Ported GHC multiline span terminal links preserving Onicode FILE_PATH_PATTERN
 d27c365c6a	take	Ported CSV repeated spaces inside inline code
+f4367aca31	take	Ported Antigravity canceled swarm worker stop handling with parentInboxReader and working-only stop check preserving PR #1155 and Wave 125d #3894
