@@ -487,7 +487,8 @@ describe("AntigravityAdapterV2 run_code", () => {
       const events: Array<string> = [];
       const appended: Array<string | undefined> = [];
       const index = "Code mode docs: /state/code-mode-docs/b1/index.md";
-      const signatures = "# Onicode script functions";
+      const signatures = "# Onicode script functions\nbrowser: ...";
+      const coreSignatures = "# Onicode script functions";
       const flavor = makeAntigravityAcpAdapterFlavor({
         instanceId: ProviderInstanceId.make("antigravity-test"),
         random: undefined as never,
@@ -513,7 +514,7 @@ describe("AntigravityAdapterV2 run_code", () => {
               mcpDocs: "/state/mcp-docs",
               index,
               signatures,
-              coreSignatures: signatures,
+              coreSignatures,
             };
           }),
       });
@@ -531,9 +532,27 @@ describe("AntigravityAdapterV2 run_code", () => {
       assert.deepEqual(events, ["spawn", "dirs", "spawn"]);
       assert.strictEqual(
         appended[1],
-        `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${signatures}`,
+        `${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}\n\n${coreSignatures}`,
       );
       assert.notInclude(appended[1]!, index);
+      // Dynamic UI surface signatures flow through turn appContext rather than the system prompt.
+      const withSurfaces = flavor.dynamicAppContext?.({
+        appContext: [{ key: "onicode_memory", text: "note" }],
+        capabilities: new Set(["code-mode", "browser-use", "device"]),
+      });
+      const surfaceEntry = withSurfaces?.find((entry) => entry.key === "code_mode_surfaces");
+      assert.isDefined(surfaceEntry);
+      assert.include(surfaceEntry!.text, "browser");
+      assert.include(surfaceEntry!.text, "device");
+      assert.isTrue(flavor.trustedAppContextKeys?.has("code_mode_surfaces"));
+      // Untrusted caller-supplied code_mode_surfaces is stripped even when no surfaces are enabled.
+      assert.deepEqual(
+        flavor.dynamicAppContext?.({
+          appContext: [{ key: "code_mode_surfaces", text: "spoofed" }],
+          capabilities: new Set(["code-mode"]),
+        }),
+        [],
+      );
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

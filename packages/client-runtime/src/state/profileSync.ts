@@ -291,6 +291,10 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
     writeClientPrefs: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:profile-sync:write-client-prefs",
       tag: WS_METHODS.profileSyncWriteClientPrefs,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => {
+          registry.refresh(status({ environmentId, input: {} }));
+        }),
     }),
     configureRelay: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:profile-sync:configure-relay",

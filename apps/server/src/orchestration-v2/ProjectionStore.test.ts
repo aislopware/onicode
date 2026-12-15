@@ -20454,6 +20454,148 @@ it.effect(
 );
 
 it.effect(
+  "preserves runAttachmentIds after compacting a run_code dynamic_tool item with a recording output",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const t0 = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+      const driver = ProviderDriverKind.make("claudeAgent");
+      const providerInstanceId = ProviderInstanceId.make("claudeAgent");
+      const modelSelection = {
+        provider: "claudeAgent" as const,
+        instanceId: providerInstanceId,
+        model: "claude-opus-4-6",
+      };
+      const projectId = ProjectId.make("project:cold-runcode-att");
+      const threadId = ThreadId.make("thread:cold-runcode-att");
+      const runId = RunId.make("run:cold-runcode-att:1");
+      const rootNodeId = NodeId.make("node:cold-runcode-att:root");
+      const userMessageId = MessageId.make("msg:cold-runcode-att:user");
+      const runCodeItemId = TurnItemId.make("item:cold-runcode-att:script");
+      const recordingAttachmentId = "thread-cold-runcode-att-11111111-2222-3333-4444-555555555555";
+
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        {
+          id: EventId.make("evt:cold-rc:thread"),
+          type: "thread.created",
+          threadId,
+          driver,
+          providerInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: threadId,
+            projectId,
+            title: "Run code cold attachment retention",
+            providerInstanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+            forkedFrom: null,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: t0,
+            updatedAt: t0,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-rc:run"),
+          type: "run.created",
+          threadId,
+          driver,
+          providerInstanceId,
+          occurredAt: t0,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId,
+            rootNodeId,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: t0,
+            startedAt: t0,
+            completedAt: t0,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+        {
+          id: EventId.make("evt:cold-rc:item"),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          occurredAt: t0,
+          payload: {
+            id: runCodeItemId,
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: "run_code",
+            startedAt: t0,
+            completedAt: t0,
+            updatedAt: t0,
+            type: "dynamic_tool",
+            toolName: "mcp__onicode__run_code",
+            input: { code: "return await oni.preview.stopRecording()" },
+            output: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  id: recordingAttachmentId,
+                  pad: "r".repeat(900),
+                }),
+              },
+            ],
+          },
+        },
+      ];
+
+      for (const event of events) {
+        yield* store.apply(event);
+      }
+      const beforeIds = yield* store.getThreadAttachmentIds(threadId);
+      assert.include(beforeIds, recordingAttachmentId);
+
+      const compacted = yield* ColdPayloadStore.compactColdPayloads(sql, {
+        coldPayloadsAfterDays: 7,
+        now: DateTime.add(t0, { days: 10 }),
+      });
+      assert.strictEqual(compacted.compactedTurnItems, 1);
+
+      const [stored] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+        WHERE turn_item_id = ${runCodeItemId}
+      `;
+      assert.isTrue(ColdPayloadStore.isColdStubJson(stored!.payload_json));
+      assert.include(stored!.payload_json, '"toolName":"mcp__onicode__run_code"');
+
+      // Hydrating the cold stub via runAttachmentIds must preserve the exact recording attachment ID.
+      const afterIds = yield* store.getThreadAttachmentIds(threadId);
+      assert.deepStrictEqual(afterIds, beforeIds);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
   "degrades a corrupt cold shell payload field without failing other threads and rejects cross-thread chunk spoofing",
   () =>
     Effect.gen(function* () {

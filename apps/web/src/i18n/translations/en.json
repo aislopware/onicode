@@ -7060,6 +7060,8 @@
   "f1a5c9265c6696b0": "Declined command",
   "0e2fac3a29f00795": "Stopped command",
   "88a050751d858e0e": "Ran command",
+  "dc3f19f67899c72c": "Closed a pull request",
+  "489e57926f7289af": "Reopened a pull request",
   "7a9c5b35707022e9": [
     [
       "status",
@@ -8180,7 +8182,8 @@
   "43bf8f748f083289": "Focus Next Workspace Area",
   "b67bb846c01caafa": "Focus Previous Workspace Area",
   "534ca1f3a56c84db": "Open settings",
-  "e6dd551661925f09": [["profile"], " · ", ["peers"], " connected"],
+  "682d297e59457ed8": [["profile"], " · ", ["reachable"], "/", ["total"], " machines reachable"],
+  "a0332660060b1512": [["profile"], " · 1 machine"],
   "6417f116a1e36ea4": "Manage synced machines and profile settings",
   "0126f4b43b8300da": "Sync: Status",
   "1dcd675544052ac0": "Sync: Review Attention Items",
@@ -11131,9 +11134,6 @@
   "4840e3c03b2e5103": "Approving this needs permission to manage providers, which this connection lacks.",
   "6c11f1262e9345cf": "Show the question and its options",
   "8d81f55316b149aa": "Hide the question and its options",
-  "4664bc74668eba7f": "Question",
-  "495fcf43280549d1": [["provider"], " needs an answer"],
-  "f2491d1cd8ba6272": "The agent needs an answer",
   "2b5e43938bc6c7cf": "Dismiss question without answering",
   "1b88033bee5a9d4e": "Submitting…",
   "90fb00d7799dd2a1": "Submit",
@@ -11593,6 +11593,18 @@
   "06eaa31e4413f4f0": "Open parent thread",
   "54667f9a590bed16": "Load earlier turns",
   "95e434270986b514": "Loading earlier turns…",
+  "5ffc4fbf82221159": "Loading earlier steps…",
+  "8f0ba2a9006752d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Load ", ["count"], " earlier step in this turn"],
+        "other": ["Load ", ["count"], " earlier steps in this turn"]
+      }
+    ]
+  ],
+  "faf4bed70a8798c5": "Load earlier steps in this turn",
   "d4f75b155683fe16": "Loading skipped turns…",
   "d97ed11658559960": "Load skipped turns",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
@@ -11956,6 +11968,10 @@
   "bfec903268f98568": "failed",
   "f89100d54ae622a7": "cancelled",
   "80c1884a08d542b2": "interrupted",
+  "9f6da3c4955bdd3a": "Pending",
+  "8e87a705b94895b2": "Running",
+  "9770b9ce883cb4ac": "Skipped",
+  "476178b7a6d8f03b": "Failed",
   "a004925201ea5f96": ["Terminal excerpt, ", ["label"]],
   "5ab46cb99970414f": "Captured terminal output",
   "557a3ede45db441c": ["Terminal excerpt, ", ["label"], ", expired"],
@@ -12268,8 +12284,6 @@
   ],
   "159ddd0d146a0f22": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts. Click to stop.",
   "1cbc8b5db51b4c77": "Merge",
-  "9f6da3c4955bdd3a": "Pending",
-  "8e87a705b94895b2": "Running",
   "923f23c203c37117": "Tasks",
   "4cfac1a091aae90a": "All done",
   "89ff0ce41685e2e8": ["Collapse tasks, ", ["done"], " of ", ["total"], " completed"],
@@ -12924,6 +12938,18 @@
   "46f3ce2313cc1fbf": "Link to thread",
   "3891abbe6d922b98": "Unlink from thread",
   "01f7169b86ed1667": "Instructions change approval",
+  "9d215baa73f22369": [
+    "Change your synced instructions across all your machines (via ",
+    ["environment"],
+    ")?"
+  ],
+  "686d38f95ec38d77": "Change your synced instructions across all your machines?",
+  "c91b372b597bc44d": "Change your synced repository instructions across all your machines?",
+  "39fddc8bec6890ed": [
+    "Change your synced repository instructions for ",
+    ["project"],
+    " across all your machines?"
+  ],
   "3645a1cab6073fae": ["Change your instructions for every project on ", ["environment"], "?"],
   "9c4a2d52b8680a8d": ["Change your instructions for this project on ", ["environment"], "?"],
   "f85a63fa388698a4": ["Change your instructions for ", ["project"], " on ", ["environment"], "?"],
@@ -18923,8 +18949,6 @@
   "7fb7ec3e37bcad13": "Couldn't save. Try again.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-  "36cb362e5532a52c": "Turn off boring sidebar",
-  "2538540e3b2f58ed": "Turn on boring sidebar",
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
   "2f50aa20dc2b1bf0": "Thread groups",
   "d15c3375b72fa1de": "Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.",
@@ -22563,7 +22587,7 @@
   "b9335af9a76bb439": [["reachable"], "/", ["total"], " machines reachable"],
   "062d35b77066ccc5": "1 machine",
   "1e09bda1a46f3985": "Sync coverage",
-  "a0e0096977bb9611": [
+  "c6e165122cae340f": [
     ["bound"],
     " of ",
     ["totalRepos"],
@@ -22571,10 +22595,15 @@
     ["synced"],
     " of ",
     ["totalNotes"],
-    " notes synced"
+    " notes synced · ",
+    ["syncedInstructions"],
+    " of ",
+    ["totalInstructions"],
+    " instructions synced"
   ],
   "d83089669a5cd9ca": [["count"], " remote changed"],
-  "8b276c8eecc61ac3": [["count"], " held"],
+  "60159d7e799bf746": [["count"], " notes held"],
+  "92e642e8d5f339e5": [["count"], " instructions held"],
   "a8fcd117cea78144": [["count"], " encrypted"],
   "bbbe435fa85cb367": "End-to-end encrypted with each machine's key. Syncs provider API keys and OAuth tokens, MCP headers/env and OAuth sign-ins, source control tokens, and voice keys. Claude CLI logins stay in each machine's OS keychain.",
   "090209815d74f169": "Machines in this profile",
@@ -25489,6 +25518,11 @@
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
   "f105ebba00bd4f07": "Could not start a review guide",
+  "4664bc74668eba7f": "Question",
+  "495fcf43280549d1": [["provider"], " needs an answer"],
+  "f2491d1cd8ba6272": "The agent needs an answer",
+  "36cb362e5532a52c": "Turn off boring sidebar",
+  "2538540e3b2f58ed": "Turn on boring sidebar",
   "f123603fdca4349c": "Checks failing",
   "f73f0112ae73e143": "Your review",
   "a96d64f451f486ff": "Checks running",

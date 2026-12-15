@@ -861,6 +861,8 @@ export interface ProviderAdapterV2SessionRuntime {
   /** How long an idle session stays open, when the provider does useful work while idle. */
   readonly idleTimeoutMs?: number;
   readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
+  /** Called with the original item after the event pump has persisted or forwarded its update. */
+  readonly onTurnItemDelivered?: (item: OrchestrationV2TurnItem) => void;
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
   readonly subscribeEvents?: (
     accept?: (event: ProviderAdapterV2Event) => boolean,
@@ -1075,18 +1077,6 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly draftActivity?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderAdapterV2Error>;
-  /**
-   * Prewarms an existing native conversation ahead of the next user turn (e.g. spawning the
-   * resumed CLI process on user composer intent). Must not send a user prompt or mutate thread
-   * history. Returns `true` when a process was warmed, or `false` if skipped.
-   */
-  readonly prewarm?: (input: {
-    readonly threadId: ThreadId;
-    readonly appThread: OrchestrationV2AppThread;
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly modelSelection: ModelSelection;
-    readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
-  }) => Effect.Effect<boolean, ProviderAdapterV2Error>;
   /** Absent when the agent has no way to sign an MCP server in. */
   readonly mcpSignIn?: ProviderAdapterV2McpSignIn;
   readonly rollbackThread: (
@@ -1118,7 +1108,9 @@ export class ProviderAdapterV2 extends Context.Service<
      * disable, removal). Sessions it opened are dead from then on and must not be reused.
      */
     readonly retired?: Effect.Effect<void>;
-    /** Captured before opening each shared runtime. */
+    /** The running process loads helpers from the installation that an update replaces. */
+    readonly requiresInstallationWhileRunning?: boolean;
+    /** Captured before opening each runtime to keep actively viewed threads warm while idle. */
     readonly viewedIdlePolicy?: () => ViewedIdlePolicy;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,

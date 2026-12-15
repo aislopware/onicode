@@ -31,6 +31,7 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
       compactItemBodies: "1",
       pruneOffWindowMessages: "1",
       deferWork: "1",
+      historyGaps: "1",
       ...(input.deferTurns === false ? {} : { deferTurns: "1" }),
     },
   };
@@ -87,6 +88,7 @@ export const layer: Layer.Layer<
               historyCursor: bounded.historyCursor,
               hasMoreHistory: bounded.hasMoreHistory,
               latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
+              ...(bounded.historyGaps === undefined ? {} : { historyGaps: bounded.historyGaps }),
             },
           })),
           Effect.provideService(HttpClient.HttpClient, httpClient),

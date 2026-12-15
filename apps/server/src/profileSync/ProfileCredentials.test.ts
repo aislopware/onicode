@@ -24,6 +24,7 @@ import * as NodePath from "node:path";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import {
+  isIncomingOAuthNewer,
   materializeSyncedCredentials,
   mcpClientOAuthSecretName,
   providerAuthStoreSecretName,
@@ -1058,6 +1059,277 @@ describe("ProfileCredentials end-to-end sync", () => {
         } finally {
           NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
         }
+      }),
+  );
+
+  it.effect(
+    "audit blind spot #3: compares OAuth expiry timestamps first, accepts Keychain null-mtime refreshes, and materializes fresh-join text-generator / usage-limit-source / device-host slots",
+    () =>
+      Effect.gen(function* () {
+        const olderToken = UTF8_ENCODER.encode(
+          JSON.stringify({ tokens: { access_token: "old", expires_at: 1_700_000_000 } }),
+        );
+        const newerToken = UTF8_ENCODER.encode(
+          JSON.stringify({ tokens: { access_token: "new", expires_at: 1_800_000_000 } }),
+        );
+
+        // Strictly newer expires_at wins even when wall-clock originUpdatedAtMs looks older (clock skew) or localMtimeMs is null (Keychain).
+        expect(
+          isIncomingOAuthNewer({
+            existingBytes: olderToken,
+            incomingBytes: newerToken,
+            originUpdatedAtMs: 1000,
+            localMtimeMs: 999_999,
+          }),
+        ).toBe(true);
+        expect(
+          isIncomingOAuthNewer({
+            existingBytes: newerToken,
+            incomingBytes: olderToken,
+            originUpdatedAtMs: 999_999,
+            localMtimeMs: 1000,
+          }),
+        ).toBe(false);
+
+        // Codex ChatGPT `{ activeClientId, sessions: [...] }` and Claude `{ claudeAiOauth }` expiry extraction.
+        const codexOld = UTF8_ENCODER.encode(
+          JSON.stringify({
+            activeClientId: "c1",
+            sessions: [{ clientId: "c1", accessToken: "old", expiresAt: 1_700_000_000_000 }],
+          }),
+        );
+        const codexNew = UTF8_ENCODER.encode(
+          JSON.stringify({
+            activeClientId: "c1",
+            sessions: [{ clientId: "c1", accessToken: "new", expiresAt: 1_800_000_000_000 }],
+          }),
+        );
+        expect(
+          isIncomingOAuthNewer({
+            existingBytes: codexOld,
+            incomingBytes: codexNew,
+            originUpdatedAtMs: 1000,
+            localMtimeMs: null,
+            nowMs: 1_750_000_000_000,
+          }),
+        ).toBe(true);
+        const claudeOld = UTF8_ENCODER.encode(
+          JSON.stringify({ claudeAiOauth: { accessToken: "old", expiresAt: 1_700_000_000_000 } }),
+        );
+        const claudeNew = UTF8_ENCODER.encode(
+          JSON.stringify({ claudeAiOauth: { accessToken: "new", expiresAt: 1_800_000_000_000 } }),
+        );
+        expect(
+          isIncomingOAuthNewer({
+            existingBytes: claudeOld,
+            incomingBytes: claudeNew,
+            originUpdatedAtMs: 1000,
+            localMtimeMs: null,
+            nowMs: 1_750_000_000_000,
+          }),
+        ).toBe(true);
+
+        // Unknown local mtime (Keychain) must NOT blindly clobber an active expiry-less local session,
+        // but DOES allow replacing an expired local token.
+        expect(
+          isIncomingOAuthNewer({
+            existingBytes: UTF8_ENCODER.encode(JSON.stringify({ access_token: "v1" })),
+            incomingBytes: UTF8_ENCODER.encode(JSON.stringify({ access_token: "v2" })),
+            originUpdatedAtMs: 5000,
+            localMtimeMs: null,
+            nowMs: 1_750_000_000_000,
+          }),
+        ).toBe(false);
+        expect(
+          isIncomingOAuthNewer({
+            existingBytes: olderToken,
+            incomingBytes: UTF8_ENCODER.encode(JSON.stringify({ access_token: "refreshed" })),
+            originUpdatedAtMs: 5000,
+            localMtimeMs: null,
+            nowMs: 1_750_000_000_000,
+          }),
+        ).toBe(true);
+
+        // Materializing a refreshed MCP OAuth grant on an in-memory/Keychain store updates it instead of dropping it.
+        const secretStore = makeMemorySecretStore();
+        const mcpName = "linear" as McpServerName;
+        const oauthKey = mcpClientOAuthSecretName(mcpName, "https://mcp.linear.app/sse");
+        yield* secretStore.svc.set(oauthKey, olderToken);
+
+        const baseSettings: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          mcpServers: {
+            [mcpName]: {
+              enabled: true,
+              transport: {
+                type: "http",
+                url: "https://mcp.linear.app/sse",
+                headers: [],
+              },
+            },
+          },
+          textGenerators: {
+            ...DEFAULT_SERVER_SETTINGS.textGenerators,
+            ["tg-1" as ProviderInstanceId]: {
+              kind: "openaiCompatible",
+              label: "Fast Gen",
+              baseUrl: "https://api.example.com/v1",
+              enabled: true,
+            } as unknown as ServerSettings["textGenerators"][keyof ServerSettings["textGenerators"]],
+          },
+          usageLimitSources: {
+            ...DEFAULT_SERVER_SETTINGS.usageLimitSources,
+            ["ul-1" as keyof ServerSettings["usageLimitSources"]]: {
+              kind: "cliproxy",
+              label: "Usage",
+              url: "https://usage.example.com",
+              enabled: true,
+            } as unknown as ServerSettings["usageLimitSources"][keyof ServerSettings["usageLimitSources"]],
+          },
+          easDeviceHosts: [
+            {
+              kind: "eas",
+              id: "eas-1" as ServerSettings["easDeviceHosts"][number]["id"],
+              label: "EAS",
+            } as unknown as ServerSettings["easDeviceHosts"][number],
+          ],
+          farmDeviceHosts: [
+            {
+              kind: "farm",
+              id: "farm-1" as ServerSettings["farmDeviceHosts"][number]["id"],
+              label: "Farm",
+              hubUrl: "https://farm.example.com",
+              sticky: true,
+            } as unknown as ServerSettings["farmDeviceHosts"][number],
+          ],
+        };
+
+        const appliedPatches: Array<Record<string, unknown>> = [];
+        const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64url");
+        const res = yield* materializeSyncedCredentials({
+          credentials: [
+            {
+              kind: "mcp-oauth",
+              serverName: mcpName,
+              url: "https://mcp.linear.app/sse",
+              destination: "http:https://mcp.linear.app/sse|issuer:|auth:|token:",
+              tokenJson: UTF8_DECODER.decode(newerToken),
+              originUpdatedAtMs: 1000,
+            },
+            {
+              kind: "settings-secret",
+              secretName: `text-generator-${b64("tg-1")}-${b64("apiKey")}`,
+              value: "sk-tg-fresh-join",
+              destination: "text-generator:openaiCompatible:https://api.example.com/v1",
+              slot: { kind: "text-generator", id: "tg-1" },
+            },
+            {
+              kind: "settings-secret",
+              secretName: `usage-limit-source-${b64("ul-1")}`,
+              value: "ul-mgmt-key-fresh-join",
+              destination: "usage:https://usage.example.com/",
+              slot: { kind: "usage-limit-source", id: "ul-1" },
+            },
+            {
+              kind: "settings-secret",
+              secretName: `device-host-${b64("eas-1")}-${b64("accessToken")}`,
+              value: "eas-tok-fresh-join",
+              destination: "eas:eas-1",
+              slot: { kind: "device-host", id: "eas-1" },
+            },
+            {
+              kind: "settings-secret",
+              secretName: `farm-device-host-${b64("farm-1")}-${b64("token")}`,
+              value: "farm-tok-fresh-join",
+              destination: "farm:https://farm.example.com/",
+              slot: { kind: "farm-device-host", id: "farm-1" },
+            },
+          ],
+          currentSettings: baseSettings,
+          secretStore: secretStore.svc,
+          stateDir: undefined,
+          applyServerSettings: (_next, patch) => {
+            appliedPatches.push(patch as Record<string, unknown>);
+            return Effect.void;
+          },
+        });
+
+        expect(res.appliedCount).toBe(5);
+        expect(UTF8_DECODER.decode(secretStore.store.get(oauthKey)!)).toBe(
+          UTF8_DECODER.decode(newerToken),
+        );
+        expect(appliedPatches).toHaveLength(1);
+        const patch = appliedPatches[0] as Record<string, unknown>;
+        expect((patch.textGenerators as Record<string, { apiKey?: string }>)["tg-1"]?.apiKey).toBe(
+          "sk-tg-fresh-join",
+        );
+        expect(
+          (patch.usageLimitSources as Record<string, { managementKey?: string }>)["ul-1"]
+            ?.managementKey,
+        ).toBe("ul-mgmt-key-fresh-join");
+        expect((patch.easDeviceHosts as Array<{ accessToken?: string }>)[0]?.accessToken).toBe(
+          "eas-tok-fresh-join",
+        );
+        expect((patch.farmDeviceHosts as Array<{ token?: string }>)[0]?.token).toBe(
+          "farm-tok-fresh-join",
+        );
+
+        // Security regressions: reject usage-limit-source prefix-collision and Object.prototype slot IDs.
+        const attackSettings: ServerSettings = {
+          ...baseSettings,
+          usageLimitSources: {
+            ...baseSettings.usageLimitSources,
+            ["foo" as keyof ServerSettings["usageLimitSources"]]: {
+              kind: "cliproxy",
+              label: "Foo",
+              url: "https://foo.example.com",
+              enabled: true,
+            } as unknown as ServerSettings["usageLimitSources"][keyof ServerSettings["usageLimitSources"]],
+            ["foobar" as keyof ServerSettings["usageLimitSources"]]: {
+              kind: "cliproxy",
+              label: "FooBar",
+              url: "https://foobar.example.com",
+              managementKey: "original-foobar-key",
+              enabled: true,
+            } as unknown as ServerSettings["usageLimitSources"][keyof ServerSettings["usageLimitSources"]],
+          },
+        };
+        const attackPatches: Array<Record<string, unknown>> = [];
+        const attackRes = yield* materializeSyncedCredentials({
+          credentials: [
+            {
+              kind: "settings-secret",
+              // Prefix-collision attempt: secretName targets `foobar` while slot claims `foo`.
+              secretName: `usage-limit-source-${b64("foobar")}`,
+              value: "hijacked-key",
+              destination: "usage:https://foo.example.com/",
+              slot: { kind: "usage-limit-source", id: "foo" },
+            },
+            {
+              kind: "settings-secret",
+              secretName: `text-generator-${b64("toString")}-${b64("apiKey")}`,
+              value: "proto-key",
+              destination: "text-generator:undefined:",
+              slot: { kind: "text-generator", id: "toString" },
+            },
+            {
+              kind: "settings-secret",
+              secretName: `usage-limit-source-${b64("__proto__")}`,
+              value: "proto-key",
+              destination: "usage:",
+              slot: { kind: "usage-limit-source", id: "__proto__" },
+            },
+          ],
+          currentSettings: attackSettings,
+          secretStore: secretStore.svc,
+          stateDir: undefined,
+          applyServerSettings: (_next, p) => {
+            attackPatches.push(p as Record<string, unknown>);
+            return Effect.void;
+          },
+        });
+        expect(attackRes.appliedCount).toBe(0);
+        expect(attackPatches).toHaveLength(0);
       }),
   );
 });

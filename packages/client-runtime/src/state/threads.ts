@@ -4,8 +4,11 @@ import {
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
+  TurnItemId,
   type EnvironmentId as EnvironmentIdType,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadDetailSnapshot,
+  type OrchestrationV2ThreadHistoryGap,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
@@ -129,11 +132,26 @@ function formatHistoryError(error: unknown): string {
   return HISTORY_LOAD_ERROR;
 }
 
-function historyMetaFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot): ThreadHistoryMeta {
+function historyMetaFromSnapshot(
+  snapshot: Omit<OrchestrationV2ThreadDetailSnapshot, "historyGaps"> & {
+    readonly historyGaps?: ReadonlyArray<OrchestrationV2ThreadHistoryGap> | undefined;
+  },
+): ThreadHistoryMeta {
   const historyCursor = snapshot.historyCursor ?? null;
   const hasMoreHistory = snapshot.hasMoreHistory ?? false;
   const topSeam =
     historyCursor === null ? undefined : oldestHistorySeam(snapshot.projection.visibleTurnItems);
+  const gaps =
+    snapshot.historyGaps && snapshot.historyGaps.length > 0
+      ? snapshot.historyGaps.map((gap) => ({
+          cursor: gap.cursor,
+          seamItemId: gap.seamItemId,
+          ordinal: gap.ordinal,
+          afterOrdinal: gap.afterOrdinal,
+          ...(gap.hiddenCount === undefined ? {} : { hiddenCount: gap.hiddenCount }),
+          ...(gap.inCurrentTurn === undefined ? {} : { inCurrentTurn: gap.inCurrentTurn }),
+        }))
+      : undefined;
   return {
     historyCursor,
     ...(topSeam === undefined ? {} : { topSeam }),
@@ -142,6 +160,7 @@ function historyMetaFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot):
     error: null,
     expanded: false,
     latestLocalTurnOrdinal: snapshot.latestLocalTurnOrdinal ?? null,
+    ...(gaps === undefined ? {} : { gaps }),
   };
 }
 
@@ -152,15 +171,32 @@ function snapshotToPersist(
   acceptsBoundedSnapshots: boolean,
 ): OrchestrationV2ThreadDetailSnapshot {
   const projection = stripOrchestrationV2CodeModeProgress(rawProjection);
+  const historyGaps: ReadonlyArray<OrchestrationV2ThreadHistoryGap> | undefined =
+    history.gaps && history.gaps.length > 0
+      ? history.gaps.map((gap) => ({
+          cursor: gap.cursor,
+          seamItemId: TurnItemId.make(gap.seamItemId),
+          ordinal: gap.ordinal,
+          afterOrdinal: gap.afterOrdinal,
+          ...(gap.hiddenCount === undefined ? {} : { hiddenCount: gap.hiddenCount }),
+          ...(gap.inCurrentTurn === undefined ? {} : { inCurrentTurn: gap.inCurrentTurn }),
+        }))
+      : undefined;
   // A complete bounded snapshot still proves paging support. Retain that evidence
   // so a thread that grows while closed can resume with a bounded fallback.
-  if (acceptsBoundedSnapshots || history.hasMoreHistory || history.historyCursor !== null) {
+  if (
+    acceptsBoundedSnapshots ||
+    history.hasMoreHistory ||
+    history.historyCursor !== null ||
+    historyGaps !== undefined
+  ) {
     return {
       snapshotSequence,
       projection,
       historyCursor: history.historyCursor,
       hasMoreHistory: history.hasMoreHistory,
       latestLocalTurnOrdinal: history.latestLocalTurnOrdinal,
+      ...(historyGaps === undefined ? {} : { historyGaps }),
     };
   }
   return { snapshotSequence, projection };
@@ -531,6 +567,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // snapshots and history pages stop requesting `deferTurns` / `acceptDeferredTurns`.
   const deferTurnsDisabled = yield* Ref.make(false);
 
+  // Invariant I4: while a gap page fetch is in flight, buffer live `turn-item.updated` events
+  // whose ordinal sits inside an active gap so merging the page replays fresh state on top.
+  type TurnItemUpdatedEvent = Extract<
+    OrchestrationV2DomainEvent,
+    { readonly type: "turn-item.updated" }
+  >;
+  let inFlightGapEvents: Map<TurnItemId, TurnItemUpdatedEvent> | null = null;
+  const MAX_IN_FLIGHT_GAP_EVENTS = 512;
+
   const setThread = Effect.fn("EnvironmentThreadState.setThread")(function* (
     thread: OrchestrationV2ThreadProjection,
     options?: {
@@ -710,6 +755,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         ? {
             partialTimeline: true as const,
             latestLocalTurnOrdinal: current.history.latestLocalTurnOrdinal,
+            ...(current.history.gaps === undefined ? {} : { gaps: current.history.gaps }),
           }
         : undefined;
 
@@ -732,6 +778,26 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
       // Expanded can remain true after the last page. Only unloaded history needs partial updates.
       const partial = partialFor(current);
+      if (
+        inFlightGapEvents !== null &&
+        item.event.type === "turn-item.updated" &&
+        partial?.gaps?.some(
+          (gap) =>
+            item.event.type === "turn-item.updated" &&
+            item.event.payload.ordinal > gap.afterOrdinal &&
+            item.event.payload.ordinal < gap.ordinal,
+        )
+      ) {
+        const itemId = item.event.payload.id;
+        // Coalesce repeated streaming updates in place and evict the oldest entry when full
+        // so the newest updates are retained instead of silently dropped.
+        inFlightGapEvents.delete(itemId);
+        if (inFlightGapEvents.size >= MAX_IN_FLIGHT_GAP_EVENTS) {
+          const oldestKey = inFlightGapEvents.keys().next().value;
+          if (oldestKey !== undefined) inFlightGapEvents.delete(oldestKey);
+        }
+        inFlightGapEvents.set(itemId, item.event);
+      }
       const next = applyOrchestrationV2ProjectionEvent(current.data.value, item.event, partial);
       if (next === null || next === current.data.value) {
         return [{ _tag: "noop" }, current];
@@ -951,7 +1017,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       const hasProgressiveHistory =
         item.historyCursor !== undefined ||
         item.hasMoreHistory !== undefined ||
-        item.latestLocalTurnOrdinal !== undefined;
+        item.latestLocalTurnOrdinal !== undefined ||
+        (item.historyGaps?.length ?? 0) > 0;
       const projection = boundedSnapshotProjection(item);
       yield* setThread(
         projection,
@@ -1196,6 +1263,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
     // A jump holds its pages back and applies them together, so the timeline lands on the
     // target in one step instead of re-rendering and re-scrolling for each page on the way.
+    let gapJournal: Map<TurnItemId, TurnItemUpdatedEvent> | null = null;
     const runLoad = Effect.gen(function* () {
       if (deferredTurnAnchors.length > 0) {
         let expandedAnyDeferredTurn = false;
@@ -1249,6 +1317,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         yield* clearLoadingIfCurrent();
         return { _tag: "noop" } as const;
       }
+      gapJournal = fromGap ? new Map() : null;
+      if (gapJournal !== null) inFlightGapEvents = gapJournal;
       const held: Array<OrchestrationV2ThreadHistoryPage> = [];
       let activeCursor: string = requestCursor;
       let fetchCursor: string = activeCursor;
@@ -1423,6 +1493,37 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                   );
                   pageCursor = entry.nextCursor ?? pageCursor;
                 }
+                if (gapJournal !== null && gapJournal.size > 0) {
+                  const replayed = [...gapJournal.values()];
+                  gapJournal.clear();
+                  const replayPartial =
+                    history.hasMoreHistory ||
+                    history.historyCursor !== null ||
+                    (history.gaps?.length ?? 0) > 0
+                      ? {
+                          partialTimeline: true as const,
+                          latestLocalTurnOrdinal: history.latestLocalTurnOrdinal,
+                          ...(history.gaps === undefined ? {} : { gaps: history.gaps }),
+                        }
+                      : undefined;
+                  for (const bufferedEvent of replayed) {
+                    const existing = projection.visibleTurnItems.find(
+                      (row) => row.sourceItemId === bufferedEvent.payload.id,
+                    );
+                    if (
+                      existing !== undefined &&
+                      DateTime.isLessThan(bufferedEvent.payload.updatedAt, existing.item.updatedAt)
+                    ) {
+                      continue;
+                    }
+                    const next = applyOrchestrationV2ProjectionEvent(
+                      projection,
+                      bufferedEvent,
+                      replayPartial,
+                    );
+                    if (next !== null) projection = next;
+                  }
+                }
                 return [
                   { _tag: "loaded" },
                   {
@@ -1445,6 +1546,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       }
     });
     return yield* runLoad.pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (gapJournal !== null && inFlightGapEvents === gapJournal) {
+            inFlightGapEvents = null;
+          }
+        }),
+      ),
       Effect.onInterrupt(() =>
         SubscriptionRef.update(state, (latest) => ({
           ...latest,
@@ -1740,6 +1848,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                     acceptCompactTurnItems: true as const,
                     acceptCompactIds: true as const,
                     acceptPrunedOffWindowMessages: true as const,
+                    acceptHistoryGaps: true as const,
                   }
                 : {}),
               acceptDedupedBodies: true as const,

@@ -940,3 +940,60 @@ it.effect("strips Linux AppImage runtime env before spawning stdio MCP servers",
     yield* pool.forgetThread(thread);
   }).pipe(Effect.scoped),
 );
+
+it.effect("retains negotiated protocol version across thread churn until serverChanged", () =>
+  Effect.gen(function* () {
+    const { pool, hits } = yield* setup({
+      http: { "legacy.localhost": [McpProtocol.v2025_03_26] },
+    });
+    const server = http("legacy", "legacy.localhost");
+    yield* pool.prime(thread, [server], "/work");
+    yield* pool.tools(thread, "legacy");
+    const firstInits = hits.filter((hit) => hit.method === "initialize").length;
+    assert.isAbove(firstInits, 1);
+
+    // Forgetting the only thread prunes listings but keeps the remembered protocol version.
+    yield* pool.forgetThread(thread);
+    hits.length = 0;
+
+    yield* pool.prime(thread, [server], "/work");
+    yield* pool.tools(thread, "legacy");
+    assert.strictEqual(hits.filter((hit) => hit.method === "initialize").length, 1);
+
+    // serverChanged clears the remembered version so a reconfigured/upgraded server re-negotiates.
+    hits.length = 0;
+    yield* pool.serverChanged("legacy");
+    yield* pool.tools(thread, "legacy", { refresh: true });
+    assert.isAbove(hits.filter((hit) => hit.method === "initialize").length, 1);
+    yield* pool.forgetThread(thread);
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "backs off repeated non-401 listing failures exponentially and allows refresh bypass",
+  () =>
+    Effect.gen(function* () {
+      const { pool, hits, state } = yield* setup({
+        http: { "flaky.localhost": [McpProtocol.v2025_11_25] },
+      });
+      state.status = () => 503;
+      yield* pool.prime(thread, [http("flaky", "flaky.localhost")], "/work");
+      // 1st failure allows immediate retry; 2nd consecutive failure starts 2s backoff.
+      yield* pool.tools(thread, "flaky").pipe(Effect.flip);
+      yield* pool.tools(thread, "flaky").pipe(Effect.flip);
+      const hitsAfterTwo = hits.length;
+
+      // Within 2s backoff, repeated calls fail fast without hitting the network.
+      yield* pool.tools(thread, "flaky").pipe(Effect.flip);
+      assert.strictEqual(hits.length, hitsAfterTwo);
+
+      // Explicit refresh bypasses backoff and succeeds once healthy.
+      state.status = undefined;
+      const tools = yield* pool.tools(thread, "flaky", { refresh: true });
+      assert.deepEqual(
+        tools.map((t) => t.name),
+        ["echo", "wait"],
+      );
+      yield* pool.forgetThread(thread);
+    }).pipe(Effect.scoped),
+);

@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -1384,5 +1385,56 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         ],
       );
     }),
+  );
+
+  it.effect(
+    "invalidates discovery cache when an inline plugin manifest changes defaultEnabled",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-claude-inline-cache-" });
+        const configDir = path.join(tempDir, "claude-home");
+        const pluginDir = path.join(tempDir, "inline-plugin");
+        const manifestDir = path.join(pluginDir, ".claude-plugin");
+        const manifestPath = path.join(manifestDir, "plugin.json");
+        const skillDir = path.join(pluginDir, "skills", "demo");
+        const skillFile = path.join(skillDir, "SKILL.md");
+
+        yield* fs.makeDirectory(manifestDir, { recursive: true });
+        yield* fs.writeFileString(manifestPath, JSON.stringify({ name: "inline-demo" }));
+        yield* writeSkill(path.join(pluginDir, "skills"), "demo", "---\nname: demo\n---\n# Demo\n");
+
+        // Backdate files past the 2s settle window so the first discovery caches.
+        const pastSeconds = Math.floor(((yield* Clock.currentTimeMillis) - 10_000) / 1000);
+        for (const target of [
+          pluginDir,
+          manifestDir,
+          manifestPath,
+          path.join(pluginDir, "skills"),
+          skillDir,
+          skillFile,
+        ]) {
+          yield* fs.utimes(target, pastSeconds, pastSeconds);
+        }
+
+        const first = yield* discoverClaudeSkills({ homePath: configDir }, undefined, {
+          CLAUDE_CODE_PLUGIN_DIRS: pluginDir,
+        });
+        assert.deepEqual(
+          first.map((skill) => skill.name),
+          ["inline-demo:demo"],
+        );
+
+        yield* fs.writeFileString(
+          manifestPath,
+          JSON.stringify({ name: "inline-demo", defaultEnabled: false }),
+        );
+
+        const second = yield* discoverClaudeSkills({ homePath: configDir }, undefined, {
+          CLAUDE_CODE_PLUGIN_DIRS: pluginDir,
+        });
+        assert.deepEqual(second, []);
+      }),
   );
 });

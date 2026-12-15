@@ -144,7 +144,8 @@ describe("V2 preview upgrade", () => {
         [163, "ColdPayloads"],
         [164, "DropUnusedNodeAndTurnItemIndexes"],
         [165, "RestoreScheduledSessionRuns"],
-        [166, "EffectClaimIndex"],
+        [166, "CodeModeCallsThreadBlobsIndex"],
+        [167, "EffectClaimIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

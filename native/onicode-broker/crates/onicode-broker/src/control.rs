@@ -543,6 +543,7 @@ pub async fn reload_persisted_state(
 pub async fn run_control_server(
     socket_path: &Path,
     runtime: Arc<BrokerRuntime>,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), BrokerError> {
     if let Some(parent) = socket_path.parent() {
         std::fs::create_dir_all(parent)
@@ -562,20 +563,30 @@ pub async fn run_control_server(
         } else {
             0o600
         };
-        let _ = std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(sock_mode));
+        std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(sock_mode))
+            .map_err(|e| BrokerError::Sys(format!("chmod {}: {e}", socket_path.display())))?;
     }
 
     loop {
-        match listener.accept().await {
-            Ok((stream, _)) => {
-                let rt = Arc::clone(&runtime);
-                tokio::spawn(async move {
-                    let _ = handle_client(stream, rt).await;
-                });
+        tokio::select! {
+            changed = shutdown_rx.changed() => {
+                if changed.is_err() || *shutdown_rx.borrow() {
+                    return Ok(());
+                }
             }
-            Err(e) => {
-                tracing::warn!(error = %e, "control uds accept transient error");
-                tokio::time::sleep(Duration::from_millis(50)).await;
+            accepted = listener.accept() => {
+                match accepted {
+                    Ok((stream, _)) => {
+                        let rt = Arc::clone(&runtime);
+                        tokio::spawn(async move {
+                            let _ = handle_client(stream, rt).await;
+                        });
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "control uds accept transient error");
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                }
             }
         }
     }

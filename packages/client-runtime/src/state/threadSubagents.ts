@@ -16,7 +16,7 @@ import { sideThreadKindOf } from "../sideThread.ts";
 import {
   deriveWorkflowGroups,
   isActiveSubagentStatus,
-  isTerminalSubagentStatus,
+  isSettledSubagentStatus,
   projectedSubagentsToRuntime,
   type SubagentWorkflowGroup,
 } from "./subagentRuntime.ts";
@@ -98,7 +98,7 @@ export function deriveThreadTurnSubagents(
   let settledCount = 0;
   for (const subagent of subagents) {
     if (isActiveSubagentStatus(subagent.status)) liveCount += 1;
-    else if (isTerminalSubagentStatus(subagent.status)) settledCount += 1;
+    else if (isSettledSubagentStatus(subagent.status)) settledCount += 1;
   }
   return {
     runId,
@@ -836,7 +836,7 @@ export function deriveThreadSubagentsOverview(input: {
     totalCount += 1;
     statuses.push(effectiveStatus);
     if (isActiveSubagentStatus(effectiveStatus)) liveCount += 1;
-    else if (isTerminalSubagentStatus(effectiveStatus)) settledCount += 1;
+    else if (isSettledSubagentStatus(effectiveStatus)) settledCount += 1;
   };
   for (const row of rows) countRow(row);
   for (const descendants of workflowMemberDescendants.values()) {

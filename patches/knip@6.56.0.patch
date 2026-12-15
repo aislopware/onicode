@@ -1,8 +1,8 @@
 diff --git a/dist/WorkspaceWorker.js b/dist/WorkspaceWorker.js
-index 193ebef..81b3eb4 100644
+index 1306d0e..231e673 100644
 --- a/dist/WorkspaceWorker.js
 +++ b/dist/WorkspaceWorker.js
-@@ -368,7 +368,7 @@ export class WorkspaceWorker {
+@@ -369,7 +369,7 @@ export class WorkspaceWorker {
                  seenConfigFiles.add(configFilePath);
                  this.configurationFiles?.paths.add(configFilePath);
                  const isManifest = basename(configFilePath) === 'package.json';

@@ -748,6 +748,8 @@ const make = Effect.gen(function* () {
         record.session.skills.map((skill) => ({
           name: skill.name,
           directory: path.join(installedDir(record), ...skill.dir.split("/")),
+          isRootSkill: skill.dir === "",
+          pluginContentHash: record.contentHash,
         })),
       )
       .pipe(
@@ -1976,6 +1978,25 @@ const make = Effect.gen(function* () {
     }),
   );
 
+  const FAILED_NATIVE_FINGERPRINT_TTL_MS = 10 * 60_000;
+  const failedNativeFingerprints = new Map<
+    string,
+    { readonly fingerprint: string; readonly detail: string; readonly at: number }
+  >();
+
+  const nativeFailureFingerprint = Effect.fnUntraced(function* (plugin: NativePlugin) {
+    const stat = yield* fs.stat(plugin.path).pipe(Effect.option);
+    const mtimeMs = Option.match(stat, {
+      onNone: () => "missing",
+      onSome: (info) =>
+        Option.match(info.mtime, {
+          onNone: () => "none",
+          onSome: (date) => String(date.getTime()),
+        }),
+    });
+    return `${plugin.path}\0${plugin.version ?? ""}\0${mtimeMs}`;
+  });
+
   const markFailed = (plugin: NativePlugin, detail: string) =>
     Ref.update(nativeEntries, (entries) => [
       ...entries.filter(
@@ -1993,19 +2014,43 @@ const make = Effect.gen(function* () {
 
   const rescanNative = Effect.fn("PluginService.rescanNative")(function* () {
     const found = yield* discoverNative;
+    const now = yield* Clock.currentTimeMillis;
     const dismissed = new Set(
       yield* repository.listDismissed().pipe(Effect.mapError(storage("read removals"))),
     );
+    const seenKeys = new Set(found.map(nativeKey));
+    for (const key of failedNativeFingerprints.keys()) {
+      if (!seenKeys.has(key)) failedNativeFingerprints.delete(key);
+    }
     const failures: Array<readonly [NativePlugin, string]> = [];
     for (const plugin of found) {
       const all = yield* SubscriptionRef.get(records);
-      if (recordOfNative(all, plugin) !== undefined || dismissed.has(nativeKey(plugin))) continue;
+      const key = nativeKey(plugin);
+      if (recordOfNative(all, plugin) !== undefined || dismissed.has(key)) {
+        failedNativeFingerprints.delete(key);
+        continue;
+      }
       if (sameNamed(all, plugin) !== undefined) continue;
+      const fingerprint = yield* nativeFailureFingerprint(plugin);
+      const previousFailure = failedNativeFingerprints.get(key);
+      if (
+        previousFailure !== undefined &&
+        previousFailure.fingerprint === fingerprint &&
+        now >= previousFailure.at &&
+        now - previousFailure.at < FAILED_NATIVE_FINGERPRINT_TTL_MS
+      ) {
+        failures.push([plugin, previousFailure.detail]);
+        continue;
+      }
       yield* importOne(plugin).pipe(
+        Effect.tap(() => Effect.sync(() => failedNativeFingerprints.delete(key))),
         Effect.catch((error) =>
           error.reason === "exists"
-            ? Effect.void
+            ? Effect.sync(() => {
+                failedNativeFingerprints.delete(key);
+              })
             : Effect.sync(() => {
+                failedNativeFingerprints.set(key, { fingerprint, detail: error.detail, at: now });
                 failures.push([plugin, error.detail]);
               }),
         ),
@@ -2037,6 +2082,7 @@ const make = Effect.gen(function* () {
         detail: `No provider install ${nativeId} is waiting to be imported.`,
       });
     }
+    failedNativeFingerprints.delete(nativeKey(plugin));
     const summary = yield* importOne(plugin);
     yield* bump;
     return summary;

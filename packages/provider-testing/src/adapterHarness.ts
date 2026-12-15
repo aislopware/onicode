@@ -505,6 +505,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
   const collectorFiber = yield* Stream.runForEach(session.events, (event) =>
     Effect.sync(() => {
       recorded.push(event);
+      if (event.type === "turn_item.updated") {
+        session.onTurnItemDelivered?.(event.turnItem);
+      }
       syncDerivedMaps();
     }).pipe(Effect.andThen(notifyWaiters(event))),
   ).pipe(

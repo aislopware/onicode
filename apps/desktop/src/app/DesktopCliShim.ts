@@ -11,6 +11,8 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
 
 export const MARKER = "Written by Onicode: runs the desktop app's bundled onicode CLI.";
+export const SECRET_SHIM_MARKER =
+  "Written by Onicode: runs the desktop app's bundled oni-secret shim.";
 
 const SERVER_ENTRY = "apps/server/dist/bin.mjs";
 
@@ -97,6 +99,9 @@ export const renderCliShim = (input: {
     `"${root}/${target.executableName}" "${root}/resources/app.asar/${SERVER_ENTRY}" "$@"`;
   return [
     ...header,
+    // Clear ONICODE_SECRET_SHIM so `onicode secret` inside an AppImage resolves the bundled
+    // native `oni-secret` inside the mounted image rather than recursing back into `~/.onicode/bin/oni-secret`.
+    "unset ONICODE_SECRET_SHIM",
     // Extract-and-run would make the runtime start the app instead of mounting it.
     "unset APPIMAGE_EXTRACT_AND_RUN",
     // Its own session keeps a group signal (Ctrl-C, SSH hangup) from unmounting it under the
@@ -187,6 +192,86 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
     environment.platform === "win32" ? "onicode.cmd" : "onicode",
   );
 
+export const secretShimLauncherPath = (
+  environment: DesktopEnvironment.DesktopEnvironment["Service"],
+) => environment.path.join(environment.baseDir, "bin", "oni-secret");
+
+export const renderSecretShim = (input: {
+  readonly target:
+    | { readonly kind: "direct"; readonly secretShimBinary: string }
+    | { readonly kind: "cli"; readonly cliShimPath: string };
+  readonly oniHome: string;
+}) => {
+  const header = [
+    "#!/bin/sh",
+    `# ${SECRET_SHIM_MARKER}`,
+    `home=${shellWord(input.oniHome)}`,
+    'export ONICODE_HOME="${ONICODE_HOME:-$home}"',
+  ];
+  if (input.target.kind === "cli") {
+    return [
+      ...header,
+      // Prevent infinite recursion if a parent environment exported ONICODE_SECRET_SHIM pointing at this wrapper.
+      "unset ONICODE_SECRET_SHIM",
+      `cli=${shellWord(input.target.cliShimPath)}`,
+      'if [ ! -x "$cli" ]; then',
+      `  echo "${MOVED}" >&2`,
+      "  exit 127",
+      "fi",
+      'exec "$cli" secret "$@"',
+      "",
+    ].join("\n");
+  }
+  return [
+    ...header,
+    `bin=${shellWord(input.target.secretShimBinary)}`,
+    'if [ ! -x "$bin" ]; then',
+    `  echo "${MOVED}" >&2`,
+    "  exit 127",
+    "fi",
+    'exec "$bin" "$@"',
+    "",
+  ].join("\n");
+};
+
+const installSecretShim = Effect.fn("desktop.cliShim.installSecretShim")(function* (input: {
+  readonly cliShimPath: string;
+}) {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  if (!environment.isPackaged || environment.platform === "win32") {
+    return Option.none<string>();
+  }
+  const fs = yield* FileSystem.FileSystem;
+  const path = environment.path;
+  const shimPath = secretShimLauncherPath(environment);
+  const bundledBinary = path.join(environment.resourcesPath, "secret-broker", "oni-secret");
+  const isAppImage = Option.isSome(environment.appImagePath);
+  const hasDirectBinary =
+    !isAppImage && (yield* fs.exists(bundledBinary).pipe(Effect.orElseSucceed(() => false)));
+  if (!isAppImage && !hasDirectBinary) {
+    return Option.none<string>();
+  }
+  const content = renderSecretShim({
+    target: hasDirectBinary
+      ? { kind: "direct", secretShimBinary: bundledBinary }
+      : { kind: "cli", cliShimPath: input.cliShimPath },
+    oniHome: environment.baseDir,
+  });
+  const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
+  if (Option.isSome(existing) && !existing.value.includes(SECRET_SHIM_MARKER)) {
+    yield* logWarning("leaving an oni-secret launcher the app did not write", { shimPath });
+    return Option.none<string>();
+  }
+  if (Option.getOrUndefined(existing) !== content) {
+    yield* fs.makeDirectory(path.dirname(shimPath), { recursive: true });
+    const staging = `${shimPath}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
+    yield* fs.writeFileString(staging, content, { mode: 0o755 });
+    yield* fs.rename(staging, shimPath);
+    yield* logInfo("installed oni-secret launcher", { shimPath });
+  }
+  return Option.some(shimPath);
+});
+
 export const install = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   if (!environment.isPackaged) return Option.none<string>();
@@ -209,11 +294,10 @@ export const install = Effect.gen(function* () {
 
   return yield* Effect.gen(function* () {
     const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    if (Option.isSome(existing) && !existing.value.includes(MARKER)) {
+    const cliOwnedByOther = Option.isSome(existing) && !existing.value.includes(MARKER);
+    if (cliOwnedByOther) {
       yield* logWarning("leaving a onicode launcher the app did not write", { shimPath });
-      return Option.none<string>();
-    }
-    if (Option.getOrUndefined(existing) !== content) {
+    } else if (Option.getOrUndefined(existing) !== content) {
       yield* fs.makeDirectory(path.dirname(shimPath), { recursive: true });
       // Unique per call: backend startup and the first-launch command install can race here.
       const staging = `${shimPath}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
@@ -221,7 +305,18 @@ export const install = Effect.gen(function* () {
       yield* fs.rename(staging, shimPath);
       yield* logInfo("installed onicode launcher", { shimPath });
     }
-    return Option.some(shimPath);
+    // Always attempt installing the direct `oni-secret` launcher even when the user manages `onicode`
+    // themselves; on AppImage (`cli` delegation) only install when we own the `onicode` shim.
+    if (!cliOwnedByOther || Option.isNone(environment.appImagePath)) {
+      yield* installSecretShim({ cliShimPath: shimPath }).pipe(
+        Effect.catchCause((cause) =>
+          logWarning("could not install oni-secret launcher", {
+            cause: Cause.pretty(cause),
+          }).pipe(Effect.as(Option.none<string>())),
+        ),
+      );
+    }
+    return cliOwnedByOther ? Option.none<string>() : Option.some(shimPath);
   }).pipe(
     Effect.catchCause((cause) =>
       logWarning("could not install onicode launcher", {

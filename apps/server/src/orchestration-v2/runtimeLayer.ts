@@ -76,7 +76,9 @@ import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as BrokerClient from "../secrets/BrokerClient.ts";
+import * as BrokerSupervisor from "../secrets/BrokerSupervisor.ts";
 import * as DeferredSecretRequests from "../secrets/DeferredSecretRequests.ts";
+import * as SecretBrokerBinary from "../secrets/SecretBrokerBinary.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -163,7 +165,6 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
       ProviderInstallationGate.layer,
       ThreadCommandExecutor.layer,
       ThreadViewers.layer,
-      layerRuntimePolicy,
     ),
   ),
 );
@@ -356,6 +357,12 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
   // Layers memoize by reference, so these are the links Settings and agents use.
   Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
 );
+const layerBrokerSupervisorProvided = BrokerSupervisor.layer.pipe(
+  Layer.provideMerge(SecretBrokerBinary.layer),
+);
+const layerBrokerClientProvided = BrokerClient.layer.pipe(
+  Layer.provideMerge(layerBrokerSupervisorProvided),
+);
 const layerDeferredSecretRequestsProvided = DeferredSecretRequests.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
@@ -363,7 +370,7 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerThreadManagementProvided,
-      BrokerClient.layer,
+      layerBrokerClientProvided,
       layerDeferredSecretRequestsProvided,
     ),
   ),
@@ -495,7 +502,7 @@ export const layerProduction = Layer.mergeAll(
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
-  BrokerClient.layer,
+  layerBrokerClientProvided,
   layerDeferredSecretRequestsProvided,
   layerSecretRequestsProvided,
   UsageLimitRecoveryWorker.layer.pipe(

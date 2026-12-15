@@ -2016,7 +2016,11 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => undefined),
         );
 
-  const scanWorkspace = (instanceId: ServerProvider["instanceId"], cwd: string, fresh = false) =>
+  const scanWorkspace = (
+    instanceId: ServerProvider["instanceId"],
+    cwd: string,
+    options?: { readonly fresh?: boolean; readonly skipMachineRefresh?: boolean },
+  ) =>
     projects.workspaceScanDirectory(cwd).pipe(
       Effect.flatMap((scanCwd) =>
         providerRegistry.refreshWorkspaceSnapshot({
@@ -2024,7 +2028,8 @@ const make = Effect.gen(function* () {
           cwd,
           scanCwd,
           modelsOnly: true,
-          fresh,
+          fresh: options?.fresh ?? false,
+          ...(options?.skipMachineRefresh === true ? { skipMachineRefresh: true } : {}),
         }),
       ),
     );
@@ -3597,43 +3602,46 @@ const make = Effect.gen(function* () {
       );
       const machineProviders = unhealthy.length > 0 ? yield* loadProviders : cachedProviders;
       const startedAt = yield* Clock.currentTimeMillis;
+      const workspaceModelInstanceIds =
+        cwd !== undefined && Option.isSome(providerInstances)
+          ? new Set(
+              (yield* providerInstances.value.listInstances)
+                .filter((instance) => instance.listsWorkspaceModels === true)
+                .map((instance) => instance.instanceId),
+            )
+          : undefined;
       const toScan =
         cwd === undefined
           ? []
           : machineProviders.filter(
               (provider) =>
                 provider.enabled &&
+                (workspaceModelInstanceIds === undefined ||
+                  workspaceModelInstanceIds.has(provider.instanceId)) &&
                 (input.refresh === true ||
                   !provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd)),
             );
       const staleUsage = machineProviders.filter(
         (provider) => provider.enabled && usageIsStale(provider.usageLimits, startedAt),
       );
+      // `scanWorkspace` passes `modelsOnly: true`, so `fresh: true` refreshes only the target
+      // workspace-model instance without dropping siblings' cached snapshots; machine caches were
+      // already refreshed above when `input.refresh === true`.
       const scanWorkspaces =
         cwd === undefined || toScan.length === 0
           ? Effect.void
-          : input.refresh === true
-            ? Effect.gen(function* () {
-                // `fresh: true` drops sibling snapshots for `cwd`; run it once first so concurrent scans don't drop each other.
-                const [first, ...rest] = toScan;
-                if (first !== undefined) {
-                  yield* scanWorkspace(first.instanceId, cwd, true);
-                }
-                if (rest.length > 0) {
-                  yield* Effect.forEach(
-                    rest,
-                    (provider) => scanWorkspace(provider.instanceId, cwd, false),
-                    {
-                      concurrency: "unbounded",
-                      discard: true,
-                    },
-                  );
-                }
-              })
-            : Effect.forEach(toScan, (provider) => scanWorkspace(provider.instanceId, cwd, false), {
+          : Effect.forEach(
+              toScan,
+              (provider) =>
+                scanWorkspace(provider.instanceId, cwd, {
+                  fresh: input.refresh === true,
+                  skipMachineRefresh: input.refresh === true,
+                }),
+              {
                 concurrency: "unbounded",
                 discard: true,
-              });
+              },
+            );
       yield* Effect.all(
         [
           scanWorkspaces,
@@ -4898,10 +4906,17 @@ const make = Effect.gen(function* () {
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
-      // Older linked peers send 50 s wait slices and treat invalid_request as terminal.
-      const timeoutMs =
+      // Older linked peers send 50 s wait slices and treat invalid_request as terminal; all callers
+      // above MAX_WAIT_TIMEOUT_MS are clamped so waits stay within MCP/proxy timeout bounds.
+      const { timeoutMs, clamped } =
         scope.client?.linked === true
-          ? Math.min(MAX_WAIT_TIMEOUT_MS, Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS))
+          ? {
+              timeoutMs: Math.min(
+                MAX_WAIT_TIMEOUT_MS,
+                Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
+              ),
+              clamped: input.timeoutMs !== undefined && input.timeoutMs > MAX_WAIT_TIMEOUT_MS,
+            }
           : yield* validateThreadWaitTimeoutMs(input.timeoutMs);
       const result = yield* threadManagement
         .waitForThread({
@@ -4949,6 +4964,7 @@ const make = Effect.gen(function* () {
         runId: result.run?.id ?? null,
         status,
         timedOut: result.timedOut,
+        ...(clamped ? { clampedTimeoutMs: timeoutMs } : {}),
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined
           ? {}

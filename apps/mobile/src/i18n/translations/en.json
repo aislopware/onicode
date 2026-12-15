@@ -7060,6 +7060,8 @@
   "f1a5c9265c6696b0": "Declined command",
   "0e2fac3a29f00795": "Stopped command",
   "88a050751d858e0e": "Ran command",
+  "dc3f19f67899c72c": "Closed a pull request",
+  "489e57926f7289af": "Reopened a pull request",
   "7a9c5b35707022e9": [
     [
       "status",
@@ -7817,7 +7819,8 @@
   "804788512db53b4b": ["Link ", ["target"]],
   "3731506899160dae": "Tool call",
   "16f96e4020f1904a": "Proposed plan",
-  "91fd96002f12aebc": "Plan updated",
+  "9d13b8d79d337e93": ["Tasks ", ["done"], "/", ["total"], " · ", ["current"]],
+  "3eea9d71e49b0c3f": ["Tasks ", ["done"], "/", ["total"]],
   "dcd6d2153897f9d9": "User message",
   "f43267cdde770d6a": "Assistant message",
   "9e04b82c3fc2dbe5": [
@@ -7830,7 +7833,6 @@
       }
     ]
   ],
-  "1b8bff3c6b607a41": [["completed"], "/", ["total"], " completed"],
   "765df8cc0e8f9ddd": "File change",
   "91c3bfc16eff1f65": "File search",
   "eb3d2650a8b6632a": "Web search",
@@ -12886,7 +12888,8 @@
   "951217d1dad24180": "Mutual removal dispute",
   "0934582aa2da8be9": "Duplicate replica detected",
   "5d91deb6e6c5cb88": "Ready",
-  "bc8a80b073b7c898": "Synced",
+  "b0448bb421176d00": ["Synced · ", ["count"], " machines"],
+  "82de051b3539149b": [["reachable"], "/", ["total"], " reachable"],
   "631361fd3c8e6929": "Waiting for peer",
   "3af997dd5e9d4fd5": [
     [
@@ -12935,6 +12938,9 @@
   "26ae99e654c28a70": "This machine",
   "38e3dd905a62005d": "Always on",
   "b700919b0b439148": "Online",
+  "968bc154dca86a5b": "Via relay",
+  "6a83528b6d58fdf6": "Via app",
+  "a3774a17a70ddeed": "Recently synced",
   "63017a5a1c6eb4e8": "Offline",
   "0e36a73f51f30816": "Disputed",
   "956adcc722552806": "Removed",
@@ -14212,6 +14218,18 @@
   "47e42d183b693f86": "Allow once",
   "24f078c46b1fd531": "Allow session",
   "92c2bd8b839ab9ac": "Decline",
+  "7c7ed449fe05e981": [
+    "Change your synced instructions across all your machines (via ",
+    ["environment"],
+    ")"
+  ],
+  "3bc0cc77924498e5": "Change your synced instructions across all your machines",
+  "d3af5123613e3c45": "Change your synced repository instructions across all your machines",
+  "861bd9410893f50e": [
+    "Change your synced repository instructions for ",
+    ["project"],
+    " across all your machines"
+  ],
   "b70c4454e81d7ad2": ["Change your instructions for every project on ", ["environment"]],
   "069ee2ef41ca8cc6": ["Change your instructions for this project on ", ["environment"]],
   "3cbd67047b01afc9": ["Change your instructions for ", ["project"], " on ", ["environment"]],
@@ -14384,19 +14402,13 @@
       "v": "v"
     }
   ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running"],
-        "other": [["count"], " running"]
-      }
-    ]
-  ],
+  "9f6da3c4955bdd3a": "Pending",
+  "9770b9ce883cb4ac": "Skipped",
+  "476178b7a6d8f03b": "Failed",
   "721cb639ea5ceb9c": "Provider-managed agent. Its work appears in the transcript.",
   "80c7d5ba3fa1bc47": "Opens this agent's thread",
   "1d6d80b2f96bbc4e": ["Opens a read-only view of this agent's thread on ", ["label"]],
+  "108c174a1f6cdac6": "Could not load agents",
   "2a61b633ec5035a5": "No agents yet",
   "f633934087f0e639": "Pinned",
   "ea787f86d6102a07": "Active",
@@ -14569,6 +14581,18 @@
   "e068ab7312d3a55a": "Context handoff pending",
   "6852a074969dc277": "No conversation yet",
   "6b6c65f2ed1d5b86": "Ask the agent to inspect the repo, run a command, or continue the active thread.",
+  "5ffc4fbf82221159": "Loading earlier steps…",
+  "8f0ba2a9006752d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Load ", ["count"], " earlier step in this turn"],
+        "other": ["Load ", ["count"], " earlier steps in this turn"]
+      }
+    ]
+  ],
+  "faf4bed70a8798c5": "Load earlier steps in this turn",
   "0eacc25529bfcee6": "Loading skipped activity…",
   "b305d7ec9afe74c5": "Load skipped activity",
   "c00fece8b9e39d92": "Loading earlier activity…",
@@ -14684,6 +14708,8 @@
   "f174b5d3c91658f9": "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
   "a87c05459518cd4a": "A message is still waiting to send from this device. Send or discard it first.",
   "7fa8a4d836b4d075": "This machine has no linked machines. Link one in Settings on desktop or web.",
+  "3420576fad8b8416": "Close agents",
+  "6f85c9695b17c08a": "Open agents",
   "195408eb265c7db4": "Close files",
   "5f0a36b3db7db055": "Open files",
   "e24e37b097fc521a": ["Open in ", ["editor"]],
@@ -14776,7 +14802,6 @@
   "9ebb6f7648b9bd30": "Queued",
   "2ef0a0cae25e2ffd": "Queue paused",
   "62180f6d3648fd2f": "No messages waiting in this queue.",
-  "f3867dc4375508d8": "Side chats",
   "93588122692ad0be": "Opening thread…",
   "9950fe1527269349": "Environment not added",
   "1ff116090cdf42cb": "Add it to open this thread.",
@@ -14816,26 +14841,24 @@
   ],
   "de533f3b7a625f7b": "Model unavailable",
   "a7a253c5faa4cd0d": "Set up this provider on web or desktop, or select another model.",
+  "3affeaee1763fbcb": "Favorites",
   "5b0fafedfe294202": "Account",
   "e29e9bdea318f13b": "Auto",
+  "9102cb0042528fe0": "Runtime",
+  "645c4ef157beeaf7": "Could not refresh models",
+  "7aad45683a1c4096": "No favorite models",
+  "64f1aeaf473ec492": "No matching models",
+  "d6fc8b1c41dc890e": "No available models",
   "8f650c2c0ab967fd": "Reasoning controlled by prompt",
   "0492d000917ad57f": "Your prompt contains \"ultrathink\" in the text. Remove it to change this option.",
-  "9102cb0042528fe0": "Runtime",
-  "3affeaee1763fbcb": "Favorites",
-  "645c4ef157beeaf7": "Could not refresh models",
-  "7c8d8879807f87f4": "Show less",
-  "31339673e5f0d894": "Show more",
-  "64f1aeaf473ec492": "No matching models",
-  "7aad45683a1c4096": "No favorite models",
-  "d6fc8b1c41dc890e": "No available models",
   "c5d0d5f1f2266b17": "Find a model",
+  "cd31d4062208981f": "All providers",
   "7e1628e78b2e4870": "Options",
   "33b3a991b631fde5": ["Open side chat ", ["title"]],
   "fb66d39aaa1fec32": ["Open side chat ", ["title"], ", needs approval"],
   "3ed6c4abd72e6b31": ["Open side chat ", ["title"], ", needs input"],
   "45c215da3febd92d": "Delete side chat",
   "0393de22f4c75ab3": "Side chats",
-  "915c92ecde05b381": "Pending",
   "89ff0ce41685e2e8": ["Collapse tasks, ", ["done"], " of ", ["total"], " completed"],
   "fded5ecafb4a8e2c": ["Expand tasks, ", ["done"], " of ", ["total"], " completed"],
   "923f23c203c37117": "Tasks",
@@ -15668,7 +15691,6 @@
   "ee01a488c3181a26": "Loading usage…",
   "76e9afff0ee7238b": "Updating usage…",
   "ce252445ae0cc578": "Usage up to date",
-  "cd31d4062208981f": "All providers",
   "a271445be61b4592": "Filter usage environments",
   "85cec19205032d9a": "Usage",
   "7c77c69eb7aa0d05": "Connect an environment to see usage.",
@@ -16377,6 +16399,9 @@
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
   "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "f3867dc4375508d8": "Side chats",
+  "7c8d8879807f87f4": "Show less",
+  "31339673e5f0d894": "Show more",
   "df402692553d8fd4": "Other output",
   "9f93cd2411723c4a": "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
   "3842b7c563d94e76": "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",

@@ -11,6 +11,7 @@ import {
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
+import { useWindowDimensions } from "react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
@@ -53,10 +54,14 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  readonly hasSubagents?: boolean;
+  readonly onOpenAgentsInspector?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
+  const { width: windowWidth } = useWindowDimensions();
+  const isCompactWidth = windowWidth > 0 && windowWidth < 360;
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
@@ -118,7 +123,18 @@ export function ThreadHeader(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
+  const agentsVisible = props.inspectorMode === "agents" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
+  if (props.hasSubagents && props.onOpenAgentsInspector) {
+    actions.push({
+      accessibilityLabel: agentsVisible ? gt`Close agents` : gt`Open agents`,
+      icon: "person.2",
+      selected: agentsVisible,
+      separateBackground: false,
+      ...(isCompactWidth ? { overflowOnly: true } : {}),
+      onPress: agentsVisible ? toggleAuxiliaryPane : props.onOpenAgentsInspector,
+    });
+  }
   if (props.hasThreadCwd) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,

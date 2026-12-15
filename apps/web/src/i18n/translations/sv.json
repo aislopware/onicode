@@ -7126,6 +7126,8 @@
   "f1a5c9265c6696b0": "Avböjt kommando",
   "0e2fac3a29f00795": "Stoppat kommando",
   "88a050751d858e0e": "Körde kommando",
+  "dc3f19f67899c72c": "Stängde en pull request",
+  "489e57926f7289af": "Öppnade en pull request igen",
   "7a9c5b35707022e9": [
     [
       "status",
@@ -8249,7 +8251,8 @@
   "43bf8f748f083289": "Fokusera nästa område i arbetsytan",
   "b67bb846c01caafa": "Fokusera föregående område i arbetsytan",
   "534ca1f3a56c84db": "Öppna inställningar",
-  "e6dd551661925f09": [["profile"], " · ", ["peers"], " anslutna"],
+  "682d297e59457ed8": [["profile"], " · ", ["reachable"], "/", ["total"], " datorer nåbara"],
+  "a0332660060b1512": [["profile"], " · 1 dator"],
   "6417f116a1e36ea4": "Hantera synkade datorer och profilinställningar",
   "0126f4b43b8300da": "Synk: Status",
   "1dcd675544052ac0": "Synk: Granska objekt som behöver åtgärdas",
@@ -11225,9 +11228,6 @@
   "4840e3c03b2e5103": "För att godkänna detta krävs behörighet att hantera leverantörer, vilket den här anslutningen saknar.",
   "6c11f1262e9345cf": "Visa frågan och dess alternativ",
   "8d81f55316b149aa": "Dölj frågan och dess alternativ",
-  "4664bc74668eba7f": "Fråga",
-  "495fcf43280549d1": [["provider"], " behöver ett svar"],
-  "f2491d1cd8ba6272": "Agenten behöver ett svar",
   "2b5e43938bc6c7cf": "Stäng frågan utan att svara",
   "1b88033bee5a9d4e": "Skickar…",
   "90fb00d7799dd2a1": "Skicka",
@@ -11702,6 +11702,18 @@
   "06eaa31e4413f4f0": "Öppna överordnad tråd",
   "54667f9a590bed16": "Läs in tidigare omgångar",
   "95e434270986b514": "Läser in tidigare omgångar…",
+  "5ffc4fbf82221159": "Läser in tidigare steg…",
+  "8f0ba2a9006752d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läs in ", ["count"], " tidigare steg i denna omgång"],
+        "other": ["Läs in ", ["count"], " tidigare steg i denna omgång"]
+      }
+    ]
+  ],
+  "faf4bed70a8798c5": "Läs in tidigare steg i denna omgång",
   "d4f75b155683fe16": "Läser in överhoppade omgångar…",
   "d97ed11658559960": "Läs in överhoppade omgångar",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
@@ -12069,6 +12081,10 @@
   "bfec903268f98568": "misslyckad",
   "f89100d54ae622a7": "avbruten",
   "80c1884a08d542b2": "avbruten",
+  "9f6da3c4955bdd3a": "Inte påbörjad",
+  "8e87a705b94895b2": "Pågår",
+  "9770b9ce883cb4ac": "Överhoppad",
+  "476178b7a6d8f03b": "Misslyckades",
   "a004925201ea5f96": ["Terminalutdrag, ", ["label"]],
   "5ab46cb99970414f": "Inspelad terminalutdata",
   "557a3ede45db441c": ["Terminalutdrag, ", ["label"], ", utgånget"],
@@ -12381,8 +12397,6 @@
   ],
   "159ddd0d146a0f22": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter. Klicka för att sluta.",
   "1cbc8b5db51b4c77": "Merga",
-  "9f6da3c4955bdd3a": "Inte påbörjad",
-  "8e87a705b94895b2": "Pågår",
   "923f23c203c37117": "Uppgifter",
   "4cfac1a091aae90a": "Allt klart",
   "89ff0ce41685e2e8": ["Fäll ihop uppgifter, ", ["done"], " av ", ["total"], " slutförda"],
@@ -13045,6 +13059,18 @@
   "46f3ce2313cc1fbf": "Länka till tråd",
   "3891abbe6d922b98": "Ta bort länk från tråd",
   "01f7169b86ed1667": "Godkännande av ändrade instruktioner",
+  "9d215baa73f22369": [
+    "Ändra dina synkroniserade instruktioner på alla dina enheter (via ",
+    ["environment"],
+    ")?"
+  ],
+  "686d38f95ec38d77": "Ändra dina synkroniserade instruktioner på alla dina enheter?",
+  "c91b372b597bc44d": "Ändra dina synkroniserade förvarsinstruktioner på alla dina enheter?",
+  "39fddc8bec6890ed": [
+    "Ändra dina synkroniserade förvarsinstruktioner för ",
+    ["project"],
+    " på alla dina enheter?"
+  ],
   "3645a1cab6073fae": ["Ändra dina instruktioner för alla projekt på ", ["environment"], "?"],
   "9c4a2d52b8680a8d": ["Ändra dina instruktioner för det här projektet på ", ["environment"], "?"],
   "f85a63fa388698a4": ["Ändra dina instruktioner för ", ["project"], " på ", ["environment"], "?"],
@@ -19039,8 +19065,6 @@
   "7fb7ec3e37bcad13": "Det gick inte att spara. Försök igen.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
-  "36cb362e5532a52c": "Stäng av enkelt sidofält",
-  "2538540e3b2f58ed": "Slå på enkelt sidofält",
   "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
   "2f50aa20dc2b1bf0": "Trådgrupper",
   "d15c3375b72fa1de": "Visa trådar i mappar på två rader: rubriken och därunder de objekt du placerar på sidofältets trådkort under Utseende.",
@@ -22705,7 +22729,7 @@
   "b9335af9a76bb439": [["reachable"], "/", ["total"], " datorer nåbara"],
   "062d35b77066ccc5": "1 dator",
   "1e09bda1a46f3985": "Synktäckning",
-  "a0e0096977bb9611": [
+  "c6e165122cae340f": [
     ["bound"],
     " av ",
     ["totalRepos"],
@@ -22713,10 +22737,15 @@
     ["synced"],
     " av ",
     ["totalNotes"],
-    " anteckningar synkade"
+    " anteckningar synkade · ",
+    ["syncedInstructions"],
+    " av ",
+    ["totalInstructions"],
+    " instruktioner synkade"
   ],
   "d83089669a5cd9ca": [["count"], " fjärr ändrad"],
-  "8b276c8eecc61ac3": [["count"], " kvarhållna"],
+  "60159d7e799bf746": [["count"], " anteckningar vilande"],
+  "92e642e8d5f339e5": [["count"], " instruktioner vilande"],
   "a8fcd117cea78144": [["count"], " krypterade"],
   "bbbe435fa85cb367": "Totalsträckskrypterad med varje dators nyckel. Synkroniserar leverantörers API-nycklar och OAuth-token, MCP-headers/env och OAuth-inloggningar, källkodstoken och röstnycklar. Claude CLI-inloggningar stannar i varje dators OS-nyckelring.",
   "090209815d74f169": "Datorer i den här profilen",
@@ -25641,6 +25670,11 @@
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
   "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "4664bc74668eba7f": "Fråga",
+  "495fcf43280549d1": [["provider"], " behöver ett svar"],
+  "f2491d1cd8ba6272": "Agenten behöver ett svar",
+  "36cb362e5532a52c": "Stäng av enkelt sidofält",
+  "2538540e3b2f58ed": "Slå på enkelt sidofält",
   "f123603fdca4349c": "Kontroller misslyckas",
   "f73f0112ae73e143": "Din granskning",
   "a96d64f451f486ff": "Kontrollerna körs",

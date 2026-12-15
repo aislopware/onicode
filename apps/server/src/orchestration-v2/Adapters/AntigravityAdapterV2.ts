@@ -39,6 +39,7 @@ import {
 } from "../../mcp/toolkits/pullRequests/pushTarget.ts";
 import type * as McpBridgeReadiness from "../../mcp/McpBridgeReadiness.ts";
 import * as BunBinary from "../../codeMode/bunBinary.ts";
+import { cachedSurfaceSignatures } from "../../codeMode/CodeModeDocs.ts";
 import type { CodeModeThreadDirs } from "../../codeMode/CodeModeDirs.ts";
 import {
   codeModeRoots,
@@ -187,6 +188,7 @@ export interface AntigravityAdapterV2Options {
     readonly resetAt?: string | null | undefined;
   }) => Effect.Effect<void>;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
+  readonly viewedIdlePolicy?: Parameters<typeof makeAcpAdapterV2>[0]["viewedIdlePolicy"];
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
   readonly profileDirectory?: string;
@@ -321,6 +323,29 @@ interface AntigravityFlavorServices {
   readonly bunRuntime?: BunBinary.BunRuntime["Service"];
   readonly adapterScope?: Scope.Scope;
 }
+
+const ANTIGRAVITY_TRUSTED_APP_CONTEXT_KEYS: ReadonlySet<string> = new Set(["code_mode_surfaces"]);
+
+/**
+ * Dynamic per-capability context delivered via ACP turn `appContext` (Turn 1 + delta on change +
+ * restated after compaction) so Antigravity's `sessionSystemPromptAppend` stays byte-stable across
+ * capability toggles and sibling threads.
+ */
+const antigravityDynamicAppContext = (input: {
+  readonly base?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"] | undefined;
+  readonly capabilities?: ReadonlySet<string> | undefined;
+}): ProviderAdapter.ProviderAdapterV2TurnInput["appContext"] => {
+  const entries = (input.base ?? []).filter(
+    (entry) => !ANTIGRAVITY_TRUSTED_APP_CONTEXT_KEYS.has(entry.key),
+  );
+  if (input.capabilities !== undefined && input.capabilities.has("code-mode")) {
+    const surfaces = cachedSurfaceSignatures(input.capabilities);
+    if (surfaces.length > 0) {
+      entries.push({ key: "code_mode_surfaces", text: surfaces });
+    }
+  }
+  return entries.length === 0 ? (input.base === undefined ? undefined : []) : entries;
+};
 
 export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterV2Options & AntigravityFlavorServices,
@@ -544,7 +569,7 @@ export function makeAntigravityAcpAdapterFlavor(
     );
     return Option.isNone(dirs)
       ? CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS
-      : antigravityCodeModeSystemPrompt(dirs.value.signatures);
+      : antigravityCodeModeSystemPrompt(dirs.value.coreSignatures);
   });
   const sessionSystemPromptAppend = Effect.fn("AntigravityAdapterV2.sessionSystemPromptAppend")(
     function* (input: AcpAdapterV2RuntimeInput) {
@@ -992,6 +1017,9 @@ export function makeAntigravityAcpAdapterFlavor(
   return {
     driver: ANTIGRAVITY_PROVIDER,
     runtimeHarness: "Antigravity",
+    dynamicAppContext: ({ appContext, capabilities }) =>
+      antigravityDynamicAppContext({ base: appContext, capabilities }),
+    trustedAppContextKeys: ANTIGRAVITY_TRUSTED_APP_CONTEXT_KEYS,
     capabilities: {
       ...AntigravityProviderCapabilitiesV2,
       turns: {
@@ -1334,6 +1362,11 @@ export function makeAntigravityAcpAdapterFlavor(
   };
 }
 
+export const antigravityViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.never) => ({
+  timeoutMs: 10 * 60 * 1000,
+  invalidated,
+});
+
 export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(function* (
   options: AntigravityAdapterV2Options,
 ) {
@@ -1352,6 +1385,7 @@ export const makeAntigravityAdapterV2 = Effect.fn("makeAntigravityAdapterV2")(fu
     instanceId: options.instanceId,
     flavor: makeAntigravityAcpAdapterFlavor({ ...options, ...services }),
     selfInvocation: options.selfInvocation,
+    viewedIdlePolicy: options.viewedIdlePolicy ?? antigravityViewedIdlePolicy,
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
     ...(options.continuationRequests === undefined
       ? {}

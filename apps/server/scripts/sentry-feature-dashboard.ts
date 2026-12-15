@@ -265,6 +265,12 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
     ["providerKind", "outcome"],
     "categorical_bar",
   ),
+  widget(
+    "Vault broker lifecycle",
+    FeatureMetrics.vaultBrokerLifecycle,
+    ["mode", "event"],
+    "categorical_bar",
+  ),
   widget("OBU worker start time", FeatureMetrics.browserUseWorkerSpawnMs, ["target", "outcome"]),
   widget(
     "OBU worker exits",
@@ -274,15 +280,9 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
   ),
   widget("OBU Browser panel captures", FeatureMetrics.browserUsePanelCaptures, ["outcome"], "bar"),
   widget(
-    "Provider idle pool evictions",
+    "Provider idle releases",
     FeatureMetrics.providerIdlePool,
     ["provider", "event"],
-    "categorical_bar",
-  ),
-  widget(
-    "Provider prewarm outcomes",
-    FeatureMetrics.providerPrewarm,
-    ["provider", "outcome"],
     "categorical_bar",
   ),
   widget(
@@ -313,6 +313,12 @@ export const WIDGETS: ReadonlyArray<WidgetSpec> = [
   ),
   widget("Cold storage hydrate latency", FeatureMetrics.storageColdHydrateMs, ["table"]),
   widget("Storage bytes reclaimed", FeatureMetrics.storageReclaimedBytes, ["trigger"]),
+  widget(
+    "Storage reclaim blocked",
+    FeatureMetrics.storageReclaimBlocked,
+    ["reason", "trigger"],
+    "categorical_bar",
+  ),
   widget(
     "Antigravity session GC families",
     FeatureMetrics.storageAgyGcFamilies,

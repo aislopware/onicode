@@ -251,7 +251,7 @@ import { useThreadHasSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
-import { ThreadTasksRow } from "./ThreadTasksRow";
+import { ThreadTasksRow, usePinnedTaskPlanId } from "./ThreadTasksRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
@@ -627,6 +627,9 @@ function ThreadDetailBody(
     : "showAll";
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
+  const pinnedTaskPlanId = usePinnedTaskPlanId(
+    props.draftMode ? null : props.selectedThreadDetailRef,
+  );
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
@@ -1109,6 +1112,8 @@ function ThreadDetailBody(
     activeUserInputRequestId !== null ||
     props.creationState?.kind === "failed" ||
     threadHandoffClosesComposer(props.selectedThread.handoff);
+  const pinnedTasksRef =
+    !props.draftMode && !composerSlotHidden ? props.selectedThreadDetailRef : null;
   const pendingMessageEditBlocked =
     composerSlotHidden ||
     queuedRunEditBlockedReason(
@@ -1696,6 +1701,7 @@ function ThreadDetailBody(
                     workspaceRoot={props.threadCwd}
                     feed={props.selectedThreadFeed}
                     childThreadInputs={childThreadInputs}
+                    pinnedTaskPlanId={pinnedTasksRef !== null ? pinnedTaskPlanId : null}
                     onOpenAgents={
                       hasSubagents
                         ? () => {
@@ -1945,9 +1951,7 @@ function ThreadDetailBody(
                         onClose={props.onCloseBackground}
                       />
                     ) : null}
-                    {props.draftMode || props.selectedThreadDetailRef === null ? null : (
-                      <ThreadTasksRow threadRef={props.selectedThreadDetailRef} />
-                    )}
+                    {pinnedTasksRef !== null ? <ThreadTasksRow threadRef={pinnedTasksRef} /> : null}
                     {props.feedbackSubmissions.map((submission) => (
                       <ComposerFeedback
                         key={submission.id}

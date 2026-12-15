@@ -850,22 +850,6 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         yield* check;
         const { settings } = yield* access;
         const updated = yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable));
-        const profileSyncOpt = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
-        if (Option.isSome(profileSyncOpt)) {
-          yield* profileSyncOpt.value
-            .publishLocalSettingsChange({
-              userSettings: updated,
-              explicitlyChangedKeys: new Set(Object.keys(patch)),
-            })
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning(
-                  "Failed to publish MCP environment preferences update to profile sync",
-                  { error },
-                ),
-              ),
-            );
-        }
         return preferences(updated);
       });
       return yield* scope.thread === undefined
@@ -881,23 +865,38 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       const read = yield* instructions
         .read(target === undefined ? {} : { projectId: target })
         .pipe(Effect.mapError(instructionsFailure));
-      const view = (entry: AgentInstructionsEntry) => ({
+      const view = (entry: Pick<AgentInstructionsEntry, "text" | "updatedAt" | "bytes">) => ({
         text: entry.text,
         updatedAt: entry.updatedAt,
         bytes: entry.bytes,
       });
       return {
         environment: view(read.environment),
+        ...(read.shared === undefined ? {} : { shared: view(read.shared) }),
         ...(read.project === undefined || target === undefined
           ? {}
           : { project: { projectId: target, ...view(read.project) } }),
+        ...(read.repo === undefined
+          ? {}
+          : {
+              repo: {
+                ...(read.repoScopeKey === undefined ? {} : { repoScopeKey: read.repoScopeKey }),
+                ...view(read.repo),
+              },
+            }),
         warnBytes: read.warnBytes,
       };
     }),
   ),
   oni_instructions_propose: McpToolAccess.withRemote(
-    McpToolAccess.actsAsCaller(({ scope, projectId, text, reason }) =>
+    McpToolAccess.actsAsCaller(({ scope, syncedScope, projectId, text, reason }) =>
       Effect.gen(function* () {
+        if (syncedScope === "shared" && scope !== "environment") {
+          return yield* invalid('`syncedScope: "shared"` requires `scope: "environment"`.');
+        }
+        if (syncedScope === "repo" && scope !== "project") {
+          return yield* invalid('`syncedScope: "repo"` requires `scope: "project"`.');
+        }
         const { context, caller, runId } = yield* instructionsRunId();
         yield* assertNotLinked(context, "propose changes to this environment's instructions");
         const proposals = yield* InstructionsProposals.InstructionsProposals;
@@ -909,14 +908,21 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
               scope === "environment"
                 ? { type: "environment" }
                 : { type: "project", projectId: projectId ?? caller.projectId },
+            ...(syncedScope === undefined ? {} : { syncedScope }),
             text,
             reason,
           })
           .pipe(Effect.mapError(instructionsFailure));
       }),
     ),
-    ({ scope, projectId, text, reason }, remote) =>
+    ({ scope, syncedScope, projectId, text, reason }, remote) =>
       Effect.gen(function* () {
+        if (syncedScope === "shared" && scope !== "environment") {
+          return yield* invalid('`syncedScope: "shared"` requires `scope: "environment"`.');
+        }
+        if (syncedScope === "repo" && scope !== "project") {
+          return yield* invalid('`syncedScope: "repo"` requires `scope: "project"`.');
+        }
         const { context, caller, runId } = yield* instructionsRunId();
         if (scope === "project" && projectId === undefined) {
           return yield* invalid(
@@ -934,6 +940,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
             threadId: caller.id,
             runId,
             scope: targetScope,
+            ...(syncedScope === undefined ? {} : { syncedScope }),
             text,
             reason,
             target: {
@@ -945,20 +952,42 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                   {
                     action: "prepare",
                     scope,
+                    ...(syncedScope === undefined ? {} : { syncedScope }),
                     ...(projectId === undefined ? {} : { projectId }),
                   },
                 )
                 .pipe(
-                  Effect.map((prepared) => ({
-                    text: prepared.text ?? "",
-                    updatedAt: prepared.updatedAt,
-                    bytes: prepared.bytes,
-                    warnBytes: prepared.warnBytes ?? INSTRUCTIONS_WARN_BYTES,
-                    projectTitle: prepared.projectTitle,
-                    environmentLabel,
-                  })),
+                  Effect.flatMap((prepared) => {
+                    // Reject older linked peers that ignore `syncedScope` so we never silently
+                    // prepare/overwrite local instructions under a synced-scope approval card.
+                    if (syncedScope !== undefined && prepared.syncedScopeApplied !== syncedScope) {
+                      return invalid(
+                        "The target linked environment does not support synced instructions yet. Update that server or omit `syncedScope`.",
+                      );
+                    }
+                    if (
+                      syncedScope === "repo" &&
+                      (prepared.repoScopeKey === undefined ||
+                        prepared.repoScopeKey.trim().length === 0)
+                    ) {
+                      return invalid(
+                        "The target linked environment did not return a repository identity for synced repo instructions.",
+                      );
+                    }
+                    return Effect.succeed({
+                      text: prepared.text ?? "",
+                      updatedAt: prepared.updatedAt,
+                      bytes: prepared.bytes,
+                      warnBytes: prepared.warnBytes ?? INSTRUCTIONS_WARN_BYTES,
+                      projectTitle: prepared.projectTitle,
+                      environmentLabel,
+                      ...(prepared.repoScopeKey === undefined
+                        ? {}
+                        : { repoScopeKey: prepared.repoScopeKey }),
+                    });
+                  }),
                 ),
-              write: ({ text: nextText, expectedUpdatedAt }) =>
+              write: ({ text: nextText, expectedUpdatedAt, expectedRepoScopeKey }) =>
                 remote.forwarding
                   .call(
                     remote.scope,
@@ -967,17 +996,26 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                     {
                       action: "write",
                       scope,
+                      ...(syncedScope === undefined ? {} : { syncedScope }),
                       ...(projectId === undefined ? {} : { projectId }),
                       text: nextText,
                       expectedUpdatedAt,
+                      ...(expectedRepoScopeKey === undefined ? {} : { expectedRepoScopeKey }),
                     },
                   )
                   .pipe(
-                    Effect.map((written) => ({
-                      status: "written" as const,
-                      bytes: written.bytes,
-                      oversized: written.oversized,
-                    })),
+                    Effect.flatMap((written) => {
+                      if (syncedScope !== undefined && written.syncedScopeApplied !== syncedScope) {
+                        return invalid(
+                          "The target linked environment did not confirm a synced instructions write.",
+                        );
+                      }
+                      return Effect.succeed({
+                        status: "written" as const,
+                        bytes: written.bytes,
+                        oversized: written.oversized,
+                      });
+                    }),
                     Effect.catchIf(
                       (error) => error.code === "conflict",
                       () => Effect.succeed({ status: "conflict" as const }),
@@ -1005,19 +1043,45 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
     { requireFullAccessThread: true },
   ),
   oni_instructions_peer: McpToolAccess.writesEnvironment(
-    ({ action, scope, projectId, text, expectedUpdatedAt }) =>
+    ({ action, scope, syncedScope, projectId, text, expectedUpdatedAt, expectedRepoScopeKey }) =>
       Effect.gen(function* () {
         yield* requireLinkedCaller;
         const instructions = yield* InstructionsService.InstructionsService;
+        if (syncedScope === "shared" && scope !== "environment") {
+          return yield* invalid('`syncedScope: "shared"` requires `scope: "environment"`.');
+        }
+        if (syncedScope === "repo" && scope !== "project") {
+          return yield* invalid('`syncedScope: "repo"` requires `scope: "project"`.');
+        }
         if (scope === "project" && projectId === undefined) {
           return yield* invalid("Pass `projectId` for project instructions.");
         }
+        const profileSyncOpt = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
+        if (syncedScope === "shared" || syncedScope === "repo") {
+          const active = Option.isSome(profileSyncOpt)
+            ? yield* profileSyncOpt.value.isActive.pipe(Effect.orElseSucceed(() => false))
+            : false;
+          if (!active) {
+            return yield* invalid("Synced instructions require an active Sync Profile.");
+          }
+        }
         if (action === "prepare") {
+          if (syncedScope === "shared") {
+            const sharedEntry = yield* instructions
+              .readShared({ type: "shared" })
+              .pipe(Effect.mapError(instructionsFailure));
+            return {
+              text: sharedEntry.text,
+              updatedAt: sharedEntry.updatedAt,
+              bytes: sharedEntry.bytes,
+              warnBytes: INSTRUCTIONS_WARN_BYTES,
+              oversized: sharedEntry.bytes > INSTRUCTIONS_WARN_BYTES,
+              syncedScopeApplied: "shared" as const,
+            };
+          }
           const read = yield* instructions
             .read(scope === "project" ? { projectId: projectId! } : {})
             .pipe(Effect.mapError(instructionsFailure));
-          const entry = scope === "environment" ? read.environment : read.project;
-          if (entry === undefined) return yield* missing("The project was not found.");
           const projectTitle =
             scope === "project"
               ? Option.getOrUndefined(
@@ -1026,6 +1090,26 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                     .pipe(Effect.orElseSucceed(Option.none)),
                 )?.title
               : undefined;
+          if (syncedScope === "repo") {
+            if (read.repoScopeKey === undefined) {
+              return yield* invalid("This project is not linked to a synced repository.");
+            }
+            const repoEntry = yield* instructions
+              .readShared({ type: "repo", projectId: projectId! }, read.repoScopeKey)
+              .pipe(Effect.mapError(instructionsFailure));
+            return {
+              ...(projectTitle === undefined ? {} : { projectTitle }),
+              text: repoEntry.text,
+              updatedAt: repoEntry.updatedAt,
+              bytes: repoEntry.bytes,
+              warnBytes: read.warnBytes,
+              oversized: repoEntry.bytes > read.warnBytes,
+              syncedScopeApplied: "repo" as const,
+              repoScopeKey: read.repoScopeKey,
+            };
+          }
+          const entry = scope === "environment" ? read.environment : read.project;
+          if (entry === undefined) return yield* missing("The project was not found.");
           return {
             ...(projectTitle === undefined ? {} : { projectTitle }),
             text: entry.text,
@@ -1037,6 +1121,59 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         }
         if (text === undefined) {
           return yield* invalid("Pass `text` to save instructions.");
+        }
+        if (syncedScope === "shared" || syncedScope === "repo") {
+          let repoScopeKey: string | undefined;
+          if (syncedScope === "repo") {
+            const read = yield* instructions
+              .read({ projectId: projectId! })
+              .pipe(Effect.mapError(instructionsFailure));
+            if (read.repoScopeKey === undefined) {
+              return yield* invalid("This project is not linked to a synced repository.");
+            }
+            if (expectedRepoScopeKey !== undefined && read.repoScopeKey !== expectedRepoScopeKey) {
+              return yield* new OrchestratorMcpFailure({
+                code: "conflict",
+                message:
+                  "The project's linked repository changed before this proposal was applied.",
+              });
+            }
+            repoScopeKey = read.repoScopeKey;
+          }
+          const written = yield* instructions
+            .writeShared({
+              scope:
+                syncedScope === "shared"
+                  ? { type: "shared" }
+                  : { type: "repo", projectId: projectId! },
+              ...(repoScopeKey === undefined ? {} : { repoScopeKey }),
+              text,
+              ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }),
+            })
+            .pipe(Effect.mapError(instructionsFailure));
+          if (Option.isSome(profileSyncOpt)) {
+            yield* profileSyncOpt.value
+              .publishLocalSharedInstruction({
+                scope: syncedScope,
+                ...(repoScopeKey === undefined ? {} : { repoScopeKey }),
+                text: written.entry.text,
+                fromLocalStore: true,
+              })
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning(
+                    "Failed to publish linked synced instruction update to profile sync",
+                    { error },
+                  ),
+                ),
+              );
+          }
+          return {
+            updatedAt: written.entry.updatedAt,
+            bytes: written.entry.bytes,
+            oversized: written.oversized,
+            syncedScopeApplied: syncedScope,
+          };
         }
         const written = yield* instructions
           .write({
@@ -1111,21 +1248,6 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                 caller?.projectId,
               );
         const saved = yield* save({ threadId, name, config });
-        const profileSyncOpt = yield* Effect.serviceOption(ProfileSyncService.ProfileSyncService);
-        if (Option.isSome(profileSyncOpt)) {
-          yield* profileSyncOpt.value
-            .publishLocalSettingsChange({
-              userSettings: saved,
-              explicitlyChangedKeys: new Set(["mcpServers"]),
-            })
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning("Failed to publish MCP server settings change to profile sync", {
-                  error,
-                }),
-              ),
-            );
-        }
         return yield* mcpServersView(saved.mcpServers);
       });
       return yield* scope.thread === undefined

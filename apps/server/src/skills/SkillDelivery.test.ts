@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -272,6 +273,41 @@ it.layer(NodeServices.layer)("SkillDelivery", (it) => {
             "SKILL.md",
           );
           assert.include(yield* fs.readFileString(secondSkillMd), "v2 updated content");
+
+          // Editing a nested helper file inside a settled skill tree also refreshes the view immediately.
+          const helperDir = path.join(storeDir, "scripts");
+          const helperFile = path.join(helperDir, "helper.py");
+          yield* fs.makeDirectory(helperDir, { recursive: true });
+          yield* fs.writeFileString(helperFile, "print('v1')\n");
+          const pastSeconds = Math.floor(((yield* Clock.currentTimeMillis) - 10_000) / 1000);
+          for (const target of [storeDir, path.join(storeDir, "SKILL.md"), helperDir, helperFile]) {
+            yield* fs.utimes(target, pastSeconds, pastSeconds);
+          }
+          const settledView = yield* delivery.antigravity({
+            skills: [storeSkill],
+            disabled: [],
+          });
+          assert.isDefined(settledView);
+          yield* fs.writeFileString(helperFile, "print('v2-nested-edit')\n");
+          const refreshedView = yield* delivery.antigravity({
+            skills: [storeSkill],
+            disabled: [],
+          });
+          assert.isDefined(refreshedView);
+          assert.notStrictEqual(refreshedView!.directory, settledView!.directory);
+          assert.include(
+            yield* fs.readFileString(
+              path.join(
+                refreshedView!.directory,
+                ".agents",
+                "skills",
+                "unslop",
+                "scripts",
+                "helper.py",
+              ),
+            ),
+            "v2-nested-edit",
+          );
         }),
       ),
   );

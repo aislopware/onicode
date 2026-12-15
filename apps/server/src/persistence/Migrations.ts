@@ -181,7 +181,8 @@ import Migration0162 from "./Migrations/162_ThreadTouchIndexes.ts";
 import Migration0163 from "./Migrations/163_ColdPayloads.ts";
 import Migration0164 from "./Migrations/164_DropUnusedNodeAndTurnItemIndexes.ts";
 import Migration0165 from "./Migrations/165_RestoreScheduledSessionRuns.ts";
-import Migration0166 from "./Migrations/166_EffectClaimIndex.ts";
+import Migration0166 from "./Migrations/166_CodeModeCallsThreadBlobsIndex.ts";
+import Migration0167 from "./Migrations/167_EffectClaimIndex.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -350,7 +351,8 @@ const migrationEntries = [
   [163, "ColdPayloads", Migration0163],
   [164, "DropUnusedNodeAndTurnItemIndexes", Migration0164],
   [165, "RestoreScheduledSessionRuns", Migration0165],
-  [166, "EffectClaimIndex", Migration0166],
+  [166, "CodeModeCallsThreadBlobsIndex", Migration0166],
+  [167, "EffectClaimIndex", Migration0167],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

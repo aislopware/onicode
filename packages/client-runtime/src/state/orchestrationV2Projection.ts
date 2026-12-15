@@ -33,6 +33,7 @@ import * as Equal from "effect/Equal";
 export type ApplyOrchestrationV2ProjectionEventOptions = {
   readonly partialTimeline?: boolean;
   readonly latestLocalTurnOrdinal?: number | null;
+  readonly gaps?: ReadonlyArray<{ readonly afterOrdinal: number; readonly ordinal: number }>;
 };
 
 // Only this exact pair differs at one index. Both keys are weak so hints
@@ -169,9 +170,41 @@ function shouldDropMissingPartialTurnItem(
   projection: OrchestrationV2ThreadProjection,
   item: OrchestrationV2TurnItem,
   latestLocalTurnOrdinal: number | null | undefined,
+  gaps?: ReadonlyArray<{ readonly afterOrdinal: number; readonly ordinal: number }>,
 ): boolean {
   if (projection.visibleTurnItems.some((row) => row.sourceItemId === item.id)) {
     return false;
+  }
+  // Invariant I3: an unloaded item whose ordinal sits strictly inside an explicit history gap
+  // stays inside that gap until the user loads it, preventing out-of-order materialization.
+  // Exempt items belonging to a different unfinished run (e.g., a queued run whose prompt got an
+  // ordinal below a clipped live turn's seam), while still dropping the clipped turn's own items.
+  const matchingGap = gaps?.find(
+    (gap) => item.ordinal > gap.afterOrdinal && item.ordinal < gap.ordinal,
+  );
+  if (matchingGap !== undefined) {
+    if (
+      item.runId !== null &&
+      projection.runs.some(
+        (run) => run.id === item.runId && UNFINISHED_RUN_STATUSES.has(run.status),
+      )
+    ) {
+      const anchorRow = projection.visibleTurnItems.find(
+        (row) => row.item.ordinal === matchingGap.afterOrdinal,
+      );
+      const seamRow = projection.visibleTurnItems.find(
+        (row) => row.item.ordinal === matchingGap.ordinal,
+      );
+      const gapBelongsToSameRun =
+        anchorRow?.item.runId === item.runId || seamRow?.item.runId === item.runId;
+      const gapHasOtherRunBoundary =
+        (anchorRow?.item.runId !== null && anchorRow?.item.runId !== undefined) ||
+        (seamRow?.item.runId !== null && seamRow?.item.runId !== undefined);
+      if (!gapBelongsToSameRun && gapHasOtherRunBoundary) {
+        return false;
+      }
+    }
+    return true;
   }
   if (item.runId === null) {
     return isBelowPartialWindow(projection, item, latestLocalTurnOrdinal);
@@ -219,6 +252,7 @@ function upsertVisibleTurnItem(
   item: OrchestrationV2TurnItem,
   partialTimeline: boolean,
   latestLocalTurnOrdinal: number | null | undefined,
+  gaps?: ReadonlyArray<{ readonly afterOrdinal: number; readonly ordinal: number }>,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
   // Streamed updates land on the newest rows. Item ids are unique, so the
@@ -259,7 +293,7 @@ function upsertVisibleTurnItem(
   if (
     index === -1 &&
     partialTimeline &&
-    shouldDropMissingPartialTurnItem(projection, item, latestLocalTurnOrdinal)
+    shouldDropMissingPartialTurnItem(projection, item, latestLocalTurnOrdinal, gaps)
   ) {
     return rows;
   }
@@ -378,6 +412,7 @@ export function applyOrchestrationV2ProjectionEvent(
 
   const partialTimeline = options?.partialTimeline === true;
   const latestLocalTurnOrdinal = options?.latestLocalTurnOrdinal;
+  const gaps = options?.gaps;
   const base = event.cleanup === true ? projection : { ...projection, updatedAt: event.occurredAt };
   switch (event.type) {
     case "thread.pull-request-link-updated":
@@ -556,7 +591,7 @@ export function applyOrchestrationV2ProjectionEvent(
       if (
         partialTimeline &&
         itemIndex === -1 &&
-        shouldDropMissingPartialTurnItem(projection, payload, latestLocalTurnOrdinal)
+        shouldDropMissingPartialTurnItem(projection, payload, latestLocalTurnOrdinal, gaps)
       ) {
         return projection;
       }
@@ -574,7 +609,7 @@ export function applyOrchestrationV2ProjectionEvent(
       return {
         ...next,
         visibleTurnItems: shouldShowLocalTurnItem(next, payload)
-          ? upsertVisibleTurnItem(visible, payload, partialTimeline, latestLocalTurnOrdinal)
+          ? upsertVisibleTurnItem(visible, payload, partialTimeline, latestLocalTurnOrdinal, gaps)
           : removeVisibleItem(visible.visibleTurnItems, payload.id),
       };
     }
@@ -666,12 +701,13 @@ function applyTurnItemTextDelta(
 
   const partialTimeline = options?.partialTimeline === true;
   const latestLocalTurnOrdinal = options?.latestLocalTurnOrdinal;
+  const gaps = options?.gaps;
   const turnItems = replaceProjectionArrayItem(projection.turnItems, itemIndex, nextItem);
   const next = { ...projection, updatedAt: input.occurredAt, turnItems };
   return {
     ...next,
     visibleTurnItems: shouldShowLocalTurnItem(next, nextItem)
-      ? upsertVisibleTurnItem(next, nextItem, partialTimeline, latestLocalTurnOrdinal)
+      ? upsertVisibleTurnItem(next, nextItem, partialTimeline, latestLocalTurnOrdinal, gaps)
       : removeVisibleItem(next.visibleTurnItems, nextItem.id),
   };
 }

@@ -1,5 +1,6 @@
 import type {
   OrchestrationV2PlanArtifact,
+  OrchestrationV2PlanStep,
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
   OrchestrationV2RunStatus,
@@ -11,6 +12,17 @@ import type {
 } from "@onicode/contracts";
 
 export type TaskListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
+
+export type TaskStepDisplayState = "pending" | "running" | "completed" | "skipped" | "failed";
+
+/** Maps wire `status` + optional open `outcome` to its display state. */
+export function resolveTaskStepDisplayState(
+  step: Pick<OrchestrationV2PlanStep, "status" | "outcome">,
+): TaskStepDisplayState {
+  if (step.outcome === "failed") return "failed";
+  if (step.outcome === "skipped") return "skipped";
+  return step.status;
+}
 
 const TASK_LIST_LIVE_RUN_STATUSES = new Set<OrchestrationV2RunStatus>([
   "preparing",
@@ -84,6 +96,20 @@ export function latestTaskListPlan(projection: TaskListSource): TaskListPlan | n
   return latest;
 }
 
+/** Whether the run that owns/reported `plan` is still live (not yet settled). */
+export function isTaskListLive(
+  projection: TaskListSource | null,
+  plan: Pick<TaskListPlan, "runId" | "reportedByRunId">,
+): boolean {
+  if (projection === null) return false;
+  const isLive = (run: TaskListSource["runs"][number]) =>
+    run.status === undefined || TASK_LIST_LIVE_RUN_STATUSES.has(run.status);
+  const reporterId = plan.reportedByRunId ?? plan.runId;
+  const reporter = projection.runs.find((run) => run.id === reporterId);
+  if (reporter === undefined || isLive(reporter)) return true;
+  return plan.reportedByRunId === undefined && projection.runs.some(isLive);
+}
+
 /**
  * The task list clients show: the newest of the thread's own conversation, unless empty.
  * The server never closes a todo list when its run ends, so a step of an ended run that was
@@ -93,12 +119,7 @@ export function latestTaskListPlan(projection: TaskListSource): TaskListPlan | n
 export function findLatestTaskList(projection: TaskListSource | null): TaskListPlan | null {
   const latest = projection === null ? null : latestTaskListPlan(projection);
   if (latest === null || latest.steps.length === 0) return null;
-  const isLive = (run: TaskListSource["runs"][number]) =>
-    run.status === undefined || TASK_LIST_LIVE_RUN_STATUSES.has(run.status);
-  const reporterId = latest.reportedByRunId ?? latest.runId;
-  const reporter = projection!.runs.find((run) => run.id === reporterId);
-  if (reporter === undefined || isLive(reporter)) return latest;
-  if (latest.reportedByRunId === undefined && projection!.runs.some(isLive)) return latest;
+  if (isTaskListLive(projection, latest)) return latest;
   return {
     ...latest,
     steps: latest.steps.map((step) =>

@@ -2263,6 +2263,11 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
     const pendingMcpHashes: Array<PendingAppliedHash> = [];
 
     const favoritesMap = new Map<string, NonNullable<ServerSettings["favorites"]>[number]>();
+    if (currentSettings?.favorites != null) {
+      for (const fav of currentSettings.favorites) {
+        favoritesMap.set(`${fav.provider}/${fav.model}`, fav);
+      }
+    }
     const pendingFavoriteHashes: Array<PendingAppliedHash> = [];
 
     const modelPrefsPatch: Record<string, unknown> = {};
@@ -2555,7 +2560,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "model-favorite") {
-        if (overrides.has("settings/favorites")) {
+        if (overrides.has("settings/favorites") || overrides.has(compositeKey)) {
           skippedOverrideCount += 1;
           yield* clearAppliedHashIfPresent(entry.ns, entry.key);
           continue;
@@ -2888,9 +2893,27 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "repo-settings") {
+        if (overrides.has(compositeKey)) {
+          skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+          continue;
+        }
         if (alreadyApplied) continue;
         if (entry.deleted > 0) {
-          yield* recordAppliedHash(hashRecord);
+          if (
+            hooks.applyRepoSettings !== undefined &&
+            (appliedHashes === undefined || appliedHashes.has(compositeKey))
+          ) {
+            const clearRes = yield* Effect.result(
+              hooks.applyRepoSettings(entry.key, { overrides: {} }),
+            );
+            if (clearRes._tag === "Success") {
+              markApplied(entry.ns);
+              yield* recordAppliedHash(hashRecord);
+            }
+          } else {
+            yield* recordAppliedHash(hashRecord);
+          }
           continue;
         }
         if (hooks.applyRepoSettings !== undefined && isRecord(payload)) {
@@ -2943,7 +2966,19 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
       }
 
       if (entry.ns === "repo-exec") {
+        if (overrides.has(compositeKey)) {
+          skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+          continue;
+        }
         if (alreadyApplied) continue;
+        // Tombstones skip Class B approval, so never wipe purely local project scripts/MCP
+        // overrides for a repo-exec key this machine never previously projected (e.g. late bind
+        // or never-approved remote entries).
+        if (entry.deleted > 0 && appliedHashes !== undefined && !appliedHashes.has(compositeKey)) {
+          yield* recordAppliedHash(hashRecord);
+          continue;
+        }
         if (hooks.applyRepoExec !== undefined) {
           const parsedExecKey = parseRepoExecKey(entry.key);
           if (parsedExecKey !== null) {
@@ -3619,6 +3654,32 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               providerModelPreferences:
                 nextModelPrefs as ServerSettings["providerModelPreferences"],
             };
+            settingsMutated = true;
+          }
+        }
+
+        // Also clear local favorites not present in the shared profile when explicitly resetting
+        // unlisted shared settings to defaults, preserving locally overridden entries.
+        if (
+          !overrides.has("settings/favorites") &&
+          !(
+            input.managedPolicySummary !== undefined &&
+            isManagedSettingPath(input.managedPolicySummary, "favorites")
+          ) &&
+          nextSettings.favorites != null
+        ) {
+          const presentFavoriteKeys = new Set(
+            input.entries
+              .filter((entry) => entry.ns === "model-favorite" && entry.deleted === 0)
+              .map((entry) => entry.key),
+          );
+          const filteredFavorites = nextSettings.favorites.filter((fav) => {
+            const favKey = `${fav.provider}/${fav.model}`;
+            return presentFavoriteKeys.has(favKey) || overrides.has(`model-favorite/${favKey}`);
+          });
+          if (filteredFavorites.length !== nextSettings.favorites.length) {
+            settingsPatch.favorites = filteredFavorites;
+            nextSettings = { ...nextSettings, favorites: filteredFavorites };
             settingsMutated = true;
           }
         }

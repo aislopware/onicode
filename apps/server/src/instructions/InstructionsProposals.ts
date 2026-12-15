@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import { HubApprovalRegistry } from "../codeMode/HubApprovalRegistry.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProfileSyncService from "../profileSync/ProfileSyncService.ts";
 import { InstructionsService } from "./InstructionsService.ts";
 
 /** Old clients show `prompt` alone; approval cards stay under this size. */
@@ -94,7 +95,14 @@ const scopeLabel = (
   scope: AgentInstructionsScope,
   projectTitle: string | undefined,
   environmentLabel: string | undefined,
+  syncedScope?: "shared" | "repo",
 ) => {
+  if (syncedScope === "shared") {
+    return "your shared instructions (applies to all your synced machines)";
+  }
+  if (syncedScope === "repo") {
+    return `your shared repository instructions for ${projectTitle ?? "this project"} (applies to all your synced machines)`;
+  }
   const where = environmentLabel === undefined ? "here" : `on ${environmentLabel}`;
   if (scope.type === "environment") return `your instructions for every project ${where}`;
   return environmentLabel === undefined
@@ -105,13 +113,14 @@ const scopeLabel = (
 /** The plain-text card old clients render: question, reason, then as much diff as fits. */
 const proposalPrompt = (input: {
   readonly scope: AgentInstructionsScope;
+  readonly syncedScope?: "shared" | "repo" | undefined;
   readonly projectTitle: string | undefined;
   readonly environmentLabel: string | undefined;
   readonly reason: string | undefined;
   readonly patch: InstructionsPatch;
 }): string => {
   const head = [
-    `The agent asks to change ${scopeLabel(input.scope, input.projectTitle, input.environmentLabel)} (+${input.patch.addedLines} −${input.patch.removedLines} lines). Approve to save it as written.`,
+    `The agent asks to change ${scopeLabel(input.scope, input.projectTitle, input.environmentLabel, input.syncedScope)} (+${input.patch.addedLines} −${input.patch.removedLines} lines). Approve to save it as written.`,
     ...(input.reason === undefined || input.reason.trim() === "" ? [] : [input.reason.trim()]),
   ].join("\n\n");
   const room = PROMPT_MAX_CHARS - head.length - 80;
@@ -129,6 +138,7 @@ export interface InstructionsProposalSnapshot {
   readonly warnBytes?: number | undefined;
   readonly projectTitle?: string | undefined;
   readonly environmentLabel?: string | undefined;
+  readonly repoScopeKey?: string | undefined;
 }
 
 export type InstructionsProposalWriteOutcome =
@@ -143,6 +153,7 @@ export interface InstructionsProposalTarget<E = InstructionsError, R = never> {
   readonly write: (input: {
     readonly text: string;
     readonly expectedUpdatedAt: string | null;
+    readonly expectedRepoScopeKey?: string | undefined;
   }) => Effect.Effect<InstructionsProposalWriteOutcome, E, R>;
   /** Rechecked after the card is approved, before writing. */
   readonly beforeWrite?: Effect.Effect<void, E, R> | undefined;
@@ -163,6 +174,7 @@ export class InstructionsProposals extends Context.Service<
       readonly threadId: ThreadId;
       readonly runId: RunId;
       readonly scope: AgentInstructionsScope;
+      readonly syncedScope?: "shared" | "repo" | undefined;
       readonly text: string;
       readonly reason?: string | undefined;
     }) => Effect.Effect<InstructionsProposalResult, InstructionsError>;
@@ -171,6 +183,7 @@ export class InstructionsProposals extends Context.Service<
       readonly threadId: ThreadId;
       readonly runId: RunId;
       readonly scope: AgentInstructionsScope;
+      readonly syncedScope?: "shared" | "repo" | undefined;
       readonly text: string;
       readonly reason?: string | undefined;
       readonly target: InstructionsProposalTarget<E, R>;
@@ -182,6 +195,9 @@ const make = Effect.gen(function* () {
   const instructions = yield* InstructionsService;
   const cards = yield* HubApprovalRegistry;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  // Built above `layerRuntimeCoreDependencies` (before `layerProfileSyncRuntime`), so resolve
+  // `ProfileSyncService` lazily at call time from the caller's context, matching MemoryServiceLive.
+  const profileSyncService = Effect.serviceOption(ProfileSyncService.ProfileSyncService);
 
   const readScope = Effect.fnUntraced(function* (scope: AgentInstructionsScope) {
     const read = yield* instructions.read(
@@ -194,6 +210,7 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly scope: AgentInstructionsScope;
+    readonly syncedScope?: "shared" | "repo" | undefined;
     readonly text: string;
     readonly reason?: string | undefined;
     readonly target: InstructionsProposalTarget<E, R>;
@@ -217,6 +234,7 @@ const make = Effect.gen(function* () {
     const patch = instructionsPatch(current.text, proposed);
     const card: InstructionsProposalCard = {
       scope: input.scope.type,
+      ...(input.syncedScope === undefined ? {} : { syncedScope: input.syncedScope }),
       ...(projectTitle === undefined ? {} : { projectTitle }),
       ...(environmentLabel === undefined ? {} : { environmentLabel }),
       patch: patch.patch,
@@ -240,6 +258,7 @@ const make = Effect.gen(function* () {
       appName: "Onicode",
       prompt: proposalPrompt({
         scope: input.scope,
+        syncedScope: input.syncedScope,
         projectTitle,
         environmentLabel,
         reason: input.reason,
@@ -275,23 +294,35 @@ const make = Effect.gen(function* () {
       return unchanged(status);
     }
     const save = (text: string, expectedUpdatedAt: string | null) =>
-      input.target.write({ text, expectedUpdatedAt }).pipe(
-        Effect.map((outcome) =>
-          outcome.status === "written"
-            ? {
-                status: "approved" as const,
-                bytes: outcome.bytes,
-                oversized: outcome.oversized,
-              }
-            : undefined,
-        ),
-      );
+      input.target
+        .write({
+          text,
+          expectedUpdatedAt,
+          ...(current.repoScopeKey === undefined
+            ? {}
+            : { expectedRepoScopeKey: current.repoScopeKey }),
+        })
+        .pipe(
+          Effect.map((outcome) =>
+            outcome.status === "written"
+              ? {
+                  status: "approved" as const,
+                  bytes: outcome.bytes,
+                  oversized: outcome.oversized,
+                }
+              : undefined,
+          ),
+        );
     // The card waited up to an hour: recheck caller authority, and rebase over edits made since.
     const saved = yield* Effect.gen(function* () {
       if (input.target.beforeWrite !== undefined) yield* input.target.beforeWrite;
       const first = yield* save(proposed, current.updatedAt);
       if (first !== undefined) return first;
       const entry = yield* input.target.read;
+      // Never rebase or apply an approved repo proposal onto a different repository after rebind.
+      if (current.repoScopeKey !== undefined && entry.repoScopeKey !== current.repoScopeKey) {
+        return undefined;
+      }
       if (entry.text === proposed) {
         return {
           status: "approved" as const,
@@ -326,6 +357,7 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly scope: AgentInstructionsScope;
+    readonly syncedScope?: "shared" | "repo" | undefined;
     readonly text: string;
     readonly reason?: string | undefined;
     readonly target: InstructionsProposalTarget<E, R>;
@@ -333,7 +365,7 @@ const make = Effect.gen(function* () {
     return yield* proposeOnce(input).pipe(
       Effect.tapError((error) => {
         const expected = isInstructionsError(error)
-          ? error.reason === "project_not_found"
+          ? error.reason === "project_not_found" || error.reason === "not_bound"
           : (input.target.isExpectedError?.(error) ?? false);
         return Effect.all([
           FeatureMetrics.count(FeatureMetrics.instructionsProposals, { outcome: "failed" }),
@@ -348,52 +380,227 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const localTarget = (scope: AgentInstructionsScope): InstructionsProposalTarget => ({
-    read: Effect.gen(function* () {
-      const current = yield* readScope(scope);
-      if (current === undefined) {
-        return yield* new InstructionsError({
-          reason: "project_not_found",
-          message: "The project was not found.",
-        });
-      }
-      const projectTitle =
-        scope.type === "project"
-          ? Option.getOrUndefined(
-              yield* projects.get(scope.projectId).pipe(Effect.orElseSucceed(Option.none)),
-            )?.title
-          : undefined;
-      return {
-        text: current.text,
-        updatedAt: current.updatedAt,
-        bytes: current.bytes,
-        warnBytes: INSTRUCTIONS_WARN_BYTES,
-        projectTitle,
-      };
-    }),
-    write: ({ text, expectedUpdatedAt }) =>
-      instructions.write({ scope, text, expectedUpdatedAt }).pipe(
-        Effect.map((written): InstructionsProposalWriteOutcome => ({
-          status: "written",
-          bytes: written.entry.bytes,
-          oversized: written.oversized,
-        })),
-        Effect.catchIf(
-          (error) => error.reason === "conflict",
-          (): Effect.Effect<InstructionsProposalWriteOutcome> =>
-            Effect.succeed({ status: "conflict" }),
-        ),
-      ),
+  const requireActiveProfileSync = Effect.gen(function* () {
+    const profileSyncOpt = yield* profileSyncService;
+    if (Option.isNone(profileSyncOpt)) {
+      return yield* new InstructionsError({
+        reason: "not_bound",
+        message: "Synced instructions require an active Sync Profile.",
+      });
+    }
+    const active = yield* profileSyncOpt.value.isActive.pipe(Effect.orElseSucceed(() => false));
+    if (!active) {
+      return yield* new InstructionsError({
+        reason: "not_bound",
+        message: "Synced instructions require an active Sync Profile.",
+      });
+    }
+    return profileSyncOpt.value;
   });
+
+  const localTarget = (
+    scope: AgentInstructionsScope,
+    syncedScope?: "shared" | "repo",
+  ): InstructionsProposalTarget => {
+    if (syncedScope === "shared") {
+      return {
+        read: requireActiveProfileSync.pipe(
+          Effect.andThen(instructions.readShared({ type: "shared" })),
+          Effect.map((current) => ({
+            text: current.text,
+            updatedAt: current.updatedAt,
+            bytes: current.bytes,
+            warnBytes: INSTRUCTIONS_WARN_BYTES,
+          })),
+        ),
+        write: Effect.fn("InstructionsProposals.writeShared")(
+          function* ({
+            text,
+            expectedUpdatedAt,
+          }: {
+            readonly text: string;
+            readonly expectedUpdatedAt: string | null;
+          }) {
+            const profileSync = yield* requireActiveProfileSync;
+            const written = yield* instructions.writeShared({
+              scope: { type: "shared" },
+              text,
+              expectedUpdatedAt,
+            });
+            yield* profileSync
+              .publishLocalSharedInstruction({
+                scope: "shared",
+                text: written.entry.text,
+                fromLocalStore: true,
+              })
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning(
+                    "Failed to publish approved shared instruction proposal to profile sync",
+                    { error },
+                  ),
+                ),
+              );
+            return {
+              status: "written",
+              bytes: written.entry.bytes,
+              oversized: written.oversized,
+            } satisfies InstructionsProposalWriteOutcome;
+          },
+          Effect.catchIf(
+            (error) => error.reason === "conflict",
+            (): Effect.Effect<InstructionsProposalWriteOutcome> =>
+              Effect.succeed({ status: "conflict" }),
+          ),
+        ),
+      };
+    }
+
+    if (syncedScope === "repo") {
+      return {
+        read: Effect.gen(function* () {
+          yield* requireActiveProfileSync;
+          if (scope.type !== "project") {
+            return yield* new InstructionsError({
+              reason: "not_bound",
+              message: "Repository instructions require a project scope.",
+            });
+          }
+          const read = yield* instructions.read({ projectId: scope.projectId });
+          if (read.repoScopeKey === undefined) {
+            return yield* new InstructionsError({
+              reason: "not_bound",
+              message: "This project is not linked to a synced repository.",
+            });
+          }
+          const current = yield* instructions.readShared(
+            { type: "repo", projectId: scope.projectId },
+            read.repoScopeKey,
+          );
+          const projectTitle = Option.getOrUndefined(
+            yield* projects.get(scope.projectId).pipe(Effect.orElseSucceed(Option.none)),
+          )?.title;
+          return {
+            text: current.text,
+            updatedAt: current.updatedAt,
+            bytes: current.bytes,
+            warnBytes: INSTRUCTIONS_WARN_BYTES,
+            projectTitle,
+            repoScopeKey: read.repoScopeKey,
+          };
+        }),
+        write: Effect.fn("InstructionsProposals.writeRepo")(
+          function* ({
+            text,
+            expectedUpdatedAt,
+            expectedRepoScopeKey,
+          }: {
+            readonly text: string;
+            readonly expectedUpdatedAt: string | null;
+            readonly expectedRepoScopeKey?: string | undefined;
+          }) {
+            const profileSync = yield* requireActiveProfileSync;
+            if (scope.type !== "project") {
+              return yield* new InstructionsError({
+                reason: "not_bound",
+                message: "Repository instructions require a project scope.",
+              });
+            }
+            const read = yield* instructions.read({ projectId: scope.projectId });
+            if (read.repoScopeKey === undefined) {
+              return yield* new InstructionsError({
+                reason: "not_bound",
+                message: "This project is not linked to a synced repository.",
+              });
+            }
+            if (expectedRepoScopeKey !== undefined && read.repoScopeKey !== expectedRepoScopeKey) {
+              return { status: "conflict" } satisfies InstructionsProposalWriteOutcome;
+            }
+            const repoScopeKey = read.repoScopeKey;
+            const written = yield* instructions.writeShared({
+              scope: { type: "repo", projectId: scope.projectId },
+              repoScopeKey,
+              text,
+              expectedUpdatedAt,
+            });
+            yield* profileSync
+              .publishLocalSharedInstruction({
+                scope: "repo",
+                repoScopeKey,
+                text: written.entry.text,
+                fromLocalStore: true,
+              })
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning(
+                    "Failed to publish approved repo instruction proposal to profile sync",
+                    { error },
+                  ),
+                ),
+              );
+            return {
+              status: "written",
+              bytes: written.entry.bytes,
+              oversized: written.oversized,
+            } satisfies InstructionsProposalWriteOutcome;
+          },
+          Effect.catchIf(
+            (error) => error.reason === "conflict",
+            (): Effect.Effect<InstructionsProposalWriteOutcome> =>
+              Effect.succeed({ status: "conflict" }),
+          ),
+        ),
+      };
+    }
+
+    return {
+      read: Effect.gen(function* () {
+        const current = yield* readScope(scope);
+        if (current === undefined) {
+          return yield* new InstructionsError({
+            reason: "project_not_found",
+            message: "The project was not found.",
+          });
+        }
+        const projectTitle =
+          scope.type === "project"
+            ? Option.getOrUndefined(
+                yield* projects.get(scope.projectId).pipe(Effect.orElseSucceed(Option.none)),
+              )?.title
+            : undefined;
+        return {
+          text: current.text,
+          updatedAt: current.updatedAt,
+          bytes: current.bytes,
+          warnBytes: INSTRUCTIONS_WARN_BYTES,
+          projectTitle,
+        };
+      }),
+      write: ({ text, expectedUpdatedAt }) =>
+        instructions.write({ scope, text, expectedUpdatedAt }).pipe(
+          Effect.map((written): InstructionsProposalWriteOutcome => ({
+            status: "written",
+            bytes: written.entry.bytes,
+            oversized: written.oversized,
+          })),
+          Effect.catchIf(
+            (error) => error.reason === "conflict",
+            (): Effect.Effect<InstructionsProposalWriteOutcome> =>
+              Effect.succeed({ status: "conflict" }),
+          ),
+        ),
+    };
+  };
 
   const propose = Effect.fn("InstructionsProposals.propose")(function* (input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly scope: AgentInstructionsScope;
+    readonly syncedScope?: "shared" | "repo" | undefined;
     readonly text: string;
     readonly reason?: string | undefined;
   }) {
-    return yield* proposeWith({ ...input, target: localTarget(input.scope) });
+    return yield* proposeWith({ ...input, target: localTarget(input.scope, input.syncedScope) });
   });
 
   return InstructionsProposals.of({ propose, proposeWith });

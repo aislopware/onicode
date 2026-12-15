@@ -1715,14 +1715,13 @@ describe("OrchestratorMcpService provider resolution", () => {
         });
 
         if (scenario.timeoutMs === undefined || scenario.timeoutMs <= 45_000) {
-          yield* service.waitForThread(scope, { threadId: parentThreadId, ...budget });
+          const waited = yield* service.waitForThread(scope, {
+            threadId: parentThreadId,
+            ...budget,
+          });
+          assert.isUndefined(waited.clampedTimeoutMs);
           assert.deepEqual(yield* Ref.get(threadWaitBudgets), [scenario.budgetMs]);
         } else {
-          const overCap = yield* service
-            .waitForThread(scope, { threadId: parentThreadId, timeoutMs: scenario.timeoutMs })
-            .pipe(Effect.flip);
-          assert.equal(overCap.code, "invalid_request");
-          assert.include(overCap.message, "45000");
           const nonPositive = yield* service
             .waitForThread(scope, { threadId: parentThreadId, timeoutMs: 0 })
             .pipe(Effect.flip);
@@ -1730,12 +1729,19 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.include(nonPositive.message, "45000");
           assert.deepEqual(yield* Ref.get(threadWaitBudgets), []);
 
-          yield* service.waitForThread(scope, {
+          const overCap = yield* service.waitForThread(scope, {
+            threadId: parentThreadId,
+            timeoutMs: scenario.timeoutMs,
+          });
+          assert.equal(overCap.clampedTimeoutMs, 45_000);
+
+          const exact = yield* service.waitForThread(scope, {
             threadId: parentThreadId,
             timeoutMs: scenario.budgetMs,
           });
+          assert.isUndefined(exact.clampedTimeoutMs);
           // Older linked peers still send 50 s slices and stay compatible.
-          yield* service.waitForThread(
+          const linkedWait = yield* service.waitForThread(
             {
               ...scope,
               thread: undefined,
@@ -1743,7 +1749,9 @@ describe("OrchestratorMcpService provider resolution", () => {
             },
             { threadId: parentThreadId, timeoutMs: 50_000 },
           );
+          assert.equal(linkedWait.clampedTimeoutMs, 45_000);
           assert.deepEqual(yield* Ref.get(threadWaitBudgets), [
+            scenario.budgetMs,
             scenario.budgetMs,
             scenario.budgetMs,
           ]);

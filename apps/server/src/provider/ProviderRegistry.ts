@@ -105,8 +105,16 @@ export class ProviderRegistry extends Context.Service<
       /** Directory the driver scans; the snapshot stays keyed by `cwd`. Defaults to `cwd`. */
       readonly scanCwd?: string;
       readonly fresh?: boolean;
-      /** Scan only instances whose folder snapshot can list models of its own. */
+      /**
+       * Scan only instances whose folder snapshot can list models of its own, and when combined
+       * with `fresh`, refresh only this instance without dropping siblings' snapshots.
+       */
       readonly modelsOnly?: boolean;
+      /**
+       * When `fresh` is set by a caller that already invalidated caches and refreshed machine
+       * snapshots, skip the redundant per-instance machine refresh before `snapshotForCwd`.
+       */
+      readonly skipMachineRefresh?: boolean;
     }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /** Drops cached native skills whose `SKILL.md` no longer exists on disk. */
@@ -930,6 +938,17 @@ export const layer = Layer.effect(
     });
     const rebuildMissing = instanceRegistryMutator.rebuildOnHostPathChange(missingInstances);
     const refreshHostPath = readHostPath.pipe(Effect.andThen(rebuildMissing));
+    const isExpectedProviderFailure = (cause: Cause.Cause<unknown>): boolean => {
+      const typedError = Cause.findErrorOption(cause);
+      return (
+        Option.isSome(typedError) &&
+        !Cause.hasDies(cause) &&
+        typeof typedError.value === "object" &&
+        typedError.value !== null &&
+        "_tag" in typedError.value &&
+        typedError.value._tag === "ProviderDriverError"
+      );
+    };
     // A rebuild replaces instances, so a pass probes live ones it has not probed yet.
     const probeUnprobed = Effect.fn("probeUnprobed")(function* (probed: Set<ProviderInstance>) {
       yield* syncLiveSourcesAndContinue;
@@ -937,10 +956,38 @@ export const layer = Layer.effect(
         (instance) => !probed.has(instance),
       );
       for (const instance of unprobed) probed.add(instance);
-      yield* Effect.forEach(unprobed, (instance) => refreshOneSource(instance), {
-        concurrency: "unbounded",
-        discard: true,
-      });
+      let allSucceeded = true;
+      yield* Effect.forEach(
+        unprobed,
+        (instance) =>
+          refreshOneSource(instance).pipe(
+            Effect.catchCause((cause) => {
+              if (Cause.hasInterruptsOnly(cause)) {
+                return Effect.interrupt;
+              }
+              allSucceeded = false;
+              return isExpectedProviderFailure(cause)
+                ? Effect.logWarning("provider instance probe failed; continuing other instances", {
+                    instanceId: instance.instanceId,
+                    driverKind: instance.driverKind,
+                    cause: Cause.pretty(cause),
+                  })
+                : Effect.logError(
+                    "provider instance probe failed unexpectedly; continuing other instances",
+                    {
+                      instanceId: instance.instanceId,
+                      driverKind: instance.driverKind,
+                      cause: Cause.pretty(cause),
+                    },
+                  );
+            }),
+          ),
+        {
+          concurrency: "unbounded",
+          discard: true,
+        },
+      );
+      return allSucceeded;
     });
     const cacheGenerationRef = yield* Ref.make(0);
     const refreshAllInFlightRef = yield* Ref.make<
@@ -998,12 +1045,14 @@ export const layer = Layer.effect(
             Effect.flatMap(({ updatedAt }) =>
               Effect.gen(function* () {
                 const probed = new Set<ProviderInstance>();
-                yield* probeUnprobed(probed);
+                const pass1Ok = yield* probeUnprobed(probed);
                 // The pass finished the first checks that a rebuild may have left for later.
                 yield* rebuildMissing;
-                yield* probeUnprobed(probed);
+                const pass2Ok = yield* probeUnprobed(probed);
                 const providers = yield* Ref.get(providersRef);
-                yield* Ref.set(probedManifestUpdatedAt, updatedAt);
+                if (pass1Ok && pass2Ok) {
+                  yield* Ref.set(probedManifestUpdatedAt, updatedAt);
+                }
                 return { providers, probed };
               }),
             ),
@@ -1358,9 +1407,14 @@ export const layer = Layer.effect(
       if (Cause.hasInterruptsOnly(cause)) {
         return yield* Effect.interrupt;
       }
-      yield* Effect.logError("provider registry refresh failed; preserving cached providers", {
-        cause: Cause.pretty(cause),
-      });
+      yield* isExpectedProviderFailure(cause)
+        ? Effect.logWarning(
+            "provider registry refresh failed with expected provider error; preserving cached providers",
+            { cause: Cause.pretty(cause) },
+          )
+        : Effect.logError("provider registry refresh failed; preserving cached providers", {
+            cause: Cause.pretty(cause),
+          });
       return yield* Ref.get(providersRef);
     });
 
@@ -1484,6 +1538,7 @@ export const layer = Layer.effect(
       readonly scanCwd?: string;
       readonly fresh?: boolean;
       readonly modelsOnly?: boolean;
+      readonly skipMachineRefresh?: boolean;
       // Set by an instance's own report that its workspace skills changed.
       readonly rescan?: ProviderInstance;
     }) {
@@ -1512,7 +1567,12 @@ export const layer = Layer.effect(
         ? (yield* Ref.get(workspaceRefreshesRef)).get(input.rescan)?.get(input.cwd)
         : undefined;
       if (runningScan) yield* Deferred.await(runningScan);
-      if (input.fresh) {
+      const instance = yield* instanceRegistry.getInstance(input.instanceId);
+      const snapshotForCwd = instance?.snapshotForCwd;
+      if (input.modelsOnly && (!instance || !snapshotForCwd || !instance.listsWorkspaceModels)) {
+        return yield* Ref.get(providersRef);
+      }
+      if (input.fresh && !input.modelsOnly) {
         yield* updateProviders((providers) =>
           providers.map((candidate) =>
             candidate.instanceId === input.instanceId
@@ -1538,27 +1598,25 @@ export const layer = Layer.effect(
       }
       // Use scan start for TTL, not checkedAt inherited from the machine health check.
       const scannedAt = DateTime.formatIso(now);
-      const instance = yield* instanceRegistry.getInstance(input.instanceId);
-      const snapshotForCwd = instance?.snapshotForCwd;
       if (!instance || !snapshotForCwd) return providers;
-      if (input.modelsOnly && !instance.listsWorkspaceModels) return providers;
       // A report never enrolls a cwd nobody requested, nor outlives the instance that made it.
       if (input.rescan && (input.rescan !== instance || (!runningScan && !scannedFrom))) {
         return providers;
       }
       const token = yield* Deferred.make<void>();
       // A machine refresh can change this cwd's snapshot, so the scan publishes against the result.
-      const refreshMachineSnapshot = input.fresh
-        ? (instance.invalidateCaches ?? Effect.void).pipe(
-            Effect.andThen(refreshInstance(input.instanceId)),
-            Effect.andThen(Ref.get(providersRef)),
-            Effect.map((current) =>
-              workspaceSnapshotOf(
-                current.find((candidate) => candidate.instanceId === input.instanceId),
+      const refreshMachineSnapshot =
+        input.fresh && !input.skipMachineRefresh
+          ? (instance.invalidateCaches ?? Effect.void).pipe(
+              Effect.andThen(refreshInstance(input.instanceId)),
+              Effect.andThen(Ref.get(providersRef)),
+              Effect.map((current) =>
+                workspaceSnapshotOf(
+                  current.find((candidate) => candidate.instanceId === input.instanceId),
+                ),
               ),
-            ),
-          )
-        : Effect.succeed(scannedFrom);
+            )
+          : Effect.succeed(scannedFrom);
       const runScan = refreshMachineSnapshot.pipe(
         Effect.zipWith(snapshotForCwd(input.scanCwd ?? input.cwd), (scanBase, scopedSnapshot) => ({
           scanBase,

@@ -57,11 +57,19 @@ export const PROVIDER_SECRET_FIELDS: ReadonlyMap<string, ReadonlyArray<string>> 
   ),
 ]);
 const providerSecretFields = PROVIDER_SECRET_FIELDS;
-const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
-const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
+export const USAGE_LIMIT_SECRET_FIELDS: ReadonlyArray<string> =
+  secretSettingsFields(UsageLimitSourceConfig);
+export const TEXT_GENERATOR_SECRET_FIELDS: ReadonlyArray<string> =
+  secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
-const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
-const farmDeviceHostSecretFields = secretSettingsFields(FarmDeviceHostConfig);
+export const EAS_DEVICE_HOST_SECRET_FIELDS: ReadonlyArray<string> =
+  secretSettingsFields(EasDeviceHostConfig);
+export const FARM_DEVICE_HOST_SECRET_FIELDS: ReadonlyArray<string> =
+  secretSettingsFields(FarmDeviceHostConfig);
+const usageLimitSecretFields = USAGE_LIMIT_SECRET_FIELDS;
+const textGeneratorSecretFields = TEXT_GENERATOR_SECRET_FIELDS;
+const easDeviceHostSecretFields = EAS_DEVICE_HOST_SECRET_FIELDS;
+const farmDeviceHostSecretFields = FARM_DEVICE_HOST_SECRET_FIELDS;
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 const providerEnvSecretName = (instanceId: string, variableName: string) =>
   `provider-env-${encode(instanceId)}-${encode(variableName)}`;

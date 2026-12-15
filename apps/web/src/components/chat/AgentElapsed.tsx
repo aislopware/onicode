@@ -46,13 +46,15 @@ export function AgentElapsed({
   compact = false,
 }: {
   environmentId: EnvironmentId;
-  agent: Pick<RuntimeSubagent, "status" | "startedAt" | "completedAt">;
+  agent: Pick<RuntimeSubagent, "status" | "startedAt" | "completedAt"> & {
+    readonly updatedAt?: string | null | undefined;
+  };
   compact?: boolean;
 }) {
   const m = useMessages();
   const format = compact ? formatCompactElapsedSeconds : formatElapsedSeconds;
   const live = isOrchestrationV2WorkActive(agent.status);
-  const { status, startedAt, completedAt } = agent;
+  const { status, startedAt, completedAt, updatedAt } = agent;
   if (deriveSubagentElapsedMs(agent, 0) === null) {
     return null;
   }
@@ -60,7 +62,7 @@ export function AgentElapsed({
     <span
       ref={tickTextContent((nowMs) => {
         const elapsedMs = deriveSubagentElapsedMs(
-          { status, startedAt, completedAt },
+          { status, startedAt, completedAt, updatedAt },
           toServerClock(environmentId, nowMs),
         );
         return elapsedMs === null ? "" : format(elapsedMs / 1000, m);

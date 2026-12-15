@@ -288,6 +288,7 @@ export function useThreadComposerState(input: {
   const selectedThreadMessages = selectedThreadProjection?.projection.messages;
   const selectedThreadAttempts = selectedThreadProjection?.projection.attempts;
   const selectedThreadNodes = selectedThreadProjection?.projection.nodes;
+  const selectedThreadPlans = selectedThreadProjection?.projection.plans;
   const selectedThreadSequence = useAtomValue(
     selectedThreadDetailRef === null
       ? EMPTY_THREAD_SEQUENCE_ATOM
@@ -317,6 +318,7 @@ export function useThreadComposerState(input: {
       anchoredMessages: pendingCreation,
       attempts: selectedThreadAttempts,
       nodes: selectedThreadNodes,
+      plans: selectedThreadPlans,
       cache: feedCache,
       resolve,
       locale,

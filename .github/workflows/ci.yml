@@ -819,17 +819,27 @@ jobs:
             /.github/scripts/select-ios-xcode.sh
             /apps/mobile/modules/
             /native/onicode-approver/
+            /native/onicode-broker/
+            /scripts/test-approver-macos.ts
           sparse-checkout-cone-mode: false
 
       - name: Select Xcode 27.1+ for iOS
         run: .github/scripts/select-ios-xcode.sh
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       # Each compiles a module's real Swift with swiftc and runs it, no simulator.
       - name: Test mobile native iOS modules
         run: for test in apps/mobile/modules/*/tests/run-ios.sh; do bash "$test"; done
 
       - name: Test macOS Onicode Approver package
-        run: swift test --package-path native/onicode-approver
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "14.0"
+        run: |
+          cargo build --locked -p oni-vault-core --manifest-path native/onicode-broker/Cargo.toml
+          ONI_VAULT_CORE_LIB_DIR="$PWD/native/onicode-broker/target/debug" swift test --manifest-cache none --package-path native/onicode-approver
 
   mobile_native_android:
     name: Mobile Native Android Tests

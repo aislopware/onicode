@@ -966,8 +966,9 @@ function lowercasePlainWords(query: string): string {
 
 /**
  * Reads filter words out of a query the way fff does: bare `*.ext` words are case-insensitive
- * extensions ORed together, other globs must each match the whole path, and a leading `!`
- * excludes paths matching the rest of the word.
+ * extensions ORed together, slash-less globs match the basename, slash-containing globs match the
+ * whole path (with `*`/`?` stopping at `/` and `**` crossing `/`), and a leading `!` excludes paths
+ * matching the rest of the word.
  */
 function parseGlobQuery(query: string) {
   const extensions: string[] = [];
@@ -1011,16 +1012,20 @@ type GlobToken =
   | { readonly kind: "char"; readonly char: string }
   | { readonly kind: "any" }
   | { readonly kind: "star" }
+  | { readonly kind: "globstar" }
   | { readonly kind: "alternatives"; readonly options: ReadonlyArray<ReadonlyArray<GlobToken>> };
 
-// fff's `*` and `?` cross folders. Matching tracks every reachable path offset at once, so a
-// typed glob costs its length times the path length, however many wildcards or braces it has.
+// fff 0.12 matches slash-less globs against the basename (`MATCH_BASENAME`) and keeps `*`/`?`
+// within a single path segment while `**` crosses `/`. Tracking every reachable path offset at
+// once keeps matching O(pattern * path), however many wildcards or braces a query has.
 function globMatcher(glob: string): (path: string) => boolean {
+  const matchBasename = !glob.includes("/");
   const tokens = parseGlob(glob, 0, glob.length, 0);
   return (path) => {
-    const start = new Uint8Array(path.length + 1);
+    const target = matchBasename ? path.slice(path.lastIndexOf("/") + 1) : path;
+    const start = new Uint8Array(target.length + 1);
     start[0] = 1;
-    return matchGlobTokens(tokens, path, start)[path.length] === 1;
+    return matchGlobTokens(tokens, target, start)[target.length] === 1;
   };
 }
 
@@ -1036,12 +1041,14 @@ function parseGlob(glob: string, start: number, end: number, braceDepth: number)
     if (glob.startsWith("**/", index) && (index === start || glob[index - 1] === "/")) {
       tokens.push({
         kind: "alternatives",
-        options: [[], [{ kind: "star" }, { kind: "char", char: "/" }]],
+        options: [[], [{ kind: "globstar" }, { kind: "char", char: "/" }]],
       });
       index += 3;
     } else if (char === "*") {
-      tokens.push({ kind: "star" });
-      index += 1;
+      let stars = 1;
+      while (index + stars < end && glob[index + stars] === "*") stars += 1;
+      tokens.push({ kind: stars > 1 ? "globstar" : "star" });
+      index += stars;
     } else if (char === "?") {
       tokens.push({ kind: "any" });
       index += 1;
@@ -1104,14 +1111,27 @@ function matchGlobTokens(
         }
       }
       reachable = next.includes(1);
-    } else if (token.kind === "star") {
+    } else if (token.kind === "globstar") {
       for (let offset = 0; offset <= path.length; offset += 1) {
         reachable ||= reach[offset] === 1;
         if (reachable) next[offset] = 1;
       }
+    } else if (token.kind === "star") {
+      let active = false;
+      for (let offset = 0; offset <= path.length; offset += 1) {
+        if (reach[offset] === 1) active = true;
+        if (active) {
+          next[offset] = 1;
+          reachable = true;
+        }
+        if (offset < path.length && path[offset] === "/") active = false;
+      }
     } else {
       for (let offset = 0; offset < path.length; offset += 1) {
-        if (reach[offset] === 1 && (token.kind === "any" || path[offset] === token.char)) {
+        if (
+          reach[offset] === 1 &&
+          (token.kind === "any" ? path[offset] !== "/" : path[offset] === token.char)
+        ) {
           next[offset + 1] = 1;
           reachable = true;
         }
@@ -1168,7 +1188,7 @@ function mergeSymlinkMatches(
   };
 }
 
-// fff applies .gitignore files only; Git also ignores paths from .git/info/exclude and the global excludes file.
+// Lists git-ignored paths (including .git/info/exclude and global excludes) for git-grep pass planning and fallback filtering.
 const listGitIgnoredPaths = Effect.fn("WorkspaceSearchIndex.listGitIgnoredPaths")(function* (
   vcsProcess: VcsProcess.VcsProcess["Service"],
   cwd: string,
@@ -1233,7 +1253,7 @@ function isIgnoredPath(
   hostIsWindows: boolean,
 ): boolean {
   const posixPath = trimDirectorySeparator(toPosixPath(relativePath, hostIsWindows));
-  // fff skips `.git` folders but indexes the `.git` file of a linked worktree or submodule.
+  // Keep `.git` folders and linked-worktree/submodule `.git` files out across every walker/overlay path.
   if (posixPath.split("/").includes(".git")) return true;
   if (ignoredPaths.size === 0) return false;
   let candidate: string | undefined = posixPath;

@@ -4946,16 +4946,6 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
 
-export const OrchestrationV2ThreadDetailSnapshot = Schema.Struct({
-  snapshotSequence: NonNegativeInt,
-  projection: OrchestrationV2ThreadProjection,
-  /** With hasMoreHistory/cursor, this projection is a bounded window, not a complete timeline. */
-  historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
-  hasMoreHistory: Schema.optionalKey(Schema.Boolean),
-  latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
-});
-export type OrchestrationV2ThreadDetailSnapshot = typeof OrchestrationV2ThreadDetailSnapshot.Type;
-
 export const OrchestrationV2ThreadHistoryGap = Schema.Struct({
   cursor: TrimmedNonEmptyString,
   seamItemId: TurnItemId,
@@ -4965,6 +4955,17 @@ export const OrchestrationV2ThreadHistoryGap = Schema.Struct({
   inCurrentTurn: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2ThreadHistoryGap = typeof OrchestrationV2ThreadHistoryGap.Type;
+
+export const OrchestrationV2ThreadDetailSnapshot = Schema.Struct({
+  snapshotSequence: NonNegativeInt,
+  projection: OrchestrationV2ThreadProjection,
+  /** With hasMoreHistory/cursor, this projection is a bounded window, not a complete timeline. */
+  historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  hasMoreHistory: Schema.optionalKey(Schema.Boolean),
+  latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  historyGaps: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadHistoryGap)),
+});
+export type OrchestrationV2ThreadDetailSnapshot = typeof OrchestrationV2ThreadDetailSnapshot.Type;
 
 /** Keep historyCursor opaque; resume events with afterSequence = snapshotSequence. */
 export const OrchestrationV2ThreadBoundedSnapshot = withRecordIdTable(

@@ -684,8 +684,7 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
     yield* skillChanges.pipe(
       Stream.runForEach(() =>
         Effect.gen(function* () {
-          const syncStatus = yield* profileSync.status().pipe(Effect.orElseSucceed(() => null));
-          if (syncStatus === null || !syncStatus.enabled || syncStatus.profileId === null) return;
+          if (!(yield* profileSync.isActive)) return;
           const exported = yield* skillStore.exportSyncableSkills().pipe(
             Effect.asSome,
             Effect.catch((error) =>
@@ -782,8 +781,7 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
     yield* environmentTheme.streamChanges.pipe(
       Stream.runForEach(() =>
         Effect.gen(function* () {
-          const syncStatus = yield* profileSync.status().pipe(Effect.orElseSucceed(() => null));
-          if (syncStatus === null || !syncStatus.enabled || syncStatus.profileId === null) return;
+          if (!(yield* profileSync.isActive)) return;
           const exported = yield* environmentTheme.exportSyncableThemes();
           const currentIds = new Set(exported.map((t) => t.themeId));
           for (const item of exported) {

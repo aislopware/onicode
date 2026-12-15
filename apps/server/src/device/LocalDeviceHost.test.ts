@@ -230,6 +230,24 @@ describe("AgentDevice startup", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("does not fall back to an older pinned daemon when upgrade startup fails", () =>
+    Effect.gen(function* () {
+      const previous = { httpPort: 12345, token: "previous-token", version: "0.22.2" };
+      const failure = processOutput(1, "", "busy");
+      const { host } = yield* agentFixture(
+        () => Effect.succeed(failure),
+        processOutput(0),
+        previous,
+      );
+      const error = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "AgentDeviceStartError",
+        reason: "command_failed",
+        exitCode: 1,
+      });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("searches for the Android SDK at most every 30 seconds per environment", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

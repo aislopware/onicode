@@ -5,6 +5,9 @@
 extern "C" {
 #endif
 
+// Static C-ABI version returned by the C shim translation unit.
+int oni_vault_core_abi_version(void);
+
 // Generic panic-safe JSON operation dispatcher for all `oni_vault_core` ops:
 //   verify_and_summarize, bitwarden_sync, list_scope_items, approve_from_scope,
 //   decrypt_and_seal_field, prepare_decision, assemble_signed_decision,

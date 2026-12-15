@@ -450,6 +450,7 @@ export interface ThreadFeedHistoryControls {
 
 export interface ThreadFeedProps {
   readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
+  readonly pinnedTaskPlanId?: ThreadFeedDisplay["pinnedTaskPlanId"];
   readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
@@ -1406,6 +1407,7 @@ interface MarkdownLinkHandlers {
 interface MarkdownStyleSets {
   readonly user: MarkdownStyleSet;
   readonly assistant: MarkdownStyleSet;
+  readonly reasoning: MarkdownStyleSet;
 }
 
 interface MarkdownStyleSet {
@@ -1810,6 +1812,36 @@ function useMarkdownStyles(): MarkdownStyleSets {
         monoFontFamily,
       },
     },
+    reasoning: (() => {
+      const reasoningFontSize = Math.max(13, nativeMarkdownTypography.fontSize - 1);
+      const reasoningLineHeight = Math.round(reasoningFontSize * 1.55);
+      const reasoningHeadings = nativeMarkdownTypography.headingFontSizes.map((size) =>
+        Math.max(reasoningFontSize, Math.min(size - 2, reasoningFontSize + 2)),
+      );
+      return {
+        nativeTextStyle: {
+          color: theme["--color-foreground-secondary"],
+          strongColor: theme["--color-foreground"],
+          mutedColor: theme["--color-foreground-muted"],
+          linkColor: markdownLinkColor,
+          inlineCodeColor: markdownInlineCodeText,
+          codeColor: markdownCodeText,
+          codeBackgroundColor: markdownCodeBg,
+          codeBlockBackgroundColor: markdownCodeBg,
+          fileTextColor: markdownCodeText,
+          quoteMarkerColor: markdownBlockquoteBorder,
+          dividerColor: markdownHrColor,
+          contextChipBorderColor,
+          fontSize: reasoningFontSize,
+          lineHeight: reasoningLineHeight,
+          headingFontSizes: reasoningHeadings,
+          fontFamily: regularFontFamily,
+          headingFontFamily: boldFontFamily,
+          boldFontFamily,
+          monoFontFamily,
+        },
+      };
+    })(),
   };
 }
 
@@ -2305,8 +2337,8 @@ function renderFeedEntry(
   }
 
   if (entry.type === "run-fold") {
-    const active = !entry.expanded && entry.agents?.active;
-    const count = !entry.expanded && (active || entry.agents?.total);
+    const active = entry.agents?.active ?? 0;
+    const count = active || (entry.agents?.total ?? 0);
     const agentsLabel = entry.agentsOnly
       ? entry.label
       : !count
@@ -3426,6 +3458,7 @@ function useThreadFeedPresentation(
       feedCache,
       {
         hasSubagents: props.onOpenAgents !== undefined,
+        pinnedTaskPlanId: props.pinnedTaskPlanId ?? null,
         environmentId: props.environmentId,
         childThreadInputs: props.childThreadInputs,
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
@@ -4263,7 +4296,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onCiteAssistantText: props.onCiteAssistantText,
           }
         : {})}
-      markdownStyles={markdownStyles.assistant}
+      markdownStyles={markdownStyles.reasoning}
       linkHandlers={markdownLinkHandlers}
       renderImage={renderMarkdownImage}
       skills={props.skills}
@@ -5100,6 +5133,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           {onLoadGap ? (
             <ThreadFeedGapControls
               seams={gapSeamsByRow.get(info.item.id)}
+              gaps={props.historyControls?.gaps}
               loading={historyLoading}
               onLoadGap={onLoadGap}
             />
@@ -5345,6 +5379,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                     {onLoadGap ? (
                       <ThreadFeedGapControls
                         seams={footerGapSeams}
+                        gaps={props.historyControls?.gaps}
                         loading={historyLoading}
                         onLoadGap={onLoadGap}
                       />
@@ -5443,15 +5478,18 @@ function deriveGapSeams(
 
 function ThreadFeedGapControls(props: {
   readonly seams: ReadonlyArray<string> | undefined;
+  readonly gaps?: ReadonlyArray<ThreadHistoryGapSeam> | undefined;
   readonly loading?: boolean;
   readonly onLoadGap: (seamItemId: string) => Promise<unknown>;
 }) {
   if (!props.seams?.length) return null;
+  const gapBySeamId = new Map((props.gaps ?? []).map((gap) => [gap.seamItemId, gap] as const));
   return (
     <>
       {props.seams.map((seam) => (
         <ThreadFeedGapControl
           key={seam}
+          gap={gapBySeamId.get(seam)}
           loading={props.loading}
           onLoad={() => props.onLoadGap(seam)}
         />
@@ -5460,15 +5498,40 @@ function ThreadFeedGapControls(props: {
   );
 }
 
-function ThreadFeedGapControl(props: { loading?: boolean; onLoad: () => Promise<unknown> }) {
+function ThreadFeedGapControl(props: {
+  gap?: ThreadHistoryGapSeam | undefined;
+  loading?: boolean;
+  onLoad: () => Promise<unknown>;
+}) {
   const gt = useGT();
   const loading = props.loading === true;
+  const hiddenCount = props.gap?.hiddenCount;
+  const label =
+    props.gap?.inCurrentTurn === true
+      ? loading
+        ? gt`Loading earlier steps…`
+        : hiddenCount !== undefined && hiddenCount > 0
+          ? gt`${plural(
+              { count: hiddenCount },
+              {
+                one: part`Load ${{ count: hiddenCount }} earlier step in this turn`,
+                other: part`Load ${{ count: hiddenCount }} earlier steps in this turn`,
+              },
+            )}`
+          : gt`Load earlier steps in this turn`
+      : loading
+        ? gt`Loading skipped activity…`
+        : gt`Load skipped activity`;
+  const accessibilityLabel =
+    props.gap?.inCurrentTurn === true
+      ? gt`Load earlier steps in this turn`
+      : gt`Load skipped activity`;
   return (
     <View className="mb-3 items-center px-2">
       <Button
-        label={loading ? gt`Loading skipped activity…` : gt`Load skipped activity`}
+        label={label}
         tone="secondary"
-        accessibilityLabel={gt`Load skipped activity`}
+        accessibilityLabel={accessibilityLabel}
         disabled={loading}
         onPress={() => {
           void props.onLoad();

@@ -82,17 +82,25 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           : codeMode
             ? m(CODE_MODE_APPROVAL_QUESTION)
             : instructionsProposal
-              ? proposalEnvironment
-                ? instructionsProposal.scope === "environment"
-                  ? gt`Change your instructions for every project on ${{ environment: proposalEnvironment }}`
-                  : instructionsProposal.projectTitle === undefined
-                    ? gt`Change your instructions for this project on ${{ environment: proposalEnvironment }}`
-                    : gt`Change your instructions for ${{ project: instructionsProposal.projectTitle }} on ${{ environment: proposalEnvironment }}`
-                : instructionsProposal.scope === "environment"
-                  ? gt`Change your instructions for every project`
-                  : instructionsProposal.projectTitle === undefined
-                    ? gt`Change your instructions for this project`
-                    : gt`Change your instructions for ${{ project: instructionsProposal.projectTitle }}`
+              ? instructionsProposal.syncedScope === "shared"
+                ? proposalEnvironment
+                  ? gt`Change your synced instructions across all your machines (via ${{ environment: proposalEnvironment }})`
+                  : gt`Change your synced instructions across all your machines`
+                : instructionsProposal.syncedScope === "repo"
+                  ? instructionsProposal.projectTitle === undefined
+                    ? gt`Change your synced repository instructions across all your machines`
+                    : gt`Change your synced repository instructions for ${{ project: instructionsProposal.projectTitle }} across all your machines`
+                  : proposalEnvironment
+                    ? instructionsProposal.scope === "environment"
+                      ? gt`Change your instructions for every project on ${{ environment: proposalEnvironment }}`
+                      : instructionsProposal.projectTitle === undefined
+                        ? gt`Change your instructions for this project on ${{ environment: proposalEnvironment }}`
+                        : gt`Change your instructions for ${{ project: instructionsProposal.projectTitle }} on ${{ environment: proposalEnvironment }}`
+                    : instructionsProposal.scope === "environment"
+                      ? gt`Change your instructions for every project`
+                      : instructionsProposal.projectTitle === undefined
+                        ? gt`Change your instructions for this project`
+                        : gt`Change your instructions for ${{ project: instructionsProposal.projectTitle }}`
               : (props.approval.appName ?? props.approval.requestKind)}
       </Text>
       {pushHooks ? (

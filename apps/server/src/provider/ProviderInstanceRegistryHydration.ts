@@ -133,11 +133,15 @@ const seedDevReplayInstance = Effect.fn("ProviderInstanceRegistryHydration.seedD
       driver: ProviderDriverKind.make("acpRegistry"),
       config: { ...existingConfig, source: "local", commandPath, commandArgs: [agentPath] },
     };
-    yield* serverSettings.updateProviderInstance({
-      operation: "upsert",
-      instanceId: DEV_REPLAY_INSTANCE_ID,
-      instance,
-    });
+    yield* serverSettings.updateProviderInstance(
+      {
+        operation: "upsert",
+        instanceId: DEV_REPLAY_INSTANCE_ID,
+        instance,
+      },
+      undefined,
+      { origin: "internal" },
+    );
   },
 );
 

@@ -622,9 +622,13 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
         threadId: boxThread,
         timeoutMs: 600_000,
       });
-      expect(failureOf(overCap)).toMatchObject({ code: "invalid_request" });
-      expect(failureOf(overCap)?.message).toContain("45000");
-      expect((yield* Ref.get(seen)).waits).toEqual([]);
+      expect(overCap.structuredContent).toEqual({
+        threadId: boxThread,
+        runId: boxRun,
+        status: "completed",
+        timedOut: false,
+        clampedTimeoutMs: 45_000,
+      });
 
       const waited = yield* a.call("thread:laptop-full", "oni_thread_wait", {
         environmentId: box.environmentId,
@@ -637,7 +641,9 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
         status: "completed",
         timedOut: false,
       });
-      expect((yield* Ref.get(seen)).waits.map(({ timeoutMs }) => timeoutMs)).toEqual([45_000]);
+      expect((yield* Ref.get(seen)).waits.map(({ timeoutMs }) => timeoutMs)).toEqual([
+        45_000, 45_000,
+      ]);
 
       const send = (caller: string, clientRequestId: string) =>
         a.call(caller, "oni_thread_send", {

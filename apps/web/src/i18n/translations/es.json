@@ -7161,6 +7161,8 @@
   "f1a5c9265c6696b0": "Comando rechazado",
   "0e2fac3a29f00795": "Comando detenido",
   "88a050751d858e0e": "Comando ejecutado",
+  "dc3f19f67899c72c": "Pull request cerrado",
+  "489e57926f7289af": "Pull request reabierto",
   "7a9c5b35707022e9": [
     [
       "status",
@@ -8306,7 +8308,8 @@
   "43bf8f748f083289": "Enfocar la siguiente área de trabajo",
   "b67bb846c01caafa": "Enfocar el área de trabajo anterior",
   "534ca1f3a56c84db": "Abrir ajustes",
-  "e6dd551661925f09": [["profile"], " · ", ["peers"], " conectados"],
+  "682d297e59457ed8": [["profile"], " · ", ["reachable"], "/", ["total"], " equipos accesibles"],
+  "a0332660060b1512": [["profile"], " · 1 equipo"],
   "6417f116a1e36ea4": "Gestiona las máquinas sincronizadas y los ajustes del perfil",
   "0126f4b43b8300da": "Sincronización: Estado",
   "1dcd675544052ac0": "Sincronización: Revisar elementos pendientes",
@@ -11265,9 +11268,6 @@
   "4840e3c03b2e5103": "Para aprobar esto se necesita permiso para gestionar proveedores, y esta conexión no lo tiene.",
   "6c11f1262e9345cf": "Mostrar la pregunta y sus opciones",
   "8d81f55316b149aa": "Ocultar la pregunta y sus opciones",
-  "4664bc74668eba7f": "Pregunta",
-  "495fcf43280549d1": [["provider"], " necesita una respuesta"],
-  "f2491d1cd8ba6272": "El agente necesita una respuesta",
   "2b5e43938bc6c7cf": "Descartar la pregunta sin responder",
   "1b88033bee5a9d4e": "Enviando…",
   "90fb00d7799dd2a1": "Enviar",
@@ -11737,6 +11737,18 @@
   "06eaa31e4413f4f0": "Abrir el hilo principal",
   "54667f9a590bed16": "Cargar turnos anteriores",
   "95e434270986b514": "Cargando turnos anteriores…",
+  "5ffc4fbf82221159": "Cargando pasos anteriores…",
+  "8f0ba2a9006752d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Cargar ", ["count"], " paso anterior de este turno"],
+        "other": ["Cargar ", ["count"], " pasos anteriores de este turno"]
+      }
+    ]
+  ],
+  "faf4bed70a8798c5": "Cargar pasos anteriores de este turno",
   "d4f75b155683fe16": "Cargando turnos omitidos…",
   "d97ed11658559960": "Cargar turnos omitidos",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
@@ -12113,6 +12125,10 @@
   "bfec903268f98568": "fallido",
   "f89100d54ae622a7": "cancelado",
   "80c1884a08d542b2": "interrumpido",
+  "9f6da3c4955bdd3a": "Sin empezar",
+  "8e87a705b94895b2": "En curso",
+  "9770b9ce883cb4ac": "Omitido",
+  "476178b7a6d8f03b": "Fallido",
   "a004925201ea5f96": ["Fragmento de terminal, ", ["label"]],
   "5ab46cb99970414f": "Salida de terminal capturada",
   "557a3ede45db441c": ["Fragmento de terminal, ", ["label"], ", caducado"],
@@ -12425,8 +12441,6 @@
   ],
   "159ddd0d146a0f22": "Siguiendo: el agente se activa cuando terminan las comprobaciones, alguien comenta o la rama tiene conflictos. Haz clic para dejar de seguir.",
   "1cbc8b5db51b4c77": "Fusionar",
-  "9f6da3c4955bdd3a": "Sin empezar",
-  "8e87a705b94895b2": "En curso",
   "923f23c203c37117": "Tareas",
   "4cfac1a091aae90a": "Todo listo",
   "89ff0ce41685e2e8": ["Contraer tareas, ", ["done"], " de ", ["total"], " completadas"],
@@ -13089,6 +13103,18 @@
   "46f3ce2313cc1fbf": "Vincular al hilo",
   "3891abbe6d922b98": "Desvincular del hilo",
   "01f7169b86ed1667": "Aprobación de cambio de instrucciones",
+  "9d215baa73f22369": [
+    "¿Cambiar tus instrucciones sincronizadas en todos tus equipos (a través de ",
+    ["environment"],
+    ")?"
+  ],
+  "686d38f95ec38d77": "¿Cambiar tus instrucciones sincronizadas en todos tus equipos?",
+  "c91b372b597bc44d": "¿Cambiar tus instrucciones sincronizadas del repositorio en todos tus equipos?",
+  "39fddc8bec6890ed": [
+    "¿Cambiar tus instrucciones sincronizadas del repositorio para ",
+    ["project"],
+    " en todos tus equipos?"
+  ],
   "3645a1cab6073fae": [
     "¿Cambiar tus instrucciones para todos los proyectos en ",
     ["environment"],
@@ -19145,8 +19171,6 @@
   "7fb7ec3e37bcad13": "No se pudo guardar. Inténtalo de nuevo.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Agrupa los hilos de la barra lateral en carpetas de proyecto. Los hilos fijados quedan arriba, y Pospuestos y Resueltos quedan debajo de las carpetas.",
-  "36cb362e5532a52c": "Desactivar la barra lateral simple",
-  "2538540e3b2f58ed": "Activar la barra lateral simple",
   "ccc1e5c173b087a2": "Barra lateral simple (agrupar por proyecto)",
   "2f50aa20dc2b1bf0": "Grupos de hilos",
   "d15c3375b72fa1de": "Muestra los hilos de las carpetas en dos líneas: el título y, debajo, los elementos que colocas en la tarjeta de hilo de la barra lateral en Apariencia.",
@@ -22839,7 +22863,7 @@
   "b9335af9a76bb439": [["reachable"], "/", ["total"], " equipos accesibles"],
   "062d35b77066ccc5": "1 equipo",
   "1e09bda1a46f3985": "Cobertura de sincronización",
-  "a0e0096977bb9611": [
+  "c6e165122cae340f": [
     ["bound"],
     " de ",
     ["totalRepos"],
@@ -22847,10 +22871,15 @@
     ["synced"],
     " de ",
     ["totalNotes"],
-    " notas sincronizadas"
+    " notas sincronizadas · ",
+    ["syncedInstructions"],
+    " de ",
+    ["totalInstructions"],
+    " instrucciones sincronizadas"
   ],
   "d83089669a5cd9ca": [["count"], " con remoto cambiado"],
-  "8b276c8eecc61ac3": [["count"], " retenidas"],
+  "60159d7e799bf746": [["count"], " notas retenidas"],
+  "92e642e8d5f339e5": [["count"], " instrucciones retenidas"],
   "a8fcd117cea78144": [["count"], " cifradas"],
   "bbbe435fa85cb367": "Cifrado de extremo a extremo con la clave de cada equipo. Sincroniza claves API y tokens OAuth de proveedores, cabeceras/env y sesiones OAuth de MCP, tokens de control de versiones y claves de voz. Los inicios de sesión de Claude CLI permanecen en el llavero del sistema.",
   "090209815d74f169": "Máquinas en este perfil",
@@ -25812,6 +25841,11 @@
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
   "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "4664bc74668eba7f": "Pregunta",
+  "495fcf43280549d1": [["provider"], " necesita una respuesta"],
+  "f2491d1cd8ba6272": "El agente necesita una respuesta",
+  "36cb362e5532a52c": "Desactivar la barra lateral simple",
+  "2538540e3b2f58ed": "Activar la barra lateral simple",
   "f123603fdca4349c": "Comprobaciones con fallos",
   "f73f0112ae73e143": "Tu revisión",
   "a96d64f451f486ff": "Comprobaciones en curso",

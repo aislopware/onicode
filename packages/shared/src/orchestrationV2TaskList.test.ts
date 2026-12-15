@@ -11,6 +11,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   findLatestTaskList,
+  isTaskListLive,
+  resolveTaskStepDisplayState,
   type TaskListPlan,
   type TaskListSource,
 } from "./orchestrationV2TaskList.ts";
@@ -181,5 +183,39 @@ describe("findLatestTaskList", () => {
     expect(stepStatuses(runs, RunId.make("run-1"))).toEqual(["completed", "pending", "pending"]);
     // Lists from older servers omit reportedByRunId and stay live while any run is active.
     expect(stepStatuses(runs, undefined)).toEqual(["completed", "running", "pending"]);
+  });
+
+  it("reports task list liveness and resolves skipped/failed outcomes", () => {
+    const p = plan("live", 1, "Run checks");
+    expect(
+      isTaskListLive(
+        {
+          runs: [{ ...run(1), status: "running" }],
+          plans: [p],
+          turnItems: [],
+          providerThreads: [],
+        },
+        p,
+      ),
+    ).toBe(true);
+    expect(
+      isTaskListLive(
+        {
+          runs: [{ ...run(1), status: "completed" }],
+          plans: [p],
+          turnItems: [],
+          providerThreads: [],
+        },
+        p,
+      ),
+    ).toBe(false);
+
+    expect(resolveTaskStepDisplayState({ status: "pending" })).toBe("pending");
+    expect(resolveTaskStepDisplayState({ status: "running" })).toBe("running");
+    expect(resolveTaskStepDisplayState({ status: "completed" })).toBe("completed");
+    expect(resolveTaskStepDisplayState({ status: "completed", outcome: "skipped" })).toBe(
+      "skipped",
+    );
+    expect(resolveTaskStepDisplayState({ status: "completed", outcome: "failed" })).toBe("failed");
   });
 });

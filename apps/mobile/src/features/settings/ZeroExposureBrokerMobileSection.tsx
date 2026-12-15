@@ -66,7 +66,9 @@ export function ZeroExposureBrokerMobileSection({
         setStatus(statusRes.value);
         if (statusRes.value.available) {
           const grantsRes = await loadGrants({ environmentId: targetEnvId, input: {} });
-          if (grantsRes._tag === "Success") setGrants(grantsRes.value.grants);
+          if (grantsRes._tag === "Success" && grantsRes.value.available !== false) {
+            setGrants(grantsRes.value.grants);
+          }
         } else {
           setGrants([]);
         }
@@ -89,7 +91,9 @@ export function ZeroExposureBrokerMobileSection({
         setStatus(statusRes.value);
         if (statusRes.value.available) {
           const grantsRes = await loadGrants({ environmentId, input: {} });
-          if (active && grantsRes._tag === "Success") setGrants(grantsRes.value.grants);
+          if (active && grantsRes._tag === "Success" && grantsRes.value.available !== false) {
+            setGrants(grantsRes.value.grants);
+          }
         } else {
           setGrants([]);
         }

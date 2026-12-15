@@ -8011,6 +8011,8 @@
   "f1a5c9265c6696b0": "Odrzucone polecenie",
   "0e2fac3a29f00795": "Zatrzymane polecenie",
   "88a050751d858e0e": "Wykonano polecenie",
+  "dc3f19f67899c72c": "Zamknięto pull request",
+  "489e57926f7289af": "Ponownie otwarto pull request",
   "7a9c5b35707022e9": [
     [
       "status",
@@ -8821,7 +8823,8 @@
   "804788512db53b4b": ["Podłącz ", ["target"]],
   "3731506899160dae": "Wywołanie narzędzia",
   "16f96e4020f1904a": "Proponowany plan",
-  "91fd96002f12aebc": "Plan zaktualizowany",
+  "9d13b8d79d337e93": ["Zadania ", ["done"], "/", ["total"], " · ", ["current"]],
+  "3eea9d71e49b0c3f": ["Zadania ", ["done"], "/", ["total"]],
   "dcd6d2153897f9d9": "Wiadomość użytkownika",
   "f43267cdde770d6a": "Wiadomość asystenta",
   "9e04b82c3fc2dbe5": [
@@ -8836,7 +8839,6 @@
       }
     ]
   ],
-  "1b8bff3c6b607a41": [["completed"], "/", ["total"], " ukończonych"],
   "765df8cc0e8f9ddd": "Zmiana pliku",
   "91c3bfc16eff1f65": "Przeszukiwanie plików",
   "eb3d2650a8b6632a": "Przeszukiwanie sieci",
@@ -14325,7 +14327,8 @@
   "951217d1dad24180": "Wzajemny spór o usunięcie",
   "0934582aa2da8be9": "Wykryto duplikat repliki",
   "5d91deb6e6c5cb88": "Gotowe",
-  "bc8a80b073b7c898": "Zsynchronizowano",
+  "b0448bb421176d00": ["Zsynchronizowano · ", ["count"], " maszyn"],
+  "82de051b3539149b": [["reachable"], "/", ["total"], " dostępnych"],
   "631361fd3c8e6929": "Oczekiwanie na peer",
   "3af997dd5e9d4fd5": [
     [
@@ -14378,6 +14381,9 @@
   "26ae99e654c28a70": "Ten komputer",
   "38e3dd905a62005d": "Zawsze online",
   "b700919b0b439148": "Online",
+  "968bc154dca86a5b": "Przez przekaźnik",
+  "6a83528b6d58fdf6": "Przez aplikację",
+  "a3774a17a70ddeed": "Niedawno zsynchronizowano",
   "63017a5a1c6eb4e8": "Offline",
   "0e36a73f51f30816": "Sporny",
   "956adcc722552806": "Usunięty",
@@ -15693,6 +15699,18 @@
   "47e42d183b693f86": "Zezwól raz",
   "24f078c46b1fd531": "Zezwól na czas sesji",
   "92c2bd8b839ab9ac": "Odrzuć",
+  "7c7ed449fe05e981": [
+    "Zmień zsynchronizowane instrukcje na wszystkich Twoich urządzeniach (przez ",
+    ["environment"],
+    ")"
+  ],
+  "3bc0cc77924498e5": "Zmień zsynchronizowane instrukcje na wszystkich Twoich urządzeniach",
+  "d3af5123613e3c45": "Zmień zsynchronizowane instrukcje repozytorium na wszystkich Twoich urządzeniach",
+  "861bd9410893f50e": [
+    "Zmień zsynchronizowane instrukcje repozytorium dla ",
+    ["project"],
+    " na wszystkich Twoich urządzeniach"
+  ],
   "b70c4454e81d7ad2": ["Zmień swoje instrukcje dla wszystkich projektów na ", ["environment"]],
   "069ee2ef41ca8cc6": ["Zmień swoje instrukcje dla tego projektu na ", ["environment"]],
   "3cbd67047b01afc9": ["Zmień swoje instrukcje dla ", ["project"], " na ", ["environment"]],
@@ -15877,21 +15895,13 @@
       "v": "v"
     }
   ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " działają"],
-        "many": [["count"], " działa"],
-        "one": [["count"], " działa"],
-        "other": [["count"], " działa"]
-      }
-    ]
-  ],
+  "9f6da3c4955bdd3a": "Nie rozpoczęto",
+  "9770b9ce883cb4ac": "Pominięto",
+  "476178b7a6d8f03b": "Niepowodzenie",
   "721cb639ea5ceb9c": "Agent zarządzany przez dostawcę. Jego praca pojawia się w transkrypcji.",
   "80c7d5ba3fa1bc47": "Otwiera wątek tego agenta",
   "1d6d80b2f96bbc4e": ["Otwiera widok tylko do odczytu wątku tego agenta na ", ["label"]],
+  "108c174a1f6cdac6": "Nie udało się załadować agentów",
   "2a61b633ec5035a5": "Brak agentów",
   "f633934087f0e639": "Przypięte",
   "ea787f86d6102a07": "Aktywne",
@@ -16090,6 +16100,18 @@
   "e068ab7312d3a55a": "Oczekuje na przekazanie kontekstu",
   "6852a074969dc277": "Brak rozmowy",
   "6b6c65f2ed1d5b86": "Poproś agenta o zbadanie repo, uruchomienie polecenia lub kontynuowanie aktywnego wątku.",
+  "5ffc4fbf82221159": "Wczytywanie wcześniejszych kroków…",
+  "8f0ba2a9006752d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wczytaj ", ["count"], " wcześniejszy krok w tej turze"],
+        "other": ["Wczytaj wcześniejsze kroki (", ["count"], ") w tej turze"]
+      }
+    ]
+  ],
+  "faf4bed70a8798c5": "Wczytaj wcześniejsze kroki w tej turze",
   "0eacc25529bfcee6": "Wczytywanie pominiętej aktywności…",
   "b305d7ec9afe74c5": "Wczytaj pominiętą aktywność",
   "c00fece8b9e39d92": "Ładowanie wcześniejszej aktywności…",
@@ -16207,6 +16229,8 @@
   "f174b5d3c91658f9": "Wątek przenosi się z rozmową i kodem, łącznie z niewypchniętymi commitami i niezatwierdzonymi zmianami. Ta kopia staje się tylko do odczytu.",
   "a87c05459518cd4a": "Wiadomość z tego urządzenia nadal czeka na wysłanie. Najpierw ją wyślij lub odrzuć.",
   "7fa8a4d836b4d075": "Ten komputer nie ma powiązanych komputerów. Powiąż jeden w Ustawieniach w aplikacji na komputer lub w przeglądarce.",
+  "3420576fad8b8416": "Zamknij agentów",
+  "6f85c9695b17c08a": "Otwórz agentów",
   "195408eb265c7db4": "Zamknij pliki",
   "5f0a36b3db7db055": "Otwórz pliki",
   "e24e37b097fc521a": ["Otwórz w ", ["editor"]],
@@ -16301,7 +16325,6 @@
   "9ebb6f7648b9bd30": "W kolejce",
   "2ef0a0cae25e2ffd": "Kolejka wstrzymana",
   "62180f6d3648fd2f": "Brak wiadomości czekających w tej kolejce.",
-  "f3867dc4375508d8": "Side chats",
   "93588122692ad0be": "Otwieranie wątku…",
   "9950fe1527269349": "Nie dodano środowiska",
   "1ff116090cdf42cb": "Dodaj je, aby otworzyć ten wątek.",
@@ -16343,26 +16366,24 @@
   ],
   "de533f3b7a625f7b": "Model niedostępny",
   "a7a253c5faa4cd0d": "Skonfiguruj tego dostawcę na webie lub desktopie albo wybierz inny model.",
+  "3affeaee1763fbcb": "Favorites",
   "5b0fafedfe294202": "Account",
   "e29e9bdea318f13b": "Auto",
+  "9102cb0042528fe0": "Runtime",
+  "645c4ef157beeaf7": "Nie udało się odświeżyć modeli",
+  "7aad45683a1c4096": "Brak ulubionych modeli",
+  "64f1aeaf473ec492": "Brak pasujących modeli",
+  "d6fc8b1c41dc890e": "Brak dostępnych modeli",
   "8f650c2c0ab967fd": "Rozumowanie sterowane przez prompt",
   "0492d000917ad57f": "Twój prompt zawiera w tekście „ultrathink”. Usuń to, aby zmienić tę opcję.",
-  "9102cb0042528fe0": "Runtime",
-  "3affeaee1763fbcb": "Favorites",
-  "645c4ef157beeaf7": "Nie udało się odświeżyć modeli",
-  "7c8d8879807f87f4": "Show less",
-  "31339673e5f0d894": "Show more",
-  "64f1aeaf473ec492": "Brak pasujących modeli",
-  "7aad45683a1c4096": "Brak ulubionych modeli",
-  "d6fc8b1c41dc890e": "Brak dostępnych modeli",
   "c5d0d5f1f2266b17": "Znajdź model",
+  "cd31d4062208981f": "Wszyscy dostawcy",
   "7e1628e78b2e4870": "Opcje",
   "33b3a991b631fde5": ["Otwórz czat boczny ", ["title"]],
   "fb66d39aaa1fec32": ["Otwórz czat boczny ", ["title"], ", wymaga zatwierdzenia"],
   "3ed6c4abd72e6b31": ["Otwórz czat boczny ", ["title"], ", wymaga danych"],
   "45c215da3febd92d": "Usuń czat boczny",
   "0393de22f4c75ab3": "Czaty boczne",
-  "915c92ecde05b381": "Oczekujące",
   "89ff0ce41685e2e8": ["Zwiń zadania, ukończono ", ["done"], " z ", ["total"]],
   "fded5ecafb4a8e2c": ["Rozwiń zadania, ukończono ", ["done"], " z ", ["total"]],
   "923f23c203c37117": "Zadania",
@@ -17250,7 +17271,6 @@
   "ee01a488c3181a26": "Ładowanie użycia…",
   "76e9afff0ee7238b": "Aktualizowanie użycia…",
   "ce252445ae0cc578": "Użycie aktualne",
-  "cd31d4062208981f": "Wszyscy dostawcy",
   "a271445be61b4592": "Filtruj środowiska użycia",
   "85cec19205032d9a": "Użycie",
   "7c77c69eb7aa0d05": "Połącz środowisko, aby zobaczyć użycie.",
@@ -17964,6 +17984,9 @@
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
   "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
+  "f3867dc4375508d8": "Side chats",
+  "7c8d8879807f87f4": "Show less",
+  "31339673e5f0d894": "Show more",
   "df402692553d8fd4": "Pozostałe wyjście",
   "9f93cd2411723c4a": "Przytrzymaj wątek. Wybierz „Więcej” → „Dodaj do grupy” lub „Więcej” → „Grupa”, jeśli wątek jest już w grupie. Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",
   "3842b7c563d94e76": "Przytrzymaj wątek. W „Więcej” (potem „Organizuj”, jeśli jest widoczne) wybierz „Dodaj do grupy” lub „Przenieś do grupy”. Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",

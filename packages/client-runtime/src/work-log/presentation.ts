@@ -26,7 +26,7 @@ import {
   collectToolFilePaths,
   formatSearchToolLabel,
 } from "@onicode/shared/toolActivity";
-import { toolOutputIndicatesFailure } from "@onicode/shared/toolOutput";
+import { compactDynamicToolOutput, toolOutputIndicatesFailure } from "@onicode/shared/toolOutput";
 
 import {
   summarizeOniToolCalls,
@@ -327,7 +327,63 @@ export function resolveWorkEntryToolPresentation(
       failed ? "failed" : status,
       resolve,
     );
-    if (codeModePresentation !== null) return codeModePresentation;
+    if (codeModePresentation !== null) {
+      if (
+        !failed &&
+        status === "completed" &&
+        entry.structuredPayload?.type === "dynamic_tool" &&
+        entry.structuredPayload.codeModeSummary?.explicitTitle !== true
+      ) {
+        const compactOutput = compactDynamicToolOutput(output, workEntryToolName(entry));
+        const delegateAction = resolveCodeModeDelegateSummaryAction(entry.structuredPayload);
+        const actions = entry.structuredPayload.codeModeSummary?.actions ?? [];
+        const totalActions =
+          entry.structuredPayload.codeModeSummary?.totalActions ?? actions.length;
+        const singleAction = totalActions <= 1 && actions.length <= 1;
+        if (singleAction) {
+          const prOutcomeOp = compactOutput?.prOutcomeOp;
+          const isPrCreateOutcome =
+            prOutcomeOp === "oni.pullRequests.create" ||
+            (prOutcomeOp === undefined &&
+              (delegateAction === "create-pr" ||
+                actions.some(
+                  (action) => action.kind === "oni_op" && action.op === "oni.pullRequests.create",
+                )));
+          const isPrMergeOutcome =
+            prOutcomeOp === "oni.pullRequests.merge" ||
+            (prOutcomeOp === undefined &&
+              (delegateAction === "merge-pr" ||
+                actions.some(
+                  (action) => action.kind === "oni_op" && action.op === "oni.pullRequests.merge",
+                )));
+          const isPrUpdateOutcome = prOutcomeOp === "oni.pullRequests.update";
+          const outcomeLabel =
+            isPrCreateOutcome && compactOutput?.created === false
+              ? oniToolOutcomeLabel(
+                  "create-pr",
+                  { input: undefined, output: compactOutput, outcome: "completed" },
+                  resolve,
+                )
+              : isPrMergeOutcome &&
+                  compactOutput?.state !== undefined &&
+                  compactOutput.state !== "merged"
+                ? oniToolOutcomeLabel(
+                    "merge-pr",
+                    { input: undefined, output: compactOutput, outcome: "completed" },
+                    resolve,
+                  )
+                : isPrUpdateOutcome && compactOutput?.state === "closed"
+                  ? resolve(msg("Closed a pull request"))
+                  : isPrUpdateOutcome && compactOutput?.state === "open"
+                    ? resolve(msg("Reopened a pull request"))
+                    : undefined;
+          if (outcomeLabel !== undefined) {
+            return { ...codeModePresentation, displayName: outcomeLabel };
+          }
+        }
+      }
+      return codeModePresentation;
+    }
   }
   const presentation = resolveOniMcpToolPresentation(
     definition,
@@ -1245,7 +1301,7 @@ function normalizeThoughtFragment(
 ): string {
   return stripBoldMarkers(
     stripInlineMarkdownLinks(withoutReferencesWithLabels(referenceLabels, fragment)).replace(
-      /^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm,
+      /^[ \t]*(?:#{1,6}|[-*+]|\d+[.)])[ \t]+/gm,
       "",
     ),
   )
@@ -1261,16 +1317,45 @@ function normalizeThoughtText(fullMarkdown: string, fragment: string): string {
 }
 
 // CJK sentences end in full-width marks with no space after them.
-const THOUGHT_SENTENCE_END = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/;
+const THOUGHT_SENTENCE_END = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/g;
+const THOUGHT_NON_SENTENCE_ABBREV =
+  /(?:^|[\s([{"'“‘])(?:e\.g|i\.e|vs|etc|cf|fig|approx|st|dr|mr|ms|mrs|inc|ltd|dept|est|min|max)$/i;
+const THOUGHT_LEADING_ORDINAL = /^\s*\d{1,3}$/;
+const THOUGHT_NUMBER_ABBREV = /(?:^|[\s([{"'“‘])no$/i;
+const THOUGHT_ORDINAL_ONLY = /^[\d.)(\s-]+$/;
+
+function nextThoughtSentenceEnd(text: string): number {
+  THOUGHT_SENTENCE_END.lastIndex = 0;
+  for (
+    let match = THOUGHT_SENTENCE_END.exec(text);
+    match !== null;
+    match = THOUGHT_SENTENCE_END.exec(text)
+  ) {
+    const end = match.index + match[0].length;
+    if (match[0][0] === ".") {
+      const beforeDot = text.slice(0, match.index);
+      if (
+        THOUGHT_NON_SENTENCE_ABBREV.test(beforeDot) ||
+        THOUGHT_LEADING_ORDINAL.test(beforeDot) ||
+        (THOUGHT_NUMBER_ABBREV.test(beforeDot) && /^\s+\d/.test(text.slice(end)))
+      ) {
+        continue;
+      }
+    }
+    return end;
+  }
+  return -1;
+}
 
 function firstThoughtSentence(text: string): string {
-  const end = THOUGHT_SENTENCE_END.exec(text);
-  return end ? text.slice(0, end.index + end[0].length) : text;
+  const end = nextThoughtSentenceEnd(text);
+  return end === -1 ? text : text.slice(0, end);
 }
 
 export function liveThoughtLine(markdown: string): string {
-  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
-  const text = normalizeThoughtText(markdown, heading ?? markdown);
+  const withoutFences = stripFencedCodeBlocks(markdown);
+  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(withoutFences)?.[1];
+  const text = normalizeThoughtText(markdown, heading ?? withoutFences);
   if (heading !== undefined) return text;
   return firstThoughtSentence(text);
 }
@@ -1369,21 +1454,25 @@ function isReferenceDefLine(trimmed: string): boolean {
   return trimmed.slice(closeIdx + 2).trim().length > 0;
 }
 
-function isBulletLine(trimmed: string): boolean {
-  return trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("+ ");
+function isListItemLine(trimmed: string): boolean {
+  return (
+    trimmed.startsWith("- ") ||
+    trimmed.startsWith("* ") ||
+    trimmed.startsWith("+ ") ||
+    /^\d{1,3}[.)][ \t]+/.test(trimmed)
+  );
 }
 
 function splitThoughtSentences(text: string): string[] {
   const parts: string[] = [];
   let rest = text;
   while (rest.length > 0) {
-    const match = THOUGHT_SENTENCE_END.exec(rest);
-    if (!match) {
+    const end = nextThoughtSentenceEnd(rest);
+    if (end === -1) {
       const trimmed = rest.trim();
       if (trimmed) parts.push(trimmed);
       break;
     }
-    const end = match.index + match[0].length;
     const sentence = rest.slice(0, end).trim();
     if (sentence) parts.push(sentence);
     rest = rest.slice(end).trimStart();
@@ -1431,7 +1520,7 @@ function extractRawThoughtBeats(withoutFences: string): string[] {
       pushBeat(atx);
       continue;
     }
-    if (isBulletLine(trimmed)) {
+    if (isListItemLine(trimmed)) {
       flushProse();
     }
     proseBuffer.push(trimmed);
@@ -1464,7 +1553,7 @@ export function liveThoughtSteps(markdown: string, maxSteps = 3): LiveThoughtSte
   const collected: Array<{ readonly index: number; readonly text: string }> = [];
   for (let i = rawBeats.length - 1; i >= 0 && collected.length < limit; i -= 1) {
     const cleaned = normalizeThoughtFragment(referenceLabels, rawBeats[i]!);
-    if (!cleaned) continue;
+    if (!cleaned || THOUGHT_ORDINAL_ONLY.test(cleaned)) continue;
     if (collected.length > 0 && collected[collected.length - 1]!.text === cleaned) continue;
     collected.push({ index: i, text: cleaned });
   }

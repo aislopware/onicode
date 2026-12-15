@@ -7162,6 +7162,8 @@
   "f1a5c9265c6696b0": "Comando recusado",
   "0e2fac3a29f00795": "Comando interrompido",
   "88a050751d858e0e": "Comando executado",
+  "dc3f19f67899c72c": "Pull request fechado",
+  "489e57926f7289af": "Pull request reaberto",
   "7a9c5b35707022e9": [
     [
       "status",
@@ -7940,7 +7942,8 @@
   "804788512db53b4b": ["Vincular ", ["target"]],
   "3731506899160dae": "Chamada de ferramenta",
   "16f96e4020f1904a": "Plano proposto",
-  "91fd96002f12aebc": "Plano atualizado",
+  "9d13b8d79d337e93": ["Tarefas ", ["done"], "/", ["total"], " · ", ["current"]],
+  "3eea9d71e49b0c3f": ["Tarefas ", ["done"], "/", ["total"]],
   "dcd6d2153897f9d9": "Mensagem do usuário",
   "f43267cdde770d6a": "Mensagem do assistente",
   "9e04b82c3fc2dbe5": [
@@ -7953,7 +7956,6 @@
       }
     ]
   ],
-  "1b8bff3c6b607a41": [["completed"], "/", ["total"], " concluídos"],
   "765df8cc0e8f9ddd": "Alteração de arquivo",
   "91c3bfc16eff1f65": "Pesquisa de arquivos",
   "eb3d2650a8b6632a": "Pesquisa na web",
@@ -13065,7 +13067,8 @@
   "951217d1dad24180": "Disputa de remoção mútua",
   "0934582aa2da8be9": "Réplica duplicada detectada",
   "5d91deb6e6c5cb88": "Pronto",
-  "bc8a80b073b7c898": "Sincronizado",
+  "b0448bb421176d00": ["Sincronizado · ", ["count"], " máquinas"],
+  "82de051b3539149b": [["reachable"], "/", ["total"], " acessíveis"],
   "631361fd3c8e6929": "Aguardando par",
   "3af997dd5e9d4fd5": [
     [
@@ -13118,6 +13121,9 @@
   "26ae99e654c28a70": "Esta máquina",
   "38e3dd905a62005d": "Sempre ativa",
   "b700919b0b439148": "Online",
+  "968bc154dca86a5b": "Via relay",
+  "6a83528b6d58fdf6": "Via app",
+  "a3774a17a70ddeed": "Sincronizado recentemente",
   "63017a5a1c6eb4e8": "Offline",
   "0e36a73f51f30816": "Em disputa",
   "956adcc722552806": "Removida",
@@ -14409,6 +14415,18 @@
   "47e42d183b693f86": "Permitir uma vez",
   "24f078c46b1fd531": "Permitir na sessão",
   "92c2bd8b839ab9ac": "Recusar",
+  "7c7ed449fe05e981": [
+    "Alterar suas instruções sincronizadas em todas as suas máquinas (via ",
+    ["environment"],
+    ")"
+  ],
+  "3bc0cc77924498e5": "Alterar suas instruções sincronizadas em todas as suas máquinas",
+  "d3af5123613e3c45": "Alterar suas instruções sincronizadas do repositório em todas as suas máquinas",
+  "861bd9410893f50e": [
+    "Alterar suas instruções sincronizadas do repositório para ",
+    ["project"],
+    " em todas as suas máquinas"
+  ],
   "b70c4454e81d7ad2": ["Alterar suas instruções para todos os projetos em ", ["environment"]],
   "069ee2ef41ca8cc6": ["Alterar suas instruções para este projeto em ", ["environment"]],
   "3cbd67047b01afc9": ["Alterar suas instruções para ", ["project"], " em ", ["environment"]],
@@ -14582,22 +14600,16 @@
       "v": "v"
     }
   ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " em execução"],
-        "other": [["count"], " em execução"]
-      }
-    ]
-  ],
+  "9f6da3c4955bdd3a": "Não iniciada",
+  "9770b9ce883cb4ac": "Ignorada",
+  "476178b7a6d8f03b": "Falhou",
   "721cb639ea5ceb9c": "Agente gerenciado pelo provedor. O trabalho dele aparece na transcrição.",
   "80c7d5ba3fa1bc47": "Abre a thread deste agente",
   "1d6d80b2f96bbc4e": [
     "Abre uma visualização somente leitura da thread deste agente em ",
     ["label"]
   ],
+  "108c174a1f6cdac6": "Não foi possível carregar os agentes",
   "2a61b633ec5035a5": "Nenhum agente ainda",
   "f633934087f0e639": "Fixadas",
   "ea787f86d6102a07": "Ativas",
@@ -14778,6 +14790,18 @@
   "e068ab7312d3a55a": "Transferência de contexto pendente",
   "6852a074969dc277": "Nenhuma conversa ainda",
   "6b6c65f2ed1d5b86": "Peça ao agente para inspecionar o repositório, executar um comando ou continuar a thread ativa.",
+  "5ffc4fbf82221159": "Carregando etapas anteriores…",
+  "8f0ba2a9006752d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Carregar ", ["count"], " etapa anterior neste turno"],
+        "other": ["Carregar ", ["count"], " etapas anteriores neste turno"]
+      }
+    ]
+  ],
+  "faf4bed70a8798c5": "Carregar etapas anteriores neste turno",
   "0eacc25529bfcee6": "Carregando atividade ignorada…",
   "b305d7ec9afe74c5": "Carregar atividade ignorada",
   "c00fece8b9e39d92": "Carregando atividade anterior…",
@@ -14893,6 +14917,8 @@
   "f174b5d3c91658f9": "A thread é movida com a conversa e o código, incluindo commits que você não enviou e alterações não commitadas. Esta cópia passa a ser somente leitura.",
   "a87c05459518cd4a": "Ainda há uma mensagem aguardando envio neste dispositivo. Envie ou descarte-a primeiro.",
   "7fa8a4d836b4d075": "Esta máquina não tem máquinas vinculadas. Vincule uma em Configurações no desktop ou na web.",
+  "3420576fad8b8416": "Fechar agentes",
+  "6f85c9695b17c08a": "Abrir agentes",
   "195408eb265c7db4": "Fechar arquivos",
   "5f0a36b3db7db055": "Abrir arquivos",
   "e24e37b097fc521a": ["Abrir no ", ["editor"]],
@@ -14985,7 +15011,6 @@
   "9ebb6f7648b9bd30": "Na fila",
   "2ef0a0cae25e2ffd": "Fila pausada",
   "62180f6d3648fd2f": "Nenhuma mensagem aguardando nesta fila.",
-  "f3867dc4375508d8": "Side chats",
   "93588122692ad0be": "Abrindo thread…",
   "9950fe1527269349": "Ambiente não adicionado",
   "1ff116090cdf42cb": "Adicione-o para abrir esta thread.",
@@ -15025,26 +15050,24 @@
   ],
   "de533f3b7a625f7b": "Modelo indisponível",
   "a7a253c5faa4cd0d": "Configure este provedor pela web ou pelo desktop, ou selecione outro modelo.",
+  "3affeaee1763fbcb": "Favorites",
   "5b0fafedfe294202": "Account",
   "e29e9bdea318f13b": "Auto",
+  "9102cb0042528fe0": "Runtime",
+  "645c4ef157beeaf7": "Não foi possível atualizar os modelos",
+  "7aad45683a1c4096": "Nenhum modelo favorito",
+  "64f1aeaf473ec492": "Nenhum modelo correspondente",
+  "d6fc8b1c41dc890e": "Nenhum modelo disponível",
   "8f650c2c0ab967fd": "Raciocínio controlado pelo prompt",
   "0492d000917ad57f": "Seu prompt contém \"ultrathink\" no texto. Remova para mudar esta opção.",
-  "9102cb0042528fe0": "Runtime",
-  "3affeaee1763fbcb": "Favorites",
-  "645c4ef157beeaf7": "Não foi possível atualizar os modelos",
-  "7c8d8879807f87f4": "Show less",
-  "31339673e5f0d894": "Show more",
-  "64f1aeaf473ec492": "Nenhum modelo correspondente",
-  "7aad45683a1c4096": "Nenhum modelo favorito",
-  "d6fc8b1c41dc890e": "Nenhum modelo disponível",
   "c5d0d5f1f2266b17": "Encontrar um modelo",
+  "cd31d4062208981f": "Todos os provedores",
   "7e1628e78b2e4870": "Opções",
   "33b3a991b631fde5": ["Abrir chat paralelo ", ["title"]],
   "fb66d39aaa1fec32": ["Abrir chat paralelo ", ["title"], ", precisa de aprovação"],
   "3ed6c4abd72e6b31": ["Abrir chat paralelo ", ["title"], ", precisa de resposta"],
   "45c215da3febd92d": "Excluir chat paralelo",
   "0393de22f4c75ab3": "Chats paralelos",
-  "915c92ecde05b381": "Pendente",
   "89ff0ce41685e2e8": ["Recolher tarefas, ", ["done"], " de ", ["total"], " concluídas"],
   "fded5ecafb4a8e2c": ["Expandir tarefas, ", ["done"], " de ", ["total"], " concluídas"],
   "923f23c203c37117": "Tarefas",
@@ -15887,7 +15910,6 @@
   "ee01a488c3181a26": "Carregando uso…",
   "76e9afff0ee7238b": "Atualizando uso…",
   "ce252445ae0cc578": "Uso atualizado",
-  "cd31d4062208981f": "Todos os provedores",
   "a271445be61b4592": "Filtrar ambientes do uso",
   "85cec19205032d9a": "Uso",
   "7c77c69eb7aa0d05": "Conecte um ambiente para ver o uso.",
@@ -16596,6 +16618,9 @@
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
   "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "f3867dc4375508d8": "Side chats",
+  "7c8d8879807f87f4": "Show less",
+  "31339673e5f0d894": "Show more",
   "df402692553d8fd4": "Outras saídas",
   "9f93cd2411723c4a": "Toque e segure uma thread. Escolha “Mais” → “Adicionar ao grupo” ou, se já estiver em um grupo, “Mais” → “Grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",
   "3842b7c563d94e76": "Toque e segure uma thread. Em “Mais” e depois “Organizar”, se aparecer, escolha “Adicionar ao grupo” ou “Mover para o grupo”. Forks e threads iniciadas pelo agente entram automaticamente. Os subagentes ficam separados.",

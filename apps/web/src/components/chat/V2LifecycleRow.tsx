@@ -32,7 +32,10 @@ import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
 } from "@onicode/client-runtime/state/subagent-display";
-import { currentSubagentModel } from "@onicode/client-runtime/state/subagentRuntime";
+import {
+  currentSubagentModel,
+  isSettledSubagentStatus,
+} from "@onicode/client-runtime/state/subagentRuntime";
 import {
   ProviderDriverKind,
   type ModelSelection,
@@ -211,6 +214,7 @@ export function V2LifecycleRow(props: {
         progress={item.progress}
         startedAt={item.startedAt}
         completedAt={item.completedAt}
+        updatedAt={item.updatedAt}
         threadId={item.childThreadId}
         remote={item.remoteChild}
         model={item.model}
@@ -249,15 +253,10 @@ function subagentStatusVisual(status: OrchestrationV2TurnItem["status"]) {
   return STATUS_VISUALS[status];
 }
 
-const SETTLED_SUBAGENT_STATUSES = new Set<OrchestrationV2TurnItem["status"]>([
-  "completed",
-  "failed",
-  "cancelled",
-  "interrupted",
-]);
-
-function isoOrNull(value: DateTime.Utc | null | undefined): string | null {
-  return value ? DateTime.formatIso(value) : null;
+function isoOrNull(value: DateTime.Utc | string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") return value;
+  return DateTime.isDateTime(value) ? DateTime.formatIso(value) : null;
 }
 
 function SubagentAvatar({
@@ -440,6 +439,7 @@ export function SubagentNotificationLink(props: {
       progress={agent.progress}
       startedAt={agent.startedAt}
       completedAt={agent.completedAt}
+      updatedAt={agent.updatedAt}
       threadId={props.childThreadId}
       onOpenThread={props.onOpenThread}
       {...(resumed
@@ -469,6 +469,7 @@ function SubagentTimelineLink(props: {
   readonly status: OrchestrationV2TurnItem["status"];
   readonly startedAt: DateTime.Utc | null;
   readonly completedAt: DateTime.Utc | null;
+  readonly updatedAt?: DateTime.Utc | null | undefined;
   readonly threadId: ThreadId | null;
   /** The thread in a linked environment that runs this task, when it runs there. */
   readonly remote?: OrchestrationV2RemoteTaskChild | undefined;
@@ -513,7 +514,7 @@ function SubagentTimelineLink(props: {
   const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
   const result = (agent?.result ?? props.result)?.trim();
   const progress = (agent?.progress ?? props.progress)?.trim();
-  const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
+  const settled = isSettledSubagentStatus(status ?? liveStatus);
   const rawDetail = settled ? result || progress : progress || result;
   const detail = subagentCardDetail(rawDetail);
   const failed = status === "failed";
@@ -524,6 +525,7 @@ function SubagentTimelineLink(props: {
     status: liveStatus,
     startedAt: isoOrNull(agent?.startedAt ?? props.startedAt),
     completedAt: isoOrNull(agent?.completedAt ?? props.completedAt),
+    updatedAt: isoOrNull(agent?.updatedAt ?? props.updatedAt),
   };
   const row = {
     "data-v2-item-type": "subagent",
@@ -584,7 +586,7 @@ function SubagentTimelineLink(props: {
               <XIcon aria-hidden className="size-3.5 text-destructive" />
             ) : liveStatus === "completed" ? (
               <CheckIcon aria-hidden className="size-3.5 text-success" />
-            ) : settled || liveStatus === "idle" ? (
+            ) : settled ? (
               <CircleStopIcon aria-hidden className="size-3.5" />
             ) : (
               <Spinner size="sm" tone="muted" aria-label={statusLabel} />

@@ -159,6 +159,7 @@ export const codeModeRetries = counter(
 
 const JSON_DIAGNOSIS_KINDS = [
   "truncated",
+  "truncated_marker",
   "html",
   "fence",
   "already_parsed",
@@ -168,6 +169,8 @@ const JSON_DIAGNOSIS_KINDS = [
   "spill_header",
   "python_literal",
   "single_quote",
+  "plain_text",
+  "undefined_input",
   "empty",
   "other",
 ] as const;
@@ -748,7 +751,8 @@ export const profileSyncBackfill = counter(
   "Profile sync backfill outcomes by namespace.",
   {
     ns: ["memory", "instructions", "settings", "repo_settings", "repo_exec", "other"],
-    outcome: ["authored", "present", "tombstoned", "held", "failed"],
+    // Use "written" (not "authored") so Sentry's `auth` substring scrubber never replaces it with "[Filtered]".
+    outcome: ["written", "present", "tombstoned", "held", "failed"],
   },
 );
 
@@ -768,6 +772,15 @@ export const vaultProviderLockedReads = counter(
   {
     providerKind: VAULT_PROVIDER_KINDS,
     outcome: ["locked", "signed_out", "failed"],
+  },
+);
+
+export const vaultBrokerLifecycle = counter(
+  "vault_broker.lifecycle",
+  "Zero-exposure broker supervision and version lifecycle events.",
+  {
+    mode: ["isolated", "managed", "unavailable"],
+    event: ["started", "adopted", "restarted", "crashed", "version_drift", "stopped"],
   },
 );
 
@@ -894,19 +907,10 @@ export const providerRecoveryDuration = distribution(
 
 export const providerIdlePool = counter(
   "provider.idle_pool",
-  "Idle provider session evictions by cause (TTL, global pool cap, or host memory pressure).",
+  "Idle provider session releases by cause (TTL, installation update, or host memory pressure).",
   {
     provider: PROVIDER_KINDS,
-    event: ["evict_ttl", "evict_cap", "evict_pressure_elevated", "evict_pressure_severe"],
-  },
-);
-
-export const providerPrewarm = counter(
-  "provider.prewarm",
-  "Single-slot provider session prewarm lifecycle outcomes.",
-  {
-    provider: PROVIDER_KINDS,
-    outcome: ["started", "hit", "miss_options", "cancelled_pressure", "expired_ttl", "superseded"],
+    event: ["evict_ttl", "evict_update", "evict_pressure_elevated", "evict_pressure_severe"],
   },
 );
 
@@ -979,6 +983,15 @@ export const storageReclaimedBytes = distribution(
   "byte",
   "Database bytes reclaimed by scheduled maintenance or cold-storage backfill.",
   {
+    trigger: ["scheduled", "backfill"],
+  },
+);
+
+export const storageReclaimBlocked = counter(
+  "storage.reclaim_blocked",
+  "Database reclaim passes blocked because auto_vacuum is disabled and requires offline compaction.",
+  {
+    reason: ["auto_vacuum_none"],
     trigger: ["scheduled", "backfill"],
   },
 );
@@ -1084,6 +1097,7 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   profileSyncBackfill,
   profileSyncCoverage,
   vaultProviderLockedReads,
+  vaultBrokerLifecycle,
   antigravitySteerNow,
   mediaImageRejections,
   providerCorruptedMedia,
@@ -1091,7 +1105,6 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   providerCrashContinueUptime,
   providerRecoveryDuration,
   providerIdlePool,
-  providerPrewarm,
   providerPoolActions,
   browserUseWorkerSpawnMs,
   browserUseWorkerExit,
@@ -1103,6 +1116,7 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   storageColdBatches,
   storageColdHydrateMs,
   storageReclaimedBytes,
+  storageReclaimBlocked,
   storageAgyGcFamilies,
   storageAgyGcBytes,
   storageCleanupBytes,

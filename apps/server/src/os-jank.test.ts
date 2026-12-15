@@ -326,6 +326,29 @@ effectIt.effect("keeps ONICODE_PREPEND_PATH ahead of login-shell PATH on refresh
   }),
 );
 
+effectIt.effect(
+  "applies ONICODE_PREPEND_PATH even when desktop already prepared the shell environment",
+  () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = {
+        HOME: "/Users/tester",
+        PATH: "/opt/homebrew/bin:/usr/bin",
+        ONICODE_PREPEND_PATH: "/Applications/Onicode.app/Contents/Resources/secret-broker",
+      };
+
+      yield* fixPath({ shellEnvironmentPrepared: true }).pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.Environment, env),
+        Effect.provide(NodeServices.layer),
+      );
+
+      assert.equal(
+        env.PATH,
+        "/Applications/Onicode.app/Contents/Resources/secret-broker:/opt/homebrew/bin:/usr/bin",
+      );
+    }),
+);
+
 effectIt.effect("replaces a Path-spelled Windows PATH instead of adding a second key", () =>
   Effect.gen(function* () {
     const env: NodeJS.ProcessEnv = { Path: "C:\\Windows" };

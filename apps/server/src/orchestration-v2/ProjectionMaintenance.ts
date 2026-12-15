@@ -312,7 +312,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       return deleted;
     });
 
-    // Imported legacy threads are served from v2 rows; their v1 events and receipts have no reader.
+    // Imported legacy threads and threads already migrated into v2 with no pending legacy
+    // transcript import are served from v2 rows; their v1 thread events and legacy receipts
+    // have no remaining reader.
     const pruneImportedLegacyHistory = Effect.fnUntraced(function* (
       throughSequence: number,
       throughReceiptRowId: number,
@@ -325,10 +327,23 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         const rows = yield* sql<{ readonly sequence: number; readonly imported: number }>`
           SELECT
             event.sequence,
-            event.aggregate_kind = 'thread' AND EXISTS (
-              SELECT 1 FROM orchestration_v2_legacy_imports AS legacy_import
-              WHERE legacy_import.thread_id = event.stream_id
-                AND legacy_import.transcript_imported_at IS NOT NULL
+            event.aggregate_kind = 'thread' AND (
+              EXISTS (
+                SELECT 1 FROM orchestration_v2_legacy_imports AS legacy_import
+                WHERE legacy_import.thread_id = event.stream_id
+                  AND legacy_import.transcript_imported_at IS NOT NULL
+              )
+              OR (
+                EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_threads AS thread
+                  WHERE thread.thread_id = event.stream_id
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_legacy_imports AS legacy_import
+                  WHERE legacy_import.thread_id = event.stream_id
+                    AND legacy_import.transcript_imported_at IS NULL
+                )
+              )
             ) AS imported
           FROM orchestration_events AS event
             INDEXED BY idx_orchestration_events_application_sequence
@@ -360,10 +375,23 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             receipt.rowid AS row_id,
             receipt.command_id,
             receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread' AS legacy,
-            receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread' AND EXISTS (
-              SELECT 1 FROM orchestration_v2_legacy_imports AS legacy_import
-              WHERE legacy_import.thread_id = receipt.aggregate_id
-                AND legacy_import.transcript_imported_at IS NOT NULL
+            receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread' AND (
+              EXISTS (
+                SELECT 1 FROM orchestration_v2_legacy_imports AS legacy_import
+                WHERE legacy_import.thread_id = receipt.aggregate_id
+                  AND legacy_import.transcript_imported_at IS NOT NULL
+              )
+              OR (
+                EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_threads AS thread
+                  WHERE thread.thread_id = receipt.aggregate_id
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_legacy_imports AS legacy_import
+                  WHERE legacy_import.thread_id = receipt.aggregate_id
+                    AND legacy_import.transcript_imported_at IS NULL
+                )
+              )
             ) AS imported
           FROM orchestration_command_receipts AS receipt
           WHERE receipt.rowid > ${cursor} AND receipt.rowid <= ${throughReceiptRowId}

@@ -9,6 +9,8 @@ import {
   EnvironmentId,
   type ExecutionEnvironmentPlatform,
   type IsoDateTime,
+  McpServerName,
+  McpServerProjectOverride,
   type MemoryScopeId,
   PluginError,
   ProfileId,
@@ -26,9 +28,12 @@ import {
   type ProfileSyncPendingApproval,
   type ProfileSyncStatus,
   type ProjectId,
+  PROJECT_SCOPED_SYNC_RULES,
+  ProjectScript,
   type ProjectSettingsOverrides,
   type RepositoryIdentity,
   type ScheduledTaskId,
+  SERVER_SETTINGS_SYNC,
   type ServerSettings,
   SkillsError,
   isManagedSettingPath,
@@ -62,6 +67,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EnvironmentTheme from "../environmentTheme.ts";
 import * as InstructionsService from "../instructions/InstructionsService.ts";
 import * as Keybindings from "../keybindings.ts";
+import { preserveLocalMcpSecretsOnSync } from "../mcpServerSecrets.ts";
 import * as MemoryStore from "../memory/MemoryStore.ts";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -161,6 +167,7 @@ import {
   resolveMemberSignPubHex,
   sanitizeSharedRepoOverridesForSync,
   skillAutoAcceptLookupKey,
+  type SyncableLedgerItem,
   type SyncedRepoSettingsPayload,
   type SyncedSkillPayload,
 } from "./ProfileProjector.ts";
@@ -207,6 +214,20 @@ import {
 
 const UTF8_DECODER = new TextDecoder();
 const UTF8_ENCODER = new TextEncoder();
+const decodeProjectScriptsOption = Schema.decodeUnknownOption(Schema.Array(ProjectScript));
+const decodeMcpServerNameOption = Schema.decodeOption(McpServerName);
+const decodeMcpProjectOverrideOption = Schema.decodeUnknownOption(McpServerProjectOverride);
+const ALL_SYNCABLE_SERVER_SETTING_KEYS: ReadonlySet<string> = new Set(
+  Object.keys(SERVER_SETTINGS_SYNC),
+);
+const MODEL_PREFS_BACKFILL_KEYS: ReadonlySet<string> = new Set([
+  "favorites",
+  "providerModelPreferences",
+]);
+const REPO_IDENTITY_CACHE_TTL_MS = 60_000;
+const REPO_IDENTITY_CACHE_MAX_ENTRIES = 256;
+const COVERAGE_MEMORY_CACHE_TTL_MS = 60_000;
+const IDLE_COVERAGE_EMIT_INTERVAL_MS = 5 * 60_000;
 
 // Tight tally helper sharing the enclosing ProfileSync authoring span.
 const countAuthoredItems = Effect.fnUntraced(function* (
@@ -536,6 +557,7 @@ export interface ProfileSyncServiceShape {
   >;
 
   // Sync, Transport & Relay
+  readonly isActive: Effect.Effect<boolean>;
   readonly profileIdentity: () => Effect.Effect<{
     readonly profileId: string | null;
     readonly memberId: string | null;
@@ -692,12 +714,17 @@ export interface ProfileSyncServiceShape {
   readonly publishLocalSettingsChange: (input: {
     readonly rawStoredSettings?: Readonly<Record<string, unknown>>;
     readonly userSettings: ServerSettings;
+    readonly previousUserSettings?: ServerSettings;
+    readonly credentialUserSettings?: ServerSettings;
     readonly explicitlyChangedKeys?: ReadonlySet<string>;
+    readonly absentOnly?: boolean;
   }) => Effect.Effect<{ readonly publishedCount: number }, ProfileSyncError>;
   readonly publishLocalSharedInstruction: (input: {
     readonly scope: "shared" | "repo";
     readonly repoScopeKey?: string;
     readonly text: string;
+    /** When true, re-reads the committed row inside `publishSemaphore` so concurrent writers never publish stale text. */
+    readonly fromLocalStore?: boolean;
   }) => Effect.Effect<{ readonly published: boolean }, ProfileSyncError>;
   readonly publishLocalMemoryChange: (input: {
     readonly scope: MemoryScopeId;
@@ -1013,6 +1040,23 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   const lastRelaySyncedAtRef = yield* Ref.make<IsoDateTime | null>(null);
   const lastRelayWarningRef = yield* Ref.make<string | undefined>(undefined);
   const detachedRef = yield* Ref.make(false);
+  const activeProfileRef = yield* Ref.make<boolean | null>(null);
+  const pendingRetrySettingEventsRef = yield* Ref.make<
+    ReadonlyArray<{
+      readonly event: ServerSettingsService.ServerSettingsMutationEvent;
+      readonly keys: ReadonlySet<string>;
+      readonly deferredLegacy: boolean;
+    }>
+  >([]);
+  const pendingRetryInstructionPublishesRef = yield* Ref.make<
+    ReadonlyArray<{
+      readonly scope: "shared" | "repo";
+      readonly repoScopeKey?: string;
+      readonly text: string;
+    }>
+  >([]);
+  const memoryMutationRevRef = yield* Ref.make(0);
+  const lastCoverageEmittedAtMsRef = yield* Ref.make(0);
   const pendingMemberIdRef = yield* Ref.make<ProfileMemberId | null>(null);
   const profileNameRef = yield* Ref.make<string | null>(null);
   const localRelayFolderPathRef = yield* Ref.make<string | null>(null);
@@ -1021,6 +1065,30 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   const lastSyncedAtByMember = new Map<ProfileMemberId, IsoDateTime>();
   const lastTransportByMember = new Map<ProfileMemberId, "direct" | "ssh" | "pipe" | "relay">();
   const rolledBackSkillContentHashBySlug = new Map<string, string>();
+  const completedBackfillCursors = new Set<string>();
+  const cachedRepoIdentities = new Map<
+    string,
+    {
+      readonly identity: RepositoryIdentity | null;
+      readonly checkedAtMs: number;
+      readonly gitConfigMtimeMs: number | null;
+    }
+  >();
+  let cachedMemoryNotesCoverage: {
+    readonly cacheKey: string;
+    readonly computedAtMs: number;
+    readonly local: number;
+    readonly held: number;
+  } | null = null;
+  const resetVolatileProfileCaches = Effect.gen(function* () {
+    completedBackfillCursors.clear();
+    cachedRepoIdentities.clear();
+    cachedMemoryNotesCoverage = null;
+    yield* Ref.set(activeProfileRef, null);
+    yield* Ref.set(pendingRetrySettingEventsRef, []);
+    yield* Ref.set(pendingRetryInstructionPublishesRef, []);
+    yield* Ref.set(lastCoverageEmittedAtMsRef, 0);
+  });
   const duplicateReplicaIds = new Set<string>();
   const duplicateMemberIds = new Set<string>();
   const clockOrEquivocationAlarmMemberIds = new Set<string>();
@@ -1128,17 +1196,24 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
   const loadActiveContext = Effect.fn("ProfileSync.loadActiveContext")(function* () {
     if (yield* Ref.get(detachedRef)) {
+      yield* Ref.set(activeProfileRef, false);
       return null;
     }
     const profile = yield* ledger
       .getProfile()
       .pipe(Effect.mapError(mapCauseToProfileSyncError("getProfile")));
-    if (profile === null) return null;
+    if (profile === null) {
+      yield* Ref.set(activeProfileRef, false);
+      return null;
+    }
 
     const keysOpt = yield* crypto
       .loadMemberKeys()
       .pipe(Effect.mapError(mapCauseToProfileSyncError("loadMemberKeys")));
-    if (Option.isNone(keysOpt)) return null;
+    if (Option.isNone(keysOpt)) {
+      yield* Ref.set(activeProfileRef, false);
+      return null;
+    }
 
     const memberEntries = yield* ledger
       .listEntries(MEMBER_NAMESPACE)
@@ -1148,8 +1223,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       .pipe(Effect.mapError(mapCauseToProfileSyncError("listLocalDecisions")));
     const roster = resolveRoster(memberEntries, profile.founderMemberId, localDecisions);
     if (roster.removedMembers.has(profile.memberId)) {
+      yield* Ref.set(activeProfileRef, false);
       return null;
     }
+    yield* Ref.set(activeProfileRef, true);
 
     let profileName = yield* Ref.get(profileNameRef);
     if (profileName === null) {
@@ -1198,7 +1275,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
               ),
             applyServerSettings: (_nextSettings, patch) =>
               serverSettingsOpt.value
-                .updateSettings(patch)
+                .updateSettings(patch, { origin: "sync" })
                 .pipe(
                   Effect.asVoid,
                   Effect.mapError(mapCauseToProfileSyncError("applyServerSettings")),
@@ -1213,10 +1290,60 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 const matchedIds = bindings
                   .filter((b) => b.repoScopeKey === repoScopeKey && b.boundVia !== "unlinked")
                   .map((b) => b.projectId);
+                const currentSettings =
+                  matchedIds.length > 0 ? yield* serverSettingsOpt.value.getSettings : null;
                 for (const projectId of matchedIds) {
+                  const existingProjectOverride =
+                    currentSettings?.projectSettingsOverrides[projectId];
+                  const effectiveChanges: Record<string, unknown> = { ...payload.overrides };
+                  // Clear previously projected shared repo keys (and synced `providerInstances`)
+                  // omitted by the snapshot without touching local posture keys, scripts, or pins.
+                  if (existingProjectOverride !== undefined) {
+                    const clearableRepoKeys = [
+                      ...Object.entries(PROJECT_SCOPED_SYNC_RULES)
+                        .filter(([, rule]) => rule === "shared")
+                        .map(([key]) => key),
+                      "providerInstances",
+                    ];
+                    for (const key of clearableRepoKeys) {
+                      if (Object.hasOwn(payload.overrides, key)) continue;
+                      if ((existingProjectOverride as Record<string, unknown>)[key] === undefined) {
+                        continue;
+                      }
+                      if (policySummary !== undefined && isManagedSettingPath(policySummary, key)) {
+                        continue;
+                      }
+                      effectiveChanges[key] = null;
+                    }
+                  }
+                  const existingProjectMcp = existingProjectOverride?.mcpServers;
+                  if (existingProjectMcp !== undefined) {
+                    const incomingMcp = isRecord(payload.overrides.mcpServers)
+                      ? payload.overrides.mcpServers
+                      : {};
+                    // Clear omitted shared MCP switch overrides while strictly preserving Class B
+                    // `repo-exec` transports and local `.mcp.json` repository pins.
+                    const mergedMcp: Record<string, unknown> = {};
+                    for (const [name, existing] of Object.entries(existingProjectMcp)) {
+                      if (existing.repository !== undefined || existing.transport !== undefined) {
+                        mergedMcp[name] = existing;
+                      }
+                    }
+                    for (const [name, incomingOverride] of Object.entries(incomingMcp)) {
+                      const existing = existingProjectMcp[name as McpServerName];
+                      if (existing !== undefined && isRecord(incomingOverride)) {
+                        mergedMcp[name] = { ...existing, ...incomingOverride };
+                      } else {
+                        mergedMcp[name] = incomingOverride;
+                      }
+                    }
+                    effectiveChanges.mcpServers =
+                      Object.keys(mergedMcp).length > 0 ? mergedMcp : null;
+                  }
                   yield* serverSettingsOpt.value.updateProjectSettingsOverride(
                     projectId,
-                    payload.overrides,
+                    effectiveChanges as ServerSettingsService.ProjectSettingsOverrideChanges,
+                    { origin: "sync" },
                   );
                 }
                 if (
@@ -1235,6 +1362,123 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 return { matchedCount: matchedIds.length };
               },
               Effect.mapError(mapCauseToProfileSyncError("applyRepoSettings")),
+            ),
+            applyRepoExec: Effect.fn("ProfileSync.applyRepoExec")(
+              function* (input: {
+                readonly repoScopeKey: string;
+                readonly itemKey: string;
+                readonly payload: unknown;
+                readonly deleted: boolean;
+              }) {
+                const bindings = yield* repoBindingsOpt.value.list();
+                const matchedIds = bindings
+                  .filter((b) => b.repoScopeKey === input.repoScopeKey && b.boundVia !== "unlinked")
+                  .map((b) => b.projectId);
+                if (matchedIds.length === 0) {
+                  return { matchedCount: 0 };
+                }
+                if (input.itemKey === "defaultProjectScripts") {
+                  if (input.deleted) {
+                    for (const projectId of matchedIds) {
+                      yield* serverSettingsOpt.value.updateProjectSettingsOverride(
+                        projectId,
+                        { defaultProjectScripts: null },
+                        { origin: "sync" },
+                      );
+                    }
+                    return { matchedCount: matchedIds.length };
+                  }
+                  const decodedScripts = decodeProjectScriptsOption(input.payload);
+                  if (Option.isNone(decodedScripts)) {
+                    yield* Effect.logWarning(
+                      "Ignoring invalid synced repo-exec defaultProjectScripts payload",
+                      { repoScopeKey: input.repoScopeKey },
+                    );
+                    return { matchedCount: 0 };
+                  }
+                  for (const projectId of matchedIds) {
+                    yield* serverSettingsOpt.value.updateProjectSettingsOverride(
+                      projectId,
+                      { defaultProjectScripts: decodedScripts.value },
+                      { origin: "sync" },
+                    );
+                  }
+                  return { matchedCount: matchedIds.length };
+                }
+                if (input.itemKey.startsWith("mcp/")) {
+                  const rawName = input.itemKey.slice("mcp/".length);
+                  const decodedName = decodeMcpServerNameOption(rawName);
+                  if (Option.isNone(decodedName)) {
+                    return { matchedCount: 0 };
+                  }
+                  const currentSettings = yield* serverSettingsOpt.value.getSettings;
+                  if (input.deleted) {
+                    for (const projectId of matchedIds) {
+                      const existingEntry =
+                        currentSettings.projectSettingsOverrides[projectId]?.mcpServers?.[
+                          decodedName.value
+                        ];
+                      // Never remove a locally trusted `.mcp.json` repository pin.
+                      if (existingEntry?.repository !== undefined) continue;
+                      yield* serverSettingsOpt.value.updateProjectMcpServer(
+                        projectId,
+                        decodedName.value,
+                        null,
+                        { origin: "sync" },
+                      );
+                    }
+                    return { matchedCount: matchedIds.length };
+                  }
+                  const decodedOverride = decodeMcpProjectOverrideOption(input.payload);
+                  if (Option.isNone(decodedOverride)) {
+                    yield* Effect.logWarning("Ignoring invalid synced repo-exec MCP payload", {
+                      repoScopeKey: input.repoScopeKey,
+                      serverName: rawName,
+                    });
+                    return { matchedCount: 0 };
+                  }
+                  const { repository: _ignoredRepository, ...sanitizedOverride } =
+                    decodedOverride.value;
+                  for (const projectId of matchedIds) {
+                    const existingProjectOverride =
+                      currentSettings.projectSettingsOverrides[projectId];
+                    const existingEntry = existingProjectOverride?.mcpServers?.[decodedName.value];
+                    // Preserve locally trusted `.mcp.json` repository pins rather than overwriting them.
+                    if (existingEntry?.repository !== undefined) continue;
+                    // Preserve locally stored MCP secrets when synced sensitive slots are empty.
+                    const candidateSettings: ServerSettings = {
+                      ...currentSettings,
+                      projectSettingsOverrides: {
+                        ...currentSettings.projectSettingsOverrides,
+                        [projectId]: {
+                          ...existingProjectOverride,
+                          mcpServers: {
+                            ...existingProjectOverride?.mcpServers,
+                            [decodedName.value]: sanitizedOverride,
+                          },
+                        },
+                      },
+                    };
+                    const preserved = preserveLocalMcpSecretsOnSync(
+                      currentSettings,
+                      candidateSettings,
+                    );
+                    const nextOverride =
+                      preserved.projectSettingsOverrides[projectId]?.mcpServers?.[
+                        decodedName.value
+                      ] ?? sanitizedOverride;
+                    yield* serverSettingsOpt.value.updateProjectMcpServer(
+                      projectId,
+                      decodedName.value,
+                      nextOverride,
+                      { origin: "sync" },
+                    );
+                  }
+                  return { matchedCount: matchedIds.length };
+                }
+                return { matchedCount: 0 };
+              },
+              Effect.mapError(mapCauseToProfileSyncError("applyRepoExec")),
             ),
           }
         : {}),
@@ -1257,9 +1501,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       ...(Option.isSome(memoryStoreOpt)
         ? {
             applyMemoryBatch: (entries) =>
-              memoryStoreOpt.value
-                .applySyncedBatch(entries)
-                .pipe(Effect.mapError(mapCauseToProfileSyncError("applyMemoryBatch"))),
+              memoryStoreOpt.value.applySyncedBatch(entries).pipe(
+                Effect.tap(() => Ref.update(memoryMutationRevRef, (rev) => rev + 1)),
+                Effect.mapError(mapCauseToProfileSyncError("applyMemoryBatch")),
+              ),
           }
         : {}),
       ...(Option.isSome(skillStoreOpt)
@@ -2422,8 +2667,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     input: {
       readonly rawStoredSettings?: Readonly<Record<string, unknown>>;
       readonly userSettings: ServerSettings;
+      readonly previousUserSettings?: ServerSettings;
       readonly explicitlyChangedKeys?: ReadonlySet<string>;
       readonly adoptFleetOnCollision?: boolean;
+      readonly absentOnly?: boolean;
     },
   ) {
     return yield* publishSemaphore.withPermits(1)(
@@ -2451,6 +2698,22 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             ? { explicitlyChangedKeys: input.explicitlyChangedKeys }
             : {}),
         });
+        const beforeItemByKey =
+          input.previousUserSettings !== undefined
+            ? new Map<string, SyncableLedgerItem>(
+                extractSyncableServerSettings({
+                  rawStoredSettings: undefined,
+                  userSettings: input.previousUserSettings,
+                  managedDefaults: managedSettings.defaults,
+                  ...(policySummary?.lockedSettings !== undefined
+                    ? { lockedPaths: policySummary.lockedSettings }
+                    : {}),
+                  machineOverrideKeys: overrideSet,
+                  explicitlyChangedKeys:
+                    input.explicitlyChangedKeys ?? ALL_SYNCABLE_SERVER_SETTING_KEYS,
+                }).map((item) => [`${item.ns}/${item.key}`, item] as const),
+              )
+            : null;
 
         const batch: Array<AuthorBatchItem> = [];
         const selfApproveItems: Array<{
@@ -2462,11 +2725,24 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         const extractedKeySet = new Set<string>();
 
         for (const item of extracted) {
-          extractedKeySet.add(`${item.ns}/${item.key}`);
+          const fullKey = `${item.ns}/${item.key}`;
+          extractedKeySet.add(fullKey);
+          if (beforeItemByKey !== null) {
+            const prevItem = beforeItemByKey.get(fullKey);
+            if (
+              prevItem !== undefined &&
+              canonicalizeJson(prevItem.payload) === canonicalizeJson(item.payload)
+            ) {
+              continue;
+            }
+          }
           const encoded = encodeEntryJsonPayload(item.payload);
           const existing = yield* ledger
             .getEntry(item.ns, item.key)
             .pipe(Effect.mapError(mapCauseToProfileSyncError("checkExistingSettingsEntry")));
+          if (input.absentOnly === true && existing !== null) {
+            continue;
+          }
           if (existing !== null && existing.deleted === 0) {
             const existingPayload = decodeEntryJsonPayload(existing.value);
             const sameContent =
@@ -2491,110 +2767,197 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         }
 
         // Emit tombstones for collection items removed from local settings, never deleting unapproved remote Class B entries.
-        if (input.adoptFleetOnCollision !== true) {
-          const shouldDiffSetting = (settingKey: string): boolean =>
-            (input.explicitlyChangedKeys === undefined ||
-              input.explicitlyChangedKeys.has(settingKey)) &&
-            (policySummary === undefined || !isManagedSettingPath(policySummary, settingKey));
-
-          const appendMissingTombstones = Effect.fnUntraced(function* (
-            ns: string,
-            keyPredicate?: (key: string) => boolean,
-            approvalGateNs?: string,
-          ) {
-            const existingEntries = yield* ledger
-              .listEntries(ns)
-              .pipe(Effect.mapError(mapCauseToProfileSyncError("listEntriesForTombstone")));
-            for (const entry of existingEntries) {
-              if (entry.deleted > 0) continue;
-              if (keyPredicate !== undefined && !keyPredicate(entry.key)) continue;
-              if (extractedKeySet.has(`${entry.ns}/${entry.key}`)) continue;
-              if (overrideSet.has(`${entry.ns}/${entry.key}`)) continue;
+        if (input.adoptFleetOnCollision !== true && input.absentOnly !== true) {
+          if (beforeItemByKey !== null) {
+            // Surgical item-level diff: tombstone ONLY keys removed in this specific transition,
+            // never diffing the entire collection against the fleet ledger.
+            for (const [fullKey, prevItem] of beforeItemByKey.entries()) {
+              if (extractedKeySet.has(fullKey)) continue;
+              if (overrideSet.has(fullKey)) continue;
               if (
                 policySummary !== undefined &&
-                policyPathsForEntry(entry.ns, entry.key).some((p) =>
+                policyPathsForEntry(prevItem.ns, prevItem.key).some((p) =>
                   isManagedSettingPath(policySummary, p),
                 )
               ) {
                 continue;
               }
-              if (isFutureClockEntry(entry, wallNowMs)) continue;
+              const existing = yield* ledger
+                .getEntry(prevItem.ns, prevItem.key)
+                .pipe(
+                  Effect.mapError(mapCauseToProfileSyncError("checkExistingSettingsTombstone")),
+                );
+              if (existing === null || existing.deleted > 0) continue;
+              if (isFutureClockEntry(existing, wallNowMs)) continue;
               const gateNs =
-                approvalGateNs ?? (isClassBApprovalTarget(entry.ns, entry.key) ? entry.ns : null);
-              if (gateNs !== null && entry.originMemberId !== ctx.profile.memberId) {
+                prevItem.ns === "mcp-switch"
+                  ? "mcp"
+                  : isClassBApprovalTarget(prevItem.ns, prevItem.key)
+                    ? prevItem.ns
+                    : null;
+              if (gateNs !== null && existing.originMemberId !== ctx.profile.memberId) {
                 const approval = yield* ledger
-                  .getApproval(gateNs, entry.key)
+                  .getApproval(gateNs, prevItem.key)
                   .pipe(Effect.mapError(mapCauseToProfileSyncError("checkApprovalForTombstone")));
                 if (approval === null) continue;
               }
-              batch.push({ ns: entry.ns, key: entry.key, value: null, deleted: 1 });
+              batch.push({ ns: prevItem.ns, key: prevItem.key, value: null, deleted: 1 });
             }
-          });
+          } else {
+            const shouldDiffSetting = (settingKey: string): boolean =>
+              (input.explicitlyChangedKeys === undefined ||
+                input.explicitlyChangedKeys.has(settingKey)) &&
+              (policySummary === undefined || !isManagedSettingPath(policySummary, settingKey));
 
-          if (shouldDiffSetting("mcpServers")) {
-            yield* appendMissingTombstones("mcp");
-            yield* appendMissingTombstones("mcp-switch", undefined, "mcp");
-          }
-          if (shouldDiffSetting("providerInstances")) {
-            yield* appendMissingTombstones("provider");
-            yield* appendMissingTombstones("provider-exec");
-          }
-          if (shouldDiffSetting("favorites")) {
-            yield* appendMissingTombstones("model-favorite");
-          }
-          if (shouldDiffSetting("providerModelPreferences")) {
-            yield* appendMissingTombstones("model-pref");
-          }
-          if (shouldDiffSetting("textGenerators")) {
-            yield* appendMissingTombstones("text-generator");
-          }
-          if (shouldDiffSetting("usageLimitSources")) {
-            yield* appendMissingTombstones("usage-source");
-          }
-          if (shouldDiffSetting("secretProviders")) {
-            yield* appendMissingTombstones("secret-provider");
-          }
-          if (shouldDiffSetting("deviceHosts")) {
-            yield* appendMissingTombstones("device-host", (k) => k.startsWith("ssh/"));
-          }
-          if (shouldDiffSetting("easDeviceHosts")) {
-            yield* appendMissingTombstones("device-host", (k) => k.startsWith("eas/"));
-          }
-          if (shouldDiffSetting("farmDeviceHosts")) {
-            yield* appendMissingTombstones("device-host", (k) => k.startsWith("farm/"));
-          }
-          if (shouldDiffSetting("sourceControlHosts")) {
-            yield* appendMissingTombstones("settings", (k) => k.startsWith("sourceControlHost."));
-            yield* appendMissingTombstones("source-control-exec");
-          }
-          if (shouldDiffSetting("observability")) {
-            yield* appendMissingTombstones("settings-exec", (k) => k === "otlpUrls");
-          }
-          if (shouldDiffSetting("cloudSpeechCredentials")) {
-            yield* appendMissingTombstones("settings-exec", (k) => k === "cloudSpeechCredentials");
+            const appendMissingTombstones = Effect.fnUntraced(function* (
+              ns: string,
+              keyPredicate?: (key: string) => boolean,
+              approvalGateNs?: string,
+            ) {
+              const existingEntries = yield* ledger
+                .listEntries(ns)
+                .pipe(Effect.mapError(mapCauseToProfileSyncError("listEntriesForTombstone")));
+              for (const entry of existingEntries) {
+                if (entry.deleted > 0) continue;
+                if (keyPredicate !== undefined && !keyPredicate(entry.key)) continue;
+                if (extractedKeySet.has(`${entry.ns}/${entry.key}`)) continue;
+                if (overrideSet.has(`${entry.ns}/${entry.key}`)) continue;
+                if (
+                  policySummary !== undefined &&
+                  policyPathsForEntry(entry.ns, entry.key).some((p) =>
+                    isManagedSettingPath(policySummary, p),
+                  )
+                ) {
+                  continue;
+                }
+                if (isFutureClockEntry(entry, wallNowMs)) continue;
+                const gateNs =
+                  approvalGateNs ?? (isClassBApprovalTarget(entry.ns, entry.key) ? entry.ns : null);
+                if (gateNs !== null && entry.originMemberId !== ctx.profile.memberId) {
+                  const approval = yield* ledger
+                    .getApproval(gateNs, entry.key)
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("checkApprovalForTombstone")));
+                  if (approval === null) continue;
+                }
+                batch.push({ ns: entry.ns, key: entry.key, value: null, deleted: 1 });
+              }
+            });
+
+            if (shouldDiffSetting("mcpServers")) {
+              yield* appendMissingTombstones("mcp");
+              yield* appendMissingTombstones("mcp-switch", undefined, "mcp");
+            }
+            if (shouldDiffSetting("providerInstances")) {
+              yield* appendMissingTombstones("provider");
+              yield* appendMissingTombstones("provider-exec");
+            }
+            if (shouldDiffSetting("favorites")) {
+              yield* appendMissingTombstones("model-favorite");
+            }
+            if (shouldDiffSetting("providerModelPreferences")) {
+              yield* appendMissingTombstones("model-pref");
+            }
+            if (shouldDiffSetting("textGenerators")) {
+              yield* appendMissingTombstones("text-generator");
+            }
+            if (shouldDiffSetting("usageLimitSources")) {
+              yield* appendMissingTombstones("usage-source");
+            }
+            if (shouldDiffSetting("secretProviders")) {
+              yield* appendMissingTombstones("secret-provider");
+            }
+            if (shouldDiffSetting("deviceHosts")) {
+              yield* appendMissingTombstones("device-host", (k) => k.startsWith("ssh/"));
+            }
+            if (shouldDiffSetting("easDeviceHosts")) {
+              yield* appendMissingTombstones("device-host", (k) => k.startsWith("eas/"));
+            }
+            if (shouldDiffSetting("farmDeviceHosts")) {
+              yield* appendMissingTombstones("device-host", (k) => k.startsWith("farm/"));
+            }
+            if (shouldDiffSetting("sourceControlHosts")) {
+              yield* appendMissingTombstones("settings", (k) => k.startsWith("sourceControlHost."));
+              yield* appendMissingTombstones("source-control-exec");
+            }
+            if (shouldDiffSetting("observability")) {
+              yield* appendMissingTombstones("settings-exec", (k) => k === "otlpUrls");
+            }
+            if (shouldDiffSetting("cloudSpeechCredentials")) {
+              yield* appendMissingTombstones(
+                "settings-exec",
+                (k) => k === "cloudSpeechCredentials",
+              );
+            }
           }
         }
 
         // Join/create-time & live repo override sync (excludes `.mcp.json` and 6 local host-posture keys).
         const projectOverrides = input.userSettings.projectSettingsOverrides;
+        const prevProjectOverrides = input.previousUserSettings?.projectSettingsOverrides;
         const projectOverridesChanged =
           input.explicitlyChangedKeys === undefined ||
           input.explicitlyChangedKeys.has("projectSettingsOverrides") ||
           input.explicitlyChangedKeys.has("projectSettingsOverrideKeys");
         if (projectOverridesChanged && Option.isSome(repoBindingsOpt)) {
+          // When diffing a live settings mutation (`previousUserSettings` present), restrict repo
+          // publication strictly to repo scopes whose bound project overrides actually changed so
+          // unrelated bound repos with unprojected ledger entries are never tombstoned.
+          let changedProjectIds: ReadonlySet<string> | null = null;
+          if (prevProjectOverrides !== undefined) {
+            const diffIds = new Set<string>();
+            const allProjectIds = new Set([
+              ...Object.keys(prevProjectOverrides),
+              ...Object.keys(projectOverrides),
+            ]);
+            for (const pid of allProjectIds) {
+              if (
+                canonicalizeJson(prevProjectOverrides[pid as ProjectId] ?? {}) !==
+                canonicalizeJson(projectOverrides[pid as ProjectId] ?? {})
+              ) {
+                diffIds.add(pid);
+              }
+            }
+            changedProjectIds = diffIds;
+          }
           const bindings = yield* repoBindingsOpt.value.list().pipe(Effect.orElseSucceed(() => []));
           const byScope = new Map<string, Record<string, ProjectSettingsOverrides>>();
+          const prevByScope =
+            prevProjectOverrides !== undefined
+              ? new Map<string, Record<string, ProjectSettingsOverrides>>()
+              : null;
+          const touchedScopes = new Set<string>();
           for (const binding of bindings) {
             if (binding.repoScopeKey === null || binding.boundVia === "unlinked") continue;
             const group = byScope.get(binding.repoScopeKey) ?? {};
             group[binding.projectId] = projectOverrides[binding.projectId] ?? {};
             byScope.set(binding.repoScopeKey, group);
+            if (prevByScope !== null && prevProjectOverrides !== undefined) {
+              const prevGroup = prevByScope.get(binding.repoScopeKey) ?? {};
+              prevGroup[binding.projectId] = prevProjectOverrides[binding.projectId] ?? {};
+              prevByScope.set(binding.repoScopeKey, prevGroup);
+            }
+            if (changedProjectIds === null || changedProjectIds.has(binding.projectId)) {
+              touchedScopes.add(binding.repoScopeKey);
+            }
           }
           for (const [repoScopeKey, grouped] of Array.from(byScope.entries())) {
+            if (!touchedScopes.has(repoScopeKey)) continue;
             const promoted = extractPromotableRepoOverrides(grouped);
+            const prevPromoted =
+              prevByScope !== null
+                ? extractPromotableRepoOverrides(prevByScope.get(repoScopeKey) ?? {})
+                : null;
+            const sharedChanged =
+              prevPromoted === null ||
+              canonicalizeJson(prevPromoted.promotedShared) !==
+                canonicalizeJson(promoted.promotedShared);
+            const execChanged =
+              prevPromoted === null ||
+              canonicalizeJson(prevPromoted.promotedExec.defaultProjectScripts) !==
+                canonicalizeJson(promoted.promotedExec.defaultProjectScripts);
             const groupedEntries = Object.values(grouped);
 
-            if (!overrideSet.has(`repo-settings/${repoScopeKey}`)) {
+            if (sharedChanged && !overrideSet.has(`repo-settings/${repoScopeKey}`)) {
               const existingRepoSettings = yield* ledger
                 .getEntry("repo-settings", repoScopeKey)
                 .pipe(Effect.mapError(mapCauseToProfileSyncError("checkRepoCollision")));
@@ -2603,8 +2966,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                   ? decodeEntryJsonPayload(existingRepoSettings.value)
                   : null;
               if (Object.keys(promoted.promotedShared).length > 0) {
-                if (input.adoptFleetOnCollision === true) {
-                  if (existingRepoSettings === null || existingRepoSettings.deleted > 0) {
+                if (input.adoptFleetOnCollision === true || input.absentOnly === true) {
+                  if (
+                    existingRepoSettings === null ||
+                    (input.absentOnly !== true && existingRepoSettings.deleted > 0)
+                  ) {
                     batch.push({
                       ns: "repo-settings",
                       key: repoScopeKey,
@@ -2629,6 +2995,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 }
               } else if (
                 input.adoptFleetOnCollision !== true &&
+                input.absentOnly !== true &&
                 existingRepoSettings !== null &&
                 existingRepoSettings.deleted === 0 &&
                 !isFutureClockEntry(existingRepoSettings, wallNowMs)
@@ -2668,14 +3035,17 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             }
 
             const execKey = `${repoScopeKey}/defaultProjectScripts`;
-            if (!overrideSet.has(`repo-exec/${execKey}`)) {
+            if (execChanged && !overrideSet.has(`repo-exec/${execKey}`)) {
               const existingRepoExec = yield* ledger
                 .getEntry("repo-exec", execKey)
                 .pipe(Effect.mapError(mapCauseToProfileSyncError("checkRepoExecCollision")));
               if (promoted.promotedExec.defaultProjectScripts !== undefined) {
                 const encoded = encodeEntryJsonPayload(promoted.promotedExec.defaultProjectScripts);
-                if (input.adoptFleetOnCollision === true) {
-                  if (existingRepoExec === null || existingRepoExec.deleted > 0) {
+                if (input.adoptFleetOnCollision === true || input.absentOnly === true) {
+                  if (
+                    existingRepoExec === null ||
+                    (input.absentOnly !== true && existingRepoExec.deleted > 0)
+                  ) {
                     batch.push({ ns: "repo-exec", key: execKey, value: encoded });
                     selfApproveItems.push({
                       ns: "repo-exec",
@@ -2702,6 +3072,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 }
               } else if (
                 input.adoptFleetOnCollision !== true &&
+                input.absentOnly !== true &&
                 existingRepoExec !== null &&
                 existingRepoExec.deleted === 0 &&
                 !isFutureClockEntry(existingRepoExec, wallNowMs)
@@ -2728,18 +3099,47 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           }
         }
 
+        let publishedCount = batch.length;
+        let insertedKeys: ReadonlySet<string> | null = null;
         if (batch.length > 0) {
-          yield* ledger
-            .authorBatch({
-              items: batch,
-              wallNowMs,
-              signPrivDer: ctx.keys.signPrivDer,
-            })
-            .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSettingsItems")));
-          yield* countAuthoredItems(batch);
+          if (input.absentOnly === true) {
+            const steps = yield* ledger
+              .authorBatchDetailed({
+                items: batch.map((item) => ({ ...item, absentOnly: true })),
+                wallNowMs,
+                signPrivDer: ctx.keys.signPrivDer,
+              })
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSettingsItems")));
+            const newlyInserted = new Set<string>();
+            const insertedBatch: Array<AuthorBatchItem> = [];
+            for (let i = 0; i < steps.length; i += 1) {
+              const step = steps[i]!;
+              if (step.mutated) {
+                newlyInserted.add(`${step.entry.ns}/${step.entry.key}`);
+                insertedBatch.push(batch[i]!);
+              }
+            }
+            insertedKeys = newlyInserted;
+            publishedCount = insertedBatch.length;
+            if (insertedBatch.length > 0) {
+              yield* countAuthoredItems(insertedBatch);
+            }
+          } else {
+            yield* ledger
+              .authorBatch({
+                items: batch,
+                wallNowMs,
+                signPrivDer: ctx.keys.signPrivDer,
+              })
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSettingsItems")));
+            yield* countAuthoredItems(batch);
+          }
         }
 
         for (const item of selfApproveItems) {
+          if (insertedKeys !== null && !insertedKeys.has(`${item.ns}/${item.key}`)) {
+            continue;
+          }
           yield* ledger
             .putApproval({
               ns: item.ns,
@@ -2751,7 +3151,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             .pipe(Effect.mapError(mapCauseToProfileSyncError("selfApproveLocalItem")));
         }
 
-        return batch.length;
+        return publishedCount;
       }),
     );
   });
@@ -2961,6 +3361,14 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     return [] as ReadonlyArray<ProfileSyncProjectSummary>;
   });
 
+  const statGitConfigMtimeMs = (workspaceRoot: string): number | null => {
+    try {
+      return NodeFS.statSync(NodePath.join(workspaceRoot, ".git", "config")).mtimeMs;
+    } catch {
+      return null;
+    }
+  };
+
   const readRepoIdentity = Effect.fn("ProfileSync.readRepoIdentity")(function* (
     workspaceRoot: string,
   ) {
@@ -2968,9 +3376,37 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       return yield* options.readRepositoryIdentity(workspaceRoot);
     }
     if (Option.isSome(enrichmentOpt)) {
-      return yield* enrichmentOpt.value
+      const nowMs = yield* Clock.currentTimeMillis;
+      const cached = cachedRepoIdentities.get(workspaceRoot);
+      if (cached !== undefined) {
+        if (nowMs - cached.checkedAtMs < REPO_IDENTITY_CACHE_TTL_MS) {
+          return cached.identity;
+        }
+        const currentMtime = statGitConfigMtimeMs(workspaceRoot);
+        if (
+          cached.identity !== null &&
+          currentMtime !== null &&
+          currentMtime === cached.gitConfigMtimeMs
+        ) {
+          cachedRepoIdentities.set(workspaceRoot, {
+            ...cached,
+            checkedAtMs: nowMs,
+          });
+          return cached.identity;
+        }
+      }
+      const identity = yield* enrichmentOpt.value
         .readRepositoryIdentity(workspaceRoot)
         .pipe(Effect.orElseSucceed(() => null));
+      if (cachedRepoIdentities.size >= REPO_IDENTITY_CACHE_MAX_ENTRIES) {
+        cachedRepoIdentities.clear();
+      }
+      cachedRepoIdentities.set(workspaceRoot, {
+        identity,
+        checkedAtMs: nowMs,
+        gitConfigMtimeMs: statGitConfigMtimeMs(workspaceRoot),
+      });
+      return identity;
     }
     return null as RepositoryIdentity | null;
   });
@@ -3054,19 +3490,24 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       if (projects.length === 0) return;
       const bindings = yield* repoBindingsOpt.value.list().pipe(Effect.orElseSucceed(() => []));
       const byProject = new Map(bindings.map((b) => [b.projectId, b] as const));
+      const existingAttention = yield* ledger.listAttention().pipe(Effect.orElseSucceed(() => []));
+      const existingRemoteChangedIds = new Set(
+        existingAttention.filter((row) => row.kind === "repo_remote_changed").map((row) => row.id),
+      );
       const wallNowMs = yield* Clock.currentTimeMillis;
       const nowIso = isoFromMs(wallNowMs);
 
       for (const project of projects) {
         const binding = byProject.get(project.projectId);
+        const attId = repoRemoteChangedAttentionId(project.projectId);
         if (
           binding === undefined ||
           binding.boundVia === "unlinked" ||
           binding.repoScopeKey === null
         ) {
-          yield* ledger
-            .deleteAttention(repoRemoteChangedAttentionId(project.projectId))
-            .pipe(Effect.ignore);
+          if (existingRemoteChangedIds.has(attId)) {
+            yield* ledger.deleteAttention(attId).pipe(Effect.ignore);
+          }
           continue;
         }
         const currentIdentity = yield* readRepoIdentity(project.workspaceRoot);
@@ -3078,7 +3519,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         if (check.changed && check.currentGroupingKey !== null) {
           yield* ledger
             .upsertAttention({
-              id: repoRemoteChangedAttentionId(project.projectId),
+              id: attId,
               ns: "repo-settings",
               key: project.projectId,
               kind: "repo_remote_changed",
@@ -3091,10 +3532,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
               createdAt: nowIso,
             })
             .pipe(Effect.ignore);
-        } else {
-          yield* ledger
-            .deleteAttention(repoRemoteChangedAttentionId(project.projectId))
-            .pipe(Effect.ignore);
+        } else if (existingRemoteChangedIds.has(attId)) {
+          yield* ledger.deleteAttention(attId).pipe(Effect.ignore);
         }
       }
     },
@@ -3215,6 +3654,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
     const syncedMemoryKeys = new Set<string>();
     const heldMemoryKeys = new Set<string>();
+    const syncedInstrKeys = new Set<string>();
+    const heldInstrKeys = new Set<string>();
 
     for (const entry of state.entries) {
       if (entry.deleted > 0) continue;
@@ -3250,8 +3691,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       if (entry.ns === "instructions") {
         if (evalDetail.held !== null) {
           instrHeld += 1;
+          heldInstrKeys.add(entry.key);
         } else {
           instrSynced += 1;
+          syncedInstrKeys.add(entry.key);
         }
         continue;
       }
@@ -3271,23 +3714,53 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     if (Option.isSome(memoryStoreOpt)) {
-      const storedScopes = yield* memoryStoreOpt.value.scopes.pipe(Effect.orElseSucceed(() => []));
-      for (const storedScope of storedScopes) {
-        const scopeNotes = yield* memoryStoreOpt.value
-          .notes(storedScope.scope)
-          .pipe(Effect.orElseSucceed(() => []));
-        for (const note of scopeNotes) {
-          if (storedScope.scope.startsWith("repo:local:")) {
-            notesLocal += 1;
-            continue;
+      const canCacheMemoryScan = memoryStoreOpt.value.registerMutationListener !== undefined;
+      const nowMs = yield* Clock.currentTimeMillis;
+      const memRev = yield* Ref.get(memoryMutationRevRef);
+      const cacheKey = canCacheMemoryScan
+        ? `${ctx.profile.profileId}:${memRev}:${Array.from(syncedMemoryKeys).sort().join(",")}|${Array.from(heldMemoryKeys).sort().join(",")}`
+        : "";
+      if (
+        canCacheMemoryScan &&
+        cachedMemoryNotesCoverage !== null &&
+        cachedMemoryNotesCoverage.cacheKey === cacheKey &&
+        nowMs - cachedMemoryNotesCoverage.computedAtMs < COVERAGE_MEMORY_CACHE_TTL_MS
+      ) {
+        notesLocal += cachedMemoryNotesCoverage.local;
+        notesHeld += cachedMemoryNotesCoverage.held;
+      } else {
+        let scannedLocal = 0;
+        let scannedHeld = 0;
+        const storedScopes = yield* memoryStoreOpt.value.scopes.pipe(
+          Effect.orElseSucceed(() => []),
+        );
+        for (const storedScope of storedScopes) {
+          const scopeNotes = yield* memoryStoreOpt.value
+            .notes(storedScope.scope)
+            .pipe(Effect.orElseSucceed(() => []));
+          for (const note of scopeNotes) {
+            if (storedScope.scope.startsWith("repo:local:")) {
+              scannedLocal += 1;
+              continue;
+            }
+            const key = `${storedScope.scope}/${note.name}`;
+            if (syncedMemoryKeys.has(key) || heldMemoryKeys.has(key)) continue;
+            if (!screenBackfillNote(note).ok) {
+              scannedHeld += 1;
+            } else {
+              scannedLocal += 1;
+            }
           }
-          const key = `${storedScope.scope}/${note.name}`;
-          if (syncedMemoryKeys.has(key) || heldMemoryKeys.has(key)) continue;
-          if (!screenBackfillNote(note).ok) {
-            notesHeld += 1;
-          } else {
-            notesLocal += 1;
-          }
+        }
+        notesLocal += scannedLocal;
+        notesHeld += scannedHeld;
+        if (canCacheMemoryScan) {
+          cachedMemoryNotesCoverage = {
+            cacheKey,
+            computedAtMs: nowMs,
+            local: scannedLocal,
+            held: scannedHeld,
+          };
         }
       }
     }
@@ -3307,6 +3780,14 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           instrLocal += 1;
         }
       }
+    }
+    // Include local shared/repo instructions held by secret screening during backfill.
+    for (const item of attention) {
+      if (!item.id.startsWith("instructions_secret_held:")) continue;
+      const instrKey = item.id.slice("instructions_secret_held:".length);
+      if (syncedInstrKeys.has(instrKey) || heldInstrKeys.has(instrKey)) continue;
+      heldInstrKeys.add(instrKey);
+      instrHeld += 1;
     }
 
     return {
@@ -3356,6 +3837,25 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* emit("settings", "held", coverage.settings.held);
   });
 
+  const isBackfillCursorDone = (
+    cursorKey: ProfileMemberId,
+    force?: boolean,
+  ): Effect.Effect<boolean> =>
+    force === true
+      ? Effect.succeed(false)
+      : completedBackfillCursors.has(cursorKey)
+        ? Effect.succeed(true)
+        : ledger.getCursor(cursorKey).pipe(
+            Effect.map((doneAt) => {
+              if (doneAt > 0) {
+                completedBackfillCursors.add(cursorKey);
+                return true;
+              }
+              return false;
+            }),
+            Effect.orElseSucceed(() => false),
+          );
+
   const runBackfillForRepo = Effect.fn("ProfileSync.runBackfillForRepo")(function* (
     ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
     input: {
@@ -3382,113 +3882,149 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     let memoryResult: BackfillMemoryScopeResult | null = null;
 
     if (hooks.getServerSettings !== undefined) {
-      const settingsRes = yield* backfillRepoSettings({
-        profileId: ctx.profile.profileId,
-        repoScopeKey: input.repoScopeKey,
-        boundProjectIds,
-        ...(input.promoteLocalRepoSettings !== undefined
-          ? { promoteLocalOverrides: input.promoteLocalRepoSettings }
-          : {}),
-        ...(input.force !== undefined ? { force: input.force } : {}),
-        ledger,
-        signPrivDer: ctx.keys.signPrivDer,
-        publishSemaphore,
-        getServerSettings: hooks.getServerSettings,
-        clearHashesAndReprojectFirst: Effect.fn("ProfileSync.clearHashesAndReprojectFirst")(
-          function* () {
-            if (input.projectFirst !== false) {
-              yield* clearRepoAppliedProjectionHashes(input.repoScopeKey);
-              yield* runProjection(ctx).pipe(Effect.asVoid);
-            }
-          },
-        ),
-      });
-      settingsAuthored = settingsRes.authored;
+      const repoSettingsCursor = backfillCursorKey(
+        "repo-settings",
+        ctx.profile.profileId,
+        input.repoScopeKey,
+      );
+      if (!(yield* isBackfillCursorDone(repoSettingsCursor, input.force))) {
+        const settingsRes = yield* backfillRepoSettings({
+          profileId: ctx.profile.profileId,
+          repoScopeKey: input.repoScopeKey,
+          boundProjectIds,
+          ...(input.promoteLocalRepoSettings !== undefined
+            ? { promoteLocalOverrides: input.promoteLocalRepoSettings }
+            : {}),
+          ...(input.force !== undefined ? { force: input.force } : {}),
+          ledger,
+          signPrivDer: ctx.keys.signPrivDer,
+          publishSemaphore,
+          getServerSettings: hooks.getServerSettings,
+          clearHashesAndReprojectFirst: Effect.fn("ProfileSync.clearHashesAndReprojectFirst")(
+            function* () {
+              if (input.projectFirst !== false) {
+                yield* clearRepoAppliedProjectionHashes(input.repoScopeKey);
+                yield* runProjection(ctx).pipe(Effect.asVoid);
+              }
+            },
+          ),
+        });
+        settingsAuthored = settingsRes.authored;
+        yield* isBackfillCursorDone(repoSettingsCursor);
+      }
     } else if (input.projectFirst !== false) {
       yield* clearRepoAppliedProjectionHashes(input.repoScopeKey);
       yield* runProjection(ctx).pipe(Effect.asVoid);
     }
 
     if (Option.isSome(memoryStoreOpt)) {
-      const localScopes: Array<MemoryScopeId> = [];
-      for (const project of input.boundProjects) {
-        localScopes.push(...(yield* localScopesForWorkspace(project.workspaceRoot)));
+      const repoMemoryScope = MemoryStore.repoScope(input.repoScopeKey);
+      const repoMemCursor = backfillCursorKey("memory", ctx.profile.profileId, repoMemoryScope);
+      if (yield* isBackfillCursorDone(repoMemCursor, input.force)) {
+        memoryResult = {
+          scope: repoMemoryScope,
+          skippedCompleted: true,
+          authored: 0,
+          present: 0,
+          tombstoned: 0,
+          held: 0,
+          clashes: 0,
+          failed: 0,
+        };
+      } else {
+        const localScopes: Array<MemoryScopeId> = [];
+        for (const project of input.boundProjects) {
+          localScopes.push(...(yield* localScopesForWorkspace(project.workspaceRoot)));
+        }
+        memoryResult = yield* backfillMemoryScope({
+          profileId: ctx.profile.profileId,
+          scope: repoMemoryScope,
+          scopeLabel: input.repoScopeKey,
+          localScopesToRekey: localScopes,
+          ...(input.chunkSize !== undefined || options.backfillChunkSize !== undefined
+            ? { chunkSize: input.chunkSize ?? options.backfillChunkSize }
+            : {}),
+          ...(input.force !== undefined ? { force: input.force } : {}),
+          ledger,
+          signPrivDer: ctx.keys.signPrivDer,
+          memoryStore: memoryStoreOpt.value,
+          ...(input.exportSyncableNotes !== undefined
+            ? { exportSyncableNotes: input.exportSyncableNotes }
+            : {}),
+          publishSemaphore,
+          onDisplacedConsolidationTask: (taskId) =>
+            Option.isSome(scheduledTasksOpt)
+              ? scheduledTasksOpt.value.delete({ id: taskId }).pipe(Effect.ignore)
+              : Effect.void,
+        });
+        yield* isBackfillCursorDone(repoMemCursor);
       }
-      memoryResult = yield* backfillMemoryScope({
-        profileId: ctx.profile.profileId,
-        scope: MemoryStore.repoScope(input.repoScopeKey),
-        scopeLabel: input.repoScopeKey,
-        localScopesToRekey: localScopes,
-        ...(input.chunkSize !== undefined || options.backfillChunkSize !== undefined
-          ? { chunkSize: input.chunkSize ?? options.backfillChunkSize }
-          : {}),
-        ...(input.force !== undefined ? { force: input.force } : {}),
-        ledger,
-        signPrivDer: ctx.keys.signPrivDer,
-        memoryStore: memoryStoreOpt.value,
-        ...(input.exportSyncableNotes !== undefined
-          ? { exportSyncableNotes: input.exportSyncableNotes }
-          : {}),
-        publishSemaphore,
-        onDisplacedConsolidationTask: (taskId) =>
-          Option.isSome(scheduledTasksOpt)
-            ? scheduledTasksOpt.value.delete({ id: taskId }).pipe(Effect.ignore)
-            : Effect.void,
-      });
     }
 
-    if (Option.isSome(agentInstructionsOpt)) {
-      const instrRes = yield* backfillRepoInstructions({
-        profileId: ctx.profile.profileId,
-        repoScopeKey: input.repoScopeKey,
-        boundProjectIds,
-        explicitJoinOrBind: input.explicitJoinOrBind,
-        ...(input.force !== undefined ? { force: input.force } : {}),
-        ledger,
-        signPrivDer: ctx.keys.signPrivDer,
-        publishSemaphore,
-        readProjectInstruction: (projectId) =>
-          agentInstructionsOpt.value.get(AgentInstructions.projectScopeKey(projectId)).pipe(
-            Effect.map((opt) => (Option.isSome(opt) ? opt.value.text : "")),
-            Effect.orElseSucceed(() => ""),
-          ),
-        clearProjectInstruction: (projectId) =>
-          Option.isSome(instructionsOpt)
-            ? instructionsOpt.value
-                .write({ scope: { type: "project", projectId }, text: "" })
-                .pipe(Effect.asVoid, Effect.ignore)
-            : agentInstructionsOpt.value
-                .deleteScope(AgentInstructions.projectScopeKey(projectId))
-                .pipe(Effect.ignore),
-        readRepoInstruction: (key) =>
-          agentInstructionsOpt.value.get(AgentInstructions.repoInstructionsScopeKey(key)).pipe(
-            Effect.map((opt) => (Option.isSome(opt) ? opt.value.text : "")),
-            Effect.orElseSucceed(() => ""),
-          ),
-        applyRepoInstruction: (key, text) =>
-          Option.isSome(instructionsOpt)
-            ? instructionsOpt.value
-                .applySyncedInstruction({ scope: "repo", repoScopeKey: key, text })
-                .pipe(
-                  Effect.asVoid,
-                  Effect.mapError(mapCauseToProfileSyncError("applyRepoInstruction")),
-                )
-            : Clock.currentTimeMillis.pipe(
-                Effect.flatMap((ms) =>
-                  agentInstructionsOpt.value
-                    .set({
-                      key: AgentInstructions.repoInstructionsScopeKey(key),
-                      text,
-                      updatedAt: isoFromMs(ms),
-                    })
-                    .pipe(
-                      Effect.asVoid,
-                      Effect.mapError(mapCauseToProfileSyncError("applyRepoInstruction")),
-                    ),
+    if (
+      Option.isSome(agentInstructionsOpt) &&
+      input.explicitJoinOrBind &&
+      boundProjectIds.length > 0
+    ) {
+      const repoInstrCursor = backfillCursorKey(
+        "instructions",
+        ctx.profile.profileId,
+        `repo:${input.repoScopeKey}`,
+      );
+      if (!(yield* isBackfillCursorDone(repoInstrCursor, input.force))) {
+        const instrRes = yield* backfillRepoInstructions({
+          profileId: ctx.profile.profileId,
+          repoScopeKey: input.repoScopeKey,
+          boundProjectIds,
+          explicitJoinOrBind: input.explicitJoinOrBind,
+          ...(input.force !== undefined ? { force: input.force } : {}),
+          ledger,
+          signPrivDer: ctx.keys.signPrivDer,
+          publishSemaphore,
+          readProjectInstruction: (projectId) =>
+            agentInstructionsOpt.value.get(AgentInstructions.projectScopeKey(projectId)).pipe(
+              Effect.map((opt) => (Option.isSome(opt) ? opt.value.text : "")),
+              Effect.orElseSucceed(() => ""),
+            ),
+          clearProjectInstruction: (projectId) =>
+            Option.isSome(instructionsOpt)
+              ? instructionsOpt.value
+                  .write({ scope: { type: "project", projectId }, text: "" })
+                  .pipe(Effect.asVoid, Effect.ignore)
+              : agentInstructionsOpt.value
+                  .deleteScope(AgentInstructions.projectScopeKey(projectId))
+                  .pipe(Effect.ignore),
+          readRepoInstruction: (key) =>
+            agentInstructionsOpt.value.get(AgentInstructions.repoInstructionsScopeKey(key)).pipe(
+              Effect.map((opt) => (Option.isSome(opt) ? opt.value.text : "")),
+              Effect.orElseSucceed(() => ""),
+            ),
+          applyRepoInstruction: (key, text) =>
+            Option.isSome(instructionsOpt)
+              ? instructionsOpt.value
+                  .applySyncedInstruction({ scope: "repo", repoScopeKey: key, text })
+                  .pipe(
+                    Effect.asVoid,
+                    Effect.mapError(mapCauseToProfileSyncError("applyRepoInstruction")),
+                  )
+              : Clock.currentTimeMillis.pipe(
+                  Effect.flatMap((ms) =>
+                    agentInstructionsOpt.value
+                      .set({
+                        key: AgentInstructions.repoInstructionsScopeKey(key),
+                        text,
+                        updatedAt: isoFromMs(ms),
+                      })
+                      .pipe(
+                        Effect.asVoid,
+                        Effect.mapError(mapCauseToProfileSyncError("applyRepoInstruction")),
+                      ),
+                  ),
                 ),
-              ),
-      });
-      instructionsMoved = instrRes.movedProjects;
+        });
+        instructionsMoved = instrRes.movedProjects;
+        yield* isBackfillCursorDone(repoInstrCursor);
+      }
     }
 
     return { memoryResult, instructionsMoved, settingsAuthored };
@@ -3500,6 +4036,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       readonly force?: boolean;
       readonly explicitJoinOrBind?: boolean;
       readonly promoteLocalRepoSettings?: boolean;
+      readonly allowModelPrefsBackfill?: boolean;
       readonly chunkSize?: number;
     },
   ) {
@@ -3529,27 +4066,45 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
     // 1. Backfill global memory notes (absent-only, re-screened).
     if (Option.isSome(memoryStoreOpt)) {
-      const globalRes = yield* backfillMemoryScope({
-        profileId: ctx.profile.profileId,
-        scope: MemoryStore.GLOBAL_SCOPE,
-        ...(opts?.chunkSize !== undefined || options.backfillChunkSize !== undefined
-          ? { chunkSize: opts?.chunkSize ?? options.backfillChunkSize }
-          : {}),
-        ...(opts?.force !== undefined ? { force: opts.force } : {}),
-        ledger,
-        signPrivDer: ctx.keys.signPrivDer,
-        memoryStore: memoryStoreOpt.value,
-        exportSyncableNotes: exportSyncableNotesOnce,
-        publishSemaphore,
-      });
-      memoryResults.push(globalRes);
+      const globalMemCursor = backfillCursorKey(
+        "memory",
+        ctx.profile.profileId,
+        MemoryStore.GLOBAL_SCOPE,
+      );
+      if (yield* isBackfillCursorDone(globalMemCursor, opts?.force)) {
+        memoryResults.push({
+          scope: MemoryStore.GLOBAL_SCOPE,
+          skippedCompleted: true,
+          authored: 0,
+          present: 0,
+          tombstoned: 0,
+          held: 0,
+          clashes: 0,
+          failed: 0,
+        });
+      } else {
+        const globalRes = yield* backfillMemoryScope({
+          profileId: ctx.profile.profileId,
+          scope: MemoryStore.GLOBAL_SCOPE,
+          ...(opts?.chunkSize !== undefined || options.backfillChunkSize !== undefined
+            ? { chunkSize: opts?.chunkSize ?? options.backfillChunkSize }
+            : {}),
+          ...(opts?.force !== undefined ? { force: opts.force } : {}),
+          ledger,
+          signPrivDer: ctx.keys.signPrivDer,
+          memoryStore: memoryStoreOpt.value,
+          exportSyncableNotes: exportSyncableNotesOnce,
+          publishSemaphore,
+        });
+        memoryResults.push(globalRes);
+        yield* isBackfillCursorDone(globalMemCursor);
+      }
     }
 
     // 2. Backfill pre-existing shared environment instructions if absent in ledger.
     if (Option.isSome(agentInstructionsOpt)) {
       const sharedCursor = backfillCursorKey("instructions", ctx.profile.profileId, "shared");
-      const sharedDone = yield* ledger.getCursor(sharedCursor).pipe(Effect.orElseSucceed(() => 0));
-      if (opts?.force === true || sharedDone === 0) {
+      if (!(yield* isBackfillCursorDone(sharedCursor, opts?.force))) {
         const storedShared = yield* agentInstructionsOpt.value
           .get("shared")
           .pipe(Effect.orElseSucceed(() => Option.none()));
@@ -3612,7 +4167,41 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         }
         if (!skipCursorForTombstone) {
           const doneAtMs = yield* Clock.currentTimeMillis;
-          yield* ledger.setCursor(sharedCursor, Math.max(1, doneAtMs)).pipe(Effect.ignore);
+          const cursorRes = yield* Effect.result(
+            ledger.setCursor(sharedCursor, Math.max(1, doneAtMs)),
+          );
+          if (cursorRes._tag === "Success") {
+            completedBackfillCursors.add(sharedCursor);
+          }
+        }
+      }
+    }
+
+    // 2b. One-time converge-then-union backfill for model favorites & provider model preferences
+    // (absent-only upserts, never tombstones, runs after reconcile has pulled & projected fleet state).
+    if (hooks.getServerSettings !== undefined && (opts?.allowModelPrefsBackfill ?? true)) {
+      const modelPrefsCursor = backfillCursorKey("model-prefs", ctx.profile.profileId, "v1");
+      if (!(yield* isBackfillCursorDone(modelPrefsCursor, opts?.force))) {
+        const currentSettings = yield* hooks.getServerSettings();
+        const authoredCount = yield* publishLocalSettingsItems(ctx, {
+          userSettings: currentSettings,
+          explicitlyChangedKeys: MODEL_PREFS_BACKFILL_KEYS,
+          absentOnly: true,
+        });
+        settingsAuthored += authoredCount;
+        if (authoredCount > 0) {
+          yield* FeatureMetrics.count(
+            FeatureMetrics.profileSyncBackfill,
+            { ns: "settings", outcome: "written" },
+            authoredCount,
+          );
+        }
+        const doneAtMs = yield* Clock.currentTimeMillis;
+        const cursorRes = yield* Effect.result(
+          ledger.setCursor(modelPrefsCursor, Math.max(1, doneAtMs)),
+        );
+        if (cursorRes._tag === "Success") {
+          completedBackfillCursors.add(modelPrefsCursor);
         }
       }
     }
@@ -4124,6 +4713,16 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     return result;
   });
 
+  const isActive: Effect.Effect<boolean> = Effect.gen(function* () {
+    if (isSyncDisabledByPolicy()) return false;
+    if (yield* Ref.get(detachedRef)) return false;
+    const cached = yield* Ref.get(activeProfileRef);
+    if (cached !== null) return cached;
+    // Rely on loadActiveContext()'s clean-path Ref.set so transient errors never poison the cache.
+    const res = yield* Effect.result(loadActiveContext());
+    return res._tag === "Success" && res.success !== null;
+  });
+
   const profileIdentity = Effect.fn("ProfileSync.profileIdentity")(function* () {
     const ctx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
     if (ctx === null) {
@@ -4194,6 +4793,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       blobBytes,
       relay,
       lastReconciledAt,
+      feedSeq: Math.max(0, ctx.profile.nextFeedSeq - 1),
       syncCredentials,
       syncedCredentialCount,
       machineOverrideCount: machineOverrides.length,
@@ -4326,6 +4926,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     cachedRelay = null;
+    yield* resetVolatileProfileCaches;
     yield* Ref.set(detachedRef, false);
     yield* Ref.set(profileNameRef, trimmedName);
     yield* Ref.set(firstReconcileRef, false);
@@ -4619,6 +5220,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       .pipe(Effect.mapError(mapCauseToProfileSyncError("authorJoinSelfEntries")));
 
     cachedRelay = null;
+    yield* resetVolatileProfileCaches;
     yield* Ref.set(detachedRef, false);
     yield* Ref.set(profileNameRef, bundle.profileName);
     yield* Ref.set(pendingMemberIdRef, null);
@@ -4913,6 +5515,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     rolledBackSkillContentHashBySlug.clear();
     cachedDialer = null;
     cachedRelay = null;
+    yield* resetVolatileProfileCaches;
 
     yield* Ref.set(inboundDirtyRef, false);
     yield* Ref.set(inboundSyncCompletedSinceJoinRef, false);
@@ -4930,7 +5533,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* Ref.set(detachedRef, true);
     yield* Ref.set(firstReconcileRef, true);
     yield* Deferred.succeed(firstReconcileDeferred, undefined);
-
     return { leftProfileId: ctx.profile.profileId };
   });
 
@@ -5117,6 +5719,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* ledger.clearAppliedProjectionHashes().pipe(Effect.ignore);
     cachedDialer = null;
     cachedRelay = null;
+    yield* resetVolatileProfileCaches;
     yield* Ref.set(hasProjectedOnceRef, false);
     yield* Ref.set(remoteSchedulesHydratedRef, false);
     yield* Ref.set(lastProjectedFeedSeqRef, -1);
@@ -5259,6 +5862,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     readonly force?: boolean;
   }) {
     const ctx = yield* loadActiveContext();
+    if (reconcileOpts?.force === true) {
+      cachedRepoIdentities.clear();
+    }
     if (ctx === null) {
       yield* Ref.set(firstReconcileRef, true);
       yield* Deferred.succeed(firstReconcileDeferred, undefined);
@@ -5432,6 +6038,93 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       yield* ledger.setClockState(clockEval.clockState).pipe(Effect.ignore);
     }
 
+    // Helper to replay queued settings mutations whose keys still match current effective settings.
+    const replayPendingSettingEvents = Effect.fn("ProfileSync.replayPendingSettingEvents")(
+      function* (
+        predicate: (item: {
+          readonly event: ServerSettingsService.ServerSettingsMutationEvent;
+          readonly keys: ReadonlySet<string>;
+          readonly deferredLegacy: boolean;
+        }) => boolean,
+      ) {
+        const toReplay = yield* Ref.modify(pendingRetrySettingEventsRef, (queued) => {
+          const matching: Array<(typeof queued)[number]> = [];
+          const kept: Array<(typeof queued)[number]> = [];
+          for (const item of queued) {
+            if (predicate(item)) matching.push(item);
+            else kept.push(item);
+          }
+          return [matching, kept] as const;
+        });
+        if (toReplay.length === 0) return false;
+        const remaining: Array<(typeof toReplay)[number]> = [];
+        const currentEffectiveSettings = Option.isSome(serverSettingsOpt)
+          ? yield* serverSettingsOpt.value.getSettings.pipe(Effect.orElseSucceed(() => null))
+          : null;
+        let publishedAny = false;
+        for (let i = 0; i < toReplay.length; i += 1) {
+          const item = toReplay[i]!;
+          let effectiveKeys = item.keys;
+          if (currentEffectiveSettings !== null) {
+            const eventBaseline = item.event.effectiveAfter ?? item.event.after;
+            const surviving = new Set<string>();
+            for (const key of item.keys) {
+              const typedKey = key as keyof ServerSettings;
+              if (
+                canonicalizeJson(currentEffectiveSettings[typedKey]) ===
+                canonicalizeJson(eventBaseline[typedKey])
+              ) {
+                surviving.add(key);
+              }
+            }
+            effectiveKeys = surviving;
+          }
+          if (effectiveKeys.size === 0) continue;
+          const replayRes = yield* Effect.result(
+            publishLocalSettingsChange({
+              userSettings: item.event.after,
+              previousUserSettings: item.event.before,
+              ...(item.event.materializedAfter !== undefined
+                ? { credentialUserSettings: item.event.materializedAfter }
+                : {}),
+              explicitlyChangedKeys: effectiveKeys,
+              ...(item.event.origin === "migration" ? { absentOnly: true } : {}),
+            }),
+          );
+          if (replayRes._tag === "Failure") {
+            remaining.push(...toReplay.slice(i));
+            break;
+          }
+          if (replayRes.success.publishedCount > 0) {
+            publishedAny = true;
+          }
+        }
+        if (remaining.length > 0) {
+          yield* Ref.update(pendingRetrySettingEventsRef, (queued) =>
+            [...remaining, ...queued].slice(-64),
+          );
+        }
+        return publishedAny;
+      },
+    );
+
+    // Replay transiently failed non-legacy publishes BEFORE projection so a failed live edit made
+    // before the first reconcile is not overwritten by an older ledger entry during projection.
+    let replayedLiveFailure = yield* replayPendingSettingEvents((item) => !item.deferredLegacy);
+    const pendingInstrRetries = yield* Ref.getAndSet(pendingRetryInstructionPublishesRef, []);
+    for (const item of pendingInstrRetries) {
+      const instrRes = yield* Effect.result(
+        publishLocalSharedInstruction({
+          scope: item.scope,
+          ...(item.repoScopeKey !== undefined ? { repoScopeKey: item.repoScopeKey } : {}),
+          text: item.text,
+          fromLocalStore: true,
+        }),
+      );
+      if (instrRes._tag === "Success" && instrRes.success.published) {
+        replayedLiveFailure = true;
+      }
+    }
     const refreshedCtx = (yield* loadActiveContext()) ?? ctx;
     const wasInboundDirty = yield* Ref.getAndSet(inboundDirtyRef, false);
     const hasProjectedOnce = yield* Ref.get(hasProjectedOnceRef);
@@ -5444,6 +6137,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       wasInboundDirty ||
       clockStateChanged ||
       ledgerFeedAdvanced ||
+      replayedLiveFailure ||
       reconcileOpts?.force === true ||
       !hasProjectedOnce ||
       !remoteSchedulesHydrated;
@@ -5513,8 +6207,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       pendingJoinConfig !== null && hasOtherActiveMembers && !hasSuccessfulSyncSinceJoin;
 
     if (!deferJoinBackfillForUnreachablePeers) {
+      const allowModelPrefsBackfill =
+        !hasOtherActiveMembers || hasSuccessfulSyncSinceJoin || lastSyncedAtByMember.size > 0;
       const backfillSucceeded = yield* runBackfillForProfile(refreshedCtx, {
         explicitJoinOrBind: pendingJoinConfig?.explicitJoinOrBind ?? false,
+        allowModelPrefsBackfill,
         ...(pendingJoinConfig !== null
           ? { promoteLocalRepoSettings: pendingJoinConfig.promoteLocalRepoSettings }
           : {}),
@@ -5533,12 +6230,24 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       }
     }
 
-    yield* Effect.gen(function* () {
-      const covState = yield* buildProjectionInputs(refreshedCtx);
-      const covAttention = yield* computeAttentionList(refreshedCtx, covState);
-      const cov = yield* computeCoverage(refreshedCtx, covState, covAttention);
-      yield* emitCoverageMetrics(cov);
-    }).pipe(Effect.ignore);
+    const lastCoverageEmittedAtMs = yield* Ref.get(lastCoverageEmittedAtMsRef);
+    const shouldEmitCoverage =
+      lastCoverageEmittedAtMs === 0 ||
+      mergedEntries > 0 ||
+      relayPulledEntries > 0 ||
+      appliedCount > 0 ||
+      upgradeBoundKeys.length > 0 ||
+      reconcileOpts?.force === true ||
+      nowMs - lastCoverageEmittedAtMs >= IDLE_COVERAGE_EMIT_INTERVAL_MS;
+    if (shouldEmitCoverage) {
+      yield* Effect.gen(function* () {
+        const covState = yield* buildProjectionInputs(refreshedCtx);
+        const covAttention = yield* computeAttentionList(refreshedCtx, covState);
+        const cov = yield* computeCoverage(refreshedCtx, covState, covAttention);
+        yield* emitCoverageMetrics(cov);
+        yield* Ref.set(lastCoverageEmittedAtMsRef, nowMs);
+      }).pipe(Effect.ignore);
+    }
 
     const finishedAtMs = yield* Clock.currentTimeMillis;
     const reconcileOutcome =
@@ -5549,9 +6258,24 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       { outcome: reconcileOutcome },
     );
 
-    yield* Ref.set(lastReconciledAtRef, nowIso);
+    const prevLastReconciledAt = yield* Ref.get(lastReconciledAtRef);
+    const didSyncWork =
+      prevLastReconciledAt === null ||
+      syncedPeers > 0 ||
+      mergedEntries > 0 ||
+      relayPullSucceeded ||
+      relayPushed ||
+      appliedCount > 0 ||
+      reconcileOpts?.force === true;
+    if (didSyncWork) {
+      yield* Ref.set(lastReconciledAtRef, nowIso);
+    }
     yield* Ref.set(firstReconcileRef, true);
     yield* Deferred.succeed(firstReconcileDeferred, undefined);
+
+    // Replay deferred legacy-client publishes AFTER first-reconcile projection so fleet state
+    // takes precedence while edits that survived projection still publish.
+    yield* replayPendingSettingEvents((item) => item.deferredLegacy);
 
     return {
       syncedPeers,
@@ -6398,6 +7122,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     });
 
     cachedRelay = null;
+    yield* resetVolatileProfileCaches;
     yield* Ref.set(detachedRef, false);
     yield* Ref.set(hasProjectedOnceRef, false);
     yield* Ref.set(remoteSchedulesHydratedRef, false);
@@ -6451,7 +7176,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     function* (input: {
       readonly rawStoredSettings?: Readonly<Record<string, unknown>>;
       readonly userSettings: ServerSettings;
+      readonly previousUserSettings?: ServerSettings;
+      readonly credentialUserSettings?: ServerSettings;
       readonly explicitlyChangedKeys?: ReadonlySet<string>;
+      readonly absentOnly?: boolean;
     }) {
       if (isSyncDisabledByPolicy()) {
         return { publishedCount: 0 };
@@ -6463,15 +7191,37 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           ? { rawStoredSettings: input.rawStoredSettings }
           : {}),
         userSettings: input.userSettings,
+        ...(input.previousUserSettings !== undefined
+          ? { previousUserSettings: input.previousUserSettings }
+          : {}),
         ...(input.explicitlyChangedKeys !== undefined
           ? { explicitlyChangedKeys: input.explicitlyChangedKeys }
           : {}),
+        ...(input.absentOnly !== undefined ? { absentOnly: input.absentOnly } : {}),
       });
-      yield* publishLocalCredentials(ctx, { userSettings: input.userSettings }).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("Failed to publish updated credentials to profile sync", { error }),
-        ),
-      );
+      const shouldPublishCredentials =
+        input.explicitlyChangedKeys === undefined ||
+        Array.from(input.explicitlyChangedKeys).some(
+          (key) =>
+            key === "mcpServers" ||
+            key === "providerInstances" ||
+            key === "sourceControlHosts" ||
+            key === "cloudSpeechCredentials" ||
+            key === "textGenerators" ||
+            key === "usageLimitSources" ||
+            key === "easDeviceHosts" ||
+            key === "farmDeviceHosts" ||
+            key === "secretProviders",
+        );
+      if (shouldPublishCredentials) {
+        yield* publishLocalCredentials(ctx, {
+          userSettings: input.credentialUserSettings ?? input.userSettings,
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Failed to publish updated credentials to profile sync", { error }),
+          ),
+        );
+      }
       return { publishedCount };
     },
   );
@@ -6481,34 +7231,82 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       readonly scope: "shared" | "repo";
       readonly repoScopeKey?: string;
       readonly text: string;
+      readonly fromLocalStore?: boolean;
     }) {
       if (isSyncDisabledByPolicy()) {
         return { published: false };
       }
       const ctx = yield* loadActiveContext();
       if (ctx === null) return { published: false };
+      const normalizedRepoKey = input.repoScopeKey?.trim() ?? "";
       const key =
         input.scope === "shared"
           ? "shared"
-          : input.repoScopeKey !== undefined && input.repoScopeKey.trim().length > 0
-            ? `repo/${input.repoScopeKey.trim()}`
+          : normalizedRepoKey.length > 0
+            ? `repo/${normalizedRepoKey}`
             : null;
       if (key === null) return { published: false };
+      const retryId = `${input.scope}:${normalizedRepoKey}`;
+      const clearRetry = Ref.update(pendingRetryInstructionPublishesRef, (queued) =>
+        queued.filter((entry) => `${entry.scope}:${entry.repoScopeKey ?? ""}` !== retryId),
+      );
+      const enqueueRetry = Ref.update(pendingRetryInstructionPublishesRef, (queued) =>
+        [
+          ...queued.filter((entry) => `${entry.scope}:${entry.repoScopeKey ?? ""}` !== retryId),
+          {
+            scope: input.scope,
+            ...(normalizedRepoKey.length > 0 ? { repoScopeKey: normalizedRepoKey } : {}),
+            text: input.text,
+          },
+        ].slice(-32),
+      );
       return yield* publishSemaphore.withPermits(1)(
         Effect.gen(function* () {
-          const nextPayload = { text: input.text };
+          let effectiveText = input.text;
+          if (input.fromLocalStore === true && Option.isSome(agentInstructionsOpt)) {
+            const storageKey =
+              input.scope === "shared"
+                ? ("shared" as const)
+                : AgentInstructions.repoInstructionsScopeKey(normalizedRepoKey);
+            // Propagate read errors rather than turning a transient SQLite failure into a tombstone.
+            const latestRow = yield* agentInstructionsOpt.value
+              .get(storageKey)
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("readLocalSharedInstruction")));
+            effectiveText = Option.isSome(latestRow) ? latestRow.value.text : "";
+          }
           const existing = yield* ledger
             .getEntry("instructions", key)
             .pipe(Effect.mapError(mapCauseToProfileSyncError("getExistingInstructionEntry")));
+          const wallNowMs = yield* Clock.currentTimeMillis;
+          if (effectiveText.trim().length === 0) {
+            if (existing === null || existing.deleted > 0) {
+              yield* clearRetry;
+              return { published: false };
+            }
+            yield* ledger
+              .authorEntry({
+                ns: "instructions",
+                key,
+                value: null,
+                deleted: 1,
+                wallNowMs,
+                signPrivDer: ctx.keys.signPrivDer,
+              })
+              .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSharedInstruction")));
+            yield* countAuthoredItems([{ ns: "instructions" }]);
+            yield* clearRetry;
+            return { published: true };
+          }
+          const nextPayload = { text: effectiveText };
           if (
             existing !== null &&
             existing.deleted === 0 &&
             canonicalizeJson(decodeEntryJsonPayload(existing.value)) ===
               canonicalizeJson(nextPayload)
           ) {
+            yield* clearRetry;
             return { published: false };
           }
-          const wallNowMs = yield* Clock.currentTimeMillis;
           yield* ledger
             .authorEntry({
               ns: "instructions",
@@ -6519,8 +7317,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             })
             .pipe(Effect.mapError(mapCauseToProfileSyncError("publishLocalSharedInstruction")));
           yield* countAuthoredItems([{ ns: "instructions" }]);
+          yield* clearRetry;
           return { published: true };
-        }),
+        }).pipe(Effect.tapError(() => enqueueRetry)),
       );
     },
   );
@@ -7014,6 +7813,67 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     },
   );
 
+  // Subscribe to ServerSettings mutations so every user/migration write publishes through one choke point.
+  if (
+    Option.isSome(serverSettingsOpt) &&
+    serverSettingsOpt.value.registerMutationHook !== undefined
+  ) {
+    const settingsMutationHook = Effect.fn("ProfileSync.settingsMutationHook")(function* (
+      event: ServerSettingsService.ServerSettingsMutationEvent,
+    ) {
+      const syncableKeys = new Set<string>();
+      for (const key of event.changedTopLevelKeys) {
+        if (
+          key === "projectSettingsOverrides" ||
+          key === "projectSettingsOverrideKeys" ||
+          (Object.hasOwn(SERVER_SETTINGS_SYNC, key) &&
+            SERVER_SETTINGS_SYNC[key as keyof ServerSettings] !== "local")
+        ) {
+          syncableKeys.add(key);
+        }
+      }
+      if (syncableKeys.size === 0) return;
+
+      if (event.clientSupportsProfileSync !== undefined) {
+        const defer = yield* shouldDeferLegacySettingsPublish({
+          clientSupportsProfileSync: event.clientSupportsProfileSync,
+        });
+        if (defer) {
+          yield* Ref.update(pendingRetrySettingEventsRef, (queued) =>
+            [...queued, { event, keys: syncableKeys, deferredLegacy: true }].slice(-64),
+          );
+          return;
+        }
+      }
+      const publishRes = yield* Effect.result(
+        publishLocalSettingsChange({
+          userSettings: event.after,
+          previousUserSettings: event.before,
+          ...(event.materializedAfter !== undefined
+            ? { credentialUserSettings: event.materializedAfter }
+            : {}),
+          explicitlyChangedKeys: syncableKeys,
+          ...(event.origin === "migration" ? { absentOnly: true } : {}),
+        }),
+      );
+      if (publishRes._tag === "Failure") {
+        yield* Ref.update(pendingRetrySettingEventsRef, (queued) =>
+          [...queued, { event, keys: syncableKeys, deferredLegacy: false }].slice(-64),
+        );
+        yield* Effect.logWarning("Failed to publish server settings change to profile sync", {
+          error: publishRes.failure,
+        });
+      }
+    }, Effect.asVoid);
+    const registerEffect = serverSettingsOpt.value.registerMutationHook(settingsMutationHook);
+    if (Option.isSome(scopeOpt)) {
+      yield* Scope.provide(scopeOpt.value)(registerEffect);
+    } else {
+      const detachedScope = yield* Scope.make();
+      yield* Scope.provide(detachedScope)(registerEffect);
+    }
+  }
+
   // Subscribe inside MemoryStore's per-scope lock so WS and MCP writes publish in commit order.
   if (
     Option.isSome(memoryStoreOpt) &&
@@ -7021,20 +7881,22 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   ) {
     const registerMemoryListener = memoryStoreOpt.value.registerMutationListener;
     yield* registerMemoryListener((event: MemoryStore.MemoryStoreMutationEvent) =>
-      (event.kind === "write"
-        ? publishLocalMemoryChange({
-            scope: event.scope,
-            ...(event.scopeLabel !== undefined ? { scopeLabel: event.scopeLabel } : {}),
-            name: event.name,
-            note: event.note,
-          })
-        : publishLocalMemoryChange({
-            scope: event.scope,
-            name: event.name,
-            note: null,
-            purge: event.purge,
-          })
-      ).pipe(
+      Ref.update(memoryMutationRevRef, (rev) => rev + 1).pipe(
+        Effect.andThen(
+          event.kind === "write"
+            ? publishLocalMemoryChange({
+                scope: event.scope,
+                ...(event.scopeLabel !== undefined ? { scopeLabel: event.scopeLabel } : {}),
+                name: event.name,
+                note: event.note,
+              })
+            : publishLocalMemoryChange({
+                scope: event.scope,
+                name: event.name,
+                note: null,
+                purge: event.purge,
+              }),
+        ),
         Effect.asVoid,
         Effect.catch((error) =>
           Effect.logWarning("Failed to publish local memory mutation to profile sync", { error }),
@@ -7055,6 +7917,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     leaveProfile,
     resolveDispute,
     startCleanEpoch,
+    isActive,
     profileIdentity,
     status,
     members,

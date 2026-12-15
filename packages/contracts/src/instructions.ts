@@ -129,6 +129,8 @@ export class InstructionsError extends Schema.TaggedError<InstructionsError>()(
  */
 export const InstructionsProposalCard = Schema.Struct({
   scope: Schema.Literals(["environment", "project"]),
+  /** Present when the proposal edits a synced layer (`shared` across machines or `repo` across checkouts). */
+  syncedScope: Schema.optional(Schema.Literals(["shared", "repo"])),
   projectTitle: Schema.optional(Schema.String),
   /** The linked environment whose instructions will change; absent for this environment. */
   environmentLabel: Schema.optional(Schema.String),

@@ -84,6 +84,7 @@ const storeFailed = (cause: unknown) =>
 export interface SyncedInstructionsWriteExtendedResult extends SyncedInstructionsWriteResult {
   readonly combinedBytes: number;
   readonly antigravityOversized: boolean;
+  readonly repoScopeKey?: string;
 }
 
 export interface ApplySyncedInstructionInput {
@@ -136,6 +137,14 @@ export class InstructionsService extends Context.Service<
       readonly scope: AgentInstructionsScope;
       readonly text: string;
     }) => Effect.Effect<InstructionsWriteResult, InstructionsError>;
+    /**
+     * Adds a paragraph to a synced `shared` or `repo` instruction scope, skipping duplicates.
+     */
+    readonly appendShared: (input: {
+      readonly scope: SyncedInstructionsScope;
+      readonly repoScopeKey?: string;
+      readonly text: string;
+    }) => Effect.Effect<SyncedInstructionsWriteExtendedResult, InstructionsError>;
     /** The block body agents get for a project's threads; null when nothing applies. */
     readonly resolve: (input: {
       readonly projectId: ProjectId | null;
@@ -408,6 +417,7 @@ const make = Effect.gen(function* () {
       combinedBytes: combined.combinedBytes,
       antigravityOversized:
         combined.antigravityOversized || saved.bytes > ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES,
+      ...(repoScopeKey !== undefined ? { repoScopeKey } : {}),
     } satisfies SyncedInstructionsWriteExtendedResult;
   });
 
@@ -495,6 +505,36 @@ const make = Effect.gen(function* () {
     }
     return yield* write({
       scope: input.scope,
+      text: current.text === "" ? paragraph : `${current.text}\n\n${paragraph}`,
+      expectedUpdatedAt: current.updatedAt,
+    });
+  });
+
+  const appendShared = Effect.fn("InstructionsService.appendShared")(function* (input: {
+    readonly scope: SyncedInstructionsScope;
+    readonly repoScopeKey?: string;
+    readonly text: string;
+  }) {
+    const paragraph = input.text.trim();
+    const current = yield* readShared(input.scope, input.repoScopeKey);
+    const present = current.text.split(/\n\s*\n/u).some((part) => part.trim() === paragraph);
+    if (paragraph === "" || present) {
+      const resolved = yield* resolve({
+        projectId: input.scope.type === "repo" ? input.scope.projectId : null,
+      });
+      const combined =
+        resolved === null ? measureInstructionsBytes("") : measureInstructionsBytes(resolved.body);
+      return {
+        entry: current,
+        oversized: combined.oversized || current.bytes > INSTRUCTIONS_WARN_BYTES,
+        combinedBytes: combined.combinedBytes,
+        antigravityOversized:
+          combined.antigravityOversized || current.bytes > ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES,
+      } satisfies SyncedInstructionsWriteExtendedResult;
+    }
+    return yield* writeShared({
+      scope: input.scope,
+      ...(input.repoScopeKey !== undefined ? { repoScopeKey: input.repoScopeKey } : {}),
       text: current.text === "" ? paragraph : `${current.text}\n\n${paragraph}`,
       expectedUpdatedAt: current.updatedAt,
     });
@@ -653,6 +693,7 @@ const make = Effect.gen(function* () {
     applySyncedInstruction,
     subscribeChanges: PubSub.subscribe(changes).pipe(Effect.map(Stream.fromSubscription)),
     append,
+    appendShared,
     resolve,
     planDelivery,
     heldDelivery,

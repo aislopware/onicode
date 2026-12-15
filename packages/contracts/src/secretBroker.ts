@@ -51,6 +51,7 @@ export type SecretBrokerGrantSummary = typeof SecretBrokerGrantSummary.Type;
 
 export const SecretBrokerGrantsListResult = Schema.Struct({
   grants: Schema.Array(SecretBrokerGrantSummary),
+  available: Schema.optionalKey(Schema.Boolean),
 });
 export type SecretBrokerGrantsListResult = typeof SecretBrokerGrantsListResult.Type;
 

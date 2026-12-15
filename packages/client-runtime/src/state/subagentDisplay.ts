@@ -9,7 +9,7 @@ import { formatModelSlugName, resolveSelectableModel } from "@onicode/shared/mod
 import { fileDisplayName } from "@onicode/shared/path";
 import { graphemeFloor, trimCutPrefix } from "@onicode/shared/String";
 import { resolveModelShortName } from "../providerClients.ts";
-import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
+import { isSettledSubagentStatus } from "./subagentRuntime.ts";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -187,9 +187,9 @@ export function subagentDetailPreview(input: {
   readonly result?: string | null | undefined;
   readonly progress?: string | null | undefined;
 }): string | null {
-  const terminal = isTerminalSubagentStatus(input.status);
-  const preferred = terminal ? input.result : input.progress;
-  const fallback = terminal ? input.progress : input.result;
+  const settled = isSettledSubagentStatus(input.status);
+  const preferred = settled ? input.result : input.progress;
+  const fallback = settled ? input.progress : input.result;
   return compactDetailPreview(preferred?.trimStart() || fallback?.trimStart() || "");
 }
 
@@ -360,8 +360,8 @@ export function subagentCardPreview(input: {
   readonly result?: string | null | undefined;
   readonly progress?: string | null | undefined;
 }): string | null {
-  const terminal = isTerminalSubagentStatus(input.status);
-  const primary = normalizeCardPreviewCandidate(terminal ? input.result : input.progress);
+  const settled = isSettledSubagentStatus(input.status);
+  const primary = normalizeCardPreviewCandidate(settled ? input.result : input.progress);
   if (primary !== undefined) return primary;
-  return normalizeCardPreviewCandidate(terminal ? input.progress : input.result) ?? null;
+  return normalizeCardPreviewCandidate(settled ? input.progress : input.result) ?? null;
 }

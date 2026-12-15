@@ -91,6 +91,7 @@ import { WorkspaceFileVideoPreview } from "./WorkspaceFileVideoPreview";
 import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
 import {
   basename,
+  defaultWorkspaceFileViewMode,
   fileHeaderSubtitle,
   fileRoutePathSegments,
   resolveWorkspaceFilePath,
@@ -103,6 +104,7 @@ import {
   isZipPreviewFile,
   needsWorkspaceFileContents,
   workspacePreviewUri,
+  type WorkspaceFileViewMode,
 } from "./filePath";
 import { useWorkspaceFileAssetUrlState } from "./workspaceFileAssetUrl";
 import { WorkspaceMutationIdProvider } from "../threads/WorkspaceMutationIdProvider";
@@ -215,8 +217,6 @@ function FileHeader(props: {
 
 const isProjectReadFileError = Schema.is(ProjectReadFileError);
 
-type FileViewMode = "preview" | "source";
-
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
   return first === undefined || first.trim().length === 0 ? null : first;
@@ -238,20 +238,8 @@ function normalizeRouteLine(value: string | null): number | null {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
-function defaultViewMode(path: string | null): FileViewMode {
-  return path !== null &&
-    (isWorkspaceBrowserPreviewPath(path) ||
-      isWorkspaceImagePreviewPath(path) ||
-      isVideoPreviewFile(path) ||
-      isAudioPreviewFile(path, Platform.OS) ||
-      isEpubPreviewFile(path) ||
-      filePreviewDelimiter({ name: path }) !== null)
-    ? "preview"
-    : "source";
-}
-
 function FileContent(props: {
-  readonly activeMode: FileViewMode;
+  readonly activeMode: WorkspaceFileViewMode;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
   readonly previewUri: string | null;
@@ -766,7 +754,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   });
   const [modeOverride, setModeOverride] = useState<{
     readonly path: string;
-    readonly mode: FileViewMode;
+    readonly line: number | null;
+    readonly mode: WorkspaceFileViewMode;
   } | null>(null);
   const [textSelectionPath, setTextSelectionPath] = useState<string | null>(null);
   const [previewRevision, setPreviewRevision] = useState(0);
@@ -791,11 +780,13 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       isEpubFile ||
       filePreviewDelimiter({ name: relativePath }) !== null);
   const activeMode =
-    relativePath !== null && modeOverride?.path === relativePath
+    relativePath !== null && modeOverride?.path === relativePath && modeOverride.line === targetLine
       ? modeOverride.mode
-      : targetLine !== null && filePreviewDelimiter({ name: relativePath ?? "" }) !== null
-        ? "source"
-        : defaultViewMode(relativePath);
+      : defaultWorkspaceFileViewMode({
+          relativePath,
+          targetLine,
+          platform: Platform.OS,
+        });
   const resolvedActiveMode =
     isVideoFile || isAudioFile || isEpubFile ? "preview" : canPreview ? activeMode : "source";
   // Metadata is needed only to distinguish directories; file contents can load concurrently.
@@ -1100,7 +1091,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
               : gt({ context: "file view mode" })`Preview`,
             icon: filePreviewDelimiter({ name: relativePath }) ? "tablecells" : "eye",
             inline: true,
-            onPress: () => setModeOverride({ path: relativePath, mode: "preview" }),
+            onPress: () =>
+              setModeOverride({ path: relativePath, line: targetLine, mode: "preview" }),
           } as const)
         : null,
       canToggleMode
@@ -1109,7 +1101,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             title: gt({ context: "file view mode, raw source text" })`Source`,
             icon: "doc.text",
             inline: true,
-            onPress: () => setModeOverride({ path: relativePath, mode: "source" }),
+            onPress: () =>
+              setModeOverride({ path: relativePath, line: targetLine, mode: "source" }),
           } as const)
         : null,
       // Only text wraps; a ZIP, binary or failed file has none.

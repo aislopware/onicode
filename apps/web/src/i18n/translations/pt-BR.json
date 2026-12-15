@@ -7162,6 +7162,8 @@
   "f1a5c9265c6696b0": "Comando recusado",
   "0e2fac3a29f00795": "Comando interrompido",
   "88a050751d858e0e": "Comando executado",
+  "dc3f19f67899c72c": "Pull request fechado",
+  "489e57926f7289af": "Pull request reaberto",
   "7a9c5b35707022e9": [
     [
       "status",
@@ -8308,7 +8310,8 @@
   "43bf8f748f083289": "Focar a próxima área do workspace",
   "b67bb846c01caafa": "Focar a área anterior do workspace",
   "534ca1f3a56c84db": "Abrir configurações",
-  "e6dd551661925f09": [["profile"], " · ", ["peers"], " conectados"],
+  "682d297e59457ed8": [["profile"], " · ", ["reachable"], "/", ["total"], " máquinas acessíveis"],
+  "a0332660060b1512": [["profile"], " · 1 máquina"],
   "6417f116a1e36ea4": "Gerenciar máquinas sincronizadas e configurações do perfil",
   "0126f4b43b8300da": "Sincronização: Status",
   "1dcd675544052ac0": "Sincronização: Revisar itens pendentes",
@@ -11305,9 +11308,6 @@
   "4840e3c03b2e5103": "Aprovar isto exige permissão para gerenciar provedores, que esta conexão não tem.",
   "6c11f1262e9345cf": "Mostrar a pergunta e as opções",
   "8d81f55316b149aa": "Ocultar a pergunta e as opções",
-  "4664bc74668eba7f": "Pergunta",
-  "495fcf43280549d1": [["provider"], " precisa de uma resposta"],
-  "f2491d1cd8ba6272": "O agente precisa de uma resposta",
   "2b5e43938bc6c7cf": "Dispensar a pergunta sem responder",
   "1b88033bee5a9d4e": "Enviando…",
   "90fb00d7799dd2a1": "Enviar",
@@ -11778,6 +11778,18 @@
   "06eaa31e4413f4f0": "Abrir a thread principal",
   "54667f9a590bed16": "Carregar turnos anteriores",
   "95e434270986b514": "Carregando turnos anteriores…",
+  "5ffc4fbf82221159": "Carregando etapas anteriores…",
+  "8f0ba2a9006752d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Carregar ", ["count"], " etapa anterior neste turno"],
+        "other": ["Carregar ", ["count"], " etapas anteriores neste turno"]
+      }
+    ]
+  ],
+  "faf4bed70a8798c5": "Carregar etapas anteriores neste turno",
   "d4f75b155683fe16": "Carregando turnos ignorados…",
   "d97ed11658559960": "Carregar turnos ignorados",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
@@ -12145,6 +12157,10 @@
   "bfec903268f98568": "com falha",
   "f89100d54ae622a7": "cancelado",
   "80c1884a08d542b2": "interrompido",
+  "9f6da3c4955bdd3a": "Não iniciada",
+  "8e87a705b94895b2": "Em andamento",
+  "9770b9ce883cb4ac": "Ignorada",
+  "476178b7a6d8f03b": "Falhou",
   "a004925201ea5f96": ["Trecho do terminal, ", ["label"]],
   "5ab46cb99970414f": "Saída do terminal capturada",
   "557a3ede45db441c": ["Trecho do terminal, ", ["label"], ", expirado"],
@@ -12456,8 +12472,6 @@
   ],
   "159ddd0d146a0f22": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito. Clique para parar.",
   "1cbc8b5db51b4c77": "Mesclar",
-  "9f6da3c4955bdd3a": "Não iniciada",
-  "8e87a705b94895b2": "Em andamento",
   "923f23c203c37117": "Tarefas",
   "4cfac1a091aae90a": "Tudo concluído",
   "89ff0ce41685e2e8": ["Recolher tarefas, ", ["done"], " de ", ["total"], " concluídas"],
@@ -13116,6 +13130,18 @@
   "46f3ce2313cc1fbf": "Vincular à thread",
   "3891abbe6d922b98": "Desvincular da thread",
   "01f7169b86ed1667": "Aprovação de alteração das instruções",
+  "9d215baa73f22369": [
+    "Alterar suas instruções sincronizadas em todas as suas máquinas (via ",
+    ["environment"],
+    ")?"
+  ],
+  "686d38f95ec38d77": "Alterar suas instruções sincronizadas em todas as suas máquinas?",
+  "c91b372b597bc44d": "Alterar suas instruções sincronizadas do repositório em todas as suas máquinas?",
+  "39fddc8bec6890ed": [
+    "Alterar suas instruções sincronizadas do repositório para ",
+    ["project"],
+    " em todas as suas máquinas?"
+  ],
   "3645a1cab6073fae": ["Alterar suas instruções para todos os projetos em ", ["environment"], "?"],
   "9c4a2d52b8680a8d": ["Alterar suas instruções para este projeto em ", ["environment"], "?"],
   "f85a63fa388698a4": ["Alterar suas instruções para ", ["project"], " em ", ["environment"], "?"],
@@ -19150,8 +19176,6 @@
   "7fb7ec3e37bcad13": "Não foi possível salvar. Tente novamente.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Agrupa as threads da barra lateral em pastas de projeto. As threads fixadas ficam no topo, e Adiadas e Concluídas ficam abaixo das pastas.",
-  "36cb362e5532a52c": "Desativar a barra lateral sem graça",
-  "2538540e3b2f58ed": "Ativar a barra lateral sem graça",
   "ccc1e5c173b087a2": "Barra lateral sem graça (agrupar por projeto)",
   "2f50aa20dc2b1bf0": "Grupos de threads",
   "d15c3375b72fa1de": "Mostra as threads das pastas em duas linhas: o título e, abaixo, os itens que você coloca no cartão de thread da barra lateral em Aparência.",
@@ -22828,7 +22852,7 @@
   "b9335af9a76bb439": [["reachable"], "/", ["total"], " máquinas acessíveis"],
   "062d35b77066ccc5": "1 máquina",
   "1e09bda1a46f3985": "Cobertura de sincronização",
-  "a0e0096977bb9611": [
+  "c6e165122cae340f": [
     ["bound"],
     " de ",
     ["totalRepos"],
@@ -22836,10 +22860,15 @@
     ["synced"],
     " de ",
     ["totalNotes"],
-    " notas sincronizadas"
+    " notas sincronizadas · ",
+    ["syncedInstructions"],
+    " de ",
+    ["totalInstructions"],
+    " instruções sincronizadas"
   ],
   "d83089669a5cd9ca": [["count"], " remoto alterado"],
-  "8b276c8eecc61ac3": [["count"], " retidas"],
+  "60159d7e799bf746": [["count"], " notas retidas"],
+  "92e642e8d5f339e5": [["count"], " instruções retidas"],
   "a8fcd117cea78144": [["count"], " criptografadas"],
   "bbbe435fa85cb367": "Criptografado de ponta a ponta com a chave de cada máquina. Sincroniza chaves de API e tokens OAuth de provedores, cabeçalhos/env e logins OAuth de MCP, tokens de controle de versão e chaves de voz. Logins da Claude CLI permanecem no chaveiro do sistema.",
   "090209815d74f169": "Máquinas neste perfil",
@@ -25796,6 +25825,11 @@
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
   "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "4664bc74668eba7f": "Pergunta",
+  "495fcf43280549d1": [["provider"], " precisa de uma resposta"],
+  "f2491d1cd8ba6272": "O agente precisa de uma resposta",
+  "36cb362e5532a52c": "Desativar a barra lateral sem graça",
+  "2538540e3b2f58ed": "Ativar a barra lateral sem graça",
   "f123603fdca4349c": "Verificações falhando",
   "f73f0112ae73e143": "Sua revisão",
   "a96d64f451f486ff": "Verificações em execução",

@@ -731,4 +731,155 @@ describe("liveThoughtSteps", () => {
       startIndex: 4_998,
     });
   });
+
+  it("splits numbered lists cleanly and keeps abbreviations like e.g. intact", () => {
+    const numbered = [
+      "1. Inspect the projection store (e.g. threadHistoryPaging.ts).",
+      "2. Compare i.e. upstream vs. downstream behavior.",
+      "3) Update the client gap controls.",
+    ].join("\n");
+    expect(liveThoughtSteps(numbered, 3)).toEqual({
+      steps: [
+        "Inspect the projection store (e.g. threadHistoryPaging.ts).",
+        "Compare i.e. upstream vs. downstream behavior.",
+        "Update the client gap controls.",
+      ],
+      hiddenCount: 0,
+      startIndex: 0,
+    });
+    expect(
+      liveThoughtLine("```ts\nconst ignored = 1;\n```\nCheck e.g. **presentation.ts** next. Done."),
+    ).toBe("Check e.g. presentation.ts next.");
+    expect(liveThoughtLine("The count went to 12. Next step.")).toBe("The count went to 12.");
+    expect(liveThoughtLine("Found issue 123. Check the fix.")).toBe("Found issue 123.");
+    expect(liveThoughtLine("No. Let me check again.")).toBe("No.");
+    expect(liveThoughtLine("See No. 42 in the table. Then update.")).toBe(
+      "See No. 42 in the table.",
+    );
+    expect(liveThoughtLine("1. First step. Next.")).toBe("First step.");
+  });
+});
+
+describe("resolveWorkEntryToolPresentation for run_code PR outcomes", () => {
+  const makeRunCodeEntry = (input: {
+    actions: ReadonlyArray<{ readonly kind: "oni_op"; readonly op: string; readonly tool: string }>;
+    output: unknown;
+    explicitTitle?: boolean;
+  }): WorkLogPresentationEntry => {
+    const item: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }> = {
+      id: TurnItemId.make("rc-pr"),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-12-15T00:00:00.000Z"),
+      type: "dynamic_tool",
+      toolName: "mcp__onicode__run_code",
+      input: { code: "// pr op" },
+      output: input.output,
+      codeModeSummary: {
+        actions: input.actions,
+        totalActions: input.actions.length,
+        ...(input.explicitTitle ? { explicitTitle: true } : {}),
+      },
+    };
+    return {
+      id: "rc-pr",
+      createdAt: "2026-12-15T00:00:00.000Z",
+      label: "Ran script",
+      tone: "tool",
+      toolLifecycleStatus: "completed",
+      structuredPayload: item,
+    };
+  };
+
+  const resolve: M = (value) => mFallback(value);
+
+  it("applies PR create, close, reopen, and auto-merge outcomes from recorded effects", () => {
+    const existingPr = makeRunCodeEntry({
+      actions: [{ kind: "oni_op", op: "oni.pullRequests.create", tool: "pull_request_create" }],
+      output: {
+        ok: true,
+        execId: "exec-1",
+        status: "completed",
+        text: "{}",
+        effects: { prOutcome: { op: "oni.pullRequests.create", created: false } },
+      },
+    });
+    expect(resolveWorkEntryToolPresentation(existingPr, "completed", resolve)?.displayName).toBe(
+      "Found 1 open pull request",
+    );
+
+    const closedPr = makeRunCodeEntry({
+      actions: [{ kind: "oni_op", op: "oni.pullRequests.update", tool: "pull_request_update" }],
+      output: {
+        ok: true,
+        execId: "exec-2",
+        status: "completed",
+        text: "{}",
+        effects: { prOutcome: { op: "oni.pullRequests.update", state: "closed" } },
+      },
+    });
+    expect(resolveWorkEntryToolPresentation(closedPr, "completed", resolve)?.displayName).toBe(
+      "Closed a pull request",
+    );
+
+    const reopenedPr = makeRunCodeEntry({
+      actions: [{ kind: "oni_op", op: "oni.pullRequests.update", tool: "pull_request_update" }],
+      output: {
+        ok: true,
+        execId: "exec-3",
+        status: "completed",
+        text: "{}",
+        effects: { prOutcome: { op: "oni.pullRequests.update", state: "open" } },
+      },
+    });
+    expect(resolveWorkEntryToolPresentation(reopenedPr, "completed", resolve)?.displayName).toBe(
+      "Reopened a pull request",
+    );
+
+    // Editing title then reading an open PR must not be mislabeled as reopening.
+    const editedThenRead = makeRunCodeEntry({
+      actions: [
+        { kind: "oni_op", op: "oni.pullRequests.update", tool: "pull_request_update" },
+        { kind: "oni_op", op: "oni.pullRequests.read", tool: "pull_request_read" },
+      ],
+      output: {
+        ok: true,
+        execId: "exec-4",
+        status: "completed",
+        text: JSON.stringify({ state: "open" }),
+        effects: { prOutcome: { op: "oni.pullRequests.update" } },
+      },
+    });
+    expect(
+      resolveWorkEntryToolPresentation(editedThenRead, "completed", resolve)?.displayName,
+    ).not.toBe("Reopened a pull request");
+
+    // Closing a PR and then reading a thread keeps the multi-action label rather than hiding the second action.
+    const closedThenRead = makeRunCodeEntry({
+      actions: [
+        { kind: "oni_op", op: "oni.pullRequests.update", tool: "pull_request_update" },
+        { kind: "oni_op", op: "oni.threads.read", tool: "oni_thread_read" },
+      ],
+      output: {
+        ok: true,
+        execId: "exec-5",
+        status: "completed",
+        text: "{}",
+        effects: { prOutcome: { op: "oni.pullRequests.update", state: "closed" } },
+      },
+    });
+    expect(
+      resolveWorkEntryToolPresentation(closedThenRead, "completed", resolve)?.displayName,
+    ).not.toBe("Closed a pull request");
+  });
 });

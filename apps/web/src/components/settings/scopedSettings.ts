@@ -13,11 +13,14 @@ import {
   type ProjectId,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
+  SERVER_SETTINGS_PATCH_TARGET_KEYS,
   SERVER_SETTINGS_SYNC,
   ServerSettings,
+  serverSettingsKeysForPatch,
   type OniProjectFile,
   type ServerSettingsPatch,
 } from "@onicode/contracts";
+import { hasMachineOverrideForServerKeys } from "@onicode/client-runtime/state/profileSyncHealth";
 import { filterLegacySharedSettingsTargets } from "@onicode/client-runtime/state/shared-settings";
 import type { EnvironmentConnectionPhase } from "@onicode/client-runtime/connection";
 import { resolveServerBackgroundActivitySettings } from "@onicode/shared/backgroundActivitySettings";
@@ -57,7 +60,10 @@ interface ScopedSettingsEnvironment {
   } | null;
 }
 
-const SERVER_KEYS = new Set<string>(Object.keys(ServerSettings.fields));
+const SERVER_KEYS = new Set<string>([
+  ...Object.keys(ServerSettings.fields),
+  ...Object.keys(SERVER_SETTINGS_PATCH_TARGET_KEYS),
+]);
 const CLIENT_KEYS = new Set<string>(Object.keys(ClientSettingsSchema.fields));
 const PROJECT_SCOPED_KEYS = new Set<string>(PROJECT_SCOPED_SERVER_SETTING_KEYS);
 
@@ -462,10 +468,14 @@ export function planScopedSettingsPatch(
             )
         : scope.kind === "all" || scope.kind === "environment"
           ? (() => {
+              const targetServerKeys = Array.from(serverSettingsKeysForPatch(serverPatch));
+              const effectiveServerKeys =
+                targetServerKeys.length > 0 ? targetServerKeys : serverKeys;
               const allSharedKeys =
                 scope.kind === "all" &&
                 options?.profileIdByEnvironment !== undefined &&
-                serverKeys.every(
+                effectiveServerKeys.length > 0 &&
+                effectiveServerKeys.every(
                   (key) =>
                     Object.hasOwn(SERVER_SETTINGS_SYNC, key) &&
                     SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared",
@@ -480,7 +490,8 @@ export function planScopedSettingsPatch(
                     const hasOverrideForPatch = (envId: EnvironmentId) => {
                       const set = overridesByEnv?.get(envId);
                       return (
-                        set !== undefined && serverKeys.some((key) => set.has(`settings/${key}`))
+                        set !== undefined &&
+                        hasMachineOverrideForServerKeys(set, effectiveServerKeys)
                       );
                     };
                     const score = (env: ScopedSettingsEnvironment) =>

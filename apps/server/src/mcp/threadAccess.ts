@@ -406,8 +406,13 @@ export const MAX_WAIT_TIMEOUT_MS = 45_000;
 
 export const validateThreadWaitTimeoutMs = (
   timeoutMs: number | undefined,
-): Effect.Effect<number, OrchestratorMcpFailure> => {
-  if (timeoutMs === undefined) return Effect.succeed(DEFAULT_WAIT_TIMEOUT_MS);
+): Effect.Effect<
+  { readonly timeoutMs: number; readonly clamped: boolean },
+  OrchestratorMcpFailure
+> => {
+  if (timeoutMs === undefined) {
+    return Effect.succeed({ timeoutMs: DEFAULT_WAIT_TIMEOUT_MS, clamped: false });
+  }
   if (!Number.isFinite(timeoutMs) || timeoutMs < 1) {
     return Effect.fail(
       new OrchestratorMcpFailure({
@@ -417,14 +422,9 @@ export const validateThreadWaitTimeoutMs = (
     );
   }
   if (timeoutMs > MAX_WAIT_TIMEOUT_MS) {
-    return Effect.fail(
-      new OrchestratorMcpFailure({
-        code: "invalid_request",
-        message: `timeoutMs (${timeoutMs}) exceeds the ${MAX_WAIT_TIMEOUT_MS} ms maximum for oni_thread_wait. Pass timeoutMs <= ${MAX_WAIT_TIMEOUT_MS} (default ${DEFAULT_WAIT_TIMEOUT_MS}) and call again on timeout.`,
-      }),
-    );
+    return Effect.succeed({ timeoutMs: MAX_WAIT_TIMEOUT_MS, clamped: true });
   }
-  return Effect.succeed(timeoutMs);
+  return Effect.succeed({ timeoutMs, clamped: false });
 };
 
 export const newCommandId = Effect.fn("mcp.newCommandId")(function* () {

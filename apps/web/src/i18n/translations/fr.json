@@ -7185,6 +7185,8 @@
   "f1a5c9265c6696b0": "Commande refusée",
   "0e2fac3a29f00795": "Commande arrêtée",
   "88a050751d858e0e": "Commande exécutée",
+  "dc3f19f67899c72c": "Pull request fermée",
+  "489e57926f7289af": "Pull request rouverte",
   "7a9c5b35707022e9": [
     [
       "status",
@@ -8342,7 +8344,8 @@
   "43bf8f748f083289": "Activer la zone de travail suivante",
   "b67bb846c01caafa": "Activer la zone de travail précédente",
   "534ca1f3a56c84db": "Ouvrir les paramètres",
-  "e6dd551661925f09": [["profile"], " · ", ["peers"], " connectés"],
+  "682d297e59457ed8": [["profile"], " · ", ["reachable"], "/", ["total"], " machines joignables"],
+  "a0332660060b1512": [["profile"], " · 1 machine"],
   "6417f116a1e36ea4": "Gérer les machines synchronisées et les paramètres du profil",
   "0126f4b43b8300da": "Synchronisation : État",
   "1dcd675544052ac0": "Synchronisation : Examiner les éléments en attente",
@@ -11315,9 +11318,6 @@
   "4840e3c03b2e5103": "Approuver ceci nécessite l’autorisation de gérer les fournisseurs, que cette connexion n’a pas.",
   "6c11f1262e9345cf": "Afficher la question et ses options",
   "8d81f55316b149aa": "Masquer la question et ses options",
-  "4664bc74668eba7f": "Question",
-  "495fcf43280549d1": [["provider"], " attend une réponse"],
-  "f2491d1cd8ba6272": "L’agent attend une réponse",
   "2b5e43938bc6c7cf": "Ignorer la question sans répondre",
   "1b88033bee5a9d4e": "Envoi…",
   "90fb00d7799dd2a1": "Envoyer",
@@ -11796,6 +11796,18 @@
   "06eaa31e4413f4f0": "Ouvrir le fil parent",
   "54667f9a590bed16": "Charger les tours précédents",
   "95e434270986b514": "Chargement des tours précédents…",
+  "5ffc4fbf82221159": "Chargement des étapes précédentes…",
+  "8f0ba2a9006752d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Charger ", ["count"], " étape précédente de ce tour"],
+        "other": ["Charger ", ["count"], " étapes précédentes de ce tour"]
+      }
+    ]
+  ],
+  "faf4bed70a8798c5": "Charger les étapes précédentes de ce tour",
   "d4f75b155683fe16": "Chargement des tours ignorés…",
   "d97ed11658559960": "Charger les tours ignorés",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " jetons"],
@@ -12178,6 +12190,10 @@
   "bfec903268f98568": "en échec",
   "f89100d54ae622a7": "annulé",
   "80c1884a08d542b2": "interrompu",
+  "9f6da3c4955bdd3a": "Non commencé",
+  "8e87a705b94895b2": "En cours",
+  "9770b9ce883cb4ac": "Ignoré",
+  "476178b7a6d8f03b": "Échec",
   "a004925201ea5f96": ["Extrait du terminal, ", ["label"]],
   "5ab46cb99970414f": "Sortie du terminal capturée",
   "557a3ede45db441c": ["Extrait du terminal, ", ["label"], ", expiré"],
@@ -12490,8 +12506,6 @@
   ],
   "159ddd0d146a0f22": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit. Cliquez pour arrêter.",
   "1cbc8b5db51b4c77": "Fusionner",
-  "9f6da3c4955bdd3a": "Non commencé",
-  "8e87a705b94895b2": "En cours",
   "923f23c203c37117": "Tâches",
   "4cfac1a091aae90a": "Tout est terminé",
   "89ff0ce41685e2e8": ["Replier les tâches, ", ["done"], " sur ", ["total"], " terminées"],
@@ -13150,6 +13164,18 @@
   "46f3ce2313cc1fbf": "Associer au fil",
   "3891abbe6d922b98": "Dissocier du fil",
   "01f7169b86ed1667": "Approbation d’une modification des instructions",
+  "9d215baa73f22369": [
+    "Modifier vos instructions synchronisées sur toutes vos machines (via ",
+    ["environment"],
+    ") ?"
+  ],
+  "686d38f95ec38d77": "Modifier vos instructions synchronisées sur toutes vos machines ?",
+  "c91b372b597bc44d": "Modifier vos instructions de dépôt synchronisées sur toutes vos machines ?",
+  "39fddc8bec6890ed": [
+    "Modifier vos instructions de dépôt synchronisées pour ",
+    ["project"],
+    " sur toutes vos machines ?"
+  ],
   "3645a1cab6073fae": [
     "Modifier vos instructions pour tous les projets sur ",
     ["environment"],
@@ -19217,8 +19243,6 @@
   "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez.",
   "9d32746c0e493ffb": "Bêta",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
-  "36cb362e5532a52c": "Désactiver la barre latérale classique",
-  "2538540e3b2f58ed": "Activer la barre latérale classique",
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "2f50aa20dc2b1bf0": "Groupes de fils",
   "d15c3375b72fa1de": "Afficher les fils des dossiers sur deux lignes : le titre, puis les éléments que vous placez sur la carte de fil de la barre latérale dans Apparence.",
@@ -22933,7 +22957,7 @@
   "b9335af9a76bb439": [["reachable"], "/", ["total"], " machines joignables"],
   "062d35b77066ccc5": "1 machine",
   "1e09bda1a46f3985": "Couverture de synchronisation",
-  "a0e0096977bb9611": [
+  "c6e165122cae340f": [
     ["bound"],
     " sur ",
     ["totalRepos"],
@@ -22941,10 +22965,15 @@
     ["synced"],
     " sur ",
     ["totalNotes"],
-    " notes synchronisées"
+    " notes synchronisées · ",
+    ["syncedInstructions"],
+    " sur ",
+    ["totalInstructions"],
+    " instructions synchronisées"
   ],
   "d83089669a5cd9ca": [["count"], " distant modifié"],
-  "8b276c8eecc61ac3": [["count"], " en attente"],
+  "60159d7e799bf746": [["count"], " notes en attente"],
+  "92e642e8d5f339e5": [["count"], " instructions en attente"],
   "a8fcd117cea78144": [["count"], " chiffrés"],
   "bbbe435fa85cb367": "Chiffré de bout en bout avec la clé de chaque machine. Synchronise les clés API et jetons OAuth des fournisseurs, en-têtes/env et connexions OAuth MCP, jetons Git et clés vocales. Les connexions Claude CLI restent dans le trousseau système de chaque machine.",
   "090209815d74f169": "Machines dans ce profil",
@@ -25919,6 +25948,11 @@
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
   "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "4664bc74668eba7f": "Question",
+  "495fcf43280549d1": [["provider"], " attend une réponse"],
+  "f2491d1cd8ba6272": "L’agent attend une réponse",
+  "36cb362e5532a52c": "Désactiver la barre latérale classique",
+  "2538540e3b2f58ed": "Activer la barre latérale classique",
   "f123603fdca4349c": "Vérifications en échec",
   "f73f0112ae73e143": "Votre revue",
   "a96d64f451f486ff": "Vérifications en cours",

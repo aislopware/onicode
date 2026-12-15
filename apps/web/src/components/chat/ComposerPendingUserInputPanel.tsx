@@ -344,7 +344,10 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 const content = (
                   <>
                     {index < 9 ? (
-                      <span className="flex h-5 min-w-5 shrink-0 items-center justify-center">
+                      <span
+                        aria-hidden
+                        className="flex h-5 min-w-5 shrink-0 items-center justify-center"
+                      >
                         <Kbd>{`${shortcutBadgePrefix}${index + 1}`}</Kbd>
                       </span>
                     ) : null}

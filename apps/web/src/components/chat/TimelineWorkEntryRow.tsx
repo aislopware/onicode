@@ -14,6 +14,7 @@ import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
 import { notificationChildThreadId } from "@onicode/client-runtime/state/thread-execution";
+import { resolveTaskStepDisplayState } from "@onicode/client-runtime/state/task-list";
 import {
   resolveViewedImageAsset,
   threadReadSentence,
@@ -333,7 +334,7 @@ function ReasoningTraceEntry({
     <>
       {text ? (
         <ChatMarkdown
-          className="text-ui leading-relaxed text-secondary-label [&_p]:my-1.5 [&_strong]:font-medium [&_strong]:text-foreground/85"
+          className="reasoning-markdown text-ui text-secondary-label"
           text={text}
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
@@ -441,7 +442,7 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
   const anyStreaming = entries.some(isStreaming);
   const traceKey = entries[0]?.id ?? "";
 
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- smoothly unfolds expanded trace height on first reveal without replaying on virtualized remounts or clipping live streams
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- compositor-only reveal on first mount without replaying on virtualized remounts or animating layout height
   useLayoutEffect(() => {
     const alreadyRevealed = markReasoningTraceRevealed(traceKey);
     if (alreadyRevealed) return;
@@ -454,33 +455,18 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
     ) {
       return;
     }
-    if (anyStreaming) {
-      const anim = el.animate([{ opacity: 0 }, { opacity: 1 }], {
-        duration: 180,
-        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-      });
-      return () => {
-        anim.cancel();
-      };
-    }
-    const targetHeight = el.offsetHeight;
-    if (targetHeight <= 0) return;
-    el.style.overflow = "hidden";
-    const anim = el.animate(
-      [
-        { height: "0px", opacity: 0 },
-        { height: `${targetHeight}px`, opacity: 1 },
-      ],
-      { duration: 240, easing: "cubic-bezier(0.19, 1, 0.22, 1)" },
-    );
-    const cleanup = () => {
-      el.style.overflow = "";
-    };
-    anim.onfinish = cleanup;
-    anim.oncancel = cleanup;
+    const keyframes: Keyframe[] = anyStreaming
+      ? [{ opacity: 0 }, { opacity: 1 }]
+      : [
+          { opacity: 0, transform: "translateY(-4px)" },
+          { opacity: 1, transform: "translateY(0)" },
+        ];
+    const anim = el.animate(keyframes, {
+      duration: 180,
+      easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+    });
     return () => {
       anim.cancel();
-      cleanup();
     };
   }, [anyStreaming, traceKey]);
 
@@ -981,6 +967,53 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                         : thoughtPreviewMarkdown(gt`Thought`)
                     }
                   />
+                ) : item?.type === "todo_list" ? (
+                  (() => {
+                    const todoTotal = item.steps.length;
+                    const todoDone = item.steps.filter(
+                      (step) => step.status === "completed",
+                    ).length;
+                    const todoHasFailure = item.steps.some(
+                      (step) => resolveTaskStepDisplayState(step) === "failed",
+                    );
+                    const todoCurrent =
+                      item.steps.find((step) => step.status === "running") ??
+                      item.steps.find((step) => step.status === "pending");
+                    return (
+                      <span className="inline-flex max-w-full min-w-0 items-baseline gap-1.5">
+                        <span className="shrink-0 text-secondary-label">{gt`Tasks`}</span>
+                        <span
+                          className={cn(
+                            "shrink-0 text-xs tabular-nums",
+                            todoHasFailure
+                              ? "text-destructive"
+                              : todoDone === todoTotal && todoTotal > 0
+                                ? "text-success-foreground"
+                                : "text-muted-foreground",
+                          )}
+                        >
+                          {todoDone}/{todoTotal}
+                        </span>
+                        {!expanded && todoTotal > 0 ? (
+                          <>
+                            <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">
+                              ·
+                            </span>
+                            <span
+                              className={cn(
+                                "min-w-0 truncate",
+                                todoCurrent?.status === "running"
+                                  ? "text-foreground/90"
+                                  : "text-muted-foreground",
+                              )}
+                            >
+                              {todoCurrent?.text ?? gt`All done`}
+                            </span>
+                          </>
+                        ) : null}
+                      </span>
+                    );
+                  })()
                 ) : threadLabel ? (
                   <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
                 ) : (

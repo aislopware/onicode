@@ -762,9 +762,24 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
 
     it.effect("excludes the .git file of a linked worktree or submodule", () =>
       Effect.gen(function* () {
-        const cwd = yield* makeTempDir({ prefix: "onicode-workspace-gitfile-" });
+        const origin = yield* makeTempDir({
+          prefix: "onicode-workspace-gitfile-origin-",
+          git: true,
+        });
+        const worktreeParent = yield* makeTempDir({ prefix: "onicode-workspace-gitfile-" });
         const gitDirs = yield* makeTempDir({ prefix: "onicode-workspace-gitdirs-" });
-        yield* git(cwd, ["init", `--separate-git-dir=${gitDirs}/root`]);
+        const path = yield* Path.Path;
+        const env = {
+          GIT_AUTHOR_NAME: "Test",
+          GIT_AUTHOR_EMAIL: "test@example.com",
+          GIT_COMMITTER_NAME: "Test",
+          GIT_COMMITTER_EMAIL: "test@example.com",
+        };
+        yield* writeTextFile(origin, "README.md", "hello\n");
+        yield* git(origin, ["add", "README.md"]);
+        yield* git(origin, ["commit", "-m", "init"], env);
+        const cwd = path.join(worktreeParent, "linked");
+        yield* git(origin, ["worktree", "add", "-b", "linked", cwd]);
         yield* git(cwd, ["init", `--separate-git-dir=${gitDirs}/sub`, "vendor/sub"]);
         yield* writeTextFile(cwd, ".gitmodules", "");
         yield* writeTextFile(cwd, "vendor/sub/lib.ts", "export {};");
@@ -960,7 +975,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "onicode-workspace-worktree-", git: true });
         const env = {
-          ...process.env,
           GIT_AUTHOR_NAME: "Test",
           GIT_AUTHOR_EMAIL: "test@example.com",
           GIT_COMMITTER_NAME: "Test",
@@ -1052,8 +1066,10 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         yield* writeTextFile(cwd, "src/index.ts", "export {};");
+        yield* writeTextFile(cwd, "src/deep/child.ts", "export {};");
         yield* fileSystem.symlink("src/index.ts", path.join(cwd, "index-link.ts"));
         yield* fileSystem.symlink("index.ts", path.join(cwd, "src/nested-link.ts"));
+        yield* fileSystem.symlink("child.ts", path.join(cwd, "src/deep/deep-link.ts"));
         const longLink = `${"a".repeat(200)}.md`;
         yield* fileSystem.symlink("src/index.ts", path.join(cwd, longLink));
         yield* writeTextFile(cwd, "keep.txt", "");
@@ -1064,17 +1080,38 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
 
         expect(yield* search("*.ts")).toEqual([
           "index-link.ts",
+          "src/deep/child.ts",
+          "src/deep/deep-link.ts",
           "src/index.ts",
           "src/nested-link.ts",
         ]);
         expect(yield* search("**/nested-link.ts")).toEqual(["src/nested-link.ts"]);
+        expect(yield* search("nested-*")).toEqual(["src/nested-link.ts"]);
+        expect(yield* search("*.ts !nested-*")).toEqual([
+          "index-link.ts",
+          "src/deep/child.ts",
+          "src/deep/deep-link.ts",
+          "src/index.ts",
+        ]);
+        expect(yield* search("*src*")).toEqual([]);
+        expect(yield* search("src/*")).toEqual(["src/index.ts", "src/nested-link.ts"]);
+        expect(yield* search("src/**")).toEqual([
+          "src/deep/child.ts",
+          "src/deep/deep-link.ts",
+          "src/index.ts",
+          "src/nested-link.ts",
+        ]);
         expect(yield* search("*.ts !/src/")).toEqual(["index-link.ts"]);
         expect(yield* search("*.{ts}")).toContain("index-link.ts");
         expect(yield* search("*.ts !src/nested-link.ts")).toEqual([
           "index-link.ts",
+          "src/deep/child.ts",
+          "src/deep/deep-link.ts",
           "src/index.ts",
         ]);
         expect(yield* search("*.ts !{i,q}{n,q}{d,q}{e,q}{x,q}{-,q}{l,q}*")).toEqual([
+          "src/deep/child.ts",
+          "src/deep/deep-link.ts",
           "src/index.ts",
           "src/nested-link.ts",
         ]);

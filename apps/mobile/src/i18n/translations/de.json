@@ -7200,6 +7200,8 @@
   "f1a5c9265c6696b0": "Befehl abgelehnt",
   "0e2fac3a29f00795": "Befehl gestoppt",
   "88a050751d858e0e": "Befehl ausgeführt",
+  "dc3f19f67899c72c": "Pull Request geschlossen",
+  "489e57926f7289af": "Pull Request wieder geöffnet",
   "7a9c5b35707022e9": [
     [
       "status",
@@ -7979,7 +7981,8 @@
   "804788512db53b4b": [["target"], " verknüpfen"],
   "3731506899160dae": "Tool-Aufruf",
   "16f96e4020f1904a": "Vorgeschlagener Plan",
-  "91fd96002f12aebc": "Plan aktualisiert",
+  "9d13b8d79d337e93": ["Aufgaben ", ["done"], "/", ["total"], " · ", ["current"]],
+  "3eea9d71e49b0c3f": ["Aufgaben ", ["done"], "/", ["total"]],
   "dcd6d2153897f9d9": "Benutzernachricht",
   "f43267cdde770d6a": "Assistentennachricht",
   "9e04b82c3fc2dbe5": [
@@ -7992,7 +7995,6 @@
       }
     ]
   ],
-  "1b8bff3c6b607a41": [["completed"], "/", ["total"], " abgeschlossen"],
   "765df8cc0e8f9ddd": "Dateiänderung",
   "91c3bfc16eff1f65": "Dateisuche",
   "eb3d2650a8b6632a": "Websuche",
@@ -13054,7 +13056,8 @@
   "951217d1dad24180": "Gegenseitiger Entfernungskonflikt",
   "0934582aa2da8be9": "Doppeltes Replikat erkannt",
   "5d91deb6e6c5cb88": "Bereit",
-  "bc8a80b073b7c898": "Synchronisiert",
+  "b0448bb421176d00": ["Synchronisiert · ", ["count"], " Geräte"],
+  "82de051b3539149b": [["reachable"], "/", ["total"], " erreichbar"],
   "631361fd3c8e6929": "Wartet auf Peer",
   "3af997dd5e9d4fd5": [
     [
@@ -13103,6 +13106,9 @@
   "26ae99e654c28a70": "Dieser Rechner",
   "38e3dd905a62005d": "Immer aktiv",
   "b700919b0b439148": "Online",
+  "968bc154dca86a5b": "Über Relay",
+  "6a83528b6d58fdf6": "Über App",
+  "a3774a17a70ddeed": "Kürzlich synchronisiert",
   "63017a5a1c6eb4e8": "Offline",
   "0e36a73f51f30816": "Strittig",
   "956adcc722552806": "Entfernt",
@@ -14408,6 +14414,18 @@
   "47e42d183b693f86": "Einmal erlauben",
   "24f078c46b1fd531": "Für die Sitzung erlauben",
   "92c2bd8b839ab9ac": "Ablehnen",
+  "7c7ed449fe05e981": [
+    "Ihre synchronisierten Anweisungen auf allen Geräten ändern (über ",
+    ["environment"],
+    ")"
+  ],
+  "3bc0cc77924498e5": "Ihre synchronisierten Anweisungen auf allen Geräten ändern",
+  "d3af5123613e3c45": "Ihre synchronisierten Repository-Anweisungen auf allen Geräten ändern",
+  "861bd9410893f50e": [
+    "Ihre synchronisierten Repository-Anweisungen für ",
+    ["project"],
+    " auf allen Geräten ändern"
+  ],
   "b70c4454e81d7ad2": ["Deine Anweisungen für alle Projekte auf ", ["environment"], " ändern"],
   "069ee2ef41ca8cc6": ["Deine Anweisungen für dieses Projekt auf ", ["environment"], " ändern"],
   "3cbd67047b01afc9": ["Deine Anweisungen für ", ["project"], " auf ", ["environment"], " ändern"],
@@ -14589,22 +14607,16 @@
       "v": "v"
     }
   ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " läuft"],
-        "other": [["count"], " laufen"]
-      }
-    ]
-  ],
+  "9f6da3c4955bdd3a": "Nicht begonnen",
+  "9770b9ce883cb4ac": "Übersprungen",
+  "476178b7a6d8f03b": "Fehlgeschlagen",
   "721cb639ea5ceb9c": "Vom Anbieter verwalteter Agent. Seine Arbeit erscheint im Transkript.",
   "80c7d5ba3fa1bc47": "Öffnet den Thread dieses Agenten",
   "1d6d80b2f96bbc4e": [
     "Öffnet eine schreibgeschützte Ansicht des Threads dieses Agenten auf ",
     ["label"]
   ],
+  "108c174a1f6cdac6": "Agenten konnten nicht geladen werden",
   "2a61b633ec5035a5": "Noch keine Agenten",
   "f633934087f0e639": "Angeheftet",
   "ea787f86d6102a07": "Aktiv",
@@ -14793,6 +14805,18 @@
   "e068ab7312d3a55a": "Kontextübergabe ausstehend",
   "6852a074969dc277": "Noch keine Unterhaltung",
   "6b6c65f2ed1d5b86": "Bitte den Agenten, das Repository zu untersuchen, einen Befehl auszuführen oder den aktiven Thread fortzusetzen.",
+  "5ffc4fbf82221159": "Frühere Schritte werden geladen…",
+  "8f0ba2a9006752d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " früheren Schritt in dieser Runde laden"],
+        "other": ["", ["count"], " frühere Schritte in dieser Runde laden"]
+      }
+    ]
+  ],
+  "faf4bed70a8798c5": "Frühere Schritte in dieser Runde laden",
   "0eacc25529bfcee6": "Übersprungene Aktivität wird geladen…",
   "b305d7ec9afe74c5": "Übersprungene Aktivität laden",
   "c00fece8b9e39d92": "Frühere Aktivität wird geladen…",
@@ -14908,6 +14932,8 @@
   "f174b5d3c91658f9": "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
   "a87c05459518cd4a": "Auf diesem Gerät wartet noch eine Nachricht auf den Versand. Sende oder verwirf sie zuerst.",
   "7fa8a4d836b4d075": "Dieser Rechner hat keine verknüpften Rechner. Verknüpfe einen in den Einstellungen der Desktop- oder Web-App.",
+  "3420576fad8b8416": "Agenten schließen",
+  "6f85c9695b17c08a": "Agenten öffnen",
   "195408eb265c7db4": "Dateien schließen",
   "5f0a36b3db7db055": "Dateien öffnen",
   "e24e37b097fc521a": ["In ", ["editor"], " öffnen"],
@@ -15000,7 +15026,6 @@
   "9ebb6f7648b9bd30": "Eingereiht",
   "2ef0a0cae25e2ffd": "Warteschlange pausiert",
   "62180f6d3648fd2f": "Keine wartenden Nachrichten in dieser Warteschlange.",
-  "f3867dc4375508d8": "Side chats",
   "93588122692ad0be": "Thread wird geöffnet…",
   "9950fe1527269349": "Umgebung nicht hinzugefügt",
   "1ff116090cdf42cb": "Füge sie hinzu, um diesen Thread zu öffnen.",
@@ -15040,26 +15065,24 @@
   ],
   "de533f3b7a625f7b": "Modell nicht verfügbar",
   "a7a253c5faa4cd0d": "Richte diesen Anbieter im Web oder auf dem Desktop ein oder wähle ein anderes Modell.",
+  "3affeaee1763fbcb": "Favorites",
   "5b0fafedfe294202": "Account",
   "e29e9bdea318f13b": "Auto",
+  "9102cb0042528fe0": "Runtime",
+  "645c4ef157beeaf7": "Modelle konnten nicht aktualisiert werden",
+  "7aad45683a1c4096": "Keine Lieblingsmodelle",
+  "64f1aeaf473ec492": "Keine passenden Modelle",
+  "d6fc8b1c41dc890e": "Keine verfügbaren Modelle",
   "8f650c2c0ab967fd": "Reasoning wird per Prompt gesteuert",
   "0492d000917ad57f": "Dein Prompt enthält „ultrathink“ im Text. Entferne es, um diese Option zu ändern.",
-  "9102cb0042528fe0": "Runtime",
-  "3affeaee1763fbcb": "Favorites",
-  "645c4ef157beeaf7": "Modelle konnten nicht aktualisiert werden",
-  "7c8d8879807f87f4": "Show less",
-  "31339673e5f0d894": "Show more",
-  "64f1aeaf473ec492": "Keine passenden Modelle",
-  "7aad45683a1c4096": "Keine Lieblingsmodelle",
-  "d6fc8b1c41dc890e": "Keine verfügbaren Modelle",
   "c5d0d5f1f2266b17": "Modell suchen",
+  "cd31d4062208981f": "Alle Anbieter",
   "7e1628e78b2e4870": "Optionen",
   "33b3a991b631fde5": ["Nebenchat ", ["title"], " öffnen"],
   "fb66d39aaa1fec32": ["Nebenchat ", ["title"], " öffnen, Genehmigung erforderlich"],
   "3ed6c4abd72e6b31": ["Nebenchat ", ["title"], " öffnen, Eingabe erforderlich"],
   "45c215da3febd92d": "Nebenchat löschen",
   "0393de22f4c75ab3": "Nebenchats",
-  "915c92ecde05b381": "Ausstehend",
   "89ff0ce41685e2e8": ["Aufgaben einklappen, ", ["done"], " von ", ["total"], " erledigt"],
   "fded5ecafb4a8e2c": ["Aufgaben ausklappen, ", ["done"], " von ", ["total"], " erledigt"],
   "923f23c203c37117": "Aufgaben",
@@ -15900,7 +15923,6 @@
   "ee01a488c3181a26": "Nutzung wird geladen…",
   "76e9afff0ee7238b": "Nutzung wird aktualisiert…",
   "ce252445ae0cc578": "Nutzung ist aktuell",
-  "cd31d4062208981f": "Alle Anbieter",
   "a271445be61b4592": "Nutzungsumgebungen filtern",
   "85cec19205032d9a": "Nutzung",
   "7c77c69eb7aa0d05": "Verbinde eine Umgebung, um die Nutzung zu sehen.",
@@ -16616,6 +16638,9 @@
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool-Aufrufe im Chat",
   "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
+  "f3867dc4375508d8": "Side chats",
+  "7c8d8879807f87f4": "Show less",
+  "31339673e5f0d894": "Show more",
   "df402692553d8fd4": "Sonstige Ausgabe",
   "9f93cd2411723c4a": "Halte einen Thread gedrückt. Wähle „Mehr“ → „Zu Gruppe hinzufügen“ oder bei gruppierten Threads „Mehr“ → „Gruppe“. Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",
   "3842b7c563d94e76": "Halte einen Thread gedrückt. Wähle unter „Mehr“ (ggf. „Organisieren“) „Zu Gruppe hinzufügen“ oder „In Gruppe verschieben“. Forks und vom Agenten gestartete Threads kommen automatisch dazu. Subagenten bleiben getrennt.",

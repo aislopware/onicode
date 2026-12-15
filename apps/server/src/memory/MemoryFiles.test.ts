@@ -19,6 +19,8 @@ import {
   serializeRevision,
   TURN_INDEX_FACT_MAX_BYTES,
   TURN_INDEX_FACT_MAX_LINES,
+  TURN_INDEX_PREF_MAX_BYTES,
+  TURN_INDEX_PREF_MAX_LINES,
   utcDayKey,
 } from "./MemoryFiles.ts";
 
@@ -314,5 +316,29 @@ describe("MemoryFiles", () => {
     const stats = memoryIndexStats("This repository (acme/app)", repoFacts, globalFacts);
     expect(stats.omitted).toBe(0);
     expect(stats.compacted).toBe(true);
+  });
+
+  it("caps preference lines/bytes so abundant preferences never starve project facts", () => {
+    const manyRepoPrefs = Array.from({ length: 140 }, (_, i) =>
+      makeNote(`repo-pref-${i}`, "feedback", i, "Standing preference rule for this repository"),
+    );
+    const repoFacts = Array.from({ length: 4 }, (_, i) =>
+      makeNote(`important-fact-${i}`, "project", i, "Critical architecture fact"),
+    );
+    const built = buildTurnMemoryIndex(
+      "This repository (acme/app)",
+      [...manyRepoPrefs, ...repoFacts],
+      [],
+    );
+    expect(built.repoOmitted).toBeGreaterThan(0);
+    expect(built.body).toContain("(important-fact-3.md)");
+    expect(built.body).toContain("(important-fact-0.md)");
+    expect(built.partBytes.preferences).toBeLessThanOrEqual(TURN_INDEX_PREF_MAX_BYTES);
+    expect(
+      built.body.split("\n").filter((line) => line.includes("(feedback)")).length,
+    ).toBeLessThanOrEqual(TURN_INDEX_PREF_MAX_LINES);
+    expect(built.partBytes.facts).toBeGreaterThan(0);
+    expect(built.bytes).toBeLessThanOrEqual(MEMORY_INDEX_MAX_BYTES);
+    expect(built.body.split("\n").length).toBeLessThanOrEqual(MEMORY_INDEX_MAX_LINES);
   });
 });

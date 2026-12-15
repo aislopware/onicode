@@ -1368,3 +1368,81 @@ it.effect(
       assert.strictEqual(compactedNormally.chunksWritten, 1);
     }).pipe(Effect.provide(Layer.merge(layerTest, ServerSettings.layerTest()))),
 );
+
+it.effect(
+  "prunes v1 thread events and receipts for migrated v2 threads without a legacy_imports row while keeping pending imports and v1 project events",
+  () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+
+      const migratedThreadId = ThreadId.make("thread:v1-migrated-no-legacy-row");
+      const pendingThreadId = ThreadId.make("thread:v1-pending-transcript");
+      yield* sink.write({
+        events: [
+          {
+            ...threadCreated(makeThread(migratedThreadId, now), now),
+            id: EventId.make("evt:v2:migrated-created"),
+          },
+          {
+            ...threadCreated(makeThread(pendingThreadId, now), now),
+            id: EventId.make("evt:v2:pending-created"),
+          },
+        ],
+      });
+
+      yield* sql`
+        INSERT INTO orchestration_v2_legacy_imports (
+          thread_id, source_updated_at, shell_imported_at, transcript_imported_at,
+          imported_message_count, last_error
+        )
+        VALUES (${pendingThreadId}, ${nowIso}, ${nowIso}, NULL, 0, NULL)
+      `;
+
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type,
+          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+        )
+        VALUES
+          ('evt:v1:migrated', 'thread', ${migratedThreadId}, 1, 'thread.message-appended', ${nowIso}, 'user', '{}', '{}', 1),
+          ('evt:v1:pending', 'thread', ${pendingThreadId}, 1, 'thread.message-appended', ${nowIso}, 'user', '{}', '{}', 1),
+          ('evt:v1:project', 'project', 'project:keep', 1, 'project.created', ${nowIso}, 'user', '{}', '{}', 1)
+      `;
+      yield* sql`
+        INSERT INTO orchestration_command_receipts (
+          command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, command_type
+        )
+        VALUES
+          ('cmd:v1:migrated', 'thread', ${migratedThreadId}, ${nowIso}, 1, 'accepted', 'legacy'),
+          ('cmd:v1:pending', 'thread', ${pendingThreadId}, ${nowIso}, 1, 'accepted', 'legacy')
+      `;
+
+      const result = yield* maintenance.pruneEventStore();
+      assert.strictEqual(result.deletedEventCount, 1);
+      assert.strictEqual(result.deletedReceiptCount, 1);
+
+      const remainingV1Events = yield* sql<{ readonly event_id: string }>`
+        SELECT event_id FROM orchestration_events
+        WHERE application_event_version = 1
+        ORDER BY sequence ASC
+      `;
+      assert.deepStrictEqual(
+        remainingV1Events.map((row) => row.event_id),
+        ["evt:v1:pending", "evt:v1:project"],
+      );
+
+      const remainingReceipts = yield* sql<{ readonly command_id: string }>`
+        SELECT command_id FROM orchestration_command_receipts
+        WHERE command_type = 'legacy'
+        ORDER BY rowid ASC
+      `;
+      assert.deepStrictEqual(
+        remainingReceipts.map((row) => row.command_id),
+        ["cmd:v1:pending"],
+      );
+    }).pipe(Effect.provide(layerTest)),
+);

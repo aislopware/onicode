@@ -4187,3 +4187,227 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
     },
   );
 });
+
+describe("Code Mode delegation deduplication and expanded-fold wake visibility", () => {
+  const threadId = ThreadId.make("thread-cm");
+  const launchRun = RunId.make("run-launch");
+  const wakeRun = RunId.make("run-wake");
+  const at = (sec: number) =>
+    DateTime.makeUnsafe(`2026-12-15T00:00:${String(sec).padStart(2, "0")}Z`);
+  const base = (id: string, runId: RunId, ordinal: number, sec: number) => ({
+    id: TurnItemId.make(id),
+    threadId,
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal,
+    status: "completed" as const,
+    title: null,
+    startedAt: at(sec),
+    completedAt: at(sec),
+    updatedAt: at(sec),
+  });
+  const toProjected = (
+    items: ReadonlyArray<OrchestrationV2TurnItem>,
+  ): OrchestrationV2ProjectedTurnItem[] =>
+    items.map((item, position) => ({
+      position,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+    }));
+
+  it("hides completed onlyDelegation run_code rows when all cards exist, keeps mixed scripts, and reveals wakes on fold expand", () => {
+    const taskA = NodeId.make("node:delegated-task:a");
+    const taskB = NodeId.make("node:delegated-task:b");
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...base("u1", launchRun, 1, 0),
+        type: "user_message",
+        messageId: MessageId.make("u1"),
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+        text: "Audit both modules",
+        attachments: [],
+      },
+      {
+        ...base("rc-only", launchRun, 2, 1),
+        type: "dynamic_tool",
+        toolName: "mcp__onicode__run_code",
+        input: { code: "await oni.tasks.delegate(...)" },
+        codeModeSummary: {
+          actions: [{ kind: "oni_op", op: "oni.tasks.delegate", tool: "delegate_task" }],
+          totalActions: 1,
+        },
+        output: {
+          ok: true,
+          execId: "exec-1",
+          status: "completed",
+          text: "{}",
+          effects: { delegated: [{ taskId: taskA }], onlyDelegation: true },
+        },
+      },
+      {
+        ...base("sub-a", launchRun, 3, 2),
+        type: "subagent",
+        subagentId: taskA,
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        providerInstanceId: ProviderInstanceId.make("claude"),
+        childThreadId: ThreadId.make("child-a"),
+        prompt: "Audit A",
+        result: "A done",
+      },
+      {
+        ...base("rc-mixed", launchRun, 4, 3),
+        type: "dynamic_tool",
+        toolName: "mcp__onicode__run_code",
+        input: { code: "await oni.tasks.delegate(...); await oni.pullRequests.read(...)" },
+        codeModeSummary: {
+          actions: [
+            { kind: "oni_op", op: "oni.tasks.delegate", tool: "delegate_task" },
+            { kind: "oni_op", op: "oni.pullRequests.read", tool: "pull_request_read" },
+          ],
+          totalActions: 2,
+        },
+        output: {
+          ok: true,
+          execId: "exec-2",
+          status: "completed",
+          text: "{}",
+          effects: { delegated: [{ taskId: taskB }] },
+        },
+      },
+      {
+        ...base("sub-b", launchRun, 5, 4),
+        type: "subagent",
+        subagentId: taskB,
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        providerInstanceId: ProviderInstanceId.make("claude"),
+        childThreadId: ThreadId.make("child-b"),
+        prompt: "Audit B",
+        result: "B done",
+      },
+      {
+        ...base("wake-a", wakeRun, 6, 8),
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: [taskA] },
+        outcome: "completed",
+        summary: "Subagent A finished",
+      },
+      {
+        ...base("final", wakeRun, 7, 10),
+        type: "assistant_message",
+        messageId: MessageId.make("final"),
+        text: "All done.",
+        streaming: false,
+      },
+    ];
+
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: toProjected(items),
+      optimisticMessages: [],
+    });
+    const commonArgs = {
+      timelineEntries,
+      latestRun: {
+        runId: wakeRun,
+        status: "completed" as const,
+        startedAt: DateTime.formatIso(at(8)),
+        completedAt: DateTime.formatIso(at(10)),
+      },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    };
+
+    const collapsed = deriveMessagesTimelineRows(commonArgs);
+    expect(collapsed.some((row) => row.id.includes("wake-a"))).toBe(false);
+
+    const expanded = deriveMessagesTimelineRows({
+      ...commonArgs,
+      expandedRunIds: new Set([launchRun]),
+    });
+    const toggleIds = expanded
+      .filter(
+        (row): row is Extract<(typeof expanded)[number], { kind: "work-toggle" }> =>
+          row.kind === "work-toggle",
+      )
+      .map((row) => row.groupId);
+    const fullyExpanded = deriveMessagesTimelineRows({
+      ...commonArgs,
+      expandedRunIds: new Set([launchRun]),
+      expandedWorkGroupIds: new Set(toggleIds),
+    });
+    const allWorkIds = fullyExpanded.flatMap((row) => {
+      if (row.kind === "work") return row.groupedEntries.map((entry) => entry.id);
+      return [row.id];
+    });
+    // Pure delegation run_code row is deduplicated because sub-a card exists in the run.
+    expect(allWorkIds).not.toContain("rc-only");
+    // Mixed script stays visible because it also performed non-delegation work.
+    expect(allWorkIds).toContain("rc-mixed");
+    // Completed delegated-task wake is revealed when the launching fold is expanded (matching mobile).
+    expect(allWorkIds).toContain("wake-a");
+  });
+
+  it("routes a lone settled reasoning item through work-toggle with its duration label", () => {
+    const runId = RunId.make("run-lone-reason");
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...base("u-reason", runId, 1, 0),
+        type: "user_message",
+        messageId: MessageId.make("u-reason"),
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+        text: "Explain the bug",
+        attachments: [],
+      },
+      {
+        ...base("r-lone", runId, 2, 1),
+        startedAt: at(1),
+        completedAt: at(15),
+        updatedAt: at(15),
+        type: "reasoning",
+        text: "Inspecting the state transitions carefully.",
+        streaming: false,
+      },
+      {
+        ...base("a-reason", runId, 3, 16),
+        type: "assistant_message",
+        messageId: MessageId.make("a-reason"),
+        text: "Here is the root cause.",
+        streaming: false,
+      },
+    ];
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: toProjected(items),
+      optimisticMessages: [],
+    });
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries,
+      latestRun: {
+        runId,
+        status: "completed",
+        startedAt: DateTime.formatIso(at(0)),
+        completedAt: DateTime.formatIso(at(16)),
+      },
+      expandedRunIds: new Set([runId]),
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(rows.find((row) => row.kind === "work-toggle")).toMatchObject({
+      kind: "work-toggle",
+      summaryKind: "reasoning",
+      summary: "Thought for 14s",
+    });
+  });
+});

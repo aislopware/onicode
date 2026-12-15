@@ -675,11 +675,11 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
           Effect.scoped,
           Effect.orElseSucceed(() => false),
         );
+    const isSamePin = (daemon: { readonly version?: string | undefined }) =>
+      daemon.version === undefined || daemon.version === AGENT_DEVICE_VERSION;
     if (existing._tag === "Some") {
       const alive = yield* daemonAnswersHealth(existing.value.httpPort);
-      const samePin =
-        existing.value.version === undefined || existing.value.version === AGENT_DEVICE_VERSION;
-      if (alive && samePin) return toEndpoint(existing.value);
+      if (alive && isSamePin(existing.value)) return toEndpoint(existing.value);
       // A live daemon from another pin may speak another RPC protocol. Keep its registration so
       // the pinned CLI retires it, which that CLI does only while the daemon holds no work.
       if (!alive) yield* fs.remove(daemonFilePath(), { force: true }).pipe(Effect.ignore);
@@ -695,12 +695,15 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       })
       .pipe(Effect.result);
     // A failed run can stop the previous daemon and leave its file. Keep that registration
-    // only while it still answers; a successful run has published the endpoint it reached.
+    // only while it still answers and matches this pin; a successful run has published its endpoint.
     const started = yield* readDaemonFile().pipe(Effect.option);
     if (started._tag === "Some") {
       const runSucceeded =
         runResult._tag === "Success" && !runResult.success.timedOut && runResult.success.code === 0;
-      if (runSucceeded || (yield* daemonAnswersHealth(started.value.httpPort))) {
+      if (
+        runSucceeded ||
+        (isSamePin(started.value) && (yield* daemonAnswersHealth(started.value.httpPort)))
+      ) {
         return toEndpoint(started.value);
       }
     }

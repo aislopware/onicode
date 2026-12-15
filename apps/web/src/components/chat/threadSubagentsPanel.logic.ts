@@ -25,11 +25,13 @@ export function toSubagentElapsedInput(input: {
   readonly status: OrchestrationV2TurnItemStatus;
   readonly startedAt: DateTime.Utc | null;
   readonly completedAt: DateTime.Utc | null;
+  readonly updatedAt?: DateTime.Utc | null | undefined;
 }) {
   return {
     status: input.status,
     startedAt: input.startedAt ? DateTime.formatIso(input.startedAt) : null,
     completedAt: input.completedAt ? DateTime.formatIso(input.completedAt) : null,
+    updatedAt: input.updatedAt ? DateTime.formatIso(input.updatedAt) : null,
   };
 }
 

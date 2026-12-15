@@ -200,12 +200,14 @@ describe("FeatureMetrics", () => {
     assert.ok(typed && named);
   });
 
-  it("forbids Sentry-scrubbed words in profile_sync.* and vault_provider.* names, attributes, and enum values", () => {
-    // Allow "authored" (design-doc backfill outcome) while rejecting auth/oauth credential words.
-    const forbidden = /(?:^|[_.-])(?:auth(?![a-z])|authorization|oauth)|secret|token|key|password/i;
+  it("forbids Sentry-scrubbed words in profile_sync.*, vault_provider.*, and vault_broker.* names, attributes, and enum values", () => {
+    // Sentry scrubs any substring matching `auth`, `secret`, `token`, `key`, or `password` (including `"authored"`).
+    const forbidden = /auth|secret|token|key|password/i;
     const syncAndVault = FeatureMetrics.FEATURE_METRICS.filter(
       (metric) =>
-        metric.name.startsWith("profile_sync.") || metric.name.startsWith("vault_provider."),
+        metric.name.startsWith("profile_sync.") ||
+        metric.name.startsWith("vault_provider.") ||
+        metric.name.startsWith("vault_broker."),
     );
     assert.sameMembers(
       syncAndVault.map((metric) => metric.name),
@@ -222,6 +224,7 @@ describe("FeatureMetrics", () => {
         "profile_sync.backfill",
         "profile_sync.coverage",
         "vault_provider.locked_reads",
+        "vault_broker.lifecycle",
       ],
     );
 
@@ -317,7 +320,7 @@ describe("FeatureMetrics", () => {
         }),
         FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
           ns: "memory",
-          outcome: "authored",
+          outcome: "written",
         }),
         FeatureMetrics.sample(FeatureMetrics.profileSyncCoverage, 3, {
           ns: "notes",
@@ -354,7 +357,7 @@ describe("FeatureMetrics", () => {
           type: "count",
           name: "profile_sync.backfill",
           value: 1,
-          attributes: { ns: "memory", outcome: "authored" },
+          attributes: { ns: "memory", outcome: "written" },
         },
         {
           type: "distribution",
@@ -482,6 +485,7 @@ describe("FeatureMetrics", () => {
             "storage.cold_batches",
             "storage.cold_hydrate_ms",
             "storage.reclaimed_bytes",
+            "storage.reclaim_blocked",
             "storage.agy_gc_families",
             "storage.agy_gc_bytes",
             "storage.cleanup_bytes",
@@ -515,6 +519,10 @@ describe("FeatureMetrics", () => {
           FeatureMetrics.count(FeatureMetrics.storageColdBatches, { outcome: "committed" }),
           FeatureMetrics.sample(FeatureMetrics.storageColdHydrateMs, 12, { table: "nodes" }),
           FeatureMetrics.sample(FeatureMetrics.storageReclaimedBytes, 65_536, {
+            trigger: "scheduled",
+          }),
+          FeatureMetrics.count(FeatureMetrics.storageReclaimBlocked, {
+            reason: "auto_vacuum_none",
             trigger: "scheduled",
           }),
           FeatureMetrics.count(FeatureMetrics.storageAgyGcFamilies, {
@@ -574,6 +582,12 @@ describe("FeatureMetrics", () => {
             value: 65_536,
             unit: "byte",
             attributes: { trigger: "scheduled" },
+          },
+          {
+            type: "count",
+            name: "storage.reclaim_blocked",
+            value: 1,
+            attributes: { reason: "auto_vacuum_none", trigger: "scheduled" },
           },
           {
             type: "count",

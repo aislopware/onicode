@@ -19,6 +19,8 @@ export type ThreadHistoryRow = OrchestrationV2ProjectedTurnItem & {
 export type ThreadHistoryGapSeam = {
   readonly seamItemId: string;
   readonly ordinal: number;
+  readonly hiddenCount?: number;
+  readonly inCurrentTurn?: boolean;
 };
 
 /** The skipped rows strictly between `afterOrdinal` and the seam, loaded from the newest back. */
@@ -662,14 +664,30 @@ export function applyHistoryRangeMeta(
       : []),
     ...(current.gaps ?? []).map((gap) => ({ ...gap, top: false })),
   ];
-  for (const { top, cursor, seamItemId, ordinal, afterOrdinal } of stretches) {
+  for (const {
+    top,
+    cursor,
+    seamItemId,
+    ordinal,
+    afterOrdinal,
+    hiddenCount,
+    inCurrentTurn,
+  } of stretches) {
     const inside = (row: OrchestrationV2ProjectedTurnItem) =>
       row.item.ordinal > afterOrdinal && row.item.ordinal < ordinal;
     const firstCovered = range.find(inside);
     const lastCovered = range.findLast(inside);
+    const loadedInside =
+      firstCovered === undefined
+        ? 0
+        : range.reduce((count, row) => count + (inside(row) ? 1 : 0), 0);
     const requested = cursor === requestCursor && page.detached !== true;
     const coversStart = reachesStart || range.some((row) => row.item.ordinal <= afterOrdinal);
     const coversEnd = requested || range.some((row) => row.item.ordinal >= ordinal);
+    const remainingHiddenCount =
+      hiddenCount !== undefined && hiddenCount > loadedInside
+        ? hiddenCount - loadedInside
+        : undefined;
 
     if (top) {
       if (reachesStart || requested || firstCovered !== undefined) {
@@ -687,6 +705,10 @@ export function applyHistoryRangeMeta(
           seamItemId: firstCovered.sourceItemId,
           ordinal: firstCovered.item.ordinal,
           afterOrdinal,
+          ...(coversEnd && remainingHiddenCount !== undefined
+            ? { hiddenCount: remainingHiddenCount }
+            : {}),
+          ...(inCurrentTurn === undefined ? {} : { inCurrentTurn }),
         });
       }
     } else if (!coversStart || !coversEnd) {
@@ -696,6 +718,8 @@ export function applyHistoryRangeMeta(
         seamItemId,
         ordinal,
         afterOrdinal,
+        ...(hiddenCount === undefined ? {} : { hiddenCount }),
+        ...(inCurrentTurn === undefined ? {} : { inCurrentTurn }),
       });
     }
     if (!coversEnd && lastCovered !== undefined) {
@@ -704,6 +728,7 @@ export function applyHistoryRangeMeta(
         seamItemId,
         ordinal,
         afterOrdinal: lastCovered.item.ordinal,
+        ...(inCurrentTurn === undefined ? {} : { inCurrentTurn }),
       });
     }
   }

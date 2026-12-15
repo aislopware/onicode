@@ -3345,8 +3345,8 @@ export const layerWsRpc = (
         [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),
         [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
           threadManagement.forceStopThread(input),
-        [ORCHESTRATION_V2_WS_METHODS.prewarmThread]: (input) =>
-          providerSessionManager.prewarmThread(input),
+        // Accepted no-op kept for wire compatibility with older shipped mobile clients.
+        [ORCHESTRATION_V2_WS_METHODS.prewarmThread]: () => Effect.void,
         [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>
           readWorkflowScript({ scriptPath: input.scriptPath }),
         [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: (input) =>
@@ -3990,16 +3990,31 @@ export const layerWsRpc = (
             ),
           );
         },
-        [WS_METHODS.secretBrokerListGrants]: (_input) =>
-          requireSecretBroker.pipe(
-            Effect.flatMap((broker) => broker.listGrants),
+        [WS_METHODS.secretBrokerListGrants]: (_input) => {
+          if (Option.isNone(secretBroker)) {
+            return Metrics.increment(Metrics.secretBrokerOpsTotal, {
+              op: "list_grants",
+              outcome: "unavailable",
+            }).pipe(Effect.as({ grants: [], available: false }));
+          }
+          return secretBroker.value.listGrants.pipe(
+            Effect.map((result) => ({ ...result, available: true })),
             Effect.tap(() =>
               Metrics.increment(Metrics.secretBrokerOpsTotal, {
                 op: "list_grants",
                 outcome: "ok",
               }),
             ),
-          ),
+            Effect.catchIf(
+              (error) => error.code === "broker_unavailable",
+              () =>
+                Metrics.increment(Metrics.secretBrokerOpsTotal, {
+                  op: "list_grants",
+                  outcome: "unavailable",
+                }).pipe(Effect.as({ grants: [], available: false })),
+            ),
+          );
+        },
         [WS_METHODS.secretBrokerListCatalog]: (input) =>
           requireSecretBroker.pipe(Effect.flatMap((broker) => broker.listCatalog(input.query))),
         [WS_METHODS.secretBrokerRevokeGrant]: (input) =>
@@ -4496,7 +4511,7 @@ export const layerWsRpc = (
                 detail: "Provider pool router is not available on this server.",
               });
             }
-            const result = yield* providerPoolRouterOption.value.syncManagedClaudePools().pipe(
+            return yield* providerPoolRouterOption.value.syncManagedClaudePools().pipe(
               Effect.mapError(
                 (error) =>
                   new ProviderSetupError({
@@ -4507,27 +4522,6 @@ export const layerWsRpc = (
                   }),
               ),
             );
-            if (Option.isSome(profileSyncOpt) && result.managed) {
-              const updatedSettings = yield* serverSettings.getSettings.pipe(
-                Effect.orElseSucceed(() => undefined),
-              );
-              if (updatedSettings !== undefined) {
-                yield* profileSyncOpt.value
-                  .publishLocalSettingsChange({
-                    userSettings: updatedSettings,
-                    explicitlyChangedKeys: new Set(["providerInstances", "providerPools"]),
-                  })
-                  .pipe(
-                    Effect.catch((error) =>
-                      Effect.logWarning(
-                        "Failed to publish synced managed Claude pools to profile sync",
-                        { error },
-                      ),
-                    ),
-                  );
-              }
-            }
-            return result;
           },
         ),
         [WS_METHODS.providerAuthStart]: (input) => providerAuth.start(input, currentSessionId),
@@ -4764,20 +4758,12 @@ export const layerWsRpc = (
           Effect.fnUntraced(function* (input) {
             const saved = yield* instructions.writeShared(input);
             if (Option.isSome(profileSyncOpt)) {
-              let repoScopeKey: string | undefined;
-              if (input.scope.type === "repo" && Option.isSome(repoBindingsOpt)) {
-                const binding = yield* repoBindingsOpt.value
-                  .get(input.scope.projectId)
-                  .pipe(Effect.orElseSucceed(() => Option.none<RepoBindings.StoredRepoBinding>()));
-                if (Option.isSome(binding) && binding.value.repoScopeKey !== null) {
-                  repoScopeKey = binding.value.repoScopeKey;
-                }
-              }
               yield* profileSyncOpt.value
                 .publishLocalSharedInstruction({
                   scope: input.scope.type,
-                  ...(repoScopeKey !== undefined ? { repoScopeKey } : {}),
+                  ...(saved.repoScopeKey !== undefined ? { repoScopeKey: saved.repoScopeKey } : {}),
                   text: saved.entry.text,
+                  fromLocalStore: true,
                 })
                 .pipe(
                   Effect.catch((error) =>
@@ -5135,40 +5121,16 @@ export const layerWsRpc = (
                 )
               : undefined;
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
+            const writeOptions = {
+              clientSupportsProfileSync: settingsClient.profileSync === true,
+            } as const;
             const settings = yield* providerInstanceMutation === undefined
-              ? serverSettings.updateSettings(nextPatch)
-              : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
-            if (Option.isSome(profileSyncOpt)) {
-              const deferPublish = yield* profileSyncOpt.value
-                .shouldDeferLegacySettingsPublish({
-                  clientSupportsProfileSync: settingsClient.profileSync === true,
-                })
-                .pipe(Effect.orElseSucceed(() => false));
-              if (!deferPublish) {
-                const explicitlyChangedKeys = new Set<string>(Object.keys(nextPatch));
-                if (nextPatch.removeProjectMcpServer !== undefined) {
-                  explicitlyChangedKeys.add("projectSettingsOverrides");
-                }
-                if (providerInstanceMutation !== undefined) {
-                  explicitlyChangedKeys.add("providerInstances");
-                  if (providerInstanceMutation.operation === "remove") {
-                    explicitlyChangedKeys.add("providerPools");
-                  }
-                }
-                yield* profileSyncOpt.value
-                  .publishLocalSettingsChange({
-                    userSettings: settings,
-                    explicitlyChangedKeys,
-                  })
-                  .pipe(
-                    Effect.catch((error) =>
-                      Effect.logWarning("Failed to publish local settings change to profile sync", {
-                        error,
-                      }),
-                    ),
-                  );
-              }
-            }
+              ? serverSettings.updateSettings(nextPatch, writeOptions)
+              : serverSettings.updateProviderInstance(
+                  providerInstanceMutation,
+                  nextPatch,
+                  writeOptions,
+                );
             const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST

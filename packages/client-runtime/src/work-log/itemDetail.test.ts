@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   CheckpointId,
   CheckpointScopeId,
+  EnvironmentId,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -14,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import {
   fileReadExcerpt,
   isJsonToolText,
+  threadReadTarget,
   toolArgumentLanguage,
   toolCallLines,
   turnItemHasDetail,
@@ -670,5 +672,85 @@ describe("compacted item detail fetch predicates", () => {
         childThreadId: ThreadId.make("child-thread"),
       }),
     ).toBe(true);
+  });
+});
+
+describe("threadReadTarget", () => {
+  it("resolves a pure run_code threadRead effect without falling back to input.threadId", () => {
+    const sourceEnv = EnvironmentId.make("env-local");
+    const runCodeItem = {
+      ...toolItem({
+        ok: true,
+        execId: "exec-1",
+        status: "completed",
+        text: "done",
+        effects: {
+          threadRead: {
+            threadId: "thread-target",
+            title: "Reviewed thread",
+            link: "[Reviewed thread](oni-thread://v3/env-remote/thread-target)",
+          },
+        },
+      }),
+      toolName: "mcp__onicode__run_code",
+      input: { code: "await oni.threads.read({ threadId: 'thread-target' })", threadId: "ignored" },
+      codeModeSummary: {
+        actions: [{ kind: "oni_op", op: "oni.threads.read", tool: "oni_thread_read" }],
+        totalActions: 1,
+      },
+    };
+    expect(threadReadTarget(runCodeItem, sourceEnv)).toEqual({
+      ref: {
+        environmentId: EnvironmentId.make("env-remote"),
+        threadId: ThreadId.make("thread-target"),
+      },
+      title: "Reviewed thread",
+    });
+
+    const withoutEffect = {
+      ...runCodeItem,
+      output: { ok: true, execId: "exec-2", status: "completed", text: "done" },
+    };
+    expect(threadReadTarget(withoutEffect, sourceEnv)).toBeNull();
+
+    // Explicit titles, mixed ops, incidental returns, and missing summaries must not be relabeled.
+    expect(
+      threadReadTarget(
+        {
+          ...runCodeItem,
+          codeModeSummary: {
+            ...runCodeItem.codeModeSummary,
+            title: "Audit thread",
+            explicitTitle: true,
+          },
+        },
+        sourceEnv,
+      ),
+    ).toBeNull();
+    expect(
+      threadReadTarget(
+        {
+          ...runCodeItem,
+          codeModeSummary: {
+            actions: [
+              { kind: "oni_op", op: "oni.threads.read", tool: "oni_thread_read" },
+              { kind: "oni_op", op: "oni.pullRequests.read", tool: "pull_request_read" },
+            ],
+            totalActions: 2,
+          },
+        },
+        sourceEnv,
+      ),
+    ).toBeNull();
+    expect(
+      threadReadTarget(
+        {
+          ...runCodeItem,
+          codeModeSummary: { actions: [{ kind: "shell", op: "Bun.$" }], totalActions: 1 },
+        },
+        sourceEnv,
+      ),
+    ).toBeNull();
+    expect(threadReadTarget({ ...runCodeItem, codeModeSummary: undefined }, sourceEnv)).toBeNull();
   });
 });

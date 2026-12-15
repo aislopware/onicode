@@ -7200,6 +7200,8 @@
   "f1a5c9265c6696b0": "Befehl abgelehnt",
   "0e2fac3a29f00795": "Befehl gestoppt",
   "88a050751d858e0e": "Befehl ausgeführt",
+  "dc3f19f67899c72c": "Pull Request geschlossen",
+  "489e57926f7289af": "Pull Request wieder geöffnet",
   "7a9c5b35707022e9": [
     [
       "status",
@@ -8346,7 +8348,8 @@
   "43bf8f748f083289": "Nächsten Arbeitsbereich fokussieren",
   "b67bb846c01caafa": "Vorherigen Arbeitsbereich fokussieren",
   "534ca1f3a56c84db": "Einstellungen öffnen",
-  "e6dd551661925f09": [["profile"], " · ", ["peers"], " verbunden"],
+  "682d297e59457ed8": [["profile"], " · ", ["reachable"], "/", ["total"], " Geräte erreichbar"],
+  "a0332660060b1512": [["profile"], " · 1 Gerät"],
   "6417f116a1e36ea4": "Synchronisierte Rechner und Profileinstellungen verwalten",
   "0126f4b43b8300da": "Sync: Status",
   "1dcd675544052ac0": "Sync: Offene Punkte prüfen",
@@ -11313,9 +11316,6 @@
   "4840e3c03b2e5103": "Dieser Verbindung fehlt die Berechtigung, Anbieter zu verwalten, die zum Genehmigen nötig ist.",
   "6c11f1262e9345cf": "Frage und Optionen anzeigen",
   "8d81f55316b149aa": "Frage und Optionen ausblenden",
-  "4664bc74668eba7f": "Frage",
-  "495fcf43280549d1": [["provider"], " braucht eine Antwort"],
-  "f2491d1cd8ba6272": "Der Agent braucht eine Antwort",
   "2b5e43938bc6c7cf": "Frage ohne Antwort schließen",
   "1b88033bee5a9d4e": "Wird abgesendet…",
   "90fb00d7799dd2a1": "Senden",
@@ -11792,6 +11792,18 @@
   "06eaa31e4413f4f0": "Übergeordneten Thread öffnen",
   "54667f9a590bed16": "Frühere Runden laden",
   "95e434270986b514": "Frühere Runden werden geladen…",
+  "5ffc4fbf82221159": "Frühere Schritte werden geladen…",
+  "8f0ba2a9006752d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " früheren Schritt in dieser Runde laden"],
+        "other": ["", ["count"], " frühere Schritte in dieser Runde laden"]
+      }
+    ]
+  ],
+  "faf4bed70a8798c5": "Frühere Schritte in dieser Runde laden",
   "d4f75b155683fe16": "Übersprungene Runden werden geladen…",
   "d97ed11658559960": "Übersprungene Runden laden",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " Tokens"],
@@ -12175,6 +12187,10 @@
   "bfec903268f98568": "fehlgeschlagen",
   "f89100d54ae622a7": "abgebrochen",
   "80c1884a08d542b2": "unterbrochen",
+  "9f6da3c4955bdd3a": "Nicht begonnen",
+  "8e87a705b94895b2": "Läuft",
+  "9770b9ce883cb4ac": "Übersprungen",
+  "476178b7a6d8f03b": "Fehlgeschlagen",
   "a004925201ea5f96": ["Terminal-Auszug, ", ["label"]],
   "5ab46cb99970414f": "Erfasste Terminal-Ausgabe",
   "557a3ede45db441c": ["Terminal-Auszug, ", ["label"], ", abgelaufen"],
@@ -12510,8 +12526,6 @@
   ],
   "159ddd0d146a0f22": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat. Klicke zum Beenden.",
   "1cbc8b5db51b4c77": "Mergen",
-  "9f6da3c4955bdd3a": "Nicht begonnen",
-  "8e87a705b94895b2": "Läuft",
   "923f23c203c37117": "Aufgaben",
   "4cfac1a091aae90a": "Alles erledigt",
   "89ff0ce41685e2e8": ["Aufgaben einklappen, ", ["done"], " von ", ["total"], " erledigt"],
@@ -13174,6 +13188,18 @@
   "46f3ce2313cc1fbf": "Mit Thread verknüpfen",
   "3891abbe6d922b98": "Verknüpfung mit Thread lösen",
   "01f7169b86ed1667": "Genehmigung einer Änderung der Anweisungen",
+  "9d215baa73f22369": [
+    "Ihre synchronisierten Anweisungen auf allen Geräten ändern (über ",
+    ["environment"],
+    ")?"
+  ],
+  "686d38f95ec38d77": "Ihre synchronisierten Anweisungen auf allen Geräten ändern?",
+  "c91b372b597bc44d": "Ihre synchronisierten Repository-Anweisungen auf allen Geräten ändern?",
+  "39fddc8bec6890ed": [
+    "Ihre synchronisierten Repository-Anweisungen für ",
+    ["project"],
+    " auf allen Geräten ändern?"
+  ],
   "3645a1cab6073fae": ["Deine Anweisungen für alle Projekte auf ", ["environment"], " ändern?"],
   "9c4a2d52b8680a8d": ["Deine Anweisungen für dieses Projekt auf ", ["environment"], " ändern?"],
   "f85a63fa388698a4": ["Deine Anweisungen für ", ["project"], " auf ", ["environment"], " ändern?"],
@@ -19180,8 +19206,6 @@
   "7fb7ec3e37bcad13": "Speichern fehlgeschlagen. Versuch es noch einmal.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
-  "36cb362e5532a52c": "Schlichte Seitenleiste ausschalten",
-  "2538540e3b2f58ed": "Schlichte Seitenleiste einschalten",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
   "2f50aa20dc2b1bf0": "Thread-Gruppen",
   "d15c3375b72fa1de": "Ordner-Threads in zwei Zeilen anzeigen: der Titel, darunter die Elemente, die du in „Darstellung“ auf der Thread-Karte der Seitenleiste platzierst.",
@@ -22857,7 +22881,7 @@
   "b9335af9a76bb439": [["reachable"], "/", ["total"], " Geräte erreichbar"],
   "062d35b77066ccc5": "1 Gerät",
   "1e09bda1a46f3985": "Synchronisierungsabdeckung",
-  "a0e0096977bb9611": [
+  "c6e165122cae340f": [
     ["bound"],
     " von ",
     ["totalRepos"],
@@ -22865,10 +22889,15 @@
     ["synced"],
     " von ",
     ["totalNotes"],
-    " Notizen synchronisiert"
+    " Notizen synchronisiert · ",
+    ["syncedInstructions"],
+    " von ",
+    ["totalInstructions"],
+    " Anweisungen synchronisiert"
   ],
   "d83089669a5cd9ca": [["count"], " Remote geändert"],
-  "8b276c8eecc61ac3": [["count"], " zurückgehalten"],
+  "60159d7e799bf746": [["count"], " Notizen zurückgehalten"],
+  "92e642e8d5f339e5": [["count"], " Anweisungen zurückgehalten"],
   "a8fcd117cea78144": [["count"], " verschlüsselt"],
   "bbbe435fa85cb367": "Ende-zu-Ende-verschlüsselt mit dem Schlüssel jedes Geräts. Synchronisiert Provider-API-Schlüssel und OAuth-Tokens, MCP-Header/Env und OAuth-Anmeldungen, Quellcode-Tokens und Sprachschlüssel. Claude-CLI-Anmeldungen bleiben im Schlüsselbund jedes Geräts.",
   "090209815d74f169": "Rechner in diesem Profil",
@@ -25827,6 +25856,11 @@
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
   "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "4664bc74668eba7f": "Frage",
+  "495fcf43280549d1": [["provider"], " braucht eine Antwort"],
+  "f2491d1cd8ba6272": "Der Agent braucht eine Antwort",
+  "36cb362e5532a52c": "Schlichte Seitenleiste ausschalten",
+  "2538540e3b2f58ed": "Schlichte Seitenleiste einschalten",
   "f123603fdca4349c": "Checks fehlgeschlagen",
   "f73f0112ae73e143": "Dein Review",
   "a96d64f451f486ff": "Checks laufen",
