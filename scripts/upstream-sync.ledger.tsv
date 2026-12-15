@@ -9953,3 +9953,4 @@ f0f5cc9a3f	take	Ported POSIX backslash markdown image baseDir preserving withMar
 e536901279	skip	Removed GuestPage hosted share surface (GuestPage.tsx absent)
 a0597f621f	take	Hybrid PortScanner: kept PR #1112 lifecycle and adopted listeners.size===0 guard + post-read agentScansDone
 8087f0b731	take	perf(shared): skip printenv for unset login variables (#56482)
+856c4f36d0	take	Ported RTF ISO-8859 decoding bumping DocumentText.VERSION 44->45
