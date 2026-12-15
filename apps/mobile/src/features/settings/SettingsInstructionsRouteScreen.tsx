@@ -248,6 +248,10 @@ function InstructionsTierGroup(props: {
     projectId,
     projectTitle,
   } = props.group;
+  const [localWritten, setLocalWritten] =
+    useState<InstructionsWritten<AgentInstructionsEntry> | null>(null);
+  const [sharedWritten, setSharedWritten] =
+    useState<InstructionsWritten<SyncedInstructionsEntry> | null>(null);
   const [shareSnapshot, setShareSnapshot] = useState<{
     readonly sessionId: number;
     readonly localText: string;
@@ -349,23 +353,30 @@ function InstructionsTierGroup(props: {
   ];
   const combined = combinedInstructionsByteBudget(combinedTexts, warnBytes);
 
+  const shownLocalEntry =
+    shownInstructionsEntry(data.environment, localWritten) ?? data.environment;
+  const shownSharedEntry =
+    sharedEntry !== undefined
+      ? (shownInstructionsEntry(sharedEntry, sharedWritten) ?? sharedEntry)
+      : undefined;
+
   const canShareSections =
     !isProjectView &&
-    sharedEntry !== undefined &&
+    shownSharedEntry !== undefined &&
     canWriteShared &&
     canWriteLocal &&
     props.drafts[sharedKey] === undefined &&
     props.drafts[envKey] === undefined &&
-    data.environment.text.trim().length > 0;
+    shownLocalEntry.text.trim().length > 0;
 
   const handleOpenShareSections = () => {
-    if (sharedEntry === undefined) return;
+    if (shownSharedEntry === undefined) return;
     setShareSnapshot((prev) => ({
       sessionId: (prev?.sessionId ?? 0) + 1,
-      localText: data.environment.text,
-      localUpdatedAt: data.environment.updatedAt,
-      sharedText: sharedEntry.text,
-      sharedUpdatedAt: sharedEntry.updatedAt,
+      localText: shownLocalEntry.text,
+      localUpdatedAt: shownLocalEntry.updatedAt,
+      sharedText: shownSharedEntry.text,
+      sharedUpdatedAt: shownSharedEntry.updatedAt,
     }));
   };
 
@@ -411,12 +422,15 @@ function InstructionsTierGroup(props: {
         );
       }
       props.onDraft(sharedKey, undefined);
+      setSharedWritten({ entry: sharedResult.value.entry, over: sharedEntry });
       setShareSnapshot(null);
       query.refresh();
       return false;
     }
     props.onDraft(sharedKey, undefined);
     props.onDraft(envKey, undefined);
+    setSharedWritten({ entry: sharedResult.value.entry, over: sharedEntry });
+    setLocalWritten({ entry: localResult.value.entry, over: data.environment });
     query.refresh();
     return true;
   };
@@ -474,6 +488,7 @@ function InstructionsTierGroup(props: {
               permitted={canWriteShared}
               draft={props.drafts[sharedKey]}
               onDraft={(next) => props.onDraft(sharedKey, next)}
+              onSaved={(entry) => setSharedWritten({ entry, over: sharedEntry })}
               onRefresh={query.refresh}
             />
           ) : null}
@@ -490,6 +505,7 @@ function InstructionsTierGroup(props: {
             permitted={canWriteLocal}
             draft={props.drafts[envKey]}
             onDraft={(next) => props.onDraft(envKey, next)}
+            onSaved={(entry) => setLocalWritten({ entry, over: data.environment })}
             onRefresh={query.refresh}
             {...(canShareSections ? { onShareSections: handleOpenShareSections } : {})}
           />
@@ -530,6 +546,7 @@ function LocalInstructionsCard(props: {
   readonly permitted: boolean;
   readonly draft: InstructionsDraft | undefined;
   readonly onDraft: (draft: InstructionsDraft | undefined) => void;
+  readonly onSaved?: (entry: AgentInstructionsEntry) => void;
   readonly onRefresh: () => void;
   readonly onShareSections?: () => void;
 }) {
@@ -542,6 +559,7 @@ function LocalInstructionsCard(props: {
       permitted={props.permitted}
       draft={props.draft}
       onDraft={props.onDraft}
+      {...(props.onSaved === undefined ? {} : { onSaved: props.onSaved })}
       onRefresh={props.onRefresh}
       {...(props.onShareSections === undefined ? {} : { onShareSections: props.onShareSections })}
       onSave={async (text, expectedUpdatedAt) =>
@@ -568,6 +586,7 @@ function SyncedInstructionsCard(props: {
   readonly permitted: boolean;
   readonly draft: InstructionsDraft | undefined;
   readonly onDraft: (draft: InstructionsDraft | undefined) => void;
+  readonly onSaved?: (entry: SyncedInstructionsEntry) => void;
   readonly onRefresh: () => void;
 }) {
   const writeShared = useAtomCommand(instructionsEnvironment.writeShared);
@@ -580,6 +599,7 @@ function SyncedInstructionsCard(props: {
       permitted={props.permitted}
       draft={props.draft}
       onDraft={props.onDraft}
+      {...(props.onSaved === undefined ? {} : { onSaved: props.onSaved })}
       onRefresh={props.onRefresh}
       onSave={async (text, expectedUpdatedAt) =>
         writeShared({
@@ -603,6 +623,7 @@ function InstructionsEditorCard<T extends InstructionsEntryLike>(props: {
   readonly permitted: boolean;
   readonly draft: InstructionsDraft | undefined;
   readonly onDraft: (draft: InstructionsDraft | undefined) => void;
+  readonly onSaved?: (entry: T) => void;
   readonly onRefresh: () => void;
   readonly onShareSections?: () => void;
   readonly onSave: (
@@ -635,6 +656,7 @@ function InstructionsEditorCard<T extends InstructionsEntryLike>(props: {
     setSaving(false);
     if (result._tag === "Success") {
       setWritten({ entry: result.value.entry, over: props.read });
+      props.onSaved?.(result.value.entry);
       props.onDraft(undefined);
       return;
     }

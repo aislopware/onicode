@@ -3770,6 +3770,7 @@ describe("ProfileSyncService", () => {
         });
 
         const execId = ProviderInstanceId.make("claude-extra");
+        const execId2 = ProviderInstanceId.make("claude-extra-2");
         const builtinId = ProviderInstanceId.make("claudeAgent");
         const poolId = ProviderPoolId.make("claude-team");
         const claudeDriver = ProviderDriverKind.make("claudeAgent");
@@ -3779,8 +3780,8 @@ describe("ProfileSyncService", () => {
         const admitted = yield* nodeA.sync.admitMember({ candidate: preparedB });
         yield* nodeB.sync.completeJoin(admitted);
 
-        // Author a Class B provider-exec (tilde homePath), a Class A providerPools referencing it,
-        // and a Class B settings-exec/defaultProjectScripts on Node A.
+        // Author two adjacent Class B provider-exec entries (tilde homePath), a Class A
+        // providerPools referencing both, and a Class B settings-exec/defaultProjectScripts on Node A.
         const nextSettingsA: ServerSettings = {
           ...nodeA.getSettings(),
           providerInstances: {
@@ -3788,6 +3789,11 @@ describe("ProfileSyncService", () => {
               driver: claudeDriver,
               displayName: "Claude Extra",
               config: { homePath: "~/.claude-extra" },
+            },
+            [execId2]: {
+              driver: claudeDriver,
+              displayName: "Claude Extra 2",
+              config: { homePath: "~/.claude-extra-2" },
             },
           } as ServerSettings["providerInstances"],
           providerPools: {
@@ -3799,6 +3805,7 @@ describe("ProfileSyncService", () => {
               members: [
                 { instanceId: builtinId, role: "primary" },
                 { instanceId: execId, role: "spillover" },
+                { instanceId: execId2, role: "spillover" },
               ],
             },
           } as ServerSettings["providerPools"],
@@ -3867,7 +3874,7 @@ describe("ProfileSyncService", () => {
         yield* nodeA.sync.reconcileNow({ force: true });
         expect(nodeA.getSettings().providerPools[poolId]?.mode).toBe("balanced_headroom");
         expect(nodeA.getSettings().providerPools[poolId]?.members.map((m) => m.instanceId)).toEqual(
-          [builtinId, execId],
+          [builtinId, execId, execId2],
         );
 
         // A second reconcile before approval must keep claude-extra withheld (even though Class A

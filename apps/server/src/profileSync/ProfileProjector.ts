@@ -1623,7 +1623,7 @@ export function preserveWithheldProviderPoolMembers(input: {
       readonly anchorId: string | null;
       readonly originalIndex: number;
     }> = [];
-    let lastNonWithheldId: string | null = null;
+    let lastAnchorId: string | null = null;
     for (let idx = 0; idx < rawExisting.members.length; idx += 1) {
       const member = rawExisting.members[idx];
       const id =
@@ -1634,9 +1634,10 @@ export function preserveWithheldProviderPoolMembers(input: {
         id !== poolDriver &&
         !outgoingMemberIds.has(id)
       ) {
-        missingWithheld.push({ member, anchorId: lastNonWithheldId, originalIndex: idx });
+        missingWithheld.push({ member, anchorId: lastAnchorId, originalIndex: idx });
+        lastAnchorId = id;
       } else if (id !== null && outgoingMemberIds.has(id)) {
-        lastNonWithheldId = id;
+        lastAnchorId = id;
       }
     }
     if (missingWithheld.length === 0) {
@@ -1662,12 +1663,23 @@ export function preserveWithheldProviderPoolMembers(input: {
   return changed ? mergedPools : input.outgoingPools;
 }
 
-/** Whether a local `providerInstances[id]` entry already contains synced execution settings. */
-export function providerInstanceHasSyncedExecConfig(
+/** Whether a local `providerInstances[id]` entry already contains local or synced execution settings. */
+export function providerInstanceHasLocalExecConfig(
   instanceId: string,
   instance: ProviderInstanceConfig | undefined,
 ): boolean {
-  return instance !== undefined && splitProviderInstanceForSync(instanceId, instance).exec !== null;
+  if (instance === undefined) return false;
+  if (splitProviderInstanceForSync(instanceId, instance).exec !== null) return true;
+  if (instance.environment !== undefined && instance.environment.length > 0) return true;
+  if (isRecord(instance.config)) {
+    for (const [field, value] of Object.entries(instance.config)) {
+      if (SHARED_PROVIDER_CONFIG_KEYS.has(field)) continue;
+      if (value !== undefined && value !== null && value !== "") {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -2369,7 +2381,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
     const shouldWithholdPoolMember = (id: string, poolDriver: string | null): boolean => {
       if (!heldProviderExecIds.has(id)) return false;
       if (poolDriver !== null && id === poolDriver) return false;
-      return !providerInstanceHasSyncedExecConfig(
+      return !providerInstanceHasLocalExecConfig(
         id,
         existingInstancesForPoolGate[id as ProviderInstanceId],
       );

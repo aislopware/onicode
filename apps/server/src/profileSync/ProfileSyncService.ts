@@ -166,7 +166,7 @@ import {
   policyPathsForEntry,
   preserveWithheldProviderPoolMembers,
   projectEntriesToLocalStores,
-  providerInstanceHasSyncedExecConfig,
+  providerInstanceHasLocalExecConfig,
   type ProjectorStoreHooks,
   resolveMemberSignPubHex,
   sanitizeSharedRepoOverridesForSync,
@@ -2739,7 +2739,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             if (isEntryMachineOverridden(overrideSet, "provider-exec", execEntry.key)) continue;
             const localInstance =
               input.userSettings.providerInstances[execEntry.key as ProviderInstanceId];
-            if (providerInstanceHasSyncedExecConfig(execEntry.key, localInstance)) continue;
+            if (providerInstanceHasLocalExecConfig(execEntry.key, localInstance)) continue;
             const approval = yield* ledger
               .getApproval("provider-exec", execEntry.key)
               .pipe(Effect.mapError(mapCauseToProfileSyncError("getProviderExecApprovalForPools")));
@@ -4443,7 +4443,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                       ns: "skill",
                       key: inserted.entry.key,
                       entryId: inserted.entry.entryId,
-                      contentHash: inserted.entry.contentHash,
+                      contentHash: `exec:${execHash}:${inserted.entry.contentHash}`,
                     })
                     .pipe(Effect.ignore);
                 }
@@ -4462,7 +4462,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                       ns: "skill",
                       key: healed.entry.key,
                       entryId: healed.entry.entryId,
-                      contentHash: healed.entry.contentHash,
+                      contentHash: `exec:${healed.execHash}:${healed.entry.contentHash}`,
                     })
                     .pipe(Effect.ignore);
                 }
@@ -4502,233 +4502,221 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     if (Option.isSome(themeServiceOpt) && allowConvergedResourceBackfill) {
       const themeCursor = backfillCursorKey("theme", ctx.profile.profileId, "v1");
       if (!(yield* isBackfillCursorDone(themeCursor, opts?.force))) {
-        const exportedThemesRes = yield* Effect.result(
-          themeServiceOpt.value.exportSyncableThemes(),
+        const backfillRes = yield* Effect.result(
+          publishSemaphore.withPermits(1)(
+            Effect.gen(function* () {
+              const exportedThemes = yield* themeServiceOpt.value
+                .exportSyncableThemes()
+                .pipe(Effect.mapError(mapCauseToProfileSyncError("exportSyncableThemes")));
+              const wallNowMs = yield* Clock.currentTimeMillis;
+              const nowIso = isoFromMs(wallNowMs);
+              const themeBatch: Array<AuthorBatchItem> = [];
+              const eligibleCssThemeIds = new Set<string>();
+              const pendingCssByThemeId = new Map<
+                string,
+                {
+                  readonly item: AuthorBatchItem;
+                  readonly execHash: string;
+                  readonly encoded: Uint8Array;
+                }
+              >();
+              const healCssApprovals: Array<{
+                readonly themeId: string;
+                readonly execHash: string;
+                readonly encoded: Uint8Array;
+              }> = [];
+
+              for (const item of exportedThemes) {
+                const existingTheme = yield* ledger
+                  .getEntry("theme", item.themeId)
+                  .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeCheck")));
+                if (existingTheme === null) {
+                  const blobHashes: Array<string> = [];
+                  let bgRef: {
+                    readonly extension: EnvironmentTheme.SyncedThemeBackground["extension"];
+                    readonly sha256: string;
+                  } | null = null;
+                  if (item.background !== undefined) {
+                    const stored = yield* ledger
+                      .putBlob(item.background.bytes, wallNowMs)
+                      .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeBgBlob")));
+                    blobHashes.push(stored.hash);
+                    bgRef = { extension: item.background.extension, sha256: stored.hash };
+                  }
+                  themeBatch.push({
+                    ns: "theme",
+                    key: item.themeId,
+                    value: encodeEntryJsonPayload({
+                      theme: item.theme,
+                      ...(item.background !== undefined ? { background: bgRef } : {}),
+                    }),
+                    blobHashes,
+                    absentOnly: true,
+                  });
+                } else if (
+                  existingTheme.deleted === 0 &&
+                  existingTheme.originMemberId === ctx.profile.memberId
+                ) {
+                  // Retry durability: allow missing CSS or approval heal for our own live theme.
+                  eligibleCssThemeIds.add(item.themeId);
+                } else {
+                  continue;
+                }
+
+                if (item.css !== undefined && item.css.length > 0) {
+                  const cssPayload = { css: item.css };
+                  const encodedCss = encodeEntryJsonPayload(cssPayload);
+                  const cssExecHash = computeExecHash("theme-css", item.themeId, cssPayload, []);
+                  const existingCss = yield* ledger
+                    .getEntry("theme-css", item.themeId)
+                    .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeCssCheck")));
+                  if (existingCss === null) {
+                    pendingCssByThemeId.set(item.themeId, {
+                      item: {
+                        ns: "theme-css",
+                        key: item.themeId,
+                        value: encodedCss,
+                        absentOnly: true,
+                      },
+                      execHash: cssExecHash,
+                      encoded: encodedCss,
+                    });
+                  } else if (
+                    existingCss.deleted === 0 &&
+                    existingCss.originMemberId === ctx.profile.memberId &&
+                    canonicalizeJson(decodeEntryJsonPayload(existingCss.value)) ===
+                      canonicalizeJson(cssPayload)
+                  ) {
+                    const existingApproval = yield* ledger
+                      .getApproval("theme-css", item.themeId)
+                      .pipe(
+                        Effect.mapError(
+                          mapCauseToProfileSyncError("backfillThemeCssApprovalCheck"),
+                        ),
+                      );
+                    if (existingApproval === null || existingApproval.execHash !== cssExecHash) {
+                      healCssApprovals.push({
+                        themeId: item.themeId,
+                        execHash: cssExecHash,
+                        encoded: encodedCss,
+                      });
+                    }
+                  }
+                }
+              }
+
+              let insertedCount = 0;
+              if (themeBatch.length > 0) {
+                const themeSteps = yield* ledger
+                  .authorBatchDetailed({
+                    items: themeBatch,
+                    wallNowMs,
+                    signPrivDer: ctx.keys.signPrivDer,
+                  })
+                  .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemes")));
+                const insertedThemes: Array<AuthorBatchItem> = [];
+                for (let idx = 0; idx < themeSteps.length; idx += 1) {
+                  const step = themeSteps[idx]!;
+                  if (step.mutated) {
+                    insertedThemes.push(themeBatch[idx]!);
+                    eligibleCssThemeIds.add(step.entry.key);
+                  }
+                }
+                insertedCount += insertedThemes.length;
+                if (insertedThemes.length > 0) {
+                  yield* countAuthoredItems(insertedThemes);
+                }
+              }
+
+              const cssBatch: Array<AuthorBatchItem> = [];
+              const cssApprovals: Array<{
+                readonly themeId: string;
+                readonly execHash: string;
+                readonly encoded: Uint8Array;
+              }> = [];
+              for (const [themeId, candidate] of pendingCssByThemeId) {
+                if (!eligibleCssThemeIds.has(themeId)) continue;
+                cssBatch.push(candidate.item);
+                cssApprovals.push({
+                  themeId,
+                  execHash: candidate.execHash,
+                  encoded: candidate.encoded,
+                });
+              }
+              const insertedCssIds = new Set<string>();
+              if (cssBatch.length > 0) {
+                const cssSteps = yield* ledger
+                  .authorBatchDetailed({
+                    items: cssBatch,
+                    wallNowMs,
+                    signPrivDer: ctx.keys.signPrivDer,
+                  })
+                  .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeCss")));
+                const insertedCss: Array<AuthorBatchItem> = [];
+                for (let idx = 0; idx < cssSteps.length; idx += 1) {
+                  const step = cssSteps[idx]!;
+                  if (step.mutated) {
+                    insertedCss.push(cssBatch[idx]!);
+                    insertedCssIds.add(step.entry.key);
+                  }
+                }
+                insertedCount += insertedCss.length;
+                if (insertedCss.length > 0) {
+                  yield* countAuthoredItems(insertedCss);
+                }
+              }
+              for (const approved of cssApprovals) {
+                if (!insertedCssIds.has(approved.themeId)) continue;
+                yield* ledger
+                  .putApproval({
+                    ns: "theme-css",
+                    key: approved.themeId,
+                    execHash: approved.execHash,
+                    snapshot: approved.encoded,
+                    approvedAt: nowIso,
+                  })
+                  .pipe(Effect.mapError(mapCauseToProfileSyncError("selfApproveBackfillThemeCss")));
+              }
+              for (const healed of healCssApprovals) {
+                yield* ledger
+                  .putApproval({
+                    ns: "theme-css",
+                    key: healed.themeId,
+                    execHash: healed.execHash,
+                    snapshot: healed.encoded,
+                    approvedAt: nowIso,
+                  })
+                  .pipe(
+                    Effect.mapError(mapCauseToProfileSyncError("healBackfillThemeCssApproval")),
+                  );
+              }
+              return insertedCount;
+            }),
+          ),
         );
-        if (exportedThemesRes._tag === "Failure") {
-          yield* Effect.logWarning("Failed to export local themes during profile backfill", {
-            error: exportedThemesRes.failure,
+        if (backfillRes._tag === "Success") {
+          if (backfillRes.success > 0) {
+            yield* FeatureMetrics.count(
+              FeatureMetrics.profileSyncBackfill,
+              { ns: "theme", outcome: "written" },
+              backfillRes.success,
+            );
+          }
+          const doneAtMs = yield* Clock.currentTimeMillis;
+          const cursorRes = yield* Effect.result(
+            ledger.setCursor(themeCursor, Math.max(1, doneAtMs)),
+          );
+          if (cursorRes._tag === "Success") {
+            completedBackfillCursors.add(themeCursor);
+          }
+        } else {
+          yield* Effect.logWarning("Failed to backfill local themes", {
+            error: backfillRes.failure,
           });
           yield* FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
             ns: "theme",
             outcome: "failed",
           });
-        } else {
-          const backfillRes = yield* Effect.result(
-            publishSemaphore.withPermits(1)(
-              Effect.gen(function* () {
-                const wallNowMs = yield* Clock.currentTimeMillis;
-                const nowIso = isoFromMs(wallNowMs);
-                const themeBatch: Array<AuthorBatchItem> = [];
-                const eligibleCssThemeIds = new Set<string>();
-                const pendingCssByThemeId = new Map<
-                  string,
-                  {
-                    readonly item: AuthorBatchItem;
-                    readonly execHash: string;
-                    readonly encoded: Uint8Array;
-                  }
-                >();
-                const healCssApprovals: Array<{
-                  readonly themeId: string;
-                  readonly execHash: string;
-                  readonly encoded: Uint8Array;
-                }> = [];
-
-                for (const item of exportedThemesRes.success) {
-                  const existingTheme = yield* ledger
-                    .getEntry("theme", item.themeId)
-                    .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeCheck")));
-                  if (existingTheme === null) {
-                    const blobHashes: Array<string> = [];
-                    let bgRef: {
-                      readonly extension: EnvironmentTheme.SyncedThemeBackground["extension"];
-                      readonly sha256: string;
-                    } | null = null;
-                    if (item.background !== undefined) {
-                      const stored = yield* ledger
-                        .putBlob(item.background.bytes, wallNowMs)
-                        .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeBgBlob")));
-                      blobHashes.push(stored.hash);
-                      bgRef = { extension: item.background.extension, sha256: stored.hash };
-                    }
-                    themeBatch.push({
-                      ns: "theme",
-                      key: item.themeId,
-                      value: encodeEntryJsonPayload({
-                        theme: item.theme,
-                        ...(item.background !== undefined ? { background: bgRef } : {}),
-                      }),
-                      blobHashes,
-                      absentOnly: true,
-                    });
-                  } else if (
-                    existingTheme.deleted === 0 &&
-                    existingTheme.originMemberId === ctx.profile.memberId
-                  ) {
-                    // Retry durability: allow missing CSS or approval heal for our own live theme.
-                    eligibleCssThemeIds.add(item.themeId);
-                  } else {
-                    continue;
-                  }
-
-                  if (item.css !== undefined && item.css.length > 0) {
-                    const cssPayload = { css: item.css };
-                    const encodedCss = encodeEntryJsonPayload(cssPayload);
-                    const cssExecHash = computeExecHash("theme-css", item.themeId, cssPayload, []);
-                    const existingCss = yield* ledger
-                      .getEntry("theme-css", item.themeId)
-                      .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeCssCheck")));
-                    if (existingCss === null) {
-                      pendingCssByThemeId.set(item.themeId, {
-                        item: {
-                          ns: "theme-css",
-                          key: item.themeId,
-                          value: encodedCss,
-                          absentOnly: true,
-                        },
-                        execHash: cssExecHash,
-                        encoded: encodedCss,
-                      });
-                    } else if (
-                      existingCss.deleted === 0 &&
-                      existingCss.originMemberId === ctx.profile.memberId &&
-                      canonicalizeJson(decodeEntryJsonPayload(existingCss.value)) ===
-                        canonicalizeJson(cssPayload)
-                    ) {
-                      const existingApproval = yield* ledger
-                        .getApproval("theme-css", item.themeId)
-                        .pipe(
-                          Effect.mapError(
-                            mapCauseToProfileSyncError("backfillThemeCssApprovalCheck"),
-                          ),
-                        );
-                      if (existingApproval === null || existingApproval.execHash !== cssExecHash) {
-                        healCssApprovals.push({
-                          themeId: item.themeId,
-                          execHash: cssExecHash,
-                          encoded: encodedCss,
-                        });
-                      }
-                    }
-                  }
-                }
-
-                let insertedCount = 0;
-                if (themeBatch.length > 0) {
-                  const themeSteps = yield* ledger
-                    .authorBatchDetailed({
-                      items: themeBatch,
-                      wallNowMs,
-                      signPrivDer: ctx.keys.signPrivDer,
-                    })
-                    .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemes")));
-                  const insertedThemes: Array<AuthorBatchItem> = [];
-                  for (let idx = 0; idx < themeSteps.length; idx += 1) {
-                    const step = themeSteps[idx]!;
-                    if (step.mutated) {
-                      insertedThemes.push(themeBatch[idx]!);
-                      eligibleCssThemeIds.add(step.entry.key);
-                    }
-                  }
-                  insertedCount += insertedThemes.length;
-                  if (insertedThemes.length > 0) {
-                    yield* countAuthoredItems(insertedThemes);
-                  }
-                }
-
-                const cssBatch: Array<AuthorBatchItem> = [];
-                const cssApprovals: Array<{
-                  readonly themeId: string;
-                  readonly execHash: string;
-                  readonly encoded: Uint8Array;
-                }> = [];
-                for (const [themeId, candidate] of pendingCssByThemeId) {
-                  if (!eligibleCssThemeIds.has(themeId)) continue;
-                  cssBatch.push(candidate.item);
-                  cssApprovals.push({
-                    themeId,
-                    execHash: candidate.execHash,
-                    encoded: candidate.encoded,
-                  });
-                }
-                const insertedCssIds = new Set<string>();
-                if (cssBatch.length > 0) {
-                  const cssSteps = yield* ledger
-                    .authorBatchDetailed({
-                      items: cssBatch,
-                      wallNowMs,
-                      signPrivDer: ctx.keys.signPrivDer,
-                    })
-                    .pipe(Effect.mapError(mapCauseToProfileSyncError("backfillThemeCss")));
-                  const insertedCss: Array<AuthorBatchItem> = [];
-                  for (let idx = 0; idx < cssSteps.length; idx += 1) {
-                    const step = cssSteps[idx]!;
-                    if (step.mutated) {
-                      insertedCss.push(cssBatch[idx]!);
-                      insertedCssIds.add(step.entry.key);
-                    }
-                  }
-                  insertedCount += insertedCss.length;
-                  if (insertedCss.length > 0) {
-                    yield* countAuthoredItems(insertedCss);
-                  }
-                }
-                for (const approved of cssApprovals) {
-                  if (!insertedCssIds.has(approved.themeId)) continue;
-                  yield* ledger
-                    .putApproval({
-                      ns: "theme-css",
-                      key: approved.themeId,
-                      execHash: approved.execHash,
-                      snapshot: approved.encoded,
-                      approvedAt: nowIso,
-                    })
-                    .pipe(
-                      Effect.mapError(mapCauseToProfileSyncError("selfApproveBackfillThemeCss")),
-                    );
-                }
-                for (const healed of healCssApprovals) {
-                  yield* ledger
-                    .putApproval({
-                      ns: "theme-css",
-                      key: healed.themeId,
-                      execHash: healed.execHash,
-                      snapshot: healed.encoded,
-                      approvedAt: nowIso,
-                    })
-                    .pipe(
-                      Effect.mapError(mapCauseToProfileSyncError("healBackfillThemeCssApproval")),
-                    );
-                }
-                return insertedCount;
-              }),
-            ),
-          );
-          if (backfillRes._tag === "Success") {
-            if (backfillRes.success > 0) {
-              yield* FeatureMetrics.count(
-                FeatureMetrics.profileSyncBackfill,
-                { ns: "theme", outcome: "written" },
-                backfillRes.success,
-              );
-            }
-            const doneAtMs = yield* Clock.currentTimeMillis;
-            const cursorRes = yield* Effect.result(
-              ledger.setCursor(themeCursor, Math.max(1, doneAtMs)),
-            );
-            if (cursorRes._tag === "Success") {
-              completedBackfillCursors.add(themeCursor);
-            }
-          } else {
-            yield* Effect.logWarning("Failed to backfill local themes", {
-              error: backfillRes.failure,
-            });
-            yield* FeatureMetrics.count(FeatureMetrics.profileSyncBackfill, {
-              ns: "theme",
-              outcome: "failed",
-            });
-          }
         }
       }
     }
