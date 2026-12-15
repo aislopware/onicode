@@ -9400,3 +9400,4 @@ cfa7993974	take	fix(clients): keep one-time task suggestions in the future when 
 929ed17c8e	take	Ported OpenCode2 background shell live output streaming preserving PR #1135/#1142 Cold Payloads
 19b1183dcd	skip	Adopt-vs-Keep: Onicode SidebarDraftBlock.tsx already skips live store subscription for routeDraftId including terminal-only drafts
 2276a5d257	take	Adapted Windows no-desktop reveal check using windowsSystem32Path and Onicode branding
+b7e267074a	take	fix(mobile): show the archived threads title until search opens on Android (#55237)

@@ -27,6 +27,8 @@ import { useControlTheme } from "./useControlTheme";
 import { groupsAppBarTrailingTools } from "./AppBar.logic";
 import { usePaneRole } from "./Pane";
 
+export const listSearchMode = "inline";
+
 function iosIcon(icon: AppSymbolName) {
   return typeof icon === "string" ? icon : icon.ios;
 }
