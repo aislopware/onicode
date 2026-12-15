@@ -59,7 +59,7 @@ catalog:
   "@tailwindcss/vite": 4.3.5
   "@tanstack/oracles": 0.0.7
   "@types/node": 26.6.12
-  "@types/react": ~19.3.3
+  "@types/react": ~19.3.4
   "@types/react-dom": ~19.3.0
   "@types/ws": 8.18.2
   effect: 4.2.1
@@ -69,11 +69,11 @@ catalog:
   lightningcss: 1.33.0
   objc-js: 1.6.0
   pele: ^1.13.0
-  plist: 5.1.3
+  plist: 5.2.2
   react: 19.3.0
   react-dom: 19.3.0
   tailwindcss: 4.3.5
-  tldts: 7.6.7
+  tldts: 7.6.8
   undici: 8.14.1
   vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
   vite-plus: 1.10.0
@@ -347,46 +347,7 @@ publicHoistPattern:
 
 minimumReleaseAgeExclude:
   - "@tanstack/oracles@0.0.7"
-  - "@types/node@26.6.12"
-  - jsdom@31.2.0
-  - lru-cache@11.6.0
-  - ws@8.23.2
-  - "@cloudflare/build-output-utils@1.0.2"
-  - "@cloudflare/config@1.1.1"
-  - "@cloudflare/runtime-types@1.0.3"
-  - "@cloudflare/vite-plugin@2.0.3"
-  - "@cloudflare/workerd-darwin-64@1.20261208.1"
-  - "@cloudflare/workerd-darwin-arm64@1.20261208.1"
-  - "@cloudflare/workerd-linux-64@1.20261208.1"
-  - "@cloudflare/workerd-linux-arm64@1.20261208.1"
-  - "@cloudflare/workerd-windows-64@1.20261208.1"
-  - "@cloudflare/workers-types@5.20261210.1"
-  - "@crowecawcaw/xa11y-darwin-arm64@0.16.3"
-  - "@crowecawcaw/xa11y-darwin-x64@0.16.3"
-  - "@crowecawcaw/xa11y-linux-arm64-gnu@0.16.3"
-  - "@crowecawcaw/xa11y-linux-x64-gnu@0.16.3"
-  - "@crowecawcaw/xa11y-win32-arm64-msvc@0.16.3"
-  - "@crowecawcaw/xa11y-win32-x64-msvc@0.16.3"
-  - "@crowecawcaw/xa11y@0.16.3"
-  - "@opencode/client@2.5.1"
-  - "@opencode/protocol@2.5.1"
-  - "@opencode/schema@2.5.1"
   - "@pierre/trees@1.3.0"
-  - agent-device@0.22.4
-  - electron@45.7.0
-  - miniflare@5.20261208.1
-  - workerd@1.20261208.1
-  - "@sentry/expo-upload-sourcemaps@8.39.0"
-  - "@sentry/react-native@8.39.0"
-  - sentry@4.8.0
-  - "@anthropic-ai/claude-agent-sdk@0.3.346"
-  - "@hugeicons/core-free-icons@4.5.0"
-  - cf@1.1.0
-  - lucide-react@1.91.0
-  - playwright@1.66.0
-  - playwright-core@1.66.0
-  - tldts@7.6.7
-  - tldts-core@7.6.7
   - "@expo/cli@58.1.25"
   - "@expo/metro-config@58.0.27"
   - "@expo/metro-file-map@58.0.10"
@@ -401,6 +362,10 @@ minimumReleaseAgeExclude:
   - expo-sqlite@58.0.19
   - expo-widgets@58.0.33
   - expo@58.1.3
+  - "@fontsource-variable/inter@5.3.2"
+  - "@formatjs/intl-getcanonicallocales@4.0.1"
+  - "@formatjs/intl-locale@5.6.0"
+  - "@formatjs/intl-supportedvaluesof@3.2.0"
   - "@effect/tsgo@0.78.0"
   - "@effect/tsgo-darwin-arm64@0.78.0"
   - "@effect/tsgo-darwin-x64@0.78.0"
@@ -409,19 +374,6 @@ minimumReleaseAgeExclude:
   - "@effect/tsgo-linux-x64@0.78.0"
   - "@effect/tsgo-win32-arm64@0.78.0"
   - "@effect/tsgo-win32-x64@0.78.0"
-  - "@tsrs/darwin-arm64@7.1.0-rc.3"
-  - "@tsrs/darwin-x64@7.1.0-rc.3"
-  - "@tsrs/linux-arm64-gnu@7.1.0-rc.3"
-  - "@tsrs/linux-arm64-musl@7.1.0-rc.3"
-  - "@tsrs/linux-x64-gnu@7.1.0-rc.3"
-  - "@tsrs/linux-x64-musl@7.1.0-rc.3"
-  - "@tsrs/win32-arm64@7.1.0-rc.3"
-  - "@tsrs/win32-x64@7.1.0-rc.3"
-  - tsrs@7.1.0-rc.3
-  - "@fontsource-variable/inter@5.3.2"
-  - "@formatjs/intl-getcanonicallocales@4.0.1"
-  - "@formatjs/intl-locale@5.6.0"
-  - "@formatjs/intl-supportedvaluesof@3.2.0"
   - knip@6.56.0
   - "@zip.js/zip.js@2.27.0"
   - "@ff-labs/fff-node@0.12.1"
@@ -434,3 +386,38 @@ minimumReleaseAgeExclude:
   - "@ff-labs/fff-bin-linux-x64-musl@0.12.1"
   - "@ff-labs/fff-bin-win32-arm64@0.12.1"
   - "@ff-labs/fff-bin-win32-x64@0.12.1"
+  - agent-device@0.22.4
+  - "@anthropic-ai/claude-agent-sdk@0.3.347"
+  - skills@1.11.0
+  - "@crowecawcaw/xa11y@0.16.4"
+  - "@crowecawcaw/xa11y-darwin-arm64@0.16.4"
+  - "@crowecawcaw/xa11y-darwin-x64@0.16.4"
+  - "@crowecawcaw/xa11y-linux-arm64-gnu@0.16.4"
+  - "@crowecawcaw/xa11y-linux-x64-gnu@0.16.4"
+  - "@crowecawcaw/xa11y-win32-arm64-msvc@0.16.4"
+  - "@crowecawcaw/xa11y-win32-x64-msvc@0.16.4"
+  - "@napi-rs/keyring@2.1.3"
+  - "@napi-rs/keyring-darwin-arm64@2.1.3"
+  - "@napi-rs/keyring-darwin-x64@2.1.3"
+  - "@napi-rs/keyring-freebsd-x64@2.1.3"
+  - "@napi-rs/keyring-linux-arm-gnueabihf@2.1.3"
+  - "@napi-rs/keyring-linux-arm64-gnu@2.1.3"
+  - "@napi-rs/keyring-linux-arm64-musl@2.1.3"
+  - "@napi-rs/keyring-linux-riscv64-gnu@2.1.3"
+  - "@napi-rs/keyring-linux-x64-gnu@2.1.3"
+  - "@napi-rs/keyring-linux-x64-musl@2.1.3"
+  - "@napi-rs/keyring-win32-arm64-msvc@2.1.3"
+  - "@napi-rs/keyring-win32-ia32-msvc@2.1.3"
+  - "@napi-rs/keyring-win32-x64-msvc@2.1.3"
+  - plist@5.2.2
+  - "@daypicker/react@10.0.3"
+  - react-day-picker@10.0.3
+  - "@types/react@19.3.4"
+  - jsdom@31.3.0
+  - whatwg-url@17.3.2
+  - tough-cookie@6.1.1
+  - lucide-react@1.92.0
+  - tldts@7.6.8
+  - tldts-core@7.6.8
+  - "@cloudflare/workers-types@5.20261214.1"
+  - cborg@7.0.1

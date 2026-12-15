@@ -137,7 +137,7 @@
     "babel-preset-expo": "~58.0.30",
     "e2e": "0.26.1",
     "gt": "3.0.0-samsara.16",
-    "jsdom": "^31.2.0",
+    "jsdom": "^31.3.0",
     "nitrogen": "0.37.2",
     "tailwindcss": "^4.0.0"
   },
