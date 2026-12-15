@@ -3633,8 +3633,9 @@ const assertProjectScopedShells = Effect.fn("assertProjectScopedShells")(functio
     });
 
   yield* createThread({ threadId: sourceThreadId, projectId: otherProjectId, archived: true });
-  yield* createThread({ threadId: otherThreadId, projectId: otherProjectId });
   yield* createThread({ threadId: activeThreadId, projectId });
+  assert.isNull(yield* projectionStore.findWelcomeThreadId(otherProjectId));
+  yield* createThread({ threadId: otherThreadId, projectId: otherProjectId });
   yield* createThread({ threadId: archivedThreadId, projectId, archived: true });
   yield* createThread({ threadId: forkThreadId, projectId, forkedFromRunOf: sourceThreadId });
   yield* projectionStore.apply({
@@ -3791,6 +3792,9 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     yield* createThread({ name: "windows-sibling", worktreePath: "C:\\RÉPO\\WT-2" });
     yield* createThread({ name: "nested", worktreePath: `${worktreePath}/nested` });
     yield* createThread({ name: "sibling", worktreePath: `${worktreePath}-2` });
+
+    // All timestamps tie. The first IDs belong to subagents.
+    assert.equal(yield* store.findWelcomeThreadId(projectId), id("cased"));
 
     const family = (threadId: ThreadId) =>
       store
@@ -12990,6 +12994,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
       assert.isAtMost(yield* measureShell(100), initial * 1.1);
 
+      assert.equal(yield* projectionStore.findWelcomeThreadId(projectId), sourceThreadId);
       const sideChatShell = shell.threads.find((thread) => thread.id === sideChatThreadId);
       assert.equal(sideChatShell?.visibleItemCount, 0);
       const sideChatProjection = yield* projectionStore.getThreadProjection(sideChatThreadId);
