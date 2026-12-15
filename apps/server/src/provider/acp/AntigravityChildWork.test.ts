@@ -218,7 +218,7 @@ const childAtWork = (profileDirectory: string) =>
       profileDirectory,
       rootSessionId: ROOT,
       toolCallIds: ["call_child"],
-    }),
+    }).pipe(Effect.map((report) => report.atWork)),
     readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: ROOT }).pipe(
       Effect.map((children) => children.map((child) => child.nativeTaskId)),
     ),
@@ -716,7 +716,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           rootSessionId: ROOT,
           toolCallIds: ["call_alive", "call_killed"],
         }),
-      ).toEqual(["call_alive"]);
+      ).toEqual({ atWork: ["call_alive"], parked: [], ended: ["call_killed"] });
     }),
   );
 
@@ -860,7 +860,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             "call_unreceipted",
           ],
         });
-        expect([...atWork].sort()).toEqual(["call_busy", "call_followed_up", "call_queued"]);
+        expect([...atWork.atWork].sort()).toEqual(["call_busy", "call_followed_up", "call_queued"]);
       }),
   );
 
@@ -911,7 +911,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           rootSessionId: ROOT,
           toolCallIds: ["call_working", "call_reported"],
         }),
-      ).toEqual(["call_working"]);
+      ).toEqual({ atWork: ["call_working"], parked: [], ended: [] });
     }),
   );
 
@@ -970,14 +970,20 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           rootSessionId: ROOT,
           toolCallIds: [callId, `call_launch_${done.slice(0, 4)}`],
         }),
-      ).toEqual([callId]);
+      ).toEqual({ atWork: [callId], parked: [], ended: [] });
       expect(
         yield* readAntigravityDetachedChildrenAtWork({
           profileDirectory: profile,
           rootSessionId: ROOT,
         }),
       ).toEqual([
-        { nativeTaskId: callId, childSessionId: CHILD, title: LAUNCH.role, prompt: LAUNCH.prompt },
+        {
+          nativeTaskId: callId,
+          childSessionId: CHILD,
+          title: LAUNCH.role,
+          prompt: LAUNCH.prompt,
+          parked: false,
+        },
       ]);
     }),
   );
@@ -1080,7 +1086,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             rootSessionId: ROOT,
             toolCallIds: ["call_batch", "call_retired"],
           }),
-        ).toEqual(["call_batch"]);
+        ).toMatchObject({ atWork: ["call_batch"], parked: [], ended: ["call_retired"] });
 
         // Once shard-2 posts a board notification to the coordinator inbox, its live members.json
         // state (`wake_mode: "working"`) must still take precedence over historical inbox messages,
@@ -1127,7 +1133,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             rootSessionId: ROOT,
             toolCallIds: ["call_batch", "call_retired", "call_classic"],
           }),
-        ).toEqual(["call_batch"]);
+        ).toMatchObject({ atWork: ["call_batch"], parked: [], ended: ["call_retired"] });
 
         // Parking shard-2 (`anything`) or killing it removes call_batch from atWork.
         yield* writeFile(
@@ -1154,7 +1160,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             rootSessionId: ROOT,
             toolCallIds: ["call_batch", "call_retired", "call_classic"],
           }),
-        ).toEqual([]);
+        ).toMatchObject({ atWork: [], parked: ["call_batch"], ended: ["call_retired"] });
 
         const batchChildren = yield* read(profile, "call_batch");
         expect(batchChildren.map((child) => [child.role, child.prompt])).toEqual([
@@ -1204,9 +1210,9 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             profileDirectory: profile,
             rootSessionId: ROOT,
             toolCallIds: ["call_worker_1"],
-            childSessionIds: new Map([["call_worker_1", workingWorker]]),
+            childSessionIds: new Map([["call_worker_1", [workingWorker]]]),
           }),
-        ).toEqual(["call_worker_1"]);
+        ).toMatchObject({ atWork: ["call_worker_1"], parked: [], ended: [] });
 
         // Add an active classic invoke_subagent child; 64 roster entries must not displace it.
         const classicChild = "55555555-5555-4000-8000-555555555555";
@@ -1236,9 +1242,9 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             profileDirectory: profile,
             rootSessionId: ROOT,
             toolCallIds: ["call_worker_1", "call_classic"],
-            childSessionIds: new Map([["call_worker_1", workingWorker]]),
+            childSessionIds: new Map([["call_worker_1", [workingWorker]]]),
           }),
-        ).toEqual(["call_worker_1", "call_classic"]);
+        ).toMatchObject({ atWork: ["call_worker_1", "call_classic"], parked: [], ended: [] });
 
         // A malformed coordinator inbox message fails closed for classic children only,
         // without discarding already-confirmed working members from members.json.
@@ -1248,9 +1254,9 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             profileDirectory: profile,
             rootSessionId: ROOT,
             toolCallIds: ["call_worker_1", "call_classic"],
-            childSessionIds: new Map([["call_worker_1", workingWorker]]),
+            childSessionIds: new Map([["call_worker_1", [workingWorker]]]),
           }),
-        ).toEqual(["call_worker_1"]);
+        ).toMatchObject({ atWork: ["call_worker_1"], parked: [], ended: [] });
       }),
   );
 
@@ -1436,7 +1442,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             rootSessionId: ROOT,
             toolCallIds: ["call_alive"],
           }),
-        ).toEqual(["call_alive"]);
+        ).toEqual({ atWork: ["call_alive"], parked: [], ended: [] });
         expect(
           yield* readAntigravityDetachedChildrenAtWork({
             profileDirectory: profile,
@@ -1448,6 +1454,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             childSessionId: CHILD,
             title: LAUNCH.role,
             prompt: LAUNCH.prompt,
+            parked: false,
           },
         ]);
         const transcript = yield* readAntigravitySubagentTranscript({
@@ -1488,7 +1495,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             rootSessionId: ROOT,
             toolCallIds: ["call_alive"],
           }),
-        ).toEqual([]);
+        ).toEqual({ atWork: [], parked: [], ended: [] });
         expect(
           yield* readAntigravityDetachedChildrenAtWork({
             profileDirectory: profile,
@@ -2651,11 +2658,11 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             "call_swarm_canceled",
           ],
           childSessionIds: new Map([
-            ["call_swarm_failed_phase", failedPhaseWorker],
-            ["call_swarm_errored", erroredNoticeWorker],
-            ["call_swarm_parked_failed", parkedFailedWorker],
-            ["call_swarm_parked_errored", parkedErroredWorker],
-            ["call_swarm_canceled", canceledWorker],
+            ["call_swarm_failed_phase", [failedPhaseWorker]],
+            ["call_swarm_errored", [erroredNoticeWorker]],
+            ["call_swarm_parked_failed", [parkedFailedWorker]],
+            ["call_swarm_parked_errored", [parkedErroredWorker]],
+            ["call_swarm_canceled", [canceledWorker]],
           ]),
         });
         expect(swarmFailedState.atWork).toEqual([]);
@@ -2737,8 +2744,8 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           rootSessionId: ROOT,
           toolCallIds: ["call_swarm_failed_phase", "call_swarm_errored"],
           childSessionIds: new Map([
-            ["call_swarm_failed_phase", failedPhaseWorker],
-            ["call_swarm_errored", erroredNoticeWorker],
+            ["call_swarm_failed_phase", [failedPhaseWorker]],
+            ["call_swarm_errored", [erroredNoticeWorker]],
           ]),
         });
         expect(afterSwarmRevive.atWork).toEqual(["call_swarm_errored"]);
@@ -2962,7 +2969,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           profileDirectory: profile,
           rootSessionId: ROOT,
           toolCallIds: ["call_stopped_swarm"],
-          childSessionIds: new Map([["call_stopped_swarm", stoppedSwarmWorker]]),
+          childSessionIds: new Map([["call_stopped_swarm", [stoppedSwarmWorker]]]),
         });
         expect(afterGlobalStop.atWork).toEqual([]);
         expect(afterGlobalStop.failed.size).toBe(0);
@@ -3012,7 +3019,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           profileDirectory: profile,
           rootSessionId: ROOT,
           toolCallIds: ["call_stopped_failed"],
-          childSessionIds: new Map([["call_stopped_failed", stoppedAndFailedWorker]]),
+          childSessionIds: new Map([["call_stopped_failed", [stoppedAndFailedWorker]]]),
         });
         expect(stoppedAndFailedState.atWork).toEqual([]);
         expect(stoppedAndFailedState.failed.get("call_stopped_failed")?.failures).toMatchObject([

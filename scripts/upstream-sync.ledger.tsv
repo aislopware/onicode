@@ -9571,3 +9571,4 @@ d45b51089b	skip	Removed Clerk/Welcome screens; Onicode PR #1156 route-options.ts
 fdc395d273	take	Ported checkpointing test cleanup onto real SQLite/Git/Story, updated oxlint-plugin-onicode allowlist, preserved submodule pin and side-chat coverage
 857d8de688	take	perf(web): hiding whitespace skips re-diffing whitespace-only hunks (#55650)
 4e318bdb83	take	perf(server): scan orchestration_events once per stream in CodexUsageHistory.resolve (#55649)
+e3c46dd671	take	Ported Antigravity parked swarm workers extending AcpOutlivingSubagentState while preserving PR #1155 streaming/inheritedStoppedAt/systemHalts/failed/settledClean and payloadField

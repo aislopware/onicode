@@ -16,7 +16,11 @@ export {
   subagentThreadTarget,
   type SubagentThreadTarget,
 } from "@onicode/client-runtime/state/thread-subagents";
-import type { OrchestrationV2Subagent, ServerProvider } from "@onicode/contracts";
+import {
+  orchestrationV2SubagentDisplayStatus,
+  type OrchestrationV2Subagent,
+  type ServerProvider,
+} from "@onicode/contracts";
 import { resolveSelectableModel } from "@onicode/shared/model";
 import { msg } from "gt-react-native";
 
@@ -79,7 +83,14 @@ function rowStatusLabel(
 export function resolveSubagentRowPresentation(
   subagent: Pick<
     OrchestrationV2Subagent,
-    "title" | "prompt" | "status" | "progress" | "result" | "childThreadId" | "remoteChild"
+    | "title"
+    | "prompt"
+    | "status"
+    | "parked"
+    | "progress"
+    | "result"
+    | "childThreadId"
+    | "remoteChild"
   >,
   canOpenRemote = false,
   resolve: MessageResolver = m,
@@ -88,7 +99,7 @@ export function resolveSubagentRowPresentation(
   return {
     title: rowTitle(subagent, resolve),
     detail: subagentCardPreview(subagent),
-    statusLabel: rowStatusLabel(subagent.status, resolve),
+    statusLabel: rowStatusLabel(orchestrationV2SubagentDisplayStatus(subagent), resolve),
     tone: rowTone(subagent.status),
     live,
     canOpenThread:
