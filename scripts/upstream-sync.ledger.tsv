@@ -9985,3 +9985,4 @@ ec38160c7a	take	fix(web): right-to-left pull request titles keep their opening w
 0e3f80124b	take	fix(web): show WordPad pntext list bullets in RTF previews (#56558)
 3c670d8c5c	take	fix(web): right-to-left group names keep their opening words in the group icon editor (#56549)
 87bef3a7fa	take	fix(server): subagent children no longer copy the parent's issue links (#56571)
+acddcb4dcb	take	fix(server): environment descriptor answers gzip clients when libuv workers are wedged (#56570)
