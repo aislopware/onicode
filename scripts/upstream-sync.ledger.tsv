@@ -10030,3 +10030,4 @@ b9368d147a	take	Ported onicode mcp url CLI command adapted to Onicode PublicAcce
 01e93d1221	take	Ported Go test and log terminal links
 9422b58c8e	take	Ported Escape selection/stop separation preserving isImeKeyDown
 5799114a4f	take	fix(shared): preview C++ sources with .cxx, .hh and template extensions as text (#56896)
+9893d18273	take	fix(client-runtime): SVG, .csproj, plist and other XML files get syntax colours (#56903)
