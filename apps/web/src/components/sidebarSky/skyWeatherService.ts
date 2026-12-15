@@ -461,7 +461,7 @@ export function createSidebarSkyWeatherController(
 
   const isWithinTtl = (timestampMs: number, ttlMs: number): boolean => {
     const age = now() - timestampMs;
-    return age >= 0 && age <= ttlMs;
+    return age >= 0 && age < ttlMs;
   };
 
   const notify = () => {
@@ -623,8 +623,11 @@ export function createSidebarSkyWeatherController(
     }
     expiryTimer = setTimeout(() => {
       expiryTimer = undefined;
-      expireStaleSnapshot(true);
-    }, remaining);
+      if (!expireStaleSnapshot(true)) {
+        // Guard against early timer wake / clock jitter by re-arming until truly expired.
+        scheduleExpiry();
+      }
+    }, remaining + 1);
   };
 
   const scheduleNext = (delayMs: number) => {
@@ -946,6 +949,8 @@ export function createSidebarSkyWeatherController(
       syncWindowListeners();
       removeKey(storage, WEATHER_CACHE_KEY);
       removeKey(storage, LOCATION_CACHE_KEY);
+      removeKey(storage, CLIMATE_CACHE_KEY);
+      lastClimateAttemptByGrid.clear();
       setState({
         enabled: false,
         status: "disabled",

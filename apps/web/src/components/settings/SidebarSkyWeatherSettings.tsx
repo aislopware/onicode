@@ -6,6 +6,7 @@ import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { CheckIcon, GlobeIcon, SearchIcon } from "~/icons";
+import { isImeKeyDown } from "~/lib/imeKeyDown";
 import { cn } from "~/lib/utils";
 import { formatSkyLocationLabel, type SkyWeatherCondition } from "../sidebarSky/skyWeatherModel";
 import {
@@ -158,7 +159,7 @@ export function SidebarSkyWeatherSettings({
       coldThresholdRounded !== null &&
       regionalMeanRounded !== null
     ) {
-      if (summary.snowSource === "cold-climate") {
+      if (summary.snowSource === "cold-climate" && summary.baselineMeasured) {
         return gt`${{ location: summary.locationLabel }} · ${{ temperature: temperatureRounded }}°C · ${{ condition: conditionText }} · cold snow active (below ${{ threshold: coldThresholdRounded }}°C, regional avg ${{ mean: regionalMeanRounded }}°C).`;
       }
       if (summary.baselineMeasured) {
@@ -323,6 +324,7 @@ export function SidebarSkyWeatherSettings({
                         }
                       }}
                       onKeyDown={(event) => {
+                        if (isImeKeyDown(event.nativeEvent)) return;
                         if (event.key === "ArrowDown") {
                           event.preventDefault();
                           setHighlightedIndex((prev) => Math.min(optionCount - 1, prev + 1));
@@ -331,10 +333,16 @@ export function SidebarSkyWeatherSettings({
                           setHighlightedIndex((prev) => Math.max(0, prev - 1));
                         } else if (event.key === "Enter") {
                           event.preventDefault();
+                          if (
+                            searching ||
+                            (trimmedQuery.length >= 2 && settledQuery !== trimmedQuery)
+                          ) {
+                            return;
+                          }
                           if (clampedHighlight === 0) {
                             onUpdate({ sidebarSkyWeatherLocation: null });
                             closePopover();
-                          } else if (!searching && settledQuery === trimmedQuery) {
+                          } else {
                             const selectedItem = results[clampedHighlight - 1];
                             if (selectedItem) {
                               onUpdate({
@@ -377,69 +385,68 @@ export function SidebarSkyWeatherSettings({
                         <CheckIcon className="size-3.5 shrink-0 text-foreground" />
                       ) : null}
                     </button>
-                    {searching ? (
-                      <p
-                        aria-live="polite"
-                        className="px-2 py-2 text-xs text-muted-foreground"
-                        role="status"
-                      >
-                        {gt`Searching…`}
-                      </p>
-                    ) : searchError ? (
-                      <p
-                        aria-live="polite"
-                        className="px-2 py-2 text-xs text-muted-foreground"
-                        role="status"
-                      >
-                        {gt`Could not search cities right now.`}
-                      </p>
-                    ) : showEmpty ? (
-                      <p
-                        aria-live="polite"
-                        className="px-2 py-2 text-xs text-muted-foreground"
-                        role="status"
-                      >
-                        {gt`No matching cities.`}
-                      </p>
-                    ) : (
-                      results.map((item, index) => {
-                        const optionIndex = index + 1;
-                        const subtitle = formatLocationSubtitle(item);
-                        const selected =
-                          location !== null &&
-                          Math.abs(location.latitude - item.latitude) < 0.01 &&
-                          Math.abs(location.longitude - item.longitude) < 0.01;
-                        return (
-                          <button
-                            aria-selected={selected}
-                            id={`${listboxId}-option-${optionIndex}`}
-                            key={`${item.name}-${item.latitude}-${item.longitude}`}
-                            role="option"
-                            type="button"
-                            className={cn(
-                              "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none",
-                              (selected || clampedHighlight === optionIndex) && "bg-accent/70",
-                            )}
-                            onMouseEnter={() => setHighlightedIndex(optionIndex)}
-                            onClick={() => {
-                              onUpdate({ sidebarSkyWeatherLocation: toSettingLocation(item) });
-                              closePopover();
-                            }}
-                          >
-                            <span className="min-w-0 flex-1 truncate">
-                              <span className="text-foreground">{item.name}</span>
-                              {subtitle ? (
-                                <span className="ml-1.5 text-muted-foreground">{subtitle}</span>
-                              ) : null}
-                            </span>
-                            {selected ? (
-                              <CheckIcon className="size-3.5 shrink-0 text-foreground" />
+                    {results.map((item, index) => {
+                      const optionIndex = index + 1;
+                      const subtitle = formatLocationSubtitle(item);
+                      const selected =
+                        location !== null &&
+                        Math.abs(location.latitude - item.latitude) < 0.01 &&
+                        Math.abs(location.longitude - item.longitude) < 0.01;
+                      return (
+                        <button
+                          aria-selected={selected}
+                          id={`${listboxId}-option-${optionIndex}`}
+                          key={`${item.name}-${item.latitude}-${item.longitude}`}
+                          role="option"
+                          type="button"
+                          className={cn(
+                            "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none",
+                            (selected || clampedHighlight === optionIndex) && "bg-accent/70",
+                          )}
+                          onMouseEnter={() => setHighlightedIndex(optionIndex)}
+                          onClick={() => {
+                            onUpdate({ sidebarSkyWeatherLocation: toSettingLocation(item) });
+                            closePopover();
+                          }}
+                        >
+                          <span className="min-w-0 flex-1 truncate">
+                            <span className="text-foreground">{item.name}</span>
+                            {subtitle ? (
+                              <span className="ml-1.5 text-muted-foreground">{subtitle}</span>
                             ) : null}
-                          </button>
-                        );
-                      })
-                    )}
+                          </span>
+                          {selected ? (
+                            <CheckIcon className="size-3.5 shrink-0 text-foreground" />
+                          ) : null}
+                        </button>
+                      );
+                    })}
                   </div>
+                  {searching ? (
+                    <p
+                      aria-live="polite"
+                      className="px-2 py-1.5 text-xs text-muted-foreground"
+                      role="status"
+                    >
+                      {gt`Searching…`}
+                    </p>
+                  ) : searchError ? (
+                    <p
+                      aria-live="polite"
+                      className="px-2 py-1.5 text-xs text-muted-foreground"
+                      role="status"
+                    >
+                      {gt`Could not search cities right now.`}
+                    </p>
+                  ) : showEmpty ? (
+                    <p
+                      aria-live="polite"
+                      className="px-2 py-1.5 text-xs text-muted-foreground"
+                      role="status"
+                    >
+                      {gt`No matching cities.`}
+                    </p>
+                  ) : null}
                 </div>
               </PopoverPopup>
             </Popover>

@@ -624,9 +624,9 @@ export function parseOpenMeteoForecast(
   const polarMode: PolarMode =
     daylightDuration === null
       ? null
-      : daylightDuration <= 60
+      : daylightDuration <= 900
         ? "night"
-        : daylightDuration >= 86_340
+        : daylightDuration >= 85_500
           ? "day"
           : null;
 

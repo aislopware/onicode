@@ -283,6 +283,7 @@ describe("skyWeatherService", () => {
     const storage = createMemoryStorage();
     storage.setItem("onicode:sidebar-sky-weather:v1", JSON.stringify({ stale: true }));
     storage.setItem("onicode:sidebar-sky-location:v1", JSON.stringify({ stale: true }));
+    storage.setItem("onicode:sidebar-sky-climate:v2", JSON.stringify({ stale: true }));
     const fetchFn = vi.fn(async () => {
       throw new Error("Should never fetch when opted out");
     }) as unknown as typeof fetch;
@@ -303,6 +304,7 @@ describe("skyWeatherService", () => {
     expect(controller.getState().status).toBe("disabled");
     expect(storage.getItem("onicode:sidebar-sky-weather:v1")).toBeNull();
     expect(storage.getItem("onicode:sidebar-sky-location:v1")).toBeNull();
+    expect(storage.getItem("onicode:sidebar-sky-climate:v2")).toBeNull();
 
     unsub();
     controller.dispose();
@@ -549,12 +551,13 @@ describe("skyWeatherService", () => {
     controller.dispose();
   });
 
-  it("clears scheduled periodic refresh during manual forceLocation refresh and expires stale state after 2 hours", async () => {
+  it("clears scheduled periodic refresh during manual forceLocation refresh and expires stale state via expiryTimer between retries", async () => {
     vi.useFakeTimers();
     try {
+      vi.setSystemTime(Date.UTC(2026, 11, 15, 9, 0));
       const storage = createMemoryStorage();
-      let clock = Date.UTC(2026, 11, 15, 9, 0);
       let geoCalls = 0;
+      let forecastCalls = 0;
       let failForecast = false;
       let resolveSecondGeo!: (response: Response) => void;
 
@@ -576,6 +579,7 @@ describe("skyWeatherService", () => {
           });
         }
         if (hostname === "api.open-meteo.com") {
+          forecastCalls += 1;
           if (failForecast) return new Response("offline", { status: 503 });
           return jsonResponse(makeForecastPayload());
         }
@@ -588,7 +592,6 @@ describe("skyWeatherService", () => {
       const controller = createSidebarSkyWeatherController({
         fetchFn,
         storage,
-        now: () => clock,
         systemTimezone: () => "Asia/Ho_Chi_Minh",
         allowNetwork: true,
       });
@@ -600,8 +603,8 @@ describe("skyWeatherService", () => {
       });
       expect(geoCalls).toBe(1);
 
-      // Start manual forceLocation refresh just before the 20-min timer would fire.
-      clock += 19 * 60_000 + 59_000;
+      // Start manual forceLocation refresh 1s before the 20-min periodic timer would fire.
+      await vi.advanceTimersByTimeAsync(19 * 60_000 + 59_000);
       const manualRefresh = controller.refresh({ forceLocation: true });
       // Advance past the old 20-min deadline: timer must have been cleared, not aborting manual refresh.
       await vi.advanceTimersByTimeAsync(2_000);
@@ -617,11 +620,17 @@ describe("skyWeatherService", () => {
       await manualRefresh;
       expect(controller.getState().location?.label).toBe("Da Nang, Vietnam");
 
-      // Advance past 2h stale window while offline: state must expire and notify Settings.
+      // Go offline and advance through backoff retries up to 1h 45m (last retry at 1h42m, next at 2h12m).
       failForecast = true;
+      await vi.advanceTimersByTimeAsync(105 * 60_000);
+      expect(controller.getState().status).toBe("ready");
+      expect(controller.getState().snapshot).not.toBeNull();
+
+      // Advance across the exact 2h stale cutoff (15m remaining) BEFORE the 2h12m retry fires.
+      const callsBeforeExpiry = forecastCalls;
       listener.mockClear();
-      clock += 2 * 60 * 60_000 + 1_000;
-      await vi.advanceTimersByTimeAsync(2 * 60 * 60_000 + 1_000);
+      await vi.advanceTimersByTimeAsync(15 * 60_000 + 10);
+      expect(forecastCalls).toBe(callsBeforeExpiry);
       expect(controller.getState().snapshot).toBeNull();
       expect(controller.getState().status).toBe("error");
       expect(listener).toHaveBeenCalled();

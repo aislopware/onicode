@@ -439,6 +439,28 @@ describe("skyWeatherModel", () => {
     );
     expect(tromsoPolarNight?.polarMode).toBe("night");
 
+    // Near-polar transition days (<=15 min or >=23h45m daylight) align cleanly with solar bounds.
+    expect(
+      parseOpenMeteoForecast(
+        {
+          current: { time: "2026-12-01T12:00", temperature_2m: -2, weather_code: 0 },
+          daily: { time: ["2026-12-01"], daylight_duration: [600] },
+        },
+        location,
+        1_700_000_000_000,
+      )?.polarMode,
+    ).toBe("night");
+    expect(
+      parseOpenMeteoForecast(
+        {
+          current: { time: "2026-06-01T12:00", temperature_2m: 9, weather_code: 0 },
+          daily: { time: ["2026-06-01"], daylight_duration: [85_800] },
+        },
+        location,
+        1_700_000_000_000,
+      )?.polarMode,
+    ).toBe("day");
+
     // Missing daily temperatures leave dailyMeanC null and skip regional synthetic snow.
     const noDailyForecast = parseOpenMeteoForecast(
       {

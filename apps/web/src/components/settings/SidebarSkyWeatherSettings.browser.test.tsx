@@ -122,6 +122,12 @@ describe("SidebarSkyWeatherSettings", () => {
     const searchInput = page.getByLabelText("Search city");
     await userEvent.type(searchInput, "Hanoi");
     await expect.element(page.getByText("Searching…")).toBeVisible();
+
+    // Pressing Enter while searching must NOT reset the manual city back to Automatic.
+    await userEvent.keyboard("{Enter}");
+    await expect.element(searchInput).toBeVisible();
+    await expect.element(locationTrigger).toHaveTextContent("Singapore");
+
     await vi.waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
