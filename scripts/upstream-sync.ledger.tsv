@@ -9589,3 +9589,4 @@ d163cd04ee	take	fix(github): protect quota reserves and keep REST and GraphQL li
 344aed3f47	take	Ported Needs-you status separation with Hugeicons UserWarning01Icon on web+mobile (zero lucide-react/tabler), threadList.ts remap, no guest request status, and +4/+4 11-locale i18n
 d1b8acdbb9	take	perf(web): first command palette search folds ASCII titles 4x faster (#55664)
 a0f3448b05	take	fix(shared): MCP apps render in Firefox again (#55705)
+27a7299ec7	take	Ported GitHub branch PR lookup batching across sync sweep preserving interceptGitExecute and object prListGate compatibility
