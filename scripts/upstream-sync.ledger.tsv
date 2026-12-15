@@ -9258,3 +9258,4 @@ d34f179498	take	fix(server): keep-awake holds while background subagents outlive
 6a1b5f00d5	take	Adopt-vs-Keep: preserved Onicode linear-time parseInlineGrepMatch and ported upstream ripgrep context-line guard
 fa870f6098	take	Omitted hostedPairing/hostedAppUrl, kept Onicode continue-elsewhere menu item and onicode CLI in thread-sidebar.md, updated 11-locale web i18n keys
 c665700549	take	Kept Onicode Schema/TestClock/contracts imports alongside ChildProcessSpawner
+8b3ebb8721	take	Omitted stageClerkPasskeyNativeBinaries (Clerk removed); preserved Onicode resolveBuildOptions tests alongside GVS guard tests
