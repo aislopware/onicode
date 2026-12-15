@@ -9968,3 +9968,4 @@ aa6a3d91e2	take	fix(web): right-to-left plan titles keep their opening words (#5
 93cf57479e	take	fix(shared): preview Bazel, Nix, Astro and ERB files as text (#56500)
 161b1546cd	take	Ported wire shell & shared fast-paths preserving toolOutput installed/memory/htmlRenders
 e233cbec04	take	perf(web): skip whitespace removal for identical lines when expanding diffs (#56533)
+9f958a48fd	take	fix(web): keep PDF Fit when pinching past zoom limits (#56532)
