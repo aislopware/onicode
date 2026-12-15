@@ -16638,5 +16638,6 @@
   "e5b62c3f63ffccc9": "Anexe a gravação sem transcrevê-la quando o modelo aceitar áudio.",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
   "86e2b95d33827ca8": "Configurações de voz",
-  "cb0cedce492117a7": "Em cache"
+  "cb0cedce492117a7": "Em cache",
+  "280f5129804c69ed": [["label"], " (opcional)"]
 }

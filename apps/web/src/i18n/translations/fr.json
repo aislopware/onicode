@@ -26061,5 +26061,6 @@
   "50b334d6f70f8d11": "Audio brut",
   "3ea437f214bc0c1d": "Retour",
   "dc82fe53ac351523": "Ce paramètre n'existe plus dans la version de Onicode de cet environnement.",
-  "cb0cedce492117a7": "En cache"
+  "cb0cedce492117a7": "En cache",
+  "280f5129804c69ed": [["label"], " (facultatif)"]
 }

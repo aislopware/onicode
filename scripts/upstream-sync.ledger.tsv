@@ -9561,3 +9561,4 @@ f6b4b45b71	take	Cleared 24 orchestration-v2 suites from mock-soup allowlist, mig
 b65b23e33d	skip	Removed mobile-nitro collapsible thread groups; classic RN threadListV2.ts + threadGroupActions.ts already ship identical feature
 ec77b45e5f	skip	Removed mobile-nitro inner dividers only; classic RN gets identical fix in #3885
 00222f8659	take	Ported grouped thread row provider icon fix to classic RN preserving EMPTY_PROVIDERS; omitted removed mobile-nitro
+272152df31	take	Ported optional secret request fields preserving Bitwarden sealed_lease delivery, 6-key agentContextBudget.json, and +1 web/mobile Optional i18n key

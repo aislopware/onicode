@@ -16419,5 +16419,6 @@
   "e5b62c3f63ffccc9": "Attach a recording instead of transcribing it when the model supports audio.",
   "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "86e2b95d33827ca8": "Voice settings",
-  "cb0cedce492117a7": "Cached"
+  "cb0cedce492117a7": "Cached",
+  "280f5129804c69ed": [["label"], " (optional)"]
 }

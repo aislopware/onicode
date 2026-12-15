@@ -16694,5 +16694,6 @@
   "e5b62c3f63ffccc9": "Joignez un enregistrement sans le transcrire si le modèle accepte les fichiers audio.",
   "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
   "86e2b95d33827ca8": "Paramètres vocaux",
-  "cb0cedce492117a7": "En cache"
+  "cb0cedce492117a7": "En cache",
+  "280f5129804c69ed": [["label"], " (facultatif)"]
 }
