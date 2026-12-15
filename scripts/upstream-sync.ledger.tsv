@@ -9934,3 +9934,4 @@ b4f39ce8de	take	Ported 45s timeout for hanging title provider preserving unjoine
 f7a0313a17	take	Ported .NET/VB/Xcode/ObjC text previews
 f03e8067f2	take	fix(shared): preview Bazel BUILD, WORKSPACE, meson.build and other build files as text (#56672)
 b73163302f	take	fix(web): terminal path links open dash built-in errors at their line (#56666)
+961a7ccbdf	take	fix(web): Ansible quoted paths open at the line that follows them (#56663)
