@@ -9721,3 +9721,4 @@ f13cb95093	take	fix(web): pasted double underscores no longer turn into bold (#5
 0a4ca6240f	take	Avoid ThreadWorkspaceDialog/Sheet re-renders on streaming shell ticks (classic RN kept, mobile-nitro omitted, isImeKeyDown preserved)
 b1b101fc60	take	perf(server): skip completed runs when sending to a long thread (#56022)
 06dc45464f	take	Use useQuietThreadShell in SidebarHostPressureWarning preserving hostPressuresAtom and client-runtime formatBytes
+669aea9afb	take	fix(web): a starting subagent no longer takes the keyboard from a side chat (#56049)
