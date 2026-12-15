@@ -9286,3 +9286,4 @@ cdbe14b522	take	perf(server): commit diffs open with one fewer git spawn (#55095
 80eaf356b2	take	Kept IconComponent from ~/icons and showFrom handoff guard
 50f5f49385	take	Adopted upstream single-row AttemptFoldTimelineRow layout and aria-describedby cleanly
 a81d67db26	take	fix(vcs): reuse a linked worktree's index scan between clean-head checks (#55076)
+0b1547017a	take	fix(web): show model switches under the message that changed models (#53249)
