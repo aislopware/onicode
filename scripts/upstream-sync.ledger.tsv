@@ -9906,3 +9906,4 @@ af0b270cbe	take	Ported Terraform error line link preserving Onicode combining-ma
 e38bc730d7	take	fix(web): a wrapped paragraph in a Word text box copies as one line (#56622)
 25fa26fa16	take	perf(shared): skip ASCII lookups when detecting legacy text encodings (#56629)
 739a3680d0	take	perf(web): decode DMG block tables with the shared base64 reader (#56628)
+9a5e2b347f	take	fix(shared): preview VS Code workspace attachments as text (#56642)
