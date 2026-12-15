@@ -9377,3 +9377,4 @@ b47ebe97a9	take	dropped mobile-nitro files; applied classic RN muted title styli
 684b612c37	take	remapped mcpServerForm.logic URL.canParse fix to shared packages/client-runtime/src/mcpServers.{ts,test.ts} and secretDestination.ts via parseUrl, preserving PR #1014 callbackPort
 25673d88e3	take	fix(mobile): preserve the iOS lens animation when switching Usage tabs (#55254)
 2662e128cb	take	fix(web): show the named pull request in thread search (#55268)
+9cd77362a7	take	fix(shared): an unfinished tag example no longer hides prompt text before a review (#55243)
