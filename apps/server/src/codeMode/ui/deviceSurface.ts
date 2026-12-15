@@ -199,6 +199,60 @@ const LongPressArgs = Schema.Union([
   Schema.Struct({ x: Schema.Finite, y: Schema.Finite, durationMs: Opt(Schema.Finite), ...Settle }),
   Schema.Struct({ selector: Schema.String, durationMs: Opt(Schema.Finite), ...Settle }),
 ]);
+const ScrollArgs = Schema.Struct({
+  direction: Schema.Literals(["up", "down", "left", "right", "top", "bottom", "refresh"]),
+  amount: Opt(Schema.Finite),
+  pixels: Opt(Schema.Finite),
+  durationMs: Opt(Schema.Finite),
+  until: Opt(Schema.String),
+  maxPasses: Opt(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
+  ...Settle,
+});
+const PerfArgs = Schema.Struct({
+  area: Schema.Literals(["frames", "memory", "cpu", "trace"]),
+  subject: Opt(Schema.Literals(["profile"])),
+  action: Opt(Schema.Literals(["sample", "snapshot", "start", "stop", "report"])),
+  kind: Opt(Schema.Literals(["xctrace", "simpleperf", "perfetto", "android-hprof", "memgraph"])),
+  template: Opt(Schema.String),
+  out: Opt(Schema.String),
+  tracePath: Opt(Schema.String),
+});
+const NetworkArgs = Schema.Struct({
+  action: Opt(Schema.Literals(["dump", "log"])),
+  limit: Opt(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 200 }))),
+  include: Opt(Schema.Literals(["summary", "headers", "body", "all"])),
+});
+const EventsArgs = Schema.Struct({
+  cursor: Opt(Schema.String),
+  limit: Opt(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+});
+const AudioArgs = Schema.Struct({
+  action: Opt(Schema.Literals(["probe"])),
+  probeAction: Opt(Schema.Literals(["start", "status", "stop"])),
+  durationMs: Opt(Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 120_000 }))),
+  bucketMs: Opt(Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 10_000 }))),
+});
+const DiffArgs = Schema.Struct({
+  interactiveOnly: Opt(Schema.Boolean),
+  depth: Opt(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  scope: Opt(Schema.String),
+  raw: Opt(Schema.Boolean),
+});
+const TraceArgs = Schema.Struct({
+  action: Schema.Literals(["start", "stop"]),
+  path: Opt(Schema.String),
+});
+const PushArgs = Schema.Struct({
+  app: Schema.String,
+  payload: Schema.Record(Schema.String, Schema.Unknown),
+});
+const TriggerEventArgs = Schema.Struct({
+  event: Schema.String,
+  payload: Opt(Schema.Record(Schema.String, Schema.Unknown)),
+});
+const KeyboardArgs = Schema.Struct({
+  action: Opt(Schema.Literals(["status", "dismiss", "enter", "return"])),
+});
 
 /** The `device.command` table (spec-ui §3.4): an explicit list, never `client.command[name]`. */
 export const DEVICE_COMMANDS = {
@@ -208,10 +262,26 @@ export const DEVICE_COMMANDS = {
     input: rootInput(Schema.Tuple([Opt(Schema.NullOr(AppsArgs)), Opt(On)])),
   },
   appState: { access: "read", input: noArgs },
+  capabilities: { access: "read", input: noArgs },
+  artifacts: { access: "read", input: noArgs },
+  // Both audit and diff advance session snapshot/ref-frame state in agent-device.
+  audit: { access: "write", input: noArgs },
+  diff: {
+    access: "write",
+    input: rootInput(Schema.Tuple([Opt(Schema.NullOr(DiffArgs)), Opt(On)])),
+  },
   clipboardRead: { access: "read", input: noArgs },
   logs: {
     access: "read",
     input: withArgs(Schema.Struct({ action: Schema.Literals(["path", "doctor"]) })),
+  },
+  network: {
+    access: "read",
+    input: rootInput(Schema.Tuple([Opt(Schema.NullOr(NetworkArgs)), Opt(On)])),
+  },
+  events: {
+    access: "read",
+    input: rootInput(Schema.Tuple([Opt(Schema.NullOr(EventsArgs)), Opt(On)])),
   },
   clipboardWrite: {
     access: "write",
@@ -223,16 +293,30 @@ export const DEVICE_COMMANDS = {
       Schema.Struct({
         action: Schema.Literals(["start", "stop", "mark", "clear"]),
         message: Opt(Schema.String),
+        restart: Opt(Schema.Boolean),
       }),
     ),
   },
+  perf: { access: "write", input: withArgs(PerfArgs) },
+  audio: {
+    access: "write",
+    input: rootInput(Schema.Tuple([Opt(Schema.NullOr(AudioArgs)), Opt(On)])),
+  },
+  trace: { access: "write", input: withArgs(TraceArgs) },
   alert: { access: "write", input: withArgs(AlertArgs) },
   deepLink: {
     access: "write",
     input: withArgs(Schema.Struct({ url: Schema.String, app: Opt(Schema.String) })),
   },
+  push: { access: "write", input: withArgs(PushArgs) },
+  triggerEvent: { access: "write", input: withArgs(TriggerEventArgs) },
   settings: { access: "write", input: withArgs(SettingsArgs) },
   permission: { access: "write", input: withArgs(PermissionArgs) },
+  keyboard: {
+    access: "write",
+    input: rootInput(Schema.Tuple([Opt(Schema.NullOr(KeyboardArgs)), Opt(On)])),
+  },
+  scroll: { access: "write", input: withArgs(ScrollArgs) },
   swipe: { access: "write", input: withArgs(SwipeArgs) },
   pinch: { access: "write", input: withArgs(PinchArgs) },
   longPress: { access: "write", input: withArgs(LongPressArgs) },
@@ -243,7 +327,9 @@ export const DEVICE_COMMANDS = {
         action: Schema.Literals(["start", "stop"]),
         path: Opt(Schema.String),
         fps: Opt(Schema.Int),
+        quality: Opt(Schema.Literals(["medium", "high"])),
         hideTouches: Opt(Schema.Boolean),
+        recordingScope: Opt(Schema.Literals(["app", "device", "system"])),
       }),
     ),
   },
@@ -458,24 +544,56 @@ declare const device: {
 /** agent-device commands locators do not cover. */
 interface DeviceCommand {
   /** Installed app ids. */
-  apps(args?: { appsFilter?: "user-installed" | "all" }, on?: DeviceOn): Promise<string[]>;
+  apps(args?: { appsFilter?: "user-installed" | "all" } | null, on?: DeviceOn): Promise<string[]>;
   appState(on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Supported agent-device commands for the bound device. */
+  capabilities(on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Lists daemon or provider artifacts for the active session. */
+  artifacts(on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Advisory accessibility audit (touch-target sizes, labels, covered controls, iOS native audit, Android TalkBack order). */
+  audit(on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Diffs the current accessibility snapshot against the previous capture. */
+  diff(args?: { interactiveOnly?: boolean; depth?: number; scope?: string; raw?: boolean } | null, on?: DeviceOn): Promise<AgentDeviceResult>;
   clipboardRead(on?: DeviceOn): Promise<{ action: "read"; text: string }>;
   clipboardWrite(args: { text: string }, on?: DeviceOn): Promise<{ action: "write"; textLength: number; message: string }>;
   logs(args: { action: "path" | "doctor" }, on?: DeviceOn): Promise<AgentDeviceResult>;
-  logsControl(args: { action: "start" | "stop" | "mark" | "clear"; message?: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Controls session log capture; \`restart\` applies to \`clear\`, \`message\` applies to \`mark\`. */
+  logsControl(args: { action: "start" | "stop" | "mark" | "clear"; message?: string; restart?: boolean }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Recent HTTP(S) traffic parsed from the session app log. */
+  network(args?: { action?: "dump" | "log"; limit?: number; include?: "summary" | "headers" | "body" | "all" } | null, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Session event timeline (actions, timings, artifact basenames). */
+  events(args?: { cursor?: string; limit?: number } | null, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /**
+   * Performance diagnostics & native profiling (relative \`out\` resolves against the checkout):
+   * - \`{ area: "frames" }\` (iOS xctrace Animation Hitches / Android gfxinfo framestats)
+   * - \`{ area: "memory", action: "sample" }\` or \`{ area: "memory", action: "snapshot", kind?: "android-hprof" | "memgraph", out? }\`
+   * - \`{ area: "cpu", subject: "profile", action: "start" | "stop" | "report", kind: "xctrace" | "simpleperf", template?, out?, tracePath? }\`
+   * - \`{ area: "trace", action: "start" | "stop", kind: "xctrace" | "perfetto", template?, out? }\`
+   */
+  perf(args: { area: "frames" | "memory" | "cpu" | "trace"; subject?: "profile"; action?: "sample" | "snapshot" | "start" | "stop" | "report"; kind?: "xctrace" | "simpleperf" | "perfetto" | "android-hprof" | "memgraph"; template?: string; out?: string; tracePath?: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Probes host-rendered simulator/emulator audio levels in dBFS buckets (defaults to status). */
+  audio(args?: { action?: "probe"; probeAction?: "start" | "status" | "stop"; durationMs?: number; bucketMs?: number } | null, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Low-level session trace log capture (\`start\`, then \`stop\` with optional destination \`path\`). */
+  trace(args: { action: "start" | "stop"; path?: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
   alert(args: { action?: "get" | "accept" | "dismiss" | "wait"; timeoutMs?: number }, on?: DeviceOn): Promise<AgentDeviceResult>;
   /** Opens a URL; with \`app\`, in that app. */
   deepLink(args: { url: string; app?: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Delivers a JSON push payload to \`app\` (iOS \`{ aps: { alert } }\`; Android \`{ action, receiver?, extras? }\`). */
+  push(args: { app: string; payload: Record<string, unknown> }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Triggers a deep-link app event. */
+  triggerEvent(args: { event: string; payload?: Record<string, unknown> }, on?: DeviceOn): Promise<AgentDeviceResult>;
   /** An agent-device setting such as { setting: "wifi", state: "off" }; a readable one without \`state\` reads it. */
   settings(args: { setting: string; state?: string; app?: string; latitude?: number; longitude?: number }, on?: DeviceOn): Promise<AgentDeviceResult>;
   /** \`permission\` such as "camera", "photos" or "location"; \`mode\` only for moded targets. */
   permission(args: { state: "grant" | "deny" | "reset"; permission: string; mode?: "full" | "limited"; app?: string }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** Inspects, dismisses, or presses Enter/Return on the software keyboard. */
+  keyboard(args?: { action?: "status" | "dismiss" | "enter" | "return" } | null, on?: DeviceOn): Promise<AgentDeviceResult>;
+  scroll(args: { direction: "up" | "down" | "left" | "right" | "top" | "bottom" | "refresh"; amount?: number; pixels?: number; durationMs?: number; until?: string; maxPasses?: number } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
   swipe(args: { from: { x: number; y: number }; to: { x: number; y: number }; count?: number; pauseMs?: number; pattern?: "one-way" | "ping-pong" } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
   pinch(args: { scale: number; x?: number; y?: number } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
   longPress(args: ({ x: number; y: number } | { selector: string }) & { durationMs?: number } & Settle, on?: DeviceOn): Promise<AgentDeviceResult>;
-  /** A screen recording: \`start\` (to \`path\`, a .mp4 on the device's host), then \`stop\`, which answers its \`outPath\`. */
-  record(args: { action: "start" | "stop"; path?: string; fps?: number; hideTouches?: boolean }, on?: DeviceOn): Promise<AgentDeviceResult>;
+  /** A screen recording: \`start\` (to \`path\`, a .mp4), then \`stop\` (pass \`path\` on \`stop\` for remote/Device Farm downloads). */
+  record(args: { action: "start" | "stop"; path?: string; fps?: number; quality?: "medium" | "high"; hideTouches?: boolean; recordingScope?: "app" | "device" | "system" }, on?: DeviceOn): Promise<AgentDeviceResult>;
   back(on?: DeviceOn): Promise<AgentDeviceResult>;
   home(on?: DeviceOn): Promise<AgentDeviceResult>;
   rotate(args: { orientation: "portrait" | "portrait-upside-down" | "landscape-left" | "landscape-right" | "auto" }, on?: DeviceOn): Promise<AgentDeviceResult>;

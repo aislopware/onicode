@@ -49,6 +49,12 @@ export const buildProxyEnv = (options: {
     HOME: options.hostEnv.HOME ?? "",
     USER: options.hostEnv.USER ?? "",
     PATH: options.pathEnv,
+    ...(options.hostEnv.TMPDIR !== undefined && options.hostEnv.TMPDIR !== ""
+      ? { TMPDIR: options.hostEnv.TMPDIR }
+      : {}),
+    ...(options.hostEnv.LANG !== undefined && options.hostEnv.LANG !== ""
+      ? { LANG: options.hostEnv.LANG }
+      : {}),
     ...options.config.env,
   };
   if (options.device?.driver === "vphone") {

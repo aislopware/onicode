@@ -542,6 +542,44 @@ describe("AgentDeviceProcess health backoff and vphone env isolation", () => {
     expect(physicalEnv.AGENT_DEVICE_IOS_BUNDLE_ID).toBe("com.jmango.agentdevice.runner");
     expect(physicalEnv.AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH).toBeUndefined();
     expect(physicalEnv.VPHONE_ONLY).toBeUndefined();
+
+    const envWithLocale = AgentDeviceProcess.buildProxyEnv({
+      config: { ...config, env: { ...config.env, LANG: "C.UTF-8" } },
+      hostEnv: {
+        HOME: "/Users/farm",
+        USER: "farm",
+        TMPDIR: "/var/folders/private/T/",
+        LANG: "en_US.UTF-8",
+      },
+      pathEnv: "/usr/bin",
+      device: { driver: "ios-physical" },
+      pathApi,
+    });
+    expect(envWithLocale.TMPDIR).toBe("/var/folders/private/T/");
+    expect(envWithLocale.LANG).toBe("C.UTF-8");
+
+    const envEmptyHostLocale = AgentDeviceProcess.buildProxyEnv({
+      config,
+      hostEnv: { HOME: "/Users/farm", USER: "farm", TMPDIR: "", LANG: "" },
+      pathEnv: "/usr/bin",
+      device: { driver: "ios-physical" },
+      pathApi,
+    });
+    expect(envEmptyHostLocale.TMPDIR).toBeUndefined();
+    expect(envEmptyHostLocale.LANG).toBeUndefined();
+
+    const vphoneLocaleOverride = AgentDeviceProcess.buildProxyEnv({
+      config: {
+        ...config,
+        virtual_env: { ...config.virtual_env, TMPDIR: "/vphone/tmp", LANG: "en_US.UTF-8" },
+      },
+      hostEnv: { HOME: "/Users/farm", USER: "farm", TMPDIR: "/host/tmp", LANG: "C" },
+      pathEnv: "/usr/bin",
+      device: { driver: "vphone" },
+      pathApi,
+    });
+    expect(vphoneLocaleOverride.TMPDIR).toBe("/vphone/tmp");
+    expect(vphoneLocaleOverride.LANG).toBe("en_US.UTF-8");
   });
 
   it.effect(
