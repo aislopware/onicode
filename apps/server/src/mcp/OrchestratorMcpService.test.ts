@@ -113,11 +113,7 @@ const defaultEnvDescriptor: ExecutionEnvironmentDescriptor = {
   label: "MCP Test",
   platform: { os: "linux", arch: "x64" },
   serverVersion: "0.0.0-test",
-  capabilities: {
-    repositoryIdentity: true,
-    mcpModeLimitHeader: true,
-    linkFence: true,
-  },
+  capabilities: {},
 };
 
 const makeStubAdapter = (
@@ -3301,7 +3297,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 ThreadLaunchService.ThreadLaunchService.of({
                   ...real,
                   isNonGitProject: () => Effect.succeed(true),
-                  childWorktreeRepositories: () => Effect.succeed([{ path: `${workspaceRoot}/a` }]),
                 }),
               wrapGit: (real) =>
                 GitVcsDriver.GitVcsDriver.of({
@@ -5062,7 +5057,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                             id: "_oni/session-mode",
                             label: "Mode",
                             type: "select",
-                            role: "mode",
                             options: [
                               { id: "ask", label: "Ask" },
                               { id: "yolo", label: "YOLO" },

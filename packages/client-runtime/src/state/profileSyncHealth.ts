@@ -285,8 +285,6 @@ export function machineOverrideMatchesServerSettingKey(
       return settingKey === "textGenerators";
     case "usage-source":
       return settingKey === "usageLimitSources";
-    case "secret-provider":
-      return settingKey === "secretProviders";
     case "device-host":
       return (
         (settingKey === "deviceHosts" && record.key.startsWith("ssh/")) ||

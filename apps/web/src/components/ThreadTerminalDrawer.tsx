@@ -625,12 +625,14 @@ function TerminalSessionViewport({
   const metadataThreadRef = useContext(FileMetadataThreadContext);
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const hostname = serverConfig?.hostname;
+  const homeDirectory = serverConfig?.homeDirectory;
   const readHostname = useEffectEvent(() => hostname);
+  const readHomeDirectory = useEffectEvent(() => homeDirectory);
   const linkMetadataQueries = (hoveredLink ?? []).map((text) =>
     canOpenHostEditor && canReadFilesystem
       ? getFileMetadataQueryAtom(
           environmentId,
-          resolveTerminalLinkTarget(text, cwd, hostname),
+          resolveTerminalLinkTarget(text, cwd, hostname, homeDirectory),
           cwd,
           metadataThreadRef,
         )
@@ -665,7 +667,7 @@ function TerminalSessionViewport({
       return false;
     const query = getFileMetadataQueryAtom(
       environmentId,
-      resolveTerminalLinkTarget(text, cwd, hostname),
+      resolveTerminalLinkTarget(text, cwd, hostname, homeDirectory),
       cwd,
       metadataThreadRef,
     );
@@ -1132,8 +1134,7 @@ function TerminalSessionViewport({
             ) {
               return "not-dispatched";
             }
-            const expectedPid =
-              framing && session.supportsConditionalWrites ? session.pid : undefined;
+            const expectedPid = framing ? session.pid : undefined;
             if (expectedPid === null) return "not-dispatched";
             const result = await writeInputChunk(chunk, kind, {
               ...(kind ? {} : framing),
@@ -1166,8 +1167,7 @@ function TerminalSessionViewport({
             // The attachment's PID stays with the paste even after the viewport detaches.
             recover: async (bracketed) => {
               if (kind || session.pid === null) return true;
-              const expectedPid = session.supportsConditionalWrites ? session.pid : undefined;
-              const pidGuard = expectedPid === undefined ? {} : { expectedPid };
+              const pidGuard = { expectedPid: session.pid };
               if (!bracketed) {
                 // Only releases the server's hold, which also ends when that process exits.
                 if (terminalRef.current === terminal) {
@@ -1183,31 +1183,6 @@ function TerminalSessionViewport({
                 return true;
               }
               if (!canWriteInput()) return false;
-              if (!session.supportsConditionalWrites) {
-                const attached =
-                  terminalRef.current === terminal
-                    ? appAtomRegistry.get(terminalSessionAtom)
-                    : null;
-                if (attached && attached.version > 0) {
-                  if (attached.status === "closed" || attached.status === "exited") return true;
-                  if (attached.pid !== null && attached.pid !== session.pid) return true;
-                }
-                const metadata = appAtomRegistry.get(
-                  terminalEnvironment.metadata({ environmentId, input: null }),
-                );
-                if (!AsyncResult.isSuccess(metadata)) return false;
-                const current = metadata.value.find(
-                  (item) => item.threadId === threadId && item.terminalId === terminalId,
-                );
-                if (current?.pid == null) return false;
-                if (attached) {
-                  // An unguarded write needs both streams to agree the original PTY is running.
-                  if (attached.status !== "running" || attached.pid !== current.pid) return false;
-                } else if (current.pid !== session.pid || current.status === "exited") {
-                  return true;
-                }
-                if (current.status !== "running" || current.pid !== session.pid) return false;
-              }
               const result = await writeInputChunk("\x1b[201~", undefined, {
                 bracketedPaste: "abort",
                 ...pidGuard,
@@ -1331,7 +1306,7 @@ function TerminalSessionViewport({
           );
           return;
         }
-        const target = resolveTerminalLinkTarget(text, cwd, readHostname());
+        const target = resolveTerminalLinkTarget(text, cwd, readHostname(), readHomeDirectory());
         void (async () => {
           const result = await openTerminalPath(target);
           if (result._tag === "Success" || isAtomCommandInterrupted(result)) {

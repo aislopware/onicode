@@ -405,10 +405,9 @@ export function useVoiceTranscriptionDestination() {
   const cloud = grant?.destination.kind === "cloud" ? grant.destination : undefined;
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
-  const supported =
-    environment?.serverConfig?.environment.capabilities[
-      provider ? "cloudVoiceTranscription" : "voiceTranscription"
-    ] === true;
+  const supported = provider
+    ? environment?.serverConfig != null
+    : environment?.serverConfig?.environment.capabilities.voiceTranscription === true;
   return {
     ...(hydrated && choice === null ? { offerFirstRunSetup: true } : {}),
     ...(hydrated &&
@@ -448,15 +447,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const grantId = destination.grantId;
   const cloudProvider = destination.cloudProvider;
   const cloudModel = destination.cloudModel;
-  const draftCapabilities = useEnvironment(input.environmentId)?.serverConfig?.environment
-    .capabilities;
+  const draftServerConfig = useEnvironment(input.environmentId)?.serverConfig;
   const originatingConnection = Option.getOrNull(usePreparedConnection(input.environmentId));
   const canCleanUp = useEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope);
-  const cleanupPrepared =
-    canCleanUp &&
-    (draftCapabilities?.voiceTranscription || draftCapabilities?.cloudVoiceTranscription)
-      ? originatingConnection
-      : null;
+  const cleanupPrepared = canCleanUp && draftServerConfig != null ? originatingConnection : null;
   const clientSettings = useClientSettings();
   const projectId = input.projectId ?? null;
   const projectWords = useEnvironmentSettings(

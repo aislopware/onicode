@@ -3,7 +3,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { it as effectIt } from "@effect/vitest";
-import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -374,7 +373,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
             Layer.mergeAll(
               layerServeConfig("0.0.0.0"),
               Layer.succeed(HostProcess.Platform, "linux"),
-              Layer.succeed(DirectEndpoints.NetworkInterfaces, () => currentInterfaces),
+              Layer.succeed(HostProcess.NetworkInterfaces, () => currentInterfaces),
               Layer.succeed(
                 FileSystem.FileSystem,
                 FileSystem.makeNoop({
@@ -498,7 +497,7 @@ describe("DirectEndpoints Linux sysfs pre-filtering", () => {
               ),
             );
             const service = yield* DirectEndpoints.make.pipe(
-              Effect.provideService(DirectEndpoints.NetworkInterfaces, () => interfaces),
+              Effect.provideService(HostProcess.NetworkInterfaces, () => interfaces),
               Effect.provideService(DirectEndpoints.CloudMetadataProbe, () => Effect.succeed(true)),
               Effect.provide(
                 Layer.mergeAll(

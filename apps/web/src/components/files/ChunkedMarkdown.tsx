@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@onicode/contracts";
 import { classifyMarkdownImageSource } from "@onicode/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -8,6 +9,7 @@ import { markdownFragmentSlug } from "~/components/chat/markdownFragments";
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+import { serverEnvironment } from "~/state/server";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
 import {
   type MarkdownFileLinkMeta,
@@ -58,6 +60,7 @@ interface LinkBase {
   readonly cwd: string;
   readonly dir: string;
   readonly windowsDrivePaths?: boolean | undefined;
+  readonly homeDirectory?: string | undefined;
 }
 
 function plainText(node: Nodes): string {
@@ -71,10 +74,10 @@ function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null 
   if (node.type !== "element") return null;
   if (node.tagName === "a" && typeof node.properties.href === "string") {
     const href = normalizeMarkdownLinkHrefKey(node.properties.href);
-    return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir) : null;
+    return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir, base.homeDirectory) : null;
   }
   if (node.tagName === "code" && node.properties.dataInlineCode != null) {
-    const meta = resolveInlineCodeFileLinkMeta(plainText(node), base.cwd, base.dir);
+    const meta = resolveInlineCodeFileLinkMeta(plainText(node), base.cwd, base.dir, base.homeDirectory);
     // ChatMarkdown keeps inline `C:\x` as code on a host that cannot open drive paths.
     return base.windowsDrivePaths === false && meta && isWindowsDrivePath(meta.filePath)
       ? null
@@ -85,7 +88,7 @@ function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null 
     if (!source) return null;
     const image = classifyMarkdownImageSource(source.classifiedSrc, base.dir);
     return shouldRenderMarkdownImageAsFileLink(image, mediaKindFromPath(source.classifiedSrc))
-      ? resolveMarkdownFileLinkMeta(source.authoredSrc, base.cwd, base.dir)
+      ? resolveMarkdownFileLinkMeta(source.authoredSrc, base.cwd, base.dir, base.homeDirectory)
       : null;
   }
   return null;
@@ -327,6 +330,7 @@ export function ChunkedMarkdown(props: {
   }
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
+  const homeDirectory = config?.homeDirectory;
   const saved = savedPositions.get(positionKey);
   // The list applies its initial index once, so wait for the saved chunk to stream in.
   const awaitingSaved = props.loading && saved !== undefined && saved.index >= items.length;
@@ -341,6 +345,7 @@ export function ChunkedMarkdown(props: {
     cwd: props.cwd,
     dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
     windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
+    homeDirectory,
   };
   const findText = (row: number) => {
     const item = items[row];

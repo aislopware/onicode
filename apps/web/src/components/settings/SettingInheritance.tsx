@@ -4,7 +4,6 @@ import { environmentIdsKey } from "@onicode/client-runtime/state/environment-ato
 import {
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
-  globalIdleCompaction,
   IdleCompactionMode,
   isManagedSettingPath,
   PROJECT_FILE_BACKED_SETTINGS,
@@ -28,7 +27,6 @@ import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { useEnvironmentProviders, type EnvironmentPresentation } from "../../state/environments";
 import {
-  offersProfileSync,
   profileSyncEnvironment,
   profileSyncMachineOverridesListAtom,
   repoBindingsListAtom,
@@ -203,7 +201,7 @@ function formatValue(
         PULL_REQUEST_MERGE_METHOD_LABELS[value as keyof typeof PULL_REQUEST_MERGE_METHOD_LABELS],
       );
     }
-    if (key === "idleCompaction" || key === "compactIdleThreads") {
+    if (key === "idleCompaction") {
       const mode = IdleCompactionMode.literals.find((candidate) => candidate === value);
       if (mode) return idleCompactionModeLabel(mode, resolve);
     }
@@ -244,9 +242,7 @@ function formatValue(
 }
 
 function settingValueForLayer(settings: ServerSettings, key: keyof ServerSettings): unknown {
-  return key === "idleCompaction" || key === "compactIdleThreads"
-    ? globalIdleCompaction(settings)
-    : settings[key];
+  return settings[key];
 }
 
 export function isEnvironmentSettingCustomized(
@@ -278,7 +274,7 @@ export function resolveMachineOverrideTarget(
   boundRepoKey: string | null,
 ): MachineOverrideTarget | null {
   if (projectId === null) {
-    if (SERVER_SETTINGS_SYNC[key] === "shared") {
+    if (SERVER_SETTINGS_SYNC[key] === "shared" || key === "storageCleanup") {
       return { ns: "settings", key: String(key), scope: "machine" };
     }
     if (SETTINGS_EXEC_OVERRIDE_KEYS.has(key)) {
@@ -324,7 +320,9 @@ export function settingInheritanceLayers(
   const managedLocked = syncContext?.managedLocked === true;
   const profileActive =
     syncContext?.profileActive === true &&
-    (SERVER_SETTINGS_SYNC[key] === "shared" || SETTINGS_EXEC_OVERRIDE_KEYS.has(key));
+    (SERVER_SETTINGS_SYNC[key] === "shared" ||
+      key === "storageCleanup" ||
+      SETTINGS_EXEC_OVERRIDE_KEYS.has(key));
   const machineOverridden = syncContext?.machineOverridden === true;
   const sharedRepoActive =
     syncContext?.sharedRepoActive === true &&
@@ -594,7 +592,7 @@ export function SettingInheritance({
   const scopeContext = useOptionalSettingsScope();
   const providersByEnvironment = useEnvironmentProviders();
   const syncEnvIds = environments
-    .filter((environment) => offersProfileSync(environment.serverConfig))
+    .filter((environment) => environment.serverConfig !== null)
     .map((environment) => environment.environmentId);
   const projectSyncEnvIds = targets.some((target) => target.projectId !== null)
     ? syncEnvIds.filter((environmentId) =>

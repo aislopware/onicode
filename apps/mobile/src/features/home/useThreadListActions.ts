@@ -50,15 +50,6 @@ function environmentConfigLoaded(environmentId: EnvironmentThreadShell["environm
   return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
 }
 
-function environmentSupportsAutoSettleOptOut(
-  environmentId: EnvironmentThreadShell["environmentId"],
-) {
-  return (
-    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-      .threadAutoSettleOptOut === true
-  );
-}
-
 type ThreadListAction = "archive" | "unarchive" | "delete" | "settle" | "unsettle";
 
 const ACTION_FAILURES: Record<ThreadListAction, string> = {
@@ -770,7 +761,7 @@ export function useThreadListActions(): {
     return true;
   };
   const setThreadAutoSettle = async (thread: EnvironmentThreadShell, enabled: boolean) => {
-    if (!environmentSupportsAutoSettleOptOut(thread.environmentId)) {
+    if (!environmentConfigLoaded(thread.environmentId)) {
       Dialog.alert(
         m(msg("Could not update auto-settle")),
         m(

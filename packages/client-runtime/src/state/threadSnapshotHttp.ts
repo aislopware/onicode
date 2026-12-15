@@ -26,7 +26,6 @@ export type ThreadSnapshotLoadResult =
   | { readonly _tag: "unavailable" };
 
 export type ThreadSnapshotLoadOptions = {
-  readonly deferTurns?: boolean;
   /** Ask for `historyGapCursor`; see `TimelineHistoryGaps`. */
   readonly historyGap?: boolean;
 };

@@ -34,7 +34,6 @@ const mocks = vi.hoisted(() => ({
   settings: {} as Record<string, unknown>,
   connected: new Set<string>(),
   voiceCapable: new Set<string>(),
-  cloudVoiceCapable: new Set<string>(),
   canDictate: new Set<string>(),
   prepared: new Map<string, unknown>(),
   primaryEnvironmentId: "primary-env",
@@ -100,7 +99,6 @@ vi.mock("../state/environments", () => ({
             environment: {
               capabilities: {
                 voiceTranscription: mocks.voiceCapable.has(environmentId),
-                cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
               },
             },
           },
@@ -252,7 +250,6 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.primaryEnvironmentId = "primary-env";
   mocks.connected = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
   mocks.voiceCapable = new Set(["primary-env", THREAD_ENV, "env-a", "env-b"]);
-  mocks.cloudVoiceCapable.clear();
   mocks.canDictate = new Set(mocks.voiceCapable);
   mocks.prepared.clear();
   mocks.statusRequests = [];
@@ -799,7 +796,6 @@ it("revokes across windows even before the storage event and survives stale pref
 
 it("sends audio to OpenRouter only under a device grant naming the exact model", async () => {
   setup();
-  mocks.cloudVoiceCapable.add("env-b");
   const key = "onicode:voice-audio-grant:v1";
   const destination = { kind: "cloud", environmentId: "env-b", provider: "openrouter" };
   window.localStorage.setItem(key, JSON.stringify({ id: "no-model", destination }));
@@ -823,7 +819,6 @@ it("sends audio to OpenRouter only under a device grant naming the exact model",
 it("cleans text on a cloud-only draft environment only while cleanup is separately enabled", async () => {
   setup({ destination: "env-a" });
   mocks.voiceCapable.delete(THREAD_ENV);
-  mocks.cloudVoiceCapable.add(THREAD_ENV);
   chooseTranscriptCleanup(true);
   const nearby = "x".repeat(1_024);
   mocks.draft = "unrelated private paragraph " + nearby;

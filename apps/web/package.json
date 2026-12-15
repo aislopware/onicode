@@ -33,8 +33,6 @@
     "@onicode/client-runtime": "workspace:*",
     "@onicode/contracts": "workspace:*",
     "@onicode/provider-core": "workspace:*",
-    "@onicode/secret-provider-definitions": "workspace:*",
-    "@onicode/secret-provider-onepassword": "workspace:*",
     "@onicode/shared": "workspace:*",
     "@pierre/diffs": "catalog:",
     "@pierre/trees": "catalog:",

@@ -191,7 +191,7 @@ export function SettingsIssueTrackerRouteScreen({
     route.params.accountId === undefined &&
     (tracker.connected ||
       (query.data?.accounts ?? []).some((account) => account.tracker === tracker.tracker)) &&
-    environment?.serverConfig.environment.capabilities.issueTrackerAccounts === true;
+    environment != null;
   return (
     <DetailPage title={tracker?.displayName ?? gt`Issue tracker`}>
       {!environment || !tracker ? (

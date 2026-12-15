@@ -19,14 +19,11 @@ import { use, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@onicode/client-runtime/state/project-grouping";
-import { offersInstructions } from "@onicode/client-runtime/state/instructions";
-import { offersMemory } from "@onicode/client-runtime/state/memory";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { StatusPill } from "../../components/StatusPill";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useProfileSyncFleetSummary } from "../../state/profileSync";
-import { offersSecretProviderLifecycle } from "../../state/secretProviders";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
@@ -269,19 +266,15 @@ function useSettingsIndexSections(): SettingsListSection[] {
       title: gt`Agents`,
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
-        page("SettingsSecretProviders", { ios: "lock", android: "lock" }, gt`Secret providers`, {
-          disabled: !selectedTargets.some((target) =>
-            offersSecretProviderLifecycle(target.serverConfig),
+        page("SettingsSecretProviders", { ios: "lock", android: "lock" }, gt`Secrets`, {
+          disabled: !selectedTargets.some(
+            (target) => target.serverConfig?.environment.capabilities.secretBroker === true,
           ),
         }),
-        page("SettingsInstructions", "doc.text", gt`Instructions`, {
-          disabled: !selectedTargets.some((target) => offersInstructions(target.serverConfig)),
-        }),
+        serverPage("SettingsInstructions", "doc.text", gt`Instructions`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
-        page("SettingsMemory", "brain", gt`Memory`, {
-          disabled: !selectedTargets.some((target) => offersMemory(target.serverConfig)),
-        }),
+        serverPage("SettingsMemory", "brain", gt`Memory`),
       ],
     },
     {

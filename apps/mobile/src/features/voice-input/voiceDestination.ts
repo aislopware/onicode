@@ -103,14 +103,16 @@ export function decodeRecording(uri: string) {
   return native.decodeRecording(uri);
 }
 
-const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscription") =>
+const voiceConnections = (requireLocalTranscription: boolean) =>
   Atom.family((id: EnvironmentId) =>
     Atom.make((get) => {
       const environment = get(environmentPresentations.presentationAtom(id));
       if (
         !hasEnvironmentVoiceCapture ||
         environment?.connection.phase !== "connected" ||
-        !environment.serverConfig?.environment.capabilities[capability] ||
+        environment.serverConfig == null ||
+        (requireLocalTranscription &&
+          environment.serverConfig.environment.capabilities.voiceTranscription !== true) ||
         !sessionHasScope(
           get(environmentSession.sessionStateAtom(id)),
           AuthOrchestrationOperateScope,
@@ -120,8 +122,8 @@ const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscri
       return Option.getOrNull(get(environmentSession.preparedConnectionValueAtom(id)));
     }),
   );
-export const voiceConnectionAtom = voiceConnections("voiceTranscription");
-export const cloudVoiceConnectionAtom = voiceConnections("cloudVoiceTranscription");
+export const voiceConnectionAtom = voiceConnections(true);
+export const cloudVoiceConnectionAtom = voiceConnections(false);
 
 // React Native's XMLHttpRequest fetch follows redirects. Expo's native transport honors redirect: "error".
 export function runSpeech<A, E>(

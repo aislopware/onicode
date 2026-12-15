@@ -153,6 +153,14 @@ const serveWith = Effect.fnUntraced(function* (settings: Partial<ServerSettingsV
     subject: "milestone-events-bot",
     client: { label: "Bot", deviceType: "bot" },
   });
+  const publicSession = yield* sessions.issue({
+    subject: "milestone-events-public",
+    client: { label: "Public Bot", deviceType: "bot" },
+  });
+  const linkedSession = yield* sessions.issue({
+    subject: "milestone-events-linked",
+    client: { label: "Peer", deviceType: "bot" },
+  });
   const clientScope: McpInvocationContext.McpInvocationScope = {
     environmentId,
     requestNamespace: clientSession.sessionId,
@@ -163,8 +171,16 @@ const serveWith = Effect.fnUntraced(function* (settings: Partial<ServerSettingsV
   };
   const authScopes: Record<string, McpInvocationContext.McpInvocationScope> = {
     [clientToken]: clientScope,
-    [publicToken]: publicScope,
-    [linkedToken]: linkedScope,
+    [publicToken]: {
+      ...publicScope,
+      requestNamespace: publicSession.sessionId,
+      client: { ...publicScope.client!, sessionId: publicSession.sessionId },
+    },
+    [linkedToken]: {
+      ...linkedScope,
+      requestNamespace: linkedSession.sessionId,
+      client: { ...linkedScope.client!, sessionId: linkedSession.sessionId },
+    },
     [hostToken]: hostScope,
   };
   const deliveries = yield* Queue.unbounded<Delivery>();
@@ -232,6 +248,7 @@ const serveWith = Effect.fnUntraced(function* (settings: Partial<ServerSettingsV
               }),
             resolve: (presented) =>
               Effect.succeed(presented === threadToken ? threadScope : undefined),
+            issued: Stream.empty,
             touch: () => Effect.void,
             revokeProviderSession: () => Effect.void,
             revokeThread: () => Effect.void,
@@ -351,6 +368,8 @@ const serveWith = Effect.fnUntraced(function* (settings: Partial<ServerSettingsV
     subscribe,
   };
 });
+
+const serve = serveWith({ workflowsEnabled: true });
 
 const layerSessionStore = SessionStore.layer.pipe(
   Layer.provide(SqlitePersistence.layerMemory),

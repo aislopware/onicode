@@ -15,13 +15,19 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import {
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerRespondable,
+  HttpServerResponse,
+} from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { eventStreamResponse } from "../eventStreamResponse.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ServerVersionPolicy from "../versionPolicy.ts";
 import { subscribeOrchestrationV2Thread } from "../ws.ts";
 
 /** How soon an open stream ends after its link is revoked here. */
@@ -45,6 +51,16 @@ const refusal = (status: number, error: string) =>
 const admitLink = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   if (request.headers.origin !== undefined) return refusal(403, "origin_not_allowed");
+  const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
+  const versionFailure = yield* versionPolicy
+    .checkClientRequest({ request, surface: "peer_in", mode: "normal" })
+    .pipe(
+      Effect.as<HttpServerResponse.HttpServerResponse | undefined>(undefined),
+      Effect.catchTags({
+        EnvironmentVersionIncompatibleError: (error) => HttpServerRespondable.toResponse(error),
+      }),
+    );
+  if (versionFailure !== undefined) return versionFailure;
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   const settings = yield* ServerSettings.ServerSettingsService;
   // Verifying renews the link's session, as each `/mcp` call does.

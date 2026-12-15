@@ -14,10 +14,11 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Socket from "effect/socket/Socket";
 
+import { ClientAppVersion } from "../platform/capabilities.ts";
 import type { ConnectionCatalogEntry } from "./catalog.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import { PrimaryConnectionTarget } from "./model.ts";
-import { updateOutdatedHost } from "./outdatedHostUpdate.ts";
+import { describeOutdatedHost, updateOutdatedHost } from "./outdatedHostUpdate.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionResolver from "./resolver.ts";
 
@@ -35,7 +36,7 @@ const descriptor = (protocol: number | undefined, serverVersion: string) =>
     platform: { os: "darwin", arch: "arm64" },
     serverVersion,
     ...(protocol === undefined ? {} : { orchestrationProtocolVersion: protocol }),
-    capabilities: { repositoryIdentity: true, serverSelfUpdate: "boot-service" },
+    capabilities: { serverSelfUpdate: "boot-service" },
   }) satisfies ExecutionEnvironmentDescriptor;
 
 const RpcRequest = Schema.TaggedStruct("Request", {
@@ -185,6 +186,7 @@ describe("updateOutdatedHost", () => {
       ).pipe(
         Effect.provide(
           Layer.mergeAll(
+            Layer.succeed(ClientAppVersion, "0.0.46"),
             Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry),
             Layer.succeed(ConnectionResolver.ConnectionResolver, resolver),
             Layer.succeed(HttpClient.HttpClient, httpClient),
@@ -217,7 +219,6 @@ describe("updateOutdatedHost", () => {
       let served: ExecutionEnvironmentDescriptor = {
         ...descriptor(undefined, "0.0.45"),
         capabilities: {
-          repositoryIdentity: true,
           serverSelfUpdate: "boot-service",
           serverSelfUpdateProgress: true,
         },
@@ -282,6 +283,7 @@ describe("updateOutdatedHost", () => {
       ).pipe(
         Effect.provide(
           Layer.mergeAll(
+            Layer.succeed(ClientAppVersion, "0.0.46"),
             Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry),
             Layer.succeed(ConnectionResolver.ConnectionResolver, resolver),
             Layer.succeed(HttpClient.HttpClient, httpClient),
@@ -304,5 +306,53 @@ describe("updateOutdatedHost", () => {
       expect(result.targetVersion).toBe("0.0.46");
       expect(calls).toEqual(["compatibility:clear"]);
     }),
+  );
+
+  it.effect(
+    "describeOutdatedHost reads the public descriptor directly without issuing an update ticket",
+    () =>
+      Effect.gen(function* () {
+        const served = descriptor(ORCHESTRATION_PROTOCOL_VERSION, "0.40.0");
+        const entries = yield* SubscriptionRef.make<
+          ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+        >(
+          new Map([
+            [
+              TARGET.environmentId,
+              {
+                target: TARGET,
+                profile: Option.none(),
+                enabled: true,
+                unsupportedReason: "Server outdated",
+                serverUpdateRequired: true,
+              },
+            ],
+          ]),
+        );
+        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        const resolver = ConnectionResolver.ConnectionResolver.of({
+          prepare: () => Effect.die(new Error("Should not prepare normal connection")),
+          prepareForUpdate: () =>
+            Effect.die(new Error("describeOutdatedHost must not require an update ticket")),
+        });
+        const httpClient = HttpClient.make((request) =>
+          Effect.sync(() =>
+            HttpClientResponse.fromWeb(request, new Response(encodeDescriptor(served))),
+          ),
+        );
+
+        const described = yield* describeOutdatedHost(TARGET.environmentId).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry),
+              Layer.succeed(ConnectionResolver.ConnectionResolver, resolver),
+              Layer.succeed(HttpClient.HttpClient, httpClient),
+            ),
+          ),
+        );
+        expect(described.serverVersion).toBe("0.40.0");
+      }),
   );
 });

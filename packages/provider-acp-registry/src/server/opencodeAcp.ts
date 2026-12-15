@@ -144,6 +144,6 @@ const isChildSessionTool = (toolCall: AcpToolCallState) =>
 
 // A background shell reports `completed` (still running only in its metadata), so a prompt
 // never waits on it. A command in a reply OpenCode starts by itself keeps that reply open.
-export const openCodeCommandOutlivesPrompt: NonNullable<
-  AcpAdapterFlavor["toolOutlivesPrompt"]
-> = (toolCall) => toolCall.kind === "execute" && !isChildSessionTool(toolCall);
+export const openCodeCommandOutlivesPrompt: NonNullable<AcpAdapterFlavor["toolOutlivesPrompt"]> = (
+  toolCall,
+) => toolCall.kind === "execute" && !isChildSessionTool(toolCall);

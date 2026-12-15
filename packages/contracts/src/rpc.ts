@@ -6,6 +6,8 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import {
+  ProviderPoolMutationInput,
+  ProviderPoolMutationResult,
   ProviderSyncManagedClaudePoolsInput,
   ProviderSyncManagedClaudePoolsResult,
 } from "./providerPool.ts";
@@ -102,7 +104,6 @@ import {
   PluginStagingInput,
   PluginSummary,
 } from "./plugins.ts";
-import { ThreadScriptState, ThreadScriptStateError } from "./codeMode.ts";
 import {
   InstructionsChange,
   InstructionsError,
@@ -119,9 +120,12 @@ import {
   ProfileJoinAdmitInput,
   ProfileJoinBundle,
   ProfileJoinPrepareResult,
+  ProfileSyncApproveBatchInput,
+  ProfileSyncApproveBatchResult,
   ProfileSyncApproveInput,
   ProfileSyncApproveResult,
   ProfileSyncAttentionResult,
+  ProfileSyncClientPrefsEvent,
   ProfileSyncCompleteJoinInput,
   ProfileSyncConfigureRelayInput,
   ProfileSyncConfigureRelayResult,
@@ -138,21 +142,28 @@ import {
   ProfileSyncLeaveInput,
   ProfileSyncLeaveResult,
   ProfileSyncListMachineOverridesResult,
+  ProfileSyncListMemberDigestsResult,
   ProfileSyncMachineOverrideResult,
   ProfileSyncMembersResult,
   ProfileSyncOfferRouteInput,
   ProfileSyncOfferRouteResult,
   ProfileSyncPendingApprovalsResult,
   ProfileSyncReadClientPrefsResult,
+  ProfileSyncReadClientPrefsV2Input,
+  ProfileSyncReadClientPrefsV2Result,
   ProfileSyncReconcileInput,
   ProfileSyncReconcileResult,
   ProfileSyncRejectApprovalInput,
   ProfileSyncRejectApprovalResult,
+  ProfileSyncRejectBatchInput,
+  ProfileSyncRejectBatchResult,
   ProfileSyncRemoveMemberInput,
   ProfileSyncRemoveMemberResult,
   ProfileSyncResetToSharedInput,
   ProfileSyncResetAllToSharedInput,
   ProfileSyncResetAllToSharedResult,
+  ProfileSyncRevertEntryInput,
+  ProfileSyncRevertEntryResult,
   ProfileSyncSetCredentialSyncInput,
   ProfileSyncSetCredentialSyncResult,
   ProfileSyncResolveDisputeInput,
@@ -163,31 +174,27 @@ import {
   ProfileSyncStartCleanEpochInput,
   ProfileSyncStartCleanEpochResult,
   ProfileSyncStatus,
+  ProfileSyncSubscribeClientPrefsInput,
   ProfileSyncTrustSkillOriginInput,
   ProfileSyncTrustSkillOriginResult,
+  ProfileSyncVouchClientSessionInput,
+  ProfileSyncVouchClientSessionResult,
   ProfileSyncWriteClientPrefsInput,
   ProfileSyncWriteClientPrefsResult,
+  ProfileSyncWriteClientPrefsV2Input,
+  ProfileSyncWriteClientPrefsV2Result,
   RepoBindingBindInput,
   RepoBindingError,
   RepoBindingRecord,
   RepoBindingUnlinkInput,
   RepoBindingsListResult,
   ScheduledTasksListRemoteResult,
-  SecretProviderAuthenticateInput,
-  SecretProviderIdInput,
-  SecretProviderLifecycleError,
-  SecretProviderSearchItemsInput,
-  SecretProviderSearchItemsResult,
-  SecretProviderStatusResult,
-  SecretProviderUnlockInput,
   WorkflowClearTriggerQuarantineInput,
   WorkflowClearTriggerQuarantineResult,
   WorkflowGetControlStateInput,
   WorkflowLocalControlStateResult,
   WorkflowSetTriggersEnabledInput,
 } from "./profileSync.ts";
-import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
-import { SecretReference } from "./secretReference.ts";
 import {
   ProviderAuthCancelInput,
   ProviderAuthCompleteInput,
@@ -403,7 +410,7 @@ import {
   PullRequestDiffFileContentsResult,
   PullRequestFilesViewedResult,
   PullRequestInvalidateInput,
-  PullRequestRefreshSignal,
+  PullRequestRefreshEvent,
   PullRequestReportStateInput,
   PullRequestSubscribeRefreshesInput,
   PullRequestListInput,
@@ -787,6 +794,7 @@ export const WS_METHODS = {
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   providerSyncManagedClaudePools: "provider.syncManagedClaudePools",
+  providerMutatePool: "provider.mutatePool",
   providerAuthComplete: "provider.auth.complete",
   chatGptReconnectProfile: "provider.chatgpt.reconnect-profile",
   chatGptImportProfile: "provider.chatgpt.import-profile",
@@ -887,8 +895,6 @@ export const WS_METHODS = {
   threadHandoffStart: "threadHandoff.start",
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
-  threadScriptStateRead: "threadScriptState.read",
-  threadScriptStateClear: "threadScriptState.clear",
   instructionsRead: "instructions.read",
   instructionsWrite: "instructions.write",
   instructionsSubscribe: "instructions.subscribe",
@@ -905,7 +911,6 @@ export const WS_METHODS = {
   peerLinksPairLink: "peerLinks.pairLink",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
-  serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
@@ -970,9 +975,12 @@ export const WS_METHODS = {
   profileSyncResolveDispute: "profileSync.resolveDispute",
   profileSyncStartCleanEpoch: "profileSync.startCleanEpoch",
   profileSyncApprove: "profileSync.approve",
+  profileSyncApproveBatch: "profileSync.approveBatch",
   profileSyncRejectApproval: "profileSync.rejectApproval",
+  profileSyncRejectBatch: "profileSync.rejectBatch",
   profileSyncTrustSkillOrigin: "profileSync.trustSkillOrigin",
   profileSyncRollbackSkill: "profileSync.rollbackSkill",
+  profileSyncRevertEntry: "profileSync.revertEntry",
   profileSyncDiscardFutureEntry: "profileSync.discardFutureEntry",
   profileSyncSetMachineOverride: "profileSync.setMachineOverride",
   profileSyncResetToShared: "profileSync.resetToShared",
@@ -981,6 +989,11 @@ export const WS_METHODS = {
   profileSyncListMachineOverrides: "profileSync.listMachineOverrides",
   profileSyncReadClientPrefs: "profileSync.readClientPrefs",
   profileSyncWriteClientPrefs: "profileSync.writeClientPrefs",
+  profileSyncReadClientPrefsV2: "profileSync.readClientPrefsV2",
+  profileSyncWriteClientPrefsV2: "profileSync.writeClientPrefsV2",
+  profileSyncSubscribeClientPrefs: "profileSync.subscribeClientPrefs",
+  profileSyncListMemberDigests: "profileSync.listMemberDigests",
+  profileSyncVouchClientSession: "profileSync.vouchClientSession",
   profileSyncConfigureRelay: "profileSync.configureRelay",
   profileSyncExportBackup: "profileSync.exportBackup",
   profileSyncImportBackup: "profileSync.importBackup",
@@ -989,11 +1002,6 @@ export const WS_METHODS = {
   repoBindingsBind: "repoBindings.bind",
   repoBindingsUnlink: "repoBindings.unlink",
 
-  secretProvidersStatus: "secretProviders.status",
-  secretProvidersAuthenticate: "secretProviders.authenticate",
-  secretProvidersUnlock: "secretProviders.unlock",
-  secretProvidersLock: "secretProviders.lock",
-  secretProvidersSearchItems: "secretProviders.searchItems",
   secretBrokerStatus: "secretBroker.status",
   secretBrokerListGrants: "secretBroker.listGrants",
   secretBrokerListApprovers: "secretBroker.listApprovers",
@@ -1170,8 +1178,6 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
      * that read limits at most once per interval, such as Antigravity, read again now.
      */
     limitsOnly: Schema.optional(Schema.Boolean),
-    /** Read secret references again; unlocking a vault can prompt on the host, so only explicit user refreshes ask. */
-    reloadSecrets: Schema.optional(Schema.Boolean),
     /**
      * Reply without snapshots, or with only the requested instance's cwd snapshot. Snapshots then
      * reach the client only through these replies, so another client's scan shows on its next
@@ -1229,6 +1235,12 @@ const WsProviderConsumeResetCreditRpc = Rpc.make(WS_METHODS.providerConsumeReset
 const WsProviderSyncManagedClaudePoolsRpc = Rpc.make(WS_METHODS.providerSyncManagedClaudePools, {
   payload: ProviderSyncManagedClaudePoolsInput,
   success: ProviderSyncManagedClaudePoolsResult,
+  error: ProviderSetupRpcError,
+});
+
+const WsProviderMutatePoolRpc = Rpc.make(WS_METHODS.providerMutatePool, {
+  payload: ProviderPoolMutationInput,
+  success: ProviderPoolMutationResult,
   error: ProviderSetupRpcError,
 });
 
@@ -1463,19 +1475,6 @@ const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
-// Scripts keep no state any more; released clients still call these, so the server serves them empty.
-const WsThreadScriptStateReadRpc = Rpc.make(WS_METHODS.threadScriptStateRead, {
-  payload: Schema.Struct({ threadId: ThreadId }),
-  success: ThreadScriptState,
-  error: Schema.Union([ThreadScriptStateError, EnvironmentAuthorizationError]),
-});
-
-const WsThreadScriptStateClearRpc = Rpc.make(WS_METHODS.threadScriptStateClear, {
-  payload: Schema.Struct({ threadId: ThreadId }),
-  success: Schema.Struct({}),
-  error: Schema.Union([ThreadScriptStateError, EnvironmentAuthorizationError]),
-});
-
 const WsInstructionsReadRpc = Rpc.make(WS_METHODS.instructionsRead, {
   payload: InstructionsReadInput,
   success: InstructionsReadResult,
@@ -1631,12 +1630,6 @@ const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
 const WsServerDiscoverSourceControlRpc = Rpc.make(WS_METHODS.serverDiscoverSourceControl, {
   payload: Schema.Struct({}),
   success: SourceControlDiscoveryResult,
-  error: EnvironmentAuthorizationError,
-});
-
-const WsServerCheckSecretSourceRpc = Rpc.make(WS_METHODS.serverCheckSecretSource, {
-  payload: Schema.Struct({ source: SecretReference }),
-  success: SecretSourceCheckResult,
   error: EnvironmentAuthorizationError,
 });
 
@@ -1921,7 +1914,7 @@ const WsPullRequestsSetFilesViewedRpc = Rpc.make(WS_METHODS.pullRequestsSetFiles
 
 const WsPullRequestsRunActionRpc = Rpc.make(WS_METHODS.pullRequestsRunAction, {
   payload: PullRequestActionInput,
-  // Undefined unless asked for with replyWithSummary, or when the host's reply lacked it.
+  // Undefined when the host's reply lacked a summary.
   success: Schema.UndefinedOr(PullRequestSummary),
   error: PullRequestRpcError,
 });
@@ -1982,7 +1975,7 @@ const WsPullRequestsReportStateRpc = Rpc.make(WS_METHODS.pullRequestsReportState
 
 const WsPullRequestsSubscribeRefreshesRpc = Rpc.make(WS_METHODS.pullRequestsSubscribeRefreshes, {
   payload: PullRequestSubscribeRefreshesInput,
-  success: PullRequestRefreshSignal,
+  success: PullRequestRefreshEvent,
   error: EnvironmentAuthorizationError,
   stream: true,
 });
@@ -3041,12 +3034,6 @@ const WsOrchestrationV2ForceStopThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS
   error: Schema.Union([OrchestrationV2ForceStopThreadError, EnvironmentAuthorizationError]),
 });
 
-const WsOrchestrationV2PrewarmThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.prewarmThread, {
-  payload: OrchestrationV2RpcSchemas.prewarmThread.input,
-  success: OrchestrationV2RpcSchemas.prewarmThread.output,
-  error: EnvironmentAuthorizationError,
-});
-
 const WsOrchestrationV2GetWorkflowScriptRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getWorkflowScript,
   {
@@ -3133,10 +3120,7 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     sparseSettings: Schema.optional(Schema.Boolean),
     /** Compiled digest of client default `ServerSettings`; mismatches fall back to full settings. */
     settingsDefaultsDigest: Schema.optional(TrimmedNonEmptyString),
-    /** Opt-in protects older clients that reject unknown theme event types. */
     environmentThemes: Schema.optional(Schema.Boolean),
-    /** Decodes theme CSS up to `THEME_CSS_MAX_LENGTH`; older clients reject CSS over 20,000 characters. */
-    longThemeCss: Schema.optional(Schema.Boolean),
     usageLimitSources: Schema.optional(Schema.Boolean),
     hostPressure: Schema.optional(Schema.Boolean),
     /** Advertise client handling before the server offers /usage-limits, or older clients send it as a prompt. */
@@ -3261,10 +3245,6 @@ const WsScheduledTasksListRemoteRpc = Rpc.make(WS_METHODS.scheduledTasksListRemo
 
 const ProfileSyncRpcError = Schema.Union([ProfileSyncError, EnvironmentAuthorizationError]);
 const RepoBindingRpcError = Schema.Union([RepoBindingError, EnvironmentAuthorizationError]);
-const SecretProviderRpcError = Schema.Union([
-  SecretProviderLifecycleError,
-  EnvironmentAuthorizationError,
-]);
 
 const WsProfileSyncStatusRpc = Rpc.make(WS_METHODS.profileSyncStatus, {
   payload: Schema.Struct({}),
@@ -3362,9 +3342,21 @@ const WsProfileSyncApproveRpc = Rpc.make(WS_METHODS.profileSyncApprove, {
   error: ProfileSyncRpcError,
 });
 
+const WsProfileSyncApproveBatchRpc = Rpc.make(WS_METHODS.profileSyncApproveBatch, {
+  payload: ProfileSyncApproveBatchInput,
+  success: ProfileSyncApproveBatchResult,
+  error: ProfileSyncRpcError,
+});
+
 const WsProfileSyncRejectApprovalRpc = Rpc.make(WS_METHODS.profileSyncRejectApproval, {
   payload: ProfileSyncRejectApprovalInput,
   success: ProfileSyncRejectApprovalResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncRejectBatchRpc = Rpc.make(WS_METHODS.profileSyncRejectBatch, {
+  payload: ProfileSyncRejectBatchInput,
+  success: ProfileSyncRejectBatchResult,
   error: ProfileSyncRpcError,
 });
 
@@ -3377,6 +3369,12 @@ const WsProfileSyncTrustSkillOriginRpc = Rpc.make(WS_METHODS.profileSyncTrustSki
 const WsProfileSyncRollbackSkillRpc = Rpc.make(WS_METHODS.profileSyncRollbackSkill, {
   payload: ProfileSyncRollbackSkillInput,
   success: ProfileSyncRollbackSkillResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncRevertEntryRpc = Rpc.make(WS_METHODS.profileSyncRevertEntry, {
+  payload: ProfileSyncRevertEntryInput,
+  success: ProfileSyncRevertEntryResult,
   error: ProfileSyncRpcError,
 });
 
@@ -3428,6 +3426,37 @@ const WsProfileSyncWriteClientPrefsRpc = Rpc.make(WS_METHODS.profileSyncWriteCli
   error: ProfileSyncRpcError,
 });
 
+const WsProfileSyncReadClientPrefsV2Rpc = Rpc.make(WS_METHODS.profileSyncReadClientPrefsV2, {
+  payload: ProfileSyncReadClientPrefsV2Input,
+  success: ProfileSyncReadClientPrefsV2Result,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncWriteClientPrefsV2Rpc = Rpc.make(WS_METHODS.profileSyncWriteClientPrefsV2, {
+  payload: ProfileSyncWriteClientPrefsV2Input,
+  success: ProfileSyncWriteClientPrefsV2Result,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncSubscribeClientPrefsRpc = Rpc.make(WS_METHODS.profileSyncSubscribeClientPrefs, {
+  payload: ProfileSyncSubscribeClientPrefsInput,
+  success: ProfileSyncClientPrefsEvent,
+  error: ProfileSyncRpcError,
+  stream: true,
+});
+
+const WsProfileSyncListMemberDigestsRpc = Rpc.make(WS_METHODS.profileSyncListMemberDigests, {
+  payload: Schema.Struct({}),
+  success: ProfileSyncListMemberDigestsResult,
+  error: ProfileSyncRpcError,
+});
+
+const WsProfileSyncVouchClientSessionRpc = Rpc.make(WS_METHODS.profileSyncVouchClientSession, {
+  payload: ProfileSyncVouchClientSessionInput,
+  success: ProfileSyncVouchClientSessionResult,
+  error: ProfileSyncRpcError,
+});
+
 const WsProfileSyncConfigureRelayRpc = Rpc.make(WS_METHODS.profileSyncConfigureRelay, {
   payload: ProfileSyncConfigureRelayInput,
   success: ProfileSyncConfigureRelayResult,
@@ -3462,36 +3491,6 @@ const WsRepoBindingsUnlinkRpc = Rpc.make(WS_METHODS.repoBindingsUnlink, {
   payload: RepoBindingUnlinkInput,
   success: RepoBindingRecord,
   error: RepoBindingRpcError,
-});
-
-const WsSecretProvidersStatusRpc = Rpc.make(WS_METHODS.secretProvidersStatus, {
-  payload: SecretProviderIdInput,
-  success: SecretProviderStatusResult,
-  error: SecretProviderRpcError,
-});
-
-const WsSecretProvidersAuthenticateRpc = Rpc.make(WS_METHODS.secretProvidersAuthenticate, {
-  payload: SecretProviderAuthenticateInput,
-  success: Schema.Void,
-  error: SecretProviderRpcError,
-});
-
-const WsSecretProvidersUnlockRpc = Rpc.make(WS_METHODS.secretProvidersUnlock, {
-  payload: SecretProviderUnlockInput,
-  success: Schema.Void,
-  error: SecretProviderRpcError,
-});
-
-const WsSecretProvidersLockRpc = Rpc.make(WS_METHODS.secretProvidersLock, {
-  payload: SecretProviderIdInput,
-  success: Schema.Void,
-  error: SecretProviderRpcError,
-});
-
-const WsSecretProvidersSearchItemsRpc = Rpc.make(WS_METHODS.secretProvidersSearchItems, {
-  payload: SecretProviderSearchItemsInput,
-  success: SecretProviderSearchItemsResult,
-  error: SecretProviderRpcError,
 });
 
 const WsSecretBrokerStatusRpc = Rpc.make(WS_METHODS.secretBrokerStatus, {
@@ -3828,6 +3827,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerCancelProviderUpdateRpc,
   WsProviderConsumeResetCreditRpc,
   WsProviderSyncManagedClaudePoolsRpc,
+  WsProviderMutatePoolRpc,
   WsProviderAuthStartRpc,
   WsProviderAuthCompleteRpc,
   WsChatGptReconnectProfileRpc,
@@ -3859,8 +3859,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadHandoffStartRpc,
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,
-  WsThreadScriptStateReadRpc,
-  WsThreadScriptStateClearRpc,
   WsInstructionsReadRpc,
   WsInstructionsWriteRpc,
   WsInstructionsSubscribeRpc,
@@ -3875,7 +3873,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksPairClientRpc,
   WsPeerLinksPairLinkRpc,
   WsServerDiscoverSourceControlRpc,
-  WsServerCheckSecretSourceRpc,
   WsServerSearchAcpRegistryRpc,
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,
@@ -3937,9 +3934,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsProfileSyncResolveDisputeRpc,
   WsProfileSyncStartCleanEpochRpc,
   WsProfileSyncApproveRpc,
+  WsProfileSyncApproveBatchRpc,
   WsProfileSyncRejectApprovalRpc,
+  WsProfileSyncRejectBatchRpc,
   WsProfileSyncTrustSkillOriginRpc,
   WsProfileSyncRollbackSkillRpc,
+  WsProfileSyncRevertEntryRpc,
   WsProfileSyncDiscardFutureEntryRpc,
   WsProfileSyncSetMachineOverrideRpc,
   WsProfileSyncResetToSharedRpc,
@@ -3948,17 +3948,17 @@ export const WsRpcGroup = RpcGroup.make(
   WsProfileSyncListMachineOverridesRpc,
   WsProfileSyncReadClientPrefsRpc,
   WsProfileSyncWriteClientPrefsRpc,
+  WsProfileSyncReadClientPrefsV2Rpc,
+  WsProfileSyncWriteClientPrefsV2Rpc,
+  WsProfileSyncSubscribeClientPrefsRpc,
+  WsProfileSyncListMemberDigestsRpc,
+  WsProfileSyncVouchClientSessionRpc,
   WsProfileSyncConfigureRelayRpc,
   WsProfileSyncExportBackupRpc,
   WsProfileSyncImportBackupRpc,
   WsRepoBindingsListRpc,
   WsRepoBindingsBindRpc,
   WsRepoBindingsUnlinkRpc,
-  WsSecretProvidersStatusRpc,
-  WsSecretProvidersAuthenticateRpc,
-  WsSecretProvidersUnlockRpc,
-  WsSecretProvidersLockRpc,
-  WsSecretProvidersSearchItemsRpc,
   WsSecretBrokerStatusRpc,
   WsSecretBrokerListGrantsRpc,
   WsSecretBrokerRevokeGrantRpc,
@@ -4168,7 +4168,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetNativeChildWorkRpc,
   WsOrchestrationV2StopWorkflowRpc,
   WsOrchestrationV2ForceStopThreadRpc,
-  WsOrchestrationV2PrewarmThreadRpc,
   WsOrchestrationV2GetTurnItemRpc,
   WsOrchestrationV2GetTurnDiffRpc,
   WsOrchestrationV2GetFullThreadDiffRpc,
@@ -4187,4 +4186,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+).middleware(RpcScopeAuthorization);
+
+/**
+ * Minimal RPC group mounted on `/ws?updateOnly=1` when a newer client connects to an older
+ * server solely to upgrade it to match versions. Every other RPC is refused.
+ */
+export const UpdateOnlyWsRpcGroup = RpcGroup.make(
+  WsServerUpdateServerRpc,
+  WsServerUpdateServerWithProgressRpc,
+  WsServerCommitDesktopUpdateRpc,
 ).middleware(RpcScopeAuthorization);

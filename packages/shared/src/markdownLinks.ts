@@ -1189,11 +1189,12 @@ export function resolveMarkdownFileLink(
   href: string | undefined,
   cwd?: string,
   baseDir: string | undefined = cwd,
+  homeDirectory?: string,
 ): { sourcePath: string; targetPath: string; position: FilePathPosition } | null {
   const source = href ? parseMarkdownFileLink(href) : null;
   if (!source) return null;
 
-  const targetPath = resolveParsedFileLinkTarget(source, cwd, baseDir);
+  const targetPath = resolveParsedFileLinkTarget(source, cwd, baseDir, homeDirectory);
   if (!targetPath) return null;
   return {
     sourcePath: source.path,
@@ -1209,6 +1210,7 @@ function resolveParsedFileLinkTarget(
   target: FilePathPosition,
   cwd: string | undefined,
   baseDir: string | undefined,
+  homeDirectory: string | undefined,
 ): string | null {
   const pathWithPosition = formatFilePathPosition(target);
   if (!isRelativeFilePath(pathWithPosition)) {
@@ -1219,7 +1221,9 @@ function resolveParsedFileLinkTarget(
       : pathWithPosition;
   }
   if (!baseDir) return null;
-  if (isHostPath(target.path)) return resolvePathLinkTarget(pathWithPosition, baseDir);
+  if (isHostPath(target.path)) {
+    return resolvePathLinkTarget(pathWithPosition, baseDir, homeDirectory);
+  }
   return formatFilePathPosition({ ...target, path: resolveMarkdownLinkPath(target.path, baseDir) });
 }
 

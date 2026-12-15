@@ -19,7 +19,7 @@ import { useDiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import { isMacPlatform } from "../../lib/utils";
 import { useEnvironment } from "../../state/environments";
-import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -490,7 +490,7 @@ export default function WorkflowDefinitionEditor({
   readonly actions: HTMLElement | null;
 }) {
   const environment = useEnvironment(environmentId);
-  const supportsProfileSync = offersProfileSync(environment?.serverConfig);
+  const supportsProfileSync = environment?.serverConfig != null;
   const query = useEnvironmentQuery(
     serverEnvironment.workflowDefinition({ environmentId, input: {} }),
     useMessages(),

@@ -126,9 +126,7 @@ export function LocalPreviewScreen(props: {
                   detail={
                     blocker === "off"
                       ? gt`The preview tunnel is off there, so its local servers only open in the streamed browser.`
-                      : blocker === "update"
-                        ? gt`Update Onicode on ${{ environment: environmentLabel }} to open them on this device.`
-                        : gt`This connection needs the Use terminals permission. Pair again using a new link with the permissions you need.`
+                      : gt`This connection needs the Use terminals permission. Pair again using a new link with the permissions you need.`
                   }
                 />
               </View>

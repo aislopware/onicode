@@ -2,17 +2,14 @@
 import * as NodeCrypto from "node:crypto";
 import {
   DEFAULT_SERVER_SETTINGS,
-  EnvironmentTheme as EnvironmentThemeSchema,
   EnvironmentThemeFile,
   type ServerSettings,
   type ServerSettingsPatch,
-  THEME_CSS_MAX_LENGTH,
 } from "@onicode/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -554,31 +551,6 @@ describe("environment theme", () => {
         );
       }),
   );
-});
-
-it("sends long theme CSS only to clients that decode it", () => {
-  // The theme schema desktop 0.15.0 and older decode on the config stream.
-  const decodeOnLegacyClient = Schema.decodeUnknownExit(
-    Schema.Array(
-      Schema.Struct({
-        ...EnvironmentThemeSchema.fields,
-        css: Schema.optional(Schema.String.check(Schema.isMaxLength(20_000))),
-      }),
-    ),
-  );
-  const decodeOnClient = Schema.decodeUnknownExit(Schema.Array(EnvironmentThemeSchema));
-  const longCss = `/* ${"x".repeat(THEME_CSS_MAX_LENGTH - 6)} */`;
-  const short = { id: "short", ...SHARED_THEME, css: ".dark { color: red; }" };
-  const themes = [{ id: "long", ...NIGHTFALL_THEME, css: longCss }, short];
-  assert.isTrue(Exit.isFailure(decodeOnLegacyClient(themes)));
-
-  const legacy = EnvironmentTheme.themesForClient(themes, false);
-  assert.isTrue(Exit.isSuccess(decodeOnLegacyClient(legacy)));
-  assert.deepEqual(legacy, [{ id: "long", ...NIGHTFALL_THEME }, short]);
-
-  const current = EnvironmentTheme.themesForClient(themes, true);
-  assert.isTrue(Exit.isSuccess(decodeOnClient(current)));
-  assert.equal(current[0]?.css, longCss);
 });
 
 describe("environment theme sync hooks", () => {

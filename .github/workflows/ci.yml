@@ -305,7 +305,7 @@ jobs:
         run: |
           is_provider() {
             case "$1" in
-              @onicode/provider-*|@onicode/secret-provider-*|effect-*) return 0 ;;
+              @onicode/provider-*|effect-*) return 0 ;;
               *) return 1 ;;
             esac
           }
@@ -334,7 +334,7 @@ jobs:
                 filters=(--filter @onicode/desktop --filter @onicode/oxlint-plugin-onicode --filter @onicode/scripts)
                 needs_desktop=true ;;
               providers)
-                filters=(--filter "@onicode/provider-*" --filter "@onicode/secret-provider-*" --filter "effect-*") ;;
+                filters=(--filter "@onicode/provider-*" --filter "effect-*") ;;
               packages)
                 filters=(
                   --filter "!@onicode/mobile"
@@ -343,7 +343,6 @@ jobs:
                   --filter "!@onicode/oxlint-plugin-onicode"
                   --filter "!@onicode/scripts"
                   --filter "!@onicode/provider-*"
-                  --filter "!@onicode/secret-provider-*"
                   --filter "!effect-*"
                   --filter "!onicode"
                   --filter "!@onicode/monorepo"

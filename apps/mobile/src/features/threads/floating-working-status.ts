@@ -76,7 +76,7 @@ export function connectionFloatingStatus(
     case "offline":
       return unavailable(resolve(msg("You are offline")));
     case "unsupported":
-      return unavailable(resolve(msg("Client not supported")));
+      return unavailable(resolve(msg("Version mismatch")));
     case "error":
       return unavailable(
         input.connectionError

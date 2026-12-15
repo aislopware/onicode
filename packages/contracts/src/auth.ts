@@ -1,12 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 
-import {
-  AuthSessionId,
-  ForwardCompatibleArray,
-  ClientSurface,
-  TrimmedNonEmptyString,
-} from "./baseSchemas.ts";
+import { AuthSessionId, ClientSurface, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const ServerAuthPolicy = Schema.Literals([
   "desktop-managed-local",
@@ -73,62 +68,32 @@ const legacyScopes = new Set<AuthEnvironmentScope>([
   AuthAccessWriteScope,
 ]);
 
-export function authScopeResponse(scopes: ReadonlyArray<AuthEnvironmentScope>) {
-  return { scopes: scopes.filter((scope) => legacyScopes.has(scope)), permissions: scopes };
-}
-
-const authScopeResponseFields = {
-  scopes: AuthEnvironmentScopes,
-  permissions: Schema.optionalKey(ForwardCompatibleArray(AuthEnvironmentScope)),
-};
-
-// Client-only fallback for old servers. Servers never expand grants; empty permissions grant nothing.
-const legacyParents: Partial<Record<AuthEnvironmentScope, AuthEnvironmentScope>> = {
-  [AuthFilesystemReadScope]: AuthOrchestrationReadScope,
-  [AuthDiagnosticsReadScope]: AuthOrchestrationReadScope,
-  [AuthSettingsWriteScope]: AuthOrchestrationOperateScope,
-  [AuthProvidersManageScope]: AuthOrchestrationOperateScope,
-  [AuthEnvironmentMaintainScope]: AuthOrchestrationOperateScope,
-  [AuthPreviewOperateScope]: AuthOrchestrationOperateScope,
-  [AuthSourceControlWriteScope]: AuthOrchestrationOperateScope,
-  [AuthFilesystemWriteScope]: AuthOrchestrationOperateScope,
-  [AuthTerminalReadScope]: AuthTerminalOperateScope,
-};
-
-/** Keep permission denials decodable by clients with the original scope enum. */
-export function authScopeRequiredResponse(requiredPermission: AuthEnvironmentScope) {
-  return {
-    requiredScope: legacyParents[requiredPermission] ?? requiredPermission,
-    requiredPermission,
-  };
-}
+const legacyParentScopes = new Set<AuthEnvironmentScope>([
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
+]);
 
 export interface SessionGrantInput {
   readonly authenticated: boolean;
   readonly scopes?: ReadonlyArray<AuthEnvironmentScope> | undefined;
-  readonly permissions?: ReadonlyArray<AuthEnvironmentScope> | undefined;
-  readonly auth?: { readonly serverUpdateScope?: string | undefined } | undefined;
 }
 
 export function sessionGrantsScope(
   session: SessionGrantInput,
   scope: AuthEnvironmentScope,
 ): boolean {
-  if (!session.authenticated) return false;
-  if (session.permissions !== undefined) return session.permissions.includes(scope);
-  if (session.scopes?.includes(scope)) return true;
-  if (session.auth?.serverUpdateScope !== undefined) return false;
-  const parent = legacyParents[scope];
-  return parent !== undefined && session.scopes?.includes(parent) === true;
+  return session.authenticated && session.scopes?.includes(scope) === true;
 }
 
+/** True when a persisted session predates granular scopes and should be re-paired. */
 export function sessionHasLegacyPermissions(session: SessionGrantInput): boolean {
-  const permissions = session.permissions;
+  const scopes = session.scopes;
   return (
     session.authenticated &&
-    permissions !== undefined &&
-    permissions.every((scope) => legacyScopes.has(scope)) &&
-    Object.values(legacyParents).some((parent) => permissions.includes(parent))
+    scopes !== undefined &&
+    scopes.every((scope) => legacyScopes.has(scope)) &&
+    scopes.some((scope) => legacyParentScopes.has(scope))
   );
 }
 
@@ -162,11 +127,6 @@ export const AuthTailnetIdentityTokenType =
 export const ServerAuthDescriptor = Schema.Struct({
   policy: ServerAuthPolicy,
   bootstrapMethods: Schema.Array(ServerAuthBootstrapMethod),
-  /** Clients before 0.5.0 cannot decode a descriptor without these two, so servers still send them. */
-  sessionMethods: Schema.optionalKey(Schema.Array(Schema.Literal("bearer-access-token"))),
-  sessionCookieName: Schema.optionalKey(TrimmedNonEmptyString),
-  /** Older servers omit this and authorize self-updates with orchestration:operate. */
-  serverUpdateScope: Schema.optionalKey(Schema.Literal(AuthEnvironmentMaintainScope)),
 });
 export type ServerAuthDescriptor = typeof ServerAuthDescriptor.Type;
 
@@ -202,6 +162,7 @@ export const AuthTokenExchangeRequest = Schema.Struct({
   client_label: Schema.optionalKey(TrimmedNonEmptyString),
   client_device_type: Schema.optionalKey(AuthClientMetadataDeviceType),
   client_os: Schema.optionalKey(TrimmedNonEmptyString),
+  client_version: Schema.optionalKey(TrimmedNonEmptyString),
 }).pipe(HttpApiSchema.asFormUrlEncoded());
 export type AuthTokenExchangeRequest = typeof AuthTokenExchangeRequest.Type;
 
@@ -224,9 +185,8 @@ export type AuthWebSocketTicketResult = typeof AuthWebSocketTicketResult.Type;
  * Media routes share a ticket across requests; RPC uses a separate ticket.
  * Use a path segment so the DPoP mint proof covers it; `htu` excludes query parameters,
  * which could be stripped to change the ticket's use.
- * Older clients mint at the bare path and receive tickets valid for either use.
  */
-export const AuthWebSocketTicketUse = Schema.Literals(["rpc", "media", "profile-pipe"]);
+export const AuthWebSocketTicketUse = Schema.Literals(["rpc", "media", "profile-pipe", "update"]);
 export type AuthWebSocketTicketUse = typeof AuthWebSocketTicketUse.Type;
 
 export const AuthWebSocketTicketParams = Schema.Struct({ use: AuthWebSocketTicketUse });
@@ -253,7 +213,7 @@ export type AuthPairingCredentialResult = typeof AuthPairingCredentialResult.Typ
 
 export const AuthPairingLink = Schema.Struct({
   id: TrimmedNonEmptyString,
-  ...authScopeResponseFields,
+  scopes: AuthEnvironmentScopes,
   subject: TrimmedNonEmptyString,
   label: Schema.optionalKey(TrimmedNonEmptyString),
   createdAt: Schema.DateTimeUtc,
@@ -273,7 +233,7 @@ export type AuthClientMetadata = typeof AuthClientMetadata.Type;
 export const AuthClientSession = Schema.Struct({
   sessionId: AuthSessionId,
   subject: TrimmedNonEmptyString,
-  ...authScopeResponseFields,
+  scopes: AuthEnvironmentScopes,
   client: AuthClientMetadata,
   issuedAt: Schema.DateTimeUtc,
   expiresAt: Schema.DateTimeUtc,
@@ -329,7 +289,6 @@ export class EnvironmentAuthorizationError extends Schema.TaggedError<Environmen
   {
     message: Schema.String,
     requiredScope: AuthEnvironmentScope,
-    requiredPermission: Schema.optionalKey(Schema.String),
   },
 ) {}
 
@@ -399,7 +358,6 @@ export const AuthSessionState = Schema.Struct({
   authenticated: Schema.Boolean,
   auth: ServerAuthDescriptor,
   scopes: Schema.optionalKey(AuthEnvironmentScopes),
-  permissions: authScopeResponseFields.permissions,
   /** This client's own session, so it can tell what it did from what another client did. */
   sessionId: Schema.optionalKey(AuthSessionId),
   expiresAt: Schema.optionalKey(Schema.DateTimeUtc),

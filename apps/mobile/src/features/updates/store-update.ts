@@ -13,11 +13,15 @@ import {
   isStoreUpdateSnoozed,
   parseMinimumSupportedVersion,
   parseStoreBuildFeed,
+  resolveMobileClientRequiredVersionMismatch,
   resolveStoreUpdateOffer,
   STORE_UPDATE_SNOOZE_MS,
+  type MobileClientVersionMismatch,
   type StoreFeed,
   type StoreUpdateSnooze,
 } from "./store-update.logic";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { workspaceConnections } from "../../state/workspace";
 
 interface StoreUpdateConfig {
   readonly feedsUrl: string;
@@ -86,6 +90,136 @@ const RECHECK_AFTER_MS = 15 * 60 * 1000;
 const FOREGROUND_RECHECK_MS = 60 * 60 * 1000;
 // How long the store takes to come forward after its link opens.
 const STORE_HANDOFF_MS = 3_000;
+
+/** Attempts an immediate over-the-air update first, then opens the platform store or release page. */
+export async function openMobileAppUpdate(requiredVersion?: string | null): Promise<void> {
+  if (isAppUpdateCheckAvailable()) {
+    await runAppUpdateCheck({ applyMode: "immediate" });
+  }
+  const config = readStoreUpdateConfig();
+  if (config !== null) {
+    void tryOpenExternalUrl(config.storeUrl);
+    return;
+  }
+  const releaseUrl = requiredVersion
+    ? `https://github.com/aislopware/onicode/releases/tag/v${encodeURIComponent(requiredVersion)}`
+    : "https://github.com/aislopware/onicode/releases";
+  void tryOpenExternalUrl(releaseUrl);
+}
+
+/**
+ * Watches connected environments for server-enforced client updates (`minClientVersion` or strict
+ * version sync) and routes the user straight into the Force Update flow.
+ */
+export function installServerVersionMismatchUpdateWatcher(): () => void {
+  const config = readStoreUpdateConfig();
+  let disposed = false;
+  let lastPromptedKey: string | null = null;
+  let promptOpen = false;
+  let triedOtaForKey: string | null = null;
+  let blockingRequired = false;
+
+  const present = (blocked: MobileClientVersionMismatch) => {
+    if (disposed) return;
+    const { hostLabel, mismatch, hasUsableEnvironment } = blocked;
+    const requiredVersion = mismatch.minClientVersion ?? mismatch.serverVersion;
+    const key = `${mismatch.reason}:${requiredVersion}:${hostLabel}:${hasUsableEnvironment ? "usable" : "sole"}`;
+    const dismissible =
+      mismatch.reason !== "client_below_min_version" || config === null || hasUsableEnvironment;
+    blockingRequired = !dismissible;
+    if (promptOpen || lastPromptedKey === key) return;
+    lastPromptedKey = key;
+
+    const showDialog = () => {
+      if (disposed) return;
+      promptOpen = true;
+      const store = config?.storeName;
+      const body =
+        mismatch.reason === "client_below_min_version" && mismatch.minClientVersion !== null
+          ? store !== undefined
+            ? m(
+                msg`${{ host: hostLabel }} requires Onicode ${{ minVersion: mismatch.minClientVersion }} or newer (this app is ${{ clientVersion: mismatch.clientVersion ?? "unknown" }}). Update from ${{ store }} to keep working.`,
+              )
+            : m(
+                msg`${{ host: hostLabel }} requires Onicode ${{ minVersion: mismatch.minClientVersion }} or newer (this app is ${{ clientVersion: mismatch.clientVersion ?? "unknown" }}). Update Onicode to keep working.`,
+              )
+          : store !== undefined
+            ? m(
+                msg`${{ host: hostLabel }} runs Onicode ${{ serverVersion: mismatch.serverVersion }} (this app is ${{ clientVersion: mismatch.clientVersion ?? "unknown" }}). Update from ${{ store }} so both versions match.`,
+              )
+            : m(
+                msg`${{ host: hostLabel }} runs Onicode ${{ serverVersion: mismatch.serverVersion }} (this app is ${{ clientVersion: mismatch.clientVersion ?? "unknown" }}). Update Onicode so both versions match.`,
+              );
+
+      Dialog.alert(
+        m(msg("Update required")),
+        `${body} ${m(NOTHING_IS_LOST)}`,
+        [
+          ...(dismissible
+            ? [
+                {
+                  text: m(msg("Later")),
+                  style: "cancel" as const,
+                  onPress: () => {
+                    promptOpen = false;
+                  },
+                },
+              ]
+            : []),
+          {
+            text: m(msg("Update")),
+            onPress: () => {
+              promptOpen = false;
+              void openMobileAppUpdate(requiredVersion);
+            },
+          },
+        ],
+        {
+          cancelable: dismissible,
+          onDismiss: () => {
+            promptOpen = false;
+          },
+        },
+      );
+    };
+
+    if (triedOtaForKey !== key && isAppUpdateCheckAvailable()) {
+      triedOtaForKey = key;
+      void runAppUpdateCheck({ applyMode: "immediate" }).finally(() => {
+        showDialog();
+      });
+      return;
+    }
+    showDialog();
+  };
+
+  const evaluate = () => {
+    if (disposed) return;
+    const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
+    const blocked = resolveMobileClientRequiredVersionMismatch(environments);
+    if (blocked === null) {
+      lastPromptedKey = null;
+      blockingRequired = false;
+      return;
+    }
+    present(blocked);
+  };
+
+  const unsubscribe = appAtomRegistry.subscribe(workspaceConnections.environmentsAtom, evaluate, {
+    immediate: true,
+  });
+  const appStateSubscription = AppState.addEventListener("change", (next) => {
+    if (next === "active" && !disposed && blockingRequired && !promptOpen) {
+      lastPromptedKey = null;
+      evaluate();
+    }
+  });
+  return () => {
+    disposed = true;
+    appStateSubscription.remove();
+    unsubscribe();
+  };
+}
 
 /**
  * App-lifetime watch for a newer store binary: offers it at launch and on return to the app, and

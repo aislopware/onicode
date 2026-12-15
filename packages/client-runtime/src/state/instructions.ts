@@ -15,14 +15,6 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 
-/** Whether an environment keeps user instructions; older servers have none. */
-export const offersInstructions = (
-  config:
-    | { readonly environment: { readonly capabilities: { readonly instructions?: boolean } } }
-    | null
-    | undefined,
-): boolean => config?.environment.capabilities.instructions === true;
-
 /** Whether a save of `change.scope` changes what a read of `projectId` returns. */
 const changesRead = (change: InstructionsChange, projectId: ProjectId | undefined): boolean =>
   change.scope.type === "environment" || change.scope.projectId === projectId;

@@ -154,7 +154,7 @@ const APPEAR =
 /** Dashes repeat a link's health without colour, one pattern per kind of trouble. */
 function healthDash(health: PeerLinkHealth): string | undefined {
   if (health.kind === "expired") return "1 5";
-  if (health.kind === "failing") return "8 3 1 3";
+  if (health.kind === "failing" || health.kind === "version_mismatch") return "8 3 1 3";
   return health.kind === "unreachable" ? "5 4" : undefined;
 }
 
@@ -165,7 +165,9 @@ const byTrouble = (left: FleetLinkEdge, right: FleetLinkEdge) =>
 /** A machine's outline carries its link's health too. */
 function healthBorder(health: PeerLinkHealth): string {
   if (health.kind === "expired") return "border-dotted border-destructive/70";
-  if (health.kind === "failing") return "border-destructive/70";
+  if (health.kind === "failing" || health.kind === "version_mismatch") {
+    return "border-destructive/70";
+  }
   if (health.kind === "unreachable") return "border-dashed border-foreground/35";
   return health.expiresInDays === null ? "border-border" : "border-warning/70";
 }
@@ -1100,7 +1102,11 @@ function connectionStateText(
     case "reconnecting":
       return gt`Reconnecting…`;
     case "unsupported":
-      return gt`Client not supported`;
+      return environment?.connection.versionMismatch?.outdatedSide === "server"
+        ? gt`Server update required`
+        : environment?.connection.versionMismatch?.outdatedSide === "client"
+          ? gt`App update required`
+          : gt`Version mismatch`;
     case "error":
       return gt`Connection failed`;
     case "offline":
@@ -1124,15 +1130,9 @@ function environmentStatusText(
     case "error":
       return gt`Links could not be loaded`;
     case "off":
-      switch (node.outgoingOffReason?.kind) {
-        case "policy":
-          return gt`Disabled by policy`;
-        case "legacy-labs":
-          return gt`Linked environments is off`;
-        case "unsupported":
-        default:
-          return gt`Linked environments unavailable`;
-      }
+      return node.outgoingOffReason?.kind === "policy"
+        ? gt`Disabled by policy`
+        : gt`Linked environments unavailable`;
     case "unknown":
       return gt`Links not readable from here`;
     case "loaded":

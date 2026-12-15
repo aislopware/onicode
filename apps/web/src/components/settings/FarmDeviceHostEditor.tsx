@@ -1,14 +1,13 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { useId, useState, type ReactNode } from "react";
-import {
-  isSecretReference,
-  type DeviceFarmDiscoveredHub,
-  type DeviceFarmIdentity,
-  type EnvironmentId,
-  type FarmDeviceHostConfig,
-  type FarmIosMode,
-  type SettingsSecretValue,
+import type {
+  DeviceFarmDiscoveredHub,
+  DeviceFarmIdentity,
+  EnvironmentId,
+  FarmDeviceHostConfig,
+  FarmIosMode,
+  SettingsSecretValue,
 } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -36,7 +35,7 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
-import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
+import { SecretInput } from "./SecretInput";
 import {
   farmDeviceHostProblem,
   planFarmDeviceHostSave,
@@ -127,14 +126,8 @@ export function FarmDeviceHostEditor(props: {
     hubUrl: hubUrl.trim().replace(/\/+$/, ""),
   };
   const checkUrl = farmDeviceHostProblem(next) === null ? next.hubUrl : null;
-  const [invalidTokens, setInvalidTokens] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const plan = planFarmDeviceHostSave(props.environments, next, tokens, messages);
-  const problem =
-    "problem" in plan
-      ? plan.problem
-      : invalidTokens.size > 0
-        ? gt`Enter a valid secret reference.`
-        : null;
+  const problem = "problem" in plan ? plan.problem : null;
   const several = props.environments.length > 1;
   const iosModeId = useId();
 
@@ -272,14 +265,6 @@ export function FarmDeviceHostEditor(props: {
                   busy={props.busy}
                   onChange={(token) =>
                     setTokens((current) => new Map(current).set(environment.environmentId, token))
-                  }
-                  onValidityChange={(valid) =>
-                    setInvalidTokens((current) => {
-                      const nextInvalid = new Set(current);
-                      if (valid) nextInvalid.delete(environment.environmentId);
-                      else nextInvalid.add(environment.environmentId);
-                      return nextInvalid;
-                    })
                   }
                 />
               ))}
@@ -420,20 +405,13 @@ function FarmTokenField(props: {
   saved: SettingsSecretValue;
   busy: boolean;
   onChange: (token: FarmTokenEntry) => void;
-  onValidityChange: (valid: boolean) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const id = useId();
-  const sources = useSecretSources(props.environmentId);
   const [inputKey, setInputKey] = useState(0);
-  const savedLiteral = typeof props.saved === "string" && props.saved !== "";
-  const entered =
-    props.token.kind !== "new"
-      ? ""
-      : typeof props.token.value === "string"
-        ? props.token.value.trim()
-        : props.token.value;
+  const savedLiteral = props.saved !== "";
+  const entered = props.token.kind !== "new" ? "" : props.token.value.trim();
   const check = useAtomValue(
     props.hubUrl === null
       ? NO_CHECK
@@ -469,31 +447,13 @@ function FarmTokenField(props: {
         {props.label}
       </label>
       <div className="flex items-center gap-2">
-        <SecretSourceInput
+        <SecretInput
           key={inputKey}
           id={id}
           aria-label={gt`Bearer token`}
-          environmentId={props.environmentId}
           className="min-w-0 flex-1"
-          configured={props.token.kind === "saved" && typeof props.saved === "string"}
-          value={
-            props.token.kind === "new"
-              ? props.token.value
-              : props.token.kind === "saved" && isSecretReference(props.saved)
-                ? props.saved
-                : ""
-          }
-          sources={sources}
-          onValidityChange={props.onValidityChange}
-          onSecretChange={(secret) =>
-            props.onChange(
-              secret
-                ? { kind: "new", value: secret }
-                : savedLiteral
-                  ? { kind: "saved" }
-                  : { kind: "cleared" },
-            )
-          }
+          configured={props.token.kind === "saved"}
+          value={props.token.kind === "new" ? props.token.value : ""}
           disabled={props.busy}
           onChange={(event) => {
             const value = event.target.value;
@@ -515,7 +475,6 @@ function FarmTokenField(props: {
             disabled={props.busy}
             onClick={() => {
               props.onChange({ kind: "cleared" });
-              props.onValidityChange(true);
               setInputKey((key) => key + 1);
             }}
           >

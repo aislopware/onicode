@@ -1,4 +1,8 @@
-import { runAtomCommand, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@onicode/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
@@ -69,7 +73,7 @@ export function selectThreadModel(
     // Released on the reply, so a later change from another client shows.
     if (result._tag === "Success") {
       releaseComposerDraftModelSelection(threadKey, modelSelection);
-    } else {
+    } else if (!isAtomCommandInterrupted(result)) {
       const m = await getMessages();
       const error = squashAtomCommandFailure(result);
       Dialog.alert(

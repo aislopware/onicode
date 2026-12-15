@@ -18,7 +18,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   retainedTerminalHistory,
-  SecretProviderId,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
 } from "@onicode/contracts";
@@ -548,7 +547,8 @@ it.layer(
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const { manager, ptyAdapter, baseDir } = yield* createManager();
-        const cleanupQueued = yield* Deferred.make<Fiber.Fiber<void>>();
+        const cleanupQueued =
+          yield* Deferred.make<Fiber.Fiber<void, PlatformError.PlatformError>>();
         let creations = 0;
 
         const layerGitOnly = Layer.effect(
@@ -562,6 +562,8 @@ it.layer(
                     Effect.gen(function* () {
                       creations++;
                       const cleanup = yield* withWorkspaceLease(
+                        fs,
+                        path,
                         worktree.path,
                         Effect.sync(() => {
                           assert.equal(ptyAdapter.spawnInputs.length, 1);
@@ -595,6 +597,7 @@ it.layer(
               Layer.provide(ManagedPolicy.layerTest()),
             ),
           ),
+          Layer.provideMerge(ProjectionStore.layer),
           Layer.provideMerge(ProjectStore.layer),
           Layer.provideMerge(layerGitOnly),
           Layer.provideMerge(ServerSettings.layerTest()),
@@ -1164,7 +1167,6 @@ it.layer(
       const input = openInput();
       const original = yield* manager.open(input);
       if (original.pid === null) throw new Error("Expected a running terminal");
-      expect(original.supportsConditionalWrites).toBe(true);
       const pasteChunk = {
         threadId: input.threadId,
         terminalId: original.terminalId,
@@ -1347,7 +1349,7 @@ it.layer(
 
       yield* manager.closeOnSettle({ threadId: input.threadId });
 
-      expect((yield* manager.listMetadata).map((terminal) => terminal.status)).toEqual(["running"]);
+      expect((yield* manager.list).map((terminal) => terminal.status)).toEqual(["running"]);
     }),
   );
 
@@ -2315,49 +2317,6 @@ it.layer(
       expect(snapshot).not.toHaveProperty("env");
       expect(snapshot).not.toHaveProperty("providerInstanceId");
     }),
-  );
-
-  it.effect("keeps an inherited value out of a provider secret that did not resolve", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const serverSettings = yield* ServerSettings.ServerSettingsService;
-      const { manager, ptyAdapter } = yield* createManager(5, {
-        env: { OPENAI_API_KEY: "host-value", TEST_TERMINAL_KEEP: "keep-me" },
-        resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
-          TerminalManager.resolveProviderInstanceTerminalEnvironment({
-            deriveProviderInstanceConfigMap,
-            serverSettings,
-            path,
-            rawProviderInstanceId,
-            env,
-          }),
-      });
-
-      yield* manager.open(openInput({ providerInstanceId: ProviderInstanceId.make("codex_work") }));
-
-      expect(ptyAdapter.spawnInputs[0]?.env).not.toHaveProperty("OPENAI_API_KEY");
-      expect(ptyAdapter.spawnInputs[0]?.env.TEST_TERMINAL_KEEP).toBe("keep-me");
-    }).pipe(
-      Effect.provide(
-        ServerSettings.layerTest({
-          providerInstances: {
-            [ProviderInstanceId.make("codex_work")]: {
-              driver: ProviderDriverKind.make("codex"),
-              environment: [
-                {
-                  name: "OPENAI_API_KEY",
-                  value: {
-                    provider: SecretProviderId.make("personal"),
-                    reference: "op://Private/OpenAI/credential",
-                  },
-                  sensitive: true,
-                },
-              ],
-            },
-          },
-        }),
-      ),
-    ),
   );
 
   it.effect.each([

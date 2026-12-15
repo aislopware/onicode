@@ -21,7 +21,9 @@ const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 
 const runCli = (args: ReadonlyArray<string>, cwd?: string) =>
   Command.runWith(cli, { version: "0.0.0" })(args).pipe(
-    cwd === undefined ? (effect) => effect : Effect.provideService(HostProcess.WorkingDirectory, cwd),
+    cwd === undefined
+      ? (effect) => effect
+      : Effect.provideService(HostProcess.WorkingDirectory, cwd),
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,

@@ -209,7 +209,9 @@ function LinkedEnvironmentRow({
                   ? health.expiresInDays === null
                     ? "bg-success"
                     : "bg-warning"
-                  : health.kind === "expired" || health.kind === "failing"
+                  : health.kind === "expired" ||
+                      health.kind === "failing" ||
+                      health.kind === "version_mismatch"
                     ? "bg-destructive"
                     : "bg-muted-foreground/30"
               }
@@ -776,13 +778,18 @@ export function LinkEnvironmentDialog({
 export function peerLinkStatusText(health: PeerLinkHealth, gt: ReturnType<typeof useGT>): string {
   return health.kind === "expired"
     ? gt`Expired. Link it again with a new pairing code.`
-    : health.kind === "unreachable"
-      ? (health.detail ?? gt`Not answering right now.`)
-      : health.kind === "failing"
-        ? health.detail
-        : health.expiresInDays !== null
-          ? gt`${plural({ days: health.expiresInDays }, { one: part`Expires in ${{ days: health.expiresInDays }} day. Link it again to renew.`, other: part`Expires in ${{ days: health.expiresInDays }} days. Link it again to renew.` })}`
-          : gt`Reachable`;
+    : health.kind === "version_mismatch"
+      ? (health.detail ??
+        (health.peerVersion !== null
+          ? gt`Version mismatch (peer is on ${{ version: health.peerVersion }}). Update both machines to the same Onicode version.`
+          : gt`Version mismatch. Update both machines to the same Onicode version.`))
+      : health.kind === "unreachable"
+        ? (health.detail ?? gt`Not answering right now.`)
+        : health.kind === "failing"
+          ? health.detail
+          : health.expiresInDays !== null
+            ? gt`${plural({ days: health.expiresInDays }, { one: part`Expires in ${{ days: health.expiresInDays }} day. Link it again to renew.`, other: part`Expires in ${{ days: health.expiresInDays }} days. Link it again to renew.` })}`
+            : gt`Reachable`;
 }
 
 /** Forgets `link` from `environmentId` after the user confirms. */

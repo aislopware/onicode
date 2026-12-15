@@ -133,6 +133,8 @@ function readEnvironmentHttpErrorStatus(error: EnvironmentHttpCommonErrorType): 
       return 403;
     case "EnvironmentResourceNotFoundError":
       return 404;
+    case "EnvironmentVersionIncompatibleError":
+      return 426;
     case "EnvironmentInternalError":
       return 500;
   }

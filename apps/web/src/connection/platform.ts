@@ -13,6 +13,7 @@ import {
   type ConnectionAttemptError,
   ConnectionTransientError,
   Connectivity,
+  environmentCompatibilityError,
   mapRemoteEnvironmentError,
   type PlatformConnectionRegistration,
   PrimaryConnectionRegistration,
@@ -299,13 +300,16 @@ const authenticateDesktopSshEnvironment = Effect.fn(
     try: () => bridge.bootstrapSshBearerSession(bootstrap.httpBaseUrl, pairingToken),
     catch: (cause) => {
       const error = sshPreparationError(cause);
+      if (error._tag === "ConnectionBlockedError") {
+        return error;
+      }
+      if (error.detail.includes("[ssh_http:426]")) {
+        const incompatible = environmentCompatibilityError(descriptor, APP_VERSION);
+        if (incompatible !== null) return incompatible;
+      }
       // A reused remote server on another build can fail to decode the grant
       // the desktop's runner just minted, and answers 500 on every retry.
-      if (
-        error._tag === "ConnectionBlockedError" ||
-        descriptor.serverVersion === APP_VERSION ||
-        !error.detail.includes("[ssh_http:500]")
-      ) {
+      if (descriptor.serverVersion === APP_VERSION || !error.detail.includes("[ssh_http:500]")) {
         return error;
       }
       return new ConnectionBlockedError({
@@ -358,10 +362,17 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
       }
       const session = yield* Effect.tryPromise({
         try: () => bridge.fetchSshSessionState(bootstrap.httpBaseUrl, bearerToken),
-        catch: sshPreparationError,
+        catch: (cause) => {
+          const error = sshPreparationError(cause);
+          if (error._tag !== "ConnectionBlockedError" && error.detail.includes("[ssh_http:426]")) {
+            const incompatible = environmentCompatibilityError(descriptor, APP_VERSION);
+            if (incompatible !== null) return incompatible;
+          }
+          return error;
+        },
       });
       // Stored grants never widen; re-pair tokens missing newer standard scopes.
-      const granted = session.permissions ?? session.scopes ?? [];
+      const granted = session.scopes ?? [];
       if (
         session.authenticated &&
         AuthStandardClientScopes.every((scope) => granted.includes(scope))
@@ -441,6 +452,7 @@ const layerCapabilities = Layer.effectContext(
     });
 
     return Context.make(ClientCapabilities.PrimaryEnvironmentAuth, primaryAuth).pipe(
+      Context.add(ClientCapabilities.ClientAppVersion, APP_VERSION),
       Context.add(ClientCapabilities.ClientPresentation, presentation),
       Context.add(ClientCapabilities.SshEnvironmentGateway, ssh),
     );
@@ -902,7 +914,10 @@ export function createPlatformRegistrationStream(
         yield* Ref.set(cacheRef, next);
         pendingReadyTargets = nextHasPendingReadyTargets;
         return registrations as ReadonlyArray<PlatformConnectionRegistration>;
-      }).pipe(Effect.provide(FetchHttpClient.layer));
+      }).pipe(
+        Effect.provide(FetchHttpClient.layer),
+        Effect.provideService(ClientCapabilities.ClientAppVersion, APP_VERSION),
+      );
 
       const triggers = createPlatformRegistrationTriggers({
         ...(options?.subscribeBootstrapsChanged === undefined

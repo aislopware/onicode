@@ -463,10 +463,7 @@ function terminalWireLabel(session: TerminalSessionState): string {
   return truncateTerminalWireLabel(getTerminalLabel(session.terminalId));
 }
 
-function snapshot(
-  session: TerminalSessionState,
-  supportsSnapshotSequenceState = false,
-): TerminalSessionSnapshot {
+function snapshot(session: TerminalSessionState): TerminalSessionSnapshot {
   return {
     threadId: session.threadId,
     terminalId: session.terminalId,
@@ -474,8 +471,7 @@ function snapshot(
     worktreePath: session.worktreePath,
     status: session.status,
     pid: session.pid,
-    supportsConditionalWrites: true,
-    ...snapshotHistory(session, supportsSnapshotSequenceState),
+    ...snapshotHistory(session),
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
     label: terminalWireLabel(session),
@@ -543,7 +539,6 @@ function incrementalSnapshotHistory(
 function snapshotForAttach(
   session: TerminalSessionState,
   input: {
-    readonly supportsSnapshotSequenceState?: boolean | undefined;
     readonly afterSequence?: number | undefined;
     readonly sessionGeneration?: string | undefined;
     readonly maxHistoryBytes?: number | undefined;
@@ -556,7 +551,7 @@ function snapshotForAttach(
     input.maxHistoryBytes,
   );
   if (delta === null) {
-    return snapshot(session, input.supportsSnapshotSequenceState);
+    return snapshot(session);
   }
   return {
     threadId: session.threadId,
@@ -565,7 +560,6 @@ function snapshotForAttach(
     worktreePath: session.worktreePath,
     status: session.status,
     pid: session.pid,
-    supportsConditionalWrites: true,
     history: delta,
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
@@ -1671,15 +1665,12 @@ function unfinishedSequenceReplay(held: string): string {
   return introducer + tail;
 }
 
-function snapshotHistory(session: TerminalSessionState, supportsSnapshotSequenceState: boolean) {
+function snapshotHistory(session: TerminalSessionState) {
   const history = session.history.value();
   const held = session.pendingHistoryControlSequence;
   const oversized = held.startsWith(OVERSIZED_SEQUENCE);
   // A long CSI compacts into a faithful replay, so only strings and oversized prefixes are omitted.
-  if (
-    !supportsSnapshotSequenceState ||
-    (!oversized && (held.length <= MAX_SNAPSHOT_SEQUENCE_LENGTH || held.startsWith("\u001b[")))
-  ) {
+  if (!oversized && (held.length <= MAX_SNAPSHOT_SEQUENCE_LENGTH || held.startsWith("\u001b["))) {
     return { history: history + unfinishedSequenceReplay(held) };
   }
   const state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, held, oversized ? 1 : 0);
@@ -2108,9 +2099,7 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
     env: Object.fromEntries(
       Object.entries(resolved).filter((entry): entry is [string, string] => entry[1] !== undefined),
     ),
-    unset: (instance.environment ?? []).flatMap((variable) =>
-      typeof variable.value === "string" ? [] : [variable.name],
-    ),
+    unset: [],
   } satisfies ProviderInstanceTerminalEnvironment;
 });
 
@@ -4070,17 +4059,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return liveSession;
   });
 
-  const openLocked = (
-    input: TerminalOpenInput & LaunchEnvironmentUnset,
-    supportsSnapshotSequenceState?: boolean,
-  ) =>
+  const openLocked = (input: TerminalOpenInput & LaunchEnvironmentUnset) =>
     withTerminalLease(
       fileSystem,
       path,
       input.worktreePath ?? input.cwd,
       openWithWorkspaceLease(input).pipe(
         Effect.scoped,
-        Effect.map((session) => snapshot(session, supportsSnapshotSequenceState)),
+        Effect.map((session) => snapshot(session)),
       ),
     );
 
@@ -4126,9 +4112,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         terminalId,
         cwd: input.cwd,
       });
-      return yield* Effect.uninterruptible(
-        openLocked(resolvedInput, input.supportsSnapshotSequenceState),
-      );
+      return yield* Effect.uninterruptible(openLocked(resolvedInput));
     }
 
     const session = existing.value;
@@ -4142,9 +4126,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         terminalId,
         cwd: input.cwd,
       });
-      return yield* Effect.uninterruptible(
-        openLocked(resolvedInput, input.supportsSnapshotSequenceState),
-      );
+      return yield* Effect.uninterruptible(openLocked(resolvedInput));
     }
 
     if (
@@ -4204,7 +4186,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     registerCleanup?: (stop: () => void) => void,
     delivered?: DeliveredOutput,
   ) => {
-    const { maxHistoryBytes, supportsSnapshotSequenceState } = input;
+    const { maxHistoryBytes } = input;
     const listener =
       maxHistoryBytes === undefined
         ? rawListener
@@ -4217,7 +4199,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               ...event,
               snapshot: {
                 ...event.snapshot,
-                ...(supportsSnapshotSequenceState ? retained : { history: retained.history }),
+                ...retained,
               },
             });
           };
@@ -4391,11 +4373,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     streamSession(
       input,
       getSession(input.threadId, input.terminalId).pipe(
-        Effect.map((session) =>
-          Option.isSome(session)
-            ? snapshot(session.value, input.supportsSnapshotSequenceState)
-            : null,
-        ),
+        Effect.map((session) => (Option.isSome(session) ? snapshot(session.value) : null)),
       ),
       listener,
       registerCleanup,

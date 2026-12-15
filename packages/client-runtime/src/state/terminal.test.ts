@@ -600,7 +600,6 @@ function makeSnapshot(overrides: Partial<TerminalSessionSnapshot> = {}): Termina
     worktreePath: null,
     status: "running",
     pid: 123,
-    supportsConditionalWrites: true,
     history: "",
     exitCode: null,
     exitSignal: null,
@@ -676,7 +675,6 @@ effectIt.effect(
       const sent = {
         ...input,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-        supportsSnapshotSequenceState: true,
       };
       const atom = harness.atoms.attach({ environmentId, input });
 
@@ -839,7 +837,6 @@ effectIt.effect(
       expect(yield* Queue.take(harness.observeInputs)).toEqual({
         ...input,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-        supportsSnapshotSequenceState: true,
       });
       yield* Queue.offer(harness.events, {
         type: "snapshot",
@@ -877,7 +874,6 @@ effectIt.effect(
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         sessionGeneration: "gen-obs",
         afterSequence: 5,
-        supportsSnapshotSequenceState: true,
       });
       expect(AsyncResult.isInitial(secondRegistry.get(atom))).toBe(true);
 
@@ -924,7 +920,6 @@ effectIt.effect(
         sessionGeneration: "gen-obs",
         afterSequence: 6,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-        supportsSnapshotSequenceState: true,
       });
       yield* Queue.offer(harness.events, {
         type: "snapshot",
@@ -964,7 +959,6 @@ effectIt.effect(
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         sessionGeneration: "gen-obs",
         afterSequence: 7,
-        supportsSnapshotSequenceState: true,
       });
       yield* Queue.offer(harness.events, {
         type: "snapshot",
@@ -994,7 +988,6 @@ effectIt.effect(
         sessionGeneration: "gen-obs",
         afterSequence: 8,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-        supportsSnapshotSequenceState: true,
       });
     }),
 );
@@ -1093,7 +1086,6 @@ effectIt.effect(
         sessionGeneration: "gen-race",
         afterSequence: 2,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-        supportsSnapshotSequenceState: true,
       });
 
       yield* Queue.offer(harness.events, {
@@ -1148,7 +1140,6 @@ effectIt.effect(
       expect(yield* Queue.take(harness.attachInputs)).toEqual({
         ...baseInput,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-        supportsSnapshotSequenceState: true,
       });
       yield* Queue.offer(harness.events, {
         type: "snapshot",
@@ -1178,7 +1169,6 @@ effectIt.effect(
       const scriptSent = {
         ...scriptInput,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-        supportsSnapshotSequenceState: true,
       };
       const scriptAtom = harness.atoms.attach({ environmentId, input: scriptInput });
 
@@ -1255,7 +1245,6 @@ effectIt.effect(
         sessionGeneration: "gen-1",
         afterSequence: 3,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-        supportsSnapshotSequenceState: true,
       });
     }),
 );
@@ -1275,7 +1264,6 @@ effectIt.effect(
       const sent = {
         ...input,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
-        supportsSnapshotSequenceState: true,
       };
       const atom = harness.atoms.attach({ environmentId, input });
 

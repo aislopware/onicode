@@ -44,11 +44,9 @@ function RenameEnvironmentForm({
   const blocked =
     serverConfig === null
       ? gt`Connect to this environment to rename it.`
-      : serverConfig.environment.capabilities.environmentName !== true
-        ? gt`Update Onicode on this environment to rename it.`
-        : !canWriteSettings
-          ? gt`Your session on this environment cannot change its settings.`
-          : null;
+      : !canWriteSettings
+        ? gt`Your session on this environment cannot change its settings.`
+        : null;
   // Follows the live name until edited, so a rename from another device is not undone here.
   const [draft, setDraft] = useState<string | null>(null);
   const name = draft ?? target.label;

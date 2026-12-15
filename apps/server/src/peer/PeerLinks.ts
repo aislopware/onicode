@@ -2,6 +2,7 @@ import {
   AuthMcpClientAccess,
   AuthMcpRegistrationError,
   AuthMcpTokenError,
+  CLIENT_VERSION_HEADER,
   EnvironmentHttpApi,
   EnvironmentId,
   type ExecutionEnvironmentCapabilities,
@@ -37,6 +38,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { isLocalLoopbackHost, isTailnetHost } from "@onicode/shared/hostClassification";
@@ -45,6 +47,7 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ServerVersionPolicy from "../versionPolicy.ts";
 import * as PeerNameLookup from "./PeerNameLookup.ts";
 
 const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
@@ -253,10 +256,6 @@ export const LoopbackHost = Context.Reference<(host: string) => boolean>(
   { defaultValue: () => isLocalLoopbackHost },
 );
 
-/** Whether a peer holds a linked agent to its limits and keeps its work within its link. */
-const linkLimitsHold = (peer: { readonly capabilities: ExecutionEnvironmentCapabilities }) =>
-  peer.capabilities.mcpModeLimitHeader === true && peer.capabilities.linkFence === true;
-
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
@@ -264,6 +263,7 @@ const make = Effect.gen(function* () {
   const digest = yield* Digest.Digest;
   const httpClient = yield* HttpClient.HttpClient;
   const environment = yield* ServerEnvironment.ServerEnvironment;
+  const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
   const serviceScope = yield* Effect.scope;
@@ -310,6 +310,10 @@ const make = Effect.gen(function* () {
     response.pipe(
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.provideService(FetchHttpClient.Fetch, peerFetch.fetch),
+    ),
+  ).pipe(
+    HttpClient.mapRequest(
+      HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, versionPolicy.serverVersion),
     ),
   );
 
@@ -522,6 +526,22 @@ const make = Effect.gen(function* () {
         // Endpoint errors are mapped above; what is left is the transport or an
         // answer this version cannot decode.
         Effect.catchTags({
+          EnvironmentVersionIncompatibleError: (error) =>
+            Effect.fail(
+              new PeerLinkError({
+                reason: "version_mismatch",
+                message: error.guidance,
+                localVersion: versionPolicy.serverVersion,
+                peerVersion: error.serverVersion,
+                minVersion: error.minClientVersion,
+                outdatedSide:
+                  error.outdatedSide === "client"
+                    ? "local"
+                    : error.outdatedSide === "server"
+                      ? "peer"
+                      : "both",
+              }),
+            ),
           SchemaError: (cause) =>
             Effect.fail(
               new PeerLinkError({
@@ -648,12 +668,17 @@ const make = Effect.gen(function* () {
         message: "That address is this environment.",
       });
     }
-    if (!linkLimitsHold(peer)) {
-      return yield* new PeerLinkError({
-        reason: "incompatible",
-        message: `${peer.label} runs an Onicode version that cannot keep a linked agent's limits. Update it, then link again.`,
-      });
-    }
+    yield* versionPolicy
+      .checkPeerVersion({
+        peerVersion: peer.serverVersion,
+        peerMinClientVersion: peer.minClientVersion,
+      })
+      .pipe(
+        Effect.mapError(
+          (mismatch) =>
+            new PeerLinkError(ServerVersionPolicy.peerMismatchToPeerLinkError(mismatch)),
+        ),
+      );
     const issued = yield* signIn(primary, input, `${LINK_CLIENT_NAME_PREFIX}${self.label}`);
     const now = yield* DateTime.now;
     const linked: PeerLink = {
@@ -732,7 +757,26 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(Option.none),
     );
     if (Option.isSome(answered)) {
-      return { ...(yield* withLabel(link, answered.value.peer.label)), status: "reachable" };
+      const updatedLink = yield* withLabel(link, answered.value.peer.label);
+      const versionCheck = yield* versionPolicy
+        .checkPeerVersion({
+          peerVersion: answered.value.peer.serverVersion,
+          peerMinClientVersion: answered.value.peer.minClientVersion,
+        })
+        .pipe(Effect.result);
+      if (Result.isFailure(versionCheck)) {
+        return {
+          ...updatedLink,
+          status: "version_mismatch" as const,
+          peerVersion: answered.value.peer.serverVersion,
+          lastError: versionCheck.failure.message,
+        };
+      }
+      return {
+        ...updatedLink,
+        status: "reachable" as const,
+        peerVersion: answered.value.peer.serverVersion,
+      };
     }
     // Calls leave no "did not answer" behind, so a rejected certificate is the one reason shown,
     // even while another address is still silent.
@@ -913,14 +957,17 @@ const make = Effect.gen(function* () {
       // The token goes only to an address that still answers as this peer,
       // so one that now answers as another machine never receives it.
       const { url, peer } = yield* reach(link);
-      // A link made before the peer had to fence linked work, or a peer moved
-      // back to such a version, would carry work past those limits.
-      if (!linkLimitsHold(peer)) {
-        return yield* new PeerLinkError({
-          reason: "incompatible",
-          message: `${link.label} runs an Onicode version that cannot keep a linked agent's limits. Update it, then link again.`,
-        });
-      }
+      yield* versionPolicy
+        .checkPeerVersion({
+          peerVersion: peer.serverVersion,
+          peerMinClientVersion: peer.minClientVersion,
+        })
+        .pipe(
+          Effect.mapError(
+            (mismatch) =>
+              new PeerLinkError(ServerVersionPolicy.peerMismatchToPeerLinkError(mismatch)),
+          ),
+        );
       return {
         link: yield* withLabel(link, peer.label),
         url,

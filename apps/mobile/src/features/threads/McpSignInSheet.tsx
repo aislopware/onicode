@@ -89,10 +89,6 @@ export function McpSignInSheet(props: {
                 environmentId: props.environmentId,
                 input: { patch },
               }),
-            {
-              supportsAtomicChanges:
-                config?.environment.capabilities.disabledAgentMcpServerChanges === true,
-            },
           )
       : undefined;
   const dismiss =
@@ -104,13 +100,7 @@ export function McpSignInSheet(props: {
           updateSettings({
             environmentId: props.environmentId,
             input: {
-              patch: mcpSignInDismissalPatch({
-                server: props.target.server,
-                dismissed: true,
-                currentDismissed: dismissedServers,
-                supportsAtomicChanges:
-                  config?.environment.capabilities.mcpSignInDismissalChanges === true,
-              }),
+              patch: mcpSignInDismissalPatch({ server: props.target.server, dismissed: true }),
             },
           })
       : undefined;

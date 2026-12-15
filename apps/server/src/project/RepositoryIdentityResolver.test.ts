@@ -347,22 +347,22 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         const repoRoot = path.join(tempDir, rootName);
         const nestedWorkspace = path.join(repoRoot, "packages", "web");
 
-      yield* fileSystem.makeDirectory(nestedWorkspace, { recursive: true });
-      yield* git(repoRoot, ["init"]);
-      yield* git(repoRoot, ["remote", "add", "origin", "git@github.com:Onicode/onicode.git"]);
+        yield* fileSystem.makeDirectory(nestedWorkspace, { recursive: true });
+        yield* git(repoRoot, ["init"]);
+        yield* git(repoRoot, ["remote", "add", "origin", "git@github.com:Onicode/onicode.git"]);
 
-      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-      const identity = yield* resolver.resolve(nestedWorkspace);
-      const resolvedIdentityRoot =
-        identity?.rootPath === undefined ? "" : NodeFS.realpathSync.native(identity.rootPath);
-      const resolvedRepoRoot = NodeFS.realpathSync.native(repoRoot);
+        const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+        const identity = yield* resolver.resolve(nestedWorkspace);
+        const resolvedIdentityRoot =
+          identity?.rootPath === undefined ? "" : NodeFS.realpathSync.native(identity.rootPath);
+        const resolvedRepoRoot = NodeFS.realpathSync.native(repoRoot);
 
-      expect(identity).not.toBeNull();
-      expect(identity?.canonicalKey).toBe("github.com/onicode/onicode");
-      expect(normalizeResolvedPath(resolvedIdentityRoot)).toBe(
-        normalizeResolvedPath(resolvedRepoRoot),
-      );
-    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+        expect(identity).not.toBeNull();
+        expect(identity?.canonicalKey).toBe("github.com/onicode/onicode");
+        expect(normalizeResolvedPath(resolvedIdentityRoot)).toBe(
+          normalizeResolvedPath(resolvedRepoRoot),
+        );
+      }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
   it.effect.each(bareLayouts)(
@@ -1174,7 +1174,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         const existingConfig = yield* fileSystem.readFileString(localConfigPath);
         yield* fileSystem.writeFileString(
           localConfigPath,
-          `${existingConfig}\n[includeIf "onbranch:feature"]\n\tpath = ${normalizePathSeparators(extraConfigPath)}\n`,
+          `${existingConfig}\n[includeIf "onbranch:feature"]\n\tpath = ${extraConfigPath.replaceAll("\\", "/")}\n`,
         );
 
         yield* git(plainRepo, ["init"]);

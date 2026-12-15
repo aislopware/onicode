@@ -63,35 +63,31 @@ interface ProjectScriptTarget {
   settings: ServerSettings;
   keybindings: ResolvedKeybindingsConfig;
   project?: { id: ProjectId; scripts: readonly ProjectScript[] };
-  perKeyOverrides?: boolean;
 }
 
 function planWrite(
   target: ProjectScriptTarget,
   transform: (current: readonly ProjectScript[]) => readonly ProjectScript[] | null,
 ) {
-  const { settings, project, perKeyOverrides } = target;
+  const { settings, project } = target;
   const current = project
     ? resolveProjectScripts(settings, project)
     : settings.defaultProjectScripts;
   const nextScripts = transform(current);
   const patch = project
-    ? projectOverridesPatch(
-        [
-          {
-            projectId: project.id,
-            keys: ["defaultProjectScripts"],
-            next:
-              nextScripts === null
-                ? clearProjectSettingsOverrides(settings, project.id, ["defaultProjectScripts"])
-                : {
-                    ...settings.projectSettingsOverrides[project.id],
-                    defaultProjectScripts: nextScripts,
-                  },
-          },
-        ],
-        perKeyOverrides === true,
-      )
+    ? projectOverridesPatch([
+        {
+          projectId: project.id,
+          keys: ["defaultProjectScripts"],
+          next:
+            nextScripts === null
+              ? clearProjectSettingsOverrides(settings, project.id, ["defaultProjectScripts"])
+              : {
+                  ...settings.projectSettingsOverrides[project.id],
+                  defaultProjectScripts: nextScripts,
+                },
+        },
+      ])
     : { defaultProjectScripts: nextScripts ?? [] };
   return { target, current, nextScripts, patch };
 }

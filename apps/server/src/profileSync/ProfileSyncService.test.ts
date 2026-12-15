@@ -1,6 +1,10 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  AuthAccessWriteScope,
+  AuthSettingsWriteScope,
+  AuthStandardClientScopes,
   CommandId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
@@ -8,6 +12,8 @@ import {
   type ManagedPolicyDocument,
   type McpServerName,
   MemoryScopeId,
+  PROFILE_SYNC_CAPABILITY_PERSISTENT_V1,
+  PeerLinkError,
   type ProfileMemberId,
   ProfileReplicaId,
   ProfileSyncError,
@@ -21,14 +27,22 @@ import {
 } from "@onicode/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 
 import * as ServerConfig from "../config.ts";
 import * as EnvironmentTheme from "../environmentTheme.ts";
@@ -69,7 +83,12 @@ import {
   ProfileSyncService,
   type ProfileSyncServiceOptions,
 } from "./ProfileSyncService.ts";
-import { createMemoryByteStreamPair, syncSession } from "./ProfileTransport.ts";
+import {
+  ProfileTransportError,
+  createMemoryByteStreamPair,
+  startPersistentSyncSession,
+  syncSession,
+} from "./ProfileTransport.ts";
 import type { CollectRepoBindingEvidenceInput } from "./RepoBindingPolicy.ts";
 
 const UTF8_ENCODER = new TextEncoder();
@@ -592,7 +611,7 @@ describe("ProfileSyncService", () => {
   );
 
   it.effect(
-    "resolveDispute writes ONLY to local_decisions (never ledger entries), legacy-client guard & ScheduledTaskReconcileGate release on reconcileNow",
+    "resolveDispute writes ONLY to local_decisions (never ledger entries) and ScheduledTaskReconcileGate releases on reconcileNow",
     () =>
       Effect.gen(function* () {
         const nodeA = yield* makeNode({ environmentId: "env-a", label: "Host A" });
@@ -600,10 +619,7 @@ describe("ProfileSyncService", () => {
           Layer.provide(Layer.succeed(ProfileSyncService, nodeA.sync)),
         );
 
-        // Not in profile: legacy client guard is false, gate is immediately reconciled.
-        expect(
-          yield* nodeA.sync.shouldDeferLegacySettingsPublish({ clientSupportsProfileSync: false }),
-        ).toBe(false);
+        // Not in profile: gate is immediately reconciled.
         const gateBeforeProfile = yield* Effect.flatMap(
           ScheduledTaskService.ScheduledTaskReconcileGate,
           (g) => g.isReconciled,
@@ -612,13 +628,7 @@ describe("ProfileSyncService", () => {
 
         yield* nodeA.sync.createProfile({ profileName: "Gate & Dispute" });
 
-        // Before first reconcile: legacy client guard defers; profile-sync-capable client does not; gate is not reconciled.
-        expect(
-          yield* nodeA.sync.shouldDeferLegacySettingsPublish({ clientSupportsProfileSync: false }),
-        ).toBe(true);
-        expect(
-          yield* nodeA.sync.shouldDeferLegacySettingsPublish({ clientSupportsProfileSync: true }),
-        ).toBe(false);
+        // Before first reconcile: gate is not reconciled.
         const gateBeforeReconcile = yield* Effect.flatMap(
           ScheduledTaskService.ScheduledTaskReconcileGate,
           (g) => g.isReconciled,
@@ -635,11 +645,8 @@ describe("ProfileSyncService", () => {
         const decision = yield* nodeA.ledger.getLocalDecision("mutual_removal", "mem-other");
         expect(decision?.decision).toBe("reject");
 
-        // After reconcileNow(): legacy guard lifts and ScheduledTaskReconcileGate releases.
+        // After reconcileNow(): ScheduledTaskReconcileGate releases.
         yield* nodeA.sync.reconcileNow();
-        expect(
-          yield* nodeA.sync.shouldDeferLegacySettingsPublish({ clientSupportsProfileSync: false }),
-        ).toBe(false);
         const gateAfterReconcile = yield* Effect.flatMap(
           ScheduledTaskService.ScheduledTaskReconcileGate,
           (g) => g.isReconciled,
@@ -3943,6 +3950,651 @@ describe("ProfileSyncService", () => {
             (p) => p.ns === "settings-exec" && p.key === "defaultProjectScripts",
           ),
         ).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "Wave 1 end-to-end: rejectApproval hides until new execHash, Class B map deletions propagate, approveBatch/rejectBatch/revertEntry work, and isApplyingProjection is truthful",
+    () =>
+      Effect.gen(function* () {
+        const nodeA = yield* makeNode({ environmentId: "env-w1-a", label: "Mac mini" });
+        const nodeB = yield* makeNode({ environmentId: "env-w1-b", label: "MacBook Pro" });
+
+        // isApplyingProjection starts false.
+        expect(yield* nodeA.sync.isApplyingProjection).toBe(false);
+
+        const mcpKeep = "linear" as McpServerName;
+        const mcpDrop = "temp-mcp" as McpServerName;
+        const tgKey = "tg-1" as keyof ServerSettings["textGenerators"];
+        const settingsA: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          mcpServers: {
+            [mcpKeep]: {
+              enabled: true,
+              transport: { type: "http", url: "https://mcp.linear.app/v1", headers: [] },
+            },
+            [mcpDrop]: {
+              enabled: true,
+              transport: { type: "http", url: "https://temp.example.com/mcp", headers: [] },
+            },
+          },
+          textGenerators: {
+            [tgKey]: {
+              kind: "openaiCompatible",
+              label: "Fast TG",
+              baseUrl: "https://api.openai.com/v1",
+              apiKey: "",
+              enabled: true,
+            } as ServerSettings["textGenerators"][keyof ServerSettings["textGenerators"]],
+          },
+        };
+        nodeA.setSettings(settingsA);
+        yield* nodeA.sync.createProfile({ profileName: "Wave 1 Fleet" });
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: settingsA,
+          explicitlyChangedKeys: new Set(["mcpServers", "textGenerators"]),
+        });
+        const candB = yield* nodeB.sync.prepareJoin();
+        const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
+        yield* nodeB.sync.completeJoin(bundleB);
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+
+        const pendingInitial = yield* nodeB.sync.pendingApprovals();
+        const pKeep = pendingInitial.find((p) => p.ns === "mcp" && p.key === "linear");
+        const pDrop = pendingInitial.find((p) => p.ns === "mcp" && p.key === "temp-mcp");
+        const pTg = pendingInitial.find((p) => p.ns === "text-generator" && p.key === "tg-1");
+        expect(pKeep).toBeDefined();
+        expect(pDrop).toBeDefined();
+        expect(pTg).toBeDefined();
+
+        // Batch approve linear + tg-1, and reject temp-mcp.
+        const batchRes = yield* nodeB.sync.approveBatch({
+          items: [
+            { ns: "mcp", key: "linear", execHash: pKeep!.execHash },
+            { ns: "text-generator", key: "tg-1", execHash: pTg!.execHash },
+          ],
+        });
+        expect(batchRes.approvedCount).toBe(2);
+        expect(batchRes.failedCount).toBe(0);
+        expect(nodeB.getSettings().mcpServers[mcpKeep]).toBeDefined();
+        expect(nodeB.getSettings().textGenerators[tgKey]).toBeDefined();
+
+        // Reject temp-mcp -> must disappear from pendingApprovals immediately!
+        const rejBatch = yield* nodeB.sync.rejectBatch({
+          items: [{ ns: "mcp", key: "temp-mcp", execHash: pDrop!.execHash }],
+        });
+        expect(rejBatch.rejectedCount).toBe(1);
+        expect(
+          (yield* nodeB.sync.pendingApprovals()).some(
+            (p) => p.ns === "mcp" && p.key === "temp-mcp",
+          ),
+        ).toBe(false);
+
+        // Update linear on Node A -> Node B approves v2 -> then revertEntry restores v1!
+        const settingsAV2: ServerSettings = {
+          ...settingsA,
+          mcpServers: {
+            [mcpKeep]: {
+              enabled: true,
+              transport: { type: "http", url: "https://mcp.linear.app/v2", headers: [] },
+            },
+          },
+          textGenerators: {},
+        };
+        nodeA.setSettings(settingsAV2);
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: settingsAV2,
+          explicitlyChangedKeys: new Set(["mcpServers", "textGenerators"]),
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+
+        // Bug #2: deleted textGenerator `tg-1` was removed from Node B!
+        expect(nodeB.getSettings().textGenerators[tgKey]).toBeUndefined();
+
+        // Approve linear v2 on Node B.
+        const pKeepV2 = (yield* nodeB.sync.pendingApprovals()).find(
+          (p) => p.ns === "mcp" && p.key === "linear",
+        );
+        expect(pKeepV2).toBeDefined();
+        yield* nodeB.sync.approve({
+          ns: "mcp",
+          key: "linear",
+          execHash: pKeepV2!.execHash,
+        });
+        const linearTransportV2 = nodeB.getSettings().mcpServers[mcpKeep]?.transport;
+        expect(linearTransportV2?.type === "http" ? linearTransportV2.url : undefined).toBe(
+          "https://mcp.linear.app/v2",
+        );
+
+        // Revert linear -> restores v1 approval & re-projects v1!
+        const revertRes = yield* nodeB.sync.revertEntry({ ns: "mcp", key: "linear" });
+        expect(revertRes.reverted).toBe(true);
+        expect(revertRes.execHash).toBe(pKeep!.execHash);
+        const linearTransportV1 = nodeB.getSettings().mcpServers[mcpKeep]?.transport;
+        expect(linearTransportV1?.type === "http" ? linearTransportV1.url : undefined).toBe(
+          "https://mcp.linear.app/v1",
+        );
+
+        // Security regressions: non-Class-B targets are rejected on approve/reject/revert,
+        // missing entries fail reject with approval_not_found (never writing wildcard "reject"),
+        // and rejected entries must not inflate attention() / status().attentionCount.
+        const badApprove = yield* nodeB.sync
+          .approve({ ns: "profile", key: "meta", execHash: "a".repeat(64) })
+          .pipe(Effect.flip);
+        expect(badApprove.reason).toBe("invalid_input");
+        const badRevert = yield* nodeB.sync
+          .revertEntry({ ns: "profile", key: "meta" })
+          .pipe(Effect.flip);
+        expect(badRevert.reason).toBe("invalid_input");
+        const missingReject = yield* nodeB.sync
+          .rejectApproval({ ns: "mcp", key: "non-existent" })
+          .pipe(Effect.flip);
+        expect(missingReject.reason).toBe("approval_not_found");
+        // Rejected `temp-mcp` MUST NOT appear in attentionItems() or inflate attentionCount!
+        const attnB = yield* nodeB.sync.attentionItems();
+        expect(attnB.some((item) => item.ns === "mcp" && item.key === "temp-mcp")).toBe(false);
+
+        // MCP OAuth single-refresher coordinator regressions:
+        // On a 2-laptop (0 alwaysOn) fleet, exactly ONE deterministic member owns refreshAhead.
+        const coordA = yield* nodeA.sync.getMcpOAuthCoordinator();
+        const coordB = yield* nodeB.sync.getMcpOAuthCoordinator();
+        yield* nodeA.sync.setCredentialSync({ enabled: true });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        const ownerA = yield* coordA.shouldArmBackgroundRefresh("mcp-client-oauth-testkey");
+        const ownerB = yield* coordB.shouldArmBackgroundRefresh("mcp-client-oauth-testkey");
+        expect(ownerA !== ownerB).toBe(true);
+        const nonOwnerCoord = ownerA ? coordB : coordA;
+        // Non-owner MUST defer when expired < grace, and break idle-owner deadlock at >= 120s.
+        expect(
+          yield* nonOwnerCoord.beforeOnDemandRefresh({
+            secretKey: "mcp-client-oauth-testkey",
+            expiredMsAgo: 10_000,
+            refused: false,
+          }),
+        ).toBe("defer");
+        expect(
+          yield* nonOwnerCoord.beforeOnDemandRefresh({
+            secretKey: "mcp-client-oauth-testkey",
+            expiredMsAgo: 130_000,
+            refused: false,
+          }),
+        ).toBe("allow");
+
+        // Held/unapproved theme-css MUST NOT be tombstoned when publishLocalThemeChange sends css: null.
+        const sampleTheme = {
+          version: 1 as const,
+          name: "Sunset",
+          appearance: "dark" as const,
+        };
+        yield* nodeA.sync.publishLocalThemeChange({
+          themeId: "sunset",
+          theme: sampleTheme,
+          css: "body { color: orange; }",
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        // Node B has NOT approved theme-css/sunset; watcher seeing disk without CSS must not tombstone it!
+        yield* nodeB.sync.publishLocalThemeChange({
+          themeId: "sunset",
+          theme: sampleTheme,
+          css: null,
+        });
+        const cssOnB = yield* nodeB.ledger.getEntry("theme-css", "sunset");
+        expect(cssOnB?.deleted).toBe(0);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "Wave 2: auto-publishes filtered non-loopback origins & persistent-v1, enforces Client Prefs V2 denylist/quotas/dual-write + live stream, publishes single-writer member digests, and issues/revokes vouched client sessions",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_760_000_000_000);
+        const realAuthLayerB = EnvironmentAuth.layer.pipe(
+          Layer.provide(ManagedPolicy.layerTest()),
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(ServerEnvironment.layerIdentity),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "oni-w2-vouch-" })),
+          Layer.provide(NodeCrypto.layer),
+        );
+        const authServicesB = yield* Layer.build(realAuthLayerB);
+        const authB = Context.get(authServicesB, EnvironmentAuth.EnvironmentAuth);
+
+        const settingsA = yield* Ref.make<ServerSettings>({
+          ...DEFAULT_SERVER_SETTINGS,
+          branchNamePrefix: "w2/",
+        });
+        const settingsB = yield* Ref.make<ServerSettings>({ ...DEFAULT_SERVER_SETTINGS });
+
+        const nodeA = yield* makeNode({
+          environmentId: EnvironmentId.make("env-w2-a"),
+          label: "Mac mini W2",
+          options: {
+            resolveDirectOrigins: () =>
+              Effect.succeed([
+                { kind: "lan", httpBaseUrl: "http://127.0.0.1:3773/" },
+                { kind: "lan", httpBaseUrl: "http://0.0.0.0:3773/" },
+                { kind: "lan", httpBaseUrl: "http://192.168.1.40:3773/" },
+                { kind: "tailnet", httpBaseUrl: "http://mac-mini.tail123.ts.net:3773/" },
+                { kind: "tailnet", httpBaseUrl: "https://mac-mini.tail123.ts.net:8443/" },
+                { kind: "lan", httpBaseUrl: "https://public.example.com:443/" },
+              ]),
+            hooks: {
+              getServerSettings: () => Ref.get(settingsA),
+              applyServerSettings: (next) => Ref.set(settingsA, next),
+            },
+          },
+        });
+        const nodeB = yield* makeNode({
+          environmentId: EnvironmentId.make("env-w2-b"),
+          label: "MacBook Pro W2",
+          options: {
+            hooks: {
+              getServerSettings: () => Ref.get(settingsB),
+              applyServerSettings: (next) => Ref.set(settingsB, next),
+            },
+          },
+        }).pipe(Effect.provideService(EnvironmentAuth.EnvironmentAuth, authB));
+
+        // 1. Origins auto-publishing filters loopback/public URLs, orders tailnet HTTPS first, and advertises persistent-v1.
+        yield* nodeA.sync.createProfile({ profileName: "Wave 2 Fleet" });
+        const membersOnA = yield* nodeA.sync.members();
+        expect(membersOnA).toHaveLength(1);
+        expect(membersOnA[0]!.origins).toEqual([
+          "https://mac-mini.tail123.ts.net:8443",
+          "http://192.168.1.40:3773",
+        ]);
+        expect(membersOnA[0]!.capabilities).toEqual([PROFILE_SYNC_CAPABILITY_PERSISTENT_V1]);
+
+        // Join Node B into the profile.
+        const prepB = yield* nodeB.sync.prepareJoin();
+        const bundle = yield* nodeA.sync.admitMember({ candidate: prepB });
+        yield* nodeB.sync.completeJoin(bundle, { keepLocalOverrides: false });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* syncLedgerEntries(nodeB.ledger, nodeA.ledger);
+
+        // 2. Client Prefs V2: live stream snapshot + change events + dual-write + device overrides + denylist + value limit.
+        const streamEvents: Array<{
+          readonly kind: string;
+          readonly namespaces: ReadonlyArray<string>;
+          readonly entries?: Readonly<
+            Record<string, { readonly value: unknown; readonly deleted?: boolean }>
+          >;
+          readonly deviceOverrides?: Readonly<
+            Record<string, { readonly value: unknown; readonly deleted?: boolean }>
+          >;
+        }> = [];
+        const snapshotReady = yield* Deferred.make<void>();
+        const firstChangeDeferred = yield* Deferred.make<void>();
+        const subFiber = yield* Effect.forkScoped(
+          nodeA.sync.subscribeClientPrefs({ clientInstallId: "laptop-1" }).pipe(
+            Stream.take(2),
+            Stream.runForEach((event) =>
+              Effect.gen(function* () {
+                streamEvents.push(event);
+                if (event.kind === "snapshot") {
+                  yield* Deferred.succeed(snapshotReady, undefined);
+                } else if (event.kind === "changed") {
+                  yield* Deferred.succeed(firstChangeDeferred, undefined);
+                }
+              }),
+            ),
+          ),
+        );
+        yield* Deferred.await(snapshotReady);
+
+        // Write both a legacy shared ClientSettings key (dual-written to ns:"client") and a new opaque V2 key + device override.
+        const writeRes = yield* nodeA.sync.writeClientPrefsV2({
+          clientInstallId: "laptop-1",
+          entries: [
+            { key: "language", value: "vi" },
+            { key: "appearance", value: { mode: "dark", dark: "sunset" } },
+            { key: "fontSizePx", value: 15, scope: "device" },
+          ],
+        });
+        expect(writeRes.writtenKeys).toEqual(["language", "appearance", "fontSizePx"]);
+
+        // Legacy ns:"client" received the dual-written shared key for 0.40.0 compatibility!
+        const legacyLang = yield* nodeA.ledger.getEntry("client", "language");
+        expect(legacyLang).not.toBeNull();
+        expect(decodeEntryJsonPayload(legacyLang!.value)).toBe("vi");
+        // New opaque key is NOT written to legacy ns:"client".
+        expect(yield* nodeA.ledger.getEntry("client", "appearance")).toBeNull();
+
+        // Live stream received initial snapshot + changed event with fresh entries & deviceOverrides.
+        yield* Deferred.await(firstChangeDeferred);
+        yield* Fiber.join(subFiber);
+        expect(streamEvents.map((e) => e.kind)).toEqual(["snapshot", "changed"]);
+        expect(streamEvents[1]?.entries?.appearance?.value).toEqual({
+          mode: "dark",
+          dark: "sunset",
+        });
+        expect(streamEvents[1]?.deviceOverrides?.fontSizePx?.value).toBe(15);
+
+        // Tier C security denylist (including case-insensitive nested segments) & prototype keys are rejected outright.
+        for (const badKey of [
+          "remoteDesktopHostEnabled",
+          "nested/RemoteDesktopHostEnabled/flag",
+          "__proto__",
+          "foo/constructor",
+          "bar.prototype",
+        ]) {
+          const deniedRes = yield* Effect.result(
+            nodeA.sync.writeClientPrefsV2({
+              entries: [{ key: badKey, value: true }],
+            }),
+          );
+          expect(deniedRes._tag).toBe("Failure");
+          if (deniedRes._tag === "Failure") {
+            expect(deniedRes.failure.reason).toBe("invalid_input");
+          }
+        }
+
+        // Deleting a nonexistent key does not author a spam tombstone.
+        const noopDelete = yield* nodeA.sync.writeClientPrefsV2({
+          entries: [{ key: "neverExistedPref", deleted: true }],
+        });
+        expect(noopDelete.writtenKeys).toEqual([]);
+        expect(yield* nodeA.ledger.getEntry("client-pref", "neverExistedPref")).toBeNull();
+
+        // Per-value 64 KiB cap is enforced.
+        const oversizedRes = yield* Effect.result(
+          nodeA.sync.writeClientPrefsV2({
+            entries: [{ key: "bigPref", value: "x".repeat(70 * 1024) }],
+          }),
+        );
+        expect(oversizedRes._tag).toBe("Failure");
+
+        // Tombstone deletion propagates cleanly in readClientPrefsV2 with deleted: true.
+        yield* nodeA.sync.writeClientPrefsV2({
+          entries: [{ key: "appearance", deleted: true }],
+        });
+        const afterDelete = yield* nodeA.sync.readClientPrefsV2({ clientInstallId: "laptop-1" });
+        expect(afterDelete.entries.appearance?.deleted).toBe(true);
+        expect(afterDelete.deviceOverrides.fontSizePx?.value).toBe(15);
+
+        // 3. Member digests are published, readable via listMemberDigests, and enforce single-writer key=originMemberId.
+        const digestsOnA = yield* nodeA.sync.listMemberDigests();
+        expect(digestsOnA.digests.length).toBeGreaterThanOrEqual(1);
+        const selfDigestA = digestsOnA.digests.find((d) => d.environmentId === "env-w2-a");
+        expect(selfDigestA).toBeDefined();
+        expect(selfDigestA!.settingsHashes.branchNamePrefix).toBeDefined();
+
+        const statusA = yield* nodeA.sync.status();
+        const statusB = yield* nodeB.sync.status();
+        const spoofDigest = yield* Effect.result(
+          nodeA.ledger.authorEntry({
+            ns: "member-digest",
+            key: statusB.memberId!,
+            value: new TextEncoder().encode("{}"),
+            wallNowMs: 1_760_000_000_500,
+            signPrivDer: (yield* nodeA.crypto.loadMemberKeys()).pipe(Option.getOrThrow).signPrivDer,
+          }),
+        );
+        expect(spoofDigest._tag).toBe("Failure");
+
+        // 4. Narrow vouched client session: strips access:* scopes, binds sourceSessionId, blocks replay, and revokes on removal!
+        const vouchRes = yield* nodeA.sync.vouchClientSession(
+          {
+            targetMemberId: statusB.memberId!,
+            clientLabel: "Cong's iPhone",
+            scopes: [AuthSettingsWriteScope, AuthAccessWriteScope],
+          },
+          { sessionId: "sess-parent-1", scopes: [...AuthStandardClientScopes] },
+        );
+        expect(vouchRes.voucher.voucherMemberId).toBe(statusA.memberId);
+        expect(vouchRes.voucher.targetMemberId).toBe(statusB.memberId);
+        expect(vouchRes.voucher.sourceSessionId).toBe("sess-parent-1");
+        expect(vouchRes.voucher.scopes).toEqual([AuthSettingsWriteScope]);
+
+        const exchanged = yield* nodeB.sync.redeemSessionVoucher({
+          voucher: vouchRes.voucher,
+          signatureB64: vouchRes.signatureB64,
+          client: { deviceType: "mobile" },
+        });
+        expect(exchanged.access_token.length).toBeGreaterThan(0);
+        const sessionsBeforeRemove = yield* authB.listSessions();
+        const vouchedSession = sessionsBeforeRemove.find(
+          (s) => s.subject === `profile-vouch:${statusA.memberId}:sess-parent-1`,
+        );
+        expect(vouchedSession).toBeDefined();
+        expect(vouchedSession!.client.label).toContain("Cong's iPhone");
+        expect(vouchedSession!.scopes).not.toContain(AuthAccessWriteScope);
+
+        // Replay of the exact same nonce MUST be rejected.
+        const replayRes = yield* Effect.result(
+          nodeB.sync.redeemSessionVoucher({
+            voucher: vouchRes.voucher,
+            signatureB64: vouchRes.signatureB64,
+          }),
+        );
+        expect(replayRes._tag).toBe("Failure");
+
+        // Removing Node A revokes every session Node A vouched for on Node B and purges A's member-digest (never re-authoring under B)!
+        expect(yield* nodeB.ledger.getEntry("member-digest", statusA.memberId!)).not.toBeNull();
+        const removeRes = yield* nodeB.sync.removeMember({
+          memberId: statusA.memberId!,
+          keepAdmitted: [],
+          revokeSessions: true,
+        });
+        expect(removeRes.revokedSessionCount).toBe(1);
+        expect(yield* nodeB.ledger.getEntry("member-digest", statusA.memberId!)).toBeNull();
+        const sessionsAfterRemove = yield* authB.listSessions();
+        expect(
+          sessionsAfterRemove.some((s) =>
+            s.subject.startsWith(`profile-vouch:${statusA.memberId}`),
+          ),
+        ).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "Wave 2: dials roster member with empty self.origins via internal PeerLinks URL route",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_760_000_000_000);
+        const testScope = yield* Effect.scope;
+        let dialedUrl: string | null = null;
+        const envBId = EnvironmentId.make("env-peerlink-b");
+        const peerLinkStub = Layer.succeed(
+          PeerLinks.PeerLinks,
+          PeerLinks.PeerLinks.of({
+            link: () =>
+              Effect.fail(new PeerLinkError({ reason: "storage", message: "unused in test" })),
+            linkUnlessLinked: () =>
+              Effect.fail(new PeerLinkError({ reason: "storage", message: "unused in test" })),
+            list: Effect.succeed([]),
+            names: Effect.succeed([]),
+            get: (envId) =>
+              Effect.succeed(
+                envId === envBId
+                  ? Option.some({
+                      environmentId: envBId,
+                      label: "Linked Mac mini",
+                      urls: ["http://100.64.0.9:3773/"],
+                      access: "full-access" as const,
+                      linkedAt: DateTime.makeUnsafe(1_760_000_000_000),
+                      expiresAt: DateTime.makeUnsafe(1_760_086_400_000),
+                      lastReachedAt: null,
+                      lastError: null,
+                    })
+                  : Option.none(),
+              ),
+            unlink: () => Effect.succeed({ removed: false, endedThere: false }),
+            resolve: () =>
+              Effect.fail(new PeerLinkError({ reason: "unreachable", message: "unused in test" })),
+            recordOutcome: () => Effect.void,
+            recordExpiry: () => Effect.void,
+          }),
+        );
+
+        const nodeB = yield* makeNode({
+          environmentId: envBId,
+          label: "PeerLink Target B",
+        });
+        const nodeA = yield* makeNode({
+          environmentId: EnvironmentId.make("env-peerlink-a"),
+          label: "PeerLink Dialer A",
+          options: {
+            persistentEnabled: false,
+            dialStream: (url) =>
+              Effect.gen(function* () {
+                dialedUrl = url;
+                const [streamA, streamB] = createMemoryByteStreamPair();
+                const ctxB = yield* nodeB.sync.getTransportContext().pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ProfileTransportError({
+                        reason: "connect_failed",
+                        detail: "Failed to read peer transport context.",
+                        cause,
+                      }),
+                  ),
+                );
+                yield* Effect.forkIn(testScope)(
+                  syncSession(
+                    streamB,
+                    "responder",
+                    ctxB!.ledger,
+                    ctxB!.keys,
+                    ctxB!.sessionOptions,
+                  ).pipe(Effect.ignore),
+                );
+                return streamA;
+              }),
+          },
+        }).pipe(Effect.provide(peerLinkStub));
+
+        yield* nodeA.sync.createProfile({ profileName: "PeerLink Route Fleet" });
+        const prepB = yield* nodeB.sync.prepareJoin();
+        const bundle = yield* nodeA.sync.admitMember({ candidate: prepB });
+        // Node B joins with empty origins: []!
+        yield* nodeB.sync.completeJoin(bundle, { origins: [], keepLocalOverrides: false });
+        yield* syncLedgerEntries(nodeB.ledger, nodeA.ledger);
+
+        const reconcileRes = yield* nodeA.sync.reconcileNow({ force: true });
+        expect(dialedUrl).toBe("http://100.64.0.9:3773");
+        expect(reconcileRes.syncedPeers).toBe(1);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "Wave 2: persistent session reports truthful connectedPeerCount=1 and pushes local clientPrefsV2 edits live via 50ms coalesced nudge to peer subscribeClientPrefs stream",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(1_760_000_000_000);
+        const testScope = yield* Effect.scope;
+        const responderConnected = yield* Deferred.make<void>();
+        const nodeB = yield* makeNode({
+          environmentId: EnvironmentId.make("env-live-b"),
+          label: "Live Peer B",
+          options: { persistentEnabled: false },
+        });
+        const nodeA = yield* makeNode({
+          environmentId: EnvironmentId.make("env-live-a"),
+          label: "Live Peer A",
+          options: {
+            persistentEnabled: true,
+            plannedReconnectMs: 60_000,
+            keepaliveIntervalMs: 0,
+            higherIdDialGraceMs: 0,
+            dialPersistentStream: () =>
+              Effect.gen(function* () {
+                const [streamA, streamB] = createMemoryByteStreamPair();
+                const ctxB = yield* nodeB.sync.getTransportContext().pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ProfileTransportError({
+                        reason: "connect_failed",
+                        detail: "Failed to read peer transport context.",
+                        cause,
+                      }),
+                  ),
+                );
+                yield* Effect.forkIn(testScope)(
+                  Effect.scoped(
+                    Effect.gen(function* () {
+                      const handleB = yield* startPersistentSyncSession(
+                        streamB,
+                        "responder",
+                        ctxB!.ledger,
+                        ctxB!.keys,
+                        {
+                          ...ctxB!.sessionOptions,
+                          mode: "persistent",
+                          plannedReconnectMs: 0,
+                          keepaliveIntervalMs: 0,
+                        },
+                      );
+                      yield* Deferred.succeed(responderConnected, undefined);
+                      yield* handleB.awaitClosed;
+                    }),
+                  ).pipe(Effect.ignore),
+                );
+                return streamA;
+              }),
+          },
+        });
+
+        yield* nodeA.sync.createProfile({ profileName: "Live Push Fleet" });
+        const prepB = yield* nodeB.sync.prepareJoin();
+        const bundle = yield* nodeA.sync.admitMember({ candidate: prepB });
+        yield* nodeB.sync.completeJoin(bundle, {
+          origins: ["http://192.168.1.99:3773"],
+          keepLocalOverrides: false,
+        });
+        yield* syncLedgerEntries(nodeB.ledger, nodeA.ledger);
+
+        // Kick off persistent session via reconcileNow and advance TestClock for deterministic handshake.
+        const reconcileFiber = yield* Effect.forkScoped(nodeA.sync.reconcileNow({ force: false }));
+        yield* TestClock.adjust(Duration.millis(600));
+        yield* Deferred.await(responderConnected);
+        yield* Fiber.join(reconcileFiber);
+        expect((yield* nodeA.sync.status()).connectedPeerCount).toBe(1);
+        expect((yield* nodeB.sync.status()).connectedPeerCount).toBe(1);
+        expect((yield* nodeA.sync.members()).some((m) => !m.isSelf && m.connected)).toBe(true);
+
+        // Subscribe on Node B, wait for initial snapshot, then author a V2 pref on Node A -> converges live!
+        const snapshotReadyB = yield* Deferred.make<void>();
+        const receivedLive = yield* Deferred.make<unknown>();
+        const subFiber = yield* Effect.forkScoped(
+          nodeB.sync
+            .subscribeClientPrefs()
+            .pipe(
+              Stream.runForEach((event) =>
+                event.kind === "snapshot"
+                  ? Deferred.succeed(snapshotReadyB, undefined).pipe(Effect.asVoid)
+                  : event.kind === "changed" && event.entries?.["liveThemeMode"]?.value === "sunset"
+                    ? Deferred.succeed(receivedLive, event.entries["liveThemeMode"].value).pipe(
+                        Effect.asVoid,
+                      )
+                    : Effect.void,
+              ),
+            ),
+        );
+        yield* Deferred.await(snapshotReadyB);
+
+        yield* nodeA.sync.writeClientPrefsV2({
+          entries: [{ key: "liveThemeMode", value: "sunset" }],
+        });
+        // Advance TestClock past the 50ms direct nudge coalesce window so Node A pushes to Node B.
+        yield* TestClock.adjust(Duration.millis(100));
+
+        const liveVal = yield* Deferred.await(receivedLive);
+        yield* Fiber.interrupt(subFiber);
+        expect(liveVal).toBe("sunset");
+
+        // Removing Node B immediately tears down Node A's active persistent session (connectedPeerCount -> 0).
+        const statusB = yield* nodeB.sync.status();
+        yield* nodeA.sync.removeMember({
+          memberId: statusB.memberId!,
+          keepAdmitted: [],
+          revokeSessions: true,
+        });
+        expect((yield* nodeA.sync.status()).connectedPeerCount).toBe(0);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

@@ -73,18 +73,10 @@ export function useLinkedEnvironments(
     environmentId === null ? NO_LINK_NAMES_QUERY_ATOM : linkNamesQueryAtom(environmentId),
   );
   const offered = query !== null;
-  // Older servers answer only the full list, which asks every linked machine, so only names reread.
-  const queried = query === "names" ? environmentId : null;
+  const queried = offered ? environmentId : null;
   const identities = useAtomValue(offered ? environmentIdentitiesAtom : EMPTY_IDENTITIES_ATOM);
   const names = useEnvironmentQuery(
-    query === "names" && environmentId !== null
-      ? peerLinkEnvironment.names({ environmentId, input: {} })
-      : null,
-  );
-  const list = useEnvironmentQuery(
-    query === "list" && environmentId !== null
-      ? peerLinkEnvironment.list({ environmentId, input: {} })
-      : null,
+    queried !== null ? peerLinkEnvironment.names({ environmentId: queried, input: {} }) : null,
   );
   const wantedOthers =
     queried === null ? [] : [...new Set(wanted)].filter((id) => id !== queried).sort();
@@ -108,8 +100,7 @@ export function useLinkedEnvironments(
   useEffect(() => {
     if (refreshKey !== "") refreshLacking();
   }, [refreshKey]);
-  const linkRows =
-    query === "names" ? names.data?.links : query === "list" ? list.data?.links : undefined;
+  const linkRows = offered ? names.data?.links : undefined;
   return useMemo(
     () =>
       offered && linkRows && linkRows.length > 0

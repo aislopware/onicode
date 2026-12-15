@@ -8,7 +8,6 @@ import {
   type ProfileSyncMemberSummary,
   type ProfileSyncPendingApproval,
 } from "@onicode/contracts";
-import { isLocalLoopbackHost, isTailnetHost } from "@onicode/shared/hostClassification";
 import { mSource, msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
@@ -16,68 +15,6 @@ import type { MessageResolver } from "../../i18n/messages";
 
 /** Antigravity drops instructions beyond 24,000 bytes; warn before crossing it. */
 export const ANTIGRAVITY_INSTRUCTIONS_WARN_BYTES = 24_000;
-
-export type BitwardenUnlockTransportResult =
-  | { readonly allowed: true; readonly transport: "tls" | "loopback" | "tailscale" | "ssh" }
-  | { readonly allowed: false; readonly reason: "insecure_plaintext_lan" | "unknown_transport" };
-
-export interface BitwardenUnlockTransportInput {
-  readonly url?: string | null;
-  readonly httpBaseUrl?: string | null;
-  readonly wsBaseUrl?: string | null;
-  readonly routeKind?:
-    | "tailscale"
-    | "tailnet"
-    | "lan"
-    | "vpn"
-    | "public"
-    | "loopback"
-    | "ssh"
-    | null;
-  readonly isTailscaleNetwork?: boolean;
-  readonly isSshTunnel?: boolean;
-}
-
-/**
- * Mirrors server `assertSecureBitwardenUnlockTransport`: allows HTTPS/WSS, loopback, verified
- * Tailscale routes (.ts.net, fd7a:115c:a1e0::/48, or tailscale routeKind), or SSH tunnels; blocks
- * plaintext LAN, public, and unverified 100.64.0.0/10 CGNAT HTTP/WS endpoints.
- */
-export function checkBitwardenUnlockTransport(
-  input: BitwardenUnlockTransportInput,
-): BitwardenUnlockTransportResult {
-  if (input.isSshTunnel === true || input.routeKind === "ssh") {
-    return { allowed: true, transport: "ssh" };
-  }
-  const candidate = input.url ?? input.wsBaseUrl ?? input.httpBaseUrl;
-  if (candidate === null || candidate === undefined || candidate.trim().length === 0) {
-    return { allowed: false, reason: "unknown_transport" };
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(candidate);
-  } catch {
-    return { allowed: false, reason: "unknown_transport" };
-  }
-  if (parsed.protocol === "https:" || parsed.protocol === "wss:") {
-    return { allowed: true, transport: "tls" };
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "ws:") {
-    return { allowed: false, reason: "unknown_transport" };
-  }
-  if (isLocalLoopbackHost(parsed.hostname)) {
-    return { allowed: true, transport: "loopback" };
-  }
-  if (
-    input.isTailscaleNetwork === true ||
-    input.routeKind === "tailscale" ||
-    input.routeKind === "tailnet" ||
-    isTailnetHost(parsed.hostname)
-  ) {
-    return { allowed: true, transport: "tailscale" };
-  }
-  return { allowed: false, reason: "insecure_plaintext_lan" };
-}
 
 /**
  * Auto-accept (`unslop`) opt-in is strictly restricted to updates of previously approved skills
@@ -269,8 +206,6 @@ export function profileSyncNamespaceLabel(ns: string, resolve: MessageResolver =
       return resolve(msg("Scripts & endpoints"));
     case "relay":
       return resolve(msg("Relay"));
-    case "secret-provider":
-      return resolve(msg("Secret provider"));
     case "text-generator":
       return resolve(msg("Text generator"));
     case "usage-source":
@@ -309,8 +244,6 @@ export function profileSyncNamespaceIcon(ns: string): AppSymbolName {
       return "terminal";
     case "relay":
       return "cloud";
-    case "secret-provider":
-      return { ios: "lock", android: "lock" };
     case "text-generator":
       return "text.bubble";
     case "usage-source":

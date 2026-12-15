@@ -374,7 +374,7 @@ const layerStartupDependencies = (options: {
           label: "Test environment",
           platform: { os: "linux", arch: "x64" },
           serverVersion: "0.0.0-test",
-          capabilities: { repositoryIdentity: true },
+          capabilities: {},
         }),
       }),
     ),
@@ -392,7 +392,6 @@ const layerStartupDependencies = (options: {
             )),
         checkWorktreeBase: () => Effect.void,
         isNonGitProject: () => Effect.succeed(false),
-        childWorktreeRepositories: () => Effect.undefined,
         resolveClientWorkspaceStrategy: () => Effect.succeed({ type: "root" }),
         retryPreparation: () =>
           Effect.fail(
@@ -421,7 +420,6 @@ const layerStartupDependencies = (options: {
         resolveFileManagerRevealKind: () => Effect.undefined,
         resolveSettledAvailableEditors: () => Effect.succeed([]),
         resolveSettledFileManagerRevealKind: () => Effect.undefined,
-        launchBrowser: () => Effect.void,
         launchEditor: () => Effect.void,
       }),
     ),
@@ -669,6 +667,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
         git,
         layerStubVcsDriverRegistry,
         FileSystem.layerNoop({ realPath: Effect.succeed }),
+        Path.layer,
       ]),
     );
     const projects = ["/slow", "/fast"].map((workspaceRoot) => ({

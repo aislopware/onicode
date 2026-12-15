@@ -47,7 +47,7 @@ import { QRCodeSvg } from "../ui/qr-code";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { isLocalEnvironment } from "./providerSignInRouting";
-import { isInsecureBitwardenTransportUrl } from "./SecretProviderDialog.logic";
+import { isInsecureBitwardenTransportUrl } from "./brokerTransport";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 function extractTwoFactorProviders(failure: unknown, detail: string): ReadonlyArray<number> {

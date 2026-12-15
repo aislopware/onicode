@@ -4,7 +4,7 @@ import { resolveEnvironmentMachineKind } from "@onicode/contracts";
 
 import type { AppBarMenu } from "../../../components/ui/AppBar.types";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../../components/EnvironmentMachineSymbol";
-import { offersProfileSync, profileSyncEnvironment } from "../../../state/profileSync";
+import { profileSyncEnvironment } from "../../../state/profileSync";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "../settings-environment-filter";
 
 /** The settings scope filter, as an `AppBar` menu. Collapses synced machines into their Sync Profile. */
@@ -21,9 +21,7 @@ export function useSettingsEnvironmentMenu(): AppBarMenu {
     selectProject,
   } = useSettingsEnvironmentFilter();
 
-  const syncCapableIds = availableTargets
-    .filter((entry) => offersProfileSync(entry.serverConfig))
-    .map((entry) => entry.environmentId);
+  const syncCapableIds = availableTargets.map((entry) => entry.environmentId);
   const profileInfoMap = useAtomValue(
     profileSyncEnvironment.environmentProfileInfoMapAtom(syncCapableIds),
   );

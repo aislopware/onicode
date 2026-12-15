@@ -53,6 +53,7 @@ export interface PullRequestServiceHarnessOptions {
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly providers: ReadonlyArray<PullRequestProviderApi>;
   readonly sourceControlRegistrations?: ReadonlyArray<SourceControlProviderRegistry.SourceControlProviderRegistration>;
+  readonly resolveHandle?: SourceControlProviderRegistry.SourceControlProviderRegistry["Service"]["resolveHandle"];
   readonly resolveRepositoryIdentity?: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"]["resolve"];
   readonly onProjectRead?: () => void;
   readonly onListShells?: () => void;
@@ -197,7 +198,7 @@ export function makePullRequestServiceHarness(
           ).pipe(Layer.provide(layerBaseProjectService));
 
     const registrations = defaultSourceControlRegistrations(input.sourceControlRegistrations);
-    const layerSourceControlRegistry = Layer.effect(
+    const layerBaseSourceControlRegistry = Layer.effect(
       SourceControlProviderRegistry.SourceControlProviderRegistry,
       SourceControlProviderRegistry.makeWithProviders(registrations),
     ).pipe(
@@ -213,6 +214,20 @@ export function makePullRequestServiceHarness(
         ),
       ),
     );
+    const layerSourceControlRegistry =
+      input.resolveHandle === undefined
+        ? layerBaseSourceControlRegistry
+        : Layer.effect(
+            SourceControlProviderRegistry.SourceControlProviderRegistry,
+            Effect.map(
+              Effect.service(SourceControlProviderRegistry.SourceControlProviderRegistry),
+              (registry) =>
+                SourceControlProviderRegistry.SourceControlProviderRegistry.of({
+                  ...registry,
+                  resolveHandle: input.resolveHandle!,
+                }),
+            ),
+          ).pipe(Layer.provide(layerBaseSourceControlRegistry));
 
     const onReadCacheInvalidate = input.onReadCacheInvalidate;
     const layerReadCache = Layer.effect(

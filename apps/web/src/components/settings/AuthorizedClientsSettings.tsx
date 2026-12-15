@@ -605,8 +605,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
   const createPairingCredential = useAtomCommand(authEnvironment.createPairingCredential, {
     reportFailure: false,
   });
-  const supportsOutsideAgents =
-    useEnvironment(environmentId)?.serverConfig?.environment.capabilities.webhookSchedules === true;
+  const supportsOutsideAgents = useEnvironment(environmentId)?.serverConfig != null;
   const [dialogOpen, setDialogOpen] = useState(false);
   const pairingDialogSessionRef = useRef(0);
   const [pairingLabel, setPairingLabel] = useState("");

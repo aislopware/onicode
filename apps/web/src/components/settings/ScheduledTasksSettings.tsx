@@ -91,7 +91,6 @@ import {
   type EnvironmentPresentation,
 } from "../../state/environments";
 import {
-  offersProfileSync,
   profileSyncEnvironment,
   profileSyncMembersListAtom,
   profileSyncStatusesAtom,
@@ -500,9 +499,7 @@ export function ScheduledTasksSettings(target: {
     permittedEnvironments.find(
       (entry) => entry.environmentId === defaultEnvironment?.environmentId,
     ) ?? permittedEnvironments[0];
-  const syncEnvironments = connectedEnvironments.filter((entry) =>
-    offersProfileSync(entry.serverConfig),
-  );
+  const syncEnvironments = connectedEnvironments.filter((entry) => entry.serverConfig !== null);
   const openCreationTemplate = creationEnvironment
     ? (template: Partial<DraftState>) =>
         setEditor({ environmentId: creationEnvironment.environmentId, task: null, template })
@@ -1671,17 +1668,11 @@ function ScheduledTaskEditorForm({
   const { scope, connectedEnvironments } = useSettingsScope();
   const [environmentId, setEnvironmentId] = useState(initialEnvironmentId);
   const environment = useEnvironment(environmentId);
-  // Older servers reject one-time schedules, so offer Once only where it can save.
-  const offersOnce =
-    environment?.serverConfig?.environment.capabilities.oneTimeSchedules === true ||
-    task?.schedule.type === "once";
-  const offersWebhook =
-    environment?.serverConfig?.environment.capabilities.webhookSchedules === true ||
-    task?.schedule.type === "webhook";
-  const offersThreadModes =
-    environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
-  const offersGateScripts =
-    environment?.serverConfig?.environment.capabilities.scheduledTaskGateScripts === true;
+  const hasServerConfig = environment?.serverConfig != null;
+  const offersOnce = hasServerConfig || task?.schedule.type === "once";
+  const offersWebhook = hasServerConfig || task?.schedule.type === "webhook";
+  const offersThreadModes = hasServerConfig;
+  const offersGateScripts = hasServerConfig;
   const connected =
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
   const tasksAtom = connected
@@ -2066,8 +2057,7 @@ function ScheduledTaskEditorForm({
             }
           />
 
-          {draft.threadMode === "continue" &&
-          environment?.serverConfig?.environment.capabilities.scheduledTaskSendMode === true ? (
+          {draft.threadMode === "continue" ? (
             <Field
               label={gt({ context: "how a scheduled task sends its prompt" })`Delivery`}
               htmlFor="scheduled-task-send-mode"

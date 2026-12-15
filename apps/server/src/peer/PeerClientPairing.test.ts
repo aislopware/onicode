@@ -8,10 +8,12 @@ import {
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
   AuthTerminalOperateScope,
+  CLIENT_VERSION_HEADER,
   type ExecutionEnvironmentDescriptor,
   ProviderInstanceId,
   ThreadId,
 } from "@onicode/contracts";
+import packageJson from "../../package.json" with { type: "json" };
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -42,10 +44,7 @@ import {
 } from "./PeerLinks.testkit.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box", {
-  linkClientPairing: true,
-  linkPairingForLink: true,
-});
+const box = descriptorOf("environment-box", "Box");
 const NoTools = Toolkit.make();
 
 const serveBox = (descriptor: ExecutionEnvironmentDescriptor = box) =>
@@ -82,6 +81,7 @@ const askBox = (b: ServedPeer, bearer: string | undefined, headers: Record<strin
   HttpClient.execute(
     HttpClientRequest.post(`${b.url}/api/peer-link/client-pairing`).pipe(
       HttpClientRequest.setHeaders({
+        [CLIENT_VERSION_HEADER]: packageJson.version,
         ...(bearer === undefined ? {} : { authorization: `Bearer ${bearer}` }),
         ...headers,
       }),
@@ -226,28 +226,6 @@ it.effect("only a full-access link's own session reaches the box's pairing route
       expect(yield* b.auth.listPairingLinks()).toEqual([]);
 
       expect(yield* askBox(b, linkToken)).toBe(200);
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
-it.effect("a linked environment from before link pairing is never asked for one", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const b = yield* serveBox(
-        descriptorOf("environment-box", "Box", { linkClientPairing: true }),
-      );
-      const a = yield* makeLaptop;
-      yield* linkTo(a.links, b, "full-access");
-      const phone = yield* a.client([AuthAccessWriteScope]);
-
-      // It would read the request as a client's and hand back a client pairing.
-      expect(
-        yield* a.pairing.requestForLink(
-          { environmentId: box.environmentId, access: "auto" },
-          phone,
-        ),
-      ).toMatchObject({ type: "unsupported", reason: "version" });
-      expect(yield* Ref.get(b.bearers)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -2706,9 +2706,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           : [],
       );
 
-    const completedAssistantTexts = (
-      events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
-    ) =>
+    const completedAssistantTexts = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
       events.flatMap((event) =>
         event.type === "turn_item.updated" &&
         event.turnItem.type === "assistant_message" &&

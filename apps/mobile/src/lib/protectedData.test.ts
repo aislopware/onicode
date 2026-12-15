@@ -18,6 +18,9 @@ vi.mock("expo", () => ({
     }),
   }),
 }));
+vi.mock("expo-constants", () => ({
+  default: { expoConfig: { version: "0.0.0" } },
+}));
 vi.mock("expo-crypto", () => ({ getRandomBytes: (size: number) => new Uint8Array(size) }));
 vi.mock("react-native", () => ({
   Platform: {

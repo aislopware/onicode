@@ -731,7 +731,7 @@ describe("EnvironmentRegistry", () => {
         expect(yield* Ref.get(harness.sessions)).toHaveLength(0);
 
         yield* Ref.set(rejection, undefined);
-        yield* registry.setCompatibility(REMOTE_TARGET.environmentId, null);
+        yield* registry.retryNow(REMOTE_TARGET.environmentId);
         yield* awaitConnectionState(
           registry,
           REMOTE_TARGET.environmentId,

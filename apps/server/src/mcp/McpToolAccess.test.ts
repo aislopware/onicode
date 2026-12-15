@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -33,6 +34,7 @@ import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -415,14 +417,6 @@ const fullAccessLinkedClient: McpInvocationContext.McpInvocationScope = {
 const atCeilingClient: McpInvocationContext.McpInvocationScope = {
   ...fullAccessClient,
   runtimeModeCeiling: "auto",
-  client: {
-    ...fullAccessClient.client!,
-    narrowedTo: { runtimeMode: "auto", interactionMode: "default" },
-  },
-};
-// A full-access client that narrowed itself, with no ceiling here.
-const narrowedClient: McpInvocationContext.McpInvocationScope = {
-  ...fullAccessClient,
   client: {
     ...fullAccessClient.client!,
     narrowedTo: { runtimeMode: "auto", interactionMode: "default" },
@@ -828,7 +822,25 @@ it.effect(
             }),
           ),
         ),
+        Layer.provide(
+          Layer.succeed(
+            PeerLinks.PeerLinks,
+            PeerLinks.PeerLinks.of({
+              disabled: undefined,
+              link: () => Effect.die("unused"),
+              linkUnlessLinked: () => Effect.die("unused"),
+              list: Effect.succeed([]),
+              names: Effect.succeed([]),
+              get: () => Effect.die("unused"),
+              unlink: () => Effect.die("unused"),
+              resolve: () => Effect.die("unused"),
+              recordOutcome: () => Effect.void,
+              recordExpiry: () => Effect.void,
+            }),
+          ),
+        ),
         Layer.provide(threadLayer),
+        Layer.provide(NodeCrypto.layer),
       );
       const layer = McpHttpServer.toolkitRegistration(RemoteCardToolkit, handlers).pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),

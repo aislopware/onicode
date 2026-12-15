@@ -34,8 +34,6 @@ import {
   type ThreadEnvMode,
   type UploadChatAttachment,
 } from "@onicode/contracts";
-import { derivePendingBackgroundWork } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
-import { visibleThreadPullRequests } from "@onicode/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
@@ -48,7 +46,6 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   currentSession,
   EnvironmentRpcUnavailableError,
-  getInitialServerConfig,
   isLostTransportCause,
   request,
   requestInSession,
@@ -1035,63 +1032,16 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     }
   }
   // A run named by the caller belongs to the parent, not the rerouted child.
-  let runId =
+  const runId =
     threadId === input.threadId ? (input.runId ?? (input.turnId as RunId | undefined)) : undefined;
   if (runId === undefined) {
-    const config = yield* getInitialServerConfig();
-    if (config.environment.capabilities.threadStop === true) {
-      // A paginated projection can omit commands still running from earlier turns.
-      return yield* dispatch({
-        type: "thread.stop",
-        commandId: yield* allocateCommandId(input),
-        threadId,
-      });
-    }
-  }
-  if (runId === undefined) {
-    const projection = yield* getProjection(threadId, {
-      fields: ["runs", "providerThreads", "turnItems"],
+    // A paginated projection can omit commands still running from earlier turns.
+    return yield* dispatch({
+      type: "thread.stop",
+      commandId: yield* allocateCommandId(input),
+      threadId,
     });
-    runId = projection.runs.findLast(
-      (run) =>
-        run.status === "preparing" ||
-        run.status === "starting" ||
-        run.status === "running" ||
-        run.status === "waiting",
-    )?.id;
-    if (runId === undefined) {
-      // Servers without thread.stop stop background work only through this run.
-      const latestRun = projection.runs.findLast((run) => run.status !== "queued");
-      if (
-        derivePendingBackgroundWork({
-          latestRun,
-          providerThreads: projection.providerThreads,
-          turnItems: projection.turnItems,
-          activeProviderThreadId: projection.thread.activeProviderThreadId,
-          runs: projection.runs,
-        }).length > 0
-      ) {
-        runId = latestRun?.id;
-      }
-    }
-    if (runId === undefined) {
-      let result = { sequence: 0 };
-      for (const link of visibleThreadPullRequests(projection.thread.pullRequests ?? [])) {
-        if (link.watch === undefined) continue;
-        result = yield* dispatch({
-          type: "thread.pull-request.watch",
-          commandId: yield* allocateCommandId(result.sequence === 0 ? input : {}),
-          threadId,
-          host: link.host,
-          repository: link.repository,
-          number: link.number,
-          watching: false,
-        });
-      }
-      return result;
-    }
   }
-  if (runId === undefined) return { sequence: 0 };
   return yield* dispatch({
     type: "run.interrupt",
     commandId: yield* allocateCommandId(input),

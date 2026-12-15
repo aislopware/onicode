@@ -217,7 +217,8 @@ const probeLinkTarget = makeLinkTargetProbe(
     left === right ||
     (left?.fs === right?.fs &&
       (left?.within === right?.within ||
-        (left?.within?.root === right?.within?.root && left?.within?.path === right?.within?.path))),
+        (left?.within?.root === right?.within?.root &&
+          left?.within?.path === right?.within?.path))),
 );
 
 // Links into one share key to the same target. Reading a link in a folder already read does not
@@ -242,16 +243,21 @@ const firstHopTarget = (
  * Like `resolveLinkTarget`, but a caller whose time ran out while it only waited behind probes
  * still expected to answer gets `LINK_PROBE_CROWDED`: its target was never asked.
  */
-export const resolveLinkTargetOrCrowded = (fullPath: string, options?: LinkTargetOptions) =>
-  Effect.gen(function* () {
+export const resolveLinkTargetOrCrowded = Effect.fn("workspace.resolveLinkTargetOrCrowded")(
+  function* (fullPath: string, options?: LinkTargetOptions) {
     const fs = yield* LinkTargetFs;
+    // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- explicit timeout aborts the inner promise so the timeout branch can await its settled result.
     const caller = new AbortController();
     // Every wait inside settles once the caller aborts, so the timeout can read the answer.
-    const answer = firstHopTarget(fullPath, options?.link === true, caller.signal, fs.readlink).then(
-      (target) =>
-        target === undefined || caller.signal.aborted
-          ? undefined
-          : probeLinkTarget(fullPath, caller.signal, target, { within: options?.within, fs }),
+    const answer = firstHopTarget(
+      fullPath,
+      options?.link === true,
+      caller.signal,
+      fs.readlink,
+    ).then((target) =>
+      target === undefined || caller.signal.aborted
+        ? undefined
+        : probeLinkTarget(fullPath, caller.signal, target, { within: options?.within, fs }),
     );
     return yield* Effect.promise(() => answer).pipe(
       Effect.timeoutOrElse({
@@ -264,7 +270,8 @@ export const resolveLinkTargetOrCrowded = (fullPath: string, options?: LinkTarge
       }),
       Effect.onInterrupt(() => Effect.sync(() => caller.abort())),
     );
-  });
+  },
+);
 
 /**
  * What `fullPath` resolves to through any links: `null` when it is missing or neither a file nor

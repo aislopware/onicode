@@ -36,10 +36,7 @@ import type {
 } from "./model.ts";
 import { ConnectionBlockedError, type ConnectionAttemptError } from "./model.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
-import {
-  appendOrchestrationProtocol,
-  orchestrationProtocolCompatibilityError,
-} from "./compatibility.ts";
+import { appendOrchestrationProtocol, environmentCompatibilityError } from "./compatibility.ts";
 import { credentialConnectionId } from "./routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
@@ -73,6 +70,7 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
 
   return Effect.fn("clientRuntime.connection.broker.primary")(function* (
     target: PrimaryConnectionTarget,
+    ticketUse: "rpc" | "update",
   ) {
     const bearerToken = yield* auth.bearerToken;
     if (Option.isNone(bearerToken)) {
@@ -87,6 +85,8 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
       httpBaseUrl: target.httpBaseUrl,
       wsBaseUrl: target.wsBaseUrl,
       bearerToken: bearerToken.value,
+      ignoreMinClientFloor: true,
+      ...(ticketUse === "update" ? { ticketUse } : {}),
     });
     return {
       ...authorized,
@@ -101,6 +101,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
 
   return Effect.fn("clientRuntime.connection.broker.bearer")(function* (
     entry: ConnectionCatalogEntry & { readonly target: BearerConnectionTarget },
+    ticketUse: "rpc" | "update",
   ) {
     const target = entry.target;
     const profile = yield* Effect.fromOption(entry.profile, () =>
@@ -133,6 +134,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
       httpBaseUrl: profile.httpBaseUrl,
       wsBaseUrl: profile.wsBaseUrl,
       bearerToken: credential.token,
+      ...(ticketUse === "update" ? { ticketUse } : {}),
     });
     return {
       ...authorized,
@@ -149,6 +151,7 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
 
   return Effect.fn("clientRuntime.connection.broker.ssh")(function* (
     entry: ConnectionCatalogEntry & { readonly target: SshConnectionTarget },
+    ticketUse: "rpc" | "update",
   ) {
     const target = entry.target;
     const profile = yield* Effect.fromOption(entry.profile, () =>
@@ -200,6 +203,7 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
       wsBaseUrl: prepared.bootstrap.wsBaseUrl,
       bearerToken: prepared.bearerToken,
       viaSsh: true,
+      ...(ticketUse === "update" ? { ticketUse } : {}),
     });
     return {
       ...authorized,
@@ -217,6 +221,7 @@ export const make = Effect.gen(function* () {
 
   const authorize = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
     entry: ConnectionCatalogEntry,
+    ticketUse: "rpc" | "update",
   ) {
     const target: ConnectionTarget = entry.target;
     yield* Effect.annotateCurrentSpan({
@@ -225,17 +230,18 @@ export const make = Effect.gen(function* () {
     });
     const authorized: PreparedConnection & {
       readonly descriptor?: ExecutionEnvironmentDescriptor;
+      readonly updateOnly?: boolean;
     } = yield* (() => {
       switch (target._tag) {
         case "PrimaryConnectionTarget":
-          return primary(target);
+          return primary(target, ticketUse);
         case "BearerConnectionTarget":
-          return bearer({ ...entry, target });
+          return bearer({ ...entry, target }, ticketUse);
         case "SshConnectionTarget":
-          return ssh({ ...entry, target });
+          return ssh({ ...entry, target }, ticketUse);
       }
     })();
-    const { descriptor: authorizedDescriptor, ...prepared } = authorized;
+    const { descriptor: authorizedDescriptor, updateOnly, ...prepared } = authorized;
     const descriptor =
       authorizedDescriptor ??
       (yield* fetchRemoteEnvironmentDescriptor({
@@ -247,25 +253,49 @@ export const make = Effect.gen(function* () {
     if (descriptor.environmentId !== target.environmentId) {
       return yield* environmentMismatchError();
     }
-    return { prepared, descriptor };
+    return { prepared, descriptor, updateOnly };
   });
 
   const prepare = Effect.fn("clientRuntime.connection.broker.prepare")(function* (
     entry: ConnectionCatalogEntry,
   ) {
-    const { prepared, descriptor } = yield* authorize(entry);
-    const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
+    const clientVersion = yield* ClientCapabilities.ClientAppVersion;
+    const { prepared, descriptor } = yield* authorize(entry, "rpc");
+    const compatibilityError = environmentCompatibilityError(
+      descriptor,
+      clientVersion,
+      entry.target._tag === "PrimaryConnectionTarget" ? { ignoreMinClientFloor: true } : undefined,
+    );
     if (compatibilityError !== null) {
       return yield* compatibilityError;
     }
     return {
       ...prepared,
       descriptor,
-      socketUrl: appendOrchestrationProtocol(prepared.socketUrl),
+      socketUrl: appendOrchestrationProtocol(prepared.socketUrl, { clientVersion }),
     };
   });
 
-  return ConnectionResolver.of({ prepare, prepareForUpdate: authorize });
+  const prepareForUpdate = Effect.fn("clientRuntime.connection.broker.prepareForUpdate")(function* (
+    entry: ConnectionCatalogEntry,
+  ) {
+    const clientVersion = yield* ClientCapabilities.ClientAppVersion;
+    const { prepared, descriptor, updateOnly } = yield* authorize(entry, "update");
+    const useUpdateOnlySocket =
+      updateOnly === undefined ? descriptor.minClientVersion !== undefined : updateOnly;
+    return {
+      prepared: {
+        ...prepared,
+        socketUrl: appendOrchestrationProtocol(prepared.socketUrl, {
+          clientVersion,
+          ...(useUpdateOnlySocket ? { updateOnly: true } : {}),
+        }),
+      },
+      descriptor,
+    };
+  });
+
+  return ConnectionResolver.of({ prepare, prepareForUpdate });
 });
 
 export const layer = Layer.effect(ConnectionResolver, make);

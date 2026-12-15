@@ -1,4 +1,5 @@
 import { bootstrapRemoteBearerSession } from "@onicode/client-runtime/authorization";
+import { ClientCapabilities } from "@onicode/client-runtime/platform";
 import type { RemoteEnvironmentRequestError } from "@onicode/client-runtime/rpc";
 import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@onicode/contracts";
 import { currentDesktopBootstrapToken } from "@onicode/shared/desktopBootstrapToken";
@@ -109,12 +110,14 @@ export const make = Effect.gen(function* () {
           if (!(yield* primary.waitForReady(Duration.infinity))) {
             return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
           }
+          const appVersion = yield* ClientCapabilities.ClientAppVersion;
           return yield* bootstrapRemoteBearerSession({
             httpBaseUrl: config.httpBaseUrl.href,
             credential,
             clientMetadata: {
               label: "Onicode Desktop",
               deviceType: "desktop",
+              appVersion,
             },
           }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
         });

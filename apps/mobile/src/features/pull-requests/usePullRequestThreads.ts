@@ -177,7 +177,7 @@ export function usePullRequestThreads(
     isPending: relations.isPending,
     threads,
     canAsk,
-    canWatch: config?.environment.capabilities.threadPullRequestWatch === true,
+    canWatch: config != null,
     busy,
     ask,
     openThread,

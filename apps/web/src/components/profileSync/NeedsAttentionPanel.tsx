@@ -66,8 +66,6 @@ function namespaceLabel(ns: string, gt: ReturnType<typeof useGT>): string {
       return gt`Repo scripts / MCP`;
     case "relay":
       return gt`Sync relay`;
-    case "secret-provider":
-      return gt`Secret provider`;
     case "text-generator":
       return gt`Text generator`;
     case "usage-source":

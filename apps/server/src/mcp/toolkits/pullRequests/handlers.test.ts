@@ -185,7 +185,7 @@ const layerBaseSupport = McpToolkitSupport.makeMcpTestBaseLayer({
     label: "Test",
     platform: { os: "linux", arch: "x64" },
     serverVersion: "0.0.0",
-    capabilities: { repositoryIdentity: false },
+    capabilities: {},
   },
 });
 
@@ -648,7 +648,6 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
       }),
     );
-
     it.effect("links several pull requests in one call", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({

@@ -73,7 +73,7 @@ export interface FarmHostEnvironment {
   readonly hosts: ReadonlyArray<FarmDeviceHostConfigType>;
 }
 
-/** A token field: the environment's saved token, a replacement or secret reference, or none. */
+/** A token field: the environment's saved token, a replacement value, or none. */
 export type FarmTokenEntry =
   | { kind: "saved" }
   | { kind: "new"; value: SettingsSecretValue }
@@ -107,14 +107,7 @@ export function planFarmDeviceHostSave(
   for (const environment of environments) {
     const saved = environment.hosts.find((host) => host.id === normalized.id)?.token ?? "";
     const entry = tokens.get(environment.environmentId) ?? { kind: "cleared" };
-    const token =
-      entry.kind === "saved"
-        ? saved
-        : entry.kind !== "new"
-          ? ""
-          : typeof entry.value === "string"
-            ? entry.value.trim()
-            : entry.value;
+    const token = entry.kind === "saved" ? saved : entry.kind === "new" ? entry.value.trim() : "";
     patches.push({
       environmentId: environment.environmentId,
       hosts: updateFarmDeviceHosts(environment.hosts, { ...normalized, token }, false),

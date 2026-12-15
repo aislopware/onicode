@@ -29,6 +29,7 @@ export function createInitialDesktopUpdateState(
     runningUnderArm64Translation: runtimeInfo.runningUnderArm64Translation,
     availableVersion: null,
     downloadedVersion: null,
+    minimumSupportedVersion: null,
     releaseNotes: [],
     omittedReleaseCount: 0,
     downloadPercent: null,
@@ -141,6 +142,7 @@ export function reduceDesktopUpdateStateOnUpdateAvailable(
   releaseNotes: ReadonlyArray<DesktopUpdateReleaseNote> = [],
   omittedReleaseCount = 0,
   requiredReason: DesktopUpdateRequiredReason | null = null,
+  minimumSupportedVersion: string | null = null,
 ): DesktopUpdateState {
   const isDownloadedVersion = state.downloadedVersion === version;
   const preserveReleaseNotes = isDownloadedVersion && releaseNotes.length === 0;
@@ -152,6 +154,7 @@ export function reduceDesktopUpdateStateOnUpdateAvailable(
     status: isDownloadedVersion ? "downloaded" : "available",
     availableVersion: version,
     downloadedVersion: isDownloadedVersion ? version : null,
+    minimumSupportedVersion,
     releaseNotes: preserveReleaseNotes ? state.releaseNotes : releaseNotes,
     omittedReleaseCount: preserveReleaseNotes ? state.omittedReleaseCount : omittedReleaseCount,
     downloadPercent: isDownloadedVersion ? 100 : null,
@@ -165,12 +168,18 @@ export function reduceDesktopUpdateStateOnUpdateAvailable(
 export function reduceDesktopUpdateStateOnNoUpdate(
   state: DesktopUpdateState,
   checkedAt: string,
+  minimumSupportedVersion?: string | null,
 ): DesktopUpdateState {
+  const nextMinimumSupportedVersion =
+    minimumSupportedVersion === undefined
+      ? (state.minimumSupportedVersion ?? null)
+      : minimumSupportedVersion;
   if (state.downloadedVersion !== null) {
     return {
       ...state,
       status: "downloaded",
       availableVersion: state.downloadedVersion,
+      minimumSupportedVersion: nextMinimumSupportedVersion,
       downloadPercent: 100,
       checkedAt,
       message: null,
@@ -190,6 +199,7 @@ export function reduceDesktopUpdateStateOnNoUpdate(
     status: "up-to-date",
     availableVersion: null,
     downloadedVersion: null,
+    minimumSupportedVersion: nextMinimumSupportedVersion,
     releaseNotes: [],
     omittedReleaseCount: 0,
     downloadPercent: null,

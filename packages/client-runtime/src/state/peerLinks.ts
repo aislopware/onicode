@@ -285,6 +285,11 @@ const EXPIRY_WARNING_DAYS = 5;
 export type PeerLinkHealth =
   | { readonly kind: "reachable"; readonly expiresInDays: number | null }
   | { readonly kind: "unreachable"; readonly detail: string | null }
+  | {
+      readonly kind: "version_mismatch";
+      readonly detail: string;
+      readonly peerVersion: string | null;
+    }
   | { readonly kind: "failing"; readonly detail: string }
   | { readonly kind: "expired" };
 
@@ -296,6 +301,15 @@ export type PeerLinkHealth =
 export function peerLinkHealth(link: PeerLinkSummary, now: DateTime.Utc): PeerLinkHealth {
   if (link.status === "expired" || DateTime.isLessThanOrEqualTo(link.expiresAt, now)) {
     return { kind: "expired" };
+  }
+  if (link.status === "version_mismatch") {
+    return {
+      kind: "version_mismatch",
+      detail:
+        link.lastError ??
+        "This linked environment runs a different Onicode version and must be updated to match.",
+      peerVersion: link.peerVersion ?? null,
+    };
   }
   if (link.status === "unreachable") return { kind: "unreachable", detail: link.lastError };
   if (link.lastError !== null) return { kind: "failing", detail: link.lastError };
@@ -317,8 +331,7 @@ export interface LinkThroughRoute {
  */
 export const offersLinkThrough = (
   config: Pick<ServerConfig, "environment" | "settings"> | null | undefined,
-): boolean =>
-  offersLinkedEnvironments(config) && config?.environment.capabilities.linkPairingForLink === true;
+): boolean => offersLinkedEnvironments(config);
 
 export interface LinkThroughOffer extends LinkThroughRoute {
   /** This client's session on the linking environment may hand out the chosen access. */

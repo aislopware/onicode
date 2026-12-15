@@ -102,13 +102,13 @@ it("reacts to grant revocation, failure, and regrant without a connection list c
   expect(changes).not.toHaveLength(0);
 });
 
-it("uses exact new-server permissions and keeps old-server grants usable", () => {
-  appAtomRegistry.set(source(primary), AsyncResult.success({ ...session(true), permissions: [] }));
+it("uses exact server scopes for environment permissions", () => {
+  appAtomRegistry.set(source(primary), AsyncResult.success({ ...session(true), scopes: [] }));
   expect(useEnvironmentScope(primary, AuthOrchestrationOperateScope)).toBe(false);
   expect(readEnvironmentScope(primary, AuthOrchestrationOperateScope)).toBe(false);
   appAtomRegistry.set(
     source(primary),
-    AsyncResult.success({ ...session(false), permissions: [AuthOrchestrationOperateScope] }),
+    AsyncResult.success({ ...session(false), scopes: [AuthOrchestrationOperateScope] }),
   );
   expect(useEnvironmentScope(primary, AuthOrchestrationOperateScope)).toBe(true);
   expect(readEnvironmentScope(primary, AuthOrchestrationOperateScope)).toBe(true);

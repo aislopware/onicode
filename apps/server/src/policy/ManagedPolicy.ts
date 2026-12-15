@@ -28,6 +28,7 @@ import {
 import { releaseChannel } from "../config.ts";
 import * as ManagedProviders from "./managedProviders.ts";
 import * as ManagedSettings from "./managedSettings.ts";
+import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 
 export class ManagedPolicy extends Context.Service<
   ManagedPolicy,
@@ -127,6 +128,19 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
   const settings = ManagedSettings.makeManagedSettings(document.settings ?? {}, maxRuntimeMode);
   if (settings._tag === "Invalid") {
     return yield* new ManagedPolicyFileError({ path, reason: settings.reason });
+  }
+  if (settings.retiredIgnoredPaths.length > 0 || settings.legacyClearedPaths.length > 0) {
+    yield* Effect.logWarning(
+      "Ignored retired legacy secret provider policy entries or cleared legacy secret references.",
+      {
+        path,
+        retiredIgnoredPaths: settings.retiredIgnoredPaths,
+        legacyClearedPaths: settings.legacyClearedPaths,
+      },
+    );
+    yield* FeatureMetrics.count(FeatureMetrics.vaultLegacyReferencesCleared, {
+      surface: "policy",
+    });
   }
   // A ceiling alone also shapes providers: their launch configuration becomes the administrator's.
   const providerLimits = document.limits?.providers;

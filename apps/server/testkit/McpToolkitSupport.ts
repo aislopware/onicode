@@ -13,6 +13,7 @@ import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -63,7 +64,6 @@ import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../src/scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../src/scheduling/Scheduler.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
-import * as SecretResolver from "../src/secrets/SecretResolver.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as SourceControlBuiltInDrivers from "../src/sourceControl/builtInDrivers.ts";
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
@@ -110,7 +110,6 @@ const layerFoundation = Layer.mergeAll(
   PendingUploadOwners.layer,
   ThreadSearch.layer,
   ThreadImportService.layer,
-  SecretResolver.layer,
   Scheduler.layer,
 );
 
@@ -172,7 +171,7 @@ const defaultEnvironmentDescriptor: ExecutionEnvironmentDescriptor = {
   label: "Test",
   platform: { os: "linux", arch: "x64" },
   serverVersion: "0.0.0",
-  capabilities: { repositoryIdentity: false },
+  capabilities: {},
 };
 
 export const makeMcpTestBaseLayer = (options?: {
@@ -181,6 +180,7 @@ export const makeMcpTestBaseLayer = (options?: {
   readonly baseDir?: string;
   readonly environmentDescriptor?: ExecutionEnvironmentDescriptor;
   readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly realSettings?: boolean;
   readonly managedPolicy?: Parameters<typeof ManagedPolicy.layerTest>[0];
   readonly runEffectWorker?: boolean;
   readonly recoverOnStartup?: boolean;
@@ -220,9 +220,21 @@ export const makeMcpTestBaseLayer = (options?: {
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerManagedPolicy = ManagedPolicy.layerTest(options?.managedPolicy);
-  const layerSettings = ServerSettings.layerTest(options?.settings).pipe(
-    Layer.provide(layerManagedPolicy),
-  );
+  const layerSettings =
+    options?.realSettings === true
+      ? Layer.fresh(ServerSettings.layer).pipe(
+          Layer.tap((context) =>
+            options.settings === undefined
+              ? Effect.void
+              : Context.get(context, ServerSettings.ServerSettingsService).updateSettings(
+                  options.settings as never,
+                ),
+          ),
+          Layer.provide(
+            Layer.mergeAll(layerConfig, layerSecrets, layerManagedPolicy, NodeServices.layer),
+          ),
+        )
+      : ServerSettings.layerTest(options?.settings).pipe(Layer.provide(layerManagedPolicy));
   const layerThreads = ThreadManagementService.layer.pipe(
     Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
     Layer.provideMerge(Layer.mergeAll(layerOrchestrator, layerSettings, layerManagedPolicy)),

@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- unit names and RAM size come from the host.
 import * as NodeCrypto from "node:crypto";
-import * as NodeOS from "node:os";
 
 import {
   type AgentControlGroups,
@@ -37,11 +36,6 @@ export function ownedAgentSlice(stateDir: string): string {
   const hash = NodeCrypto.createHash("sha256").update(stateDir).digest("hex").slice(0, 12);
   return `app-onicode-agents-${hash}.slice`;
 }
-
-export const TotalMemoryBytes = Context.Reference<() => number>(
-  "onicode/process/agentScope/TotalMemoryBytes",
-  { defaultValue: () => NodeOS.totalmem },
-);
 
 export const WindowsKillJobProvider = Context.Reference<
   (pid: number) => WindowsKillJob | undefined
@@ -121,9 +115,7 @@ const unitName = (name: string, suffix: string) =>
 const MAX_STOPPED_WINDOWS_UNITS = 500;
 
 // A job is created only once the agent runs, so a unit that is never held costs nothing.
-function makeWindows(
-  createKillJob: (pid: number) => WindowsKillJob | undefined,
-): AgentScopeShape {
+function makeWindows(createKillJob: (pid: number) => WindowsKillJob | undefined): AgentScopeShape {
   const jobs = new Map<string, WindowsKillJob>();
   // Units stopped before `hold` (for example an exit or scope close racing spawn).
   // Bounded because a failed spawn can call `stop` without ever calling `hold`.
@@ -192,7 +184,7 @@ export const make = Effect.gen(function* () {
   const hostEnvironment = yield* HostProcess.Environment;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const { hasOtherLiveOwner } = yield* ProviderProcesses.ProviderProcesses;
-  const totalMemoryBytes = yield* TotalMemoryBytes;
+  const totalMemoryBytes = yield* HostProcess.TotalMemoryBytes;
   const ownedSlice = ownedAgentSlice(stateDir);
   const layerScope = yield* Effect.scope;
 

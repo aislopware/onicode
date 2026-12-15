@@ -8,7 +8,6 @@ import { expect, vi } from "vite-plus/test";
 import {
   AuthSessionId,
   AuthOrchestrationOperateScope,
-  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
   CloudSpeechError,
@@ -166,8 +165,21 @@ const makeVoiceRoutes = (options: {
   readonly local?: Partial<LocalSpeechSynthesis.LocalSpeechSynthesis["Service"]>;
   readonly streams?: Partial<SpeechSynthesisStreams.SpeechSynthesisStreams["Service"]>;
   readonly speech?: Partial<SpeechService.SpeechService["Service"]>;
+  readonly textGeneration?: Partial<TextGeneration.TextGeneration["Service"]>;
 }) => {
   const cloudLayer = makeCloudSpeech(options.cloud);
+  const textGenerationLayer = Layer.succeed(
+    TextGeneration.TextGeneration,
+    TextGeneration.TextGeneration.of({
+      generateCommitMessage: () => Effect.die("not used"),
+      generatePrContent: () => Effect.die("not used"),
+      generateBranchName: () => Effect.die("not used"),
+      generateThreadTitle: () => Effect.die("not used"),
+      generateReviewGuide: () => Effect.die("not used"),
+      generateTranscriptionPostProcessing: () => Effect.die("not used"),
+      ...options.textGeneration,
+    }),
+  );
   return HttpApiBuilder.layer(HttpApi.make("environment").add(EnvironmentVoiceHttpApi)).pipe(
     Layer.provide(speechHttpApiLayer),
     Layer.provide(
@@ -182,6 +194,7 @@ const makeVoiceRoutes = (options: {
     Layer.provide(makeSpeechSynthesisStreams(options.streams)),
     Layer.provide(makeSpeechService(options.speech)),
     Layer.provide(options.auth),
+    Layer.provide(textGenerationLayer),
     Layer.provide(baseDependencies),
   );
 };
@@ -442,24 +455,16 @@ effectIt.effect(
         openai: true,
         xai: false,
       });
-      const setReference = (key: unknown) =>
+      const setKey = (key: unknown) =>
         call("xai/key", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ key }),
         });
-      // A reference needs the scope that saving it through settings would.
-      const refused = yield* setReference(reference);
-      expect(refused.status).toBe(403);
-      expect(yield* Effect.promise(() => refused.json())).toMatchObject({
-        requiredPermission: AuthProvidersManageScope,
-      });
+      // Legacy secret reference objects are rejected by the schema; only literal API keys are accepted.
+      expect((yield* setKey(reference)).status).toBe(400);
+      expect((yield* setKey(reference.reference)).status).toBe(400);
       expect(save).toHaveBeenCalledTimes(1);
-      scopes.add(AuthProvidersManageScope);
-      expect((yield* setReference(reference)).status).toBe(204);
-      expect(save).toHaveBeenLastCalledWith("xai", reference);
-      expect((yield* setReference(reference.reference)).status).toBe(400);
-      expect(save).toHaveBeenCalledTimes(2);
       const failed = yield* call("openai/transcribe", {
         method: "POST",
         headers: { "content-type": "application/octet-stream" },
@@ -618,16 +623,10 @@ effectIt.effect(
       const secret = "sk-test0123456789abcdefghij";
       // CLI output: banner and echoed prompt first, the error last.
       const detail = `${"stderr line\n".repeat(2_000)}Authorization: Bearer ${secret}\n${reason}`;
-      const failingCleanup = Layer.mergeAll(
-        dependencies,
-        Layer.succeed(
-          TextGeneration.TextGeneration,
-          TextGeneration.TextGeneration.of({
-            generateCommitMessage: () => Effect.die("not used"),
-            generatePrContent: () => Effect.die("not used"),
-            generateBranchName: () => Effect.die("not used"),
-            generateThreadTitle: () => Effect.die("not used"),
-            generateReviewGuide: () => Effect.die("not used"),
+      const { handler, dispose } = HttpRouter.toWebHandler(
+        makeVoiceRoutes({
+          auth: principal(AuthOrchestrationOperateScope),
+          textGeneration: {
             generateTranscriptionPostProcessing: () =>
               Effect.fail(
                 new TextGenerationError({
@@ -635,15 +634,8 @@ effectIt.effect(
                   detail,
                 }),
               ),
-          }),
-        ),
-      );
-      const { handler, dispose } = HttpRouter.toWebHandler(
-        HttpApiBuilder.layer(HttpApi.make("environment").add(EnvironmentVoiceHttpApi)).pipe(
-          Layer.provide(speechHttpApiLayer),
-          Layer.provide(principal(AuthOrchestrationOperateScope)),
-          Layer.provide(Layer.mock(SpeechService.SpeechService)({})),
-          Layer.provide(failingCleanup),
+          },
+        }).pipe(
           // Cleanup makes a real temporary directory; the HTTP services only carry a no-op filesystem.
           Layer.provide(NodeServices.layer),
           Layer.provide(HttpServer.layerServices),
@@ -651,7 +643,6 @@ effectIt.effect(
         { disableLogger: true },
       );
       yield* Effect.addFinalizer(() => Effect.promise(dispose));
-      const context = yield* Layer.build(Layer.mergeAll(failingCleanup, NodeServices.layer));
       const response = yield* Effect.promise(() =>
         handler(
           new Request("http://localhost/api/voice/post-process", {
@@ -666,7 +657,6 @@ effectIt.effect(
               draft: { text: "", selection: { start: 0, end: 0 } },
             }),
           }),
-          context,
         ),
       );
       expect(response.ok).toBe(false);

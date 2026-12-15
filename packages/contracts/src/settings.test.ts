@@ -3,11 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { DEFAULT_READ_ALOUD_SETTINGS } from "./readAloud.ts";
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
-import {
-  ProviderDriverKind,
-  ProviderInstanceEnvironment,
-  ProviderInstanceId,
-} from "./providerInstance.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import {
   ClientSettingsSchema,
   ClaudeSettings,
@@ -25,7 +21,6 @@ import {
   ServerSettingsPatch,
   splitStoredClientSettings,
   StoredClientSettingsSchema,
-  withIdleCompaction,
 } from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
@@ -34,14 +29,6 @@ const decodeLegacyClientSettings = Schema.decodeUnknownSync(LegacyClientSettings
 const decodeStoredClientSettings = Schema.decodeUnknownSync(StoredClientSettingsSchema);
 const encodeStoredClientSettings = Schema.encodeSync(StoredClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
-const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
-const decodeProviderInstanceEnvironment = Schema.decodeSync(ProviderInstanceEnvironment);
-// The environment variable shape builds released before secret references decode.
-const decodeStringOnlyEnvironment = Schema.decodeUnknownSync(
-  Schema.Array(
-    Schema.Struct({ name: Schema.String, value: Schema.String, sensitive: Schema.Boolean }),
-  ),
-);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
@@ -196,49 +183,6 @@ it("drops an MCP server it cannot read and keeps the other servers and settings"
   });
 });
 
-describe("ServerSettings secret providers", () => {
-  it("stores a provider environment secret reference in a layout older builds still decode", () => {
-    const providerInstances = (secret: unknown) => ({
-      codex: {
-        driver: "codex",
-        environment: [
-          { name: "OPENAI_API_KEY", sensitive: true, value: "", secret },
-          { name: "BASE_URL", value: "https://example.test" },
-        ],
-      },
-    });
-    const secret = { provider: "personal", reference: "op://Private/OpenAI/credential" };
-    const environment = decodeServerSettings({ providerInstances: providerInstances(secret) })
-      .providerInstances[ProviderInstanceId.make("codex")]?.environment;
-    expect(environment).toEqual([
-      { name: "OPENAI_API_KEY", value: secret, sensitive: true },
-      { name: "BASE_URL", value: "https://example.test", sensitive: false },
-    ]);
-
-    const encoded = encodeProviderInstanceEnvironment(environment ?? []);
-    expect(encoded).toEqual([
-      { name: "OPENAI_API_KEY", value: "", sensitive: true, secret },
-      { name: "BASE_URL", value: "https://example.test", sensitive: false },
-    ]);
-    expect(decodeProviderInstanceEnvironment(encoded)).toEqual(environment);
-    expect(decodeStringOnlyEnvironment(encoded)).toEqual([
-      { name: "OPENAI_API_KEY", value: "", sensitive: true },
-      { name: "BASE_URL", value: "https://example.test", sensitive: false },
-    ]);
-
-    for (const invalid of [
-      { provider: "My Vault", reference: "op://a/b/c" },
-      { provider: "personal", reference: " " },
-      { provider: "personal", reference: "op://Private/OpenAI\n/credential" },
-      { provider: "personal", reference: "x".repeat(1025) },
-    ]) {
-      expect(() =>
-        decodeServerSettings({ providerInstances: providerInstances(invalid) }),
-      ).toThrow();
-    }
-  });
-});
-
 describe("custom model settings", () => {
   const capabilities = {
     optionDescriptors: [
@@ -276,18 +220,6 @@ describe("resolveIdleCompaction", () => {
     );
     expect(resolveIdleCompaction(settings, ProviderInstanceId.make("claude_personal"))).toBe("off");
     expect(resolveIdleCompaction(settings, ProviderInstanceId.make("claudeAgent"))).toBe("off");
-  });
-
-  it("keeps the legacy switch a boolean, as shipped clients decode it", () => {
-    const encode = Schema.encodeSync(Schema.toCodecJson(ServerSettings));
-    for (const mode of ["onReturn", "beforeCacheExpires", "off"] as const) {
-      const encoded = encode(withIdleCompaction(DEFAULT_SERVER_SETTINGS, mode)) as {
-        readonly compactIdleThreads: unknown;
-        readonly idleCompaction: unknown;
-      };
-      expect(encoded.compactIdleThreads).toBe(mode === "beforeCacheExpires");
-      expect(encoded.idleCompaction).toBe(mode);
-    }
   });
 });
 

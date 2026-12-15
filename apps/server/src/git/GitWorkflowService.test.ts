@@ -242,6 +242,12 @@ const layerCheckoutWorkflow = (harness: CheckoutHarness) => {
         }),
       ),
     ),
+    Layer.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "oni-git-workflow-" }).pipe(
+        Layer.provide(NodeServices.layer),
+      ),
+    ),
+    Layer.provide(NodeServices.layer),
   );
 };
 

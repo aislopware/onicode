@@ -88,8 +88,9 @@ const makeTestQueryRunner = (sdk: ClaudeAgentSdkBindings = {}) =>
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
-it.effect("forks a session stored under the instance's own CLAUDE_CONFIG_DIR", () =>
-  Effect.scoped(
+it.effect("forks a session stored under the instance's own CLAUDE_CONFIG_DIR", () => {
+  let inProcessForkCalls = 0;
+  return Effect.scoped(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -98,25 +99,8 @@ it.effect("forks a session stored under the instance's own CLAUDE_CONFIG_DIR", (
       });
       const projectDir = yield* writeClaudeSession(configDir);
       const hostConfigDir = (yield* HostProcess.Environment).CLAUDE_CONFIG_DIR;
-      let inProcessForkCalls = 0;
 
-      const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
-        Effect.provide(
-          makeLayerQueryRunner({
-            forkSession: (...args) => {
-              inProcessForkCalls += 1;
-              return Promise.reject(
-                new Error(`Unexpected in-process forkSession call: ${JSON.stringify(args)}`),
-              );
-            },
-          }).pipe(
-            Layer.provide(PortScanner.layerTest),
-            Layer.provide(
-              Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
-            ),
-          ),
-        ),
-      );
+      const runner = yield* ClaudeAgentSdkQueryRunner;
       const forked = yield* runner.forkSession({
         sessionId: FORK_SESSION_ID,
         options: { dir: "/repo" },
@@ -140,9 +124,25 @@ it.effect("forks a session stored under the instance's own CLAUDE_CONFIG_DIR", (
       assert.equal(forked.headMessageId, inheritedHead);
       assert.equal((yield* HostProcess.Environment).CLAUDE_CONFIG_DIR, hostConfigDir);
       assert.equal(inProcessForkCalls, 0);
-    }),
-  ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-);
+    }).pipe(
+      Effect.provide(
+        makeLayerQueryRunner({
+          forkSession: (...args) => {
+            inProcessForkCalls += 1;
+            return Promise.reject(
+              new Error(`Unexpected in-process forkSession call: ${JSON.stringify(args)}`),
+            );
+          },
+        }).pipe(
+          Layer.provide(PortScanner.layerTest),
+          Layer.provide(
+            Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
+          ),
+        ),
+      ),
+    ),
+  ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+});
 it.effect.each([
   {
     stalled: "forkSession",
@@ -167,42 +167,18 @@ it.effect.each([
   },
 ] as const)(
   "settles a host-config fork whose $stalled answers $answers",
-  ({ stalled, answers, expected }) =>
-    Effect.scoped(
+  ({ stalled, answers, expected }) => {
+    const stalledCall = Promise.withResolvers<void>();
+    const never = () => {
+      stalledCall.resolve();
+      return new Promise<never>(() => {});
+    };
+    const lateFork = Promise.withResolvers<ClaudeSdk.ForkSessionResult>();
+    const deleted = Promise.withResolvers<void>();
+    const deleteCalls: Array<Parameters<typeof ClaudeSdk.deleteSession>> = [];
+    return Effect.scoped(
       Effect.gen(function* () {
-        const stalledCall = Promise.withResolvers<void>();
-        const never = () => {
-          stalledCall.resolve();
-          return new Promise<never>(() => {});
-        };
-        const lateFork = Promise.withResolvers<ClaudeSdk.ForkSessionResult>();
-        const deleted = Promise.withResolvers<void>();
-        const deleteCalls: Array<Parameters<typeof ClaudeSdk.deleteSession>> = [];
-        const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
-          Effect.provide(
-            makeLayerQueryRunner({
-              forkSession:
-                stalled === "getSessionMessages"
-                  ? async () => ({ sessionId: LATE_FORK_SESSION_ID })
-                  : answers === "never"
-                    ? never
-                    : () => {
-                        stalledCall.resolve();
-                        return lateFork.promise;
-                      },
-              getSessionMessages: never,
-              deleteSession: async (...args) => {
-                deleteCalls.push(args);
-                deleted.resolve();
-              },
-            }).pipe(
-              Layer.provide(PortScanner.layerTest),
-              Layer.provide(
-                Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
-              ),
-            ),
-          ),
-        );
+        const runner = yield* ClaudeAgentSdkQueryRunner;
         const forking = yield* runner
           .forkSession({
             sessionId: FORK_SESSION_ID,
@@ -234,8 +210,33 @@ it.effect.each([
           yield* Effect.promise(() => deleted.promise);
         }
         assert.deepEqual(deleteCalls, late ? [[LATE_FORK_SESSION_ID, { dir: "/repo" }]] : []);
-      }),
-    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+      }).pipe(
+        Effect.provide(
+          makeLayerQueryRunner({
+            forkSession:
+              stalled === "getSessionMessages"
+                ? async () => ({ sessionId: LATE_FORK_SESSION_ID })
+                : answers === "never"
+                  ? never
+                  : () => {
+                      stalledCall.resolve();
+                      return lateFork.promise;
+                    },
+            getSessionMessages: never,
+            deleteSession: async (...args) => {
+              deleteCalls.push(args);
+              deleted.resolve();
+            },
+          }).pipe(
+            Layer.provide(PortScanner.layerTest),
+            Layer.provide(
+              Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
+            ),
+          ),
+        ),
+      ),
+    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+  },
 );
 
 it.effect.each([

@@ -41,6 +41,7 @@ import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as KeepAwake from "./background/KeepAwake.ts";
 import { saveUptime } from "./environment/alwaysOn.ts";
 import * as ServerConfig from "./config.ts";
+import * as ServerVersionPolicy from "./versionPolicy.ts";
 import packageJson from "../package.json" with { type: "json" };
 import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -108,6 +109,8 @@ import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderS
 import * as OpenCodeRuntime from "@onicode/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@onicode/provider-opencode/server/OpenCodeServerLedger";
 import * as ProviderHostLive from "./provider/ProviderHostLive.ts";
+import * as PoolHealthTracker from "./provider/PoolHealthTracker.ts";
+import * as ProviderPoolResetSniper from "./provider/ProviderPoolResetSniper.ts";
 import * as ProviderPoolRouter from "./provider/ProviderPoolRouter.ts";
 import * as ProviderAutoUpdate from "./provider/ProviderAutoUpdate.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
@@ -120,8 +123,6 @@ import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts"
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import { sourceControlDefinitions } from "./sourceControl/sourceControlDefinitions.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
-import * as SecretCheck from "./secrets/SecretCheck.ts";
-import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
@@ -643,6 +644,56 @@ const layerScheduledTaskReconcileGate = Layer.effect(
   }),
 ).pipe(Layer.provide(layerReconcileGateSlot));
 
+class McpOAuthSyncCoordinatorSlot extends Context.Service<
+  McpOAuthSyncCoordinatorSlot,
+  Deferred.Deferred<McpClientOAuth.McpOAuthSyncCoordinatorShape>
+>()("onicode/server/McpOAuthSyncCoordinatorSlot") {}
+
+const layerMcpOAuthSyncCoordinatorSlot = Layer.effect(
+  McpOAuthSyncCoordinatorSlot,
+  Deferred.make<McpClientOAuth.McpOAuthSyncCoordinatorShape>(),
+);
+
+const layerMcpOAuthSyncCoordinator = Layer.effect(
+  McpClientOAuth.McpOAuthSyncCoordinator,
+  Effect.gen(function* () {
+    const slot = yield* McpOAuthSyncCoordinatorSlot;
+    const withCoordinator = <A>(
+      fallback: A,
+      run: (coord: McpClientOAuth.McpOAuthSyncCoordinatorShape) => Effect.Effect<A>,
+    ): Effect.Effect<A> =>
+      Deferred.poll(slot).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.succeed(fallback),
+            onSome: (ready) => Effect.flatMap(ready, run),
+          }),
+        ),
+      );
+    return McpClientOAuth.McpOAuthSyncCoordinator.of({
+      shouldArmBackgroundRefresh: Effect.fn(
+        "McpClientOAuth.McpOAuthSyncCoordinator.shouldArmBackgroundRefresh",
+      )((secretKey) =>
+        withCoordinator(true, (coord) => coord.shouldArmBackgroundRefresh(secretKey)),
+      ),
+      beforeOnDemandRefresh: Effect.fn(
+        "McpClientOAuth.McpOAuthSyncCoordinator.beforeOnDemandRefresh",
+      )((input) =>
+        withCoordinator("allow" as const, (coord) => coord.beforeOnDemandRefresh(input)),
+      ),
+      onGrantRefreshed: Effect.fn("McpClientOAuth.McpOAuthSyncCoordinator.onGrantRefreshed")(
+        (secretKey, tookOver) =>
+          withCoordinator(undefined, (coord) => coord.onGrantRefreshed(secretKey, tookOver)),
+      ),
+      allowForgetOnRejectedRefresh: Effect.fn(
+        "McpClientOAuth.McpOAuthSyncCoordinator.allowForgetOnRejectedRefresh",
+      )((secretKey) =>
+        withCoordinator(true, (coord) => coord.allowForgetOnRejectedRefresh(secretKey)),
+      ),
+    });
+  }),
+).pipe(Layer.provide(layerMcpOAuthSyncCoordinatorSlot));
+
 const layerProfileSync = ProfileSyncService.layer.pipe(
   Layer.provide(ProfileCrypto.layer),
   Layer.provide(ProfileLedger.layer),
@@ -686,7 +737,7 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
     yield* skillChanges.pipe(
       Stream.runForEach(() =>
         Effect.gen(function* () {
-          if (!(yield* profileSync.isActive)) return;
+          const active = yield* profileSync.isActive;
           const exported = yield* skillStore.exportSyncableSkills().pipe(
             Effect.asSome,
             Effect.catch((error) =>
@@ -695,6 +746,20 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
               ),
             ),
           );
+          if (!active) {
+            // Keep baseline synchronized while standalone so pre-join local removals never turn
+            // into spurious tombstones once the machine joins a profile. Projection echoes while
+            // active are filtered per-item by content hash inside publishLocalSkillChange.
+            if (Option.isSome(exported)) {
+              knownSkillSlugs.clear();
+              knownSkillHashes.clear();
+              for (const s of exported.value) {
+                knownSkillSlugs.add(s.slug);
+                knownSkillHashes.set(s.slug, s.contentHash);
+              }
+            }
+            return;
+          }
           if (Option.isNone(exported)) {
             yield* profileSync
               .publishLocalSkillChange({
@@ -783,8 +848,24 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
     yield* environmentTheme.streamChanges.pipe(
       Stream.runForEach(() =>
         Effect.gen(function* () {
-          if (!(yield* profileSync.isActive)) return;
+          const active = yield* profileSync.isActive;
           const exported = yield* environmentTheme.exportSyncableThemes();
+          if (!active) {
+            // Keep baseline synchronized while standalone so pre-join local theme removals never
+            // emit spurious tombstones after joining a profile. Projection echoes while active
+            // are filtered per-item by content hash inside publishLocalThemeChange.
+            knownThemeIds.clear();
+            knownThemeDigests.clear();
+            knownThemeHasCss.clear();
+            knownThemeHasBg.clear();
+            for (const item of exported) {
+              knownThemeIds.add(item.themeId);
+              knownThemeDigests.set(item.themeId, themeSyncDigest(item));
+              if (item.css !== undefined && item.css.length > 0) knownThemeHasCss.add(item.themeId);
+              if (item.background !== undefined) knownThemeHasBg.add(item.themeId);
+            }
+            return;
+          }
           const currentIds = new Set(exported.map((t) => t.themeId));
           for (const item of exported) {
             const digest = themeSyncDigest(item);
@@ -868,6 +949,16 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
       Effect.asVoid,
       Effect.forkScoped,
     );
+
+    // Keep member/<self>/self origins and capabilities fresh as Tailscale/LAN interfaces change.
+    yield* Effect.sleep(Duration.seconds(5)).pipe(
+      Effect.andThen(
+        profileSync
+          .refreshSelfOrigins({ fullResolve: true })
+          .pipe(Effect.ignore, Effect.repeat(Schedule.spaced(Duration.seconds(30))), Effect.asVoid),
+      ),
+      Effect.forkScoped,
+    );
   }),
 );
 
@@ -882,12 +973,21 @@ const layerProfileSyncRuntime = Layer.mergeAll(
   ).pipe(
     Layer.provide(ProfileSyncService.makeReconcileGateLayer.pipe(Layer.provide(layerProfileSync))),
   ),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const slot = yield* McpOAuthSyncCoordinatorSlot;
+      const sync = yield* ProfileSyncService.ProfileSyncService;
+      const coordinator = yield* sync.getMcpOAuthCoordinator();
+      yield* Deferred.succeed(slot, coordinator).pipe(Effect.asVoid);
+    }),
+  ).pipe(Layer.provide(layerProfileSync)),
   layerProfileSyncWatchers.pipe(Layer.provide(layerProfileSync)),
 ).pipe(
   Layer.provide(PeerLinks.layer),
   Layer.provide(IssueTrackerBindings.layer),
   Layer.provide(AgentInstructions.layer),
   Layer.provide(layerReconcileGateSlot),
+  Layer.provide(layerMcpOAuthSyncCoordinatorSlot),
 );
 
 const layerPlugins = PluginService.layerInstructionRuleSource.pipe(
@@ -1092,7 +1192,13 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
   Layer.provide(OniProjectFileLoader.layer),
 );
 
+const layerServerVersionPolicy = ServerVersionPolicy.layer.pipe(
+  Layer.provide(ManagedPolicy.layer),
+  Layer.provide(layerDesktopTelemetryReceiver),
+);
+
 const layerServerEnvironment = ServerEnvironment.layer.pipe(
+  Layer.provide(layerServerVersionPolicy),
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(layerServerSettings),
 );
@@ -1319,6 +1425,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(PushDevices.layer),
   ),
   ProviderUsageLimitsIngestion.layer,
+  ProviderPoolResetSniper.layer,
   layerProviderInstallationRefresh,
   layerProviderHostPathRefresh,
   ProviderInstallation.layer,
@@ -1333,14 +1440,14 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       ProviderPoolRouter.layer.pipe(Layer.provide(ProviderHostLive.layer)),
     ),
   ),
-  Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(PoolHealthTracker.layer, layerTaskFolders, LayoutCommandApprovalWrites.layer),
+  ),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.
   Layer.provideMerge(
     Layer.mergeAll(ProjectStore.layer, ThreadSearch.layer, PendingSettleScripts.layer),
   ),
-  Layer.provideMerge(SecretCheck.layer),
-  Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(EnvironmentTheme.layer),
   // Installed plugins (their servers and copies for sessions, their rules for instructions).
@@ -1440,6 +1547,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerRepositoryIdentityResolver),
   Layer.provideMerge(CodexManagedTokenBroker.layer),
   Layer.provideMerge(layerServerEnvironment),
+  Layer.provideMerge(layerServerVersionPolicy),
   // Agent sign-ins: begun over HTTP, answered over WebSocket, one instance for both.
   Layer.provideMerge(McpOAuth.layer),
   Layer.provideMerge(layerAuth),
@@ -1504,7 +1612,9 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     ServerHttp.layerProfileSyncRoute,
+    ServerHttp.layerProfileSyncPersistentRoute,
     ServerHttp.layerProfilePipeRoute,
+    ServerHttp.layerProfileSyncVouchExchangeRoute,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
@@ -1608,11 +1718,7 @@ const layerMakeRoutes = Layer.mergeAll(
         ),
       ),
     ),
-    Layer.provide(
-      OpenRouterSignIn.layer.pipe(
-        Layer.provideMerge(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
-      ),
-    ),
+    Layer.provide(OpenRouterSignIn.layer.pipe(Layer.provideMerge(CloudSpeech.layer))),
     Layer.provide(layerServerSettings),
     Layer.provide(PreviewAutomationBroker.layer),
     Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
@@ -1784,7 +1890,12 @@ const layerMakeServer = Layer.unwrap(
       // Code mode's connections to the user's MCP servers: the runtime above primes them, and they
       // sign in with Onicode's OAuth client below.
       Layer.provideMerge(UpstreamMcpPool.layer.pipe(Layer.provideMerge(UpstreamMcpTypings.layer))),
-      Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+      Layer.provideMerge(
+        McpClientOAuth.layer.pipe(
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(layerMcpOAuthSyncCoordinator),
+        ),
+      ),
       Layer.provideMerge(AgentMcpServers.layer),
       Layer.provideMerge(RepositoryMcpServers.layer.pipe(Layer.provide(layerServerSettings))),
       Layer.provideMerge(McpServerIcons.layer),

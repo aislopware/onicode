@@ -185,12 +185,9 @@ export function applyServerConfigProjection(
       const carriedSources = Option.isSome(current)
         ? current.value.config.usageLimitSources
         : undefined;
-      // A server without the event would never clear carried pressure.
-      const heldPressure = Option.isSome(current) ? current.value.config.hostPressure : undefined;
-      const carriedPressure =
-        heldPressure !== undefined && event.config.environment.capabilities.hostPressure === true
-          ? heldPressure
-          : undefined;
+      const carriedPressure = Option.isSome(current)
+        ? current.value.config.hostPressure
+        : undefined;
       const config: ServerConfig = {
         ...event.config,
         providers: withHeldProviderCatalogs(

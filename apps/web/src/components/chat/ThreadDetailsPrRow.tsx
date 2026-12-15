@@ -136,10 +136,7 @@ export function ThreadDetailsPrRow({
   // Select query parts because polling rebuilds unchanged results.
   const detailData = useEnvironmentQuerySelector(detailAtom, selectEnvironmentQueryData);
   const detailQuery = useEnvironmentQueryRefresh(detailAtom);
-  const supportsChecks = useServerConfig(
-    environmentId,
-    (config) => config?.environment.capabilities.pullRequestChecks === true,
-  );
+  const supportsChecks = useServerConfig(environmentId, (config) => config != null);
   const checksAtom =
     supportsChecks && reference !== null && detailData !== null
       ? pullRequestEnvironment.checks({ environmentId, input: reference })

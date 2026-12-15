@@ -32,14 +32,29 @@ const FOCUSED_UNREADABLE_FRAME = `function () {
 }`;
 
 /** Electron runs editing commands only for CDP keys; exclude clipboard commands to preserve the user's clipboard. */
-const EDITING_COMMANDS = new Set(["selectAll", "undo", "redo"]);
+type EditingCommand = "selectAll" | "undo" | "redo";
+
+const EDITING_COMMANDS: ReadonlyMap<unknown, EditingCommand> = new Map([
+  ["selectAll", "selectAll"],
+  ["undo", "undo"],
+  ["redo", "redo"],
+]);
+
+const EDITING_COMMAND_LITERALS: Record<EditingCommand, string> = {
+  selectAll: '"selectAll"',
+  undo: '"undo"',
+  redo: '"redo"',
+};
 
 /** The queued key's keydown watch, read once its key events have reached the page. */
 const KEY_DOWN = "globalThis.__oniPreviewKeyDown";
 
-const editingCommands = (params: Record<string, unknown>) =>
+const editingCommands = (params: Record<string, unknown>): Array<EditingCommand> | undefined =>
   Array.isArray(params["commands"])
-    ? params["commands"].filter((command) => EDITING_COMMANDS.has(command))
+    ? params["commands"].flatMap((command) => {
+        const canonical = EDITING_COMMANDS.get(command);
+        return canonical === undefined ? [] : [canonical];
+      })
     : undefined;
 
 const CROSS_SITE_FOCUS_MESSAGE =
@@ -534,12 +549,13 @@ const sendKeyCommand = async (
         throw error;
       }
       // Runs after the page handles the keys, so the reply also waits for them.
+      const commandList = `[${commands.map((name) => EDITING_COMMAND_LITERALS[name]).join(",")}]`;
       await callOnDocument(
         debuggee,
         commands.length === 0
           ? "function () { return 0; }"
           : `function () { if (${release}?.event?.defaultPrevented) return 0; const doc = (${FOCUSED_DOCUMENT}).call(this);
-              for (const name of ${JSON.stringify(commands)}) doc?.execCommand(name); return 0; }`,
+              for (const name of ${commandList}) doc?.execCommand(name); return 0; }`,
         document,
       );
       return {};

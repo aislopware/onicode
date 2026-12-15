@@ -30,15 +30,25 @@ export function useConnectionDiagnosis(
     useAtomValue(environmentCatalog.stateAtom(environmentId)),
     () => AVAILABLE_CONNECTION_STATE,
   );
-  if (presentation === null || !presentation.entry.enabled) return { diagnosis: null, state };
+  if (presentation === null) return { diagnosis: null, state };
   const phase = presentation.connection.phase;
-  if (phase === "connected" || phase === "unsupported") return { diagnosis: null, state };
+  const isBlockedVersionMismatch =
+    phase === "unsupported" && presentation.connection.versionMismatch !== undefined;
+  if (
+    !isBlockedVersionMismatch &&
+    (!presentation.entry.enabled || phase === "connected" || phase === "unsupported")
+  ) {
+    return { diagnosis: null, state };
+  }
   const diagnosis = presentConnectionDiagnosis(
     {
       hostLabel: presentation.entry.target.label,
       state,
       clientVersion: Constants.expoConfig?.version,
-      serverVersion: presentation.serverConfig?.environment.serverVersion,
+      serverVersion:
+        presentation.connection.versionMismatch?.serverVersion ??
+        presentation.serverConfig?.environment.serverVersion,
+      versionMismatch: presentation.connection.versionMismatch,
       primary: presentation.entry.target._tag === "PrimaryConnectionTarget",
     },
     messages,

@@ -19,10 +19,7 @@ import { normalizeSearchText } from "~/lib/utils";
 
 export const FLEET_CLIENT_NODE_ID = "client";
 
-export type FleetOutgoingOffReason =
-  | { readonly kind: "policy"; readonly message: string }
-  | { readonly kind: "unsupported" }
-  | { readonly kind: "legacy-labs" };
+export type FleetOutgoingOffReason = { readonly kind: "policy"; readonly message: string };
 
 /** Why a connected environment does not offer linked environments, or null when enabled or unknown. */
 export function resolveOutgoingOffReason(
@@ -37,12 +34,6 @@ export function resolveOutgoingOffReason(
   const policyDenial = managedCapabilityDenial(config.managedPolicy, "linkedEnvironments", resolve);
   if (policyDenial !== undefined) {
     return { kind: "policy", message: policyDenial };
-  }
-  if (config.environment.capabilities.peerLinks !== true) {
-    return { kind: "unsupported" };
-  }
-  if (config.settings?.linkedEnvironmentsEnabled === false) {
-    return { kind: "legacy-labs" };
   }
   return null;
 }
@@ -311,11 +302,11 @@ export function fleetTwoWayLinks(graph: FleetGraph): ReadonlyMap<string, FleetTw
 export const fleetDrawnLinkId = (pairs: ReadonlyMap<string, FleetTwoWayLink>, edgeId: string) =>
   pairs.get(edgeId)?.forward.id ?? edgeId;
 
-/** Worst first: expired, failing, not answering, expiring soon, fine. */
+/** Worst first: expired, version mismatch / failing, not answering, expiring soon, fine. */
 export const linkTroubleRank = (health: PeerLinkHealth) =>
   health.kind === "expired"
     ? 0
-    : health.kind === "failing"
+    : health.kind === "version_mismatch" || health.kind === "failing"
       ? 1
       : health.kind === "unreachable"
         ? 2

@@ -22,6 +22,7 @@ import { vi } from "vite-plus/test";
 
 import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
 import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import {
@@ -34,7 +35,6 @@ import {
   readLatestMessages,
   resolveProject,
   threadCommand,
-  ThreadToolFailedError,
   ThreadToolSessionConnector,
   type ThreadTools,
   waitForRun,
@@ -43,164 +43,145 @@ import {
 const provideToolSession = (call: McpToolSession["call"]) =>
   Effect.provideService(ThreadToolSessionConnector, () => Effect.succeed({ call }));
 
+const acquireOwnedServer = Effect.fn("thread.test.acquireOwnedServer")(function* (
+  statePath: string,
+) {
+  const path = yield* Path.Path;
+  // A live server creates and migrates its SQLite database before holding the ownership lock.
+  yield* Effect.void.pipe(
+    Effect.provide(
+      SqlitePersistence.layerFromPath(path.join(path.dirname(statePath), "statev2.sqlite")),
+    ),
+  );
+  yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
+    Effect.provide(ProcessRunner.layer),
+  );
+});
+
 const threadId = ThreadId.make("thread-1");
 const runId = RunId.make("run-1");
 
-it.effect.each([
-  {
-    server: "current",
-    calls: [
+it.effect("list includes delegated threads and leaves out subagents", () =>
+  Effect.gen(function* () {
+    const calls = [
       { includeSubagents: false, includeDelegated: true, cursor: 0 },
       { includeSubagents: false, includeDelegated: true, cursor: 2 },
-    ],
-  },
-  ...(["older", "older (tool error)"] as const).map((server) => ({
-    // It refuses `includeDelegated` and lists subagents, which the CLI leaves out.
-    server,
-    calls: [
-      { includeSubagents: false, includeDelegated: true, cursor: 0 },
-      { includeSubagents: true, includeDelegated: undefined, cursor: 0 },
-      { includeSubagents: true, includeDelegated: undefined, cursor: 2 },
-    ] as const,
-  })),
-] as const)(
-  "list includes delegated threads; the $server server leaves out subagents",
-  ({ server, calls }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-thread-list-" });
-      const statePath = path.join(baseDir, "userdata", "server-runtime.json");
-      yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
-        Effect.provide(ProcessRunner.layer),
-      );
-      yield* persistServerRuntimeState({
-        path: statePath,
-        state: {
-          ...(yield* makePersistedServerRuntimeState({
-            config: { host: "127.0.0.1", dev: false },
-            port: 3_773,
-          })),
-          ownerId: "test-owner",
-        },
-      });
-      const projectId = ProjectId.make("project-1");
-      const item = (id: string) => ({
-        threadId: id,
-        projectId,
-        title: id,
-        createdBy: "user",
-        creationSource: "web",
-        status: "idle",
-        latestRunId: null,
-        providerInstanceId: "codex",
-        model: "test",
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        linkedPullRequest: null,
-        settled: false,
-        settledAt: null,
-        snoozed: false,
-        snoozedUntil: null,
-        parentThreadId: null,
-        relationshipToParent: null,
-        itemCount: 0,
-        createdAt: "2026-01-01T00:00:00.000Z",
-        updatedAt: "2026-01-01T00:00:00.000Z",
-      });
-      const root = item("root");
-      const delegated = {
-        ...item("delegated"),
-        delegatedFrom: { environmentId: "env-1", threadId: "remote", title: "Remote" },
-      };
-      const subagent = {
-        ...item("child"),
-        parentThreadId: "root",
-        relationshipToParent: "subagent",
-      };
-      const delegatedLater = { ...delegated, threadId: "delegated-later" };
-      const listCalls: Array<Record<string, unknown>> = [];
-      yield* Command.runWith(threadCommand, { version: "0.0.0" })([
-        "list",
-        "--project",
-        projectId,
-        "--json",
-        "--base-dir",
-        baseDir,
-      ]).pipe(
-        provideToolSession((tool, args) => {
-          if (tool === "oni_project_list")
-            return Effect.succeed({
-              structuredContent: {
-                projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
-                nextCursor: null,
-              },
-            });
-          if (tool === "oni_thread_list") {
-            listCalls.push(args);
-            if (server === "older (tool error)" && "includeDelegated" in args)
-              return Effect.succeed({
-                isError: true,
-                content: [
-                  {
-                    type: "text",
-                    text: 'Unknown argument "includeDelegated". Accepted arguments: projectId, cursor.',
-                  },
-                ],
-              });
-            if (server === "older" && "includeDelegated" in args)
-              return Effect.fail(
-                new McpBridge.AcpMcpBridgeError({
-                  message:
-                    'Onicode MCP tools/call failed: {"code":-32602,"message":"Unknown argument \\"includeDelegated\\"."}',
-                }),
-              );
-            const all = args.includeSubagents
-              ? [root, subagent, delegated, delegatedLater]
-              : args.includeDelegated
-                ? [root, delegated, delegatedLater]
-                : [root];
-            const cursor = Number(args.cursor);
-            return Effect.succeed({
-              structuredContent: {
-                projectId,
-                currentThreadId: null,
-                threads: all.slice(cursor, cursor + 2),
-                nextCursor: cursor + 2 < all.length ? cursor + 2 : null,
-                total: all.length,
-              },
-            });
-          }
-          return Effect.die(`unexpected ${tool} call`);
-        }),
-      );
-      const listed = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as Array<{
-        threadId: string;
-      }>;
-      assert.deepStrictEqual(
-        listed.map((entry) => entry.threadId),
-        ["root", "delegated", "delegated-later"],
-      );
-      // On a current server, pages hold only rows the CLI shows: subagents never cost a page.
-      assert.deepStrictEqual(
-        listCalls.map(({ includeSubagents, includeDelegated, cursor }) => ({
-          includeSubagents,
-          includeDelegated,
-          cursor,
+    ] as const;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-thread-list-" });
+    const statePath = path.join(baseDir, "userdata", "server-runtime.json");
+    yield* acquireOwnedServer(statePath);
+    yield* persistServerRuntimeState({
+      path: statePath,
+      state: {
+        ...(yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", dev: false },
+          port: 3_773,
         })),
-        [...calls],
-      );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          NetService.layer,
-          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ONICODE_PORT: "3773" } })),
-        ),
+        ownerId: "test-owner",
+      },
+    });
+    const projectId = ProjectId.make("project-1");
+    const item = (id: string) => ({
+      threadId: id,
+      projectId,
+      title: id,
+      createdBy: "user",
+      creationSource: "web",
+      status: "idle",
+      latestRunId: null,
+      providerInstanceId: "codex",
+      model: "test",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      linkedPullRequest: null,
+      settled: false,
+      settledAt: null,
+      snoozed: false,
+      snoozedUntil: null,
+      parentThreadId: null,
+      relationshipToParent: null,
+      itemCount: 0,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const root = item("root");
+    const delegated = {
+      ...item("delegated"),
+      delegatedFrom: { environmentId: "env-1", threadId: "remote", title: "Remote" },
+    };
+    const subagent = {
+      ...item("child"),
+      parentThreadId: "root",
+      relationshipToParent: "subagent",
+    };
+    const delegatedLater = { ...delegated, threadId: "delegated-later" };
+    const listCalls: Array<Record<string, unknown>> = [];
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "list",
+      "--project",
+      projectId,
+      "--json",
+      "--base-dir",
+      baseDir,
+    ]).pipe(
+      provideToolSession((tool, args) => {
+        if (tool === "oni_project_list")
+          return Effect.succeed({
+            structuredContent: {
+              projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
+              nextCursor: null,
+            },
+          });
+        if (tool === "oni_thread_list") {
+          listCalls.push(args);
+          const all = args.includeSubagents
+            ? [root, subagent, delegated, delegatedLater]
+            : args.includeDelegated
+              ? [root, delegated, delegatedLater]
+              : [root];
+          const cursor = Number(args.cursor);
+          return Effect.succeed({
+            structuredContent: {
+              projectId,
+              currentThreadId: null,
+              threads: all.slice(cursor, cursor + 2),
+              nextCursor: cursor + 2 < all.length ? cursor + 2 : null,
+              total: all.length,
+            },
+          });
+        }
+        return Effect.die(`unexpected ${tool} call`);
+      }),
+    );
+    const listed = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as Array<{
+      threadId: string;
+    }>;
+    assert.deepStrictEqual(
+      listed.map((entry) => entry.threadId),
+      ["root", "delegated", "delegated-later"],
+    );
+    // On a current server, pages hold only rows the CLI shows: subagents never cost a page.
+    assert.deepStrictEqual(
+      listCalls.map(({ includeSubagents, includeDelegated, cursor }) => ({
+        includeSubagents,
+        includeDelegated,
+        cursor,
+      })),
+      [...calls],
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ONICODE_PORT: "3773" } })),
       ),
     ),
+  ),
 );
 
 it.effect("list shows that a thread is waiting for an answer, not only that it is running", () =>
@@ -209,9 +190,7 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-thread-list-" });
     const statePath = path.join(baseDir, "userdata", "server-runtime.json");
-    yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
-      Effect.provide(ProcessRunner.layer),
-    );
+    yield* acquireOwnedServer(statePath);
     yield* persistServerRuntimeState({
       path: statePath,
       state: {
@@ -298,9 +277,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-thread-send-" });
     const statePath = path.join(baseDir, "userdata", "server-runtime.json");
-    yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
-      Effect.provide(ProcessRunner.layer),
-    );
+    yield* acquireOwnedServer(statePath);
     yield* persistServerRuntimeState({
       path: statePath,
       state: {
@@ -717,9 +694,7 @@ it.effect(
         { id: ProjectId.make("~/literal-id"), title: "Exact id", workspaceRoot: cwd },
       ];
       const statePath = path.join(baseDir, "userdata", "server-runtime.json");
-      yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
-        Effect.provide(ProcessRunner.layer),
-      );
+      yield* acquireOwnedServer(statePath);
       yield* persistServerRuntimeState({
         path: statePath,
         state: {
@@ -1129,9 +1104,7 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-thread-configure-" });
     const statePath = path.join(baseDir, "userdata", "server-runtime.json");
-    yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
-      Effect.provide(ProcessRunner.layer),
-    );
+    yield* acquireOwnedServer(statePath);
     yield* persistServerRuntimeState({
       path: statePath,
       state: {
@@ -1264,41 +1237,6 @@ const timelineTools = (types: ReadonlyArray<string>) => {
 };
 
 const tail = (tools: number) => [...Array<string>(tools).fill("tool_call"), "assistant_message"];
-
-it.effect("show reads a short thread from a server that refuses afterPosition -1", () =>
-  Effect.gen(function* () {
-    const items = [
-      { position: 0, itemId: "question", type: "user_message" },
-      { position: 1, itemId: "answer", type: "assistant_message" },
-    ];
-    const call = ((_tool: string, input: unknown) => {
-      const args = input as { readonly afterPosition?: number; readonly limit: number };
-      if (args.afterPosition === -1)
-        return Effect.fail(
-          new ThreadToolFailedError({
-            tool: "oni_thread_read",
-            detail: `The server refused the arguments: Invalid parameters for tool 'oni_thread_read': Expected a value greater than or equal to 0 at ["afterPosition"]`,
-          }),
-        );
-      // Such a server reads from the start without a position.
-      const from = (args.afterPosition ?? -1) + 1;
-      const page = items.slice(from, from + args.limit);
-      return Effect.succeed({
-        thread: { itemCount: items.length },
-        items: page,
-        nextPosition: page.at(-1)?.position ?? null,
-        hasMore: from + args.limit < items.length,
-      });
-    }) as ThreadTools["call"];
-
-    const { messages } = yield* readLatestMessages({ call }, threadId, 10);
-
-    assert.deepStrictEqual(
-      messages.map((item) => item.itemId),
-      ["question", "answer"],
-    );
-  }),
-);
 
 it.effect("show reads the end of a long thread, not its whole history", () =>
   Effect.gen(function* () {

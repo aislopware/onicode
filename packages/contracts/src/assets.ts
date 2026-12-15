@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import {
+  AssetImageDimensions,
+  NonNegativeInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./baseSchemas.ts";
 import {
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
@@ -85,12 +91,6 @@ export const AssetCreateUrlInput = Schema.Struct({
   resource: AssetResource,
 });
 export type AssetCreateUrlInput = typeof AssetCreateUrlInput.Type;
-
-export const AssetImageDimensions = Schema.Struct({
-  width: NonNegativeInt.check(Schema.isGreaterThanOrEqualTo(1)),
-  height: NonNegativeInt.check(Schema.isGreaterThanOrEqualTo(1)),
-});
-export type AssetImageDimensions = typeof AssetImageDimensions.Type;
 
 export const AssetCreateUrlResult = Schema.Struct({
   // Signed tokens base64url-encode up to three 4,096-code-unit UTF-8 paths plus signature and filename.
