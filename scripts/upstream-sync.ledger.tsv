@@ -9708,3 +9708,4 @@ d78904d879	take	Keep Windows drive paths as text on Linux hosts (classic RN kept
 e305ce735b	take	Load onicode session MCP server eagerly on Antigravity 1.5.26+ preserving plugin alwaysLoad split
 9da28e7dff	take	Localize PR changed file and diff counts using Onicode cached formatDiffCount
 7a10ddfcba	take	fix(web): honor PNG cICP color space over an earlier iCCP chunk when detecting Display P3 (#56013)
+3efc7fdc7d	take	fix(web): pasting a Markdown list that ends with a newline into a list item adds every item (#56017)
