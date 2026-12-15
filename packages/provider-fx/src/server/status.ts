@@ -17,12 +17,13 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
+  FX_DEFAULT_EFFORT_LEVELS,
   FX_DEFAULT_MODEL_SLUG,
   FX_DRIVER_KIND,
-  FX_EFFORT_OPTION_DESCRIPTOR,
   FX_FULL_ACCESS_MODE_ID,
   FX_SUPPORTED_RUNTIME_MODES,
   type FxModelChoice,
+  fxEffortOptionDescriptor,
   fxModelSlug,
 } from "./acpSupport.ts";
 import {
@@ -47,9 +48,13 @@ const fxPresentation = (fullAccess: boolean) => ({
     ? [...FX_SUPPORTED_RUNTIME_MODES, "full-access" as const]
     : FX_SUPPORTED_RUNTIME_MODES,
 });
-const FX_MODEL_CAPABILITIES = createModelCapabilities({
-  optionDescriptors: [FX_EFFORT_OPTION_DESCRIPTOR],
-});
+const fxModelCapabilities = (efforts: ReadonlyArray<string> = FX_DEFAULT_EFFORT_LEVELS) => {
+  const effort = fxEffortOptionDescriptor(efforts);
+  return createModelCapabilities({
+    optionDescriptors: effort === undefined ? [] : [effort],
+  });
+};
+const FX_MODEL_CAPABILITIES = fxModelCapabilities();
 
 /** fx's built-in backends, in the order its `provider` option lists them. */
 const FX_BUILT_IN_BACKENDS = [
@@ -59,6 +64,13 @@ const FX_BUILT_IN_BACKENDS = [
   { id: "grok", name: "Grok subscription", login: "fx login grok" },
 ] as const;
 
+interface FxListedModel {
+  readonly id: string;
+  readonly name: string;
+  /** Undefined when `fx models --json` omitted per-model effort levels (older fx). */
+  readonly efforts: ReadonlyArray<string> | undefined;
+}
+
 /** What `fx status` and `fx models` report for one backend. */
 interface FxBackendProbe {
   readonly id: string;
@@ -66,7 +78,7 @@ interface FxBackendProbe {
   /** Undefined when its status could not be read. */
   readonly signedIn: boolean | undefined;
   readonly signInHint: string;
-  readonly models: ReadonlyArray<string> | undefined;
+  readonly models: ReadonlyArray<FxListedModel> | undefined;
   /** `fx models` reported more ids than it listed. */
   readonly cut: boolean;
 }
@@ -99,12 +111,12 @@ const fxModels = (
       ...backends.flatMap((backend) =>
         backend.signedIn === false
           ? []
-          : [...new Set(backend.models)].map((id) => ({
-              slug: fxModelSlug(backend.id, id),
-              name: id,
+          : (backend.models ?? []).map((model) => ({
+              slug: fxModelSlug(backend.id, model.id),
+              name: model.name,
               subProvider: backend.name,
               isCustom: false,
-              capabilities: FX_MODEL_CAPABILITIES,
+              capabilities: fxModelCapabilities(model.efforts),
             })),
       ),
     ],
@@ -225,9 +237,40 @@ const FxStatus = Schema.fromJsonString(
 const decodeFxStatus = Schema.decodeUnknownOption(FxStatus);
 // fx 0.0.17 lists every model with no flag to ask for more, but `more_count` says when `ids` was cut.
 const FxModels = Schema.fromJsonString(
-  Schema.Struct({ ids: Schema.Array(Schema.String), more_count: Schema.optional(Schema.Number) }),
+  Schema.Struct({
+    ids: Schema.Array(Schema.String),
+    more_count: Schema.optional(Schema.Number),
+    models: Schema.optional(
+      Schema.NullOr(
+        Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            name: Schema.optional(Schema.NullOr(Schema.String)),
+            efforts: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+          }),
+        ),
+      ),
+    ),
+  }),
 );
 const decodeFxModels = Schema.decodeUnknownOption(FxModels);
+
+const parseFxListedModels = (decoded: typeof FxModels.Type): ReadonlyArray<FxListedModel> => {
+  const metadataById = new Map(
+    (decoded.models ?? []).flatMap((entry) => {
+      const id = nonEmptyTrimmed(entry.id);
+      return id === undefined ? [] : ([[id, entry]] as const);
+    }),
+  );
+  return [...new Set(decoded.ids.flatMap((id) => nonEmptyTrimmed(id) ?? []))].map((id) => {
+    const metadata = metadataById.get(id);
+    return {
+      id,
+      name: nonEmptyTrimmed(metadata?.name ?? undefined) ?? id,
+      efforts: metadata?.efforts ?? undefined,
+    };
+  });
+};
 const FxProfileSettings = Schema.fromJsonString(
   Schema.Struct({
     providers: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
@@ -311,7 +354,7 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
       backend.login === undefined
         ? (nonEmptyTrimmed(status?.auth_help) ?? "fx has no credential for this backend.")
         : `Signed out. Run \`${backend.login}\` on this machine.`,
-    models: listing?.ids.flatMap((id) => nonEmptyTrimmed(id) ?? []),
+    models: listing === undefined ? undefined : parseFxListedModels(listing),
     cut: (listing?.more_count ?? 0) > 0,
   } satisfies FxBackendProbe;
 });
@@ -386,6 +429,10 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
   const defaultBackend = backends.find(
     (backend) => backend.id === fxStatusBackend(status?.model_source),
   );
+  const defaultModelLabel =
+    defaultModel === undefined
+      ? undefined
+      : (defaultBackend?.models?.find((model) => model.id === defaultModel)?.name ?? defaultModel);
   // A ready snapshot replaces the model list, so every backend that may be signed in must have listed.
   const listed = backends.filter((backend) => backend.signedIn !== false);
   const listingFailed =
@@ -426,7 +473,7 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
     settings,
     checkedAt,
     { installed: true, version, auth, ...probe },
-    defaultModel,
+    defaultModelLabel,
     backends,
     status?.modes?.some((mode) => mode.id === FX_FULL_ACCESS_MODE_ID) ?? false,
     defaultBackend?.signedIn === false,
