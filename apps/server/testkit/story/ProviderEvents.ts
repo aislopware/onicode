@@ -1049,7 +1049,7 @@ export const ProviderEvents = {
           (item) =>
             item.runId === turn.runId &&
             item.type === "user_message" &&
-            item.inputIntent === "steer",
+            (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
         );
         if (steer === undefined || steer.type !== "user_message" || steer.runId === null) {
           return yield* new StepFailed({
