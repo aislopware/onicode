@@ -9409,3 +9409,4 @@ cf5f2d06ae	take	Adapted restartBlocksAutoSettlement to preserve getCrashContinua
 0d0dab99e0	take	Ported native subagent restart note deduplication
 3ee43adbec	take	Ported restart skip observability preserving restartContinuationBlocked wrapper, rollbackPending/rolled-back reasons, RecoveryBudget, and crash recovery metrics
 f1f0161e49	take	Adapted sidebar update pill retry gate for single-channel desktop Onicode
+2f73d373b8	take	Ported Antigravity Gemini -h base-rate pricing preserving USAGE_CACHE_SQLITE_FILE_NAME
