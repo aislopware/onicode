@@ -641,7 +641,7 @@ importers:
         version: 7.5.3(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@react-navigation/native-stack':
         specifier: 7.21.2
-        version: 7.21.2(patch_hash=9c599e52aaf2f653faf27e48dd4b11cd99d0b420b5d724e8221787125c518cae)(cb923984971ba5df044a76e3419b4536)
+        version: 7.21.2(patch_hash=9c599e52aaf2f653faf27e48dd4b11cd99d0b420b5d724e8221787125c518cae)(6fa09658e783ef0cd288a185cbab8481)
       '@sentry/react-native':
         specifier: 8.39.0
         version: 8.39.0(df9cdb653a4f855ec59b280b5233bbfa)
@@ -775,8 +775,8 @@ importers:
         specifier: 0.88.2
         version: 0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1)
       react-native-enriched-markdown:
-        specifier: file:deps/react-native-enriched-markdown-1.2.0-oni.38-1d603c82.tgz
-        version: file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-oni.38-1d603c82.tgz(katex@0.19.1)(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        specifier: file:deps/react-native-enriched-markdown-1.2.0-oni.39-89e83df7.tgz
+        version: file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-oni.39-89e83df7.tgz(katex@0.19.1)(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       react-native-gesture-handler:
         specifier: 3.5.1
         version: 3.5.1(patch_hash=171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98)(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
@@ -799,8 +799,8 @@ importers:
         specifier: ~5.11.1
         version: 5.11.1(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       react-native-screens:
-        specifier: file:deps/react-native-screens-5.0.0-oni.65.tgz
-        version: file:apps/mobile/deps/react-native-screens-5.0.0-oni.65.tgz(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        specifier: file:deps/react-native-screens-5.0.0-oni.66.tgz
+        version: file:apps/mobile/deps/react-native-screens-5.0.0-oni.66.tgz(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       react-native-svg:
         specifier: 15.16.2
         version: 15.16.2(patch_hash=07ff2773ed31cb71fe7b5e3309916c6d399ab063b091209575cda856bc9c283e)(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
@@ -11563,9 +11563,9 @@ packages:
   react-is@19.3.1:
     resolution: {integrity: sha512-RRieF6IyxQBkcK6pP8xOHprLTPW6QjRkbGdImtqNme+/hYVwCZkLQLdlZGOhUqXwkS9IEynaGvPJtv6XB/cz0Q==}
 
-  react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-oni.38-1d603c82.tgz:
-    resolution: {integrity: sha512-JdaHUrKBlt3pSIqpinxOr5HjYFbQbw/2InYnInT71whTafIxNFKrKMUzxpx9O/CneyGZnXAau5HvxQas4Wqsmg==, tarball: file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-oni.38-1d603c82.tgz}
-    version: 1.2.0-oni.38
+  react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-oni.39-89e83df7.tgz:
+    resolution: {integrity: sha512-WCZoc/Poqo23MXMumLhiIXACPLl1AwClt8mF0n3J+DNJhXNL5N6ccBG/I9tmfddZ3PUetGBWwpK61MuZbaYCDQ==, tarball: file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-oni.39-89e83df7.tgz}
+    version: 1.2.0-oni.39
     peerDependencies:
       katex: '>=0.16.0'
       react: '*'
@@ -11636,9 +11636,9 @@ packages:
       react: '*'
       react-native: '*'
 
-  react-native-screens@file:apps/mobile/deps/react-native-screens-5.0.0-oni.65.tgz:
-    resolution: {integrity: sha512-i6YSlbyt8cpIrcFQiMvNkuy1xklQaHBTt1JUNL4GWHt3hvCSWj7DmtVmEt7sm9U5gnXtANplrKQMNyAL0rerNw==, tarball: file:apps/mobile/deps/react-native-screens-5.0.0-oni.65.tgz}
-    version: 5.0.0-oni.65
+  react-native-screens@file:apps/mobile/deps/react-native-screens-5.0.0-oni.66.tgz:
+    resolution: {integrity: sha512-YiDsUeazePn90c3BqPcSn+SD7iVIBeicfhxA0NyOnq+9n64UN0l1tl47lk1IGigBWl+HCYCeTLVEIIeVWVcL/Q==, tarball: file:apps/mobile/deps/react-native-screens-5.0.0-oni.66.tgz}
+    version: 5.0.0-oni.66
     peerDependencies:
       react: '*'
       react-native: '*'
@@ -16426,7 +16426,7 @@ snapshots:
       use-latest-callback: 0.2.6(react@19.3.0)
       use-sync-external-store: 1.7.0(react@19.3.0)
 
-  '@react-navigation/native-stack@7.21.2(patch_hash=9c599e52aaf2f653faf27e48dd4b11cd99d0b420b5d724e8221787125c518cae)(cb923984971ba5df044a76e3419b4536)':
+  '@react-navigation/native-stack@7.21.2(patch_hash=9c599e52aaf2f653faf27e48dd4b11cd99d0b420b5d724e8221787125c518cae)(6fa09658e783ef0cd288a185cbab8481)':
     dependencies:
       '@react-navigation/elements': 2.9.47(@react-navigation/native@7.5.3(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-safe-area-context@5.11.1(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@react-navigation/native': 7.5.3(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
@@ -16434,7 +16434,7 @@ snapshots:
       react: 19.3.0
       react-native: 0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1)
       react-native-safe-area-context: 5.11.1(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
-      react-native-screens: file:apps/mobile/deps/react-native-screens-5.0.0-oni.65.tgz(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+      react-native-screens: file:apps/mobile/deps/react-native-screens-5.0.0-oni.66.tgz(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       sf-symbols-typescript: 2.2.0
     transitivePeerDependencies:
       - '@react-native-masked-view/masked-view'
@@ -22071,7 +22071,7 @@ snapshots:
 
   react-is@19.3.1: {}
 
-  react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-oni.38-1d603c82.tgz(katex@0.19.1)(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0):
+  react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-oni.39-89e83df7.tgz(katex@0.19.1)(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0):
     dependencies:
       react: 19.3.0
     optionalDependencies:
@@ -22132,7 +22132,7 @@ snapshots:
       react: 19.3.0
       react-native: 0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1)
 
-  react-native-screens@file:apps/mobile/deps/react-native-screens-5.0.0-oni.65.tgz(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0):
+  react-native-screens@file:apps/mobile/deps/react-native-screens-5.0.0-oni.66.tgz(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0):
     dependencies:
       react: 19.3.0
       react-freeze: 1.0.4(react@19.3.0)
