@@ -9553,3 +9553,4 @@ c02b8e489f	take	feat(github): trace the points each GraphQL query costs (#55618)
 4160e2f381	take	Ported liveCandidatesOnly MCP thread filtering preserving includeDelegated and indexedField active_shell_idx query
 49e47b2195	take	Applied countLineBreaks fast path in Onicode largeFilePreviewRoute.ts and updated fullFileText.test.ts import
 bac3a9d361	take	Adopted extracted scrollToTimelineBoundary with try/finally hold release
+dc229fab2d	take	Ported ThreadWorktreeLookupIndex as Migration 171 and updated ProjectionStore/KnownWorkspaces
