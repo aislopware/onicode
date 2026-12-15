@@ -26,6 +26,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import { makeThreadManagementService } from "../../testkit/WsRpcTestLayers.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -197,26 +198,29 @@ const withService = <A, E>(
               : Effect.sync(() => void stored.delete(name)),
         }),
       ),
-      Layer.mock(ThreadManagementService.ThreadManagementService)({
-        getThreadRecords: () => readRecords(),
-        getLiveThreadRecords: () =>
-          threadDeleted ? Effect.fail(new Error("thread deleted") as never) : readRecords(),
-        dispatch: (command) => {
-          if (command.type === "secret_request.record" && failedRecords > 0) {
-            failedRecords -= 1;
-            return Effect.fail(new Error("orchestrator unavailable") as never);
-          }
-          return Effect.sync(() => {
-            dispatched.push(command);
-            if (options.closedFirst && command.type === "secret_request.record") {
-              secretStatus = "cancelled";
-            } else if (command.type === "secret_request.record" && secretStatus === "pending") {
-              secretStatus = command.secretStatus;
+      Layer.succeed(
+        ThreadManagementService.ThreadManagementService,
+        makeThreadManagementService({
+          getThreadRecords: () => readRecords(),
+          getLiveThreadRecords: () =>
+            threadDeleted ? Effect.fail(new Error("thread deleted") as never) : readRecords(),
+          dispatch: (command) => {
+            if (command.type === "secret_request.record" && failedRecords > 0) {
+              failedRecords -= 1;
+              return Effect.fail(new Error("orchestrator unavailable") as never);
             }
-            return {} as never;
-          });
-        },
-      }),
+            return Effect.sync(() => {
+              dispatched.push(command);
+              if (options.closedFirst && command.type === "secret_request.record") {
+                secretStatus = "cancelled";
+              } else if (command.type === "secret_request.record" && secretStatus === "pending") {
+                secretStatus = command.secretStatus;
+              }
+              return {} as never;
+            });
+          },
+        }),
+      ),
     );
     const layerDependencies = Layer.mergeAll(
       baseLayer,

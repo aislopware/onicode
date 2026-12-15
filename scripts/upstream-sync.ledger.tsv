@@ -9756,3 +9756,4 @@ ef8f9935bc	take	Migrate MCP server tests off mock soup allowlist (dropped retire
 8f4bf760ed	take	Migrate root server tests off allowlist with Onicode WsRpcTestLayers and 20 preserved Onicode tests
 57891c20e0	take	Avoid re-rendering PR tab icons on thread shell updates preserving useServerConfig
 b5d79cfb35	take	Anchor timeline at last user message as images load (mediaSizes wired to classic RN threadActivity, ~/icons preserved)
+acdc69d7a0	take	Migrate remaining server domain and benchmark tests off allowlist preserving 55 Onicode tests and Onicode allowlist entries

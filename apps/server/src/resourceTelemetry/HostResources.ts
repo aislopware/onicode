@@ -56,6 +56,44 @@ export class HostResources extends Context.Service<
   }
 >()("onicode/resourceTelemetry/HostResources") {}
 
+interface HostCpuSample {
+  readonly times: {
+    readonly user: number;
+    readonly nice: number;
+    readonly sys: number;
+    readonly idle: number;
+    readonly irq: number;
+  };
+}
+
+interface HostStatfsSample {
+  readonly blocks: number;
+  readonly bsize: number;
+  readonly bavail: number;
+}
+
+export const HostSystemProbes = Context.Reference<{
+  readonly stat?: (path: string) => Promise<{ readonly dev: number }>;
+  readonly statfs: (path: string) => Promise<HostStatfsSample>;
+  readonly realpath: (path: string) => Promise<string>;
+  readonly cpus: () => ReadonlyArray<HostCpuSample>;
+  readonly totalmem: () => number;
+  readonly freemem: () => number;
+  readonly loadavg: () => ReadonlyArray<number>;
+  readonly availableParallelism: () => number;
+}>("onicode/resourceTelemetry/HostResources/HostSystemProbes", {
+  defaultValue: () => ({
+    stat: (path) => NodeFSP.stat(path),
+    statfs: (path) => NodeFSP.statfs(path),
+    realpath: (path) => NodeFSP.realpath(path),
+    cpus: () => NodeOS.cpus(),
+    totalmem: () => NodeOS.totalmem(),
+    freemem: () => NodeOS.freemem(),
+    loadavg: () => NodeOS.loadavg(),
+    availableParallelism: () => NodeOS.availableParallelism(),
+  }),
+});
+
 // Linux CPU list syntax, as in Cpus_allowed_list: "0-3,8,10-11".
 function parseCpuList(list: string): ReadonlySet<number> | null {
   const cpus = new Set<number>();
@@ -83,8 +121,8 @@ function pinnedCpu(stat: string, allowed: ReadonlySet<number>) {
   return cpu.count > 0 ? cpu : null;
 }
 
-function readCpu() {
-  const cpus = NodeOS.cpus();
+function readCpu(getCpus: () => ReadonlyArray<HostCpuSample>) {
+  const cpus = getCpus();
   const cpu = cpus.reduce(
     (sum, { times }) => ({
       idle: sum.idle + times.idle,
@@ -675,6 +713,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const agentScope = yield* AgentScope.AgentScope;
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
+  const probes = yield* HostSystemProbes;
   const config = yield* Config.ServerConfig;
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
@@ -721,7 +760,8 @@ const make = Effect.fn("makeHostResources")(function* () {
           )
         : null;
     const cpu =
-      (allowedCpus ? pinnedCpu(yield* readFile("/proc/stat"), allowedCpus) : null) ?? readCpu();
+      (allowedCpus ? pinnedCpu(yield* readFile("/proc/stat"), allowedCpus) : null) ??
+      readCpu(probes.cpus);
     const ancestors = new Map<string, CpuLimit>();
     if (cgroup !== null && options?.ancestors) {
       for (
@@ -783,7 +823,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     const devices = yield* Effect.forEach(
       directories,
       (directory) =>
-        onceInFlight(`stat:${directory}`, () => NodeFSP.stat(directory)).pipe(
+        onceInFlight(`stat:${directory}`, () => (probes.stat ?? NodeFSP.stat)(directory)).pipe(
           Effect.map((stats) => [stats?.dev, directory] as const),
         ),
       { concurrency: 8 },
@@ -850,7 +890,8 @@ const make = Effect.fn("makeHostResources")(function* () {
       else inFlightPrimaryProbes++;
       // An unreadable volume is reported as unknown, not as an error.
       const entry = {
-        promise: NodeFSP.statfs(directory)
+        promise: probes
+          .statfs(directory)
           .catch(() => null)
           .finally(() => {
             pendingStatfs.delete(directory);
@@ -932,7 +973,8 @@ const make = Effect.fn("makeHostResources")(function* () {
       }
       pendingRealPath.add(directory);
       inFlightOptionalProbes++;
-      return NodeFSP.realpath(directory)
+      return probes
+        .realpath(directory)
         .catch(() => null)
         .finally(() => {
           pendingRealPath.delete(directory);
@@ -1114,16 +1156,16 @@ const make = Effect.fn("makeHostResources")(function* () {
   const fallbackMemory = Effect.gen(function* () {
     if (platform === "win32") {
       // libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
-      return { total: NodeOS.totalmem(), available: NodeOS.freemem() };
+      return { total: probes.totalmem(), available: probes.freemem() };
     }
     if (platform !== "linux") return null;
     const available = yield* linuxAvailableMemory;
     if (available === null) return null;
-    return yield* withinCgroupMemory(yield* ownCgroup, NodeOS.totalmem(), available);
+    return yield* withinCgroupMemory(yield* ownCgroup, probes.totalmem(), available);
   });
 
   const readHostCpu = Effect.map(Clock.currentTimeMillis, (at): HostCpu => ({
-    ...readCpu(),
+    ...readCpu(probes.cpus),
     at,
     recent: null,
   }));
@@ -1228,7 +1270,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         : null;
     const cpuSome = psiAverage(cpuPsi, "some", "avg60");
     // Windows reports a zero load average, which would read as calm.
-    const hostLoad = cpuSome === null && platform !== "win32" ? hostCpuLoad() : null;
+    const hostLoad = cpuSome === null && platform !== "win32" ? hostCpuLoad(probes) : null;
     const loadPerCpu = hostLoad === null ? null : hostLoad.load / hostLoad.cpuCount;
     const previous = yield* Ref.get(levels);
     // Host PSI also counts tasks a cgroup outside Onicode holds back at its own cpu.max, so a level it
@@ -1417,7 +1459,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     }
 
     // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
-    let hostAvailableMemory = NodeOS.freemem();
+    let hostAvailableMemory = probes.freemem();
     if (platform === "linux") {
       hostAvailableMemory = (yield* linuxAvailableMemory) ?? hostAvailableMemory;
     } else if (platform === "darwin") {
@@ -1429,9 +1471,9 @@ const make = Effect.fn("makeHostResources")(function* () {
         );
       hostAvailableMemory = darwinAvailableMemory(output) ?? hostAvailableMemory;
     }
-    const memory = yield* withinCgroupMemory(cgroup, NodeOS.totalmem(), hostAvailableMemory);
+    const memory = yield* withinCgroupMemory(cgroup, probes.totalmem(), hostAvailableMemory);
     // libuv reports zeros on Windows, which keeps no load average.
-    const [oneMinute = 0, fiveMinutes = 0] = NodeOS.loadavg();
+    const [oneMinute = 0, fiveMinutes = 0] = probes.loadavg();
     const { disk, disks } = yield* sampleDisks;
     return {
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),

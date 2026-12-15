@@ -32,6 +32,11 @@ import { isLoopbackHost, isPrivateNetworkAddress } from "../startupAccess.ts";
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
+export const NetworkInterfaces = Context.Reference<() => NetworkInterfacesMap>(
+  "onicode/environment/DirectEndpoints/NetworkInterfaces",
+  { defaultValue: () => NodeOS.networkInterfaces },
+);
+
 // Stay below the config discovery timeout so slow Tailscale drops only the tailnet name.
 const TAILSCALE_ENDPOINT_TIMEOUT = Duration.seconds(3);
 
@@ -193,6 +198,11 @@ const probeCloudMetadata = Effect.callback<boolean>((resume) => {
   return Effect.sync(() => socket.destroy());
 });
 
+export const CloudMetadataProbe = Context.Reference<() => Effect.Effect<boolean>>(
+  "onicode/environment/DirectEndpoints/CloudMetadataProbe",
+  { defaultValue: () => () => probeCloudMetadata },
+);
+
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -200,12 +210,14 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const platform = yield* HostProcess.Platform;
   const fileSystem = yield* FileSystem.FileSystem;
+  const networkInterfaces = yield* NetworkInterfaces;
+  const cloudMetadataProbe = yield* CloudMetadataProbe;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   // Only the service default listens on every interface without being asked,
   // so only it checks once whether it runs in a cloud. The check starts now so
   // the first client does not wait for its timeout.
   const onCloudVm = config.privateNetworkOnly
-    ? yield* Effect.cached(probeCloudMetadata)
+    ? yield* Effect.cached(cloudMetadataProbe())
     : Effect.succeed(false);
   yield* Effect.forkDetach(onCloudVm);
 
@@ -218,7 +230,7 @@ export const make = Effect.gen(function* () {
   const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
     const isCloudVm = yield* onCloudVm;
     const captureSeq = ++boundCaptureSeq;
-    const interfaces = NodeOS.networkInterfaces();
+    const interfaces = networkInterfaces();
     const tailnetOnly = config.tailnetOnly === true;
     const bridgeCandidates =
       platform === "linux" && isWildcardHost(config.host) && !isCloudVm && !tailnetOnly

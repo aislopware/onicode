@@ -17,15 +17,12 @@ import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as DirectEndpoints from "./DirectEndpoints.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 import { resolveBoundEndpoints } from "./DirectEndpoints.ts";
-
-vi.mock("node:net", { spy: true });
-vi.mock("node:os", { spy: true });
 
 const INTERFACES: ReturnType<typeof NodeOS.networkInterfaces> = {
   lo0: [
@@ -253,10 +250,13 @@ const layerServeConfig = (host = "127.0.0.1") =>
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "oni-direct-" })),
     Layer.provide(NodeServices.layer),
     Layer.merge(
-      Layer.succeed(ServerEnvironment.ServerEnvironment, {
-        getEnvironmentId: Effect.succeed(EnvironmentId.make("serve-test")),
-        getDescriptor: Effect.die("unused"),
-      }),
+      Layer.succeed(
+        ServerEnvironment.ServerEnvironment,
+        ServerEnvironment.ServerEnvironment.of({
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("serve-test")),
+          getDescriptor: Effect.die("unused"),
+        }),
+      ),
     ),
   );
 
@@ -369,16 +369,12 @@ describe("DirectEndpoints Tailscale Serve", () => {
         let currentInterfaces = lanOnly;
         let en0Checks = 0;
 
-        const interfacesSpy = vi
-          .spyOn(NodeOS, "networkInterfaces")
-          .mockImplementation(() => currentInterfaces);
-        yield* Effect.addFinalizer(() => Effect.sync(() => interfacesSpy.mockRestore()));
-
         const service = yield* DirectEndpoints.make.pipe(
           Effect.provide(
             Layer.mergeAll(
               layerServeConfig("0.0.0.0"),
               Layer.succeed(HostProcess.Platform, "linux"),
+              Layer.succeed(DirectEndpoints.NetworkInterfaces, () => currentInterfaces),
               Layer.succeed(
                 FileSystem.FileSystem,
                 FileSystem.makeNoop({
@@ -474,25 +470,6 @@ describe("DirectEndpoints Linux sysfs pre-filtering", () => {
           fhciowner: virtualInterface("10.221.0.1"),
           "fhciowner:0": virtualInterface("10.221.0.2"),
         };
-        const interfacesSpy = vi.spyOn(NodeOS, "networkInterfaces").mockReturnValue(interfaces);
-        const connectSpy = vi.spyOn(NodeNet, "connect").mockImplementation(
-          () =>
-            ({
-              once(event: string, listener: () => void) {
-                if (event === "connect") queueMicrotask(listener);
-                return this;
-              },
-              destroy() {
-                return this;
-              },
-            }) as unknown as NodeNet.Socket,
-        );
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            interfacesSpy.mockRestore();
-            connectSpy.mockRestore();
-          }),
-        );
 
         const resolveLinux = (overrides: {
           readonly tailnetOnly?: boolean;
@@ -521,6 +498,8 @@ describe("DirectEndpoints Linux sysfs pre-filtering", () => {
               ),
             );
             const service = yield* DirectEndpoints.make.pipe(
+              Effect.provideService(DirectEndpoints.NetworkInterfaces, () => interfaces),
+              Effect.provideService(DirectEndpoints.CloudMetadataProbe, () => Effect.succeed(true)),
               Effect.provide(
                 Layer.mergeAll(
                   configLayer,

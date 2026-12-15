@@ -1,26 +1,79 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The compression test needs a server with the production WebSocket options.
 import { expect, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { HttpRouter, HttpServer } from "effect/http";
 import * as Socket from "effect/socket/Socket";
-import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSessionId,
-  LOCAL_DEVICE_HOST_ID,
-} from "@onicode/contracts";
+import { AuthOrchestrationOperateScope, LOCAL_DEVICE_HOST_ID } from "@onicode/contracts";
+
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
-import * as DeviceService from "./DeviceService.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as DeviceHost from "./DeviceHost.ts";
 import * as DeviceHubProxy from "./DeviceHubProxy.ts";
+import * as DeviceService from "./DeviceService.ts";
+
+const makeTestDeviceHost = (origin: string): DeviceHost.DeviceHost["Service"] => {
+  const unexpected = Effect.die("Unexpected device operation");
+  const ready: DeviceHost.DeviceHostReady = {
+    nodePath: "node",
+    hub: { origin },
+    devices: {
+      list: Effect.succeed({ devices: [], detail: undefined }),
+      boot: () => unexpected,
+      attach: () => unexpected,
+      shutdown: () => unexpected,
+      screenshot: () => unexpected,
+    },
+    run: () => unexpected,
+    helpers: { serveSimAxSettings: null, serveSimCli: null },
+  };
+  return DeviceHost.DeviceHost.of({
+    id: LOCAL_DEVICE_HOST_ID,
+    label: "This machine",
+    summary: Effect.succeed({
+      id: LOCAL_DEVICE_HOST_ID,
+      kind: "local",
+      label: "This machine",
+      hubInstalled: true,
+      agentDeviceInstalled: true,
+      platforms: [
+        { platform: "ios", available: true },
+        { platform: "android", available: true },
+      ],
+    }),
+    platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+    ensureReady: () => Effect.succeed(ready),
+    ensureAgentReady: () => unexpected,
+    current: Effect.succeed(ready),
+    stopAgent: Effect.void,
+    stop: Effect.void,
+  });
+};
+
+const layerAuth = EnvironmentAuth.layer.pipe(
+  Layer.provide(ManagedPolicy.layerTest()),
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerEnvironment.layerIdentity),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "oni-device-hub-stream-" })),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
 
 it.effect("preserves binary frames and the hub's close code through the real socket proxy", () =>
   Effect.gen(function* () {
@@ -47,33 +100,24 @@ it.effect("preserves binary frames and the hub's close code through the real soc
         if (Array.from(data as Buffer).join() === "3,2") socket.close(4001, "lease expired");
       });
     });
+    const host = makeTestDeviceHost(`http://127.0.0.1:${address.port}`);
+    const layerDevices = Layer.effect(
+      DeviceService.DeviceService,
+      DeviceService.makeWithHosts(new Map([[host.id, host]])),
+    ).pipe(
+      Layer.provide(ServerSettings.layerTest({ enableDeviceSupport: true })),
+      Layer.provide(NodeCrypto.layer),
+    );
     const services = yield* Layer.build(
       HttpRouter.serve(DeviceHubProxy.layer, { disableListenLog: true }).pipe(
         Layer.provideMerge(NodeHttpServer.layerTest),
-        Layer.provide(
-          Layer.mock(SessionStore.SessionStore, { awaitInvalidation: () => Effect.never }),
-        ),
-        Layer.provide(
-          Layer.succeed(EnvironmentAuth.EnvironmentAuth, {
-            authenticateWebSocketUpgrade: () =>
-              Effect.succeed({
-                sessionId: AuthSessionId.make("test"),
-                subject: "test",
-                scopes: [AuthOrchestrationOperateScope],
-              }),
-          } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
-        ),
-        Layer.provide(
-          Layer.succeed(DeviceService.DeviceService, {
-            currentReadiness: () =>
-              Effect.succeed({
-                hostId: LOCAL_DEVICE_HOST_ID,
-                hub: { origin: `http://127.0.0.1:${address.port}` },
-              }),
-          } as DeviceService.DeviceService["Service"]),
-        ),
+        Layer.provideMerge(layerAuth),
+        Layer.provide(layerDevices),
       ),
     );
+    const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const session = yield* auth.issueSession({ scopes: [AuthOrchestrationOperateScope] });
+    const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "media" });
     const origin = HttpServer.formatAddress(
       Context.get(services, HttpServer.HttpServer).address,
     ).replace(/^http/, "ws");
@@ -81,7 +125,7 @@ it.effect("preserves binary frames and the hub's close code through the real soc
       Effect.sync(
         () =>
           new WebSocket(
-            `${origin}/api/device-hub/vendor/serve-sim/helper/ws?device=test&wsTicket=test`,
+            `${origin}/api/device-hub/vendor/serve-sim/helper/ws?device=test&wsTicket=${encodeURIComponent(Redacted.value(ticket))}`,
           ),
       ),
       (socket) => Effect.sync(() => socket.close()),
@@ -129,36 +173,28 @@ it.effect("closes both sockets when the session is invalidated", () =>
       socket.send(Uint8Array.of(0x83));
       socket.on("message", (data, binary) => socket.send(data, { binary }));
     });
-    const invalidated = yield* Deferred.make<void>();
+
+    const host = makeTestDeviceHost(`http://127.0.0.1:${address.port}`);
+    const layerDevices = Layer.effect(
+      DeviceService.DeviceService,
+      DeviceService.makeWithHosts(new Map([[host.id, host]])),
+    ).pipe(
+      Layer.provide(ServerSettings.layerTest({ enableDeviceSupport: true })),
+      Layer.provide(NodeCrypto.layer),
+    );
     const services = yield* Layer.build(
       HttpRouter.serve(DeviceHubProxy.layer, { disableListenLog: true }).pipe(
         Layer.provideMerge(NodeHttpServer.layerTest),
-        Layer.provide(
-          Layer.mock(SessionStore.SessionStore, {
-            awaitInvalidation: () => Deferred.await(invalidated),
-          }),
-        ),
-        Layer.provide(
-          Layer.succeed(EnvironmentAuth.EnvironmentAuth, {
-            authenticateWebSocketUpgrade: () =>
-              Effect.succeed({
-                sessionId: AuthSessionId.make("test"),
-                subject: "test",
-                scopes: [AuthOrchestrationOperateScope],
-              }),
-          } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
-        ),
-        Layer.provide(
-          Layer.succeed(DeviceService.DeviceService, {
-            currentReadiness: () =>
-              Effect.succeed({
-                hostId: LOCAL_DEVICE_HOST_ID,
-                hub: { origin: `http://127.0.0.1:${address.port}` },
-              }),
-          } as DeviceService.DeviceService["Service"]),
-        ),
+        Layer.provideMerge(layerAuth),
+        Layer.provide(layerDevices),
       ),
     );
+
+    const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const sessions = Context.get(services, SessionStore.SessionStore);
+    const session = yield* auth.issueSession({ scopes: [AuthOrchestrationOperateScope] });
+    const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "media" });
+
     const origin = HttpServer.formatAddress(
       Context.get(services, HttpServer.HttpServer).address,
     ).replace(/^http/, "ws");
@@ -166,7 +202,7 @@ it.effect("closes both sockets when the session is invalidated", () =>
       Effect.sync(
         () =>
           new WebSocket(
-            `${origin}/api/device-hub/vendor/serve-sim/helper/ws?device=test&wsTicket=test`,
+            `${origin}/api/device-hub/vendor/serve-sim/helper/ws?device=test&wsTicket=${encodeURIComponent(Redacted.value(ticket))}`,
           ),
       ),
       (socket) => Effect.sync(() => socket.close()),
@@ -188,7 +224,7 @@ it.effect("closes both sockets when the session is invalidated", () =>
     const closed = new Promise<void>((resolve) =>
       client.addEventListener("close", () => resolve(), { once: true }),
     );
-    yield* Deferred.succeed(invalidated, undefined);
+    yield* sessions.revoke(session.sessionId);
     yield* Effect.promise(() => Promise.all([closed, upstreamClosed.promise]));
   }),
 );
@@ -210,6 +246,14 @@ it.effect("does not negotiate compression for proxied device frames", () =>
       yield* Effect.promise(() => new Promise<void>((resolve) => hub.once("listening", resolve)));
     const address = hub.address();
     if (typeof address !== "object" || !address) throw new Error("Missing hub port");
+    const host = makeTestDeviceHost(`http://127.0.0.1:${address.port}`);
+    const layerDevices = Layer.effect(
+      DeviceService.DeviceService,
+      DeviceService.makeWithHosts(new Map([[host.id, host]])),
+    ).pipe(
+      Layer.provide(ServerSettings.layerTest({ enableDeviceSupport: true })),
+      Layer.provide(NodeCrypto.layer),
+    );
     const services = yield* Layer.build(
       HttpRouter.serve(DeviceHubProxy.layer, { disableListenLog: true }).pipe(
         // The production server offers deflate on every socket it upgrades.
@@ -220,37 +264,23 @@ it.effect("does not negotiate compression for proxied device frames", () =>
             websocket: { perMessageDeflate: true },
           }),
         ),
-        Layer.provide(
-          Layer.mock(SessionStore.SessionStore, { awaitInvalidation: () => Effect.never }),
-        ),
-        Layer.provide(
-          Layer.succeed(EnvironmentAuth.EnvironmentAuth, {
-            authenticateWebSocketUpgrade: () =>
-              Effect.succeed({
-                sessionId: AuthSessionId.make("test"),
-                subject: "test",
-                scopes: [AuthOrchestrationOperateScope],
-              }),
-          } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
-        ),
-        Layer.provide(
-          Layer.succeed(DeviceService.DeviceService, {
-            currentReadiness: () =>
-              Effect.succeed({
-                hostId: LOCAL_DEVICE_HOST_ID,
-                hub: { origin: `http://127.0.0.1:${address.port}` },
-              }),
-          } as DeviceService.DeviceService["Service"]),
-        ),
+        Layer.provideMerge(layerAuth),
+        Layer.provide(layerDevices),
         Layer.provide(NodeHttpClient.layerUndici),
       ),
     );
+    const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const session = yield* auth.issueSession({ scopes: [AuthOrchestrationOperateScope] });
+    const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "media" });
     const origin = HttpServer.formatAddress(
       Context.get(services, HttpServer.HttpServer).address,
     ).replace(/^http/, "ws");
     const client = yield* Effect.acquireRelease(
       Effect.sync(
-        () => new NodeWS.WebSocket(`${origin}/api/device-hub/vendor/serve-emu/ws?wsTicket=test`),
+        () =>
+          new NodeWS.WebSocket(
+            `${origin}/api/device-hub/vendor/serve-emu/ws?wsTicket=${encodeURIComponent(Redacted.value(ticket))}`,
+          ),
       ),
       (socket) => Effect.sync(() => socket.close()),
     );
