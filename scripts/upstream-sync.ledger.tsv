@@ -9683,3 +9683,4 @@ bd0d576d91	take	Avoid cleaning saved notebook text twice preserving Onicode grou
 2939d6c3eb	take	fix(web): thread details hides the empty workspace block in plain folders (#55932)
 1bcee2d791	take	Claude background compaction waits past copied task notification for /compact
 ff03ae0bbe	take	perf(web): skip PDF highlight scans when Find is empty (#55937)
+649aa655b0	take	Add migration 176_EffectOutboxPruneIndex for hourly settled effect prune
