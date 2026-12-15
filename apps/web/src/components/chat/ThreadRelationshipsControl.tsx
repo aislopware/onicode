@@ -379,6 +379,7 @@ function RemoteSubagentRow(props: {
     status,
     startedAt: props.agent.startedAt ? DateTime.formatIso(props.agent.startedAt) : null,
     completedAt: props.agent.completedAt ? DateTime.formatIso(props.agent.completedAt) : null,
+    updatedAt: props.agent.updatedAt ? DateTime.formatIso(props.agent.updatedAt) : null,
   };
   const showElapsed = !failed && deriveSubagentElapsedMs(timing, 0) !== null;
   const title = relationshipThreadTitle({

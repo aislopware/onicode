@@ -208,4 +208,18 @@ describe("deriveThreadTurnSubagents", () => {
     expect(turn?.subagents.map((entry) => entry.id)).toEqual(["latest"]);
     expect(resolveSubagentPillSegment(turn)?.label).toBe("1 done");
   });
+
+  it("counts Antigravity idle subagents as settled without marking them active", () => {
+    const turn = deriveThreadTurnSubagents({
+      runs: [finishedRun],
+      subagents: [
+        subagent({ id: "idle-a", status: "idle" }),
+        subagent({ id: "done-b", status: "completed" }),
+      ],
+    });
+
+    expect(turn?.liveCount).toBe(0);
+    expect(turn?.settledCount).toBe(2);
+    expect(resolveSubagentPillSegment(turn)?.label).toBe("2 done");
+  });
 });

@@ -28,10 +28,27 @@ export function threadReadTarget(
   item: OrchestrationV2TurnItem | undefined,
   sourceEnvironmentId: EnvironmentId,
 ) {
-  if (item?.type !== "dynamic_tool" || resolveOniMcpToolId(item.toolName) !== "oni_thread_read") {
+  if (item?.type !== "dynamic_tool") return null;
+  const toolId = resolveOniMcpToolId(item.toolName);
+  const isRunCode = toolId === RUN_CODE_TOOL_NAME;
+  if (toolId !== "oni_thread_read" && !isRunCode) {
     return null;
   }
-  const input = isRecord(item.input) ? item.input : undefined;
+  if (isRunCode) {
+    const summary = item.codeModeSummary;
+    if (
+      summary === undefined ||
+      summary.explicitTitle === true ||
+      summary.totalActions !== 1 ||
+      summary.actions.length !== 1 ||
+      summary.actions[0]!.kind !== "oni_op" ||
+      (summary.actions[0]!.op !== "oni.threads.read" &&
+        summary.actions[0]!.op !== "oni.threads.readAndAcknowledge")
+    ) {
+      return null;
+    }
+  }
+  const input = !isRunCode && isRecord(item.input) ? item.input : undefined;
   const args = isRecord(input?.args) ? input.args : input;
   const output = compactDynamicToolOutput(item.output, item.toolName);
   const returned = output?.isError ? undefined : output?.thread;

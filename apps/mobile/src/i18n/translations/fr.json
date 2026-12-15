@@ -13,6 +13,7 @@
   "ee478f4526b4ca8f": "Fil",
   "e059497cb4d3306a": ["Fil sur ", ["machine"]],
   "921d084f1108785b": "Machine",
+  "d168aa43f84324d6": "Vérifier le projet et la branche de base",
   "246f4ced8ab2303e": "Récupérer la branche de base",
   "3086508951da85a5": "Extraire les fichiers",
   "fcf990eb937638a9": "Initialiser les sous-modules",
@@ -7184,6 +7185,8 @@
   "f1a5c9265c6696b0": "Commande refusée",
   "0e2fac3a29f00795": "Commande arrêtée",
   "88a050751d858e0e": "Commande exécutée",
+  "dc3f19f67899c72c": "Pull request fermée",
+  "489e57926f7289af": "Pull request rouverte",
   "7a9c5b35707022e9": [
     [
       "status",
@@ -7978,7 +7981,8 @@
   "804788512db53b4b": ["Associer ", ["target"]],
   "3731506899160dae": "Appel d’outil",
   "16f96e4020f1904a": "Plan proposé",
-  "91fd96002f12aebc": "Plan mis à jour",
+  "9d13b8d79d337e93": ["Tâches ", ["done"], "/", ["total"], " · ", ["current"]],
+  "3eea9d71e49b0c3f": ["Tâches ", ["done"], "/", ["total"]],
   "dcd6d2153897f9d9": "Message de l’utilisateur",
   "f43267cdde770d6a": "Message de l’assistant",
   "9e04b82c3fc2dbe5": [
@@ -7991,7 +7995,6 @@
       }
     ]
   ],
-  "1b8bff3c6b607a41": [["completed"], "/", ["total"], " terminées"],
   "765df8cc0e8f9ddd": "Modification de fichier",
   "91c3bfc16eff1f65": "Recherche de fichiers",
   "eb3d2650a8b6632a": "Recherche web",
@@ -8040,6 +8043,7 @@
   "a480b18658a30b68": "Ouvrir le lien",
   "3e8600bbd366d3b6": "Copier le lien",
   "fac006738a9bb6b1": "Partager le lien",
+  "9fe5d463353fda2c": "Copier la réflexion",
   "a4551afb9f8ca5db": "Citer",
   "a64fc1719e73c34e": "Lire à partir d'ici",
   "121f65863c7ba81c": "Copier",
@@ -13234,6 +13238,13 @@
   "982f001ae8ae0e6c": "Ajouter des workflows dynamiques à l’app mobile",
   "13bd2f6aaa42b18b": "Mac du studio",
   "21a55baa48b25330": "Station de travail",
+  "768276567a03861e": "Clore",
+  "a0e3354bdf2fe7d5": "Épingler",
+  "646a8bc95b317f8c": "Copier le fil",
+  "9d28d58651b90271": "Marquer comme non lu",
+  "ac0e7f48d9a9bd7e": "Reporter",
+  "a6a0b3a2fd82fcfe": "Balayage complet",
+  "53e02d9eaab60f5a": "Deuxième bouton",
   "a13bc493a12e15a3": "Aperçu",
   "a5a2854d7f3271de": "Aléatoire",
   "5ad5aa4104cfe16f": "Plusieurs environnements",
@@ -13245,6 +13256,9 @@
   "51b6768e2444e508": "Adapter à chaque fil",
   "6229a06c98d4204f": "Même hauteur",
   "1ae0f59f32d82ff4": "Rétablir les valeurs par défaut",
+  "d3ce7a072d357cf3": "Actions de balayage",
+  "86542df2932ed704": "Un balayage complet active le premier bouton. Reporter ouvre le sélecteur d’heure.",
+  "a244ed9424fae977": "Réinitialiser les actions de balayage",
   "195f45e34fcbb18e": "Icône seule",
   "410063bc7b926619": "Icône et nom",
   "7d87cf28496f22d7": "Une ligne",
@@ -13422,6 +13436,14 @@
   "1c86fec6cd534e04": ["Déplacer ", ["item"], " plus tard"],
   "7a9aecbb0df4bf6b": ["Déplacer ", ["item"], " vers ", ["line"]],
   "2c1b72057929c0eb": ["Retirer ", ["item"]],
+  "dea49c81fa97b424": "Les fonctionnalités Labs ne sont pas stables",
+  "73620f3c287e81a6": "Encore en développement",
+  "0c4be7438a3bdded": "Ces fonctionnalités peuvent changer ou disparaître à chaque mise à jour.",
+  "7d2f836f6eff012a": "Des choses peuvent casser",
+  "a5c40a364c408a84": "Certaines agissent sur vos fils et vos machines : attendez-vous à quelques imperfections.",
+  "d0a912f64f4ba86f": "Vous gardez la main",
+  "1e238b283c385d38": "N’activez que ce que vous voulez essayer. Vous pourrez les désactiver ici plus tard.",
+  "2d4a87c5a5983b82": "J’ai compris",
   "6274c9c302ffafc6": "Barre latérale",
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
@@ -13462,6 +13484,28 @@
   "75aebd806f505fd2": "Impossible de télécharger le modèle",
   "2a1064967909956d": "Impossible de sélectionner le modèle",
   "d3d4ee48c1a1c271": "Impossible d’annuler le téléchargement",
+  "52326d7a70b668ee": ["Supprimer ", ["model"], " ?"],
+  "601c3677eaed3bf5": [
+    "Le modèle sera retiré de ",
+    ["environment"],
+    ". S’il est lié, le fichier d’origine restera sur le disque."
+  ],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " cessera d’utiliser ",
+    ["path"],
+    ". Le fichier restera sur le disque."
+  ],
+  "17fa7b92208c0ff6": [
+    "La suppression libérera ",
+    ["size"],
+    " sur ",
+    ["environment"],
+    ". Il faudra télécharger à nouveau le modèle pour le réutiliser."
+  ],
+  "bb69bfede12c1c8b": "Supprimer",
+  "61dcc4eb4e4ea337": "Impossible de supprimer le modèle",
+  "3a77f85dc1edd82f": ["Supprimer ", ["model"]],
   "43585b71a2f6edd2": "Vérification du téléchargement…",
   "97e8846a95676d83": [["percent"], " % téléchargé · Touchez pour annuler"],
   "ad4b2266be8e33a7": ["Progression du téléchargement de ", ["model"]],
@@ -14614,19 +14658,13 @@
       "v": "v"
     }
   ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en cours"],
-        "other": [["count"], " en cours"]
-      }
-    ]
-  ],
+  "9f6da3c4955bdd3a": "Non commencé",
+  "9770b9ce883cb4ac": "Ignoré",
+  "476178b7a6d8f03b": "Échec",
   "721cb639ea5ceb9c": "Agent géré par le fournisseur. Son travail apparaît dans la transcription.",
   "80c7d5ba3fa1bc47": "Ouvre le fil de cet agent",
   "1d6d80b2f96bbc4e": ["Ouvre une vue en lecture seule du fil de cet agent sur ", ["label"]],
+  "108c174a1f6cdac6": "Impossible de charger les agents",
   "2a61b633ec5035a5": "Pas encore d’agent",
   "f633934087f0e639": "Épinglés",
   "ea787f86d6102a07": "Actifs",
@@ -14799,6 +14837,18 @@
   "e068ab7312d3a55a": "Transfert de contexte en attente",
   "6852a074969dc277": "Aucune conversation pour l’instant",
   "6b6c65f2ed1d5b86": "Demandez à l’agent d’inspecter le dépôt, de lancer une commande ou de poursuivre le fil actif.",
+  "5ffc4fbf82221159": "Chargement des étapes précédentes…",
+  "8f0ba2a9006752d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Charger ", ["count"], " étape précédente de ce tour"],
+        "other": ["Charger ", ["count"], " étapes précédentes de ce tour"]
+      }
+    ]
+  ],
+  "faf4bed70a8798c5": "Charger les étapes précédentes de ce tour",
   "0eacc25529bfcee6": "Chargement de l’activité ignorée…",
   "b305d7ec9afe74c5": "Charger l’activité ignorée",
   "c00fece8b9e39d92": "Chargement de l’activité antérieure…",
@@ -14914,6 +14964,8 @@
   "f174b5d3c91658f9": "Le fil est déplacé avec sa conversation et son code, y compris les commits non poussés et les modifications non commitées. Cette copie passe en lecture seule.",
   "a87c05459518cd4a": "Un message attend encore d’être envoyé depuis cet appareil. Envoyez-le ou supprimez-le d’abord.",
   "7fa8a4d836b4d075": "Cette machine n’a aucune machine associée. Associez-en une dans les Paramètres de l’app de bureau ou du web.",
+  "3420576fad8b8416": "Fermer les agents",
+  "6f85c9695b17c08a": "Ouvrir les agents",
   "195408eb265c7db4": "Fermer les fichiers",
   "5f0a36b3db7db055": "Ouvrir les fichiers",
   "e24e37b097fc521a": ["Ouvrir dans ", ["editor"]],
@@ -14936,22 +14988,18 @@
   "9b51a3499fc09585": "Personnalisé…",
   "feb74aaaa671c005": "Cette heure de report est passée. Choisissez-en une autre.",
   "4155b76a259950e4": ["Clore (", ["count"], ")"],
-  "768276567a03861e": "Clore",
   "6b3182e820b112bf": ["Rouvrir (", ["count"], ")"],
   "9880288bddc83b5a": ["Archiver (", ["count"], ")"],
   "d49a2e7210b8429e": "Archiver",
   "09c559484f1464e3": ["Reporter (", ["count"], ")"],
-  "ac0e7f48d9a9bd7e": "Reporter",
   "28fac855eaafbc19": ["Réveiller (", ["count"], ")"],
   "9a51a5f0242574c1": "Réveiller",
   "cf2eb95127c7b368": ["Épingler (", ["count"], ")"],
-  "a0e3354bdf2fe7d5": "Épingler",
   "b94750dcbef2bb4d": ["Désépingler (", ["count"], ")"],
   "08a29ac62ed7b44d": "Désépingler",
   "d5c00487eb087c4c": ["Régénérer les titres (", ["count"], ")"],
   "d16419640330f989": "Régénérer les titres",
   "0dd9c50df357f591": ["Marquer comme non lu (", ["count"], ")"],
-  "9d28d58651b90271": "Marquer comme non lu",
   "fc5b2a4b55f5fcc0": ["Supprimer (", ["count"], ")"],
   "52bae2226f9ab016": "Supprimer",
   "8738fbeb3a1cf5db": [
@@ -15078,7 +15126,6 @@
   "3ed6c4abd72e6b31": ["Ouvrir la discussion annexe ", ["title"], ", réponse requise"],
   "45c215da3febd92d": "Supprimer la discussion annexe",
   "0393de22f4c75ab3": "Discussions annexes",
-  "915c92ecde05b381": "En attente",
   "89ff0ce41685e2e8": ["Replier les tâches, ", ["done"], " sur ", ["total"], " terminées"],
   "fded5ecafb4a8e2c": ["Déplier les tâches, ", ["done"], " sur ", ["total"], " terminées"],
   "923f23c203c37117": "Tâches",
@@ -15363,7 +15410,6 @@
   "56b266bf0bdd0a1c": "Ajouter au groupe",
   "675a7f43fe2f3eea": "Renommer",
   "be9c6f9e4e9bd781": "Transformer en projet",
-  "646a8bc95b317f8c": "Copier le fil",
   "90b4f7b247511d54": "Copier l’ID du fil",
   "76381aba1fa60acd": "Essayez de copier à nouveau ce fil.",
   "b824dc7196e552ef": ["Archiver ", ["title"]],
@@ -15379,7 +15425,13 @@
   "612d4933262f05d8": "Ouvre le fil. Balayez vers la gauche pour le clore.",
   "b24786c2d168ef2b": "Ouvre le fil. Balayez vers la gauche pour les actions de clôture et de report.",
   "b457763e63509c34": ["Choisir quand reporter ", ["title"]],
+  "21b356f469c39669": "Non lu",
   "898d04352debc06e": "Ouvre le fil",
+  "2e7e31ce49484ffa": [
+    "Ouvre le fil. Balayez vers la gauche pour afficher les actions ",
+    ["actions"],
+    "."
+  ],
   "aee6ee218f9a6d73": "Désélectionne ce fil.",
   "7e2ae05570ad9a39": "Sélectionne ce fil.",
   "79e1c2414afe8ab5": "Envoi à la reconnexion",
@@ -16633,48 +16685,5 @@
   "729aee320c60dae6": "Tout masquer",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
-  "dea49c81fa97b424": "Les fonctionnalités Labs ne sont pas stables",
-  "1e238b283c385d38": "N’activez que ce que vous voulez essayer. Vous pourrez les désactiver ici plus tard.",
-  "2d4a87c5a5983b82": "J’ai compris",
-  "73620f3c287e81a6": "Encore en développement",
-  "0c4be7438a3bdded": "Ces fonctionnalités peuvent changer ou disparaître à chaque mise à jour.",
-  "7d2f836f6eff012a": "Des choses peuvent casser",
-  "a5c40a364c408a84": "Certaines agissent sur vos fils et vos machines : attendez-vous à quelques imperfections.",
-  "d0a912f64f4ba86f": "Vous gardez la main",
-  "d168aa43f84324d6": "Vérifier le projet et la branche de base",
-  "bb69bfede12c1c8b": "Supprimer",
-  "52326d7a70b668ee": ["Supprimer ", ["model"], " ?"],
-  "601c3677eaed3bf5": [
-    "Le modèle sera retiré de ",
-    ["environment"],
-    ". S’il est lié, le fichier d’origine restera sur le disque."
-  ],
-  "2d3af88fb4399ee0": [
-    ["environment"],
-    " cessera d’utiliser ",
-    ["path"],
-    ". Le fichier restera sur le disque."
-  ],
-  "17fa7b92208c0ff6": [
-    "La suppression libérera ",
-    ["size"],
-    " sur ",
-    ["environment"],
-    ". Il faudra télécharger à nouveau le modèle pour le réutiliser."
-  ],
-  "3a77f85dc1edd82f": ["Supprimer ", ["model"]],
-  "61dcc4eb4e4ea337": "Impossible de supprimer le modèle",
-  "9fe5d463353fda2c": "Copier la réflexion",
-  "a6a0b3a2fd82fcfe": "Balayage complet",
-  "53e02d9eaab60f5a": "Deuxième bouton",
-  "d3ce7a072d357cf3": "Actions de balayage",
-  "86542df2932ed704": "Un balayage complet active le premier bouton. Reporter ouvre le sélecteur d’heure.",
-  "a244ed9424fae977": "Réinitialiser les actions de balayage",
-  "2e7e31ce49484ffa": [
-    "Ouvre le fil. Balayez vers la gauche pour afficher les actions ",
-    ["actions"],
-    "."
-  ],
-  "21b356f469c39669": "Non lu"
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
 }

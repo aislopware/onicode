@@ -9,6 +9,7 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
+  PlanId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
@@ -3173,7 +3174,7 @@ it("copies the full fetched reasoning text when a settled thought has textOmitte
   const toggleButton = await vi.waitFor(() => {
     const btn = Array.from(
       screen.container.querySelectorAll<HTMLElement>('button, [role="button"]'),
-    ).find((el) => el.textContent?.includes("Full fetched trace"));
+    ).find((el) => el.textContent?.includes("Thought for 13s"));
     expect(btn).toBeDefined();
     return btn!;
   });
@@ -3190,5 +3191,86 @@ it("copies the full fetched reasoning text when a settled thought has textOmitte
 
   await vi.waitFor(() => {
     expect(writeText).toHaveBeenCalledWith(fullReasoningText);
+  });
+});
+
+it("renders inline todo_list rows with structured checklist items instead of monospace unicode glyphs", async () => {
+  const threadId = ThreadId.make("thread-todo-ui");
+  const runId = RunId.make("run-todo-ui");
+  const planId = PlanId.make("plan-todo-ui");
+  const at = (seconds: number) =>
+    DateTime.makeUnsafe(new Date(Date.parse("2026-12-15T00:00:00.000Z") + seconds * 1000));
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [
+      {
+        item: {
+          id: TurnItemId.make("todo-ui-1"),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: null,
+          startedAt: at(1),
+          completedAt: at(2),
+          updatedAt: at(2),
+          type: "todo_list",
+          planId,
+          steps: [
+            { id: "s1", text: "Audit stability", status: "completed", durationMs: 3_000 },
+            { id: "s2", text: "Skip legacy path", status: "completed", outcome: "skipped" },
+            { id: "s3", text: "Polish tasks UI", status: "running" },
+            { id: "s4", text: "Verify checks", status: "pending" },
+          ],
+        },
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("todo-ui-1"),
+        position: 0,
+        visibility: "local",
+      },
+    ],
+    optimisticMessages: [],
+  });
+
+  await using screen = await renderElement(
+    <MessagesTimeline
+      {...baseProps()}
+      routeThreadKey="todo-checklist-ui-test"
+      timelineEntries={entries}
+      isWorking
+      runningRunId={runId}
+      latestRun={{
+        runId,
+        status: "running",
+        startedAt: DateTime.formatIso(at(0)),
+        completedAt: null,
+      }}
+    />,
+  );
+
+  const rowButton = await vi.waitFor(() => {
+    const btn = Array.from(screen.container.querySelectorAll<HTMLElement>('[role="button"]')).find(
+      (el) => el.textContent?.includes("Tasks") && el.textContent?.includes("2/4"),
+    );
+    expect(btn).toBeDefined();
+    expect(btn?.textContent).toContain("Polish tasks UI");
+    return btn!;
+  });
+  await click(rowButton);
+
+  await vi.waitFor(() => {
+    const checklist = screen.container.querySelector<HTMLElement>("[data-task-checklist]");
+    expect(checklist).not.toBeNull();
+    expect(checklist?.textContent).not.toContain("◉");
+    expect(checklist?.textContent).not.toContain("○");
+    const states = Array.from(
+      checklist!.querySelectorAll<HTMLElement>("[data-task-step-state]"),
+    ).map((el) => el.getAttribute("data-task-step-state"));
+    expect(states).toEqual(["completed", "skipped", "running", "pending"]);
+    expect(checklist?.textContent).toContain("3s");
   });
 });

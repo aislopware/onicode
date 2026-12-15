@@ -1975,6 +1975,45 @@ code {
   margin-bottom: 0;
 }
 
+.chat-markdown.reasoning-markdown {
+  max-width: 68ch;
+  line-height: 1.6;
+}
+
+.chat-markdown.reasoning-markdown p,
+.chat-markdown.reasoning-markdown ul,
+.chat-markdown.reasoning-markdown ol,
+.chat-markdown.reasoning-markdown blockquote,
+.chat-markdown.reasoning-markdown pre,
+.chat-markdown.reasoning-markdown .chat-markdown-table-container {
+  margin: 0.45rem 0;
+}
+
+.chat-markdown.reasoning-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.75rem 0 0.3rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--foreground);
+}
+
+.chat-markdown.reasoning-markdown :is(h4, h5, h6) {
+  font-size: 0.8125rem;
+}
+
+.chat-markdown.reasoning-markdown strong {
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.chat-markdown.reasoning-markdown > :first-child {
+  margin-top: 0;
+}
+
+.chat-markdown.reasoning-markdown > :last-child {
+  margin-bottom: 0;
+}
+
 .chat-markdown p,
 .chat-markdown ul,
 .chat-markdown ol,

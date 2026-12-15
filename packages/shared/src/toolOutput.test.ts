@@ -789,4 +789,33 @@ describe("RunCodeEffects projection", () => {
       page2,
     ]);
   });
+
+  it("preserves prOutcomeOp idempotently across re-compaction while suppressing stray return state", () => {
+    const updateThenRead = runCodeItemOutput(
+      '[ok · 0.25 s · exec-pr-1]\n{"state":"open","created":false}',
+      {
+        ok: true,
+        execId: "exec-pr-1",
+        returned: true,
+        effects: { prOutcome: { op: "oni.pullRequests.update" } },
+      },
+    );
+    const compactedUpdate = compactDynamicToolOutput(updateThenRead, "mcp__onicode__run_code");
+    expect(compactedUpdate).toEqual({ prOutcomeOp: "oni.pullRequests.update" });
+    expect(compactDynamicToolOutput(compactedUpdate, "mcp__onicode__run_code")).toEqual(
+      compactedUpdate,
+    );
+
+    const closed = runCodeItemOutput('[ok · 0.25 s · exec-pr-2]\n{"state":"closed"}', {
+      ok: true,
+      execId: "exec-pr-2",
+      returned: true,
+      effects: { prOutcome: { op: "oni.pullRequests.update", state: "closed" } },
+    });
+    const compactedClosed = compactDynamicToolOutput(closed, "mcp__onicode__run_code");
+    expect(compactedClosed).toEqual({ prOutcomeOp: "oni.pullRequests.update", state: "closed" });
+    expect(compactDynamicToolOutput(compactedClosed, "mcp__onicode__run_code")).toEqual(
+      compactedClosed,
+    );
+  });
 });

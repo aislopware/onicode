@@ -351,6 +351,51 @@ describe("countSubagentsBlockingRun", () => {
     input: { task: "Review" },
     ...(status === "running" ? {} : { output: { taskId: "delegated" } }),
   });
+  const runCodeDelegate = (
+    status: "running" | "completed" | "failed",
+    onlyDelegation = true,
+  ): OrchestrationV2TurnItem => ({
+    ...base(`rc-delegate-${status}`),
+    status,
+    type: "dynamic_tool",
+    toolName: "mcp__onicode__run_code",
+    input: { code: "await oni.tasks.delegate({ task: 'Review' })" },
+    codeModeSummary: {
+      actions: [
+        { kind: "oni_op", op: "oni.tasks.delegate", tool: "delegate_task" },
+        ...(onlyDelegation
+          ? []
+          : [{ kind: "oni_op" as const, op: "oni.pullRequests.read", tool: "pull_request_read" }]),
+      ],
+      totalActions: onlyDelegation ? 1 : 2,
+    },
+    ...(status === "running"
+      ? {}
+      : {
+          output: {
+            ok: status === "completed",
+            execId: "exec-del",
+            status,
+            text: "{}",
+            effects: {
+              delegated: [{ taskId: "a" }],
+              ...(onlyDelegation ? { onlyDelegation: true } : {}),
+            },
+          },
+        }),
+  });
+  const runCodeRead = (): OrchestrationV2TurnItem => ({
+    ...base("rc-read"),
+    status: "completed",
+    type: "dynamic_tool",
+    toolName: "mcp__onicode__run_code",
+    input: { code: "await oni.pullRequests.read({ number: 1 })" },
+    codeModeSummary: {
+      actions: [{ kind: "oni_op", op: "oni.pullRequests.read", tool: "pull_request_read" }],
+      totalActions: 1,
+    },
+    output: { ok: true, execId: "exec-read", status: "completed", text: "{}" },
+  });
   const count = (items: ReadonlyArray<OrchestrationV2TurnItem>, repliesShown = true) =>
     countSubagentsBlockingRun(items, runId, (item) => [item], repliesShown);
 
@@ -368,6 +413,18 @@ describe("countSubagentsBlockingRun", () => {
     ["a trailing status reply", [child("a"), child("b"), reply("m2")], 2],
     ["the parent's task list and delegate calls", [child("a"), delegate("completed"), todo], 1],
     ["a running delegate call", [child("a"), delegate("running"), child("b")], 2],
+    ["a completed run_code delegation script", [child("a"), runCodeDelegate("completed"), todo], 1],
+    [
+      "a running run_code delegation script",
+      [child("a"), runCodeDelegate("running"), child("b")],
+      2,
+    ],
+    [
+      "a mixed run_code script that also delegated",
+      [child("a"), runCodeDelegate("completed", false)],
+      1,
+    ],
+    ["a non-delegation run_code script after a child", [child("a"), runCodeRead()], 0],
     ["a failed delegate call", [child("a"), delegate("failed")], 0],
     ["another run's child", [{ ...child("a"), runId: RunId.make("other-run") }], 0],
   ] as const)("counts %s", (_name, items, expected) => {

@@ -11,6 +11,7 @@ import {
 } from "@onicode/client-runtime/worktree-setup";
 import { resolveUserMessagePresentation } from "@onicode/client-runtime/user-message";
 import {
+  codeModeDelegatedTaskIdsToDedupe,
   countSubagentsBlockingRun,
   isLiveSubagentTurnItem,
   createSubagentWakeMatcher,
@@ -1405,7 +1406,7 @@ function deriveTurnFolds(input: {
       }
     }
   }
-  const { groupsByRunId, runlessKey } =
+  const { groupsByRunId, runlessKey, completedWakeIds } =
     input.turnGroups ??
     groupTimelineEntriesByTurn(
       input.timelineEntries,
@@ -1459,7 +1460,7 @@ function deriveTurnFolds(input: {
       if (
         entry.kind === "work" &&
         entry.entry.itemType === "notification" &&
-        entry.entry.runId === runId
+        !completedWakeIds.has(entry.id)
       ) {
         continue;
       }
@@ -1678,14 +1679,22 @@ function withoutSubagentDelegationRows(entries: ReadonlyArray<TimelineEntry>) {
     if (
       item?.type !== "dynamic_tool" ||
       item.runId === null ||
-      (item.status !== "running" && item.status !== "completed") ||
-      resolveOniMcpToolDefinition(item.toolName)?.summaryAction !== "delegate"
-    )
+      (item.status !== "running" && item.status !== "completed")
+    ) {
       return true;
-    const output = compactDynamicToolOutput(item.output);
+    }
+    const output = compactDynamicToolOutput(item.output, item.toolName);
     if (output?.isError) return true;
-    if (output?.taskId !== undefined) {
-      return !childrenByRun.get(item.runId)?.has(output.taskId);
+    const runChildren = childrenByRun.get(item.runId);
+    if (resolveOniMcpToolDefinition(item.toolName)?.summaryAction === "delegate") {
+      if (output?.taskId !== undefined) {
+        return !runChildren?.has(output.taskId);
+      }
+      return true;
+    }
+    const codeModeTaskIds = codeModeDelegatedTaskIdsToDedupe(item, output);
+    if (codeModeTaskIds !== null && runChildren !== undefined) {
+      return !codeModeTaskIds.every((taskId) => runChildren.has(taskId));
     }
     return true;
   });
@@ -1975,7 +1984,9 @@ export function deriveMessagesTimelineRows(
           runlessWorkActive,
         });
   const timelineEntryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
-  const collapsedEntryIds = new Set(turnGroups?.completedWakeIds);
+  // Keep completed delegated-task wakes inside their launching turn's fold (revealed when
+  // expanded, matching mobile) instead of hiding them unconditionally across expanded folds.
+  const collapsedEntryIds = new Set<string>();
   const collapsedFoldMemberIds = new Set<string>();
   for (const fold of foldsByAnchorEntryId.values()) {
     if (!input.expandedRunIds?.has(fold.runId)) {
@@ -2515,6 +2526,7 @@ export function deriveMessagesTimelineRows(
           }
         } else if (
           visibleGroupedEntries.length === 1 &&
+          visibleGroupedEntries[0]!.itemType !== "reasoning" &&
           workLogEntryIsToolLike(visibleGroupedEntries[0]!)
         ) {
           const singleEntry = visibleGroupedEntries[0]!;

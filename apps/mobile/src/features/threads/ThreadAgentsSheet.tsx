@@ -1,6 +1,7 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@onicode/client-runtime/clock";
 import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
+import { summarizeSubagentStatuses } from "@onicode/client-runtime/state/subagent-display";
 import {
   deriveThreadSubagentsOverview,
   hasAnyThreadSubagents,
@@ -9,6 +10,7 @@ import {
   type ThreadSubagentOverviewRow,
 } from "@onicode/client-runtime/state/thread-subagents";
 import type { SubagentWorkflowGroup } from "@onicode/client-runtime/state/subagentRuntime";
+import { threadFamilyRead } from "@onicode/client-runtime/state/threads";
 import {
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
@@ -24,12 +26,14 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
-import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
+import { T, useGT, useMessages, Var } from "gt-react-native";
 import { use } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
+import { Button } from "../../components/ui/Button";
 import { ListSection } from "../../components/ui/ListSection";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SheetPane } from "../../components/ui/SheetPane";
@@ -37,6 +41,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { TreeBranch, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
+import { appAtomRegistry } from "../../state/atom-registry";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -152,6 +157,9 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   useMountThreadFamily(target, "sheet");
 
+  const familyReadState = threadFamilyRead(
+    useAtomValue(threadFamilies.familyAtom(target.environmentId, target.threadId)),
+  );
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(target));
   const overview = deriveThreadSubagentsOverview({
@@ -259,9 +267,28 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
       {sections.length === 0 ? (
-        <Text className="pt-6 text-center text-sm text-foreground-muted">
-          <T>No agents yet</T>
-        </Text>
+        familyReadState === "failed" ? (
+          <View className="items-center gap-3 pt-8">
+            <Text className="text-center text-sm text-foreground-muted">
+              <T>Could not load agents</T>
+            </Text>
+            <Button
+              label={gt`Retry`}
+              tone="secondary"
+              onPress={() =>
+                threadFamilies.refresh(appAtomRegistry, target.environmentId, target.threadId)
+              }
+            />
+          </View>
+        ) : familyReadState === "pending" || subagentsSource === null ? (
+          <View className="items-center justify-center pt-10">
+            <AppActivityIndicator />
+          </View>
+        ) : (
+          <Text className="pt-6 text-center text-sm text-foreground-muted">
+            <T>No agents yet</T>
+          </Text>
+        )
       ) : (
         sections.map((section) => {
           if (section.kind === "workflow") {
@@ -299,10 +326,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     </ScrollView>
   );
 
-  const count = overview.liveCount;
-  const subtitle = hasLiveAgent
-    ? gt`${plural({ count }, { one: part`${{ count }} running`, other: part`${{ count }} running` })}`
-    : undefined;
+  const subtitle = summarizeSubagentStatuses(overview.statuses, messages) || undefined;
 
   if (isInspector) {
     return (
@@ -497,7 +521,10 @@ function AgentRow(props: {
 
 function AgentElapsed(props: {
   readonly environmentId: EnvironmentId;
-  readonly row: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">;
+  readonly row: Pick<
+    ThreadSubagentOverviewRow,
+    "status" | "startedAt" | "completedAt" | "updatedAt"
+  >;
   readonly tickSeconds: boolean;
 }) {
   const elapsed = useSubagentElapsed(props.environmentId, props.row, props.tickSeconds);
@@ -513,7 +540,7 @@ function AgentElapsed(props: {
 
 function useSubagentElapsed(
   environmentId: EnvironmentId,
-  timing: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">,
+  timing: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt" | "updatedAt">,
   tickSeconds: boolean,
 ): string | null {
   const running = isOrchestrationV2WorkActive(timing.status);
@@ -524,6 +551,7 @@ function useSubagentElapsed(
       status: timing.status,
       startedAt: timing.startedAt === null ? null : DateTime.formatIso(timing.startedAt),
       completedAt: timing.completedAt === null ? null : DateTime.formatIso(timing.completedAt),
+      updatedAt: timing.updatedAt === null ? null : DateTime.formatIso(timing.updatedAt),
     },
     toServerClock(environmentId, nowMs),
   );
