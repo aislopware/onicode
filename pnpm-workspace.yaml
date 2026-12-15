@@ -126,10 +126,10 @@ overrides:
   react-native-gesture-handler: 3.5.1
   react-native-reanimated: 4.8.1
   react-native-worklets: 0.14.1
-  react-native-keyboard-controller: 1.25.0
+  react-native-keyboard-controller: 1.25.1
   react-native-webview: 14.0.1
   react-native-svg: 15.16.2
-  react-native-pdf-jsi: 6.2.1
+  react-native-pdf-jsi: 6.2.2
   app-builder-lib: 26.18.1
   electron-updater: 6.8.12
   "@opencode-ai/sdk": 1.19.6
@@ -265,7 +265,7 @@ patchedDependencies:
   # iOS: the frame queue's display link stays running through a few idle frames, so mappers fed by
   # scroll events no longer toggle it every vsync and halve ProMotion scrolling to 30 Hz.
   react-native-worklets@0.14.1: patches/react-native-worklets@0.14.1.patch
-  react-native-keyboard-controller@1.25.0: patches/react-native-keyboard-controller@1.25.0.patch
+  react-native-keyboard-controller@1.25.1: patches/react-native-keyboard-controller@1.25.1.patch
   # Android: a nested WebView hands a vertical drag to its scrolling parent at the page's edge.
   react-native-webview@14.0.1: patches/react-native-webview@14.0.1.patch
   # Android: a Compose host that requests layout in a mount (a new screen's app bar) is laid out
@@ -283,7 +283,7 @@ patchedDependencies:
   # Android: a marker orient other than "auto" or a number (auto-start-reverse) no longer throws.
   react-native-svg@15.16.2: patches/react-native-svg@15.16.2.patch
   # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
-  react-native-pdf-jsi@6.2.1: patches/react-native-pdf-jsi@6.2.1.patch
+  react-native-pdf-jsi@6.2.2: patches/react-native-pdf-jsi@6.2.2.patch
   # Local agents report startup progress, offer background shells to the host,
   # and refresh a cached model list on a miss.
   "@cursor/sdk@1.5.5": patches/@cursor__sdk@1.5.5.patch
@@ -420,3 +420,5 @@ minimumReleaseAgeExclude:
   - tldts-core@7.6.8
   - "@cloudflare/workers-types@5.20261214.1"
   - cborg@7.0.1
+  - react-native-keyboard-controller@1.25.1
+  - react-native-pdf-jsi@6.2.2

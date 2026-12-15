@@ -40,7 +40,7 @@ index cdbd633..41a72bc 100644
  
    @objc func unmount() {
 diff --git a/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift b/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift
-index 453990f..8bd8be2 100644
+index 2b01113..7e392fe 100644
 --- a/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift
 +++ b/ios/observers/movement/observer/KeyboardMovementObserver+Listeners.swift
 @@ -8,11 +8,17 @@
@@ -62,7 +62,7 @@ index 453990f..8bd8be2 100644
        self.keyboardHeight = keyboardHeight
        self.notification = notification
  
-@@ -35,8 +41,47 @@ extension KeyboardMovementObserver {
+@@ -46,8 +52,47 @@ extension KeyboardMovementObserver {
      }
    }
  
@@ -110,7 +110,7 @@ index 453990f..8bd8be2 100644
      let (duration, _) = notification.keyboardMetaData()
      tag = UIResponder.current.reactViewTag
      self.notification = notification
-@@ -60,7 +105,7 @@ extension KeyboardMovementObserver {
+@@ -72,7 +117,7 @@ extension KeyboardMovementObserver {
  
      let (duration, frame) = notification.keyboardMetaData()
      if let keyboardFrame = frame {
@@ -120,7 +120,7 @@ index 453990f..8bd8be2 100644
        self.keyboardHeight = keyboardHeight
  
 diff --git a/ios/observers/movement/observer/KeyboardMovementObserver.swift b/ios/observers/movement/observer/KeyboardMovementObserver.swift
-index 01c001f..39d3d9c 100644
+index d81161d..ed3a4d8 100644
 --- a/ios/observers/movement/observer/KeyboardMovementObserver.swift
 +++ b/ios/observers/movement/observer/KeyboardMovementObserver.swift
 @@ -34,6 +34,7 @@ public class KeyboardMovementObserver: NSObject {
@@ -128,9 +128,9 @@ index 01c001f..39d3d9c 100644
    var notification: Notification?
    var keyboardDidTask: DispatchWorkItem?
 +  var floatingHideTask: DispatchWorkItem?
+   /// `onStart` of a keyboard released by a gesture, it's dispatched when UIKit moves the keyboard
+   var pendingStart: (() -> Void)?
  
-   @objc public init(
-     handler: @escaping (NSString, NSNumber, NSNumber, NSNumber, NSNumber) -> Void,
 diff --git a/lib/commonjs/components/KeyboardChatScrollView/index.js b/lib/commonjs/components/KeyboardChatScrollView/index.js
 index 0b78ff3..94b2cfa 100644
 --- a/lib/commonjs/components/KeyboardChatScrollView/index.js
@@ -1175,4 +1175,3 @@ index 00b01bf..26c4560 100644
        }
      },
      [offset],
-
