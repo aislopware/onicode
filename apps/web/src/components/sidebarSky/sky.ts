@@ -220,14 +220,20 @@ export interface SkyWeather {
 const localDayNumber = (date: Date) =>
   Math.floor((date.getTime() - date.getTimezoneOffset() * 60_000) / 86_400_000);
 
+let cachedWeatherDay: number | null = null;
+let cachedWeather: SkyWeather | null = null;
+
 export function skyWeatherAt(date: Date): SkyWeather {
   const seed = localDayNumber(date);
+  if (cachedWeather !== null && cachedWeatherDay === seed) return cachedWeather;
   const random = seededRandom(seed);
-  return {
+  cachedWeatherDay = seed;
+  cachedWeather = {
     seed,
     clouds: Math.floor(random() * 6),
     wind: (random() < 0.5 ? -1 : 1) * (0.5 + random() * 2.2),
   };
+  return cachedWeather;
 }
 
 // A formatter keeps the zone it was built in, so it reads the local date as a UTC one.
@@ -243,14 +249,25 @@ const LUNAR_CALENDAR = (() => {
   }
 })();
 
+let cachedLunarKey = "";
+let cachedLunarValue: { readonly month: number; readonly day: number } | null = null;
+
 function lunarDateOf(date: Date): { readonly month: number; readonly day: number } | null {
-  const localDate = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), 12));
+  const year = date.getFullYear();
+  const monthIndex = date.getMonth();
+  const dayOfMonth = date.getDate();
+  const key = `${year}-${monthIndex}-${dayOfMonth}`;
+  if (key === cachedLunarKey) return cachedLunarValue;
+  const localDate = new Date(Date.UTC(year, monthIndex, dayOfMonth, 12));
   const parts = LUNAR_CALENDAR?.formatToParts(localDate) ?? [];
   const month = parts.find((part) => part.type === "month")?.value ?? "";
   const day = Number(parts.find((part) => part.type === "day")?.value);
   // A leap month is written with a suffix ("6bis") and is not a festival month.
-  if (!/^\d+$/.test(month) || !Number.isInteger(day)) return null;
-  return { month: Number(month), day };
+  const value =
+    !/^\d+$/.test(month) || !Number.isInteger(day) ? null : { month: Number(month), day };
+  cachedLunarKey = key;
+  cachedLunarValue = value;
+  return value;
 }
 
 interface SkyMoment {
@@ -263,15 +280,21 @@ interface SkyMoment {
   readonly auroraNight: boolean;
 }
 
+const skyMomentCache = new Map<string, SkyMoment>();
+const MAX_SKY_MOMENT_CACHE = 32;
+
 function skyMomentAt(epochSeconds: number): SkyMoment {
   const date = new Date(epochSeconds * 1000);
+  const cacheKey = `${epochSeconds}|${date.getTimezoneOffset()}`;
+  const cached = skyMomentCache.get(cacheKey);
+  if (cached !== undefined) return cached;
   const hour = date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600;
   const lunar = lunarDateOf(date);
   const firstOfYear =
     (date.getMonth() === 0 && date.getDate() === 1) || (lunar?.month === 1 && lunar.day === 1);
   // One night runs past midnight, so it is named after the day it began on.
   const nightNumber = localDayNumber(new Date(date.getTime() - 12 * 3_600_000));
-  return {
+  const moment: SkyMoment = {
     hour,
     month: date.getMonth(),
     night: skyPaletteAt(hour).night,
@@ -281,6 +304,9 @@ function skyMomentAt(epochSeconds: number): SkyMoment {
       lunar?.day === 15 && (lunar.month === 1 || lunar.month === 8) && hour >= 19 && hour < 23,
     auroraNight: (hour >= 22 || hour < 3) && seededRandom(nightNumber * 31 + 7)() < 0.25,
   };
+  if (skyMomentCache.size >= MAX_SKY_MOMENT_CACHE) skyMomentCache.clear();
+  skyMomentCache.set(cacheKey, moment);
+  return moment;
 }
 
 const inMonths = (moment: SkyMoment, first: number, last: number) =>

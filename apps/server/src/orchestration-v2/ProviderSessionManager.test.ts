@@ -39,6 +39,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scheduler from "effect/Scheduler";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
@@ -1636,6 +1637,231 @@ it.effect.each(["completed", "interrupted"] as const)(
         }
         yield* TestClock.adjust("2 seconds");
         assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 holdForTurnStart does not clear a busyTurn acquired during the hold",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      return yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadA = ThreadId.make("thread-hold-turn-start-busy-a");
+        const sessionA = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: threadA,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId: threadA, now })],
+        });
+        const runtimeA = yield* manager.open({
+          threadId: threadA,
+          providerSessionId: sessionA,
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThreadA = makeProviderThread({
+          idAllocator,
+          threadId: threadA,
+          providerSessionId: sessionA,
+          now,
+          nativeThreadId: `native-${threadA}`,
+        });
+
+        const holdAcquired = yield* Deferred.make<void>();
+        const releaseHold = yield* Deferred.make<void>();
+        const holding = yield* manager
+          .holdForTurnStart(
+            { providerSessionId: sessionA, providerThreadId: providerThreadA.id, runOrdinal: 1 },
+            Deferred.succeed(holdAcquired, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseHold)),
+            ),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(holdAcquired);
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue(yield* manager.isLive(sessionA));
+
+        // Simulate startTurn marking sessionA busy before holdForTurnStart finishes.
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const appThread = (yield* projectionStore.getThreadProjection(threadA)).thread;
+        const runId = idAllocator.derive.run({ threadId: threadA, ordinal: 1 });
+        yield* runtimeA.startTurn({
+          appThread,
+          threadId: threadA,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread: providerThreadA,
+          message: {
+            messageId: yield* idAllocator.allocate.message({ threadId: threadA, ordinal: 1 }),
+            text: "hello",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* Deferred.succeed(releaseHold, undefined);
+        yield* Fiber.join(holding);
+
+        // Releasing holdForTurnStart must NOT clear the busyTurn acquired by startTurn.
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue(yield* manager.isLive(sessionA));
+      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
+    }),
+);
+it.effect(
+  "ProviderSessionManagerV2 tracks turnStartHolds per provider thread so sibling idle unloads still fire on shared sessions",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      return yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadA = ThreadId.make("thread-shared-hold-a");
+        const threadB = ThreadId.make("thread-shared-hold-b");
+        const sharedSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: threadA,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: threadA, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: threadB, now }),
+          ],
+        });
+        const runtimeA = yield* manager.open({
+          threadId: threadA,
+          providerSessionId: sharedSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const runtimeB = yield* manager.open({
+          threadId: threadB,
+          providerSessionId: sharedSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThreadA = makeProviderThread({
+          idAllocator,
+          threadId: threadA,
+          providerSessionId: sharedSessionId,
+          now,
+          nativeThreadId: "native-shared-a",
+        });
+        const providerThreadB = makeProviderThread({
+          idAllocator,
+          threadId: threadB,
+          providerSessionId: sharedSessionId,
+          now,
+          nativeThreadId: "native-shared-b",
+        });
+
+        // Resume both threads on the shared session so both have pending idle unloads.
+        yield* runtimeA.resumeThread({
+          providerThread: providerThreadA,
+          threadId: threadA,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtimeB.resumeThread({
+          providerThread: providerThreadB,
+          threadId: threadB,
+          modelSelection,
+          runtimePolicy,
+        });
+
+        // Hold only threadB; threadA completes a turn and must still unload after idleTimeoutMs.
+        const holdScopeB = yield* Scope.make();
+        yield* manager
+          .acquireTurnStartHold({
+            providerSessionId: sharedSessionId,
+            providerThreadId: providerThreadB.id,
+            runOrdinal: 1,
+          })
+          .pipe(Scope.provide(holdScopeB));
+
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const appThreadA = (yield* projectionStore.getThreadProjection(threadA)).thread;
+        const runIdA = idAllocator.derive.run({ threadId: threadA, ordinal: 1 });
+        yield* runtimeA.startTurn({
+          appThread: appThreadA,
+          threadId: threadA,
+          runId: runIdA,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId: runIdA, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId: runIdA }),
+          providerThread: providerThreadA,
+          message: {
+            messageId: yield* idAllocator.allocate.message({ threadId: threadA, ordinal: 1 }),
+            text: "hello A",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        const eventsQueue = (yield* Ref.get(state)).eventQueues.get(String(sharedSessionId));
+        assert.isDefined(eventsQueue);
+        yield* Queue.offer(eventsQueue!, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId: providerThreadA.id,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: "turn-a-1",
+          }),
+          runOrdinal: 1,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+
+        yield* TestClock.adjust("2 seconds");
+        // Thread A unloaded even though thread B is holding a turn-start hold; thread B did NOT unload.
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-shared-a"]);
+
+        // Now start a busy turn on thread A, and release thread B's hold without starting B's turn:
+        // thread B must still schedule and execute its own idle unload while thread A is busy.
+        const runIdA2 = idAllocator.derive.run({ threadId: threadA, ordinal: 2 });
+        yield* runtimeA.startTurn({
+          appThread: appThreadA,
+          threadId: threadA,
+          runId: runIdA2,
+          runOrdinal: 2,
+          providerTurnOrdinal: 2,
+          attemptId: idAllocator.derive.runAttempt({ runId: runIdA2, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId: runIdA2 }),
+          providerThread: providerThreadA,
+          message: {
+            messageId: yield* idAllocator.allocate.message({ threadId: threadA, ordinal: 2 }),
+            text: "hello A2",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* Scope.close(holdScopeB, Exit.void);
+        yield* TestClock.adjust("2 seconds");
+        assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, [
+          "native-shared-a",
+          "native-shared-b",
+        ]);
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
     }),
 );

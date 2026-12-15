@@ -241,6 +241,7 @@ function layerSessions(
       retireThread: () => Effect.die("unused retireThread"),
       forgetLoadedProviderThread: () => Effect.void,
       refreshThreadMcpServers: () => Effect.succeed(false),
+      acquireTurnStartHold: () => Effect.void,
       holdForTurnStart: (_input, effect) => effect,
       subscribePromptSuggestion: () => Stream.empty,
       prewarmThread: () => Effect.void,

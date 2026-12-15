@@ -133,4 +133,34 @@ describe("AgentActivity", () => {
     expect(JSON.stringify(layout.expandedTrailing)).not.toContain('"children":"Done"');
     expect(JSON.stringify(layout.compactTrailing)).toContain("clock.arrow.circlepath");
   });
+
+  it("tints waiting_for_input with the amber attention color in light and dark schemes", () => {
+    for (const [colorScheme, expectedTint] of [
+      ["dark", "#fcd34d"],
+      ["light", "#d97706"],
+    ] as const) {
+      const layout = render(
+        {
+          environmentId: "env-1",
+          title: "Agents",
+          subtitle: "",
+          activeCount: 1,
+          attentionCount: 1,
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          activities: [row({ phase: "waiting_for_input", status: "Input" })],
+        },
+        {
+          colorScheme,
+          isLuminanceReduced: false,
+          isLiquidGlassAvailable: false,
+          isStale: false,
+          widgetRenderingMode: "fullColor",
+        },
+      );
+      expect(JSON.stringify(layout.compactTrailing)).toContain(expectedTint);
+      expect(JSON.stringify(layout.banner)).toContain(expectedTint);
+      expect(JSON.stringify(layout)).not.toContain("#4f46e5");
+      expect(JSON.stringify(layout)).not.toContain("#a5b4fc");
+    }
+  });
 });

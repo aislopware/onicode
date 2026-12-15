@@ -7,10 +7,15 @@ export interface HeldReplay {
 }
 
 /**
- * Sends buffered replays one at a time and keeps the replay off private addresses. Sentry would
- * otherwise turn a sent buffer into a session that keeps uploading until the session ends.
+ * Sends buffered replays one at a time and keeps the replay off private addresses or hidden
+ * windows. Sentry would otherwise turn a sent buffer into a session that keeps uploading until
+ * the session ends, and rrweb would keep recording DOM mutations while the window is hidden.
  */
-export function createReplayHold(replay: HeldReplay, addressIsPrivate: () => boolean) {
+export function createReplayHold(
+  replay: HeldReplay,
+  addressIsPrivate: () => boolean,
+  isHidden: () => boolean = () => false,
+) {
   let held = false;
   let interrupted = false;
   let tasks: Promise<unknown> = Promise.resolve();
@@ -41,7 +46,7 @@ export function createReplayHold(replay: HeldReplay, addressIsPrivate: () => boo
         // Without a flush, stop drops the buffer synchronously, so nothing recorded since is sent.
         void replay.stop({ flush: false });
         held = false;
-        if (!addressIsPrivate()) replay.startBuffering();
+        if (!addressIsPrivate() && !isHidden()) replay.startBuffering();
       }
     });
     sends.set(replayId, run);
@@ -49,13 +54,23 @@ export function createReplayHold(replay: HeldReplay, addressIsPrivate: () => boo
     return run;
   };
 
-  /** Stops recording on a private address at once, even mid-send, and resumes off one. */
+  /** Stops recording on a private address at once (even mid-send), pauses while hidden, and resumes otherwise. */
   const syncAddress = (): void => {
     const isPrivate = addressIsPrivate();
-    if (isPrivate && replay.getReplayId() !== undefined) {
-      void replay.stop({ flush: false });
-      if (held) interrupted = true;
-    } else if (!isPrivate && !held && replay.getReplayId() === undefined) {
+    if (isPrivate) {
+      if (replay.getReplayId() !== undefined) {
+        void replay.stop({ flush: false });
+        if (held) interrupted = true;
+      }
+      return;
+    }
+    if (isHidden()) {
+      if (!held && replay.getReplayId() !== undefined) {
+        void replay.stop({ flush: false });
+      }
+      return;
+    }
+    if (!held && replay.getReplayId() === undefined) {
       replay.startBuffering();
     }
   };

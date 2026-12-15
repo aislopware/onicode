@@ -1148,6 +1148,79 @@ describe("v2 thread shell lists", () => {
       harness.registry.dispose();
     }
   });
+
+  it("holds quiet project-scoped shells and child inputs steady across streaming ticks", () => {
+    const harness = makeHarness();
+    const runId = RunId.make("quiet-project-run");
+    const parentId = ThreadId.make("parent-thread");
+    const childId = ThreadId.make("child-thread");
+    const parent: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: parentId,
+      latestRunId: runId,
+      activeRunId: runId,
+      status: "running",
+      itemCount: 1,
+      visibleItemCount: 1,
+    };
+    const child: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: childId,
+      latestRunId: RunId.make("child-run"),
+      activeRunId: RunId.make("child-run"),
+      status: "waiting",
+      itemCount: 1,
+      visibleItemCount: 1,
+      lineage: {
+        rootThreadId: parentId,
+        parentThreadId: parentId,
+        relationshipToParent: "subagent",
+      },
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-approval"),
+        kind: "command",
+        createdAt: v2Now,
+      },
+    };
+    const setThreads = (threads: ReadonlyArray<OrchestrationV2ThreadShell>, sequence: number) =>
+      harness.registry.set(harness.snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        snapshotSequence: sequence,
+        threads,
+      });
+    const at = (seconds: number) => DateTime.add(v2Now, { seconds });
+    setThreads([parent, child], 1);
+
+    const projectRef = { environmentId, projectId: v2ThreadShell.projectId };
+    const quietProjectAtom = harness.threads.quietThreadShellsForProjectRefsAtom([projectRef]);
+    const childInputsAtom = harness.threads.childThreadInputsAtom({
+      environmentId,
+      threadId: parentId,
+    });
+    const dispose = [
+      harness.registry.mount(quietProjectAtom),
+      harness.registry.mount(childInputsAtom),
+    ];
+    try {
+      const quietBefore = harness.registry.get(quietProjectAtom);
+      const inputsBefore = harness.registry.get(childInputsAtom);
+      expect(quietBefore.map((t) => t.id)).toEqual([parentId, childId]);
+      expect(inputsBefore.map((t) => t.id)).toEqual([childId]);
+
+      setThreads([{ ...parent, updatedAt: at(1), itemCount: 5, visibleItemCount: 4 }, child], 2);
+      expect(harness.registry.get(quietProjectAtom)).toBe(quietBefore);
+      expect(harness.registry.get(childInputsAtom)).toBe(inputsBefore);
+
+      setThreads([{ ...parent, title: "Updated title", updatedAt: at(2) }, child], 3);
+      const quietAfter = harness.registry.get(quietProjectAtom);
+      expect(quietAfter).not.toBe(quietBefore);
+      expect(quietAfter.find((t) => t.id === parentId)?.title).toBe("Updated title");
+      expect(harness.registry.get(childInputsAtom)).toBe(inputsBefore);
+    } finally {
+      for (const unmount of dispose) unmount();
+      harness.registry.dispose();
+    }
+  });
 });
 
 describe("filterVisibleThreadListThreads", () => {

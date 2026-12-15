@@ -5,6 +5,8 @@ import {
   ClipboardWriteError,
   writeTextToClipboard,
 } from "../hooks/useCopyToClipboard";
+import * as DateTime from "effect/DateTime";
+import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { formatFilePathForClipboard } from "@onicode/client-runtime/media-actions";
 import { readLocalApi } from "../localApi";
@@ -37,13 +39,15 @@ import {
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { environmentThreadShells } from "../state/threads";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
-import { useProject, useThreadShellsForProjectRefs } from "../state/entities";
+import { useProject } from "../state/entities";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
   type EnvMode,
   type EnvironmentOption,
+  type PreviousWorktreeSeed,
   resolveContextStripLabelsCompact,
   resolveCurrentWorkspaceLabel,
   resolveEnvModeLabel,
@@ -679,6 +683,59 @@ function useLabelsOverflow(): readonly [
   return [attach, overflows] as const;
 }
 
+const EMPTY_PREVIOUS_WORKTREE_SEED_ATOM = Atom.make<PreviousWorktreeSeed | null>(null).pipe(
+  Atom.withLabel("web-previous-worktree-seed:empty"),
+);
+
+// Keeps live updatedAt recency for previous-worktree selection while suppressing re-renders
+// whenever background streaming ticks leave the winning { worktreePath, branch } unchanged.
+const previousWorktreeSeedAtomFamily = Atom.family((key: string) => {
+  const [environmentId, projectId, currentWorktreePath] = JSON.parse(key) as readonly [
+    EnvironmentId,
+    ProjectId,
+    string | null,
+  ];
+  return Atom.make((get): PreviousWorktreeSeed | null => {
+    const candidates: Array<{
+      branch: string | null;
+      worktreePath: string | null;
+      updatedAt: string;
+      archivedAt: string | null;
+    }> = [];
+    for (const thread of get(environmentThreadShells.environmentThreadsAtom(environmentId))) {
+      if (
+        thread.projectId !== projectId ||
+        !thread.worktreePath ||
+        thread.worktreePath === currentWorktreePath ||
+        thread.archivedAt !== null
+      ) {
+        continue;
+      }
+      candidates.push({
+        branch: thread.branch,
+        worktreePath: thread.worktreePath,
+        updatedAt: DateTime.formatIso(thread.updatedAt),
+        archivedAt: null,
+      });
+    }
+    return resolvePreviousWorktreeSeed({
+      threads: candidates,
+      currentWorktreePath,
+    });
+  }).pipe(
+    Atom.withEquality(
+      (previous: PreviousWorktreeSeed | null, next: PreviousWorktreeSeed | null) =>
+        previous === next ||
+        (previous !== null &&
+          next !== null &&
+          previous.worktreePath === next.worktreePath &&
+          previous.branch === next.branch),
+    ),
+    Atom.setIdleTTL(60_000),
+    Atom.withLabel(`web-previous-worktree-seed:${environmentId}:${projectId}`),
+  );
+});
+
 export const BranchToolbar = memo(function BranchToolbar({
   layout = "composer",
   panelSection = "all",
@@ -719,14 +776,13 @@ export const BranchToolbar = memo(function BranchToolbar({
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
 
   const canUsePreviousWorktree = !isServerThread && !envModeLocked && !forceNewWorktree;
-  const projectRefsForWorktreeLookup = canUsePreviousWorktree ? [activeProjectRef] : [];
-  const projectThreads = useThreadShellsForProjectRefs(projectRefsForWorktreeLookup);
-  const previousWorktreeSeed = canUsePreviousWorktree
-    ? resolvePreviousWorktreeSeed({
-        threads: projectThreads,
-        currentWorktreePath: activeWorktreePath,
-      })
-    : null;
+  const previousWorktreeSeed = useAtomValue(
+    canUsePreviousWorktree
+      ? previousWorktreeSeedAtomFamily(
+          JSON.stringify([environmentId, projectId, activeWorktreePath]),
+        )
+      : EMPTY_PREVIOUS_WORKTREE_SEED_ATOM,
+  );
   const previousWorktreeLabel = previousWorktreeSeed
     ? resolvePreviousWorktreeLabel(previousWorktreeSeed, m)
     : null;

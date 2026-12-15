@@ -31,6 +31,7 @@ import {
   pullRequestLabelColors,
   toggledPullRequestLabels,
 } from "./pullRequestList";
+import { pullRequestFilterLabelColorsAtom } from "./pullRequestFilterLabelColors";
 import { PullRequestLabelDot } from "./PullRequestLabelDot";
 import { PullRequestSearchSheet } from "./PullRequestSearchSheet";
 import { usePullRequestListControls } from "./usePullRequestListControls";
@@ -43,8 +44,6 @@ export type PullRequestFilterSearchParams = {
   readonly environmentIds: readonly string[];
   /** What the loaded rows already carry, offered before the host has answered. */
   readonly suggestions: readonly string[];
-  /** Dot colors by lowercased label name, from the loaded rows. */
-  readonly labelColors?: Readonly<Record<string, string>>;
 };
 
 const optionsFamily = Atom.family((key: string) => {
@@ -67,7 +66,9 @@ export function PullRequestFilterSearchScreen({
 }: StaticScreenProps<PullRequestFilterSearchParams>) {
   const navigation = useNavigation();
   const gt = useGT();
-  const { kind, environmentId, environmentIds, suggestions, labelColors } = route.params;
+  const { kind, environmentId, environmentIds, suggestions } = route.params;
+  const labelColorsByEnvironment = useAtomValue(pullRequestFilterLabelColorsAtom);
+  const labelColors = labelColorsByEnvironment[environmentId ?? ""];
   const listControls = usePullRequestListControls();
   const controls = listControls.controlsFor(environmentId);
   const workspace = useWorkspaceTabs();

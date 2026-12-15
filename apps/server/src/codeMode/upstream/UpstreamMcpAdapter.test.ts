@@ -1076,7 +1076,7 @@ describe("UpstreamMcpAdapter truncated preview auto-follow", () => {
   });
 
   it.effect(
-    "falls back without throwing on prefix_mismatch (unrelated text or binary resource)",
+    "falls back without throwing on prefix_mismatch (unrelated text) and binary_resource (binary resource)",
     () => {
       const preview = '{"items":[{"id":1';
       const metrics = fakeMetrics();
@@ -1126,13 +1126,13 @@ describe("UpstreamMcpAdapter truncated preview auto-follow", () => {
         mode = "binary";
         const second = yield* runWithNote("mcp.jm.query", {});
         assert.strictEqual(second.value, preview);
-        assert.include(second.note ?? "", "prefix_mismatch");
+        assert.include(second.note ?? "", "binary_resource");
 
         assert.deepEqual(
           metrics.counts
             .filter((entry) => entry.name === "code_mode.mcp_link_follow")
             .map((entry) => entry.attributes.outcome),
-          ["prefix_mismatch", "prefix_mismatch"],
+          ["prefix_mismatch", "binary_resource"],
         );
       }).pipe(
         Effect.provide(layer),
@@ -1599,6 +1599,170 @@ describe("UpstreamMcpAdapter truncated preview auto-follow", () => {
             .filter((entry) => entry.name === "code_mode.mcp_link_follow")
             .map((entry) => entry.attributes.outcome),
           scenarios.map(() => "skipped"),
+        );
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(FeatureMetrics.FeatureMetricSink, metrics.sink),
+      );
+    },
+  );
+
+  it.effect(
+    "adopts jm360-mcp >512-char bracketed truncation notices, boundary-overlapping delimiters, and classifies empty/binary resources distinctly",
+    () => {
+      const fullPayload = {
+        status: 200,
+        body: {
+          derivedStartDate: null,
+          items: Array.from({ length: 40 }, (_, i) => ({ id: i, title: `item-${i}` })),
+        },
+      };
+      const fullJson = JSON.stringify(fullPayload, null, 2);
+      const cutAt = 400;
+      // Matches real jm360-mcp 546-char `[Cut at ...]` notice (including nested `string[]` brackets).
+      const jm360Notice =
+        "\n…\n\n[Cut at 20,000 of 41,669 characters. It is { status: number; body: an object with keys items: string[], derivedStartDate, derivedDueDate, hasProjectAttributes, spentTime, laborCosts, _embedded, _type, id, displayId, lockVersion, subject, description, … }. The whole result is kept for 24 hours as res_HIURJp91Spwx7ayhBtU0DQ: in the sandbox, `jm360-mcp result res_HIURJp91Spwx7ayhBtU0DQ` prints it as JSON, for jq; or read the resource jm360://results/res_HIURJp91Spwx7ayhBtU0DQ. Narrower arguments (a filter, a page size) give a shorter answer.]";
+      assert.isAbove(jm360Notice.length, 512);
+      const jm360Preview = `${fullJson.slice(0, cutAt)}${jm360Notice}`;
+
+      // True boundary overlap including >3-char overlap (`[tru` in `[truncated]` vs `[true,false]`).
+      assert.isTrue(matchesResourcePrefix('{"price": 1... [truncated]', '{"price": 1.5}'));
+      assert.isTrue(matchesResourcePrefix('{"items": [truncated]', '{"items": [true,false]}'));
+      assert.isTrue(
+        matchesResourcePrefix(
+          '{"items":[Cut at 20,000 of 40,000 characters. Read the resource jm360://r/1.]',
+          '{"items":[1,2,3]}',
+        ),
+      );
+      assert.isTrue(
+        matchesResourcePrefix(
+          '{"items":\n[  Cut at 20,000 of 40,000 characters. Read the resource jm360://r/1.]',
+          '{"items":[1,2,3]}',
+        ),
+      );
+      // Multi-digit `Showing 10 of 100` notice.
+      assert.isTrue(
+        shouldTriggerResourceLinkFollow(["line 1\nShowing 10 of 100 lines\nRead resource foo://1"]),
+      );
+      assert.isTrue(
+        matchesResourcePrefix(
+          "line 1\nShowing 10 of 100 lines\nRead resource foo://1",
+          "line 1\nline 2\nline 3",
+        ),
+      );
+      // Nested parentheses inside a truncation notice.
+      assert.isTrue(
+        matchesResourcePrefix(
+          '{"items":[1,2 (output truncated; call get(id) for full output)',
+          '{"items":[1,2,3]}',
+        ),
+      );
+      // Thousands-grouped counts inside bracketed notices must still match, while JSON number lists fail.
+      assert.isTrue(
+        matchesResourcePrefix('{"items":[1,2 (1,000 more lines omitted)', '{"items":[1,2,3]}'),
+      );
+      assert.isTrue(
+        shouldTriggerResourceLinkFollow(["row1\n[21,669 more characters]", "[1,500+ more lines]"]),
+      );
+      assert.isTrue(shouldTriggerResourceLinkFollow(["row1\n(1,000 more lines omitted)"]));
+      assert.isTrue(shouldTriggerResourceLinkFollow(["row1\n[1,500+ more lines]"]));
+      // Negative security/correctness guards: JSON data, unrelated trailing lines, and mid-line divergences must NEVER match.
+      assert.isFalse(matchesResourcePrefix('{"items":[1,234,"output truncated"]', '{"items":[]}'));
+      assert.isFalse(matchesResourcePrefix('{"items":[1e5, "output truncated"]', '{"items":[]}'));
+      assert.isFalse(
+        matchesResourcePrefix('{"items":\nOutput truncated\nUNRELATED BODY', '{"items":[1,2]}'),
+      );
+      assert.isFalse(shouldTriggerResourceLinkFollow(["line 1\nOutput truncated\nUNRELATED BODY"]));
+      assert.isFalse(matchesResourcePrefix('{"items":[{"type":"resource"}]', '{"items":[]}'));
+      assert.isFalse(
+        matchesResourcePrefix(
+          '{"ok":true,"items":[\n  {"name":"full"}\n]',
+          '{"ok":true,"items":{"different":1}}',
+        ),
+      );
+      assert.isFalse(matchesResourcePrefix('{"items":[null, "output truncated"]', '{"items":[]}'));
+      assert.isFalse(matchesResourcePrefix('{"msg":"showing 5 items"}', '{"msg":"none"}'));
+      assert.isFalse(matchesResourcePrefix("size (5 bytes)", "size 5"));
+      assert.isFalse(shouldTriggerResourceLinkFollow(["Uploaded avatar.png (4096 bytes)"]));
+      assert.isFalse(shouldTriggerResourceLinkFollow(["Saved (resource)"]));
+      assert.isTrue(
+        shouldTriggerResourceLinkFollow(["row1\nOutput truncated\nRead resource foo://1"]),
+      );
+
+      let scenario = 0;
+      const metrics = fakeMetrics();
+      const { layer } = makeLayer({
+        listed: FOLLOW_LISTED,
+        call: () =>
+          Effect.succeed(
+            new McpSchema.CallToolResult({
+              content:
+                scenario === 0
+                  ? [
+                      { type: "text", text: jm360Preview },
+                      {
+                        type: "resource_link",
+                        uri: "jm360://results/res_HIURJp91Spwx7ayhBtU0DQ",
+                        name: "res_HIURJp91Spwx7ayhBtU0DQ",
+                      },
+                    ]
+                  : scenario === 1
+                    ? [
+                        { type: "text", text: '{"partial":' },
+                        { type: "resource_link", uri: "jm://empty/1", name: "empty" },
+                      ]
+                    : [
+                        { type: "text", text: '{"partial":' },
+                        { type: "resource_link", uri: "jm://bin/1", name: "bin" },
+                      ],
+            }),
+          ),
+        readResource: () =>
+          Effect.succeed(
+            (scenario === 0
+              ? {
+                  contents: [
+                    {
+                      uri: "jm360://results/res_HIURJp91Spwx7ayhBtU0DQ",
+                      mimeType: "application/json",
+                      text: fullJson,
+                    },
+                  ],
+                }
+              : scenario === 1
+                ? { contents: [] }
+                : {
+                    contents: [
+                      {
+                        uri: "jm://bin/1",
+                        mimeType: "application/octet-stream",
+                        blob: new Uint8Array([1, 2, 3, 4]),
+                      },
+                    ],
+                  }) as McpSchema.ReadResourceResult,
+          ),
+      });
+      return Effect.gen(function* () {
+        scenario = 0;
+        const adopted = yield* runWithNote("mcp.jm.query", {});
+        assert.deepEqual(adopted.value, fullPayload);
+        assert.isUndefined(adopted.note);
+
+        scenario = 1;
+        const emptyRes = yield* runWithNote("mcp.jm.query", {});
+        assert.strictEqual(emptyRes.value, '{"partial":');
+        assert.include(emptyRes.note ?? "", "empty_resource");
+
+        scenario = 2;
+        const binRes = yield* runWithNote("mcp.jm.query", {});
+        assert.strictEqual(binRes.value, '{"partial":');
+        assert.include(binRes.note ?? "", "binary_resource");
+
+        assert.deepEqual(
+          metrics.counts
+            .filter((entry) => entry.name === "code_mode.mcp_link_follow")
+            .map((entry) => entry.attributes.outcome),
+          ["adopted", "empty_resource", "binary_resource"],
         );
       }).pipe(
         Effect.provide(layer),

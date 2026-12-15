@@ -54,8 +54,26 @@ const restarted = (detail: string, data?: unknown) =>
     ...(data === undefined ? {} : { data }),
   });
 
+// cua-driver 0.76+ keeps the embedded MCP proxy's stdio open after control-socket EOF and
+// reports a lost daemon as JSON-RPC -32603: pre-forward ("reconnecting to daemon: ...") or
+// mid-call ("daemon transport error forwarding `<tool>`: ..."). Timeouts mean the daemon may
+// still be running the request, so they stay upstream_error rather than invalidating the client.
+const isPreForwardReconnect = (error: McpClientError.McpClientError) =>
+  error.reason._tag === "ProtocolError" &&
+  error.reason.code === -32603 &&
+  (error.reason.description?.startsWith("reconnecting to daemon:") ?? false);
+
+const isTransportForwardLoss = (error: McpClientError.McpClientError) =>
+  error.reason._tag === "ProtocolError" &&
+  error.reason.code === -32603 &&
+  (error.reason.description?.startsWith("daemon transport error forwarding ") ?? false) &&
+  !error.reason.description!.includes("timed out after ");
+
 const isConnectionLoss = (error: McpClientError.McpClientError) =>
-  error.reason._tag === "ClosedError" || error.reason._tag === "TransportError";
+  error.reason._tag === "ClosedError" ||
+  error.reason._tag === "TransportError" ||
+  isPreForwardReconnect(error) ||
+  isTransportForwardLoss(error);
 
 const make = Effect.gen(function* () {
   const computer = yield* ComputerService;
@@ -170,7 +188,9 @@ const make = Effect.gen(function* () {
   ) {
     if (!isConnectionLoss(error)) return yield* upstream(input, error);
     if (input.access === "write")
-      return yield* restarted("during the call", { dispatched: "unknown" });
+      return yield* restarted("during the call", {
+        dispatched: isPreForwardReconnect(error) ? "no" : "unknown",
+      });
     return yield* attempt(input, generation).pipe(
       Effect.catchTags({
         McpClientError: (again) =>

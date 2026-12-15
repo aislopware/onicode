@@ -77,6 +77,31 @@ function emptyShadow(profileId: ProfileId | null): DesktopClientSyncShadow {
   return { version: 1, profileId, keys: {} };
 }
 
+export function sameClientSyncShadow(
+  left: DesktopClientSyncShadow | null,
+  right: DesktopClientSyncShadow,
+): boolean {
+  if (left === null) return false;
+  if (left.version !== right.version || left.profileId !== right.profileId) return false;
+  const leftKeys = Object.keys(left.keys);
+  const rightKeys = Object.keys(right.keys);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    const leftEntry = left.keys[key];
+    const rightEntry = right.keys[key];
+    if (
+      leftEntry === undefined ||
+      rightEntry === undefined ||
+      leftEntry.hlcWall !== rightEntry.hlcWall ||
+      leftEntry.hlcCnt !== rightEntry.hlcCnt ||
+      leftEntry.valueHash !== rightEntry.valueHash
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 async function readShadow(): Promise<DesktopClientSyncShadow | null> {
   const desktopRead = window.desktopBridge?.getClientSyncShadow;
   if (desktopRead) {
@@ -402,7 +427,9 @@ export function startClientPrefsSync(): () => void {
         };
       }
 
-      await writeShadow(nextShadow);
+      if (!sameClientSyncShadow(shadow, nextShadow)) {
+        await writeShadow(nextShadow);
+      }
       lastReconciledKey = reconcileKey;
       succeeded = true;
       break;
@@ -503,6 +530,11 @@ export function startClientPrefsSync(): () => void {
   const handleWindowFocus = () => {
     reconcileNow(true);
   };
+  const handleVisibilityChange = () => {
+    if (document.visibilityState === "visible") {
+      reconcileNow(true);
+    }
+  };
 
   const unsubscribes = [
     appAtomRegistry.subscribe(clientPrefsSyncCandidatesAtom, () => {
@@ -526,10 +558,14 @@ export function startClientPrefsSync(): () => void {
   ];
 
   const pollTimer = setInterval(() => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     reconcileNow(true);
   }, PULL_POLL_MS);
   if (typeof window !== "undefined") {
     window.addEventListener("focus", handleWindowFocus);
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", handleVisibilityChange);
   }
 
   reconcileNow();
@@ -539,6 +575,9 @@ export function startClientPrefsSync(): () => void {
     clearInterval(pollTimer);
     if (typeof window !== "undefined") {
       window.removeEventListener("focus", handleWindowFocus);
+    }
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     }
     if (writeTimer !== null) {
       clearTimeout(writeTimer);

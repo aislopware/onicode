@@ -19,7 +19,8 @@ import * as CuaSessions from "./CuaSessions.ts";
 
 // A cua-driver stand-in: `mcp --embedded --socket <config>` serves the tools its JSON config names.
 // `echo` answers its process id, socket and arguments; `hang` never answers; `die` exits;
-// `die_once` exits only while its marker file exists.
+// `die_once` exits only while its marker file exists; `reconnect_*` and `forward_*` reply with
+// cua-driver 0.76+'s embedded-proxy JSON-RPC -32603 errors without exiting.
 const FAKE_DRIVER = String.raw`
 const fs = require("node:fs");
 const config = JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf("--socket") + 1], "utf8"));
@@ -45,6 +46,22 @@ const handle = (message) => {
   if (name === "hang") return;
   if (name === "die") process.exit(1);
   if (name === "die_once" && fs.existsSync(config.marker)) { fs.rmSync(config.marker); process.exit(1); }
+  if (name === "reconnect_fail")
+    return send({ id: message.id, error: { code: -32603, message: "reconnecting to daemon: no Cua Driver daemon listening on " + config.socket } });
+  if (name === "reconnect_once" && fs.existsSync(config.marker)) {
+    fs.rmSync(config.marker);
+    return send({ id: message.id, error: { code: -32603, message: "reconnecting to daemon: no Cua Driver daemon listening on " + config.socket } });
+  }
+  if (name === "forward_closed_fail")
+    return send({ id: message.id, error: { code: -32603, message: "daemon transport error forwarding \x60" + name + "\x60: daemon closed connection without response" } });
+  if (name === "forward_closed_once" && fs.existsSync(config.marker)) {
+    fs.rmSync(config.marker);
+    return send({ id: message.id, error: { code: -32603, message: "daemon transport error forwarding \x60" + name + "\x60: daemon closed connection without response" } });
+  }
+  if (name === "forward_timeout")
+    return send({ id: message.id, error: { code: -32603, message: "daemon transport error forwarding \x60" + name + "\x60: timed out after 150s waiting for daemon response" } });
+  if (name === "internal_error")
+    return send({ id: message.id, error: { code: -32603, message: "unexpected internal error (not reconnecting to daemon: prefix)" } });
   const structuredContent = { pid: process.pid, socket: config.socket, args };
   send({ id: message.id, result: { content: [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent } });
 };
@@ -73,7 +90,18 @@ const harness = Effect.gen(function* () {
     yield* fs.writeFileString(socket, JSON.stringify({ socket: `d${generation}`, tools, marker }));
     return socket;
   });
-  const tools = ["echo", "hang", "die", "die_once"];
+  const tools = [
+    "echo",
+    "hang",
+    "die",
+    "die_once",
+    "reconnect_once",
+    "reconnect_fail",
+    "forward_closed_once",
+    "forward_closed_fail",
+    "forward_timeout",
+    "internal_error",
+  ];
   const daemon: { current: DaemonEndpoint } = {
     current: {
       executable,
@@ -230,6 +258,59 @@ describe("CuaSessions", () => {
         });
       }),
     ),
+  );
+
+  it.effect(
+    "treats embedded proxy -32603 reconnect and in-flight transport loss as connection loss while keeping timeouts as upstream_error",
+    () =>
+      withSessions((h) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const first = yield* echo();
+
+          // Pre-forward reconnect failure: read retries once; write reports dispatched: "no" and invalidates client.
+          yield* fs.writeFileString(h.marker, "");
+          expect((yield* call({ tool: "reconnect_once" })).isError).toBeUndefined();
+          const afterReadReconnect = yield* echo();
+          expect(afterReadReconnect.pid).not.toBe(first.pid);
+          expect(
+            yield* call({ tool: "reconnect_fail", access: "write" }).pipe(Effect.flip),
+          ).toMatchObject({
+            code: "unavailable",
+            reason: "driver_restarted",
+            data: { dispatched: "no" },
+          });
+          const afterWriteReconnect = yield* echo();
+          expect(afterWriteReconnect.pid).not.toBe(afterReadReconnect.pid);
+
+          // In-flight daemon transport loss: read retries once; write reports dispatched: "unknown" and invalidates client.
+          yield* fs.writeFileString(h.marker, "");
+          expect((yield* call({ tool: "forward_closed_once" })).isError).toBeUndefined();
+          const afterReadForward = yield* echo();
+          expect(afterReadForward.pid).not.toBe(afterWriteReconnect.pid);
+          expect(
+            yield* call({ tool: "forward_closed_fail", access: "write" }).pipe(Effect.flip),
+          ).toMatchObject({
+            code: "unavailable",
+            reason: "driver_restarted",
+            data: { dispatched: "unknown" },
+          });
+          const afterWriteForward = yield* echo();
+          expect(afterWriteForward.pid).not.toBe(afterReadForward.pid);
+
+          // Non-restart -32603 errors (daemon timeout and generic errors) stay upstream_error and keep the live client.
+          expect(yield* call({ tool: "forward_timeout" }).pipe(Effect.flip)).toMatchObject({
+            code: "upstream_error",
+            tool: "forward_timeout",
+          });
+          expect((yield* echo()).pid).toBe(afterWriteForward.pid);
+          expect(yield* call({ tool: "internal_error" }).pipe(Effect.flip)).toMatchObject({
+            code: "upstream_error",
+            tool: "internal_error",
+          });
+          expect((yield* echo()).pid).toBe(afterWriteForward.pid);
+        }),
+      ),
   );
 
   it.effect("refuses before cua when macOS Accessibility or Screen Recording is off", () =>

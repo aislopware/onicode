@@ -1,4 +1,5 @@
-// oxlint-disable effecttsgo/node-builtin-import -- a local npm registry, and a socket a grandchild holds.
+// oxlint-disable effecttsgo/node-builtin-import -- a local npm registry, IPC disconnect test, and a socket a grandchild holds.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
@@ -26,6 +27,7 @@ import * as ServerConfig from "../config.ts";
 import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
 import { devBunBinary } from "./bunBinary.ts";
 import { codeModeThreadDirs, MCP_TOOLS_FILE } from "./codeModePaths.ts";
+import { makeCodeModePreload } from "./codeModePreload.ts";
 import { isCodeModeProcess } from "./codeModeProcesses.ts";
 import * as CodeModeRunner from "./CodeModeRunner.ts";
 import type { GateMessage, GateReply } from "./CodeModeRunner.ts";
@@ -861,5 +863,83 @@ it.layer(layer, { excludeTestServices: true })("CodeModeRunner with real Bun", (
         assert.include(cappedLines[0]!, '"doc://cap/1"');
         assert.include(cappedLines[7]!, '"doc://cap/8"');
       }),
+  );
+
+  it.effect(
+    "exits promptly with code 143 when a detached Bun child loses its host IPC channel",
+    () =>
+      Effect.gen(function* () {
+        if (bunPath === undefined)
+          return yield* Effect.die("the bun devDependency is not installed");
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs
+          .makeTempDirectoryScoped({ prefix: "oni-bun-disconnect-" })
+          .pipe(Effect.orDie);
+        const preloadPath = path.join(dir, "preload.js");
+        const scriptPath = path.join(dir, "hang.js");
+        yield* fs
+          .writeFileString(preloadPath, makeCodeModePreload({ opNames: [], surfaces: [] }))
+          .pipe(Effect.orDie);
+        yield* fs
+          .writeFileString(
+            scriptPath,
+            'setInterval(() => {}, 60_000);\nprocess.stdout.write("armed\\n");\n',
+          )
+          .pipe(Effect.orDie);
+
+        const armed = yield* Deferred.make<void>();
+        const exited = yield* Deferred.make<{
+          readonly code: number | null;
+          readonly signal: NodeJS.Signals | null;
+        }>();
+        const child = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const spawned = NodeChildProcess.spawn(
+              bunPath,
+              ["--preload", preloadPath, scriptPath],
+              {
+                cwd: dir,
+                detached: true,
+                windowsHide: true,
+                stdio: ["ignore", "pipe", "ignore", "ipc"],
+              },
+            );
+            let stdout = "";
+            spawned.stdout?.on("data", (chunk: Buffer) => {
+              stdout += chunk.toString("utf8");
+              if (stdout.includes("armed\n")) {
+                Deferred.doneUnsafe(armed, Exit.void);
+              }
+            });
+            spawned.on("exit", (code, signal) => {
+              Deferred.doneUnsafe(exited, Exit.succeed({ code, signal }));
+            });
+            return spawned;
+          }),
+          (spawned) =>
+            Effect.sync(() => {
+              if (spawned.exitCode === null && spawned.signalCode === null) {
+                spawned.kill("SIGKILL");
+              }
+            }),
+        );
+
+        yield* Deferred.await(armed).pipe(
+          Effect.timeoutOrElse({
+            duration: "10 seconds",
+            orElse: () => Effect.die("child never armed its keepalive interval"),
+          }),
+        );
+        child.disconnect();
+        const outcome = yield* Deferred.await(exited).pipe(
+          Effect.timeoutOrElse({
+            duration: "5 seconds",
+            orElse: () => Effect.die("detached child did not exit after IPC disconnect"),
+          }),
+        );
+        assert.strictEqual(outcome.code, 143);
+        assert.isNull(outcome.signal);
+      }).pipe(Effect.scoped),
   );
 });

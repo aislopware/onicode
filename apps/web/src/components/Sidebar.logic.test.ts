@@ -199,12 +199,18 @@ describe("resolveThreadStatusPill", () => {
 
   it("keeps cached requests and terminal outcomes when the connection is lost", () => {
     const thread = { ...baseThread, connectionPhase: "reconnecting" as const };
-    expect(
-      resolveThreadStatusPill({ thread: { ...thread, hasPendingApprovals: true } })?.label,
-    ).toBe("Pending Approval");
-    expect(
-      resolveThreadStatusPill({ thread: { ...thread, hasPendingUserInput: true } })?.label,
-    ).toBe("Awaiting Input");
+    const approvalPill = resolveThreadStatusPill({
+      thread: { ...thread, hasPendingApprovals: true },
+    });
+    const inputPill = resolveThreadStatusPill({
+      thread: { ...thread, hasPendingUserInput: true },
+    });
+    expect(approvalPill?.label).toBe("Pending Approval");
+    expect(inputPill).toMatchObject({
+      label: "Awaiting Input",
+      colorClass: approvalPill?.colorClass,
+      dotClass: approvalPill?.dotClass,
+    });
     for (const status of ["failed", "completed", "cancelled", "interrupted", "idle"] as const) {
       const online = {
         ...baseThread,

@@ -41,7 +41,9 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   environmentShell.commandHistoryAtom,
   threadFamilies.rowSequence,
 );
-const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
+const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime, {
+  notifyInterval: "33 millis",
+});
 export const environmentThreadStateAtom = environmentThreads.stateAtom;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
@@ -173,6 +175,6 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
 
 export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
   environmentIdsAtom: createLocalKeepAliveEnvironmentIdsAtom(environmentCatalog.catalogValueAtom),
-  threadsAtom: environmentThreadShells.environmentThreadsAtom,
+  threadsAtom: environmentThreadShells.quietEnvironmentThreadsAtom,
   stateAtom: environmentThreads.stateAtom,
 });
