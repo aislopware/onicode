@@ -9727,3 +9727,4 @@ f61d819751	take	Count linked machines when checking attached threads preserving 
 71b792f1ae	skip	Revert Pair C: bit-for-bit revert of skipped #4025 (a036caa3edd); skip both together
 b15f0741c3	take	Guard waitingScripts.delete(threadId) by waitedIn match (coverSharing already clears covered siblings' waitingScripts)
 e95a2e14c1	take	Count Codex prompt suggestions in usage totals with onicode/usage/CodexSampleUsage tag
+b6d2b6a213	take	Shorten thread titles with titleStyleRules preserving automatic refresh branch and 4 refresh-* eval cases
