@@ -9971,3 +9971,4 @@ e233cbec04	take	perf(web): skip whitespace removal for identical lines when expa
 9f958a48fd	take	fix(web): keep PDF Fit when pinching past zoom limits (#56532)
 de41c45bcb	take	fix(web): right-to-left created and subagent thread titles keep their opening words in the timeline (#56537)
 9e5b804b49	take	fix(web): grep matches on a comment line link to their file (#56531)
+2939698ab1	take	Ported Claude PowerShell command mapping and test cleanly
