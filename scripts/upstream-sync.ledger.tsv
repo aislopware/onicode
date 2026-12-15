@@ -9585,3 +9585,4 @@ a3d964bcdc	take	fix(web): prompt suggestion no longer jumps 1px when accepted wi
 75f8e9fa26	take	perf(server): ACP terminal output validates and trims large ASCII output faster (#55673)
 8f8dbc782d	take	Ported Antigravity built-in skills fix preserving commandsForUnvisitedWorkspace and onQuotaExhausted in AntigravityProvider.ts
 d163cd04ee	take	fix(github): protect quota reserves and keep REST and GraphQL limits separate (#55622)
+2e1e30f692	take	Ported vertical centering of context handoff details preserving showFrom guard
