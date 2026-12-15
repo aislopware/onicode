@@ -178,7 +178,11 @@ const layerCheckoutWorkflow = (harness: CheckoutHarness) => {
               ),
             pullCurrentBranch: () =>
               Effect.sync(() => harness.events.push("pull")).pipe(
-                Effect.as({ status: "pulled" as const, refName: "main", upstreamRef: "origin/main" }),
+                Effect.as({
+                  status: "pulled" as const,
+                  refName: "main",
+                  upstreamRef: "origin/main",
+                }),
               ),
             statusDetailsLocal: () =>
               Effect.sync(

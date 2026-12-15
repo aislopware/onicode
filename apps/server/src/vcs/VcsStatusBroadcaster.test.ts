@@ -1234,9 +1234,7 @@ describe("VcsStatusBroadcaster", () => {
             }),
           ),
         ),
-        Layer.provide(
-          SharedCheckoutGuard.layerAllowAll,
-        ),
+        Layer.provide(SharedCheckoutGuard.layerAllowAll),
         Layer.provide(
           Layer.succeed(
             GitManager.GitManager,

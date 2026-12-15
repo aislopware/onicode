@@ -416,13 +416,6 @@ it.effect("a turn a restart continued there is followed to its continuation's re
   }),
 );
 
-const assistant = (runId: string, text: string) => ({
-  type: "assistant_message",
-  runId,
-  text,
-  textTruncated: false,
-});
-
 it.effect("collects a linked turn after fifty newer turns push it out of recentRuns", () =>
   Effect.gen(function* () {
     for (const newer of [0, 50]) {

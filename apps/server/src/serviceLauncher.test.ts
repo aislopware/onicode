@@ -1195,13 +1195,17 @@ setInterval(() => {}, 1_000);
             spy.mockRestore();
           }),
       );
-      const launcher = new Launcher(root, yield* Effect.promise(() => readServiceState(statePath)), {
-        onChildSpawn: (child) =>
-          child.on("message", (message) => {
-            const confirms = message as { type?: unknown; backupPresent?: boolean | null };
-            if (confirms.type === "confirms") confirmed.resolve(confirms.backupPresent ?? null);
-          }),
-      });
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          onChildSpawn: (child) =>
+            child.on("message", (message) => {
+              const confirms = message as { type?: unknown; backupPresent?: boolean | null };
+              if (confirms.type === "confirms") confirmed.resolve(confirms.backupPresent ?? null);
+            }),
+        },
+      );
       const running = launcher.run();
       yield* Effect.addFinalizer(() =>
         Effect.promise(async () => {
@@ -1263,11 +1267,15 @@ setInterval(() => {}, 1_000);
         ),
         (spy) => Effect.sync(() => spy.mockRestore()),
       );
-      const launcher = new Launcher(root, yield* Effect.promise(() => readServiceState(statePath)), {
-        writeLog: (line) => {
-          if (line.includes("owns this Onicode home")) refused.resolve();
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          writeLog: (line) => {
+            if (line.includes("owns this Onicode home")) refused.resolve();
+          },
         },
-      });
+      );
       const running = launcher.run();
       yield* Effect.promise(() => refused.promise);
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
@@ -2154,7 +2162,10 @@ setInterval(() => {}, 1_000);
         }),
       );
       let activeChild:
-        | { readonly connected: boolean; once: (event: "disconnect", listener: () => void) => unknown }
+        | {
+            readonly connected: boolean;
+            once: (event: "disconnect", listener: () => void) => unknown;
+          }
         | undefined;
       const launcher = new Launcher(
         root,
