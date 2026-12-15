@@ -96,6 +96,7 @@ it.effect(
       const reconciled = yield* Deferred.make<void>();
       const quiescence = Quiescence.makeController();
       const commands: OrchestrationV2ServerCommand[] = [];
+      let linkResolutions = 0;
       const now = yield* DateTime.now;
 
       const databaseLayer = SqlitePersistence.layerMemory;
@@ -134,7 +135,15 @@ it.effect(
         decoratedThreads,
         Layer.succeed(Quiescence.Quiescence, quiescence.tracker),
         FileSystem.layerNoop({
-          realPath: (path) => Effect.succeed(path === "/link/worktree" ? "/worktree" : path),
+          // The link is retargeted to /worktree after the first event resolves it.
+          realPath: (path) =>
+            Effect.succeed(
+              path === "/link/worktree"
+                ? linkResolutions++ === 0
+                  ? "/elsewhere"
+                  : "/worktree"
+                : path,
+            ),
         }),
         makeVcsBroadcasterLayer(
           Stream.fromIterable([null, "onicode/bfc349ae", "union"]).pipe(
@@ -151,6 +160,7 @@ it.effect(
           makeThread(ThreadId.make("generated"), now, {
             branch: "onicode/unify-converter-branches",
             worktreePath: "/worktree",
+            updatedAt: DateTime.add(now, { minutes: 1 }),
           }),
           makeThread(ThreadId.make("shared"), now, {
             branch: "onicode/bfc349ae",
@@ -193,8 +203,8 @@ it.effect(
             ];
           }),
           [
-            ["generated", "union", "onicode/unify-converter-branches", "/worktree"],
             ["shared", "union", "onicode/bfc349ae", "/link/worktree"],
+            ["generated", "union", "onicode/unify-converter-branches", "/worktree"],
             ["archived", "union", "onicode/bfc349ae", "/worktree"],
           ],
         );

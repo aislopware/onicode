@@ -10036,3 +10036,4 @@ d09f113f26	take	Ported bare dotfile markdown links keeping existing wordsHast te
 ef4275c255	take	feat(server): SvelteKit projects show their favicon (#56750)
 b47725a2a2	take	Ported Lua error and traceback terminal links
 3081941d22	take	fix(desktop): Niri config saves through a symlinked config folder (#56881)
+eec74f6354	take	perf(server): cache worktree realPath and skip shell snapshot in WorktreeBranchSync (#56890)
