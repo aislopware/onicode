@@ -281,6 +281,7 @@ describe("DocumentText", () => {
       const documents = yield* DocumentText.DocumentText;
       const path = NodePath.join(config.attachmentsDir, "survey.ipynb");
       const rawSource = String.raw`\begin{tabular}{lr} North & 120 \\ \end{tabular}`;
+      const placeholder = "<IPython.core.display.Markdown object>";
       const notebookWithBom =
         "\uFEFF" +
         JSON.stringify({
@@ -302,6 +303,16 @@ describe("DocumentText", () => {
                 {
                   output_type: "display_data",
                   data: { "text/markdown": ["| Region | Tonnes |\n", "| North | 120 |"] },
+                  metadata: {},
+                },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": [placeholder], "text/markdown": ["**Total: 120**"] },
+                  metadata: {},
+                },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": placeholder, "text/markdown": " \0" },
                   metadata: {},
                 },
                 {
@@ -330,6 +341,7 @@ describe("DocumentText", () => {
           ],
         });
       NodeFS.writeFileSync(path, notebookWithBom);
+      NodeFS.writeFileSync(path + ".txt", placeholder);
 
       const extractedPath = yield* documents.ensure(path);
       const expectedPath = extractedTextPath(path);
@@ -340,6 +352,7 @@ describe("DocumentText", () => {
       expect(extracted).toContain("100%|##########|\n");
       expect(extracted).not.toContain("10%|#");
       expect(extracted).toContain("| Region | Tonnes |\n| North | 120 |\n");
+      expect(extracted).toContain(`**Total: 120**\n${placeholder}\n`);
       expect(extracted).toContain("Plain summary\nZeroDivisionError: division by zero");
       expect(extracted).not.toContain("*Markdown summary*");
       expect(extracted).not.toContain("iVBORw0KGgo");

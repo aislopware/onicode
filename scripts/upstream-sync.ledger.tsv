@@ -10013,3 +10013,4 @@ f5cb41a6e9	take	Ported selected provider for async question answers omitting mob
 49ead5c093	take	Ported voice dictionary and cloud speech accessible labels across all 11 locales
 863b413d83	take	Ported GitLab configured publish host RPC preserving bg-muted and ws.ts layout
 773f31da5a	take	Ported pytest/mypy/Python warning terminal links
+17092803ea	take	Ported notebook Markdown extraction bumping unified DocumentText.VERSION to 48 and omitting attachmentPaths sidecar hunks
