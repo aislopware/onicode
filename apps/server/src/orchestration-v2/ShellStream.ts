@@ -17,7 +17,6 @@ import {
   isLiveSubagentShell,
   isOlderSettledThreadShell,
   OrchestrationProjectShell as ProjectShellSchema,
-  OrchestrationV2ThreadShell as ThreadShellSchema,
 } from "@onicode/contracts";
 import { turnItemCanChangeUserWait } from "@onicode/shared/agentAwareness";
 import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
@@ -919,8 +918,6 @@ export function shellStreamItemsFromResumeSnapshot(input: {
   ];
 }
 
-const sameThreadShell = Schema.toEquivalence(ThreadShellSchema);
-
 const UNCHANGED_THREAD_SHELL_RESEND_MS = 5_000;
 // A working thread's item counts move with every tool call, and until the run ends clients
 // read only whether a count is zero. Sending each one wakes every client's radio and rebuilds
@@ -928,32 +925,6 @@ const UNCHANGED_THREAD_SHELL_RESEND_MS = 5_000;
 const STREAMING_THREAD_SHELL_RESEND_MS = 30_000;
 const MAX_SHELL_PATCH_FIELDS = 12;
 const MAX_TRACKED_SHELL_THREADS = 2_048;
-
-/** The row to compare with `previous`, and how long a row that equals it may stay unsent. */
-function unsentThreadShell(
-  previous: OrchestrationV2ThreadShell,
-  next: OrchestrationV2ThreadShell,
-): { readonly thread: OrchestrationV2ThreadShell; readonly resendAfterMs: number } {
-  const countsOnlyGrew =
-    next.activeRunId !== null &&
-    previous.itemCount > 0 === next.itemCount > 0 &&
-    previous.visibleItemCount > 0 === next.visibleItemCount > 0 &&
-    (previous.itemCount !== next.itemCount || previous.visibleItemCount !== next.visibleItemCount);
-  return countsOnlyGrew
-    ? {
-        thread: {
-          ...next,
-          updatedAt: previous.updatedAt,
-          itemCount: previous.itemCount,
-          visibleItemCount: previous.visibleItemCount,
-        },
-        resendAfterMs: STREAMING_THREAD_SHELL_RESEND_MS,
-      }
-    : {
-        thread: { ...next, updatedAt: previous.updatedAt },
-        resendAfterMs: UNCHANGED_THREAD_SHELL_RESEND_MS,
-      };
-}
 
 function shellValuesEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
@@ -975,14 +946,14 @@ function shellValuesEqual(left: unknown, right: unknown): boolean {
   const leftObj = left as Readonly<Record<string, unknown>>;
   const rightObj = right as Readonly<Record<string, unknown>>;
   let leftCount = 0;
-  for (const key of Object.keys(leftObj)) {
-    if (leftObj[key] === undefined) continue;
+  for (const key in leftObj) {
+    if (!Object.hasOwn(leftObj, key) || leftObj[key] === undefined) continue;
     leftCount++;
     if (!shellValuesEqual(leftObj[key], rightObj[key])) return false;
   }
   let rightCount = 0;
-  for (const key of Object.keys(rightObj)) {
-    if (rightObj[key] !== undefined) rightCount++;
+  for (const key in rightObj) {
+    if (Object.hasOwn(rightObj, key) && rightObj[key] !== undefined) rightCount++;
   }
   return leftCount === rightCount;
 }
@@ -998,14 +969,14 @@ export function diffThreadShell(
   if (previous.id !== next.id) return null;
   const prevRecord = previous as Readonly<Record<string, unknown>>;
   const nextRecord = next as Readonly<Record<string, unknown>>;
-  for (const key of Object.keys(prevRecord)) {
-    if (key === "id") continue;
+  for (const key in prevRecord) {
+    if (key === "id" || !Object.hasOwn(prevRecord, key)) continue;
     if (prevRecord[key] !== undefined && nextRecord[key] === undefined) return null;
   }
   const patch: Record<string, unknown> = {};
   let changed = 0;
-  for (const key of Object.keys(nextRecord)) {
-    if (key === "id") continue;
+  for (const key in nextRecord) {
+    if (key === "id" || !Object.hasOwn(nextRecord, key)) continue;
     const nextValue = nextRecord[key];
     if (nextValue === undefined) continue;
     if (shellValuesEqual(prevRecord[key], nextValue)) continue;
@@ -1148,21 +1119,20 @@ export function applyShellStreamWireOptions<E, R>(
                 }
                 const previous = lastSent.get(item.thread.id);
                 if (previous !== undefined) {
-                  if (
-                    !acknowledgesCommand &&
-                    now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
-                    sameThreadShell(
-                      { ...item.thread, updatedAt: previous.thread.updatedAt },
-                      previous.thread,
-                    )
-                  ) {
-                    break;
-                  }
                   const patch = diffThreadShell(previous.thread, item.thread);
                   if (patch !== null) {
+                    const patchKeys = Object.keys(patch);
+                    if (
+                      !acknowledgesCommand &&
+                      now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
+                      (patchKeys.length === 0 ||
+                        (patchKeys.length === 1 && patchKeys[0] === "updatedAt"))
+                    ) {
+                      break;
+                    }
                     rememberSentThread(lastSent, item.thread, now);
                     sent.push(
-                      Object.keys(patch).length === 0
+                      patchKeys.length === 0
                         ? { kind: "cursor" as const, sequence: item.sequence }
                         : {
                             kind: "thread.patched" as const,
@@ -1188,6 +1158,40 @@ export function applyShellStreamWireOptions<E, R>(
         }),
     ),
   );
+}
+
+function sameThreadShellIgnoringFields(
+  left: OrchestrationV2ThreadShell,
+  right: OrchestrationV2ThreadShell,
+  ignoreItemCounts: boolean,
+): boolean {
+  const leftObj = left as Readonly<Record<string, unknown>>;
+  const rightObj = right as Readonly<Record<string, unknown>>;
+  let leftCount = 0;
+  for (const key in leftObj) {
+    if (
+      !Object.hasOwn(leftObj, key) ||
+      key === "updatedAt" ||
+      (ignoreItemCounts && (key === "itemCount" || key === "visibleItemCount")) ||
+      leftObj[key] === undefined
+    ) {
+      continue;
+    }
+    leftCount++;
+    if (!shellValuesEqual(leftObj[key], rightObj[key])) return false;
+  }
+  let rightCount = 0;
+  for (const key in rightObj) {
+    if (
+      Object.hasOwn(rightObj, key) &&
+      key !== "updatedAt" &&
+      !(ignoreItemCounts && (key === "itemCount" || key === "visibleItemCount")) &&
+      rightObj[key] !== undefined
+    ) {
+      rightCount++;
+    }
+  }
+  return leftCount === rightCount;
 }
 
 /** Resend unchanged shells after their resend interval so skipped deltas cannot leave resume cursors behind. */
@@ -1231,10 +1235,18 @@ export function skipUnchangedThreadShells<E, R>(
           if (item.kind !== "thread.updated") return true;
           const previous = lastSent.get(item.thread.id);
           if (previous !== undefined && !("acknowledgesCommand" in item)) {
-            const unsent = unsentThreadShell(previous.thread, item.thread);
+            const countsOnlyGrew =
+              item.thread.activeRunId !== null &&
+              previous.thread.itemCount > 0 === item.thread.itemCount > 0 &&
+              previous.thread.visibleItemCount > 0 === item.thread.visibleItemCount > 0 &&
+              (previous.thread.itemCount !== item.thread.itemCount ||
+                previous.thread.visibleItemCount !== item.thread.visibleItemCount);
+            const resendAfterMs = countsOnlyGrew
+              ? STREAMING_THREAD_SHELL_RESEND_MS
+              : UNCHANGED_THREAD_SHELL_RESEND_MS;
             if (
-              now - previous.sentAt < unsent.resendAfterMs &&
-              sameThreadShell(unsent.thread, previous.thread)
+              now - previous.sentAt < resendAfterMs &&
+              sameThreadShellIgnoringFields(item.thread, previous.thread, countsOnlyGrew)
             ) {
               return false;
             }
