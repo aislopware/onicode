@@ -705,6 +705,7 @@ describe("getChangeRequestActivity", () => {
       error: new GitHubRequestPolicy.GitHubApiRateLimitError({
         host: "github.com",
         operation: "listReviewThreadComments",
+        resource: "graphql",
         retryAt,
       }),
     },
@@ -713,13 +714,20 @@ describe("getChangeRequestActivity", () => {
       error: new SourceControlRateLimit.SourceControlRateLimitPausedError({
         provider: SourceControlProviderKind.make("github"),
         host: "github.com",
+        resource: "graphql",
         retryAt,
       }),
     },
   ])("fails rate-limited when the review-thread read hits a $name", ({ error }) =>
     readActivity.pipe(
       Effect.flip,
-      Effect.map((failure) => expect(failure).toMatchObject({ reason: "rate-limited", retryAt })),
+      Effect.map((failure) =>
+        expect(failure).toMatchObject({
+          reason: "rate-limited",
+          retryAt,
+          rateLimitResource: "graphql",
+        }),
+      ),
       Effect.provide(failingThreadRead(error)),
     ),
   );
