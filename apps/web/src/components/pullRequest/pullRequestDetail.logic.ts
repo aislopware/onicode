@@ -7,6 +7,7 @@ import {
 import { stripInlineContextReferences } from "~/lib/composerContextReferences";
 import type { Nodes } from "hast";
 import { GITHUB_ALERT_MARKER } from "@onicode/shared/markdownGithubAlerts";
+import { graphemeFloor, trimCutPrefix } from "@onicode/shared/String";
 import { expandGithubEmojiAliases } from "@onicode/client-runtime/pull-request-markdown";
 
 import { markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
@@ -1013,13 +1014,9 @@ const FINDING_BODY_MAX_LENGTH = 1_000;
 function bounded(value: string): string {
   const trimmed = value.trim();
   if (trimmed.length <= FINDING_BODY_MAX_LENGTH) return trimmed;
-  let end = FINDING_BODY_MAX_LENGTH - 3;
-  const previous = trimmed.charCodeAt(end - 1);
-  const next = trimmed.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
-  }
-  return `${trimmed.slice(0, end).trimEnd()}...`;
+  // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
+  const end = graphemeFloor(trimmed, FINDING_BODY_MAX_LENGTH - 3);
+  return `${trimCutPrefix(trimmed.slice(0, end), trimmed.slice(end))}...`;
 }
 
 function boundedField(value: string): string {
