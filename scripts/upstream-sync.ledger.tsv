@@ -9587,3 +9587,4 @@ a3d964bcdc	take	fix(web): prompt suggestion no longer jumps 1px when accepted wi
 d163cd04ee	take	fix(github): protect quota reserves and keep REST and GraphQL limits separate (#55622)
 2e1e30f692	take	Ported vertical centering of context handoff details preserving showFrom guard
 344aed3f47	take	Ported Needs-you status separation with Hugeicons UserWarning01Icon on web+mobile (zero lucide-react/tabler), threadList.ts remap, no guest request status, and +4/+4 11-locale i18n
+d1b8acdbb9	take	perf(web): first command palette search folds ASCII titles 4x faster (#55664)
