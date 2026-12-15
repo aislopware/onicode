@@ -9214,3 +9214,4 @@ ca53e56605	take	fix(gitlab): issue activity shows when an issue was closed or re
 115af84fd9	take	fix(shared): keep the final cursor-redrawn notebook output (#54947)
 e83a7a842b	take	Clean port of cancelUnsettledEffects across EventSink, Orchestrator, and RunExecutionService (preserving PR #1138 crashContinuationEffect); both story specs green.
 d449d2e040	take	Ported typed transient-only attachment retry classification (preventing filename false-positives like RpcClientError.log) and typed disconnected error to classic RN apps/mobile; dropped apps/mobile-nitro/*.
+807bfad290	take	fix(mobile): repeated inline image opens from the copy that was tapped (#54954)
