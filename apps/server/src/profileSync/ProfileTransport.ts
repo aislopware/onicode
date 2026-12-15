@@ -1295,6 +1295,7 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
       | Socket.CloseEvent
       | { readonly _tag: "Flush"; readonly done: Deferred.Deferred<void> };
     const outbound = yield* Queue.unbounded<OutboundItem>();
+    const closeFlushed = yield* Deferred.make<void>();
 
     let closed = false;
     let closing = false;
@@ -1347,6 +1348,7 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
         }
         const result = yield* Effect.result(writer.write(item));
         if (result._tag === "Failure" || item instanceof Socket.CloseEvent) {
+          yield* Deferred.succeed(closeFlushed, undefined);
           emitClose(
             item instanceof Socket.CloseEvent
               ? {
@@ -1365,6 +1367,7 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
       while (true) {
         const pulled = yield* Effect.result(reader.pull);
         if (pulled._tag === "Failure") {
+          yield* Deferred.succeed(closeFlushed, undefined);
           const reason = pulled.failure.reason;
           emitClose(
             reason._tag === "SocketCloseError"
@@ -1381,6 +1384,7 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
             typeof chunk === "string" ? Buffer.byteLength(chunk, "utf8") : chunk.byteLength;
           if (chunkLen > maxFrameBytes) {
             Queue.offerUnsafe(outbound, new Socket.CloseEvent(1009, "frame_too_large"));
+            yield* Deferred.succeed(closeFlushed, undefined);
             emitClose({ code: 1009, reason: "frame_too_large" });
             return;
           }
@@ -1388,6 +1392,7 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
             typeof chunk === "string" ? UTF8_ENCODER.encode(chunk) : Uint8Array.from(chunk);
           if (!emitMessage(bytes)) {
             Queue.offerUnsafe(outbound, new Socket.CloseEvent(1008, "inbound_queue_overflow"));
+            yield* Deferred.succeed(closeFlushed, undefined);
             emitClose({ code: 1008, reason: "inbound_queue_overflow" });
             return;
           }
@@ -1398,9 +1403,13 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
     yield* Effect.forkScoped(pumpOutbound());
     yield* Effect.forkScoped(pumpInbound());
     yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        emitClose({ code: 1000, reason: "scope_closed" });
-      }),
+      Deferred.succeed(closeFlushed, undefined).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            emitClose({ code: 1000, reason: "scope_closed" });
+          }),
+        ),
+      ),
     );
 
     const stream: SyncByteStream = {
@@ -1446,12 +1455,19 @@ const effectSocketToSyncByteStream = Effect.fn("ProfileSync.effectSocketToSyncBy
       },
       // Per-socket flush helper; session span already wraps callers.
       flush: Effect.fnUntraced(function* () {
-        if (closed || closing) return;
+        if (closed) return;
+        if (closing) {
+          yield* Deferred.await(closeFlushed).pipe(
+            Effect.timeoutOption(Duration.millis(500)),
+            Effect.asVoid,
+          );
+          return;
+        }
         const done = yield* Deferred.make<void>();
         Queue.offerUnsafe(outbound, { _tag: "Flush", done });
         yield* Deferred.await(done).pipe(Effect.timeoutOption(Duration.millis(500)), Effect.asVoid);
       }),
-      isClosed: () => closed,
+      isClosed: () => closed || closing,
       bufferedAmount: () => 0,
     };
     return stream;
@@ -2556,6 +2572,9 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
           detail: "Local sync profile is no longer active.",
         });
         stream.close(4003, "member_removed");
+        if (stream.flush !== undefined) {
+          yield* stream.flush().pipe(Effect.ignore);
+        }
         yield* failAllPending(err, { code: 4003, reason: "member_removed" });
         return false;
       }
@@ -2568,6 +2587,9 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
           detail: `Peer member ${handshake.peerMemberId} is no longer active in the profile roster.`,
         });
         stream.close(4003, "member_removed");
+        if (stream.flush !== undefined) {
+          yield* stream.flush().pipe(Effect.ignore);
+        }
         yield* failAllPending(err, { code: 4003, reason: "member_removed" });
         return false;
       }
@@ -2657,6 +2679,9 @@ export const startPersistentSyncSession = Effect.fn("ProfileSync.startPersistent
             detail: `Peer member ${handshake.peerMemberId} was removed from the profile roster.`,
           });
           stream.close(4003, "member_removed");
+          if (stream.flush !== undefined) {
+            yield* stream.flush().pipe(Effect.ignore);
+          }
           yield* failAllPending(err, { code: 4003, reason: "member_removed" });
           return yield* err;
         }

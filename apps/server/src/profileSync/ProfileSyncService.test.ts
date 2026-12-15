@@ -4385,13 +4385,15 @@ describe("ProfileSyncService", () => {
         );
         expect(replayRes._tag).toBe("Failure");
 
-        // Removing Node A revokes every session Node A vouched for on Node B!
+        // Removing Node A revokes every session Node A vouched for on Node B and purges A's member-digest (never re-authoring under B)!
+        expect(yield* nodeB.ledger.getEntry("member-digest", statusA.memberId!)).not.toBeNull();
         const removeRes = yield* nodeB.sync.removeMember({
           memberId: statusA.memberId!,
           keepAdmitted: [],
           revokeSessions: true,
         });
         expect(removeRes.revokedSessionCount).toBe(1);
+        expect(yield* nodeB.ledger.getEntry("member-digest", statusA.memberId!)).toBeNull();
         const sessionsAfterRemove = yield* authB.listSessions();
         expect(
           sessionsAfterRemove.some((s) =>

@@ -2850,10 +2850,11 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     readonly nextProfile: ProfileStateRow;
   } => {
     // Preserve exact (purgeGen, hlcWall, hlcCnt) including tombstones so partitioned peers cannot clobber newer edits.
+    // Skip ephemeral member-digest rows (single-writer key=originMemberId) so Step 4 purges the removed member's digest cleanly.
     const rows = db
       .prepare(
         `SELECT * FROM entries
-         WHERE ns != ? AND ns != 'credential' AND origin_member_id = ?
+         WHERE ns != ? AND ns != 'credential' AND ns != 'member-digest' AND origin_member_id = ?
          ORDER BY ns ASC, key ASC`,
       )
       .all(MEMBER_NAMESPACE, targetMemberId);

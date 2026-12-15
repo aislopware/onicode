@@ -290,6 +290,15 @@ const CLIENT_PREF_STREAM_NAMESPACES: ReadonlySet<string> = new Set([
   "theme",
   "keybinding",
 ]);
+const CLIENT_PREF_VALUE_NAMESPACES: ReadonlySet<string> = new Set([
+  "client",
+  CLIENT_PREF_NAMESPACE,
+  CLIENT_DEVICE_NAMESPACE,
+]);
+const EXPLICIT_ORIGINS_DECISION_KIND = "explicit_origins";
+const decodeExplicitOriginsJson = Schema.decodeOption(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
 const CLIENT_PREF_DENYLIST_LOWER_SET: ReadonlySet<string> = new Set<string>(
   PROFILE_SYNC_CLIENT_PREF_SECURITY_DENYLIST.map((entry) => entry.toLowerCase()),
 );
@@ -1327,13 +1336,18 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     readonly namespaces: ReadonlyArray<string>;
     readonly feedSeq: number;
   }>(64);
-  const directNudgeDirtyRef = yield* Ref.make(false);
-  const directNudgeScheduledRef = yield* Ref.make(false);
+  const directNudgeStateRef = yield* Ref.make<{
+    readonly activeToken: symbol | null;
+    readonly dirty: boolean;
+  }>({ activeToken: null, dirty: false });
   const directNudgeFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
-  const relayPushDirtyRef = yield* Ref.make(false);
-  const relayPushScheduledRef = yield* Ref.make(false);
+  const relayPushStateRef = yield* Ref.make<{
+    readonly activeToken: symbol | null;
+    readonly dirty: boolean;
+  }>({ activeToken: null, dirty: false });
   const relayPushFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
   const explicitOriginsRef = yield* Ref.make<ReadonlyArray<string>>([]);
+  const explicitOriginsLoadedProfileIdRef = yield* Ref.make<ProfileId | null>(null);
   const inboundDirtyRef = yield* Ref.make(false);
   const inboundSyncCompletedSinceJoinRef = yield* Ref.make(false);
   const coalescedProjectionScheduledRef = yield* Ref.make(false);
@@ -1460,48 +1474,67 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     ) {
       return;
     }
-    yield* Ref.set(directNudgeDirtyRef, true);
-    const shouldSchedule = yield* Ref.modify(directNudgeScheduledRef, (scheduled) =>
-      scheduled ? ([false, true] as const) : ([true, true] as const),
-    );
-    if (!shouldSchedule) return;
+    const token = yield* Ref.modify(directNudgeStateRef, (state) => {
+      if (state.activeToken !== null) {
+        return [null, { activeToken: state.activeToken, dirty: true }] as const;
+      }
+      const nextToken = Symbol("directNudge");
+      return [nextToken, { activeToken: nextToken, dirty: true }] as const;
+    });
+    if (token === null) return;
 
     const flushLoop = Effect.gen(function* () {
       while (true) {
         yield* Effect.sleep(Duration.millis(DIRECT_NUDGE_COALESCE_MS));
-        const dirty = yield* Ref.getAndSet(directNudgeDirtyRef, false);
-        if (!dirty) return;
+        const shouldRun = yield* Ref.modify(directNudgeStateRef, (state) =>
+          state.activeToken === token && state.dirty
+            ? ([true, { activeToken: token, dirty: false }] as const)
+            : ([
+                false,
+                state.activeToken === token ? { activeToken: null, dirty: false } : state,
+              ] as const),
+        );
+        if (!shouldRun) return;
         const profile = yield* rawLedger.getProfile().pipe(Effect.orElseSucceed(() => null));
-        if (profile === null) return;
-        const memberEntries = yield* rawLedger
-          .listEntries(MEMBER_NAMESPACE)
-          .pipe(Effect.orElseSucceed(() => []));
-        const localDecisions = yield* rawLedger
-          .listLocalDecisions()
-          .pipe(Effect.orElseSucceed(() => []));
-        const roster = resolveRoster(memberEntries, profile.founderMemberId, localDecisions);
-        const feedSeq = Math.max(0, profile.nextFeedSeq - 1);
-        for (const session of sessionRegistry.listActive()) {
-          if (!roster.activeMembers.has(session.memberId)) {
-            sessionRegistry.unregister(session.sessionId);
-            if (session.close !== undefined) {
-              yield* session.close(4003, "member_removed").pipe(Effect.ignore);
+        if (profile !== null) {
+          const memberEntries = yield* rawLedger
+            .listEntries(MEMBER_NAMESPACE)
+            .pipe(Effect.orElseSucceed(() => []));
+          const localDecisions = yield* rawLedger
+            .listLocalDecisions()
+            .pipe(Effect.orElseSucceed(() => []));
+          const roster = resolveRoster(memberEntries, profile.founderMemberId, localDecisions);
+          const feedSeq = Math.max(0, profile.nextFeedSeq - 1);
+          for (const session of sessionRegistry.listActive()) {
+            if (!roster.activeMembers.has(session.memberId)) {
+              sessionRegistry.unregister(session.sessionId);
+              if (session.close !== undefined) {
+                yield* session.close(4003, "member_removed").pipe(Effect.ignore);
+              }
+              continue;
             }
-            continue;
-          }
-          if (session.mode === "persistent" && session.sendNudge !== undefined) {
-            yield* session.sendNudge(feedSeq).pipe(Effect.ignore);
+            if (session.mode === "persistent" && session.sendNudge !== undefined) {
+              yield* session.sendNudge(feedSeq).pipe(Effect.ignore);
+            }
           }
         }
-        const stillDirty = yield* Ref.get(directNudgeDirtyRef);
-        if (!stillDirty) return;
+        const continueLoop = yield* Ref.modify(directNudgeStateRef, (state) => {
+          if (state.activeToken !== token) return [false, state] as const;
+          if (state.dirty) return [true, { activeToken: token, dirty: true }] as const;
+          return [false, { activeToken: null, dirty: false }] as const;
+        });
+        if (!continueLoop) return;
       }
     });
 
     const task = flushLoop.pipe(
       Effect.ensuring(
-        Ref.set(directNudgeScheduledRef, false).pipe(
-          Effect.andThen(Ref.set(directNudgeFiberRef, null)),
+        Ref.modify(directNudgeStateRef, (state) =>
+          state.activeToken === token
+            ? ([true, { activeToken: null, dirty: false }] as const)
+            : ([false, state] as const),
+        ).pipe(
+          Effect.flatMap((owned) => (owned ? Ref.set(directNudgeFiberRef, null) : Effect.void)),
         ),
       ),
       Effect.ignore,
@@ -1515,44 +1548,62 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
   const scheduleDebouncedRelayPush = Effect.fnUntraced(function* () {
     if (cachedRelay === null) return;
-    yield* Ref.set(relayPushDirtyRef, true);
-    const shouldSchedule = yield* Ref.modify(relayPushScheduledRef, (scheduled) =>
-      scheduled ? ([false, true] as const) : ([true, true] as const),
-    );
-    if (!shouldSchedule) return;
+    const token = yield* Ref.modify(relayPushStateRef, (state) => {
+      if (state.activeToken !== null) {
+        return [null, { activeToken: state.activeToken, dirty: true }] as const;
+      }
+      const nextToken = Symbol("relayPush");
+      return [nextToken, { activeToken: nextToken, dirty: true }] as const;
+    });
+    if (token === null) return;
 
     const flushLoop = Effect.gen(function* () {
       while (true) {
         yield* Effect.sleep(Duration.millis(RELAY_PUSH_DEBOUNCE_MS));
-        const dirty = yield* Ref.getAndSet(relayPushDirtyRef, false);
-        if (!dirty) return;
+        const shouldRun = yield* Ref.modify(relayPushStateRef, (state) =>
+          state.activeToken === token && state.dirty
+            ? ([true, { activeToken: token, dirty: false }] as const)
+            : ([
+                false,
+                state.activeToken === token ? { activeToken: null, dirty: false } : state,
+              ] as const),
+        );
+        if (!shouldRun) return;
         const active = cachedRelay;
-        if (active === null) return;
-        const profile = yield* rawLedger.getProfile().pipe(Effect.orElseSucceed(() => null));
-        if (profile === null || profile.profileId !== active.profileId) return;
-        const selfEntry = yield* rawLedger
-          .getEntry(MEMBER_NAMESPACE, memberSelfKey(profile.memberId))
-          .pipe(Effect.orElseSucceed(() => null));
-        const selfPayload = selfEntry !== null ? decodeEntryJsonPayload(selfEntry.value) : null;
-        const alwaysOn = isRecord(selfPayload) && selfPayload.alwaysOn === true;
-        yield* relayPushSemaphore
-          .withPermits(1)(
-            Effect.gen(function* () {
-              const nowMs = yield* Clock.currentTimeMillis;
-              yield* active.sync.pushToRelay({ nowMs, alwaysOn });
-            }),
-          )
-          .pipe(Effect.ignore);
-        const stillDirty = yield* Ref.get(relayPushDirtyRef);
-        if (!stillDirty) return;
+        if (active !== null) {
+          const profile = yield* rawLedger.getProfile().pipe(Effect.orElseSucceed(() => null));
+          if (profile !== null && profile.profileId === active.profileId) {
+            const selfEntry = yield* rawLedger
+              .getEntry(MEMBER_NAMESPACE, memberSelfKey(profile.memberId))
+              .pipe(Effect.orElseSucceed(() => null));
+            const selfPayload = selfEntry !== null ? decodeEntryJsonPayload(selfEntry.value) : null;
+            const alwaysOn = isRecord(selfPayload) && selfPayload.alwaysOn === true;
+            yield* relayPushSemaphore
+              .withPermits(1)(
+                Effect.gen(function* () {
+                  const nowMs = yield* Clock.currentTimeMillis;
+                  yield* active.sync.pushToRelay({ nowMs, alwaysOn });
+                }),
+              )
+              .pipe(Effect.ignore);
+          }
+        }
+        const continueLoop = yield* Ref.modify(relayPushStateRef, (state) => {
+          if (state.activeToken !== token) return [false, state] as const;
+          if (state.dirty) return [true, { activeToken: token, dirty: true }] as const;
+          return [false, { activeToken: null, dirty: false }] as const;
+        });
+        if (!continueLoop) return;
       }
     });
 
     const task = flushLoop.pipe(
       Effect.ensuring(
-        Ref.set(relayPushScheduledRef, false).pipe(
-          Effect.andThen(Ref.set(relayPushFiberRef, null)),
-        ),
+        Ref.modify(relayPushStateRef, (state) =>
+          state.activeToken === token
+            ? ([true, { activeToken: null, dirty: false }] as const)
+            : ([false, state] as const),
+        ).pipe(Effect.flatMap((owned) => (owned ? Ref.set(relayPushFiberRef, null) : Effect.void))),
       ),
       Effect.ignore,
     );
@@ -1640,14 +1691,12 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
     }
     const nudgeFiber = yield* Ref.getAndSet(directNudgeFiberRef, null);
-    yield* Ref.set(directNudgeDirtyRef, false);
-    yield* Ref.set(directNudgeScheduledRef, false);
+    yield* Ref.set(directNudgeStateRef, { activeToken: null, dirty: false });
     if (nudgeFiber !== null) {
       yield* Fiber.interrupt(nudgeFiber).pipe(Effect.ignore);
     }
     const relayFiber = yield* Ref.getAndSet(relayPushFiberRef, null);
-    yield* Ref.set(relayPushDirtyRef, false);
-    yield* Ref.set(relayPushScheduledRef, false);
+    yield* Ref.set(relayPushStateRef, { activeToken: null, dirty: false });
     if (relayFiber !== null) {
       yield* Fiber.interrupt(relayFiber).pipe(Effect.ignore);
     }
@@ -3489,6 +3538,46 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     },
   );
 
+  const persistExplicitOrigins = Effect.fnUntraced(function* (
+    profileId: ProfileId,
+    origins: ReadonlyArray<string>,
+    wallNowMs: number,
+  ) {
+    const deduped = [...new Set(origins)];
+    yield* Ref.set(explicitOriginsRef, deduped);
+    yield* Ref.set(explicitOriginsLoadedProfileIdRef, profileId);
+    if (deduped.length > 0) {
+      yield* ledger
+        .setLocalDecision({
+          kind: EXPLICIT_ORIGINS_DECISION_KIND,
+          targetId: profileId,
+          decision: encodeUnknownJsonSync(deduped),
+          decidedAt: isoFromMs(wallNowMs),
+        })
+        .pipe(Effect.ignore);
+    } else {
+      yield* ledger
+        .deleteLocalDecision(EXPLICIT_ORIGINS_DECISION_KIND, profileId)
+        .pipe(Effect.ignore);
+    }
+  });
+
+  const loadExplicitOrigins = Effect.fnUntraced(function* (profileId: ProfileId) {
+    const loadedFor = yield* Ref.get(explicitOriginsLoadedProfileIdRef);
+    if (loadedFor === profileId) {
+      return yield* Ref.get(explicitOriginsRef);
+    }
+    const stored = yield* ledger
+      .getLocalDecision(EXPLICIT_ORIGINS_DECISION_KIND, profileId)
+      .pipe(Effect.orElseSucceed(() => null));
+    const parsed =
+      stored !== null ? Option.getOrElse(decodeExplicitOriginsJson(stored.decision), () => []) : [];
+    const deduped = [...new Set(parsed)];
+    yield* Ref.set(explicitOriginsRef, deduped);
+    yield* Ref.set(explicitOriginsLoadedProfileIdRef, profileId);
+    return deduped;
+  });
+
   const syncSelfRecord = Effect.fn("ProfileSync.syncSelfRecord")(function* (
     ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
     opts?: { readonly fullResolve?: boolean },
@@ -3500,7 +3589,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     const identity = yield* resolveLocalIdentity();
     const discovered = yield* resolveAdvertisableOrigins(opts?.fullResolve === true);
     const existing = ctx.roster.selfRecords.get(ctx.profile.memberId);
-    const explicitOrigins = yield* Ref.get(explicitOriginsRef);
+    const explicitOrigins = yield* loadExplicitOrigins(ctx.profile.profileId);
     const preservedTsNetOrigins =
       opts?.fullResolve === true
         ? []
@@ -6788,7 +6877,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       .pipe(Effect.mapError(mapCauseToProfileSyncError("ensureMemberKeys")));
     const identity = yield* resolveLocalIdentity();
     const discoveredOrigins = yield* resolveAdvertisableOrigins(false);
-    yield* Ref.set(explicitOriginsRef, [...new Set(input.origins ?? [])]);
     const initialOrigins = [...new Set([...(input.origins ?? []), ...discoveredOrigins.origins])];
     const wallNowMs = yield* Clock.currentTimeMillis;
     const nowIso = isoFromMs(wallNowMs);
@@ -6891,6 +6979,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* Ref.set(lastProjectedFeedSeqRef, -1);
 
     const ctx = yield* requireActiveContext();
+    yield* persistExplicitOrigins(ctx.profile.profileId, input.origins ?? [], wallNowMs);
     yield* grandfatherProjectsOnCreateOrJoin(ctx).pipe(Effect.ignore);
     if (hooks.getServerSettings !== undefined) {
       const userSettings = yield* hooks.getServerSettings();
@@ -7149,7 +7238,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     const discoveredJoinOrigins = yield* resolveAdvertisableOrigins(false);
-    yield* Ref.set(explicitOriginsRef, [...new Set(opts?.origins ?? [])]);
     const joinOrigins = [...new Set([...(opts?.origins ?? []), ...discoveredJoinOrigins.origins])];
 
     yield* ledger
@@ -7191,6 +7279,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* removeSecret(SECRET_PENDING_MEMBER_ID);
 
     const ctx = yield* requireActiveContext();
+    yield* persistExplicitOrigins(ctx.profile.profileId, opts?.origins ?? [], wallNowMs);
 
     // Wire-compat: explicit keepLocalOverrides === false drops standalone local overrides cleanly
     // (default for updated desktop/mobile clients); omitted or true preserves legacy adopt behavior
@@ -7339,8 +7428,14 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       );
       const activeRelay = yield* resolveActiveRelay(updatedCtx);
       if (activeRelay !== null) {
-        const pushRes = yield* activeRelay.sync
-          .pushToRelay({ nowMs: wallNowMs, forceRotateKey: true, forceSnapshot: true })
+        const pushRes = yield* relayPushSemaphore
+          .withPermits(1)(
+            activeRelay.sync.pushToRelay({
+              nowMs: wallNowMs,
+              forceRotateKey: true,
+              forceSnapshot: true,
+            }),
+          )
           .pipe(Effect.orElseSucceed(() => null));
         rotatedRelayKey = pushRes?.rotatedKey === true;
       }
@@ -7488,6 +7583,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
     yield* stopCoalescedProjectionFiber();
     yield* Ref.set(explicitOriginsRef, []);
+    yield* Ref.set(explicitOriginsLoadedProfileIdRef, null);
     yield* ledger.clearAppliedProjectionHashes().pipe(Effect.ignore);
 
     if (dbPath !== undefined) {
@@ -7690,6 +7786,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       }
     }
 
+    const carriedExplicitOrigins = yield* loadExplicitOrigins(ctx.profile.profileId);
     const result = yield* ledger
       .startCleanEpoch({
         newProfileId,
@@ -7701,6 +7798,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         activeMemberEntries,
       })
       .pipe(Effect.mapError(mapCauseToProfileSyncError("startCleanEpoch")));
+
+    yield* persistExplicitOrigins(newProfileId, carriedExplicitOrigins, wallNowMs);
 
     // Author profile/meta after startCleanEpoch so the new profileName overrides any carried row.
     yield* ledger
@@ -9780,7 +9879,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(clientPrefsPubSub);
         const initial = yield* readClientPrefsV2(input);
-        let lastEmittedFeedSeq = initial.feedSeq;
+        const lastFeedSeqByNs = new Map<string, number>();
+        for (const ns of CLIENT_PREF_STREAM_NAMESPACES) {
+          lastFeedSeqByNs.set(ns, initial.feedSeq);
+        }
         const snapshotEvent: ProfileSyncClientPrefsEvent = {
           kind: "snapshot",
           namespaces: [...CLIENT_PREF_STREAM_NAMESPACES],
@@ -9789,33 +9891,48 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           deviceOverrides: initial.deviceOverrides,
         };
         const updates = Stream.fromSubscription(subscription).pipe(
-          Stream.filter((signal) => signal.feedSeq > lastEmittedFeedSeq),
-          Stream.mapEffect((signal) =>
-            Effect.gen(function* () {
-              const includesPrefs = signal.namespaces.some(
-                (ns) =>
-                  ns === "client" || ns === CLIENT_PREF_NAMESPACE || ns === CLIENT_DEVICE_NAMESPACE,
-              );
-              if (!includesPrefs) {
-                lastEmittedFeedSeq = Math.max(lastEmittedFeedSeq, signal.feedSeq);
+          Stream.mapEffect(
+            (signal): Effect.Effect<ProfileSyncClientPrefsEvent | null, ProfileSyncError> =>
+              Effect.gen(function* () {
+                const freshNamespaces = signal.namespaces.filter(
+                  (ns) => signal.feedSeq > (lastFeedSeqByNs.get(ns) ?? 0),
+                );
+                if (freshNamespaces.length === 0) {
+                  return null;
+                }
+                const includesPrefs = freshNamespaces.some((ns) =>
+                  CLIENT_PREF_VALUE_NAMESPACES.has(ns),
+                );
+                if (!includesPrefs) {
+                  for (const ns of freshNamespaces) {
+                    lastFeedSeqByNs.set(ns, Math.max(lastFeedSeqByNs.get(ns) ?? 0, signal.feedSeq));
+                  }
+                  return {
+                    kind: "changed",
+                    namespaces: freshNamespaces,
+                    feedSeq: signal.feedSeq,
+                  } satisfies ProfileSyncClientPrefsEvent;
+                }
+                const fresh = yield* readClientPrefsV2(input);
+                const prefFeedSeq = Math.max(signal.feedSeq, fresh.feedSeq);
+                for (const ns of CLIENT_PREF_VALUE_NAMESPACES) {
+                  lastFeedSeqByNs.set(ns, Math.max(lastFeedSeqByNs.get(ns) ?? 0, prefFeedSeq));
+                }
+                for (const ns of freshNamespaces) {
+                  if (!CLIENT_PREF_VALUE_NAMESPACES.has(ns)) {
+                    lastFeedSeqByNs.set(ns, Math.max(lastFeedSeqByNs.get(ns) ?? 0, signal.feedSeq));
+                  }
+                }
                 return {
                   kind: "changed",
-                  namespaces: [...signal.namespaces],
-                  feedSeq: signal.feedSeq,
+                  namespaces: freshNamespaces,
+                  feedSeq: prefFeedSeq,
+                  entries: fresh.entries,
+                  deviceOverrides: fresh.deviceOverrides,
                 } satisfies ProfileSyncClientPrefsEvent;
-              }
-              const fresh = yield* readClientPrefsV2(input);
-              const nextFeedSeq = Math.max(signal.feedSeq, fresh.feedSeq);
-              lastEmittedFeedSeq = Math.max(lastEmittedFeedSeq, nextFeedSeq);
-              return {
-                kind: "changed",
-                namespaces: [...signal.namespaces],
-                feedSeq: nextFeedSeq,
-                entries: fresh.entries,
-                deviceOverrides: fresh.deviceOverrides,
-              } satisfies ProfileSyncClientPrefsEvent;
-            }),
+              }),
           ),
+          Stream.filter((event): event is ProfileSyncClientPrefsEvent => event !== null),
         );
         return Stream.concat(Stream.make(snapshotEvent), updates);
       }),
@@ -10205,7 +10322,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     });
 
     cachedRelay = null;
-    yield* Ref.set(explicitOriginsRef, [...new Set(input.origins ?? [])]);
     yield* resetVolatileProfileCaches;
     yield* Ref.set(detachedRef, false);
     yield* Ref.set(hasProjectedOnceRef, false);
@@ -10216,6 +10332,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     const ctx = yield* requireActiveContext();
+    yield* persistExplicitOrigins(ctx.profile.profileId, input.origins ?? [], nowMs);
     // Imported Class B entries have zero local approvals, so projection holds them for approval.
     yield* runProjection(ctx);
 
