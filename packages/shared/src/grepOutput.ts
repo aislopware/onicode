@@ -125,6 +125,17 @@ export function parseGrepOutput(
       ripgrepFormat = undefined;
       continue;
     }
+    const nextLine = lines[index + 1] ?? "";
+    const inline = parseInlineGrepMatch(line, searchedRoot);
+    // Check for path-N-text context before a numeric filename can be read as a line number.
+    if (
+      inline &&
+      ((inline.line > 1 &&
+        lines[index - 1]?.startsWith(`${inline.fileName}-${inline.line - 1}-`)) ||
+        nextLine.startsWith(`${inline.fileName}-${inline.line + 1}-`))
+    ) {
+      return undefined;
+    }
     const numbered = file === undefined ? null : NUMBERED_LINE.exec(line);
     if (file !== undefined && numbered) {
       const lineNumber = numbered[1] ?? numbered[2];
@@ -133,13 +144,8 @@ export function parseGrepOutput(
     }
     // ripgrep context lines (`N-text`) can't be told apart from a file named like one.
     if (file !== undefined && CONTEXT_LINE.test(line)) return undefined;
-    const nextLine = lines[index + 1] ?? "";
     // `dir/a:12:b.txt:` is both an inline match and an OpenCode heading; an indented `Line N:` next decides.
     const colonHeading = COLON_HEADING.exec(line.trimEnd());
-    const inline =
-      colonHeading && OPENCODE_NUMBERED_LINE.test(nextLine)
-        ? null
-        : parseInlineGrepMatch(line, searchedRoot);
     if (ripgrepFormat !== "inline" && RIPGREP_NUMBERED_LINE.test(nextLine)) {
       // Two inline rows can also look like a bare heading and its numbered match.
       if (
@@ -153,7 +159,7 @@ export function parseGrepOutput(
       ripgrepFormat = "heading";
       continue;
     }
-    if (inline) {
+    if (inline && !(colonHeading && OPENCODE_NUMBERED_LINE.test(nextLine))) {
       ripgrepFormat = "inline";
       matches.push(inline);
       continue;

@@ -9255,3 +9255,4 @@ b065fd8c25	take	fix(shared): count go.work.sum, MODULE.bazel.lock and pixi.lock 
 a57c2c9ca5	skip	Removed apps/mobile-nitro surface; classic RN ThreadDetailScreen/ThreadComposer use distinct layout
 d34f179498	take	fix(server): keep-awake holds while background subagents outlive their turn (#55053)
 9171489b54	take	fix(shared): count pip requirements/*.txt and dev/test-requirements.txt as code (#55036)
+6a1b5f00d5	take	Adopt-vs-Keep: preserved Onicode linear-time parseInlineGrepMatch and ported upstream ripgrep context-line guard
