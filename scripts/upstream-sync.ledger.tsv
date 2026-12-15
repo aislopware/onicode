@@ -9422,3 +9422,4 @@ c4833bced5	take	Ported bounded snapshot cohort index seeks preserving payloadFie
 6829b65dc2	take	Dropped mobile-nitro files; merged boring sidebar toggle into web & classic RN CommandPalette and 11-locale catalogs
 cfe2ec3629	skip	Removed surface: mobile-nitro only; classic RN already folds automation messages and already has Open automation key 7635dd64bbbe10ec
 958e24f095	skip	Removed surface: mobile-nitro only; classic RN rejects oversized selections without clamping and already uses splitsSurrogatePair
+c7f502c1d8	take	Cleanly ported Windows FFI process environment reader with Onicode identifiers
