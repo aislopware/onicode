@@ -74,6 +74,11 @@ export const ManagedSyncPolicy = Schema.Struct({
   allowRelay: Schema.optionalKey(Schema.Boolean),
   /** `false` disables per-origin auto-accept for updating synced skills. */
   allowSkillAutoAccept: Schema.optionalKey(Schema.Boolean),
+  /**
+   * `true` opts a managed environment into directional receiver-local execution trust
+   * (`member_exec_trust`). Default-deny on any managed profile when omitted or `false`.
+   */
+  allowMemberExecTrust: Schema.optionalKey(Schema.Boolean),
   /** `false` disables end-to-end encrypted credential sync across machines. */
   allowCredentials: Schema.optionalKey(Schema.Boolean),
   /** Caps synced local/native plugin tree bundles in bytes. */
@@ -247,6 +252,7 @@ const CAPABILITY_LABELS = {
   profileSync: "cross-environment profile sync",
   profileSyncRelay: "offline profile sync relays",
   profileSyncSkillAutoAccept: "automatic updates for synced skills",
+  profileSyncMemberExecTrust: "automatic execution approval from trusted synced machines",
   profileSyncCredentials: "encrypted credential sync",
   linkedEnvironments: "linked environments",
 } as const;
@@ -256,9 +262,21 @@ export function managedCapabilityDenial(
   summary: ManagedPolicySummary | undefined,
   capability: keyof typeof CAPABILITY_LABELS,
 ): string | undefined {
-  const limits = summary?.limits;
-  if (summary === undefined || limits === undefined) return undefined;
-  const remoteDisabled = limits.clients !== undefined && !limits.clients.includes("remote");
+  if (summary === undefined) return undefined;
+  const limits = summary.limits;
+  const remoteDisabled = limits?.clients !== undefined && !limits.clients.includes("remote");
+  // Directional member execution trust is strictly default-deny on any managed profile unless
+  // an administrator explicitly grants `limits.sync.allowMemberExecTrust: true`.
+  if (capability === "profileSyncMemberExecTrust") {
+    const allowed =
+      !remoteDisabled &&
+      limits?.sync?.enabled !== false &&
+      limits?.sync?.allowMemberExecTrust === true;
+    return allowed
+      ? undefined
+      : managedPolicyDeniedMessage(summary.organization, CAPABILITY_LABELS[capability]);
+  }
+  if (limits === undefined) return undefined;
   const denied =
     capability === "remoteClients"
       ? remoteDisabled

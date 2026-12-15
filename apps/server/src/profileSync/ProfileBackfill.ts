@@ -9,6 +9,7 @@ import {
   type ProfileMemberId,
   ProfileSyncError,
   type ProjectId,
+  type ProjectIconOverride,
   type ProjectSettingsOverrides,
   type ScheduledTaskId,
   type ServerSettings,
@@ -48,6 +49,9 @@ export type BackfillCursorKind =
   | "repo-settings"
   | "model-prefs"
   | "skill"
+  | "plugin"
+  | "workflow"
+  | "issue-tracker-account"
   | "theme"
   | "keybinding"
   | "schedule"
@@ -790,6 +794,14 @@ export interface BackfillRepoSettingsInput {
   readonly signPrivDer: Uint8Array;
   readonly publishSemaphore: Semaphore.Semaphore;
   readonly getServerSettings: () => Effect.Effect<ServerSettings, ProfileSyncError>;
+  /** Optional portable project metadata (`projectIcon`, repo-relative `trackedFolders`) to include when authoring an absent `repo-settings` entry. */
+  readonly getRepoMetadata?: () => Effect.Effect<
+    {
+      readonly projectIcon?: ProjectIconOverride | null;
+      readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
+    },
+    ProfileSyncError
+  >;
   readonly clearHashesAndReprojectFirst: () => Effect.Effect<void, ProfileSyncError>;
 }
 
@@ -839,6 +851,11 @@ export const backfillRepoSettings = Effect.fn("ProfileBackfill.backfillRepoSetti
     }
   }
   const promoted = extractPromotableRepoOverrides(grouped);
+  const repoMetadata =
+    input.getRepoMetadata !== undefined ? yield* input.getRepoMetadata() : undefined;
+  const hasRepoMetadata =
+    (repoMetadata?.projectIcon !== undefined && repoMetadata.projectIcon !== null) ||
+    (repoMetadata?.trackedFolders !== undefined && repoMetadata.trackedFolders.length > 0);
 
   let authored = 0;
   let present = 0;
@@ -854,7 +871,8 @@ export const backfillRepoSettings = Effect.fn("ProfileBackfill.backfillRepoSetti
         readonly encoded: Uint8Array;
       }> = [];
 
-      if (Object.keys(promoted.promotedShared).length > 0) {
+      const hasPromotedSharedOverrides = Object.keys(promoted.promotedShared).length > 0;
+      if (hasPromotedSharedOverrides || hasRepoMetadata) {
         const existing = yield* input.ledger
           .getEntry("repo-settings", input.repoScopeKey)
           .pipe(Effect.mapError(toStorageError("getExistingRepoSettings")));
@@ -862,7 +880,17 @@ export const backfillRepoSettings = Effect.fn("ProfileBackfill.backfillRepoSetti
           batch.push({
             ns: "repo-settings",
             key: input.repoScopeKey,
-            value: encodeEntryJsonPayload({ overrides: promoted.promotedShared }),
+            value: encodeEntryJsonPayload({
+              overrides: promoted.promotedShared,
+              ...(!hasPromotedSharedOverrides ? { overridesAuthoritative: false } : {}),
+              ...(repoMetadata?.projectIcon !== undefined && repoMetadata.projectIcon !== null
+                ? { projectIcon: repoMetadata.projectIcon }
+                : {}),
+              ...(repoMetadata?.trackedFolders !== undefined &&
+              repoMetadata.trackedFolders.length > 0
+                ? { trackedFolders: repoMetadata.trackedFolders }
+                : {}),
+            }),
           });
         } else if (existing.deleted > 0) {
           tombstoned += 1;

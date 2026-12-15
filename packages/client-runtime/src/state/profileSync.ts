@@ -75,6 +75,15 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
     tag: WS_METHODS.profileSyncListMemberDigests,
     staleTimeMs: 10_000,
   });
+  const memberExecTrust = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:profile-sync:member-exec-trust",
+    tag: WS_METHODS.profileSyncListMemberExecTrust,
+    staleTimeMs: 10_000,
+  });
+  const listMachineInstructions = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:profile-sync:machine-instructions",
+    tag: WS_METHODS.profileSyncListMachineInstructions,
+  });
 
   // Derives each connected environment's active profileId; omit unsettled/failed entries so callers fall back to serverConfig.
   const environmentProfileIdMapFamily = Atom.family((key: string) => {
@@ -131,6 +140,7 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
       registry.refresh(attention({ environmentId, input: {} }));
       registry.refresh(machineOverrides({ environmentId, input: {} }));
       registry.refresh(memberDigests({ environmentId, input: {} }));
+      registry.refresh(memberExecTrust({ environmentId, input: {} }));
     });
 
   const refreshApprovals = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
@@ -162,6 +172,8 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
     workflowControlState,
     remoteSchedules,
     memberDigests,
+    memberExecTrust,
+    listMachineInstructions,
     profileSyncStatusAtom: status,
     profileSyncMembersAtom: members,
     profileSyncPendingApprovalsAtom: pendingApprovals,
@@ -254,6 +266,14 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
       label: "environment-data:profile-sync:trust-skill-origin",
       tag: WS_METHODS.profileSyncTrustSkillOrigin,
       onSuccess: ({ environmentId }, registry) => refreshApprovals(registry, environmentId),
+    }),
+    setMemberExecTrust: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:profile-sync:set-member-exec-trust",
+      tag: WS_METHODS.profileSyncSetMemberExecTrust,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => {
+          registry.refresh(memberExecTrust({ environmentId, input: {} }));
+        }).pipe(Effect.andThen(refreshApprovals(registry, environmentId))),
     }),
     rollbackSkill: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:profile-sync:rollback-skill",

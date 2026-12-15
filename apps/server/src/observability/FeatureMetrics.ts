@@ -529,6 +529,7 @@ const PROFILE_SYNC_CLASS_B_NAMESPACES: ReadonlySet<string> = new Set([
   "device-host",
   "theme-css",
   "relay",
+  "issue-tracker-account",
 ]);
 
 const PROFILE_SYNC_CLASS_A_NAMESPACES: ReadonlySet<string> = new Set([
@@ -549,7 +550,6 @@ const PROFILE_SYNC_CLASS_A_NAMESPACES: ReadonlySet<string> = new Set([
   "theme",
   "theme-default",
   "keybinding",
-  "issue-tracker-account",
   "member",
   "profile",
 ]);
@@ -754,6 +754,9 @@ export const profileSyncBackfill = counter(
       "repo_settings",
       "repo_exec",
       "skill",
+      "plugin",
+      "workflow",
+      "issue_tracker",
       "theme",
       "shortcuts",
       "schedule",
@@ -810,6 +813,39 @@ export const profileSyncSessionFallback = counter(
       "superseded",
       "stale_replaced",
       "planned_reconnect",
+    ],
+  },
+);
+
+export const profileSyncMemberExecTrust = counter(
+  "profile_sync.member_exec_trust",
+  "Directional receiver-local member execution trust decisions, auto-applies, and boundary blocks.",
+  {
+    action: [
+      "granted",
+      "revoked",
+      "auto_applied",
+      "blocked_boundary",
+      "blocked_policy",
+      "blocked_alarm",
+      "vouch_denied",
+      "delegation_clamped",
+    ],
+    namespace: [
+      "settings",
+      "provider",
+      "mcp",
+      "plugin",
+      "skill",
+      "workflow",
+      "theme",
+      "issue_tracker",
+      "repo",
+      "relay",
+      "device_host",
+      "member",
+      "session",
+      "other",
     ],
   },
 );
@@ -1243,6 +1279,7 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   profileSyncGrantRefreshGuard,
   profileSyncConvergenceMs,
   profileSyncSessionFallback,
+  profileSyncMemberExecTrust,
   vaultLegacyReferencesCleared,
   vaultBrokerLifecycle,
   vaultBrokerOperations,

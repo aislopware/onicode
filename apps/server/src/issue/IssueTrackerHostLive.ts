@@ -37,13 +37,13 @@ const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
 /**
- * A key alone is stored as itself, which is how Linear's was saved before trackers had fields;
- * one with fields is stored as JSON, which no API key reads as.
+ * A key alone is stored as itself (legacy format before trackers had fields), unless it begins
+ * with `{` (which could decode as a structured `{ token, fields }` envelope and inject fields).
  */
 export function encodeIssueTrackerCredential(credential: IssueTrackerCredential): Uint8Array {
-  return encoder.encode(
-    Object.keys(credential.fields).length === 0 ? credential.token : encodeStored(credential),
-  );
+  const needsStructuredEnvelope =
+    Object.keys(credential.fields).length > 0 || credential.token.trimStart().startsWith("{");
+  return encoder.encode(needsStructuredEnvelope ? encodeStored(credential) : credential.token);
 }
 
 export function decodeIssueTrackerCredential(bytes: Uint8Array): IssueTrackerCredential {

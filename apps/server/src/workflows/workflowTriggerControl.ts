@@ -17,6 +17,8 @@ export interface WorkflowLocalControlState {
   readonly triggersEnabled: boolean;
   /** When `true`, all 5 trigger kinds stop immediately and files delete once `unfinishedRuns === 0`. */
   readonly draining: boolean;
+  /** True when synced workflow `runsOn` targets another member, gating triggers independently of `triggersEnabled`. */
+  readonly runsOnBlocked?: boolean;
   readonly syncOwned?: boolean;
   readonly closureDir?: string;
   readonly fileName?: string;
@@ -35,6 +37,7 @@ const FAIL_CLOSED_WORKFLOW_CONTROL_STATE: WorkflowLocalControlState = {
 const PersistedWorkflowControlState = Schema.Struct({
   triggersEnabled: Schema.Boolean,
   draining: Schema.Boolean,
+  runsOnBlocked: Schema.optionalKey(Schema.Boolean),
   syncOwned: Schema.optionalKey(Schema.Boolean),
   closureDir: Schema.optionalKey(Schema.String),
   fileName: Schema.optionalKey(Schema.String),
@@ -85,7 +88,7 @@ export const makeInMemoryWorkflowTriggerControl = Effect.fn("WorkflowTriggerCont
         workflowName: string,
       ) {
         const s = yield* getState(workflowName);
-        return s.triggersEnabled && !s.draining;
+        return s.triggersEnabled && !s.draining && s.runsOnBlocked !== true;
       }),
       isDraining: Effect.fn("WorkflowTriggerControl.isDraining")(function* (workflowName: string) {
         return (yield* getState(workflowName)).draining;
@@ -227,7 +230,7 @@ export const makeFileWorkflowTriggerControl = Effect.fn("WorkflowTriggerControl.
         workflowName: string,
       ) {
         const s = yield* getState(workflowName);
-        return s.triggersEnabled && !s.draining;
+        return s.triggersEnabled && !s.draining && s.runsOnBlocked !== true;
       }),
       isDraining: Effect.fn("WorkflowTriggerControl.isDraining")(function* (workflowName: string) {
         return (yield* getState(workflowName)).draining;
