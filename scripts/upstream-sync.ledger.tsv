@@ -9632,3 +9632,4 @@ ab5da6d6e1	take	perf(server): checkpoint restore checks read live session folder
 2b543a5ca4	take	perf(server): bound EffectOutbox active-status lookup and nextClaimableAt scan (#55782)
 ee835782a1	take	fix(provider-pi): Pi turns record turnTokenUsage summed over the turn's messages (#55788)
 2068b56330	take	fix(web): step through prompt history with Up and Down arrows in popped-out chats (#55748)
+ed917ee4b8	take	perf(cli): skip the message page for thread show --messages 0 (#55775)
