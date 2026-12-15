@@ -221,8 +221,10 @@ export type ServerState =
       readonly digest: string;
       /** Whether its tools are typed one file each. */
       readonly split?: boolean;
-      /** Its turn-note block, computed once per digest. */
+      /** Tier 1 turn-note block, computed once per digest when eligible. */
       readonly signatures?: string;
+      /** Tier 2 compact turn-note block, computed once per digest when eligible. */
+      readonly compactSignatures?: string;
     }
   | { readonly kind: "failed"; readonly reason: string };
 
@@ -259,6 +261,10 @@ export const indexTypings = (servers: ReadonlyArray<readonly [string, ServerStat
   ].join("\n");
 
 const SIGNATURES_MAX_CHARS = 12_000;
+const FULL_SERVER_MAX_TOOLS = 12;
+const FULL_SERVER_MAX_CHARS = 2_400;
+const COMPACT_SERVER_MAX_TOOLS = 24;
+const COMPACT_SERVER_MAX_CHARS = 3_200;
 const NAMES_ONLY_MAX_TOOLS = 40;
 const NO_KEYS: ReadonlySet<string> = new Set();
 
@@ -308,7 +314,9 @@ const compactSignatureBlock = (server: string, listing: UpstreamListing) =>
 
 /** Tier 3: tool names + typing file pointer so a large server is never silently dropped. */
 const namesOnlyBlock = (server: string, listing: UpstreamListing, split: boolean) => {
-  const names = listing.tools.filter((tool) => !tool.name.startsWith("$")).map((tool) => tool.name);
+  const names = listing.tools
+    .filter((tool) => !tool.name.startsWith("$"))
+    .map((tool) => memberOf(tool.name).replace(/^\./, ""));
   const shown = names.slice(0, NAMES_ONLY_MAX_TOOLS);
   const extra = names.length > shown.length ? `, … (+${names.length - shown.length} more)` : "";
   const where = split ? `${serverDirName(server)}/<tool>.d.ts` : serverFileName(server);
@@ -331,18 +339,28 @@ export const serverSignatures = (servers: ReadonlyArray<readonly [string, Server
       unlisted.push(`${server} (${state.kind === "loading" ? "loading" : "unavailable"})`);
       continue;
     }
-    const full = state.signatures ?? signatureBlock(server, state.listing);
-    if (size + full.length <= SIGNATURES_MAX_CHARS) {
-      size += full.length;
-      blocks.push(full);
-      continue;
+    const visibleToolCount = state.listing.tools.filter(
+      (tool) => !tool.name.startsWith("$"),
+    ).length;
+    if (visibleToolCount <= FULL_SERVER_MAX_TOOLS) {
+      const full = state.signatures ?? signatureBlock(server, state.listing);
+      if (full.length <= FULL_SERVER_MAX_CHARS && size + full.length <= SIGNATURES_MAX_CHARS) {
+        size += full.length;
+        blocks.push(full);
+        continue;
+      }
     }
-    const compact = compactSignatureBlock(server, state.listing);
-    if (size + compact.length <= SIGNATURES_MAX_CHARS) {
-      size += compact.length;
-      blocks.push(compact);
-      omitted = true;
-      continue;
+    if (visibleToolCount <= COMPACT_SERVER_MAX_TOOLS) {
+      const compact = state.compactSignatures ?? compactSignatureBlock(server, state.listing);
+      if (
+        compact.length <= COMPACT_SERVER_MAX_CHARS &&
+        size + compact.length <= SIGNATURES_MAX_CHARS
+      ) {
+        size += compact.length;
+        blocks.push(compact);
+        omitted = true;
+        continue;
+      }
     }
     const summary = namesOnlyBlock(server, state.listing, state.split === true);
     omitted = true;
@@ -382,6 +400,37 @@ export const mcpDocsNote = (
 };
 
 const digestOf = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+
+/** Builds a listed ServerState caching only the tier blocks eligible for this server's size. */
+const buildListedServerState = (
+  server: string,
+  listing: UpstreamListing,
+  files: Readonly<Record<string, string>>,
+): Extract<ServerState, { readonly kind: "listed" }> => {
+  const visibleToolCount = listing.tools.filter((tool) => !tool.name.startsWith("$")).length;
+  let signatures: string | undefined;
+  if (visibleToolCount <= FULL_SERVER_MAX_TOOLS) {
+    const full = signatureBlock(server, listing);
+    if (full.length <= FULL_SERVER_MAX_CHARS) signatures = full;
+  }
+  let compactSignatures: string | undefined;
+  if (visibleToolCount <= COMPACT_SERVER_MAX_TOOLS) {
+    const compact = compactSignatureBlock(server, listing);
+    if (compact.length <= COMPACT_SERVER_MAX_CHARS) compactSignatures = compact;
+  }
+  const digest = digestOf(
+    [...Object.entries(files).flat(), signatures ?? "", compactSignatures ?? ""].join("\0"),
+  );
+  const split = Object.keys(files).length > 1;
+  return {
+    kind: "listed",
+    listing,
+    digest,
+    split,
+    ...(signatures === undefined ? {} : { signatures }),
+    ...(compactSignatures === undefined ? {} : { compactSignatures }),
+  };
+};
 
 interface ThreadState {
   readonly servers: Map<string, ServerState>;
@@ -597,11 +646,9 @@ const make = Effect.gen(function* () {
               const previous = state.servers.get(server);
               if (previous === undefined) continue;
               const files = serverTypingFiles(server, listing);
-              const signatures = signatureBlock(server, listing);
-              const digest = digestOf([...Object.entries(files).flat(), signatures].join("\0"));
-              if (previous.kind === "listed" && previous.digest === digest) continue;
-              const split = Object.keys(files).length > 1;
-              state.servers.set(server, { kind: "listed", listing, digest, split, signatures });
+              const next = buildListedServerState(server, listing, files);
+              if (previous.kind === "listed" && previous.digest === next.digest) continue;
+              state.servers.set(server, next);
               const wrote = yield* writeServer(threadId, server, files).pipe(
                 Effect.as(true),
                 Effect.catchCause((cause) =>
@@ -643,11 +690,9 @@ const make = Effect.gen(function* () {
           if (previous === undefined) return;
           const files = serverTypingFiles(server, listing);
           // Built once per listing, not per turn note.
-          const signatures = signatureBlock(server, listing);
-          const digest = digestOf([...Object.entries(files).flat(), signatures].join("\0"));
-          if (previous.kind === "listed" && previous.digest === digest) return;
-          const split = Object.keys(files).length > 1;
-          state.servers.set(server, { kind: "listed", listing, digest, split, signatures });
+          const next = buildListedServerState(server, listing, files);
+          if (previous.kind === "listed" && previous.digest === next.digest) return;
+          state.servers.set(server, next);
           // Recorded only once written, so the same listing tries again after a failed write.
           yield* writeServer(threadId, server, files).pipe(
             Effect.andThen(writeIndex(threadId, state)),

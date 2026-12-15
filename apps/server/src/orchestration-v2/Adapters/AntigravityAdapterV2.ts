@@ -543,7 +543,7 @@ export function makeAntigravityAcpAdapterFlavor(
           deliveredSkills: [] as ReadonlyArray<SkillDelivery.AntigravityDeliveredSkill>,
         }
       : {
-          addDirs: [view.directory] as ReadonlyArray<string>,
+          addDirs: view.addDirs,
           deliveredSkills: view.deliveredSkills,
         };
   });

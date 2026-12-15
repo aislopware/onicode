@@ -21,6 +21,8 @@ interface FakeSpan {
   readonly parent: FakeSpan | undefined;
   readonly newTrace: boolean;
   ended: boolean;
+  status: SentryCore.SpanStatus | undefined;
+  readonly attributes: Record<string, unknown>;
 }
 
 function makeFakeSentry(options: { readonly sampleRoots: boolean }) {
@@ -29,8 +31,12 @@ function makeFakeSentry(options: { readonly sampleRoots: boolean }) {
   const toSentry = (span: FakeSpan) =>
     ({
       isRecording: () => !span.ended && (options.sampleRoots || !span.newTrace),
-      setStatus: () => {},
-      setAttribute: () => {},
+      setStatus: (status: SentryCore.SpanStatus) => {
+        span.status = status;
+      },
+      setAttribute: (key: string, value: unknown) => {
+        span.attributes[key] = value;
+      },
       end: () => {
         span.ended = true;
       },
@@ -52,6 +58,8 @@ function makeFakeSentry(options: { readonly sampleRoots: boolean }) {
         parent: parent?.fake,
         newTrace: inNewTrace,
         ended: false,
+        status: undefined,
+        attributes: {},
       };
       started.push(span);
       return toSentry(span);
@@ -144,6 +152,90 @@ describe("makeSentrySpanBridge", () => {
       );
       expect(fake.started.map((span) => span.name)).toEqual(["root"]);
     }),
+  );
+
+  it.effect(
+    "marks expected failures as OK across ancestor chains (including aged segments) and guards throwing predicates",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeSentry({ sampleRoots: true });
+        let now = 0;
+        const bridge = makeSentrySpanBridge(nativeTracer, {
+          api: fake.api,
+          now: () => now,
+          isExpectedFailure: (spanName, cause, ancestors) => {
+            if (spanName === "throwing-check") throw new Error("predicate threw");
+            return (
+              ancestors.includes("expected-probe") &&
+              cause.reasons.every(
+                (reason) =>
+                  reason._tag === "Fail" &&
+                  typeof reason.error === "object" &&
+                  reason.error !== null &&
+                  "_tag" in reason.error &&
+                  reason.error._tag === "NotFound",
+              )
+            );
+          },
+        });
+        yield* Effect.fail({ _tag: "NotFound" }).pipe(
+          Effect.withSpan("sql.transaction"),
+          Effect.withSpan("expected-probe"),
+          Effect.withTracer(bridge.tracer),
+          Effect.ignore,
+        );
+        // Even after SEGMENT_MAX_PARENT_AGE_MS starts a fresh Sentry segment, ancestor chain persists.
+        yield* Effect.sync(() => {
+          now = SEGMENT_MAX_PARENT_AGE_MS + 1;
+        }).pipe(
+          Effect.andThen(Effect.fail({ _tag: "NotFound" }).pipe(Effect.withSpan("late-child"))),
+          Effect.withSpan("expected-probe"),
+          Effect.withTracer(bridge.tracer),
+          Effect.ignore,
+        );
+        now = 0;
+        yield* Effect.fail({ _tag: "NotFound" }).pipe(
+          Effect.withSpan("sql.transaction"),
+          Effect.withSpan("write-mutation"),
+          Effect.withTracer(bridge.tracer),
+          Effect.ignore,
+        );
+        yield* Effect.fail({ _tag: "NotFound" }).pipe(
+          Effect.withSpan("throwing-check"),
+          Effect.withTracer(bridge.tracer),
+          Effect.ignore,
+        );
+        // Both root and child span under expected-probe stay OK with expected_outcome.
+        expect(fake.started[0]?.name).toBe("expected-probe");
+        expect(fake.started[0]?.status).toEqual({ code: SentryCore.SPAN_STATUS_OK });
+        expect(fake.started[0]?.attributes["onicode.expected_outcome"]).toBe(true);
+        expect(fake.started[1]?.name).toBe("sql.transaction");
+        expect(fake.started[1]?.status).toEqual({ code: SentryCore.SPAN_STATUS_OK });
+        expect(fake.started[1]?.attributes["onicode.expected_outcome"]).toBe(true);
+        // Aged segment child also preserves ancestor chain and stays OK.
+        expect(fake.started[3]?.name).toBe("late-child");
+        expect(fake.started[3]?.newTrace).toBe(true);
+        expect(fake.started[3]?.status).toEqual({ code: SentryCore.SPAN_STATUS_OK });
+        expect(fake.started[3]?.attributes["onicode.expected_outcome"]).toBe(true);
+        // Same child span under a write mutation stays ERROR.
+        expect(fake.started[4]?.name).toBe("write-mutation");
+        expect(fake.started[4]?.status).toEqual({
+          code: SentryCore.SPAN_STATUS_ERROR,
+          message: "NotFound",
+        });
+        expect(fake.started[5]?.name).toBe("sql.transaction");
+        expect(fake.started[5]?.status).toEqual({
+          code: SentryCore.SPAN_STATUS_ERROR,
+          message: "NotFound",
+        });
+        // A throwing predicate still ends the span with ERROR status.
+        expect(fake.started[6]?.name).toBe("throwing-check");
+        expect(fake.started[6]?.ended).toBe(true);
+        expect(fake.started[6]?.status).toEqual({
+          code: SentryCore.SPAN_STATUS_ERROR,
+          message: "NotFound",
+        });
+      }),
   );
 });
 
