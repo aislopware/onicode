@@ -75,9 +75,10 @@ describe("userInputAttachments", () => {
         attachmentsDir: config.attachmentsDir,
         attachmentsByQuestionId: { q: [file] },
       });
+      const extracted = DocumentText.extractedTextPath(path);
       expect(answers.q).toContain(JSON.stringify(path));
-      expect(answers.q).toContain(`text extracted to: ${JSON.stringify(path + ".txt")}`);
-      expect(NodeFS.readFileSync(`${path}.txt`, "utf8")).toContain("Vessel: Larkspur");
+      expect(answers.q).toContain(`text extracted to: ${JSON.stringify(extracted)}`);
+      expect(NodeFS.readFileSync(extracted, "utf8")).toContain("Vessel: Larkspur");
     }).pipe(Effect.provide(layer)),
   );
 
@@ -101,7 +102,7 @@ describe("userInputAttachments", () => {
           });
           expect(answers.q).toContain(JSON.stringify(path));
           expect(answers.q).not.toContain("text extracted");
-          expect(NodeFS.existsSync(`${path}.txt`)).toBe(false);
+          expect(NodeFS.existsSync(DocumentText.extractedTextPath(path))).toBe(false);
           expect(NodeFS.readFileSync(path, "utf8")).toBe("invalid document");
         }
       }).pipe(Effect.provide(layer)),

@@ -13,9 +13,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 
-import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
+import { extractedTextPath } from "./DocumentText.ts";
 import { extractDocumentText } from "./documentTextWorker.ts";
 
 const layer = Layer.merge(
@@ -327,7 +327,7 @@ describe("DocumentText", () => {
       NodeFS.writeFileSync(path, notebookWithBom);
 
       const extractedPath = yield* documents.ensure(path);
-      expect(extractedPath).toBe(path + ".txt");
+      expect(extractedPath).toBe(extractedTextPath(path));
       const extracted = NodeFS.readFileSync(path + ".txt", "utf8");
       expect(extracted).toContain("Vessel: Larkspur");
       expect(extracted).toContain("301\n");

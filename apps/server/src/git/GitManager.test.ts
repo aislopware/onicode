@@ -2138,7 +2138,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           detail: () =>
             Effect.sync(() => {
               detailRead = true;
-              return makePullRequestDetail({ state: "merged" });
+              return { state: "merged" } as unknown as PullRequestDetail;
             }),
           // A read from before a detail refresh may be stale, so the answer must not wait on it.
           activity: () => {
