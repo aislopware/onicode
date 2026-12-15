@@ -10025,3 +10025,4 @@ aa04196e0c	take	Ported Pipfile/Tiltfile markdownLinks keeping folder link tests
 a2c72d28c8	skip	Upstream .github/TRIAGE_EXEMPTIONS.td triage list not used on Onicode
 27042197a0	take	fix(client-runtime): Gradle, C++ header, EDN and Mustache files get syntax colours (#56873)
 b9368d147a	take	Ported onicode mcp url CLI command adapted to Onicode PublicAccess Tailscale Funnel and local HTTPS/loopback URLs
+838d546c45	take	Ported workflow delegated-work wait docs with oni.workflows.submitOutput
