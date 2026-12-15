@@ -195,6 +195,7 @@ import {
 import { ShowcaseReadyMarker } from "./features/showcase/ShowcaseCaptureCoordinator";
 import { immersiveRoute, modalRoute, pageRoute, sheetRoute } from "./features/layout/route-options";
 import { deriveLayout } from "./lib/layout";
+import { sanitizeStateForPath } from "./lib/navigationPathSanitizer";
 import { useNativeLayoutMetrics } from "./native/native-layout-metrics";
 import { isPresentedRoute } from "./native/workspace-stack-projection";
 import { workspaceDetailRouter } from "./features/layout/workspace/workspace-detail-selection";
@@ -590,7 +591,7 @@ export function workspaceLocationFromState(state: NavigationState) {
     routes.length > 0 && routes.length !== state.routes.length
       ? ({ ...state, routes, index: routes.length - 1 } as NavigationState)
       : state;
-  const path = getPathFromState(effectiveState, navigationPathConfig);
+  const path = getPathFromState(sanitizeStateForPath(effectiveState), navigationPathConfig);
   const route = effectiveState.routes[effectiveState.index];
   return {
     pathname: path.startsWith("/") ? path : `/${path}`,
@@ -600,7 +601,7 @@ export function workspaceLocationFromState(state: NavigationState) {
 }
 
 export function rootPathnameFromState(state: NavigationState): string {
-  const path = getPathFromState(state, navigationPathConfig);
+  const path = getPathFromState(sanitizeStateForPath(state), navigationPathConfig);
   return path.startsWith("/") ? path : `/${path}`;
 }
 

@@ -27,6 +27,8 @@ import {
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
   parseGoalCommand,
+  type ProviderSessionId,
+  type ProviderThreadId,
   RunId,
   RunAttemptId,
   NodeId,
@@ -37,12 +39,14 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -1102,6 +1106,11 @@ export const layer: Layer.Layer<
         readonly willRetry?: boolean;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
+      holdSessionForTurnStart: (hold: {
+        readonly providerSessionId: ProviderSessionId;
+        readonly providerThreadId: ProviderThreadId;
+        readonly runOrdinal: number;
+      }) => Effect.Effect<void>,
     ) {
       const { runId, threadId } = input;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -1755,6 +1764,13 @@ export const layer: Layer.Layer<
         return;
       }
       const session = sessionResult.success;
+      // Hold the session immediately after open() across pre-turn setup, workspace lease release,
+      // baseline capture, and startTurn so idle cap / memory pressure cannot evict it mid-startup.
+      yield* holdSessionForTurnStart({
+        providerSessionId,
+        providerThreadId: providerThread.id,
+        runOrdinal: run.ordinal,
+      });
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const slashCommand = isNativeCommandMessage(session, providerMessage, {
         cwd: resolvedRuntimePolicy.cwd,
@@ -3875,14 +3891,7 @@ export const layer: Layer.Layer<
         attempt: runningAttempt,
         attemptId: attempt.id,
         ...(remainingNetworkRetries === undefined ? {} : { remainingNetworkRetries }),
-        baseline: providerSessions.holdForTurnStart(
-          {
-            providerSessionId,
-            providerThreadId: runningProviderThread.id,
-            runOrdinal: runningRun.ordinal,
-          },
-          baseline,
-        ),
+        baseline,
         recoverLostNativeSession,
         loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
         relatedThreadIds: routableSubagents.flatMap((subagent) =>
@@ -3943,6 +3952,28 @@ export const layer: Layer.Layer<
         const captureStartingRun = (run: OrchestrationV2Run) => {
           startingRun = run;
         };
+        let activeHoldScope: Scope.Closeable | null = null;
+        const releaseTurnStartHold = Effect.suspend(() => {
+          const scope = activeHoldScope;
+          activeHoldScope = null;
+          return scope === null ? Effect.void : Scope.close(scope, Exit.void);
+        });
+        const holdSessionForTurnStart = (hold: {
+          readonly providerSessionId: ProviderSessionId;
+          readonly providerThreadId: ProviderThreadId;
+          readonly runOrdinal: number;
+        }) =>
+          Effect.uninterruptible(
+            Effect.gen(function* () {
+              const previous = activeHoldScope;
+              const next = yield* Scope.make();
+              yield* providerSessions.acquireTurnStartHold(hold).pipe(Scope.provide(next));
+              activeHoldScope = next;
+              if (previous !== null) {
+                yield* Scope.close(previous, Exit.void);
+              }
+            }),
+          );
         return yield* Effect.gen(function* () {
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
@@ -3954,14 +3985,14 @@ export const layer: Layer.Layer<
               .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
           // Settling a turn a restart cut off, or moving to a compacted session, changes what a
           // start reads, so it starts again; each can happen once.
-          const startSettled = start(input, captureStartingRun).pipe(
+          const startSettled = start(input, captureStartingRun, holdSessionForTurnStart).pipe(
             Effect.filterOrElse(
               (started) => started !== CUT_TURN_SETTLED,
-              () => start(input, captureStartingRun),
+              () => start(input, captureStartingRun, holdSessionForTurnStart),
             ),
             Effect.filterOrElse(
               (started) => started !== CUT_TURN_SETTLED,
-              () => start(input, captureStartingRun),
+              () => start(input, captureStartingRun, holdSessionForTurnStart),
             ),
             Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
           );
@@ -3993,6 +4024,7 @@ export const layer: Layer.Layer<
             );
           }
         }).pipe(
+          Effect.ensuring(releaseTurnStartHold),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>

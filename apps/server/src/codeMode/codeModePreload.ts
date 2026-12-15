@@ -279,6 +279,14 @@ process.on("message", (message) => {
     waiter.resolve(message.value);
   }
 });
+// Detached POSIX children outlive a crashed host unless they exit when the IPC channel closes.
+process.on("disconnect", () => {
+  if (!finished) {
+    exitProcess(143);
+    return;
+  }
+  setTimeout(() => exitProcess(), 500).unref();
+});
 channel?.unref();
 
 // image(): a failed image nobody awaited fails the script, as an unhandled call would.

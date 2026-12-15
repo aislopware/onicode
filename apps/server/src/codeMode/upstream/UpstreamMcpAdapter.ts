@@ -48,14 +48,19 @@ const LINK_FOLLOW_TIMEOUT = "20 seconds";
 /** Caps auto-followed resource reads below the 12 MiB spill threshold; explicit `$resources.read` uses the normal spill path. */
 export const RESOURCE_READ_MAX_BYTES = 8 * 1024 * 1024;
 const LINK_FOLLOW_PREVIEW_LENGTH_THRESHOLD = 4_096;
-const LINK_FOLLOW_MARKER_TAIL_CHARS = 512;
+const LINK_FOLLOW_MARKER_TAIL_CHARS = 2_048;
 const DISPLAY_URI_MAX_CHARS = 200;
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const HTTP_URI = /^https?:\/\//i;
-const TRAILING_BRACKET_TRUNCATION_MARKER =
-  /(?:\r?\n)?(?:\.\.\.|…)?\s*(?:\[[^\]\n]{0,120}\b(?:truncat\w*|omitted|more\b|cut\b|full\b)[^\]\n]{0,120}\]|\([^)\n]{0,120}\b(?:truncat\w*|omitted|more\b|cut\b|full\b)[^)\n]{0,120}\)|<[^>\n]{0,120}\b(?:truncat\w*|omitted)[^>\n]{0,120}>)$/iu;
-const TRAILING_LINE_TRUNCATION_MARKER = /(?:\r?\n)+(?:output\s+)?truncat(?:ed|ion)\b[^\n]*$/iu;
-const TRAILING_ELLIPSIS_MARKER = /(?:\.\.\.|…)+$/u;
+const TRUNCATION_BRACKET_NOTICE =
+  /\b(?:truncat(?:ed|ion)|omitted|elided|snipped|cropped|abbreviated|shortened|cut\s+at\s+\d|capped\s+at\s+\d|trimmed\s+to\s+\d|showing\s+(?:first\s+)?\d[\d,]*|first\s+\d[\d,]*\s+(?:chars?|characters?|bytes?|lines?|items?|rows?|entries)|\d[\d,]*\+?\s*more\s+(?:chars?|characters?|bytes?|lines?|items?|rows?|entries)|(?:full|whole|complete)\s+(?:output|result|response|payload|content|text)|read\s+(?:the\s+)?resource)\b/iu;
+const TRUNCATION_LINE_START =
+  /^(?:output\s+)?(?:truncat(?:ed|ion)|cut\s+at\s+\d|omitted|showing\s+(?:first\s+)?\d[\d,]*|full\s+(?:output|result)|the\s+(?:whole|full)\s+result)\b/iu;
+const TRUNCATION_CONTINUATION_LINE =
+  /^(?:read\s+(?:the\s+)?resource|see\s+(?:the\s+)?resource|fetch\s+(?:the\s+)?resource|use\s+|(?:the\s+)?(?:full|whole|complete)\s+(?:output|result|response|payload|content|text)|narrower\s+arguments|truncat(?:ed|ion)|omitted|showing\s+(?:first\s+)?\d[\d,]*)\b/iu;
+const LEADING_ELLIPSIS = /^(?:\.\.\.|…)+/u;
+const TRAILING_ELLIPSIS = /(?:\.\.\.|…)+$/u;
+const UNICODE_WHITESPACE_CHAR = /\s/u;
 const utf8Encoder = new TextEncoder();
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
@@ -138,38 +143,162 @@ export const parseTextValue = (
   return { value: texts.join("\n"), shape: "text" };
 };
 
-const endsWithBracket = (text: string): boolean => {
-  const last = text[text.length - 1];
-  return last === "]" || last === ")" || last === ">";
+const matchingOpenBracket = (close: string): string | undefined =>
+  close === "]" ? "[" : close === ")" ? "(" : close === ">" ? "<" : undefined;
+
+const isBracketTruncationInner = (inner: string): boolean => {
+  const trimmed = inner.trim();
+  if (trimmed.length === 0) return false;
+  // Never mistake JSON arrays/objects/quoted/primitive lists (e.g. `[{"type":"resource"}]`,
+  // `[null, "output truncated"]`, or `[1,234,"truncated"]`) for truncation notices, while still
+  // allowing thousands-grouped counts like `(1,000 more lines omitted)` or `[1,500+ more lines]`.
+  const first = trimmed[0];
+  if (
+    first === '"' ||
+    first === "{" ||
+    first === "[" ||
+    /^(?:(?:true|false|null)\s*,|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?:\s+,|,(?!\d{3}(?:,\d{3})*(?:\+|\s))))/u.test(
+      trimmed,
+    )
+  ) {
+    return false;
+  }
+  return TRUNCATION_BRACKET_NOTICE.test(trimmed);
+};
+
+/**
+ * Finds a balanced trailing `[...]`/`(...)`/`<...>` truncation notice at the end of `text` in
+ * linear time, allowing nested brackets inside the notice (e.g. `{ items: string[] }`).
+ */
+const extractTrailingBracketNotice = (text: string): number | undefined => {
+  if (text.length < 3) return undefined;
+  const close = text[text.length - 1]!;
+  const open = matchingOpenBracket(close);
+  if (open === undefined) return undefined;
+  const minStart = Math.max(0, text.length - LINK_FOLLOW_MARKER_TAIL_CHARS);
+  let depth = 0;
+  for (let index = text.length - 1; index >= minStart; index -= 1) {
+    const ch = text[index];
+    if (ch === close) {
+      depth += 1;
+    } else if (ch === open) {
+      depth -= 1;
+      if (depth === 0) {
+        return isBracketTruncationInner(text.slice(index + 1, text.length - 1)) ? index : undefined;
+      }
+    }
+  }
+  return undefined;
+};
+
+const isBracketTruncationNotice = (text: string): boolean =>
+  text.length <= LINK_FOLLOW_MARKER_TAIL_CHARS && extractTrailingBracketNotice(text) === 0;
+
+const hasNewlineBefore = (text: string, index: number): boolean => {
+  let cursor = index - 1;
+  while (cursor >= 0) {
+    const code = text.charCodeAt(cursor);
+    if (code === 10 || code === 13) return true;
+    if (!isWhitespaceAt(text, cursor)) return false;
+    cursor -= 1;
+  }
+  return true;
+};
+
+/**
+ * True when an unmatched suffix at the end of a preview consists solely of truncation ellipses
+ * and/or a bounded truncation notice (e.g. `[Cut at 20,000 of 41,669 characters. ...]`,
+ * `[truncated]`, `(100 more lines omitted)`, or `Output truncated...`). Linear time, zero ReDoS.
+ */
+const isTruncationTailNotice = (
+  rawTail: string,
+  boundary: { readonly precededByWhitespace: boolean; readonly precededByNewline: boolean },
+): boolean => {
+  const leadTrimmed = rawTail.trimStart();
+  let tail = leadTrimmed.trimEnd();
+  if (tail.length === 0) return true;
+  if (tail.length > LINK_FOLLOW_MARKER_TAIL_CHARS) return false;
+  const startsWithEllipsis = LEADING_ELLIPSIS.test(tail);
+  const startsWithBracket = tail[0] === "[" || tail[0] === "(" || tail[0] === "<";
+  const leadHasNewline =
+    boundary.precededByNewline ||
+    rawTail.slice(0, rawTail.length - leadTrimmed.length).includes("\n");
+  if (
+    !startsWithEllipsis &&
+    !startsWithBracket &&
+    !boundary.precededByWhitespace &&
+    !leadHasNewline
+  ) {
+    return false;
+  }
+  let strippedEllipsis = false;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const before = tail;
+    const withoutLead = tail.replace(LEADING_ELLIPSIS, "").trim();
+    if (withoutLead.length !== tail.length) strippedEllipsis = true;
+    tail = withoutLead;
+    tail = tail.replace(TRAILING_ELLIPSIS, "").trim();
+    if (tail.length === 0) return true;
+    if (isBracketTruncationNotice(tail)) return true;
+    // Handle a trailing balanced bracketed notice preceded by a short ellipsis/separator line.
+    const openIdx = extractTrailingBracketNotice(tail);
+    if (openIdx !== undefined && openIdx > 0) {
+      tail = tail.slice(0, openIdx).trim();
+      continue;
+    }
+    if (tail === before) break;
+  }
+  if (tail.length === 0) return true;
+  if (!leadHasNewline && !strippedEllipsis) return false;
+  const lines = tail
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0 || lines.length > 3) return false;
+  if (!TRUNCATION_LINE_START.test(lines[0]!)) return false;
+  return lines
+    .slice(1)
+    .every(
+      (line) =>
+        TRUNCATION_CONTINUATION_LINE.test(line) ||
+        isBracketTruncationNotice(line) ||
+        line.replace(LEADING_ELLIPSIS, "").trim().length === 0,
+    );
 };
 
 const hasExplicitTrailingTruncationMarker = (text: string): boolean => {
   const trimmed = text.trimEnd();
   if (trimmed.length === 0) return false;
   const tail = trimmed.slice(Math.max(0, trimmed.length - LINK_FOLLOW_MARKER_TAIL_CHARS));
-  if (endsWithBracket(tail) && TRAILING_BRACKET_TRUNCATION_MARKER.test(tail)) return true;
-  return tail.includes("\n") && TRAILING_LINE_TRUNCATION_MARKER.test(tail);
-};
-
-/** Removes common trailing truncation notices/ellipses from the tail slice only (linear time). */
-const stripTrailingTruncationMarker = (text: string): string => {
-  let out = text.trimEnd();
-  for (let pass = 0; pass < 3; pass += 1) {
-    const splitAt = Math.max(0, out.length - LINK_FOLLOW_MARKER_TAIL_CHARS);
-    const head = out.slice(0, splitAt);
-    const tail = out.slice(splitAt);
-    let nextTail = tail;
-    if (endsWithBracket(nextTail)) {
-      nextTail = nextTail.replace(TRAILING_BRACKET_TRUNCATION_MARKER, "");
-    }
-    if (nextTail.includes("\n")) {
-      nextTail = nextTail.replace(TRAILING_LINE_TRUNCATION_MARKER, "");
-    }
-    nextTail = nextTail.replace(TRAILING_ELLIPSIS_MARKER, "");
-    if (nextTail === tail) break;
-    out = `${head}${nextTail}`.trimEnd();
+  if (extractTrailingBracketNotice(tail) !== undefined) return true;
+  const lines = tail.split(/\r?\n/u);
+  const nonEmpty: Array<string> = [];
+  for (let index = lines.length - 1; index >= 0 && nonEmpty.length < 4; index -= 1) {
+    const line = lines[index]!.trim();
+    if (line.length > 0) nonEmpty.push(line);
   }
-  return out;
+  // Require at least one preceding body line so single-line prose cannot falsely trigger.
+  if (nonEmpty.length < 2) return false;
+  // `nonEmpty` is reversed (index 0 is the final line). Accept a 1..3-line notice whose first line
+  // starts a truncation notice and every following line is a valid truncation/resource continuation.
+  const maxNoticeLines = Math.min(3, nonEmpty.length - 1);
+  for (let startOffset = 0; startOffset < maxNoticeLines; startOffset += 1) {
+    if (!TRUNCATION_LINE_START.test(nonEmpty[startOffset]!)) continue;
+    let continuationsValid = true;
+    for (let follow = startOffset - 1; follow >= 0; follow -= 1) {
+      const line = nonEmpty[follow]!;
+      if (
+        !TRUNCATION_CONTINUATION_LINE.test(line) &&
+        !isBracketTruncationNotice(line) &&
+        line.replace(LEADING_ELLIPSIS, "").trim().length > 0
+      ) {
+        continuationsValid = false;
+        break;
+      }
+    }
+    if (continuationsValid) return true;
+  }
+  return false;
 };
 
 /** True when a resource_link URI is non-empty and not an external http(s) URL. */
@@ -196,15 +325,77 @@ export const shouldTriggerResourceLinkFollow = (textBlocks: ReadonlyArray<string
   return hasExplicitTrailingTruncationMarker(previewText);
 };
 
-/** Adopts a followed resource iff the entire whitespace-stripped preview prefix-matches it. */
+const isWhitespaceAt = (text: string, index: number): boolean => {
+  const code = text.charCodeAt(index);
+  if (code === 32 || code === 10 || code === 13 || code === 9 || code === 12 || code === 11) {
+    return true;
+  }
+  return code > 127 && UNICODE_WHITESPACE_CHAR.test(text[index]!);
+};
+
+/**
+ * Adopts a followed resource iff the preview prefix-matches the resource (ignoring whitespace),
+ * allowing only trailing truncation ellipses / notices (such as `jm360-mcp`'s `[Cut at ...]`) in
+ * the unmatched preview tail. Runs in O(preview.length) without allocating copies of large
+ * resources.
+ */
 export const matchesResourcePrefix = (previewText: string, resourceText: string): boolean => {
-  const strippedPreview = stripTrailingTruncationMarker(previewText).replace(/\s+/g, "");
-  if (strippedPreview.length === 0) return false;
-  const strippedResource = resourceText.replace(/\s+/g, "");
-  return (
-    strippedResource.length >= strippedPreview.length &&
-    strippedResource.startsWith(strippedPreview)
-  );
+  let pi = 0;
+  let ri = 0;
+  let matched = 0;
+  const plen = previewText.length;
+  const rlen = resourceText.length;
+
+  while (true) {
+    while (pi < plen && isWhitespaceAt(previewText, pi)) pi += 1;
+    while (ri < rlen && isWhitespaceAt(resourceText, ri)) ri += 1;
+    if (pi >= plen || ri >= rlen) break;
+    if (previewText.charCodeAt(pi) !== resourceText.charCodeAt(ri)) break;
+    pi += 1;
+    ri += 1;
+    matched += 1;
+  }
+
+  if (matched === 0) return false;
+  if (pi >= plen) return true;
+  // Resource ran out before preview body finished; never adopt a shorter resource unless the
+  // remaining preview tail is purely a truncation marker and the resource matched the full body.
+  // Also handle a truncation delimiter (`.` of `...`, `…`, or opening `[`/`(`/`<`) that happened
+  // to match the next character of the full resource at the exact truncation boundary.
+  const tailMatchesAt = (index: number) =>
+    isTruncationTailNotice(previewText.slice(index), {
+      precededByWhitespace: index === 0 || isWhitespaceAt(previewText, index - 1),
+      precededByNewline: index === 0 || hasNewlineBefore(previewText, index),
+    });
+  if (tailMatchesAt(pi)) return true;
+  // Recover when a trailing balanced bracket truncation notice shares a multi-character prefix
+  // with the resource at the truncation boundary (e.g. `{"items": [truncated]` vs `{"items": [true,false]}`).
+  // Because `pi` only advances across matched non-whitespace characters, `noticeStart <= pi`
+  // guarantees 100% of the preview before `noticeStart` matched the resource.
+  const trimmedPreview = previewText.trimEnd();
+  const trailingNoticeStart = extractTrailingBracketNotice(trimmedPreview);
+  if (
+    trailingNoticeStart !== undefined &&
+    trailingNoticeStart <= pi &&
+    trimmedPreview.slice(0, trailingNoticeStart).trim().length > 0
+  ) {
+    return true;
+  }
+  let cursor = pi - 1;
+  let backtrackedChars = 0;
+  while (cursor >= 0 && backtrackedChars < 3 && backtrackedChars + 1 < matched) {
+    while (cursor >= 0 && isWhitespaceAt(previewText, cursor)) cursor -= 1;
+    if (cursor < 0) break;
+    const ch = previewText[cursor];
+    backtrackedChars += 1;
+    if (ch === "." || ch === "…" || ch === "[" || ch === "(" || ch === "<") {
+      if (tailMatchesAt(cursor)) return true;
+    } else {
+      break;
+    }
+    cursor -= 1;
+  }
+  return false;
 };
 
 const resourceContentsBytes = (
@@ -577,16 +768,20 @@ const make = Effect.gen(function* () {
     if (Option.isNone(attempt.success)) {
       return { _tag: "Fallback", outcome: "timeout" };
     }
-    if (
-      resourceContentsBytes(attempt.success.value.contents, RESOURCE_READ_MAX_BYTES) >
-      RESOURCE_READ_MAX_BYTES
-    ) {
+    const contents = attempt.success.value.contents;
+    if (resourceContentsBytes(contents, RESOURCE_READ_MAX_BYTES) > RESOURCE_READ_MAX_BYTES) {
       return { _tag: "Fallback", outcome: "too_large" };
     }
-    const textParts = attempt.success.value.contents.flatMap((entry) =>
+    const textParts = contents.flatMap((entry) =>
       "text" in entry && typeof entry.text === "string" ? [entry.text] : [],
     );
+    const hasBlobs = contents.some(
+      (entry) => "blob" in entry && entry.blob instanceof Uint8Array && entry.blob.byteLength > 0,
+    );
     const resourceText = textParts.join("\n");
+    if (resourceText.trim().length === 0) {
+      return { _tag: "Fallback", outcome: hasBlobs ? "binary_resource" : "empty_resource" };
+    }
     if (!matchesResourcePrefix(previewText, resourceText)) {
       return { _tag: "Fallback", outcome: "prefix_mismatch" };
     }

@@ -6,7 +6,13 @@ import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { codeModeThreadDirs, legacyCodeModeThreadDirs } from "./codeModePaths.ts";
+import {
+  codeModeRoots,
+  codeModeThreadDirs,
+  codeModeThreadSegment,
+  legacyCodeModeThreadDirs,
+  legacyCodeModeThreadSegment,
+} from "./codeModePaths.ts";
 import {
   CODE_MODE_STATE_GLOBAL_CAP_BYTES,
   cleanupThreadState,
@@ -75,7 +81,7 @@ interface TreeUsage {
   bytes: number;
 }
 
-const measureTree = Effect.fn("CodeModeCleanup.measureTree")(function* (
+const measureTree = Effect.fnUntraced(function* (
   target: string,
   total: TreeUsage,
 ): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
@@ -96,7 +102,7 @@ const measureTree = Effect.fn("CodeModeCleanup.measureTree")(function* (
   }
 });
 
-const measurePaths = Effect.fn("CodeModeCleanup.measurePaths")(function* (
+const measurePaths = Effect.fnUntraced(function* (
   targets: ReadonlyArray<string>,
 ): Effect.fn.Return<TreeUsage, never, FileSystem.FileSystem | Path.Path> {
   const total: TreeUsage = { files: 0, bytes: 0 };
@@ -107,7 +113,7 @@ const measurePaths = Effect.fn("CodeModeCleanup.measurePaths")(function* (
 });
 
 /** Removes only children inside `targetDir`, leaving the directory itself intact for `CodeModeDirs`. */
-const emptyDirectoryContents = Effect.fn("CodeModeCleanup.emptyDirectoryContents")(function* (
+const emptyDirectoryContents = Effect.fnUntraced(function* (
   targetDir: string,
 ): Effect.fn.Return<void, PlatformError, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
@@ -160,19 +166,64 @@ export const sweepCodeModeArtifacts = Effect.fn("CodeModeCleanup.sweep")(functio
     readonly mcpDocs: TreeUsage;
   }
 
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const roots = codeModeRoots(input.stateDir);
+  const readRootEntries = (root: string): Effect.Effect<ReadonlySet<string> | undefined> =>
+    fs.readDirectory(root).pipe(
+      Effect.map((entries): ReadonlySet<string> | undefined => new Set(entries)),
+      Effect.catchReason("PlatformError", "NotFound", () =>
+        Effect.succeed<ReadonlySet<string> | undefined>(new Set()),
+      ),
+      // If a root permits traversal (e.g. mode 0300) but not listing, fall back to direct probing.
+      Effect.orElseSucceed(() => undefined),
+    );
+  const [presentSpills, presentMedia, presentMcpDocs] = yield* Effect.all([
+    readRootEntries(roots.spills),
+    readRootEntries(roots.media),
+    readRootEntries(roots.mcpDocs),
+  ]);
+
   const measured: Array<MeasuredCandidate> = [];
   let totalSpillsBytes = 0;
   let totalMediaBytes = 0;
+  let measuredDirCount = 0;
+  const existingTargets = (
+    rootDir: string,
+    present: ReadonlySet<string> | undefined,
+    currentSegment: string,
+    legacySegment: string,
+  ): ReadonlyArray<string> => {
+    const targets: Array<string> = [];
+    if (present === undefined || present.has(currentSegment)) {
+      targets.push(path.join(rootDir, currentSegment));
+    }
+    if (legacySegment !== currentSegment && (present === undefined || present.has(legacySegment))) {
+      targets.push(path.join(rootDir, legacySegment));
+    }
+    return targets;
+  };
   for (const candidate of input.candidates) {
-    const dirs = codeModeThreadDirs(input.stateDir, candidate.threadId);
-    const legacy = legacyCodeModeThreadDirs(input.stateDir, candidate.threadId);
-    const spills = yield* measurePaths([dirs.spills, legacy.spills]);
-    const media = yield* measurePaths([dirs.media, legacy.media]);
-    const mcpDocs = yield* measurePaths([dirs.mcpDocs, legacy.mcpDocs]);
+    const segment = codeModeThreadSegment(candidate.threadId);
+    const legacySegment = legacyCodeModeThreadSegment(candidate.threadId);
+    const spillsTargets = existingTargets(roots.spills, presentSpills, segment, legacySegment);
+    const mediaTargets = existingTargets(roots.media, presentMedia, segment, legacySegment);
+    const mcpDocsTargets = existingTargets(roots.mcpDocs, presentMcpDocs, segment, legacySegment);
+    measuredDirCount += spillsTargets.length + mediaTargets.length + mcpDocsTargets.length;
+    const spills =
+      spillsTargets.length === 0 ? { files: 0, bytes: 0 } : yield* measurePaths(spillsTargets);
+    const media =
+      mediaTargets.length === 0 ? { files: 0, bytes: 0 } : yield* measurePaths(mediaTargets);
+    const mcpDocs =
+      mcpDocsTargets.length === 0 ? { files: 0, bytes: 0 } : yield* measurePaths(mcpDocsTargets);
     totalSpillsBytes += spills.bytes;
     totalMediaBytes += media.bytes;
     measured.push({ candidate, spills, media, mcpDocs });
   }
+  yield* Effect.annotateCurrentSpan({
+    "code_mode.cleanup.candidates": input.candidates.length,
+    "code_mode.cleanup.measured_dirs": measuredDirCount,
+  });
 
   const evaluatedCandidateIds = new Set(measured.map((entry) => entry.candidate.threadId));
   const evictedDirThreads = new Set<ThreadId>();

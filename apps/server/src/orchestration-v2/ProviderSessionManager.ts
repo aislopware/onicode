@@ -391,6 +391,15 @@ export interface ProviderSessionManagerV2Shape {
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
+   * Acquires a scoped turn-start hold on the live session so idle timeout, idle pool cap,
+   * memory pressure, and thread unload cannot evict it while pre-turn setup and startTurn run.
+   */
+  readonly acquireTurnStartHold: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly providerThreadId: ProviderThreadId;
+    readonly runOrdinal: number;
+  }) => Effect.Effect<void, never, Scope.Scope>;
+  /**
    * Holds the session busy for the run's turn while `effect` runs, so a start still waiting on
    * its checkpoint baseline is not released as idle.
    */
@@ -469,6 +478,8 @@ interface LiveSessionEntry {
   readonly openGeneration: number;
   readonly idleGeneration: number;
   readonly busyTurns: ReadonlySet<string>;
+  /** Ref-counted per-thread hold across pre-turn setup (baseline, handoffs, memory) until startTurn marks busy. */
+  readonly turnStartHolds: ReadonlyMap<ProviderThreadId, number>;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
   readonly idleSinceMs: number | null;
   readonly pinnedSinceMs: number | null;
@@ -2377,6 +2388,7 @@ export const layerWithOptions = (
                 if (
                   input.onlyIfIdleGeneration !== undefined &&
                   (existing.busyTurns.size > 0 ||
+                    existing.turnStartHolds.size > 0 ||
                     existing.idleGeneration !== input.onlyIfIdleGeneration)
                 ) {
                   return ["kept", current] as const;
@@ -2385,7 +2397,10 @@ export const layerWithOptions = (
                 if (
                   keepRequested ||
                   (own !== undefined &&
-                    [...existing.busyTurns].some((turnKey) => !isOwnBusyTurn(turnKey, own)))
+                    ([...existing.busyTurns].some((turnKey) => !isOwnBusyTurn(turnKey, own)) ||
+                      [...existing.turnStartHolds.keys()].some(
+                        (heldThreadId) => !own.includes(heldThreadId),
+                      )))
                 ) {
                   return ["kept", current] as const;
                 }
@@ -2620,7 +2635,13 @@ export const layerWithOptions = (
         ).pipe(asReleaseError(input));
 
       const canEvictIdleEntry = Effect.fnUntraced(function* (entry: LiveSessionEntry) {
-        if (entry.busyTurns.size > 0 || entry.pinnedSinceMs !== null) return false;
+        if (
+          entry.busyTurns.size > 0 ||
+          entry.turnStartHolds.size > 0 ||
+          entry.pinnedSinceMs !== null
+        ) {
+          return false;
+        }
         const probedRuntime = entry.runtime;
         const hasPendingRuntimeWork =
           probedRuntime.hasPendingBackgroundWork === undefined
@@ -2696,7 +2717,10 @@ export const layerWithOptions = (
           const cap = yield* readIdlePoolCap;
           const current = yield* Ref.get(sessions);
           const idleEntries = [...current.values()].filter(
-            (entry) => entry.busyTurns.size === 0 && entry.prewarm === null,
+            (entry) =>
+              entry.busyTurns.size === 0 &&
+              entry.turnStartHolds.size === 0 &&
+              entry.prewarm === null,
           );
           if (idleEntries.length <= cap) return;
           // Evict unfocused resumable first, then focused resumable, non-resumable/explicit-TTL last (LRU within tier).
@@ -2783,6 +2807,7 @@ export const layerWithOptions = (
                 .filter(
                   (entry) =>
                     entry.busyTurns.size === 0 &&
+                    entry.turnStartHolds.size === 0 &&
                     entry.prewarm === null &&
                     (level === "severe" ||
                       (!isEntryViewed(entry) && !isProtectedIdleTtlEntry(entry))),
@@ -2840,7 +2865,10 @@ export const layerWithOptions = (
               const current = yield* Ref.get(sessions);
               let idleOrPrewarmCount = 0;
               for (const entry of current.values()) {
-                if (entry.busyTurns.size === 0 || entry.prewarm !== null) {
+                if (
+                  (entry.busyTurns.size === 0 && entry.turnStartHolds.size === 0) ||
+                  entry.prewarm !== null
+                ) {
                   idleOrPrewarmCount += 1;
                 }
               }
@@ -2887,6 +2915,7 @@ export const layerWithOptions = (
           if (
             entry === undefined ||
             entry.busyTurns.size > 0 ||
+            entry.turnStartHolds.size > 0 ||
             entry.idleGeneration !== input.generation
           ) {
             return;
@@ -2956,6 +2985,7 @@ export const layerWithOptions = (
                 if (
                   latestEntry === undefined ||
                   latestEntry.busyTurns.size > 0 ||
+                  latestEntry.turnStartHolds.size > 0 ||
                   latestEntry.idleGeneration !== input.generation ||
                   latestEntry.runtime !== probedRuntime
                 ) {
@@ -3057,7 +3087,7 @@ export const layerWithOptions = (
         const key = sessionKey(providerSessionId);
         const current = yield* Ref.get(sessions);
         const entry = current.get(key);
-        if (entry === undefined || entry.busyTurns.size > 0) {
+        if (entry === undefined || entry.busyTurns.size > 0 || entry.turnStartHolds.size > 0) {
           return;
         }
 
@@ -3068,10 +3098,15 @@ export const layerWithOptions = (
           Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
           Effect.forkIn(layerScope),
         );
-        yield* Ref.update(sessions, (latest) => {
+        const installed = yield* Ref.modify(sessions, (latest) => {
           const latestEntry = latest.get(key);
-          if (latestEntry === undefined || latestEntry.busyTurns.size > 0) {
-            return latest;
+          if (
+            latestEntry === undefined ||
+            latestEntry.busyTurns.size > 0 ||
+            latestEntry.turnStartHolds.size > 0 ||
+            latestEntry.idleGeneration !== entry.idleGeneration
+          ) {
+            return [false, latest] as const;
           }
           const updated = new Map(latest);
           updated.set(key, {
@@ -3082,8 +3117,12 @@ export const layerWithOptions = (
               options?.providerActivity === true ? now : (latestEntry.idleSinceMs ?? now),
             ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
           });
-          return updated;
+          return [true, updated] as const;
         });
+        if (!installed) {
+          yield* cancelIdleFiber(idleFiber);
+          return;
+        }
         yield* syncPressureWatcher;
         if (entry.prewarm === null) {
           yield* triggerIdlePoolCapCheck;
@@ -3424,7 +3463,13 @@ export const layerWithOptions = (
       const scheduleThreadUnload = Effect.fn("ProviderSessionManager.scheduleThreadUnload")(
         function* (providerSessionId: ProviderSessionId, providerThreadId: ProviderThreadId) {
           const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
-          if (entry === undefined || hasBusyTurn(entry, providerThreadId)) return;
+          if (
+            entry === undefined ||
+            (entry.turnStartHolds.get(providerThreadId) ?? 0) > 0 ||
+            hasBusyTurn(entry, providerThreadId)
+          ) {
+            return;
+          }
           const pending = entry.idleThreadUnloads.get(providerThreadId);
           if (pending === undefined) return;
           const generation = pending.generation + 1;
@@ -3576,6 +3621,7 @@ export const layerWithOptions = (
                 pending.generation !== input.generation ||
                 unloadThread === undefined ||
                 !entry.attachedThreadIds.has(input.threadId) ||
+                (entry.turnStartHolds.get(pending.providerThread.id) ?? 0) > 0 ||
                 hasBusyTurn(entry, pending.providerThread.id)
               ) {
                 return "skipped" as const;
@@ -3732,7 +3778,8 @@ export const layerWithOptions = (
           if (
             entry.supportsMultipleProviderThreads ||
             entry.runtime.canResumeAfterRestart === false ||
-            entry.busyTurns.size > 0
+            entry.busyTurns.size > 0 ||
+            entry.turnStartHolds.size > 0
           ) {
             return;
           }
@@ -4832,6 +4879,10 @@ export const layerWithOptions = (
               (turnKey) => !isOwnBusyTurn(turnKey, input.ownedProviderThreadIds),
             ),
           );
+          const turnStartHolds = new Map(entry.turnStartHolds);
+          for (const ownedId of input.ownedProviderThreadIds) {
+            turnStartHolds.delete(ownedId);
+          }
           const updatedEntry = {
             ...entry,
             attachedThreadIds,
@@ -4839,6 +4890,7 @@ export const layerWithOptions = (
             mcpCredentialIdByThread,
             idleThreadUnloads,
             busyTurns,
+            turnStartHolds,
           };
           const updated = new Map(current);
           updated.set(key, updatedEntry);
@@ -5009,6 +5061,7 @@ export const layerWithOptions = (
                     prewarm: null,
                     idleGeneration: latest.idleGeneration + 1,
                     idleFiber: null,
+                    idleSinceMs: promotedAt,
                     foregroundSetupUntilMs: promotedAt + FOREGROUND_SETUP_GRACE_MS,
                   };
                   updated.set(key, promoted);
@@ -5115,7 +5168,18 @@ export const layerWithOptions = (
                 threadId: input.threadId,
                 providerInstanceId: existing.runtime.instanceId,
               });
-              yield* touchActivity(input.providerSessionId);
+              const reusedAt = yield* Clock.currentTimeMillis;
+              yield* Ref.update(sessions, (current) => {
+                const latest = current.get(key);
+                if (latest === undefined || latest.runtime !== existing.runtime) return current;
+                const updated = new Map(current);
+                updated.set(key, {
+                  ...latest,
+                  foregroundSetupUntilMs: reusedAt + FOREGROUND_SETUP_GRACE_MS,
+                });
+                return updated;
+              });
+              yield* touchActivity(input.providerSessionId, { providerActivity: false });
               return existing.exposedRuntime;
             }
 
@@ -5243,6 +5307,7 @@ export const layerWithOptions = (
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
                 idleGeneration: 0,
                 busyTurns: new Set(),
+                turnStartHolds: new Map(),
                 idleFiber: null,
                 idleSinceMs: openedAt,
                 pinnedSinceMs: null,
@@ -5576,6 +5641,87 @@ export const layerWithOptions = (
         yield* Fiber.join(fiber).pipe(Effect.ignoreCause);
       });
 
+      const acquireTurnStartHoldInternal = Effect.fn("ProviderSessionManager.acquireTurnStartHold")(
+        function* (input: {
+          readonly providerSessionId: ProviderSessionId;
+          readonly providerThreadId: ProviderThreadId;
+          readonly runOrdinal: number;
+        }) {
+          const key = sessionKey(input.providerSessionId);
+          yield* Effect.acquireRelease(
+            Effect.gen(function* () {
+              const acquired = yield* Ref.modify(sessions, (current) => {
+                const entry = current.get(key);
+                if (entry === undefined) return [undefined, current] as const;
+                const nextHolds = new Map(entry.turnStartHolds);
+                nextHolds.set(
+                  input.providerThreadId,
+                  (nextHolds.get(input.providerThreadId) ?? 0) + 1,
+                );
+                const updated = new Map(current);
+                updated.set(key, {
+                  ...entry,
+                  turnStartHolds: nextHolds,
+                  idleGeneration: entry.idleGeneration + 1,
+                  idleFiber: null,
+                  idleSinceMs: null,
+                  pinnedSinceMs: null,
+                });
+                return [{ runtime: entry.runtime, idleFiber: entry.idleFiber }, updated] as const;
+              });
+              if (acquired === undefined) return undefined;
+              yield* cancelIdleFiber(acquired.idleFiber);
+              yield* syncPressureWatcher;
+              return acquired.runtime;
+            }).pipe(Effect.orElseSucceed(() => undefined)),
+            (heldRuntime) =>
+              heldRuntime === undefined
+                ? Effect.void
+                : Effect.gen(function* () {
+                    const releaseOutcome = yield* Ref.modify(sessions, (current) => {
+                      const entry = current.get(key);
+                      if (entry === undefined || entry.runtime !== heldRuntime) {
+                        return [
+                          { scheduleSessionIdle: false, scheduleThreadUnload: false },
+                          current,
+                        ] as const;
+                      }
+                      const prevCount = entry.turnStartHolds.get(input.providerThreadId) ?? 0;
+                      const nextHolds = new Map(entry.turnStartHolds);
+                      if (prevCount <= 1) {
+                        nextHolds.delete(input.providerThreadId);
+                      } else {
+                        nextHolds.set(input.providerThreadId, prevCount - 1);
+                      }
+                      const updated = new Map(current);
+                      updated.set(key, {
+                        ...entry,
+                        turnStartHolds: nextHolds,
+                        idleGeneration: entry.idleGeneration + 1,
+                      });
+                      return [
+                        {
+                          scheduleSessionIdle: nextHolds.size === 0 && entry.busyTurns.size === 0,
+                          scheduleThreadUnload:
+                            !nextHolds.has(input.providerThreadId) &&
+                            !hasBusyTurn(entry, input.providerThreadId),
+                        },
+                        updated,
+                      ] as const;
+                    });
+                    if (releaseOutcome.scheduleSessionIdle) {
+                      yield* scheduleIdleReleaseInternal(input.providerSessionId, {
+                        providerActivity: true,
+                      });
+                    }
+                    if (releaseOutcome.scheduleThreadUnload) {
+                      yield* scheduleThreadUnload(input.providerSessionId, input.providerThreadId);
+                    }
+                  }).pipe(Effect.ignoreCause),
+          );
+        },
+      );
+
       return ProviderSessionManagerV2.of({
         shutdown,
         checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
@@ -5666,6 +5812,7 @@ export const layerWithOptions = (
             ),
         ),
         release: releaseEntry,
+        acquireTurnStartHold: acquireTurnStartHoldInternal,
         holdForTurnStart: Effect.fn("ProviderSessionManager.holdForTurnStart")(function* <A, E, R>(
           input: {
             readonly providerSessionId: ProviderSessionId;
@@ -5674,23 +5821,11 @@ export const layerWithOptions = (
           },
           effect: Effect.Effect<A, E, R>,
         ): Effect.fn.Return<A, E, R> {
-          return yield* Effect.acquireUseRelease(
+          return yield* Effect.scoped(
             Effect.gen(function* () {
-              const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
-              if (entry === undefined) return false;
-              return yield* markBusy(
-                input.providerSessionId,
-                busyTurnKey(input.providerThreadId, input.runOrdinal),
-                entry.runtime,
-              );
-            }).pipe(Effect.orElseSucceed(() => false)),
-            () => effect,
-            (marked) =>
-              marked
-                ? markIdle(input.providerSessionId, input.providerThreadId, input.runOrdinal).pipe(
-                    Effect.ignore,
-                  )
-                : Effect.void,
+              yield* acquireTurnStartHoldInternal(input);
+              return yield* effect;
+            }),
           );
         }),
         otherWorkingThreads,

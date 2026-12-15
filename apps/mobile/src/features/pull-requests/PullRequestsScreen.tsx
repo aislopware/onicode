@@ -12,7 +12,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { use, useMemo, useRef, useState, type ReactNode } from "react";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Keyboard, Platform, Pressable, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -27,6 +27,7 @@ import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics
 import { useWorkspaceState } from "../../state/workspace";
 import { useProjects } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
+import { pullRequestFilterLabelColorsAtom } from "./pullRequestFilterLabelColors";
 import { PullRequestListRow } from "./PullRequestListRow";
 import {
   PullRequestListFilters,
@@ -242,6 +243,7 @@ export function PullRequestsScreen(
       },
     }));
   }
+  const setFilterLabelColors = useAtomSet(pullRequestFilterLabelColorsAtom);
   const labelColors =
     knownFacets.environmentId === environmentId ? knownFacets.labelColors : facets.labelColors;
   const projects = pullRequestProjectChoices(allProjects, {
@@ -284,14 +286,19 @@ export function PullRequestsScreen(
     labels: knownFacets.environmentId === environmentId ? knownFacets.labels : facets.labels,
     labelColors,
     projects,
-    onSearch: (kind) =>
+    onSearch: (kind) => {
+      const scopeKey = environmentId ?? "";
+      setFilterLabelColors((previous) => ({
+        ...previous,
+        [scopeKey]: labelColors,
+      }));
       navigation.navigate("PullRequestFilterSearch", {
         kind,
         environmentId,
         environmentIds: targets.map((target) => String(target.environmentId)),
         suggestions: knownFacets.environmentId === environmentId ? knownFacets[kind] : facets[kind],
-        labelColors,
-      }),
+      });
+    },
   });
   const renderPullRequest = ({ item }: { readonly item: EnvironmentPullRequestListEntry }) => (
     <PullRequestListRow

@@ -84,6 +84,9 @@ import {
 } from "./threadState.ts";
 
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
+// Cap cold 404 retries (initial try + 4 retries over ~3.75s) to cover thread creation races
+// without polling permanently deleted threads every 30s forever.
+const MAX_COLD_MISSING_RETRIES = 4;
 const DEFECT_BACKOFF_RESET_MS = 5 * 60_000;
 const isThreadProjectionError = Schema.is(OrchestrationV2GetThreadProjectionError);
 const MAX_TEXT_DELTA_RESYNCS = 2;
@@ -535,6 +538,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       readonly history?: ThreadHistoryMeta;
     },
   ) {
+    confirmedDeleted = false;
+    httpMisses = 0;
     const replacesHistory = options?.history !== undefined || options?.resetHistory === true;
     const waiting = yield* Ref.get(awaitingCompletion);
     const sequence = yield* SubscriptionRef.get(lastSequence);
@@ -586,8 +591,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       history: patch(current.history),
     }));
 
-  // A 404 can arrive before the thread exists, so a miss asks HTTP again while mounted.
+  // A 404 can arrive before the thread exists, so cold misses retry a bounded burst while
+  // mounted; confirmed deletions (from delete events, history misses, or resume cache) recheck
+  // once per connection so imports can restore the id without polling forever.
   let httpMisses = 0;
+  let confirmedDeleted = initialState.status === "deleted";
   const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* () {
     yield* Ref.set(awaitingCompletion, false);
     const sequence = yield* SubscriptionRef.get(lastSequence);
@@ -896,6 +904,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return true;
     }
     if (result._tag === "delete") {
+      confirmedDeleted = true;
       httpMisses = 0;
       yield* setDeleted();
       return false;
@@ -1318,6 +1327,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               Effect.gen(function* () {
                 const latest = yield* SubscriptionRef.get(state);
                 if (!isCurrent(latest)) return staleResult(latest);
+                confirmedDeleted = true;
+                httpMisses = 0;
                 yield* setDeleted();
                 return { _tag: "noop" } as const;
               }),
@@ -1612,6 +1623,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ORCHESTRATION_V2_WS_METHODS.subscribeThread,
       Effect.fn("EnvironmentThreadState.makeSubscribeInput")(function* (session) {
         yield* startAttempt;
+        if (attemptSession !== undefined && attemptSession !== session) {
+          httpMisses = 0;
+        }
         attemptSession = session;
         const deltaRetryDelay = yield* Ref.getAndSet(pendingDeltaResyncDelay, undefined);
         if (deltaRetryDelay !== undefined) {
@@ -1621,7 +1635,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const current = yield* SubscriptionRef.get(state);
         // Imports can restore a deleted thread under its id. Check once per attempt
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
-        const recheckDeletion = current.status === "deleted" && httpMisses === 0;
+        const recheckDeletion = confirmedDeleted;
 
         const config = yield* Effect.option(session.initialConfig);
         yield* Ref.set(awaitingCompletion, true);
@@ -1685,8 +1699,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             case "missing": {
               if (recheckDeletion) return yield* Effect.never;
               if (current.status !== "deleted") yield* setDeleted();
-              // A 404 also means "not created yet". Only a delete event may outlive this mount.
+              // A 404 also means "not created yet". Only a delete event may outlive this mount,
+              // but cap cold 404 retries so deleted threads do not poll every 30s forever.
               if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
+              if (httpMisses >= MAX_COLD_MISSING_RETRIES) return yield* Effect.never;
               yield* Effect.sleep(
                 subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, httpMisses++),
               );
