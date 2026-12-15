@@ -77,11 +77,12 @@ describe("AttachmentClaims", () => {
         const { attachmentsDir } = yield* ServerConfig.ServerConfig;
         const id = ChatAttachmentId.make(createPendingAttachmentId("rtf"));
         const path = NodePath.join(attachmentsDir, `${id}.rtf`);
-        const source = String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg21866 KOI8;}}\f0 \'a6\'a7 {\field{\*\fldinst MACROBUTTON None name}}}`;
+        const source = String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg21866 KOI8;}}\f0 \'a6\'a7 {\field{\*\fldinst MACROBUTTON None n\u228\'e4me}}}`;
         NodeFS.mkdirSync(attachmentsDir, { recursive: true });
         NodeFS.writeFileSync(path, source);
         NodeFS.writeFileSync(`${path}.txt`, "¦§");
         NodeFS.writeFileSync(`${path}.v45.txt`, "ії ");
+        NodeFS.writeFileSync(`${path}.v46.txt`, "ії ");
 
         const claimed = yield* claimPendingAttachments({
           threadId: "thread-claims-rtf",
@@ -97,7 +98,7 @@ describe("AttachmentClaims", () => {
         });
 
         expect(claimed.claimedPaths).toHaveLength(2);
-        expect(NodeFS.readFileSync(claimed.claimedPaths[1]!, "utf8")).toBe("ії name");
+        expect(NodeFS.readFileSync(claimed.claimedPaths[1]!, "utf8")).toBe("ії näme");
       }).pipe(Effect.provide(layerTest)),
   );
 
