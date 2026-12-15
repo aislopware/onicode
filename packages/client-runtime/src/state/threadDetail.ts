@@ -439,10 +439,13 @@ export function createEnvironmentThreadDetailAtoms<E>(
   // Holds while only streamed assistant text or running tool output/progress moves, so the
   // timeline re-renders on structure; active leaves read live fields via their item atoms.
   const timelineVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
+    // Compared with the last rows seen, not the held ones, so each delta's one-index hint applies.
+    let lastSeen = EMPTY_VISIBLE_TURN_ITEMS;
     let previous = EMPTY_VISIBLE_TURN_ITEMS;
     return Atom.make((get) => {
       const next = get(visibleTurnItemsAtomFamily(key));
-      if (!sameApartFromStreamedContent(previous, next)) previous = next;
+      if (!sameApartFromStreamedContent(lastSeen, next)) previous = next;
+      lastSeen = next;
       return previous;
     }).pipe(
       Atom.setIdleTTL(0),
