@@ -1656,9 +1656,15 @@ export function claudeResumeSessionAt(
   return messages[end - 1]?.uuid;
 }
 
-// Each read widens until it reaches one of this process's messages; one transcript line can
-// exceed 100 KB, and a long terminal exchange can push them out of the narrower tails.
-const CLAUDE_TRANSCRIPT_TAIL_BYTES = [256 * 1024, 2 * 1024 * 1024, 32 * 1024 * 1024] as const;
+// Each read widens until it reaches one of this process's messages; a small first tail avoids
+// reading megabytes on normal turns, while one line can exceed 100 KB and a long terminal exchange
+// can push them out of the narrower tails.
+const CLAUDE_TRANSCRIPT_TAIL_BYTES = [
+  16 * 1024,
+  256 * 1024,
+  2 * 1024 * 1024,
+  32 * 1024 * 1024,
+] as const;
 
 // Slash command rows such as a terminal's /model; a prompt command's reply still counts.
 const CLAUDE_LOCAL_COMMAND_ROW = /^<(?:command-name|command-message|local-command-[a-z]+)>/u;
@@ -17021,6 +17027,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   const start = Math.max(0, file.size - maxBytes);
                   yield* handle.seek(BigInt(start), "start");
                   const bytes = yield* handle.readAlloc(file.size - start);
+                  // A short probe can miss a later emitted message. Let the normal scan decide.
+                  if (
+                    start > 0 &&
+                    maxBytes === CLAUDE_TRANSCRIPT_TAIL_BYTES[0] &&
+                    Option.getOrUndefined(bytes)?.length !== maxBytes
+                  ) {
+                    continue;
+                  }
                   const lines = (
                     Option.isSome(bytes) ? new TextDecoder().decode(bytes.value) : ""
                   ).split("\n");
