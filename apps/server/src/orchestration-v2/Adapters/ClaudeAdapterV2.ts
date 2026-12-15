@@ -4801,8 +4801,10 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapterV2.resolveM
     readonly cwd: string | null;
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
+    readonly resolveSettings?: typeof resolveClaudeSettings;
   }) {
     const { fileSystem, path, homePath, customHome, cwd } = input;
+    const resolveSettings = input.resolveSettings ?? resolveClaudeSettings;
     const readBypassSettings = (filePath: string) =>
       fileSystem.readFileString(filePath).pipe(
         Effect.flatMap(decodeClaudeBypassSettings),
@@ -4816,7 +4818,7 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapterV2.resolveM
     const home = customHome ? yield* readBypassSettings(path.join(homePath, "settings.json")) : {};
     const resolved = yield* Effect.tryPromise({
       try: () =>
-        resolveClaudeSettings({
+        resolveSettings({
           ...(cwd === null ? {} : { cwd }),
           settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
           serverManagedSettings: claudeSdkBypassSettings(remote),
@@ -7408,6 +7410,7 @@ export interface ClaudeAdapterV2Options {
    * (e.g. a managed regional zone `~/.config/claude-managed/zones/<zone>` where spawn leaves `CLAUDE_CONFIG_DIR` unset).
    */
   readonly transcriptHome?: string | undefined;
+  readonly resolveSettings?: typeof resolveClaudeSettings;
 }
 
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
@@ -7511,6 +7514,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   // Sessions Claude Code reported gone on resume; resumeThread fails them into a fresh session.
   // Adapter-wide because an idle provider session closes before the user resends.
   const missingNativeThreads = new Set<string>();
+  const resolveSettings = adapterOptions.resolveSettings ?? resolveClaudeSettings;
   const resolveBypassAvailability = (cwd: string | null) =>
     resolveClaudeModeAvailability({
       settings: adapterOptions.settings,
@@ -7519,6 +7523,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       cwd,
       fileSystem,
       path,
+      resolveSettings,
     });
   const routeModelCatalog = adapterOptions.routeModelCatalog ?? Effect.succeed;
 
@@ -7532,7 +7537,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       if (Option.isSome(fromEnvironment)) return fromEnvironment.value;
       const resolved = yield* Effect.tryPromise({
         try: () =>
-          resolveClaudeSettings({
+          resolveSettings({
             ...(cwd === null ? {} : { cwd }),
             settingSources: customHome ? ["project", "local"] : ["user", "project", "local"],
           }),
