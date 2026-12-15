@@ -19624,6 +19624,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (copy, exit) =>
                 Exit.isFailure(exit) ? discardPreparedCompaction(copy) : Effect.void,
             );
+            if (prepared.nativeThreadId === sourceNativeThreadId) return null;
             if (source?.text.includes('"backgroundTaskId"')) {
               const copy = yield* readTranscript(prepared.nativeThreadId);
               const contents = copy && detachClaudeCompactionTasks(copy.text, sourceNativeThreadId);
