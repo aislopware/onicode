@@ -9996,3 +9996,4 @@ e4fad91b98	take	Ported cross-tab pending screenshot wait in promptStashStore
 b2bb65cac2	take	fix(web): keep the quote when copying from a quoted list item into its sub-list (#56794)
 5c06328b57	take	Ported storage read failure draft preservation keeping DeferredStorage.cancel
 e81b638be8	take	fix(web): Word text box paragraphs that wrap where bold or italic starts copy as one line (#56798)
+510919290c	take	Ported GitHub alert hard-break recognition preserving rawParagraphs and EMOJI_SHORTCODE_PROVIDERS
