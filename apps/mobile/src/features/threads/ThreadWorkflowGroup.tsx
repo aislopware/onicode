@@ -3,6 +3,7 @@ import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
 import {
   isActiveSubagentStatus,
+  workflowMemberCachedLabel,
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
 } from "@onicode/client-runtime/state/subagentRuntime";
@@ -218,6 +219,7 @@ function WorkflowMemberRow(props: {
   const providerName = props.provider.provider
     ? resolveProviderInstanceDisplayName(props.provider.provider)
     : null;
+  const cached = member.cached ? workflowMemberCachedLabel(m) : null;
   return (
     <TreeRow
       level={0}
@@ -232,7 +234,16 @@ function WorkflowMemberRow(props: {
           >
             {presentation.statusLabel}
           </Text>
-          <WorkflowElapsed environmentId={props.environmentId} timing={member} />
+          {cached === null ? (
+            <WorkflowElapsed environmentId={props.environmentId} timing={member} />
+          ) : (
+            <>
+              <MetaSeparator />
+              <Text textRole="label" className="shrink-0 text-foreground-muted">
+                {cached}
+              </Text>
+            </>
+          )}
           {providerName !== null || labels.length > 0 ? (
             <>
               <MetaSeparator />
@@ -278,6 +289,7 @@ function WorkflowMemberRow(props: {
       accessibilityLabel={[
         presentation.title,
         presentation.statusLabel,
+        ...(cached === null ? [] : [cached]),
         ...(providerName === null ? [] : [providerName]),
         ...labels,
         ...(metadata.speed === null ? [] : [metadata.speed]),

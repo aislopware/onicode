@@ -82,7 +82,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
-import { AgentElapsed } from "./AgentElapsed";
+import { AgentElapsed, WorkflowMemberElapsed } from "./AgentElapsed";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { phaseElapsed } from "./ThreadLineageWorkflowRow";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
@@ -580,10 +580,15 @@ function SubagentRowItem(props: {
                 titleBadge={openDot(memberThreadId)}
                 trailing={
                   <span className={memberFailed ? "text-destructive" : "text-muted-foreground"}>
-                    {member.startedAt ? (
-                      <AgentElapsed
+                    {member.cached ? (
+                      <span className="sr-only">
+                        {threadRelationshipStatusLabel(member.status, m)}
+                      </span>
+                    ) : null}
+                    {member.cached || member.startedAt ? (
+                      <WorkflowMemberElapsed
                         environmentId={ctx.threadRef.environmentId}
-                        agent={member}
+                        member={member}
                         compact
                       />
                     ) : (
@@ -617,9 +622,9 @@ function SubagentRowItem(props: {
                         providers={ctx.providers}
                         driver={driver}
                         elapsed={
-                          <AgentElapsed
+                          <WorkflowMemberElapsed
                             environmentId={ctx.threadRef.environmentId}
-                            agent={member}
+                            member={member}
                           />
                         }
                         status={member.status}

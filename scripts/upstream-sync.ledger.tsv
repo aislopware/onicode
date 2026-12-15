@@ -9539,3 +9539,4 @@ a568185547	take	fix(speech): filler removal preserves names written with decompo
 58579bf2bd	take	Ported PR ownership settlement fix and adapted desktop-only docs/user/thread-sidebar.md
 5ca2a2d4dd	take	Ported Windows fixed drives FFI preserving oniDirs/isOnicodeStorage (only grep hit is existing NativeTelemetryClient.layerTest)
 d2428acaec	take	fix(client-runtime): nest Claude agents under the agent that launched them (#52886)
+b1601126ca	take	Ported Claude workflow stopped/cached status preserving Code Mode, ~/icons, environmentId server clock, and 11-locale Cached i18n key
