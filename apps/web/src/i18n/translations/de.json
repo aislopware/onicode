@@ -26083,7 +26083,10 @@
   "f98a3eced4876b0c": "Freizeit und Leben",
   "99787fcc8906b220": "Emoji",
   "9f218771174cc38d": "Monogramm",
-  "a0a40e4f3b7652dd": [["label"],": Einträge"],
+  "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "6bfbb7478e35f0f6": "Wörterbuch",
-  "08af79b31299d04c": [{"i":1,"v":"v"},{"t":"span","i":2,"c":[" über ",{"i":3,"v":"v"}]}]
+  "08af79b31299d04c": [
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
+  ]
 }

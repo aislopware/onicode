@@ -26076,7 +26076,10 @@
   "f98a3eced4876b0c": "Ocio y vida",
   "99787fcc8906b220": "Emoji",
   "9f218771174cc38d": "Monograma",
-  "a0a40e4f3b7652dd": ["Entradas del ",["label"]],
+  "a0a40e4f3b7652dd": ["Entradas del ", ["label"]],
   "6bfbb7478e35f0f6": "diccionario",
-  "08af79b31299d04c": [{"i":1,"v":"v"},{"t":"span","i":2,"c":[" a través de ",{"i":3,"v":"v"}]}]
+  "08af79b31299d04c": [
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" a través de ", { "i": 3, "v": "v" }] }
+  ]
 }

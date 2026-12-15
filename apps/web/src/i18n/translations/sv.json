@@ -25901,7 +25901,10 @@
   "f98a3eced4876b0c": "Fritid och liv",
   "99787fcc8906b220": "Emoji",
   "9f218771174cc38d": "Monogram",
-  "a0a40e4f3b7652dd": ["Poster i ",["label"]],
+  "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
   "6bfbb7478e35f0f6": "ordlistan",
-  "08af79b31299d04c": [{"i":1,"v":"v"},{"t":"span","i":2,"c":[" via ",{"i":3,"v":"v"}]}]
+  "08af79b31299d04c": [
+    { "i": 1, "v": "v" },
+    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+  ]
 }

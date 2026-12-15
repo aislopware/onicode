@@ -841,6 +841,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
                 canStartWatch={canStartWatch}
                 watchStarting={pullRequestWatchStarting(startingWatches, item.line.link)}
                 showRepository={showRepository}
+                focusDefault={issues.length === 0}
               />
             )
           }

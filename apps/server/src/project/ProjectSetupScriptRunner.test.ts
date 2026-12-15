@@ -4,7 +4,12 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import { ProjectId, type TerminalEvent, type TerminalSessionSnapshot } from "@onicode/contracts";
+import {
+  ProjectId,
+  TerminalNotRunningError,
+  type TerminalEvent,
+  type TerminalSessionSnapshot,
+} from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -61,7 +66,7 @@ const makeHarness = Effect.fn(function* (options: {
   readonly command?: string;
   readonly opening?: Deferred.Deferred<void>;
   readonly previousSession?: TerminalSessionSnapshot;
-  readonly shell?: string;
+  readonly shell?: string | null;
 }) {
   const listeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
   const openedSessions: TerminalSessionSnapshot[] = [];
@@ -82,7 +87,10 @@ const makeHarness = Effect.fn(function* (options: {
             return session;
           }),
         ),
-      getShell: () => Effect.succeed(options.shell ?? "/bin/zsh"),
+      getShell: () =>
+        options.shell === null
+          ? Effect.fail(new TerminalNotRunningError({ threadId, terminalId }))
+          : Effect.succeed(options.shell ?? "/bin/zsh"),
       attachStream: () => Effect.die("unused in ProjectSetupScriptRunner tests"),
       attachOutputStream: () => Stream.die("unused in ProjectSetupScriptRunner tests"),
       observeStream: () => Effect.die("unused in ProjectSetupScriptRunner tests"),
@@ -115,7 +123,7 @@ const makeHarness = Effect.fn(function* (options: {
       closeIdle: () => Effect.void,
       closeOnSettle: () => Effect.void,
       hasActiveSubprocess: () => Effect.succeed(false),
-      listMetadata: Effect.succeed([]),
+      list: Effect.succeed([]),
       subscribeMetadata: () => Effect.succeed(() => {}),
     }),
   );
@@ -221,7 +229,7 @@ const setup = Effect.fn(function* (
     readonly canWriteCommand?: Effect.Effect<boolean>;
     readonly command?: string;
     readonly previousSession?: TerminalSessionSnapshot;
-    readonly shell?: string;
+    readonly shell?: string | null;
   } = {},
 ) {
   const harness = yield* makeHarness(options);
