@@ -9294,3 +9294,4 @@ e6169f05a8	take	Dropped mobile-nitro hunk and remapped t3-review-diff to oni-rev
 fc42d986a7	take	perf(client-runtime): unchanged threads keep their inbox sort keys (#55104)
 7fc9303169	take	fix(shared): paths with # or ? in a name no longer open a cut-off path (#55092)
 1a89c8f364	skip	Removed apps/mobile-nitro surface; classic RN already implements 1s-debounced AVAudioSession notifyOthersOnDeactivation in videoAudioSession.ts + OniNativeControlsModule.swift
+39f58555b6	take	Dropped removed mobile-nitro file; kept Onicode contracts mock and adapted providers-codex.md to task-heading layout
