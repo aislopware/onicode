@@ -9746,3 +9746,4 @@ d3589e5bec	take	perf(web): stop counting notebook source lines at the preview he
 889a6d7d1b	take	Migrate pullRequest and scheduledTasks tests onto real services preserving 20 Onicode-only tests
 d72d1eef16	skip	Removed T3 Connect Relay infra/relay FCM queue consumer
 1f66d9c809	take	Fix ScheduledTaskHarness imports and migrate scheduled task test
+50492df0bf	take	Skip base comparison for upstreamless branches on auto-pull preserving pruned-upstream check and branchHead

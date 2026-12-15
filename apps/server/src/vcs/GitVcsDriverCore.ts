@@ -3994,7 +3994,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         divergenceUnknown = true;
       }
     }
-    if (!upstreamRef && branch) {
+    if (!upstreamRef && branch && (includeAheadOfDefault || requireDivergence)) {
+      // Pushing without an upstream still needs this count to tell whether there is anything to push.
       aheadCount = yield* computeAheadCountAgainstBase(cwd, branch, branchHead).pipe(
         Effect.orElseSucceed(() => 0),
       );
