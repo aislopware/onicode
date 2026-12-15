@@ -229,7 +229,9 @@ describe("splitMarkdownBlocks", () => {
         list + marker,
       ]);
     }
-    expect(splitMarkdownBlocks('## Name\n\n- <a id="name">Name</a>\n-')).toBeNull();
+    expect(
+      splitMarkdownBlocks('## Name\n\nSee [Name](#name).\n\n- <a id="name">Name</a>\n-'),
+    ).toBeNull();
   });
 
   it.each(fencedHtmlAfterTwoBlocks)(

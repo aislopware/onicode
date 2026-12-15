@@ -414,7 +414,7 @@ describe("readEnvironmentFromWindowsShell", () => {
     }),
   );
 
-  const powerShellPath = "__ONICODE_ENV_PATH_START__\nC:\\PowerShell\n__ONICODE_ENV_PATH_END__\n";
+  const powerShellPath = `__ONICODE_ENV_PATH_START__\n${base64("C:\\PowerShell")}\n__ONICODE_ENV_PATH_END__\n`;
 
   effectIt.effect(
     "expands only expandable registry entries against the inherited Windows environment",
