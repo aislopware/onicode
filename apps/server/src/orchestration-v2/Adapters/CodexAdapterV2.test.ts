@@ -50,6 +50,7 @@ import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@onicode/provider-core/server/promptSuggestion";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -1718,7 +1719,7 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
       assert.lengthOf(sampleRequests, 1);
       assert.equal(
         (sampleRequests[0]?.params as { readonly prompt?: string })?.prompt,
-        CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT,
+        PROMPT_SUGGESTION_INSTRUCTION,
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
