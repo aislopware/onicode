@@ -9511,3 +9511,4 @@ df03d0a45b	take	Ported findWelcomeThreadId using project_updated_idx + payloadFi
 f899b4e929	take	Ported PendingHandoffIndex as Migration 170 on (thread_id) only for Migration 162 invariant and preserved snapshotReady/ServerActivation in ThreadHandoff.ts
 dc0603efba	take	perf(vcs): keep the untracked totals backoff while roots change (#55531)
 597f909ce7	take	fix(mobile): iOS read aloud plays above 1× and follows mid-reply speed changes (#55554)
+9689dc60b0	take	perf(shared): speed up large plain-text command output (#55519)
