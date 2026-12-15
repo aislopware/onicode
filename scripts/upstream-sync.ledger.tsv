@@ -9233,3 +9233,4 @@ f18e158e52	take	Ported PowerShell setup script exit-code tracking with * variabl
 c8925d4552	take	Dropped mobile-nitro; applied 1-line replace:true removal to classic RN ThreadPullRequestsSheet.tsx.
 4f1fe68843	take	fix(server): an old gate script no longer skips an edited task (#54981)
 f4f8eb90b8	take	fix(server): respect workspace search filters while indexing (#54999)
+b8650b548c	take	Ported reportedByRunId contract & ProviderEventIngestor (with ServerConfig.layerTest provideMerge in test); adapted findLatestTaskList running-step normalization into shared packages/shared/src/orchestrationV2TaskList.ts (fixing both desktop and mobile while keeping latestTaskListPlan unchanged for server paging).

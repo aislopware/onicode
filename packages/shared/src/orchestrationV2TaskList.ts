@@ -2,6 +2,7 @@ import type {
   OrchestrationV2PlanArtifact,
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
+  OrchestrationV2RunStatus,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   PlanId,
@@ -11,13 +12,22 @@ import type {
 
 export type TaskListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
 
+const TASK_LIST_LIVE_RUN_STATUSES = new Set<OrchestrationV2RunStatus>([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+]);
+
 type TodoListItem = Extract<OrchestrationV2TurnItem, { readonly type: "todo_list" }>;
 type PromptItem = Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>;
 
 /** Only these fields are read, so clients may pass items stripped of the others. */
 export interface TaskListSource {
   readonly runs: ReadonlyArray<
-    Pick<OrchestrationV2Run, "id" | "ordinal" | "providerThreadId" | "startedAt" | "freshContext">
+    Pick<OrchestrationV2Run, "id" | "ordinal" | "providerThreadId" | "startedAt" | "freshContext"> &
+      Partial<Pick<OrchestrationV2Run, "status">>
   >;
   readonly plans: ReadonlyArray<OrchestrationV2PlanArtifact>;
   readonly turnItems: ReadonlyArray<
@@ -74,10 +84,27 @@ export function latestTaskListPlan(projection: TaskListSource): TaskListPlan | n
   return latest;
 }
 
-/** The task list clients show: the newest of the thread's own conversation, unless empty. */
+/**
+ * The task list clients show: the newest of the thread's own conversation, unless empty.
+ * The server never closes a todo list when its run ends, so a step of an ended run that was
+ * still running is shown as not started. A later turn can update a list an earlier run wrote;
+ * lists from older servers do not name that run, so they count as live while any run is.
+ */
 export function findLatestTaskList(projection: TaskListSource | null): TaskListPlan | null {
   const latest = projection === null ? null : latestTaskListPlan(projection);
-  return latest === null || latest.steps.length === 0 ? null : latest;
+  if (latest === null || latest.steps.length === 0) return null;
+  const isLive = (run: TaskListSource["runs"][number]) =>
+    run.status === undefined || TASK_LIST_LIVE_RUN_STATUSES.has(run.status);
+  const reporterId = latest.reportedByRunId ?? latest.runId;
+  const reporter = projection!.runs.find((run) => run.id === reporterId);
+  if (reporter === undefined || isLive(reporter)) return latest;
+  if (latest.reportedByRunId === undefined && projection!.runs.some(isLive)) return latest;
+  return {
+    ...latest,
+    steps: latest.steps.map((step) =>
+      step.status === "running" ? { ...step, status: "pending" } : step,
+    ),
+  };
 }
 
 /**

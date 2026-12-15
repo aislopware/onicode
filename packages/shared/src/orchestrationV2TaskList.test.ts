@@ -130,4 +130,59 @@ describe("findLatestTaskList", () => {
       "Before clear",
     );
   });
+
+  const stepStatuses = (
+    runs: TaskListSource["runs"],
+    reportedByRunId?: RunId,
+  ) =>
+    findLatestTaskList({
+      runs,
+      plans: [
+        {
+          id: PlanId.make("todo-plan"),
+          threadId,
+          runId: RunId.make("run-1"),
+          nodeId: NodeId.make("todo-node"),
+          kind: "todo_list",
+          status: "active",
+          ...(reportedByRunId === undefined ? {} : { reportedByRunId }),
+          steps: [
+            { id: "1", text: "Say hello", status: "completed" },
+            { id: "2", text: "Count to three", status: "running" },
+            { id: "3", text: "Name a color", status: "pending" },
+          ],
+        },
+      ],
+      turnItems: [],
+      providerThreads: [],
+    })?.steps.map((step) => step.status);
+
+  it("keeps the running step while its run is active and resets it once the run has ended", () => {
+    expect(stepStatuses([{ ...run(1), status: "running" }])).toEqual([
+      "completed",
+      "running",
+      "pending",
+    ]);
+    expect(stepStatuses([{ ...run(1), status: "completed" }])).toEqual([
+      "completed",
+      "pending",
+      "pending",
+    ]);
+    expect(stepStatuses([{ ...run(1), status: "interrupted" }])).toEqual([
+      "completed",
+      "pending",
+      "pending",
+    ]);
+  });
+
+  it("follows reportedByRunId when a later run updates an earlier list, with legacy fallback", () => {
+    const runs = [
+      { ...run(1), status: "completed" as const },
+      { ...run(2), status: "running" as const },
+    ];
+    expect(stepStatuses(runs, RunId.make("run-2"))).toEqual(["completed", "running", "pending"]);
+    expect(stepStatuses(runs, RunId.make("run-1"))).toEqual(["completed", "pending", "pending"]);
+    // Lists from older servers omit reportedByRunId and stay live while any run is active.
+    expect(stepStatuses(runs, undefined)).toEqual(["completed", "running", "pending"]);
+  });
 });
