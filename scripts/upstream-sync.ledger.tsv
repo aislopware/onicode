@@ -9800,3 +9800,4 @@ fa17dd505d	take	Consolidated server document/textGen tests; omitted removed Agen
 e82e651101	take	fix(shared): preview .bash_logout and .zlogout attachments as text (#56217)
 78bae7c3e9	skip	Removed T3 Agent Feedback surface (FeedbackReport/FeedbackToolkit/agent-feedback.ndjson absent)
 4b44049b76	take	Preserved enrichedRow alongside input.locale in session-logic.ts
+8c2a8a8741	skip	Removed T3 Nightly channel; Onicode uses single-channel better-update
