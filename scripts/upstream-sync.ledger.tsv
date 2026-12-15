@@ -9496,3 +9496,4 @@ fb4c23b6bd	take	fix(web): keep nested items under renumbered composer siblings (
 a8c3b7088c	take	perf(server): reduce CPU time when ranking pull request filters (#55523)
 1713345605	take	perf(web): keybinding search no longer re-renders every row per keystroke (#55522)
 640e0b0ac6	take	fix(opencode): respect minimum choices on multiselect forms (#55518)
+7d195b62a3	take	Ported HEAD watch close during branch refresh keeping fakeDirectoryInfo in VcsStatusBroadcaster.test.ts
