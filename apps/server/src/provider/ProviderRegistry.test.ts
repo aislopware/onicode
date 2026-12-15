@@ -90,7 +90,6 @@ import type {
   ProviderInstance,
   ProviderWorkspaceSnapshot,
 } from "@onicode/provider-core/server/driver";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
@@ -3075,7 +3074,7 @@ it.layer(
         const built = yield* ProviderInstanceRegistry.makeProviderInstanceRegistry({
           drivers: [driver],
           configMap: { [instanceId]: { driver: driverKind, enabled: true } },
-        }).pipe(Effect.provide(Layer.mock(SecretResolver.SecretResolver)({})));
+        });
         yield* Effect.gen(function* () {
           const registry = yield* ProviderRegistry.ProviderRegistry;
           if (mode === "in-flight missing") yield* registry.refresh();

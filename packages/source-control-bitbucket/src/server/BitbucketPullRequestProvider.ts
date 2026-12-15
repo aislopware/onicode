@@ -65,10 +65,7 @@ export function bitbucketViewerPermissions(input: {
 function bitbucketProviderFailure(
   error: BitbucketPullRequestApi.BitbucketPullRequestApiError,
 ): PullRequestProviderFailure {
-  if (
-    (error._tag === "BitbucketResponseError" && error.status === 401) ||
-    error._tag === "SettingsSecretUnresolvedError"
-  ) {
+  if (error._tag === "BitbucketResponseError" && error.status === 401) {
     return { reason: "unauthenticated" };
   }
   if (error._tag === "SourceControlRateLimitPausedError") {
@@ -142,7 +139,7 @@ export const make = Effect.gen(function* () {
         provider: SourceControlProviderKind.make("bitbucket"),
         operation,
         ...bitbucketProviderFailure(error),
-        detail: error._tag === "SettingsSecretUnresolvedError" ? error.message : error.detail,
+        detail: error.detail,
         cause: error,
       });
 

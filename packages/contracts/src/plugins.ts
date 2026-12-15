@@ -2,7 +2,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { SecretReference } from "./secretReference.ts";
 
 /**
  * Plugins the user installs into an environment: a folder in one of the plugin formats agents use,
@@ -164,26 +163,24 @@ export const PluginUserConfigField = Schema.Struct({
 });
 export type PluginUserConfigField = typeof PluginUserConfigField.Type;
 
-/** A value as the client sends it: a literal, a secret reference, or "keep the stored one". */
+/** A value as the client sends it: a literal or "keep the stored one". */
 export const PluginUserConfigInput = Schema.Union([
   Schema.String,
   Schema.Number,
   Schema.Boolean,
   Schema.Struct({
     stored: Schema.Literal(true),
-    secret: Schema.optionalKey(SecretReference),
   }),
 ]);
 export type PluginUserConfigInput = typeof PluginUserConfigInput.Type;
 
-/** A value as clients see it: a sensitive one carries `{ stored: true }` and an optional reference. */
+/** A value as clients see it: a sensitive one carries `{ stored: boolean }`. */
 export const PluginUserConfigValue = Schema.Union([
   Schema.String,
   Schema.Number,
   Schema.Boolean,
   Schema.Struct({
     stored: Schema.Boolean,
-    secret: Schema.optionalKey(SecretReference),
   }),
 ]);
 export type PluginUserConfigValue = typeof PluginUserConfigValue.Type;

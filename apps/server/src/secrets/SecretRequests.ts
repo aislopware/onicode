@@ -8,11 +8,9 @@ import {
   SecretRequestError,
   type OrchestrationV2TurnItem,
   type ProjectId,
-  type SecretReference,
   type SecretRequestAnswerInput,
   type ThreadId,
 } from "@onicode/contracts";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 
 import * as Clock from "effect/Clock";
@@ -162,7 +160,6 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-  const resolver = yield* SecretResolver.SecretResolver;
   const brokerClient = yield* Effect.serviceOption(BrokerClient.BrokerClient);
   const deferredRequests = yield* Effect.serviceOption(
     DeferredSecretRequests.DeferredSecretRequests,
@@ -257,21 +254,6 @@ const make = Effect.gen(function* () {
     Effect.forEach(fieldNames(item), (field) =>
       refFor(threadId, item.id, field).pipe(Effect.flatMap((ref) => removeLogged(storeName(ref)))),
     );
-
-  const readReference = Effect.fn("SecretRequests.readReference")(function* (
-    reference: SecretReference,
-  ) {
-    // The resolver keeps failed reads for the server's life; a retry after unlocking must re-read.
-    yield* resolver.invalidate([reference]);
-    const [value] = yield* resolver.read([reference]);
-    if (value === undefined || value.trim() === "") {
-      return yield* new SecretRequestError({
-        reason: "reference_unreadable",
-        provider: yield* resolver.label(reference.provider),
-      });
-    }
-    return value;
-  });
 
   // One answer per card at a time: fields are stored one by one, so two racing answers could
   // otherwise each keep some of their values on one card. Other cards never wait on it.
@@ -426,21 +408,14 @@ const make = Effect.gen(function* () {
       }
       // Store before recording so the card never shows saved before its values are stored. A pending
       // card's leftover values (a failed record whose cleanup also failed) are replaced, never kept.
-      // Only builds from before fields cards answer one with a single value or a reference. They
-      // cannot decode fields_mismatch, so they get a reason they know.
-      if (
-        item.fields !== undefined &&
-        ("secret" in input.answer || input.answer.type === "reference")
-      ) {
+      if (item.fields !== undefined && "secret" in input.answer) {
         return yield* new SecretRequestError({ reason: "store_failed" });
       }
       const values =
         input.answer.type === "decline"
           ? undefined
-          : input.answer.type === "reference" && item.fields === undefined
-            ? [[undefined, yield* readReference(input.answer.reference)] as const]
-            : (answerValues(item, input.answer) ??
-              (yield* new SecretRequestError({ reason: "fields_mismatch" })));
+          : (answerValues(item, input.answer) ??
+            (yield* new SecretRequestError({ reason: "fields_mismatch" })));
       if (values !== undefined) {
         const savedAt = yield* Clock.currentTimeMillis;
         // Cleared when interrupted too, or a retry would keep these values beside its own.

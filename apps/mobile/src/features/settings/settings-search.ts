@@ -56,10 +56,9 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsSecretProviders: [
     msg({ context: "settings search keyword" })`secrets`,
     "bitwarden",
-    "1password",
+    msg({ context: "settings search keyword" })`broker`,
     msg({ context: "settings search keyword" })`vault`,
-    msg({ context: "settings search keyword" })`unlock`,
-    msg({ context: "settings search keyword" })`lock`,
+    msg({ context: "settings search keyword" })`lease`,
     msg({ context: "settings search keyword" })`api key`,
   ],
   SettingsNotifications: [

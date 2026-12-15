@@ -41,8 +41,8 @@ export const EasDeviceHostConfig = Schema.Struct({
   /** Expo project that sessions run under, when the project's app config does not name one. */
   appId: Schema.optional(TrimmedNonEmptyString),
   /**
-   * Expo access token, kept in the secret store, or the secret provider to read
-   * it from. When empty the server uses EXPO_TOKEN, then the `eas login` session.
+   * Expo access token, kept in the secret store. When empty the server uses
+   * EXPO_TOKEN, then the `eas login` session.
    * This is `secretSetting` from settings.ts, which imports this module.
    */
   accessToken: SettingsSecretValue.pipe(
@@ -83,7 +83,7 @@ export const FarmDeviceHostConfig = Schema.Struct({
   /** The hub's origin, such as https://devicefarm.ts.example.dev or http://127.0.0.1:57380. */
   hubUrl: TrimmedNonEmptyString.check(Schema.isPattern(/^https?:\/\/[^\s/]+\/?$/)),
   /**
-   * Optional bearer token, kept in the secret store or secret provider. Leave empty when the hub
+   * Optional bearer token, kept in the secret store. Leave empty when the hub
    * authenticates over Tailscale WhoIs or when the server's farm CLI config provides the token.
    */
   token: SettingsSecretValue.pipe(

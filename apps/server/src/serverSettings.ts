@@ -66,8 +66,12 @@ import {
 } from "@onicode/shared/serverSettings";
 import { applyProviderPoolMutation } from "@onicode/shared/providerPools";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as FeatureMetrics from "./observability/FeatureMetrics.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
-import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
+import {
+  cleanupLegacyBitwardenCliDir,
+  sanitizeLegacySettingsJson,
+} from "./secrets/legacySecretMigration.ts";
 import { pollUnreportedChanges, watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
   readSecretFieldValues,
@@ -83,9 +87,6 @@ import {
 
 import {
   mapSettingsSecrets,
-  redactSettingsSecretReferences,
-  withEchoedSecretReferences,
-  withoutRemovedSecretProviderReferences,
   withoutRedirectedSecrets,
   SECRET_REDACTED,
   type SettingsSecret,
@@ -188,38 +189,30 @@ const normalizeServerSettings = (
   );
 
 export interface SettingsClient {
-  readonly secretReferences: boolean;
   readonly httpUsageLimitSources?: boolean;
-  readonly mcpSecretReferences?: boolean;
 }
 
 export function redactServerSettingsForClient(
   settings: ServerSettings,
-  client: SettingsClient,
+  client: SettingsClient = {},
 ): ServerSettings {
   const redacted = mapSettingsSecrets(settings, (secret) =>
     secret.sensitive
       ? { value: "", redacted: secret.redacted || secret.value.length > 0 }
       : { value: secret.value, redacted: false },
   );
-  // Older clients decode secret fields as strings and strip env `secret`, so they see saved secrets.
-  const shaped = client.secretReferences ? redacted : redactSettingsSecretReferences(redacted);
-  return redactMcpServerSecrets(
-    {
-      ...shaped,
-      observability: mapObservabilityUrls(shaped.observability, redactConfiguredUrl),
-      secretProviders: withoutUnknownSecretProviderConfigs(shaped),
-      // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
-      usageLimitSources: client.httpUsageLimitSources
-        ? shaped.usageLimitSources
-        : Object.fromEntries(
-            Object.entries(shaped.usageLimitSources).filter(
-              ([, source]) => source.kind === "cliproxy",
-            ),
+  return redactMcpServerSecrets({
+    ...redacted,
+    observability: mapObservabilityUrls(redacted.observability, redactConfiguredUrl),
+    // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
+    usageLimitSources: client.httpUsageLimitSources
+      ? redacted.usageLimitSources
+      : Object.fromEntries(
+          Object.entries(redacted.usageLimitSources).filter(
+            ([, source]) => source.kind === "cliproxy",
           ),
-    },
-    { secretReferences: client.mcpSecretReferences === true },
-  );
+        ),
+  });
 }
 
 type ObservabilityUrlKey = "otlpTracesUrl" | "otlpMetricsUrl" | "otlpLogsUrl";
@@ -246,19 +239,6 @@ function withEchoedObservabilityUrls(
       return url !== saved && url === redactConfiguredUrl(saved) ? saved : url;
     }),
   };
-}
-
-// A newer kind's config may hold credentials this build cannot recognize, so it never leaves the server.
-function withoutUnknownSecretProviderConfigs(
-  settings: ServerSettings,
-): ServerSettings["secretProviders"] {
-  return Object.fromEntries(
-    Object.entries(settings.secretProviders).map(([id, entry]) => {
-      if (secretProviderConfigGuards.has(entry.kind)) return [id, entry];
-      const { config: _config, ...envelope } = entry;
-      return [id, envelope];
-    }),
-  ) as ServerSettings["secretProviders"];
 }
 
 export function applyProviderInstanceMutation(
@@ -306,40 +286,6 @@ function projectMcpServersWith(
   const next = server === null ? others : { ...others, [name]: server };
   return Object.keys(next).length === 0 ? null : next;
 }
-const secretProviderConfigGuards = new Map(
-  secretProviderDefinitions.definitions.map((definition) => [
-    definition.kind as string,
-    Schema.is(definition.configSchema),
-  ]),
-);
-
-// Rejects a kind this server has not loaded rather than storing a config it cannot check.
-function ensureSecretProviderWritesAllowed(
-  patch: ServerSettingsPatch,
-  settingsPath: string,
-): Effect.Effect<void, ServerSettingsError> {
-  for (const [id, entry] of Object.entries(patch.secretProviders ?? {})) {
-    if (entry === null) continue;
-    const isConfig = secretProviderConfigGuards.get(entry.kind);
-    const problem =
-      isConfig === undefined
-        ? `Unsupported secret provider kind: ${entry.kind}.`
-        : isConfig(entry.config)
-          ? undefined
-          : `Invalid ${entry.kind} config for secret provider ${id}.`;
-    if (problem !== undefined) {
-      return Effect.fail(
-        new ServerSettingsError({
-          settingsPath,
-          operation: "write-secret-provider",
-          cause: new Error(problem),
-        }),
-      );
-    }
-  }
-  return Effect.void;
-}
-
 function ensureProviderInstanceMutationAllowed(
   settings: ServerSettings,
   mutation: ProviderInstanceMutation,
@@ -901,7 +847,11 @@ export const readServerSettingsFileFailure = Effect.gen(function* () {
   const decoded = Exit.isFailure(parsed)
     ? parsed
     : decodePersistedServerSettingsExit(
-        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
+        managed.withDefaults(
+          readInstanceBinaryPaths(
+            readMcpServerSnippets(sanitizeLegacySettingsJson(parsed.value).sanitized),
+          ),
+        ),
       );
   const legacy = decodeLegacyProviderSettingsJsonExit(raw.value);
   const failure = Exit.isFailure(decoded)
@@ -1180,7 +1130,11 @@ function migrateLegacyProviderSettings(
         existing.driver === driver &&
         Object.keys(config).length > 0
       ) {
-        providerInstances[instanceId] = { ...existing, config };
+        providerInstances[instanceId] = {
+          ...existing,
+          ...(rawEnabled === false ? { enabled: false } : {}),
+          config,
+        };
       }
       continue;
     }
@@ -1423,7 +1377,7 @@ function foldLegacyProjectSettings(
 }
 
 const make = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, secretsDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
@@ -1576,21 +1530,51 @@ const make = Effect.gen(function* () {
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
 
+    let legacySanitized: ReturnType<typeof sanitizeLegacySettingsJson> | undefined;
+
     const configExists = yield* readConfigExists;
     if (configExists) {
       const raw = yield* readRawConfig;
       const parsed = decodeSettingsFileJsonExit(raw);
+      legacySanitized = Exit.isSuccess(parsed)
+        ? sanitizeLegacySettingsJson(parsed.value)
+        : undefined;
+      const sanitizedValue = legacySanitized?.sanitized;
       const decoded = Exit.isFailure(parsed)
         ? parsed
         : decodePersistedServerSettingsExit(
-            managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
+            managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(sanitizedValue))),
           );
       const legacySettings = decodeLegacyProviderSettingsJsonExit(raw);
       if (legacySettings._tag === "Success") {
-        legacyProviders = legacySettings.value.providers;
+        const sanitizedRecord =
+          sanitizedValue !== null &&
+          typeof sanitizedValue === "object" &&
+          !Array.isArray(sanitizedValue)
+            ? (sanitizedValue as Readonly<Record<string, unknown>>)
+            : undefined;
+        legacyProviders =
+          sanitizedRecord !== undefined &&
+          sanitizedRecord.providers !== null &&
+          typeof sanitizedRecord.providers === "object" &&
+          !Array.isArray(sanitizedRecord.providers)
+            ? (sanitizedRecord.providers as Readonly<Record<string, unknown>>)
+            : legacySettings.value.providers;
         legacySourceControl = {
-          bitbucket: legacySettings.value.bitbucket,
-          github: legacySettings.value.github,
+          bitbucket:
+            sanitizedRecord !== undefined &&
+            sanitizedRecord.bitbucket !== null &&
+            typeof sanitizedRecord.bitbucket === "object" &&
+            !Array.isArray(sanitizedRecord.bitbucket)
+              ? (sanitizedRecord.bitbucket as Readonly<Record<string, unknown>>)
+              : legacySettings.value.bitbucket,
+          github:
+            sanitizedRecord !== undefined &&
+            sanitizedRecord.github !== null &&
+            typeof sanitizedRecord.github === "object" &&
+            !Array.isArray(sanitizedRecord.github)
+              ? (sanitizedRecord.github as Readonly<Record<string, unknown>>)
+              : legacySettings.value.github,
         };
       }
       if (decoded._tag === "Failure" || legacySettings._tag === "Failure") {
@@ -1633,9 +1617,10 @@ const make = Effect.gen(function* () {
         }
       } else {
         settings = decoded.value;
-        const unreadable = Exit.isSuccess(parsed)
-          ? unreadableMcpServerNames(unreadableMcpServers(parsed.value))
-          : [];
+        const unreadable =
+          legacySanitized !== undefined
+            ? unreadableMcpServerNames(unreadableMcpServers(legacySanitized.sanitized))
+            : [];
         if (unreadable.length > 0) {
           yield* Effect.logWarning("Left out MCP servers in settings.json that couldn't be read.", {
             path: settingsPath,
@@ -1754,11 +1739,31 @@ const make = Effect.gen(function* () {
         Effect.as(true),
         Effect.orElseSucceed(() => false),
       ));
+    const hasLegacySecretMigration = settingsFileTrusted && legacySanitized?.modified === true;
+    if (hasLegacySecretMigration && legacySanitized !== undefined) {
+      yield* Effect.logWarning(
+        "Removed retired legacy secret provider settings and disabled affected integrations.",
+        {
+          path: settingsPath,
+          clearedPaths: legacySanitized.clearedPaths,
+          disabledProviders: legacySanitized.disabledProviders,
+          disabledMcpServers: legacySanitized.disabledMcpServers,
+          disabledTextGenerators: legacySanitized.disabledTextGenerators,
+          disabledUsageLimitSources: legacySanitized.disabledUsageLimitSources,
+          droppedDeviceHosts: legacySanitized.droppedDeviceHosts,
+          retiredSourceControlHosts: legacySanitized.retiredSourceControlHosts,
+        },
+      );
+      yield* FeatureMetrics.count(FeatureMetrics.vaultLegacyReferencesCleared, {
+        surface: "settings",
+      });
+    }
     if (
       !danglingLink &&
       (migrated !== loaded ||
         (settingsFileTrusted && legacyProviders !== undefined) ||
-        hasLegacySourceControl)
+        hasLegacySourceControl ||
+        hasLegacySecretMigration)
     ) {
       yield* writeSettingsAtomically(migrated);
       for (const move of sourceControlMigration.secretMoves) {
@@ -1890,7 +1895,7 @@ const make = Effect.gen(function* () {
       const keptSecretNames = new Set<string>();
       const writtenSecretNames = new Set<string>();
       const inlineWrites = new Map<string, SecretChange>();
-      const settings = mapSettingsSecrets(withEchoedSecretReferences(current, next), (secret) => {
+      const settings = mapSettingsSecrets(next, (secret) => {
         const metadata = {
           secretName: secret.secretName,
           ...(secret.providerInstanceId !== undefined
@@ -2106,14 +2111,9 @@ const make = Effect.gen(function* () {
             return yield* getMaterializedSettings;
           }
           const { apply: patch, vet: vetPatch } = patches;
-          // An older client echoes a reference as the redacted marker; restore it before vetting so
-          // a removed provider's reference is cleared below rather than restored by persistence.
           const updated = withoutRedirectedSecrets(
             current,
-            withEchoedObservabilityUrls(
-              current,
-              withEchoedSecretReferences(current, yield* update(current, patch)),
-            ),
+            withEchoedObservabilityUrls(current, yield* update(current, patch)),
           );
           // Vet before secrets: a variable the policy hides from clients is not one they removed.
           const vetted = managed.vetWrite(
@@ -2148,10 +2148,7 @@ const make = Effect.gen(function* () {
             });
           }
           // After vetting, which can keep stored variables a policy hides from clients.
-          const persisted = yield* persistSettingsSecrets(
-            current,
-            withoutRemovedSecretProviderReferences(current, vettedProviders.settings),
-          );
+          const persisted = yield* persistSettingsSecrets(current, vettedProviders.settings);
           const next = yield* normalizeServerSettings(persisted.settings);
           return yield* Effect.uninterruptibleMask(() =>
             Effect.gen(function* () {
@@ -2369,6 +2366,11 @@ const make = Effect.gen(function* () {
     const startup = Effect.gen(function* () {
       yield* startWatcher;
       yield* reloadSettings;
+      yield* cleanupLegacyBitwardenCliDir(secretsDir).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, pathService),
+        Effect.ignore,
+      );
     });
 
     const startupExit = yield* Effect.exit(startup);
@@ -2388,10 +2390,7 @@ const make = Effect.gen(function* () {
     updateSettings: (patch, options) =>
       updateAndPersistSettings(
         patch,
-        (current) =>
-          ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-            Effect.as(applyServerSettingsPatch(current, patch)),
-          ),
+        (current) => Effect.succeed(applyServerSettingsPatch(current, patch)),
         options,
       ),
     updateProjectSettingsOverride: (projectId, changes, options) =>
@@ -2405,7 +2404,6 @@ const make = Effect.gen(function* () {
         patch,
         (current) =>
           Effect.gen(function* () {
-            yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
             yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
             const patched = applyServerSettingsPatch(current, patch);
             return applyProviderInstanceMutation(patched, mutation);

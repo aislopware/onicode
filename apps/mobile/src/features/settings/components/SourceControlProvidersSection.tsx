@@ -41,7 +41,7 @@ const saveFailure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => 
 };
 
 const hasToken = (token: SettingsSecretValue | undefined) =>
-  typeof token === "string" ? token.length > 0 : token !== undefined;
+  typeof token === "string" && token.length > 0;
 
 export const sourceControlProviderReady = (item: SourceControlProviderDiscoveryItem) =>
   item.status === "available" && item.auth.status === "authenticated";

@@ -38,7 +38,6 @@ import {
   WhoAmI,
 } from "@onicode/devicefarm-contracts/views";
 import { ConfigStore, FarmClient, LocalDaemon, Url } from "@onicode/devicefarm-core/client";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { truncate } from "@onicode/shared/String";
 import * as Cause from "effect/Cause";
@@ -65,7 +64,6 @@ import { parse as parseToml } from "smol-toml";
 
 import type { IosDiagOp } from "@onicode/devicefarm-contracts/iosDiag";
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
-import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { parseFarmAppState, parseFarmTextSize, planFarmDeviceAction } from "./DeviceActions.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 
@@ -484,7 +482,6 @@ export type FarmTokenSource = "settings" | "env" | "config" | "local";
  * daemon `~/.farm/local.token`. Returns null when no token is configured (e.g. Tailscale WhoIs).
  */
 export const resolveFarmToken = Effect.fn("FarmDeviceHost.resolveToken")(function* (
-  secrets: SecretResolver.SecretResolver["Service"],
   hubUrl: string,
   saved: { readonly hubUrl: string; readonly token: SettingsSecretValue } | undefined,
   environment: NodeJS.ProcessEnv,
@@ -493,7 +490,7 @@ export const resolveFarmToken = Effect.fn("FarmDeviceHost.resolveToken")(functio
   const path = yield* Path.Path;
   if (saved?.token && sameOrigin(saved.hubUrl, hubUrl)) {
     return {
-      token: yield* requireSettingsSecret(secrets, saved.token),
+      token: saved.token,
       source: "settings" as const satisfies FarmTokenSource,
     };
   }
@@ -1226,7 +1223,6 @@ export const make = Effect.fn("FarmDeviceHost.make")(function* (
 ) {
   const http = yield* HttpClient.HttpClient;
   const environment = yield* HostProcess.Environment;
-  const secrets = yield* SecretResolver.SecretResolver;
   const fsServices = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
 
   const hostId = config.id;
@@ -1330,7 +1326,7 @@ export const make = Effect.fn("FarmDeviceHost.make")(function* (
 
   const currentToken = savedConfig.pipe(
     Effect.flatMap((saved) =>
-      resolveFarmToken(secrets, hub, saved, environment).pipe(Effect.provide(fsServices)),
+      resolveFarmToken(hub, saved, environment).pipe(Effect.provide(fsServices)),
     ),
     Effect.map((resolved) => resolved?.token ?? null),
     Effect.mapError((error) => unavailable(error.message, error)),

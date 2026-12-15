@@ -25,7 +25,6 @@ import {
   ScheduledTaskSchedule,
   ScheduledTaskThreadMode,
 } from "./scheduledTask.ts";
-import { SecretProviderId } from "./secretReference.ts";
 import type {
   ClientSettings,
   ProjectScopedServerSettingKey,
@@ -92,7 +91,6 @@ export const KNOWN_PROFILE_NAMESPACES = [
   "schedule",
   "text-generator",
   "usage-source",
-  "secret-provider",
   "source-control-exec",
   "device-host",
   "issue-tracker-account",
@@ -172,12 +170,11 @@ export const SERVER_SETTINGS_SYNC = {
   disabledAgentMcpServers: "shared",
   providerPools: "shared",
 
-  // Class B — Approval-gated (8 fields)
+  // Class B — Approval-gated (7 fields)
   defaultProjectScripts: "approval",
   cloudSpeechCredentials: "approval",
   textGenerators: "approval",
   usageLimitSources: "approval",
-  secretProviders: "approval",
   deviceHosts: "approval",
   easDeviceHosts: "approval",
   farmDeviceHosts: "approval",
@@ -383,7 +380,6 @@ export const SERVER_SETTINGS_PATCH_TARGET_KEYS = {
   providerPools: ["providerPools"],
   usageLimitSources: ["usageLimitSources"],
   textGenerators: ["textGenerators"],
-  secretProviders: ["secretProviders"],
   usageHistoryRetentionDays: ["usageHistoryRetentionDays"],
   usagePriceOverrides: ["usagePriceOverrides"],
   usageModelAliases: ["usageModelAliases"],
@@ -1254,98 +1250,6 @@ export const RepoBindingUnlinkInput = Schema.Struct({
   projectId: ProjectId,
 });
 export type RepoBindingUnlinkInput = typeof RepoBindingUnlinkInput.Type;
-
-export const SecretProviderStatusStateSchema = Schema.Literals([
-  "ready",
-  "locked",
-  "unauthenticated",
-  "cli_missing",
-  "error",
-]);
-export type SecretProviderStatusStateSchema = typeof SecretProviderStatusStateSchema.Type;
-
-export const SecretProviderIdInput = Schema.Struct({
-  providerId: SecretProviderId,
-});
-export type SecretProviderIdInput = typeof SecretProviderIdInput.Type;
-
-export const SecretProviderStatusResult = Schema.Struct({
-  state: SecretProviderStatusStateSchema,
-  account: Schema.optionalKey(Schema.String),
-  serverUrl: Schema.optionalKey(Schema.String),
-  message: Schema.optionalKey(Schema.String),
-});
-export type SecretProviderStatusResult = typeof SecretProviderStatusResult.Type;
-
-export const SecretProviderAuthenticateInput = Schema.Struct({
-  providerId: SecretProviderId,
-  clientId: Schema.optionalKey(Schema.String),
-  clientSecret: Schema.optionalKey(Schema.String),
-  password: Schema.optionalKey(Schema.String),
-  account: Schema.optionalKey(Schema.String),
-});
-export type SecretProviderAuthenticateInput = typeof SecretProviderAuthenticateInput.Type;
-
-export const SecretProviderUnlockInput = Schema.Struct({
-  providerId: SecretProviderId,
-  masterPassword: Schema.String,
-});
-export type SecretProviderUnlockInput = typeof SecretProviderUnlockInput.Type;
-
-export const SecretProviderSearchItemsInput = Schema.Struct({
-  providerId: SecretProviderId,
-  query: Schema.String,
-});
-export type SecretProviderSearchItemsInput = typeof SecretProviderSearchItemsInput.Type;
-
-export const SecretProviderItemSummaryResult = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  username: Schema.optionalKey(Schema.String),
-  fields: Schema.Array(Schema.String),
-});
-export type SecretProviderItemSummaryResult = typeof SecretProviderItemSummaryResult.Type;
-
-export const SecretProviderSearchItemsResult = Schema.Struct({
-  items: Schema.Array(SecretProviderItemSummaryResult),
-});
-export type SecretProviderSearchItemsResult = typeof SecretProviderSearchItemsResult.Type;
-
-export const SecretProviderLifecycleOperation = Schema.Literals([
-  "status",
-  "authenticate",
-  "unlock",
-  "lock",
-  "searchItems",
-]);
-export type SecretProviderLifecycleOperation = typeof SecretProviderLifecycleOperation.Type;
-
-export const SecretProviderLifecycleErrorReason = Schema.Literals([
-  "not_found",
-  "unsupported",
-  "invalid_config",
-  "cli_missing",
-  "unauthenticated",
-  "locked",
-  "insecure_transport",
-  "timeout",
-  "failed",
-]);
-export type SecretProviderLifecycleErrorReason = typeof SecretProviderLifecycleErrorReason.Type;
-
-export class SecretProviderLifecycleError extends Schema.TaggedError<SecretProviderLifecycleError>()(
-  "SecretProviderLifecycleError",
-  {
-    providerId: Schema.String,
-    operation: SecretProviderLifecycleOperation,
-    reason: SecretProviderLifecycleErrorReason,
-    detail: Schema.String,
-  },
-) {
-  override get message(): string {
-    return this.detail;
-  }
-}
 
 export const WorkflowLocalControlStateResult = Schema.Struct({
   workflowName: TrimmedNonEmptyString,

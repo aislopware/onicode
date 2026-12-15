@@ -312,6 +312,10 @@ export function CommandPalette(props: {
     environmentLabels === undefined ? {} : { environmentLabels },
   );
   const serverConfigs = useServerConfigs();
+  const hasSecretBrokerEnvironment = searchEnvironmentIds.some(
+    (environmentId) =>
+      serverConfigs.get(environmentId)?.environment.capabilities.secretBroker === true,
+  );
   const startTriage = useStartTriage();
   const newTaskFlow = useNewTaskFlow();
   const draftEnvironmentId =
@@ -406,13 +410,17 @@ export function CommandPalette(props: {
         searchTerms: ["sync", "approvals", "attention", "pending"],
         run: () => openSettings(navigation, "SettingsSyncAttention"),
       },
-      {
-        key: "secretProviders",
-        kind: "action",
-        title: gt`Secret providers`,
-        searchTerms: ["bitwarden", "1password", "vault", "unlock", "secrets"],
-        run: () => openSettings(navigation, "SettingsSecretProviders"),
-      },
+      ...(hasSecretBrokerEnvironment
+        ? [
+            {
+              key: "secretProviders",
+              kind: "action" as const,
+              title: gt`Secrets`,
+              searchTerms: ["bitwarden", "broker", "vault", "lease", "secrets"],
+              run: () => openSettings(navigation, "SettingsSecretProviders"),
+            },
+          ]
+        : []),
       {
         key: "scheduledTasks",
         kind: "action",
@@ -625,6 +633,7 @@ export function CommandPalette(props: {
     boringSidebarEnabled,
     savePreferences,
     environments.length,
+    hasSecretBrokerEnvironment,
     canTriage,
     canMoveThreads,
     canMoveWorkspace,

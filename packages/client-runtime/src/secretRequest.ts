@@ -1,23 +1,15 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
-import { hasFeatureFlag } from "./state/server.ts";
 import {
-  SecretReference,
   secretRequestPageUrl,
   type OrchestrationV2TurnItem,
-  type SecretProviderId,
   type SecretRequestAnswerInput,
-  type ServerConfig,
-  type ServerSettings,
 } from "@onicode/contracts";
-import { builtInSecretProviderDefinitions } from "@onicode/secret-provider-definitions/registry";
 export {
   formatRemainingLeaseTtl,
   formatWysiwysGrantView,
   type WysiwysGrantView,
-} from "@onicode/secret-provider-definitions/zeroExposure";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
-import { mFallback, msg, type Msg } from "gt-i18n";
+} from "@onicode/shared/zeroExposure";
+import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type SecretRequestItem = Extract<
@@ -293,94 +285,6 @@ export function secretRequestDisplay(
   }
 }
 
-/** A configured secret provider a pending card can read its answer from. */
-export interface SecretRequestSource {
-  readonly id: SecretProviderId;
-  readonly label: string;
-  readonly isReference: (reference: string) => boolean;
-  readonly referencePlaceholder: string;
-  readonly invalidReferenceMessage: string;
-}
-
-const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
-
-// Secret provider packages author this text in English; the same English, translatable here.
-const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
-  [
-    "Use a 1Password reference like op://vault/item/field.",
-    msg`Use a 1Password reference like ${{ example: "op://vault/item/field" }}.`,
-  ],
-]);
-
-/** A secret provider's `invalidReferenceMessage` in the UI language when it is a known one. */
-export function invalidSecretReferenceText(message: string, resolve: M = mFallback): string {
-  const translated = INVALID_REFERENCE_MESSAGES.get(message);
-  return translated === undefined ? message : resolve(translated);
-}
-const decodeConfigByKind = new Map(
-  builtInSecretProviderDefinitions.definitions.map((definition) => [
-    definition.kind,
-    Schema.decodeUnknownOption(definition.configSchema),
-  ]),
-);
-
-/**
- * Empty unless the server has secret providers on and accepts reference answers; providers this
- * build cannot read are left out.
- */
-export function secretRequestSources(
-  config: Pick<ServerConfig, "featureFlags" | "secretRequestReferences"> | null | undefined,
-  providers: ServerSettings["secretProviders"],
-  resolve: M = mFallback,
-): ReadonlyArray<SecretRequestSource> {
-  if (!hasFeatureFlag(config, "secretProviders") || config?.secretRequestReferences !== true)
-    return NO_SOURCES;
-  return configuredSecretSources(providers, resolve);
-}
-
-export function configuredSecretSources(
-  providers: ServerSettings["secretProviders"],
-  resolve: M = mFallback,
-): ReadonlyArray<SecretRequestSource> {
-  return (Object.keys(providers) as Array<SecretProviderId>).flatMap((id) => {
-    const provider = providers[id];
-    const definition =
-      provider === undefined ? undefined : builtInSecretProviderDefinitions.find(provider.kind);
-    if (
-      provider === undefined ||
-      definition === undefined ||
-      decodeConfigByKind.get(definition.kind)?.(provider.config)._tag !== "Some"
-    ) {
-      return [];
-    }
-    return [
-      {
-        id,
-        label: provider.label,
-        isReference: definition.isReference,
-        referencePlaceholder: definition.referencePlaceholder,
-        invalidReferenceMessage: invalidSecretReferenceText(
-          definition.invalidReferenceMessage,
-          resolve,
-        ),
-      },
-    ];
-  });
-}
-
-const decodeSecretReference = Schema.decodeUnknownOption(SecretReference);
-
-/** The reference `text` names, or undefined when it is not `source`'s syntax. */
-export function secretRequestReference(
-  source: SecretRequestSource,
-  text: string,
-): SecretReference | undefined {
-  const decoded = decodeSecretReference({ provider: source.id, reference: text.trim() });
-  return Option.isSome(decoded) && source.isReference(decoded.value.reference)
-    ? decoded.value
-    : undefined;
-}
-
 /** A card value by input key. Own keys only: a field may be named `constructor`. */
 export const secretRequestValue = (values: Readonly<Record<string, string>>, key: string) =>
   Object.hasOwn(values, key) ? (values[key] ?? "") : "";
@@ -388,8 +292,6 @@ export const secretRequestValue = (values: Readonly<Record<string, string>>, key
 export type SecretRequestReply =
   /** Keyed by `SecretRequestInput.key`. */
   | { readonly type: "save"; readonly values: Readonly<Record<string, string>> }
-  /** Single-value cards only: the server reads it through `source`. */
-  | { readonly type: "reference"; readonly source: SecretRequestSource; readonly reference: string }
   /** Zero-exposure broker lease signed by Touch ID / Face ID hardware approver. */
   | {
       readonly type: "sealed_lease";
@@ -399,7 +301,7 @@ export type SecretRequestReply =
     }
   | { readonly type: "decline" };
 
-/** Null until every input has a value, or while a reference is not `source`'s syntax. */
+/** Null until every input has a value. */
 export function secretRequestAnswerInput(
   item: Pick<SecretRequestItem, "id" | "threadId" | "label" | "placeholder" | "fields">,
   answer: SecretRequestReply,
@@ -416,13 +318,6 @@ export function secretRequestAnswerInput(
         ...(answer.itemLabel === undefined ? {} : { itemLabel: answer.itemLabel }),
       },
     };
-  }
-  if (answer.type === "reference") {
-    const reference =
-      item.fields === undefined
-        ? secretRequestReference(answer.source, answer.reference)
-        : undefined;
-    return reference === undefined ? null : { ...base, answer: { type: "reference", reference } };
   }
   const entries = secretRequestInputs(item).map(
     (input) => [input.key, secretRequestValue(answer.values, input.key).trim()] as const,
@@ -457,12 +352,6 @@ function answerFailureText(failure: object, resolve: M): string | undefined {
       return resolve(msg("Could not store the secret."));
     case "record_failed":
       return resolve(msg("Could not save the secret. Try again."));
-    case "reference_unreadable":
-      return "provider" in failure && typeof failure.provider === "string"
-        ? resolve(
-            msg`Could not read the secret from the secret provider "${{ provider: failure.provider }}". Unlock it and try again, or enter the value.`,
-          )
-        : resolve(msg("Could not read the secret from the secret provider."));
     default:
       return undefined;
   }

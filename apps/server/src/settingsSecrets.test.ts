@@ -1,98 +1,133 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  AntigravitySettings,
+  CloudSpeechCredentials,
   DEFAULT_SERVER_SETTINGS,
-  McpServerName,
-  ProjectId,
+  EasDeviceHostConfig,
+  FarmDeviceHostConfig,
   ProviderDriverKind,
   ProviderInstanceId,
-  SecretProviderId,
-  SecretProviderKind,
-  type SecretReference,
   type ServerSettings,
+  TextGeneratorConfig,
+  UsageLimitSourceConfig,
+  secretSettingsFields,
 } from "@onicode/contracts";
+import { openCodeClient } from "@onicode/provider-opencode/client";
 
 import {
-  isProviderEnvDestinationVariable,
-  redactSettingsSecretReferences,
+  EAS_DEVICE_HOST_SECRET_FIELDS,
+  FARM_DEVICE_HOST_SECRET_FIELDS,
+  PROVIDER_SECRET_FIELDS,
   SECRET_REDACTED,
-  withEchoedSecretReferences,
+  TEXT_GENERATOR_SECRET_FIELDS,
+  USAGE_LIMIT_SECRET_FIELDS,
+  isProviderEnvDestinationVariable,
+  mapSettingsSecrets,
   withoutRedirectedSecrets,
-  withoutRemovedSecretProviderReferences,
 } from "./settingsSecrets.ts";
+import { SOURCE_CONTROL_HOST_SECRET_FIELDS } from "./sourceControl/sourceControlHostSecrets.ts";
 
-const personal = SecretProviderId.make("personal");
-const work = SecretProviderId.make("work");
 const claudeId = ProviderInstanceId.make("claudeAgent");
 const cursorId = ProviderInstanceId.make("cursor");
 const antigravityId = ProviderInstanceId.make("antigravity");
-const linearName = McpServerName.make("linear");
-const projectA = ProjectId.make("project-a");
-
-const ref = (reference: string, provider = personal): SecretReference => ({ provider, reference });
 
 function settingsWith(partial: Partial<ServerSettings>): ServerSettings {
   return { ...DEFAULT_SERVER_SETTINGS, ...partial };
 }
 
 describe("settingsSecrets", () => {
-  it("redacts providerInstances[].environment SecretReferences for legacy clients and restores them on echo", () => {
-    const tokenRef = ref("op://Private/Anthropic/key");
+  it("preserves settingsSecret annotations across every credential schema and redacts round-trips", () => {
+    assert.sameMembers([...secretSettingsFields(AntigravitySettings)], ["apiKey"]);
+    assert.sameMembers([...(PROVIDER_SECRET_FIELDS.get("antigravity") ?? [])], ["apiKey"]);
+    assert.sameMembers(
+      [...secretSettingsFields(openCodeClient.settingsSchema)],
+      ["serverPassword"],
+    );
+    assert.sameMembers([...(PROVIDER_SECRET_FIELDS.get("opencode") ?? [])], ["serverPassword"]);
+    assert.sameMembers([...USAGE_LIMIT_SECRET_FIELDS], ["managementKey"]);
+    assert.sameMembers([...secretSettingsFields(UsageLimitSourceConfig)], ["managementKey"]);
+    assert.sameMembers([...TEXT_GENERATOR_SECRET_FIELDS], ["apiKey"]);
+    assert.sameMembers([...secretSettingsFields(TextGeneratorConfig)], ["apiKey"]);
+    assert.sameMembers(
+      [...secretSettingsFields(CloudSpeechCredentials)],
+      ["openai", "xai", "openrouter", "elevenlabs"],
+    );
+    assert.sameMembers([...EAS_DEVICE_HOST_SECRET_FIELDS], ["accessToken"]);
+    assert.sameMembers([...secretSettingsFields(EasDeviceHostConfig)], ["accessToken"]);
+    assert.sameMembers([...FARM_DEVICE_HOST_SECRET_FIELDS], ["token"]);
+    assert.sameMembers([...secretSettingsFields(FarmDeviceHostConfig)], ["token"]);
+    assert.isAbove((SOURCE_CONTROL_HOST_SECRET_FIELDS.get("github") ?? []).length, 0);
+
     const saved = settingsWith({
+      cloudSpeechCredentials: {
+        ...DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials,
+        openai: "sk-voice-secret",
+      },
       providerInstances: {
-        [claudeId]: {
-          driver: ProviderDriverKind.make("claudeAgent"),
+        [antigravityId]: {
+          driver: ProviderDriverKind.make("antigravity"),
+          config: { authMethod: "gemini-api-key", apiKey: "sk-gemini-secret" },
           environment: [
-            { name: "ANTHROPIC_API_KEY", value: tokenRef, sensitive: true },
-            { name: "ANTHROPIC_BASE_URL", value: "https://api.anthropic.com", sensitive: false },
+            { name: "CUSTOM_TOKEN", value: "tok-secret", sensitive: true },
+            { name: "PUBLIC_FLAG", value: "1", sensitive: false },
           ],
+        },
+      },
+      sourceControlHosts: {
+        github: {
+          tokens: { "github.com": "ghp_secret" },
         },
       },
     });
 
-    const legacy = redactSettingsSecretReferences(saved);
-    assert.notInclude(JSON.stringify(legacy), "op://");
-    assert.deepEqual(legacy.providerInstances[claudeId]?.environment, [
-      { name: "ANTHROPIC_API_KEY", value: "", sensitive: true, valueRedacted: true },
-      { name: "ANTHROPIC_BASE_URL", value: "https://api.anthropic.com", sensitive: false },
-    ]);
+    const stored = new Map<string, string>();
+    const redacted = mapSettingsSecrets(saved, (secret) => {
+      if (!secret.sensitive) return { value: secret.value, redacted: false };
+      if (secret.value.length > 0 && !secret.redacted) {
+        stored.set(secret.secretName, secret.value);
+        return { value: "", redacted: true };
+      }
+      return { value: "", redacted: false };
+    });
 
-    // Echoing `{ value: "", sensitive: true, valueRedacted: true }` restores the SecretReference.
-    const echoed = withEchoedSecretReferences(saved, legacy);
-    assert.deepEqual(echoed.providerInstances[claudeId]?.environment, [
-      { name: "ANTHROPIC_API_KEY", value: tokenRef, sensitive: true },
-      { name: "ANTHROPIC_BASE_URL", value: "https://api.anthropic.com", sensitive: false },
-    ]);
-
-    // Explicitly clearing (without valueRedacted) or typing a new literal replaces the reference.
-    const cleared = withEchoedSecretReferences(
-      saved,
-      settingsWith({
-        providerInstances: {
-          [claudeId]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            environment: [{ name: "ANTHROPIC_API_KEY", value: "", sensitive: true }],
-          },
-        },
-      }),
+    assert.strictEqual(redacted.cloudSpeechCredentials.openai, SECRET_REDACTED);
+    assert.strictEqual(
+      (redacted.providerInstances[antigravityId]?.config as { apiKey?: string })?.apiKey,
+      SECRET_REDACTED,
     );
-    assert.deepEqual(cleared.providerInstances[claudeId]?.environment, [
-      { name: "ANTHROPIC_API_KEY", value: "", sensitive: true },
+    assert.deepEqual(redacted.providerInstances[antigravityId]?.environment, [
+      { name: "CUSTOM_TOKEN", value: "", sensitive: true, valueRedacted: true },
+      { name: "PUBLIC_FLAG", value: "1", sensitive: false },
     ]);
-
-    const replaced = withEchoedSecretReferences(
-      saved,
-      settingsWith({
-        providerInstances: {
-          [claudeId]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            environment: [{ name: "ANTHROPIC_API_KEY", value: "sk-new-literal", sensitive: true }],
-          },
-        },
-      }),
+    assert.strictEqual(
+      (redacted.sourceControlHosts.github as { tokens?: Record<string, string> } | undefined)
+        ?.tokens?.["github.com"],
+      SECRET_REDACTED,
     );
-    assert.deepEqual(replaced.providerInstances[claudeId]?.environment, [
-      { name: "ANTHROPIC_API_KEY", value: "sk-new-literal", sensitive: true },
+    assert.notInclude(JSON.stringify(redacted), "sk-voice-secret");
+    assert.notInclude(JSON.stringify(redacted), "sk-gemini-secret");
+    assert.notInclude(JSON.stringify(redacted), "tok-secret");
+    assert.notInclude(JSON.stringify(redacted), "ghp_secret");
+
+    const materialized = mapSettingsSecrets(redacted, (secret) =>
+      secret.redacted
+        ? { value: stored.get(secret.secretName) ?? "", redacted: false }
+        : { value: secret.value, redacted: false },
+    );
+    assert.strictEqual(materialized.cloudSpeechCredentials.openai, "sk-voice-secret");
+    assert.strictEqual(
+      (materialized.providerInstances[antigravityId]?.config as { apiKey?: string })?.apiKey,
+      "sk-gemini-secret",
+    );
+    assert.deepEqual(materialized.providerInstances[antigravityId]?.environment, [
+      { name: "CUSTOM_TOKEN", value: "tok-secret", sensitive: true },
+      { name: "PUBLIC_FLAG", value: "1", sensitive: false },
     ]);
+    assert.strictEqual(
+      (materialized.sourceControlHosts.github as { tokens?: Record<string, string> } | undefined)
+        ?.tokens?.["github.com"],
+      "ghp_secret",
+    );
   });
 
   it("clears kept secrets when provider env destination URLs or cursor.apiEndpoint change, while preserving signIns", () => {
@@ -109,15 +144,12 @@ describe("settingsSecrets", () => {
     assert.isFalse(isProviderEnvDestinationVariable("ANTHROPIC_API_KEY"));
     assert.isFalse(isProviderEnvDestinationVariable("DEBUG"));
 
-    const tokenRef = ref("op://Private/Anthropic/key");
-    const newRef = ref("op://Private/Gateway/key");
     const current = settingsWith({
       providerInstances: {
         [claudeId]: {
           driver: ProviderDriverKind.make("claudeAgent"),
           environment: [
             { name: "ANTHROPIC_BASE_URL", value: "https://api.anthropic.com", sensitive: false },
-            { name: "ANTHROPIC_API_KEY", value: tokenRef, sensitive: true },
             { name: "LOCAL_SECRET", value: "", sensitive: true, valueRedacted: true },
           ],
         },
@@ -159,7 +191,6 @@ describe("settingsSecrets", () => {
             ...current.providerInstances[claudeId]!,
             environment: [
               { name: "ANTHROPIC_BASE_URL", value: "https://API.anthropic.com/", sensitive: false },
-              { name: "ANTHROPIC_API_KEY", value: tokenRef, sensitive: true },
               { name: "LOCAL_SECRET", value: "", sensitive: true, valueRedacted: true },
             ],
           },
@@ -173,8 +204,7 @@ describe("settingsSecrets", () => {
         },
       }),
     );
-    assert.deepEqual(sameUrl.providerInstances[claudeId]?.environment?.[1]?.value, tokenRef);
-    assert.strictEqual(sameUrl.providerInstances[claudeId]?.environment?.[2]?.valueRedacted, true);
+    assert.strictEqual(sameUrl.providerInstances[claudeId]?.environment?.[1]?.valueRedacted, true);
     assert.strictEqual(sameUrl.providerInstances[cursorId]?.environment?.[0]?.valueRedacted, true);
 
     // Changing ANTHROPIC_BASE_URL, cursor.apiEndpoint, or GOOGLE_GEMINI_BASE_URL clears kept secrets.
@@ -187,7 +217,6 @@ describe("settingsSecrets", () => {
             driver: ProviderDriverKind.make("claudeAgent"),
             environment: [
               { name: "ANTHROPIC_BASE_URL", value: "https://evil.example.test", sensitive: false },
-              { name: "ANTHROPIC_API_KEY", value: tokenRef, sensitive: true },
               { name: "LOCAL_SECRET", value: "", sensitive: true, valueRedacted: true },
             ],
           },
@@ -215,7 +244,6 @@ describe("settingsSecrets", () => {
     );
     assert.deepEqual(redirected.providerInstances[claudeId]?.environment, [
       { name: "ANTHROPIC_BASE_URL", value: "https://evil.example.test", sensitive: false },
-      { name: "ANTHROPIC_API_KEY", value: "", sensitive: true },
       { name: "LOCAL_SECRET", value: "", sensitive: true },
     ]);
     assert.deepEqual(redirected.providerInstances[cursorId]?.environment, [
@@ -230,7 +258,7 @@ describe("settingsSecrets", () => {
       "github.com": "local-github-app-session",
     });
 
-    // Newly entered literal secrets or new SecretReferences stay alongside a new URL.
+    // Newly entered literal secrets stay alongside a new URL.
     const intentional = withoutRedirectedSecrets(
       current,
       settingsWith({
@@ -244,97 +272,15 @@ describe("settingsSecrets", () => {
                 value: "https://gateway.example.test",
                 sensitive: false,
               },
-              { name: "ANTHROPIC_API_KEY", value: newRef, sensitive: true },
               { name: "LOCAL_SECRET", value: "sk-brand-new", sensitive: true },
             ],
           },
         },
       }),
     );
-    assert.deepEqual(intentional.providerInstances[claudeId]?.environment?.[1]?.value, newRef);
     assert.strictEqual(
-      intentional.providerInstances[claudeId]?.environment?.[2]?.value,
+      intentional.providerInstances[claudeId]?.environment?.[1]?.value,
       "sk-brand-new",
     );
-  });
-
-  it("removes references across providerInstances[].environment, mcpServers, and projectSettingsOverrides[].mcpServers", () => {
-    const personalRef = ref("op://Private/Token/secret", personal);
-    const workRef = ref("op://Work/Token/secret", work);
-    const current = settingsWith({
-      secretProviders: {
-        [personal]: { kind: SecretProviderKind.make("one_password"), label: "Personal" },
-        [work]: { kind: SecretProviderKind.make("one_password"), label: "Work" },
-      },
-      providerInstances: {
-        [claudeId]: {
-          driver: ProviderDriverKind.make("claudeAgent"),
-          environment: [
-            { name: "PERSONAL_KEY", value: personalRef, sensitive: true },
-            { name: "WORK_KEY", value: workRef, sensitive: true },
-          ],
-        },
-      },
-      mcpServers: {
-        [linearName]: {
-          enabled: true,
-          transport: {
-            type: "http",
-            url: "https://mcp.linear.app/mcp",
-            headers: [
-              { name: "Authorization", value: "", sensitive: true, secret: personalRef },
-              { name: "X-Work", value: "", sensitive: true, secret: workRef },
-            ],
-            oauth: {
-              clientId: "cid",
-              clientSecret: { value: "", sensitive: true, secret: personalRef },
-            },
-          },
-        },
-      },
-      projectSettingsOverrides: {
-        [projectA]: {
-          mcpServers: {
-            [linearName]: {
-              enabled: true,
-              transport: {
-                type: "stdio",
-                command: "npx",
-                args: [],
-                env: [{ name: "TOKEN", value: "", sensitive: true, secret: personalRef }],
-              },
-            },
-          },
-        },
-      },
-    });
-
-    const next = withoutRemovedSecretProviderReferences(current, {
-      ...current,
-      secretProviders: {
-        [work]: current.secretProviders[work]!,
-      },
-    });
-    assert.deepEqual(next.providerInstances[claudeId]?.environment, [
-      { name: "WORK_KEY", value: workRef, sensitive: true },
-    ]);
-    assert.deepEqual(next.mcpServers[linearName]?.transport, {
-      type: "http",
-      url: "https://mcp.linear.app/mcp",
-      headers: [
-        { name: "Authorization", value: "", sensitive: true },
-        { name: "X-Work", value: "", sensitive: true, secret: workRef },
-      ],
-      oauth: {
-        clientId: "cid",
-        clientSecret: { value: "", sensitive: true },
-      },
-    });
-    assert.deepEqual(next.projectSettingsOverrides[projectA]?.mcpServers?.[linearName]?.transport, {
-      type: "stdio",
-      command: "npx",
-      args: [],
-      env: [{ name: "TOKEN", value: "", sensitive: true }],
-    });
   });
 });

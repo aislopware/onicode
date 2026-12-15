@@ -19,11 +19,7 @@ import * as MacOsKeychain from "@onicode/shared/macosKeychain";
 
 import * as SourceControlHost from "@onicode/source-control-core/server/SourceControlHost";
 import { readSourceControlHostSettings } from "@onicode/source-control-core/shared/definition";
-import {
-  requireSettingsSecretLiteral,
-  type ServerSettings,
-  type SettingsSecretUnresolvedError,
-} from "@onicode/contracts";
+import { type ServerSettings } from "@onicode/contracts";
 
 import * as GitHubClient from "../shared/definition.ts";
 import { makeGhProcess } from "./gitHubCliProcess.ts";
@@ -149,8 +145,7 @@ export type GitHubCredentialUnavailableError =
   | GitHubNotSignedInError
   | GitHubHostDisabledError
   | GitHubCliFailedError
-  | GitHubCliTimeoutError
-  | SettingsSecretUnresolvedError;
+  | GitHubCliTimeoutError;
 
 export class GitHubCredentials extends Context.Service<
   GitHubCredentials,
@@ -163,7 +158,7 @@ export class GitHubCredentials extends Context.Service<
       host: string,
     ) => Effect.Effect<
       Option.Option<GitHubCredential>,
-      GitHubHostDisabledError | GitHubNotSignedInError | SettingsSecretUnresolvedError
+      GitHubHostDisabledError | GitHubNotSignedInError
     >;
     readonly fingerprint: (host: string, token: string) => Effect.Effect<string>;
     readonly invalidate: (host: string) => Effect.Effect<void>;
@@ -331,16 +326,9 @@ export const make = Effect.gen(function* () {
     );
 
   const savedToken = (host: string) =>
-    sourceControlHost.settings.getWithSecrets(GitHubClient.definition.kind).pipe(
-      Effect.map((settings) => ({
-        token: readSettings(settings).tokens[host],
-        secretProviders: settings.secretProviders,
-      })),
-      Effect.orElseSucceed(() => ({ token: undefined, secretProviders: {} })),
-      Effect.flatMap(({ token, secretProviders }) =>
-        requireSettingsSecretLiteral(token, secretProviders),
-      ),
-      Effect.map((token) => token.trim() || null),
+    sourceControlHost.settings.get.pipe(
+      Effect.map((settings) => readSettings(settings).tokens[host]?.trim() || null),
+      Effect.orElseSucceed(() => null),
     );
 
   // The desktop can hand the server GH_CONFIG_DIR after start; a new folder is a new gh login.

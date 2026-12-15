@@ -215,8 +215,6 @@ function makeRegistry(
       getProviders: Ref.get(providersRef),
       refresh: () => Ref.get(providersRef),
       refreshInstance: () => Ref.get(providersRef),
-      reloadSecretsAndRefresh: () => Ref.get(providersRef),
-      applySecretAndRefresh: () => Ref.get(providersRef),
       prepareUpdate: () => Effect.void,
       refreshAfterUpdate: () => {
         const version = options?.installedVersionAfterUpdate;

@@ -12,7 +12,6 @@ import {
   admittedChildrenOfMember,
   buildApprovalFanOutPlan,
   canOfferSkillAutoAccept,
-  checkBitwardenUnlockTransport,
   combinedInstructionsByteBudget,
   matchingApprovalPeers,
   sortProfileSyncMembers,
@@ -58,115 +57,6 @@ function makeMember(
     ...overrides,
   };
 }
-
-describe("checkBitwardenUnlockTransport", () => {
-  it.each([
-    { label: "HTTPS remote", input: { httpBaseUrl: "https://oni.example.com" }, transport: "tls" },
-    { label: "WSS remote", input: { wsBaseUrl: "wss://oni.example.com/ws" }, transport: "tls" },
-    {
-      label: "Tailscale MagicDNS HTTP",
-      input: { httpBaseUrl: "http://mac-mini.tail.ts.net:3773" },
-      transport: "tailscale",
-    },
-    {
-      label: "Tailscale MagicDNS WS",
-      input: { wsBaseUrl: "ws://mac-mini.tail1234.ts.net:3773/ws" },
-      transport: "tailscale",
-    },
-    {
-      label: "Tailscale IPv6",
-      input: { httpBaseUrl: "http://[fd7a:115c:a1e0::1]:3773" },
-      transport: "tailscale",
-    },
-    {
-      label: "CGNAT IP with explicit tailscale routeKind",
-      input: { httpBaseUrl: "http://100.64.0.5:3773", routeKind: "tailscale" as const },
-      transport: "tailscale",
-    },
-    {
-      label: "CGNAT IP with explicit tailnet routeKind",
-      input: { httpBaseUrl: "http://100.64.0.5:3773", routeKind: "tailnet" as const },
-      transport: "tailscale",
-    },
-    {
-      label: "Tailscale network flag",
-      input: { httpBaseUrl: "http://192.168.1.50:3773", isTailscaleNetwork: true },
-      transport: "tailscale",
-    },
-    {
-      label: "Loopback IPv4",
-      input: { httpBaseUrl: "http://127.0.0.1:3773" },
-      transport: "loopback",
-    },
-    {
-      label: "Loopback localhost",
-      input: { httpBaseUrl: "http://localhost:3773" },
-      transport: "loopback",
-    },
-    {
-      label: "Loopback IPv6",
-      input: { wsBaseUrl: "ws://[::1]:3773/ws" },
-      transport: "loopback",
-    },
-    {
-      label: "SSH tunnel flag",
-      input: { isSshTunnel: true, httpBaseUrl: null },
-      transport: "ssh",
-    },
-    {
-      label: "SSH tunnel routeKind",
-      input: { routeKind: "ssh" as const, httpBaseUrl: null },
-      transport: "ssh",
-    },
-  ])("allows $label", ({ input, transport }) => {
-    expect(checkBitwardenUnlockTransport(input)).toEqual({ allowed: true, transport });
-  });
-
-  it.each([
-    { label: "plaintext LAN 192.168.x.x", input: { httpBaseUrl: "http://192.168.1.50:3773" } },
-    { label: "plaintext LAN 10.x.x.x WS", input: { wsBaseUrl: "ws://10.0.0.5:3773/ws" } },
-    { label: "plaintext LAN 172.16.x.x", input: { httpBaseUrl: "http://172.16.0.10:3773" } },
-    {
-      label: "unverified CGNAT 100.64.0.5 without tailscale route",
-      input: { httpBaseUrl: "http://100.64.0.5:3773" },
-    },
-    {
-      label: "unverified CGNAT 100.100.20.5 with vpn routeKind",
-      input: { wsBaseUrl: "ws://100.100.20.5:3773", routeKind: "vpn" as const },
-    },
-    {
-      label: "unverified CGNAT end 100.127.255.254",
-      input: { httpBaseUrl: "http://100.127.255.254:3773" },
-    },
-    {
-      label: "arbitrary *.localhost subdomain",
-      input: { httpBaseUrl: "http://evil.localhost:3773" },
-    },
-    { label: "plaintext mDNS .local", input: { httpBaseUrl: "http://mac-mini.local:3773" } },
-    { label: "plaintext public domain", input: { httpBaseUrl: "http://example.com:3773" } },
-    { label: "plaintext public IP WS", input: { wsBaseUrl: "ws://198.51.100.10:3773/ws" } },
-  ])("blocks $label", ({ input }) => {
-    expect(checkBitwardenUnlockTransport(input)).toEqual({
-      allowed: false,
-      reason: "insecure_plaintext_lan",
-    });
-  });
-
-  it("blocks missing or malformed URLs", () => {
-    expect(checkBitwardenUnlockTransport({})).toEqual({
-      allowed: false,
-      reason: "unknown_transport",
-    });
-    expect(checkBitwardenUnlockTransport({ httpBaseUrl: "not a url" })).toEqual({
-      allowed: false,
-      reason: "unknown_transport",
-    });
-    expect(checkBitwardenUnlockTransport({ url: "ftp://files.example.com" })).toEqual({
-      allowed: false,
-      reason: "unknown_transport",
-    });
-  });
-});
 
 describe("canOfferSkillAutoAccept", () => {
   it("returns true only for skill updates explicitly eligible for auto-accept", () => {

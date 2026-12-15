@@ -13,7 +13,6 @@ import {
   type ProfileSyncError,
   type ServerSettings,
   type ServerSettingsPatch,
-  isSecretReference,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -224,7 +223,7 @@ function applyFreshJoinFieldValue(
   | { readonly status: "settled" }
   | { readonly status: "updated"; readonly next: Record<string, unknown> } {
   if (serverHost === null) {
-    if (isSecretReference(existingObj[field]) || existingObj[field] === incomingValue) {
+    if (existingObj[field] === incomingValue) {
       return { status: "settled" };
     }
     return { status: "updated", next: { ...existingObj, [field]: incomingValue } };
@@ -232,11 +231,10 @@ function applyFreshJoinFieldValue(
   const existingMap =
     existingObj[field] !== null &&
     typeof existingObj[field] === "object" &&
-    !Array.isArray(existingObj[field]) &&
-    !isSecretReference(existingObj[field])
+    !Array.isArray(existingObj[field])
       ? { ...(existingObj[field] as Record<string, unknown>) }
       : {};
-  if (isSecretReference(existingMap[serverHost]) || existingMap[serverHost] === incomingValue) {
+  if (existingMap[serverHost] === incomingValue) {
     return { status: "settled" };
   }
   existingMap[serverHost] = incomingValue;
@@ -458,11 +456,8 @@ function providerDestinationFingerprint(instance: ProviderInstanceConfig | undef
   const envDest = (instance.environment ?? [])
     .flatMap((entry) => {
       if (!isProviderEnvDestinationVariable(entry.name)) return [];
-      if (typeof entry.value === "string" && entry.value.trim().length > 0) {
+      if (entry.value.trim().length > 0) {
         return [`${entry.name.toUpperCase()}=${normalizeUrlDestination(entry.value)}`];
-      }
-      if (isSecretReference(entry.value)) {
-        return [`${entry.name.toUpperCase()}=ref:${canonicalizeJson(entry.value)}`];
       }
       return [];
     })
@@ -529,7 +524,6 @@ function settingsSecretSlotMap(
       for (const field of allowedSecretFields) {
         if (!(field in config)) continue;
         const val = config[field];
-        if (isSecretReference(val)) continue;
         for (const [serverHost] of readSecretFieldValues(val)) {
           const slot: Extract<SettingsSecretSlotMeta, { readonly kind: "provider-config" }> = {
             kind: "provider-config",
@@ -557,7 +551,7 @@ function settingsSecretSlotMap(
     const secretFields = SOURCE_CONTROL_HOST_SECRET_FIELDS.get(hostKind) ?? [];
     for (const field of secretFields) {
       if (PROFILE_SYNC_EXCLUDED_SC_SECRET_FIELDS.has(field)) continue;
-      if (!(field in fields) || isSecretReference(fields[field])) continue;
+      if (!(field in fields)) continue;
       for (const [serverHost] of readSecretFieldValues(fields[field])) {
         const name = sourceControlHostSecretName({ kind: hostKind, field, serverHost });
         map.set(name, {
@@ -1128,7 +1122,7 @@ export const extractLocalSyncableCredentials = Effect.fn(
     if (transport.type === "stdio") {
       const dest = mcpDestinationFingerprint(config, "env");
       for (const variable of transport.env) {
-        if (!variable.sensitive || variable.secret !== undefined) continue;
+        if (!variable.sensitive) continue;
         const credKey = `mcp-secret/${b64url(serverName)}/env/${b64url(variable.name)}`;
         let value = !variable.valueRedacted && variable.value.length > 0 ? variable.value : null;
         if (value === null) {
@@ -1153,7 +1147,7 @@ export const extractLocalSyncableCredentials = Effect.fn(
     } else if (transport.type === "http") {
       const headerDest = mcpDestinationFingerprint(config, "header");
       for (const variable of transport.headers) {
-        if (!variable.sensitive || variable.secret !== undefined) continue;
+        if (!variable.sensitive) continue;
         const credKey = `mcp-secret/${b64url(serverName)}/header/${b64url(variable.name)}`;
         let value = !variable.valueRedacted && variable.value.length > 0 ? variable.value : null;
         if (value === null) {
@@ -1179,11 +1173,7 @@ export const extractLocalSyncableCredentials = Effect.fn(
       }
       const oauthDest = mcpDestinationFingerprint(config, "oauth");
       const clientSecret = transport.oauth?.clientSecret;
-      if (
-        clientSecret !== undefined &&
-        clientSecret.sensitive &&
-        clientSecret.secret === undefined
-      ) {
+      if (clientSecret !== undefined && clientSecret.sensitive) {
         const credKey = `mcp-secret/${b64url(serverName)}/oauth/clientSecret`;
         let value =
           !clientSecret.valueRedacted && clientSecret.value.length > 0 ? clientSecret.value : null;
@@ -1534,7 +1524,7 @@ function updateMcpVariableSecretValue(
   if (variableKind === "env" && transport.type === "stdio") {
     let changed = false;
     const nextEnv: Array<McpServerVariable> = transport.env.map((variable) => {
-      if (!variable.sensitive || variable.name !== variableName || variable.secret !== undefined) {
+      if (!variable.sensitive || variable.name !== variableName) {
         return variable;
       }
       if (variable.value === value && !variable.valueRedacted) {
@@ -1550,7 +1540,7 @@ function updateMcpVariableSecretValue(
   if (variableKind === "header" && transport.type === "http") {
     let changed = false;
     const nextHeaders: Array<McpServerVariable> = transport.headers.map((variable) => {
-      if (!variable.sensitive || variable.name !== variableName || variable.secret !== undefined) {
+      if (!variable.sensitive || variable.name !== variableName) {
         return variable;
       }
       if (variable.value === value && !variable.valueRedacted) {
@@ -1568,9 +1558,6 @@ function updateMcpVariableSecretValue(
   }
   if (variableKind === "oauth" && transport.type === "http" && transport.oauth !== undefined) {
     const existing = transport.oauth.clientSecret;
-    if (existing !== undefined && existing.secret !== undefined) {
-      return { next: serverConfig, changed: false };
-    }
     if (
       existing !== undefined &&
       existing.value === value &&
@@ -2032,9 +2019,7 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
                 ? { ...(instance.config as Record<string, unknown>) }
                 : {};
             if (slot.serverHost === undefined) {
-              if (isSecretReference(cfg[slot.field])) {
-                settledIndexes.add(incoming.index);
-              } else if (cfg[slot.field] === incoming.value) {
+              if (cfg[slot.field] === incoming.value) {
                 settledIndexes.add(incoming.index);
               } else {
                 cfg[slot.field] = incoming.value;
@@ -2047,13 +2032,10 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
               const existingMap =
                 cfg[slot.field] !== null &&
                 typeof cfg[slot.field] === "object" &&
-                !Array.isArray(cfg[slot.field]) &&
-                !isSecretReference(cfg[slot.field])
+                !Array.isArray(cfg[slot.field])
                   ? { ...(cfg[slot.field] as Record<string, unknown>) }
                   : {};
-              if (isSecretReference(existingMap[slot.serverHost])) {
-                settledIndexes.add(incoming.index);
-              } else if (existingMap[slot.serverHost] === incoming.value) {
+              if (existingMap[slot.serverHost] === incoming.value) {
                 settledIndexes.add(incoming.index);
               } else {
                 existingMap[slot.serverHost] = incoming.value;
@@ -2068,10 +2050,7 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
             if (secretName !== `voice-cloud-${slot.provider}`) continue;
             const localDest = `voice:${slot.provider}`;
             if (!destinationMatchesStrict(incoming.destination, localDest)) continue;
-            if (
-              isSecretReference(nextCloudSpeech[slot.provider]) ||
-              nextCloudSpeech[slot.provider] === incoming.value
-            ) {
+            if (nextCloudSpeech[slot.provider] === incoming.value) {
               settledIndexes.add(incoming.index);
             } else {
               nextCloudSpeech[slot.provider] = incoming.value;
@@ -2104,10 +2083,7 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
             if (!destinationMatchesStrict(incoming.destination, localDest)) continue;
             const existingHostConfig = { ...existingHost };
             if (slot.serverHost === undefined) {
-              if (
-                isSecretReference(existingHostConfig[slot.field]) ||
-                existingHostConfig[slot.field] === incoming.value
-              ) {
+              if (existingHostConfig[slot.field] === incoming.value) {
                 settledIndexes.add(incoming.index);
               } else {
                 existingHostConfig[slot.field] = incoming.value;
@@ -2120,14 +2096,10 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
               const existingMap =
                 existingHostConfig[slot.field] !== null &&
                 typeof existingHostConfig[slot.field] === "object" &&
-                !Array.isArray(existingHostConfig[slot.field]) &&
-                !isSecretReference(existingHostConfig[slot.field])
+                !Array.isArray(existingHostConfig[slot.field])
                   ? { ...(existingHostConfig[slot.field] as Record<string, unknown>) }
                   : {};
-              if (
-                isSecretReference(existingMap[slot.serverHost]) ||
-                existingMap[slot.serverHost] === incoming.value
-              ) {
+              if (existingMap[slot.serverHost] === incoming.value) {
                 settledIndexes.add(incoming.index);
               } else {
                 existingMap[slot.serverHost] = incoming.value;

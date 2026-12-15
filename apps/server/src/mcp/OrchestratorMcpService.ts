@@ -182,7 +182,7 @@ import {
   classifyVaultItemTier,
   deriveAllowedHosts,
   validateSecretEnvName,
-} from "@onicode/secret-provider-bitwarden/shared/zeroExposure";
+} from "@onicode/shared/zeroExposure";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderPoolRouter } from "../provider/ProviderPoolRouter.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";

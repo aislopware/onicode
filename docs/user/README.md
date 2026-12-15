@@ -105,9 +105,7 @@ Onicode is an open-source control plane for coding agents. It gives the coding a
 - [Synced machines](./synced-machines.md): syncing settings, instructions, memory, and approved tools across your machines, encrypted Folder/S3 relays, backups, and revoking a lost laptop.
 - [Mobile notifications](./mobile-notifications.md): push alerts, Live Activities, and Android live updates.
 - [Outside agents](./outside-agents.md): connecting Claude Code, Codex, ChatGPT, or other apps to Onicode's MCP server with OAuth sign-in, and `onicode thread` scripts on the host.
-- [Secrets](./secrets.md): 1Password and Bitwarden secret references, and secrets agents ask you for.
-- [1Password service account](./secrets-1password-service-account.md): 1Password on a server without a desktop, with a service account token.
-- [1Password Connect](./secrets-1password-connect.md): 1Password on a server without a desktop, with a Connect server.
+- [Secrets](./secrets.md): Zero-Exposure Bitwarden Broker leases, biometric approvers, and private secret request cards.
 
 ### Operations and administration
 

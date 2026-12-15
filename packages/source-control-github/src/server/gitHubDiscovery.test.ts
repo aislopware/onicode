@@ -119,13 +119,6 @@ it.effect.each([
     status: "authenticated",
     detail: "the token saved in Settings",
   },
-  // getWithSecrets leaves a reference its secret provider could not read in place.
-  {
-    name: "an unreadable",
-    token: { provider: "vault", reference: "op://v/gh" },
-    status: "unauthenticated",
-    detail: 'secret provider "vault"',
-  },
 ])("reports $name saved GitHub token instead of another credential", (scenario) =>
   Effect.gen(function* () {
     const paths: Array<string> = [];
@@ -154,14 +147,13 @@ it.effect.each([
                 ...host,
                 settings: {
                   ...host.settings,
-                  getWithSecrets: () =>
-                    Effect.succeed(
-                      decodeSettings({
-                        sourceControlHosts: {
-                          github: { tokens: { "github.com": scenario.token } },
-                        },
-                      }),
-                    ),
+                  get: Effect.succeed(
+                    decodeSettings({
+                      sourceControlHosts: {
+                        github: { tokens: { "github.com": scenario.token } },
+                      },
+                    }),
+                  ),
                 },
               };
             }),

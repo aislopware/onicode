@@ -5,7 +5,6 @@ import {
   ProviderDriverKind,
   type ProviderInstanceId,
   type ProviderRuntimeModeLimit,
-  type SecretReference,
   type ServerProvider,
   type ServerProviderUpdateState,
 } from "@onicode/contracts";
@@ -77,17 +76,6 @@ export class ProviderRegistry extends Context.Service<
     /** Unknown instance ids return the cached list without error. */
     readonly refreshInstance: (
       instanceId: ProviderInstanceId,
-    ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
-
-    /** Re-reads secret-backed environments first, so a fixed secret applies without a restart. */
-    readonly reloadSecretsAndRefresh: (
-      instanceId?: ProviderInstanceId,
-    ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
-
-    /** Rebuilds and refreshes only the instances that read a secret, with the value the caller just read. */
-    readonly applySecretAndRefresh: (
-      reference: SecretReference,
-      value: string,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /** Runs each instance's `beforeUpdate` so nothing Onicode keeps idle holds the binary being replaced. */
@@ -1102,22 +1090,6 @@ export const layer = Layer.effect(
       return yield* refreshOneSource(current);
     });
 
-    const reloadSecretsAndRefresh = Effect.fn("reloadSecretsAndRefresh")(function* (
-      instanceId?: ProviderInstanceId,
-    ) {
-      yield* instanceRegistryMutator.reloadSecrets(instanceId);
-      return yield* instanceId === undefined ? refresh() : refreshInstance(instanceId);
-    });
-
-    const applySecretAndRefresh = Effect.fn("applySecretAndRefresh")(function* (
-      reference: SecretReference,
-      value: string,
-    ) {
-      const instanceIds = yield* instanceRegistryMutator.applySecret(reference, value);
-      yield* Effect.forEach(instanceIds, refreshInstance, { discard: true });
-      return yield* Ref.get(providersRef);
-    });
-
     const prepareUpdate = Effect.fn("prepareUpdate")(function* (
       instanceIds: ReadonlyArray<ProviderInstanceId>,
     ) {
@@ -1894,16 +1866,6 @@ export const layer = Layer.effect(
           Effect.catchCause(recoverRefreshFailure),
           Effect.flatMap(withSkills),
         ),
-      reloadSecretsAndRefresh: (instanceId?: ProviderInstanceId) =>
-        reloadSecretsAndRefresh(instanceId).pipe(
-          Effect.catchCause(recoverRefreshFailure),
-          Effect.flatMap(withSkills),
-        ),
-      applySecretAndRefresh: (reference: SecretReference, value: string) =>
-        applySecretAndRefresh(reference, value).pipe(
-          Effect.catchCause(recoverRefreshFailure),
-          Effect.flatMap(withSkills),
-        ),
       refreshWorkspaceSnapshot: (input) =>
         refreshWorkspaceSnapshot(input).pipe(
           Effect.catchCause(recoverRefreshFailure),
@@ -1955,13 +1917,7 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
     getProviders: Effect.succeed([]),
     refresh: Effect.fn("ProviderRegistry.refresh")(() => Effect.succeed([])),
     refreshInstance: Effect.fn("ProviderRegistry.refreshInstance")(() => Effect.succeed([])),
-    reloadSecretsAndRefresh: Effect.fn("ProviderRegistry.reloadSecretsAndRefresh")(() =>
-      Effect.succeed([]),
-    ),
     pruneMissingSkills: Effect.fn("ProviderRegistry.pruneMissingSkills")(() => Effect.succeed([])),
-    applySecretAndRefresh: Effect.fn("ProviderRegistry.applySecretAndRefresh")(() =>
-      Effect.succeed([]),
-    ),
     prepareUpdate: Effect.fn("ProviderRegistry.prepareUpdate")(() => Effect.void),
     refreshAfterUpdate: Effect.fn("ProviderRegistry.refreshAfterUpdate")(() => Effect.succeed([])),
     refreshWorkspaceSnapshot: Effect.fn("ProviderRegistry.refreshWorkspaceSnapshot")(() =>
