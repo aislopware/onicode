@@ -9895,3 +9895,4 @@ e575d0165d	take	Preserved draftThreadHasTerminal alongside sendingDraftsByThread
 53a55f7c46	take	Ported NVDA usage row aria-label preserving KeyboardEvent import and ~/icons
 b4d0bff3c3	take	fix(mobile): Android Usage header no longer exposes an unnamed button (#47214)
 aaf30df482	take	fix(web): the active right panel tab shows in Windows contrast themes (#53924)
+9d204ba501	take	perf(web): score each pull request once per search (#56420)
