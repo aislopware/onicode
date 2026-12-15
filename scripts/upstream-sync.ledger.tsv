@@ -9171,3 +9171,4 @@ da89351987	take	kept Onicode escaped-quote remote test case alongside new UTF-8 
 2a5a659c7c	take	fix(web): themes whose names differ only in a non-Latin script no longer share an id (#54839)
 0736ce0d68	take	fix(web): right-to-left browser profile names read right to left (#54828)
 e10e6d3f8f	take	kept comment alongside new side-chat RTL tooltip mock
+9c07e7f3aa	take	kept session/resume case alongside new persisted-thread fallback case
