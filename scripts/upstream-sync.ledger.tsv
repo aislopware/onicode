@@ -9488,3 +9488,4 @@ f5019b8c8a	take	Ported deferred-restart remote update takeover keeping Onicode s
 7fd87d931e	take	Ported MIN_FILES_FOR_TRACKED_LOOKUP wide-folder ignore optimization in WorkspaceEntries.ts
 ca4e320a3a	take	Ported ASCII highlight fast-path folding queryChars inside shared queryCharsOf for both fileMatchesQuery and getProjectFilePickerMatches
 7b23adaf6e	take	Ported popout source preview select/copy/quote preserving Onicode ownerWindow guards in fileSurfaceChrome.tsx
+e3b850ca5b	skip	Adopt-vs-Keep: Onicode ProjectionStore.listOlderSettledThreads already reads delegatedFrom from active_shell_idx directly in SQL WHERE with zero json_* calls
