@@ -9814,3 +9814,4 @@ b0445b7636	take	fix(server): keep the last exchange when moving threads with lar
 0749cc5e88	skip	Already on origin/main in GitVcsDriverCore.ts:2469-2480 (44f24ae)
 571245bf65	take	perf(shared): skip boundary checks when a search term is absent (#56247)
 4f13c47232	take	Preserved Onicode outline focus ring alongside dir={textDirection(file.name)}
+f0fbf25a16	take	perf(web): the new thread headline no longer re-renders on every streaming tick (#56228)
