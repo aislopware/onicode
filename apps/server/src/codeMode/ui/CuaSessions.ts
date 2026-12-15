@@ -54,8 +54,14 @@ const restarted = (detail: string, data?: unknown) =>
     ...(data === undefined ? {} : { data }),
   });
 
+// cua-driver 0.76+ keeps the embedded MCP proxy's stdio open after control-socket EOF and
+// answers subsequent calls with JSON-RPC -32603 ("reconnecting to daemon: ...").
 const isConnectionLoss = (error: McpClientError.McpClientError) =>
-  error.reason._tag === "ClosedError" || error.reason._tag === "TransportError";
+  error.reason._tag === "ClosedError" ||
+  error.reason._tag === "TransportError" ||
+  (error.reason._tag === "ProtocolError" &&
+    error.reason.code === -32603 &&
+    (error.reason.description?.includes("reconnecting to daemon:") ?? false));
 
 const make = Effect.gen(function* () {
   const computer = yield* ComputerService;

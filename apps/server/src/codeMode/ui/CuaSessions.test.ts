@@ -19,7 +19,8 @@ import * as CuaSessions from "./CuaSessions.ts";
 
 // A cua-driver stand-in: `mcp --embedded --socket <config>` serves the tools its JSON config names.
 // `echo` answers its process id, socket and arguments; `hang` never answers; `die` exits;
-// `die_once` exits only while its marker file exists.
+// `die_once` exits only while its marker file exists; `reconnect_once` and `reconnect_fail` reply
+// with cua-driver 0.76+'s embedded-proxy JSON-RPC -32603 reconnect error without exiting.
 const FAKE_DRIVER = String.raw`
 const fs = require("node:fs");
 const config = JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf("--socket") + 1], "utf8"));
@@ -45,6 +46,12 @@ const handle = (message) => {
   if (name === "hang") return;
   if (name === "die") process.exit(1);
   if (name === "die_once" && fs.existsSync(config.marker)) { fs.rmSync(config.marker); process.exit(1); }
+  if (name === "reconnect_fail")
+    return send({ id: message.id, error: { code: -32603, message: "reconnecting to daemon: no Cua Driver daemon listening on " + config.socket } });
+  if (name === "reconnect_once" && fs.existsSync(config.marker)) {
+    fs.rmSync(config.marker);
+    return send({ id: message.id, error: { code: -32603, message: "reconnecting to daemon: no Cua Driver daemon listening on " + config.socket } });
+  }
   const structuredContent = { pid: process.pid, socket: config.socket, args };
   send({ id: message.id, result: { content: [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent } });
 };
@@ -73,7 +80,7 @@ const harness = Effect.gen(function* () {
     yield* fs.writeFileString(socket, JSON.stringify({ socket: `d${generation}`, tools, marker }));
     return socket;
   });
-  const tools = ["echo", "hang", "die", "die_once"];
+  const tools = ["echo", "hang", "die", "die_once", "reconnect_once", "reconnect_fail"];
   const daemon: { current: DaemonEndpoint } = {
     current: {
       executable,
@@ -230,6 +237,27 @@ describe("CuaSessions", () => {
         });
       }),
     ),
+  );
+
+  it.effect(
+    "treats embedded proxy -32603 reconnect failure as connection loss for reads and writes",
+    () =>
+      withSessions((h) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const before = yield* echo();
+          yield* fs.writeFileString(h.marker, "");
+          const retried = yield* call({ tool: "reconnect_once" });
+          expect(retried.isError).toBeUndefined();
+          expect((yield* echo()).pid).not.toBe(before.pid);
+          const error = yield* call({ tool: "reconnect_fail", access: "write" }).pipe(Effect.flip);
+          expect(error).toMatchObject({
+            code: "unavailable",
+            reason: "driver_restarted",
+            data: { dispatched: "unknown" },
+          });
+        }),
+      ),
   );
 
   it.effect("refuses before cua when macOS Accessibility or Screen Recording is off", () =>
