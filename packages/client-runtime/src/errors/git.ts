@@ -4,7 +4,7 @@ import { mSource, msg, type M } from "gt-i18n";
 
 const isGitCommandError = Schema.is(GitCommandError);
 
-const GIT_FAILURE_REASON_MESSAGES = {
+const GIT_FAILURE_REASON_MESSAGES: Partial<Record<GitCommandFailureReason, string>> = {
   authentication_failed: msg(
     "Git could not sign in to the remote. Check your credentials, then try again.",
   ),
@@ -33,7 +33,7 @@ const GIT_FAILURE_REASON_MESSAGES = {
     "Could not reach the remote repository. Check its address and your network, then try again.",
   ),
   tag_would_be_clobbered: msg("A tag with this name already exists and would be overwritten."),
-} satisfies Record<GitCommandFailureReason, string>;
+};
 
 /**
  * A Git failure in the active language when its reason is known, else its sanitized detail; never
@@ -41,7 +41,7 @@ const GIT_FAILURE_REASON_MESSAGES = {
  */
 export function gitCommandErrorMessage(error: unknown, resolve: M = mSource): string | null {
   if (!isGitCommandError(error)) return null;
-  return error.reason === undefined
-    ? error.detail
-    : resolve(GIT_FAILURE_REASON_MESSAGES[error.reason]);
+  const message =
+    error.reason === undefined ? undefined : GIT_FAILURE_REASON_MESSAGES[error.reason];
+  return message === undefined ? error.detail : resolve(message);
 }

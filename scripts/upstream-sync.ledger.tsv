@@ -9910,3 +9910,4 @@ b80749a640	take	Ported thread.toggleRead shortcut preserving Onicode keybindings
 b9289ff0af	take	Ported NativeTelemetryClient live ring cache (resourceTelemetry grep hits benign)
 d80877f41b	take	fix(shared): preview version pin dotfiles as text (#56411)
 e58e7cbfbc	take	perf(web): decode inline media escapes in place (#56431)
+14c5c15ac0	take	Ported push_hook_failed handling updating client-runtime errors/git.ts and omitting removed telemetry
