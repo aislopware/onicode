@@ -2,6 +2,7 @@ package expo.modules.onibiometricvault
 
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executor
 
 internal data class BiometricPromptCopy(
   val title: String,
@@ -101,13 +102,18 @@ internal data class AndroidAdminActionRequest(
 internal class OniBiometricVaultEngine(
   val signer: AndroidVaultSigner,
   val client: OniVaultCoreClient = OniVaultCoreClient(),
-  val store: OniVaultStateStore
+  val store: OniVaultStateStore,
+  syncExecutor: Executor = Executor { it.run() }
 ) {
   companion object {
     const val APPROVER_VERSION = "0.2.0"
     const val MAX_SUBTITLE_CHARS = 150
 
-    fun create(stateDir: File, signer: AndroidVaultSigner): OniBiometricVaultEngine {
+    fun create(
+      stateDir: File,
+      signer: AndroidVaultSigner,
+      syncExecutor: Executor = Executor { it.run() }
+    ): OniBiometricVaultEngine {
       val store =
         OniVaultStateStore(
           stateDir = stateDir,
@@ -120,11 +126,16 @@ internal class OniBiometricVaultEngine(
               stateRevFloorUpdater = { signer.advanceStateRevisionFloor(it) }
             )
         )
-      return OniBiometricVaultEngine(signer = signer, client = OniVaultCoreClient(), store = store)
+      return OniBiometricVaultEngine(
+        signer = signer,
+        client = OniVaultCoreClient(),
+        store = store,
+        syncExecutor = syncExecutor
+      )
     }
   }
 
-  private val syncCoordinator = OniVaultSyncCoordinator(signer, client, store)
+  private val syncCoordinator = OniVaultSyncCoordinator(signer, client, store, syncExecutor)
   private val adminCoordinator = OniVaultAdminCoordinator(signer, client, store)
   private val pairingCoordinator = OniVaultPairingCoordinator(signer, client, store)
 
@@ -205,7 +216,7 @@ internal class OniBiometricVaultEngine(
     onSuccess: (Map<String, Any?>) -> Unit,
     onError: (String, String) -> Unit
   ) = pairingCoordinator.resetApproverIdentity(
-    { probe(includePublicKeys = true) },
+    { includeKeys -> probe(includePublicKeys = includeKeys) },
     onSuccess,
     onError
   )
@@ -303,11 +314,15 @@ internal class OniBiometricVaultEngine(
     var selectedUnboundChanged = false
     val trimmedSel = selectedCipherId?.trim()
 
+    val hasAnyUnboundItem = descriptorItems.any { it.boundCipherUuid == null }
     for (itemReq in descriptorItems) {
       val boundUuid = itemReq.boundCipherUuid
       if (boundUuid != null) {
         hasBoundItems = true
-        if (!trimmedSel.isNullOrEmpty() && !trimmedSel.equals(boundUuid, ignoreCase = true)) {
+        if (!hasAnyUnboundItem &&
+          !trimmedSel.isNullOrEmpty() &&
+          !trimmedSel.equals(boundUuid, ignoreCase = true)
+        ) {
           throw MobileVaultEngineException(
             "BOUND_CIPHER_MISMATCH",
             "Selected cipher '$trimmedSel' conflicts with descriptor-bound cipher '$boundUuid'."
@@ -383,7 +398,8 @@ internal class OniBiometricVaultEngine(
         selectedCipherId = trimmedCipherId,
         allowDevTag = req.allowDevTag
       )
-    if (preview.verified.expiresAt > 0L &&
+    if (req.verdict == 1 &&
+      preview.verified.expiresAt > 0L &&
       nowUnixSecs() > preview.verified.expiresAt
     ) {
       throw MobileVaultEngineException(
@@ -391,7 +407,7 @@ internal class OniBiometricVaultEngine(
         "This secret approval request has expired. Ask the agent to request a fresh lease."
       )
     }
-    validateBoundFields(preview, normalizedFields)
+    validateBoundFields(req.verdict, preview, normalizedFields)
     val hasUnboundItems = preview.verified.descriptor.items.any { it.boundCipherUuid == null }
     val (sealedScope, kScope) = loadScopeMaterialForVerdict(req, preview, trimmedCipherId)
     return ApprovalContext(
@@ -485,6 +501,7 @@ internal class OniBiometricVaultEngine(
   }
 
   private fun validateBoundFields(
+    verdict: Int,
     preview: AndroidResolvedApprovalPreview,
     selectedFieldNames: List<String>?
   ): List<String> {
@@ -492,18 +509,33 @@ internal class OniBiometricVaultEngine(
       preview.verified.descriptor.items
         .flatMap { it.fields.map { f -> f.name } }
         .filter { it.isNotEmpty() }
-    if (!selectedFieldNames.isNullOrEmpty()) {
-      for (itemReq in preview.verified.descriptor.items) {
-        val itemFields = itemReq.fields.map { it.name }.filter { it.isNotEmpty() }
-        if (itemFields.isEmpty()) continue
-        val boundSet = itemFields.toSet()
-        val disallowed = selectedFieldNames.filter { !boundSet.contains(it) }
-        if (disallowed.isNotEmpty()) {
-          throw MobileVaultEngineException(
-            "BOUND_FIELD_MISMATCH",
-            "Selected fields $selectedFieldNames conflict with bound fields $itemFields."
-          )
-        }
+    if (verdict != 1 || selectedFieldNames.isNullOrEmpty()) {
+      return descriptorFields
+    }
+    val selectedLower = selectedFieldNames.map { it.lowercase() }.toSet()
+    val hasOpenFieldItem =
+      preview.verified.descriptor.items.any { item ->
+        item.fields.none { it.name.isNotEmpty() }
+      }
+    if (!hasOpenFieldItem) {
+      val unionBoundLower = descriptorFields.map { it.lowercase() }.toSet()
+      val disallowed = selectedFieldNames.filter { !unionBoundLower.contains(it.lowercase()) }
+      if (disallowed.isNotEmpty()) {
+        throw MobileVaultEngineException(
+          "BOUND_FIELD_MISMATCH",
+          "Selected fields $selectedFieldNames conflict with bound fields $descriptorFields."
+        )
+      }
+    }
+    for (itemReq in preview.verified.descriptor.items) {
+      val itemFields = itemReq.fields.map { it.name }.filter { it.isNotEmpty() }
+      if (itemFields.isEmpty()) continue
+      val itemLower = itemFields.map { it.lowercase() }.toSet()
+      if (selectedLower.none { itemLower.contains(it) }) {
+        throw MobileVaultEngineException(
+          "BOUND_FIELD_MISMATCH",
+          "Selected fields $selectedFieldNames conflict with bound fields $itemFields."
+        )
       }
     }
     return descriptorFields

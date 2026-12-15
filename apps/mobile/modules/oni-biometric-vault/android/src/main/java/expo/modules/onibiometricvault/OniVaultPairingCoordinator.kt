@@ -116,18 +116,21 @@ internal class OniVaultPairingCoordinator(
   }
 
   fun resetApproverIdentity(
-    probeAfterReset: () -> Map<String, Any?>,
+    probeAfterReset: (Boolean) -> Map<String, Any?>,
     onSuccess: (Map<String, Any?>) -> Unit,
     onError: (String, String) -> Unit
   ) {
+    val biometryAvailable = signer.probeBiometry().available
     val performReset = {
       signer.resetSigningIdentity()
       store.resetStatePreservingCounterFloor()
-      val keys = signer.publicKeys()
-      store.verifyOrRecordKeyProtection(keys.keyProtection)
-      onSuccess(probeAfterReset())
+      if (biometryAvailable) {
+        val keys = signer.publicKeys()
+        store.verifyOrRecordKeyProtection(keys.keyProtection)
+      }
+      onSuccess(probeAfterReset(biometryAvailable))
     }
-    if (signer.probeBiometry().available) {
+    if (biometryAvailable) {
       signer.runWithBiometricPresence(
         prompt =
           BiometricPromptCopy(

@@ -295,6 +295,10 @@ internal class OniVaultStateStore(
         nextMaint.delete()
         nextScope.delete()
         throw e
+      } catch (e: IOException) {
+        nextMaint.delete()
+        nextScope.delete()
+        throw e
       }
       if (prevGen > 0L && prevGen != nextGen) {
         sealedMaintFile(prevGen).delete()

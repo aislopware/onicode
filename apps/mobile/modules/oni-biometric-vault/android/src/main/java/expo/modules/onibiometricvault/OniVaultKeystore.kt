@@ -100,13 +100,8 @@ internal class OniVaultKeystore(
         "Hardware-backed Android Keystore (TEE or StrongBox) is required."
       )
     }
-    val fallback =
-      if (hasStrongBoxFeature()) {
-        AndroidKeyProtectionLevel.STRONGBOX
-      } else {
-        AndroidKeyProtectionLevel.TEE
-      }
-    return readPersistedSigProtection() ?: fallback
+    // Below API 31, never overstate STRONGBOX when the persisted provisioning blob is absent.
+    return readPersistedSigProtection() ?: AndroidKeyProtectionLevel.TEE
   }
 
   private fun readPersistedSigProtection(): AndroidKeyProtectionLevel? {
@@ -259,11 +254,12 @@ internal class OniVaultKeystore(
     onError: (String, String) -> Unit
   ) {
     val activity = acquirePromptActivity(onError) ?: return
-    val initialized = initSigKeySignature(onError)
-    if (initialized == null) {
-      promptActive.set(false)
-      return
-    }
+    val initialized =
+      initSigKeySignature { code, msg ->
+        promptActive.set(false)
+        onError(code, msg)
+      }
+        ?: return
     val (signature, publicKeySec1, protection) = initialized
     val keyId = OniVaultCrypto.approverKeyId(publicKeySec1)
     val settled = AtomicBoolean(false)
@@ -335,6 +331,10 @@ internal class OniVaultKeystore(
           "KEY_INVALIDATED",
           "Biometric key was invalidated after enrollment change. Reset identity and re-pair."
         )
+        null
+      } catch (e: LinkageError) {
+        val (code, msg) = classifyVaultThrowable(e)
+        onError(code, msg)
         null
       } catch (e: Exception) {
         val (code, msg) = classifyVaultThrowable(e)

@@ -12,7 +12,8 @@ dependencies {
   compiler 'org.jetbrains.kotlin:kotlin-compiler-embeddable:2.2.21'
   testImplementation 'org.jetbrains.kotlin:kotlin-stdlib:2.2.21'
   testImplementation 'junit:junit:4.13.2'
-  testImplementation 'org.json:json:20240303'
+  // Provides Android's real org.json classes and hits the warm CI Gradle cache.
+  testImplementation 'org.robolectric:android-all:16-robolectric-13921718-2'
 }
 
 def moduleRoot = file('../..')

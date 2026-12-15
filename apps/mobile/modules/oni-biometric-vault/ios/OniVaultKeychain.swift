@@ -521,9 +521,8 @@ public final class IosVaultKeychain: MobileApproverSigner, @unchecked Sendable {
       return .biometryLockout(laError.localizedDescription)
     case .biometryNotAvailable, .biometryNotEnrolled:
       return .biometryUnavailable(laError.localizedDescription)
-    case .invalidContext:
-      return hadFreshAuth ? .keyInvalidated : .signingFailed(laError.localizedDescription)
     default:
+      _ = hadFreshAuth
       return .signingFailed(laError.localizedDescription)
     }
   }

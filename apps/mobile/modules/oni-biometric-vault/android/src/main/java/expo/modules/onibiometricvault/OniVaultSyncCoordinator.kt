@@ -2,6 +2,7 @@ package expo.modules.onibiometricvault
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Executor
 
 /**
  * Coordinates Bitwarden read-only vault sync, atomic generation commit, and optional signed
@@ -10,7 +11,8 @@ import org.json.JSONObject
 internal class OniVaultSyncCoordinator(
   private val signer: AndroidVaultSigner,
   private val client: OniVaultCoreClient,
-  private val store: OniVaultStateStore
+  private val store: OniVaultStateStore,
+  private val syncExecutor: Executor = Executor { it.run() }
 ) {
   private data class SyncExecutionContext(
     val req: AndroidSyncVaultRequest,
@@ -64,11 +66,30 @@ internal class OniVaultSyncCoordinator(
             subtitle = "Confirm Bitwarden vault change",
             description = description.take(OniBiometricVaultEngine.MAX_SUBTITLE_CHARS)
           ),
-        onApproved = { executeSyncAfterGate(ctx, onSuccess, onError) },
+        onApproved = { dispatchSyncAfterGate(ctx, onSuccess, onError) },
         onError = onError
       )
     } else {
       executeSyncAfterGate(ctx, onSuccess, onError)
+    }
+  }
+
+  @Suppress("TooGenericExceptionCaught")
+  private fun dispatchSyncAfterGate(
+    ctx: SyncExecutionContext,
+    onSuccess: (Map<String, Any?>) -> Unit,
+    onError: (String, String) -> Unit
+  ) {
+    syncExecutor.execute {
+      try {
+        executeSyncAfterGate(ctx, onSuccess, onError)
+      } catch (e: LinkageError) {
+        val (code, msg) = classifyVaultThrowable(e)
+        onError(code, msg)
+      } catch (e: Exception) {
+        val (code, msg) = classifyVaultThrowable(e)
+        onError(code, msg)
+      }
     }
   }
 

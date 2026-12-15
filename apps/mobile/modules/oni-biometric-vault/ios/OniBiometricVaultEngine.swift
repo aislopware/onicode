@@ -428,20 +428,29 @@ public final class OniBiometricVaultEngine: Sendable {
 
   /// Resets the device approver identity (`K_sig` + `K_revoke`) and clears pinned brokers and
   /// local state (for recovery after biometric enrollment invalidation or cross-device backup
-  /// restore), while preserving the monotonic `counter.floor` in Keychain.
+  /// restore), while preserving monotonic counter and state-revision floors in Keychain.
   public func resetApproverIdentity(
     requireBiometric: Bool = true
   ) async throws -> MobileVaultProbeResult {
-    if requireBiometric && signer.probeBiometry().available {
-      _ = try await signer.evaluateFreshPresence(
-        localizedReason: "Reset Onicode Approver identity and clear pinned brokers"
-      )
+    var biometryAvailable = signer.probeBiometry().available
+    if requireBiometric {
+      do {
+        _ = try await signer.evaluateFreshPresence(
+          localizedReason: "Reset Onicode Approver identity and clear pinned brokers"
+        )
+        biometryAvailable = true
+      } catch OniBiometricVaultError.biometryUnavailable {
+        // Biometry genuinely not enrolled / unavailable: allow wipe without regenerating keys.
+        biometryAvailable = false
+      }
     }
     try signer.resetSigningIdentity()
     try store.resetStatePreservingCounterFloor()
-    let keys = try signer.publicKeys()
-    try store.verifyOrRecordKeyProtection(keys.keyProtection)
-    return try probe(includePublicKeys: true)
+    if biometryAvailable {
+      let keys = try signer.publicKeys()
+      try store.verifyOrRecordKeyProtection(keys.keyProtection)
+    }
+    return try probe(includePublicKeys: biometryAvailable)
   }
 
   public func listScopeItems() throws -> [CatalogItemSummary] {
@@ -688,6 +697,7 @@ public final class OniBiometricVaultEngine: Sendable {
     )
 
     let scopeItems = (try? listScopeItems()) ?? []
+    let hasAnyUnboundItem = initial.descriptor.items.contains { $0.boundCipherUUID == nil }
     var decryptedNames: [String] = []
     var boundItems: [CatalogItemSummary] = []
     var selectedUnboundChanged = false
@@ -696,7 +706,8 @@ public final class OniBiometricVaultEngine: Sendable {
     for itemReq in initial.descriptor.items {
       if let boundUuid = itemReq.boundCipherUUID {
         hasBoundItems = true
-        if let sel = selectedCipherId?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if !hasAnyUnboundItem,
+          let sel = selectedCipherId?.trimmingCharacters(in: .whitespacesAndNewlines),
           !sel.isEmpty,
           sel.caseInsensitiveCompare(boundUuid) != .orderedSame {
           throw MobileVaultEngineError.boundCipherMismatch(bound: boundUuid, selected: sel)
@@ -739,21 +750,35 @@ public final class OniBiometricVaultEngine: Sendable {
   }
 
   private func validateRequestedFields(
+    verdict: UInt8,
     preview: MobileResolvedApprovalPreview,
     normalizedFieldNames: [String]?
   ) throws -> [String] {
     let descriptorFields = preview.verified.descriptor.items
       .flatMap { $0.fields.map(\.name) }
       .filter { !$0.isEmpty }
-    guard let requestedFields = normalizedFieldNames else {
+    guard verdict == 1, let requestedFields = normalizedFieldNames else {
       return descriptorFields
+    }
+    let requestedLower = Set(requestedFields.map { $0.lowercased() })
+    let hasOpenFieldItem = preview.verified.descriptor.items.contains { item in
+      !item.fields.contains { !$0.name.isEmpty }
+    }
+    if !hasOpenFieldItem {
+      let unionBoundLower = Set(descriptorFields.map { $0.lowercased() })
+      let disallowed = requestedFields.filter { !unionBoundLower.contains($0.lowercased()) }
+      if !disallowed.isEmpty {
+        throw MobileVaultEngineError.boundFieldMismatch(
+          bound: descriptorFields,
+          selected: requestedFields
+        )
+      }
     }
     for itemReq in preview.verified.descriptor.items {
       let itemFields = itemReq.fields.map(\.name).filter { !$0.isEmpty }
       guard !itemFields.isEmpty else { continue }
-      let boundSet = Set(itemFields)
-      let disallowed = requestedFields.filter { !boundSet.contains($0) }
-      if !disallowed.isEmpty {
+      let itemLower = Set(itemFields.map { $0.lowercased() })
+      if requestedLower.isDisjoint(with: itemLower) {
         throw MobileVaultEngineError.boundFieldMismatch(
           bound: itemFields,
           selected: requestedFields
@@ -827,11 +852,12 @@ public final class OniBiometricVaultEngine: Sendable {
     let broker = preview.broker
     let verified = preview.verified
 
-    if verified.expiresAt > 0 && nowUnixSecs() > verified.expiresAt {
+    if input.verdict == 1 && verified.expiresAt > 0 && nowUnixSecs() > verified.expiresAt {
       throw MobileVaultEngineError.descriptorExpired
     }
 
     let descriptorFields = try validateRequestedFields(
+      verdict: input.verdict,
       preview: preview,
       normalizedFieldNames: normalizedFieldNames
     )

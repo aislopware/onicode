@@ -38,7 +38,11 @@ class OniBiometricVaultModule : Module() {
             workerExecutor = workerExecutor
           )
         val stateDir = File(ctx.applicationContext.noBackupFilesDir, "oni-approver")
-        OniBiometricVaultEngine.create(stateDir = stateDir, signer = keystore).also {
+        OniBiometricVaultEngine.create(
+          stateDir = stateDir,
+          signer = keystore,
+          syncExecutor = syncExecutor
+        ).also {
           cachedEngine = it
         }
       }

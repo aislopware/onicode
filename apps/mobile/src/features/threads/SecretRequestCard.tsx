@@ -188,6 +188,7 @@ function ZeroExposureMobileLeaseCard(props: {
     };
   }, [gt, item.signedDescriptorB64, selectedCipherId]);
 
+  const previewLoading = Boolean(item.signedDescriptorB64) && previewState?.key !== descriptorKey;
   const verifiedPreview =
     item.signedDescriptorB64 && previewState?.key === descriptorKey ? previewState.preview : null;
   const previewError = !item.signedDescriptorB64
@@ -344,6 +345,12 @@ function ZeroExposureMobileLeaseCard(props: {
           </Text>
           <Text className="font-sans text-xs text-foreground-muted">
             {verifiedPreview.verified.lifetimeLabel}
+          </Text>
+        </View>
+      ) : previewLoading ? (
+        <View className="gap-1 rounded-xl border border-border bg-card p-3">
+          <Text className="font-sans text-xs text-foreground-muted">
+            {gt`Verifying broker signature…`}
           </Text>
         </View>
       ) : (
