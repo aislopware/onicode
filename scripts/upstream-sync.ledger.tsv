@@ -9825,3 +9825,4 @@ c267843e39	take	Ported cross-server CLI install gate preserving ~/.onicode/provi
 545c464215	take	Ported paused PR read retry hint and eval case
 d5c2b4a066	take	fix(server): discard late answers to closed workflow questions (#56254)
 966119c58f	take	Dropped duplicate environmentThreadShells import in BranchToolbar.tsx
+7c9ca2dee8	take	Enabled CLI compile cache in both binMain acp-mcp-call and bin.ts fast acp-mcp-bridge
