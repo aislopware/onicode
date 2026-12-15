@@ -36,6 +36,7 @@ const CURRENT_HANDLER = DesktopLinuxUrlHandler.renderAppImageUrlHandler({
   appImagePath: "/home/alice/Applications/Onicode.AppImage",
   executablePath: process.execPath,
   pid: process.pid,
+  oniHome: Option.none(),
 });
 
 const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {}) =>
@@ -48,6 +49,7 @@ const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {
     linuxApplicationsDir: "/home/alice/.local/share/applications",
     desktopLauncherPath: Option.none(),
     appImagePath: Option.some("/home/alice/Applications/Onicode.AppImage"),
+    configuredOniHome: Option.none(),
     path,
     ...overrides,
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
@@ -299,8 +301,20 @@ describe("DesktopLinuxUrlHandler", () => {
       yield* runRegister(recorded, { existingHandler: "" });
 
       assert.equal(recorded.files[0]?.content, CURRENT_HANDLER);
+      assert.notInclude(CURRENT_HANDLER, "ONICODE_HOME");
       assert.deepEqual(recorded.renames, [{ from: recorded.files[0]?.path, to: HANDLER_PATH }]);
       assert.include(recorded.files[1]?.content, `Exec=${HANDLER_PATH} %U`);
+
+      const refreshed = emptyRecording();
+      yield* runRegister(refreshed, {
+        existingHandler: CURRENT_HANDLER,
+        environment: { configuredOniHome: Option.some("/home/alice/Onicode's $HOME") },
+      });
+      assert.include(
+        refreshed.files[0]?.content,
+        `[ -n "$ONICODE_HOME" ] || export ONICODE_HOME='/home/alice/Onicode'"'"'s $HOME'`,
+      );
+      assert.deepEqual(refreshed.renames, [{ from: refreshed.files[0]?.path, to: HANDLER_PATH }]);
     });
   });
 

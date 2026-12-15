@@ -59,6 +59,7 @@ export class DesktopPreReadyElectronOptions extends Context.Service<
 
 const LinuxDesktopEntryConfig = Config.all({
   xdgDataHome: trimmedString("XDG_DATA_HOME"),
+  oniHome: trimmedString("ONICODE_HOME"),
   launcherPath: trimmedString("ONICODE_DESKTOP_LAUNCHER_PATH"),
   appImagePath: trimmedString("APPIMAGE"),
   // electron-updater sets this on the AppImage it relaunches after installing an update.
@@ -169,6 +170,7 @@ export const make = Effect.gen(function* () {
                 appImagePath,
                 executablePath: process.execPath,
                 pid: process.pid,
+                oniHome: Option.map(linuxDesktopEntryConfig.oniHome, NodePath.posix.resolve),
               }),
               { encoding: "utf8", mode: 0o755 },
             );
