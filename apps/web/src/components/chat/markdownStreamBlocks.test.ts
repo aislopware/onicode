@@ -27,6 +27,7 @@ const punctuatedHeadings = [
   "Fix (web)",
   "What's next?",
   "Changes in `Sidebar.tsx`",
+  "Edit `markdown-stream.ts` and **wordsHast**",
 ];
 
 describe("splitMarkdownBlocks", () => {
@@ -111,6 +112,8 @@ describe("splitMarkdownBlocks", () => {
     "See \\(a`b\\) `x` <details> `y`\n\nbody</details>",
     "Look at `foo\nbar` <details><summary>More</summary> `baz`\n\nHidden body</details>",
     "a ` b\nUse `<details>` x\n\nbody</details>",
+    "## `foo`\n\ntext\n\n## **foo**\n\n[back](#foo-1)",
+    '## `foo`\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
