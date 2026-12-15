@@ -1984,8 +1984,9 @@ export const layer = Layer.effect(
                   DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot)
                     ? iso(slot)
                     : nextRunAfterRun(task, now);
-                // A one-time run, or a still-due fixed-time slot inside its grace period, commits
-                // its dispatch with an accepted receipt; without one, run it again (unless skipping catch-up).
+                // A one-time run, a still-due fixed-time slot inside its grace period, or an interval
+                // run that was due when it started (not a Run now ahead of it) commits its dispatch
+                // with an accepted receipt; without one, run it again (unless skipping catch-up).
                 const retryAt = skipMissedCatchUp
                   ? Option.none()
                   : next === null && task.enabled && task.schedule.type === "once"
@@ -1996,7 +1997,14 @@ export const layer = Layer.effect(
                         Option.isSome(scheduledNext) &&
                         DateTime.toEpochMillis(scheduledNext.value) <= DateTime.toEpochMillis(slot)
                       ? Option.some(slot)
-                      : Option.none();
+                      : task.enabled &&
+                          task.schedule.type === "interval" &&
+                          Option.isSome(startedAt) &&
+                          Option.isSome(scheduledNext) &&
+                          DateTime.toEpochMillis(scheduledNext.value) <=
+                            DateTime.toEpochMillis(startedAt.value)
+                        ? scheduledNext
+                        : Option.none();
                 const retry =
                   Option.isSome(retryAt) &&
                   Option.isSome(startedAt) &&
