@@ -9442,3 +9442,4 @@ d8639f16f9	skip	Removed mobile-nitro only; classic RN apps/mobile/src/lib/compos
 a04b3b470a	take	Ported delegate file return-to-split preserving Onicode returnToThreadAction non-stacking fallback and omitting duplicate useReturnToThread
 e081e5a9ac	skip	Revert Pair B: bit-for-bit reverted by #3958 (8a6dda0df6c) together with #3806; protects PR #1012/#1117/#1120 usage UI
 a53baa8e05	take	Ported gate script clock-rollback DateTime.max guard preserving Onicode unfinishedOccurrence and updatedAt re-check
+49e2d0f750	take	Mapped threadListV2.ts hunk to client-runtime threadList.ts resolveProjectFolderDot and kept desktop-only thread-sidebar.md
