@@ -9785,3 +9785,4 @@ d49856000a	take	fix(web): keep the caret beside typed text when an inline chip w
 ec85ed4938	take	perf(server): use native SetThreadExecutionState FFI for Windows KeepAwake (#56144)
 f4d652a452	take	Combined Antigravity testHooks preserving onContinuation* hooks
 6d1fd87bd7	take	fix(shared): redraw command output on the requested row (#56189)
+f21e7a10ff	take	fix(web): emptying the custom emoji box keeps the picked emoji (#56193)
