@@ -9935,3 +9935,4 @@ f4e4e8df7f	take	Ported AppImage ONICODE_HOME preservation across 5 desktop files
 f66f15bc09	take	fix(shared): preview Terraform, Protocol Buffers and Prisma files as text (#56454)
 699315f5b9	take	perf(shared): open saved command output faster after progress redraws (#56469)
 0c3fd5a18c	take	fix(pi): keep extension footers out of prompt suggestions (#56481)
+7ba1693701	take	fix(web): keep the callout when copying a list inside it (#56477)
