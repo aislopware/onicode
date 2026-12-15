@@ -118,16 +118,27 @@ const makeLive = Effect.gen(function* () {
   };
   return SkillFetcher.of({
     fetch: Effect.fn("SkillFetcher.fetch")(function* ({ source: input, ref, cwd }) {
+      const resolveWarnings: Array<{ readonly code: string; readonly message: string }> = [];
       const resolved = yield* Effect.tryPromise({
         try: (signal) =>
           Skills.resolveSource(input, {
             cwd,
             config,
             signal,
+            onWarning: (warning) => {
+              resolveWarnings.push({ code: warning.code, message: warning.message });
+            },
             ...(ref === undefined ? {} : { ref }),
           }),
         catch: (cause) => failure(fetchReason(cause), `Couldn't fetch ${input}.`)(cause),
       });
+      for (const warning of resolveWarnings) {
+        yield* Effect.logWarning("Skill source warning", {
+          source: input,
+          code: warning.code,
+          message: warning.message,
+        });
+      }
       const dispose = Effect.promise(() => resolved.dispose()).pipe(Effect.ignore);
       return {
         source: classifySkillSource(input, resolved.source),
@@ -138,8 +149,9 @@ const makeLive = Effect.gen(function* () {
           ...(skill.description.trim().length === 0 ? {} : { description: skill.description }),
           ...(skill.path === undefined ? {} : { path: skill.path }),
         })),
-        copyInto: (directory, names) =>
-          Effect.tryPromise({
+        copyInto: Effect.fn("SkillFetcher.copyInto")(function* (directory, names) {
+          const installWarnings: Array<{ readonly code: string; readonly message: string }> = [];
+          const result = yield* Effect.tryPromise({
             try: (signal) =>
               Skills.installSkills(resolved, {
                 cwd: directory,
@@ -153,24 +165,28 @@ const makeLive = Effect.gen(function* () {
                 telemetry: false,
                 duplicates: "error",
                 symlinks: "reject",
+                onWarning: (warning) => {
+                  installWarnings.push({ code: warning.code, message: warning.message });
+                },
               }),
             catch: failure("fetch-failed", "Couldn't copy the skills."),
-          }).pipe(
-            Effect.flatMap((result) => {
-              const [failed] = result.failed;
-              if (failed !== undefined) {
-                return Effect.fail(
-                  new SkillsError({ reason: "fetch-failed", message: failed.message }),
-                );
-              }
-              return Effect.succeed(
-                result.installed.map((target) => ({
-                  name: target.skill,
-                  directory: path.resolve(target.canonicalPath ?? target.path),
-                })),
-              );
-            }),
-          ),
+          });
+          for (const warning of installWarnings) {
+            yield* Effect.logWarning("Skill install warning", {
+              source: input,
+              code: warning.code,
+              message: warning.message,
+            });
+          }
+          const [failed] = result.failed;
+          if (failed !== undefined) {
+            return yield* new SkillsError({ reason: "fetch-failed", message: failed.message });
+          }
+          return result.installed.map((target) => ({
+            name: target.skill,
+            directory: path.resolve(target.canonicalPath ?? target.path),
+          }));
+        }),
         dispose,
       } satisfies FetchedSource;
     }),
