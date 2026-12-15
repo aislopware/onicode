@@ -856,7 +856,11 @@ const make = Effect.gen(function* () {
   }, signInStage("completed"));
 
   type TokenResolution =
-    | { readonly _tag: "fresh"; readonly token: StoredToken }
+    | {
+        readonly _tag: "fresh";
+        readonly token: StoredToken;
+        readonly grantId: number | undefined;
+      }
     | {
         readonly _tag: "refreshed";
         readonly token: StoredToken;
@@ -865,6 +869,7 @@ const make = Effect.gen(function* () {
     | {
         readonly _tag: "transientFailure";
         readonly usable: StoredToken | undefined;
+        readonly grantId: number | undefined;
       }
     | {
         readonly _tag: "none";
@@ -903,8 +908,8 @@ const make = Effect.gen(function* () {
               !rejected &&
               (token.expiresAt === undefined || token.expiresAt - now > REFRESH_MARGIN_MS)
             ) {
-              yield* keepFreshLocked(key, server, token, { fromBackground });
-              return { _tag: "fresh", token } satisfies TokenResolution;
+              const grantId = yield* keepFreshLocked(key, server, token, { fromBackground });
+              return { _tag: "fresh", token, grantId } satisfies TokenResolution;
             }
             if (token.refreshToken === undefined) {
               // A token that still works lasts until it expires; then the user signs in again.
@@ -965,12 +970,12 @@ const make = Effect.gen(function* () {
                   yield* keepFreshLocked(key, server, undefined, { fromBackground });
                   return { _tag: "none", usable } satisfies TokenResolution;
                 }
-                yield* keepFreshLocked(key, server, token, {
+                const grantId = yield* keepFreshLocked(key, server, token, {
                   refusedAccessToken: rejected ? token.accessToken : undefined,
                   initialFailures: 1,
                   fromBackground,
                 });
-                return { _tag: "transientFailure", usable } satisfies TokenResolution;
+                return { _tag: "transientFailure", usable, grantId } satisfies TokenResolution;
               }
               // A refresh without `expires_in` leaves no expiry, not the old token's.
               const { expiresAt: _previous, ...kept } = token;
@@ -1045,31 +1050,42 @@ const make = Effect.gen(function* () {
   ): Effect.Effect<number | undefined> =>
     Effect.suspend(() => {
       const initialFailures = options.initialFailures ?? 0;
+      const existing = backgroundGrants.get(key);
+      const preserveNoExpiryRetry =
+        !options.fromBackground &&
+        !options.replace &&
+        token !== undefined &&
+        token.refreshToken !== undefined &&
+        token.expiresAt === undefined &&
+        existing !== undefined &&
+        existing.retrying &&
+        existing.expiresAt === undefined &&
+        existing.refusedAccessToken === token.accessToken;
       const needsBackground =
-        token?.refreshToken !== undefined && (token.expiresAt !== undefined || initialFailures > 0);
+        token?.refreshToken !== undefined &&
+        (token.expiresAt !== undefined || initialFailures > 0 || preserveNoExpiryRetry);
       if (!needsBackground) {
         backgroundGrants.delete(key);
         return (
           options.fromBackground ? Effect.void : FiberMap.remove(backgroundRefreshes, key)
         ).pipe(Effect.as(undefined));
       }
-      const existing = backgroundGrants.get(key);
       if (options.fromBackground) {
+        const retrying = initialFailures > 0;
         if (existing !== undefined && existing.expiresAt === token.expiresAt && !options.replace) {
-          const retrying = initialFailures > 0;
           const refusedAccessToken = retrying
             ? (options.refusedAccessToken ?? existing.refusedAccessToken)
             : undefined;
           backgroundGrants.set(key, {
-            ...existing,
             server,
+            expiresAt: existing.expiresAt,
+            grantId: existing.grantId,
             retrying,
             ...(refusedAccessToken === undefined ? {} : { refusedAccessToken }),
           });
           return Effect.succeed(existing.grantId);
         }
         const grantId = ++nextGrantId;
-        const retrying = initialFailures > 0;
         backgroundGrants.set(key, {
           server,
           expiresAt: token.expiresAt,
@@ -1089,10 +1105,16 @@ const make = Effect.gen(function* () {
         !options.replace &&
         !shouldRearmForRetry
       ) {
-        const refusedAccessToken = options.refusedAccessToken ?? existing.refusedAccessToken;
+        const refusedAccessToken =
+          options.refusedAccessToken ??
+          (existing.refusedAccessToken === token.accessToken
+            ? existing.refusedAccessToken
+            : undefined);
         backgroundGrants.set(key, {
-          ...existing,
           server,
+          expiresAt: existing.expiresAt,
+          grantId: existing.grantId,
+          retrying: existing.retrying,
           ...(refusedAccessToken === undefined ? {} : { refusedAccessToken }),
         });
         return Effect.succeed(existing.grantId);
@@ -1137,12 +1159,21 @@ const make = Effect.gen(function* () {
       if (grant?.grantId !== grantId) return;
       const resolved = yield* resolveToken(grant.server, grant.refusedAccessToken, true);
       if (resolved._tag === "transientFailure") {
-        if (backgroundGrants.get(key)?.grantId !== grantId) return;
-        failures += 1;
+        if (resolved.grantId === undefined) return;
+        const next = backgroundGrants.get(key);
+        if (next?.grantId !== resolved.grantId) return;
+        const changedGrant = next.grantId !== grantId;
+        grantId = next.grantId;
+        expiresAt = next.expiresAt;
+        failures = changedGrant ? 1 : failures + 1;
         continue;
       }
       if (resolved._tag === "fresh") {
-        if (backgroundGrants.get(key)?.grantId !== grantId) return;
+        if (resolved.grantId === undefined) return;
+        const next = backgroundGrants.get(key);
+        if (next?.grantId !== resolved.grantId) return;
+        grantId = next.grantId;
+        expiresAt = next.expiresAt;
         failures = 0;
         continue;
       }
