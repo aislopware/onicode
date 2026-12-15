@@ -193,6 +193,7 @@ const layerDesktopShellEnvironment = DesktopShellEnvironment.layer.pipe(
   Layer.provide(
     Layer.succeed(
       WindowsPathRegistry,
+      // oxlint-disable-next-line no-restricted-imports -- lazy Windows-only FFI lookup for DesktopShellEnvironment, never loaded at startup
       makeWindowsPathReader(() => import("koffi")),
     ),
   ),

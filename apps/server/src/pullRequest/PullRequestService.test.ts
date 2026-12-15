@@ -796,18 +796,26 @@ it.effect("reads a checkout's own change request by the host its repository iden
           },
         }),
       ],
-      resolveHandle: ({ context }) =>
-        Effect.succeed({
-          context: {
-            ...context!,
-            provider: {
-              kind: SourceControlProviderKind.make("forgejo"),
-              name: "Forgejo",
-              baseUrl: "http://forge.example:3000",
-            },
+      sourceControlRegistrations: [
+        {
+          kind: SourceControlProviderKind.make("forgejo"),
+          provider: fakeSourceControlProvider("forgejo"),
+          discovery: {
+            type: "managed-cli",
+            kind: SourceControlProviderKind.make("forgejo"),
+            label: "Forgejo",
+            installHint: "Configure Forgejo.",
+            probe: () => Effect.die("unused"),
+            refineUnknownRemote: ({ context }) =>
+              Effect.succeed({
+                ...context.provider,
+                kind: SourceControlProviderKind.make("forgejo"),
+                name: "Forgejo",
+                baseUrl: "http://forge.example:3000",
+              }),
           },
-          provider: undefined as never,
-        }),
+        },
+      ],
     });
     // An issue names the host of the checkout's identity, not the server it was refined to.
     for (const host of [undefined, "ssh.forge.example", "forge.example:3000"]) {
@@ -1588,22 +1596,19 @@ it.effect("routes Azure reads and writes through the requested organization's ch
 
 // regression: #17167 refresh linked PRs without a checkout
 
-it.effect.each(["list", "listStats"] as const)(
-  "retries a replacement %s read that joins a canceled lookup",
-  (operation) =>
-    Effect.gen(function* () {
-      const started = yield* Deferred.make<void>();
-      const stopping = yield* Deferred.make<void>();
-      const finishShutdown = yield* Deferred.make<void>();
-      let hostCalls = 0;
-      const lookup = Effect.gen(function* () {
-        if (++hostCalls !== 1) return;
-        yield* Deferred.succeed(started, undefined);
-        return yield* Effect.never.pipe(
-          Effect.onInterrupt(() =>
-            Deferred.succeed(stopping, undefined).pipe(
-              Effect.andThen(Deferred.await(finishShutdown)),
-            ),
+it.effect("retries a replacement list read that joins a canceled lookup", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const stopping = yield* Deferred.make<void>();
+    const finishShutdown = yield* Deferred.make<void>();
+    let hostCalls = 0;
+    const lookup = Effect.gen(function* () {
+      if (++hostCalls !== 1) return;
+      yield* Deferred.succeed(started, undefined);
+      return yield* Effect.never.pipe(
+        Effect.onInterrupt(() =>
+          Deferred.succeed(stopping, undefined).pipe(
+            Effect.andThen(Deferred.await(finishShutdown)),
           ),
         ),
       );

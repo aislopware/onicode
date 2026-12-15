@@ -9,7 +9,6 @@ import {
   PullRequestUnavailableError,
   type ServerSettings,
   type SourceControlAppAccessInput,
-  type SourceControlProviderDiscoveryItem,
   type SourceControlProviderKind,
 } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
