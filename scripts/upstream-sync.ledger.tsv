@@ -9857,3 +9857,4 @@ b689fa7a59	take	Ported 60s thread history timeout with remote link comment
 c731ea3235	take	Ported NewThreadLinkView live shell decoupling preserving awaitingLookup; keeping useThreadShells in entities.ts until Wave 125e removes ThreadGroupDialog caller
 5abcd473f3	take	Ported bare PR number target resolution and unlink test
 34e59d77a9	take	Ported bare Windows prose file paths preserving changeRequest href resolution and without Wave 125e homeDirectory
+79b50ac5c9	take	Ported mobile hold-to-record video with expo-camera@58.0.15 patch, +6 mobile i18n keys, captureMedia test fix, and BranchToolbar duplicate atom cleanup from #4202; omitted 12 mobile-nitro files

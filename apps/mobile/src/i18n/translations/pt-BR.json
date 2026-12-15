@@ -16713,5 +16713,11 @@
   "9aea90dd2673afd1": "Ajustar a altura da saída do comando",
   "a97a2bca7216d622": "Abrir aprovação",
   "820ab9da43259b4a": "Abrir pergunta",
-  "5ca008b1629ffacb": ["Pull requests: ", ["count"]]
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
+  "f18e7c514079a1a3": "Toque para tirar uma foto ou mantenha pressionado para gravar um vídeo com som",
+  "48a6fa34da982072": "Permita o acesso ao microfone nos ajustes para gravar vídeos com som.",
+  "d6515e16e908a762": "Tirar foto ou gravar vídeo",
+  "140118abcfb24271": "Gravando vídeo",
+  "551ac50634a4b00e": "Gravar vídeo",
+  "3191668c53a48a74": "Parar de gravar vídeo"
 }

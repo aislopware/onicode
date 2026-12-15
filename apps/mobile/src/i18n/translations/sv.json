@@ -16582,5 +16582,11 @@
   "9aea90dd2673afd1": "Ändra höjd på kommandots utdata",
   "a97a2bca7216d622": "Öppna godkännande",
   "820ab9da43259b4a": "Öppna fråga",
-  "5ca008b1629ffacb": ["Pull requests: ", ["count"]]
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
+  "f18e7c514079a1a3": "Tryck för att ta ett foto eller håll inne för att spela in video med ljud",
+  "48a6fa34da982072": "Tillåt åtkomst till mikrofonen i inställningarna för att spela in video med ljud.",
+  "d6515e16e908a762": "Ta foto eller spela in video",
+  "140118abcfb24271": "Spelar in video",
+  "551ac50634a4b00e": "Spela in video",
+  "3191668c53a48a74": "Stoppa videoinspelning"
 }

@@ -16491,5 +16491,11 @@
   "9aea90dd2673afd1": "Resize command output",
   "a97a2bca7216d622": "Open approval",
   "820ab9da43259b4a": "Open question",
-  "5ca008b1629ffacb": ["Pull requests: ", ["count"]]
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
+  "f18e7c514079a1a3": "Tap for a photo or hold to record video with sound",
+  "48a6fa34da982072": "Allow microphone access in Settings to record video with sound.",
+  "d6515e16e908a762": "Take Photo or Video",
+  "140118abcfb24271": "Recording video",
+  "551ac50634a4b00e": "Record video",
+  "3191668c53a48a74": "Stop recording video"
 }

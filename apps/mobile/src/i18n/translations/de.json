@@ -16740,5 +16740,11 @@
   "9aea90dd2673afd1": "Höhe der Befehlsausgabe ändern",
   "a97a2bca7216d622": "Genehmigung öffnen",
   "820ab9da43259b4a": "Frage öffnen",
-  "5ca008b1629ffacb": ["Pull Requests: ", ["count"]]
+  "5ca008b1629ffacb": ["Pull Requests: ", ["count"]],
+  "f18e7c514079a1a3": "Für ein Foto tippen oder für ein Video mit Ton gedrückt halten",
+  "48a6fa34da982072": "Erlaube in den Einstellungen den Mikrofonzugriff, um Videos mit Ton aufzunehmen.",
+  "d6515e16e908a762": "Foto oder Video aufnehmen",
+  "140118abcfb24271": "Videoaufnahme läuft",
+  "551ac50634a4b00e": "Video aufnehmen",
+  "3191668c53a48a74": "Videoaufnahme beenden"
 }

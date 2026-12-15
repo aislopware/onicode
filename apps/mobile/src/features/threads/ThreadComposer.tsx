@@ -1201,7 +1201,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               <ComposerAttachmentButton
                 size={usesLargeControls ? "large" : "regular"}
                 disabled={isSubmissionLocked}
-                supportsFiles={props.serverConfig !== null}
+                supportsFiles={
+                  props.serverConfig?.environment.capabilities.fileAttachments !== undefined
+                }
                 // Another attachment changes what a held send would carry.
                 onPickMedia={(source) => {
                   nativeImageSubmit.cancel();

@@ -18083,5 +18083,11 @@
   "9aea90dd2673afd1": "Zmień wysokość danych wyjściowych polecenia",
   "a97a2bca7216d622": "Otwórz zatwierdzenie",
   "820ab9da43259b4a": "Otwórz pytanie",
-  "5ca008b1629ffacb": ["Pull requesty: ", ["count"]]
+  "5ca008b1629ffacb": ["Pull requesty: ", ["count"]],
+  "f18e7c514079a1a3": "Stuknij, aby zrobić zdjęcie, lub przytrzymaj, aby nagrać film z dźwiękiem",
+  "48a6fa34da982072": "Aby nagrywać filmy z dźwiękiem, zezwól na dostęp do mikrofonu w ustawieniach.",
+  "d6515e16e908a762": "Zrób zdjęcie lub nagraj film",
+  "140118abcfb24271": "Nagrywanie wideo",
+  "551ac50634a4b00e": "Nagraj wideo",
+  "3191668c53a48a74": "Zatrzymaj nagrywanie wideo"
 }
