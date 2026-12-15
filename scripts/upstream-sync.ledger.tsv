@@ -9990,3 +9990,4 @@ b05d39e242	take	fix(mobile): underline plain inline links in chat markdown (#543
 9a3ffa633c	skip	Removed apps/mobile-nitro surface
 78d4da89f1	take	fix(web): show the full thread group name on hover when it's cut off (#56474)
 d35f69820a	take	Ported second Codex websocket interruption recovery preserving collabAgentToolCall and appContextDelivered
+de6a73ad43	take	fix(shared): preview Nushell and CUE attachments as text on Linux (#56782)
