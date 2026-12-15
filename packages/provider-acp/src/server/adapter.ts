@@ -16948,10 +16948,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
                 if (
                   trackSteer &&
-                  flavor.declinesSteerWhileWaitingForUser === true &&
-                  [...(yield* Ref.get(pendingRuntimeRequests)).values()].some(
-                    (pending) => pending.sessionId === context.nativeThreadId,
-                  )
+                  (agentRequests.size > 0 ||
+                    [...(yield* Ref.get(pendingRuntimeRequests)).values()].some(
+                      (pending) => pending.sessionId === context.nativeThreadId,
+                    ))
                 ) {
                   return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                     driver,
@@ -17001,10 +17001,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     }
                     if (
                       trackSteer &&
-                      flavor.declinesSteerWhileWaitingForUser === true &&
-                      [...(yield* Ref.get(pendingRuntimeRequests)).values()].some(
-                        (pending) => pending.sessionId === context.nativeThreadId,
-                      )
+                      (agentRequests.size > 0 ||
+                        [...(yield* Ref.get(pendingRuntimeRequests)).values()].some(
+                          (pending) => pending.sessionId === context.nativeThreadId,
+                        ))
                     ) {
                       return { _tag: "Declined" as const };
                     }
@@ -18679,7 +18679,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               effect.pipe(
                 Effect.mapError((cause) =>
                   cause._tag === "ProviderAdapterSteerRunUnsupportedError" ||
-                  // Onicode's steering.declines (Grok `$skill`) sends the message as the next turn.
+                  // Onicode's steering.declines (Grok `$skill`) and waiting user prompts send the message as the next turn.
                   cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({

@@ -9411,3 +9411,4 @@ cf5f2d06ae	take	Adapted restartBlocksAutoSettlement to preserve getCrashContinua
 f1f0161e49	take	Adapted sidebar update pill retry gate for single-channel desktop Onicode
 2f73d373b8	take	Ported Antigravity Gemini -h base-rate pricing preserving USAGE_CACHE_SQLITE_FILE_NAME
 51832b47d5	skip	Removed surface: apps/marketing is absent from Onicode
+a6548bca90	take	Ported Antigravity ask_question label & turn-fold fixes and broadened ACP steer-decline to include agentRequests across flavors while preserving Onicode two-point per-session checks
