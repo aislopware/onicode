@@ -818,13 +818,12 @@ function markdownExcerpt(
   if (text.length <= LINK_EXCERPT_LENGTH) {
     return { excerpt: text, direction: markdownProseDirection(shown) };
   }
-  let end = LINK_EXCERPT_LENGTH - 1;
-  // Never end on a lone high surrogate.
-  const last = text.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  // Cut on a whole grapheme, so a flag or joined emoji at the cut is not left in half.
+  const end = graphemeFloor(text, LINK_EXCERPT_LENGTH - 1);
+  const kept = trimCutPrefix(text.slice(0, end), text.slice(end));
   return {
-    excerpt: `${text.slice(0, end).trimEnd()}…`,
-    direction: markdownProseDirection(shown.slice(0, end)),
+    excerpt: `${kept}…`,
+    direction: markdownProseDirection(shown.slice(0, kept.length)),
   };
 }
 
