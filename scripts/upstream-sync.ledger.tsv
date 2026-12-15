@@ -9950,3 +9950,4 @@ d52358c64f	take	fix(markdown): file links in folders named with $ stay clickable
 8525bd89d9	take	fix(web): keep Mermaid source visible while diagrams load (#56497)
 493708a5f3	take	perf(server): avoid repeated node scans when rewinding long threads (#56471)
 f0f5cc9a3f	take	Ported POSIX backslash markdown image baseDir preserving withMarkdownDefinitions and omitting removed mobile-nitro
+e536901279	skip	Removed GuestPage hosted share surface (GuestPage.tsx absent)
