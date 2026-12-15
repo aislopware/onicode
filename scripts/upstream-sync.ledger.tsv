@@ -9179,3 +9179,4 @@ e10e6d3f8f	take	kept comment alongside new side-chat RTL tooltip mock
 b9cf6132ed	take	omitted removed CloudEnvironmentConnectList.tsx and T3 Connect node block in EnvironmentsMap.tsx
 3e5c575acc	take	omitted unsupported httpStatus on ConnectionTransientError; preserved Onicode isMissingLocalFileUploadError, localized msg strings, and cause chaining; fixed thread-outbox-model import and duplicate fileExists in attachmentUpload.test.ts
 29ef2e201d	take	fix(server): don't save stale revisions when marking PR files viewed (#54854)
+60ba45b13e	take	fix(web): right-to-left EPUB chapter titles read right to left in the chapter list (#54856)
