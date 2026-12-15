@@ -512,32 +512,6 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
   return [header, ...selected].join("\n\n");
 }
 
-function withReplySources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
-  if (
-    item.type !== "user_message" ||
-    !item.context?.records.some((record) => record.kind === "response")
-  )
-    return item;
-
-  const referenced = new Set(
-    collectComposerContextReferences(item.text)
-      .filter((ref) => ref.kind === "response")
-      .map((ref) => ref.contextId),
-  );
-  let text = item.text;
-  for (const record of item.context.records) {
-    if (record.kind !== "response" || !("citation" in record) || !referenced.has(record.contextId))
-      continue;
-    const { threadId, environmentId } = record.citation;
-    const source = JSON.stringify({ threadId, environmentId, itemId: record.itemId })
-      .replaceAll("&", "\\u0026")
-      .replaceAll("<", "\\u003c")
-      .replaceAll(">", "\\u003e");
-    text += `\n[Reply ${record.contextId}: oni.threads.read(${source})]`;
-  }
-  return text === item.text ? item : { ...item, text };
-}
-
 const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffService.layer")(
   function* () {
     const observe = yield* HistoryReads.HistoryReads;
