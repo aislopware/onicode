@@ -10029,3 +10029,4 @@ b9368d147a	take	Ported onicode mcp url CLI command adapted to Onicode PublicAcce
 73accd3c59	take	Ported useSideChatParentId avoiding non-lineage citation re-renders (assistantCitationNavigation.test.ts arrives with 126-130)
 01e93d1221	take	Ported Go test and log terminal links
 9422b58c8e	take	Ported Escape selection/stop separation preserving isImeKeyDown
+5799114a4f	take	fix(shared): preview C++ sources with .cxx, .hh and template extensions as text (#56896)
