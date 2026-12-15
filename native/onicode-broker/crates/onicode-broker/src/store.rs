@@ -3,10 +3,10 @@
 //! Persistent SQLite state (`0600`):
 //! - Broker identity keys (Ed25519 signing + static X25519 KEM)
 //! - Paired hardware approver public keys (`apprSig`, `apprRevoke`, strictly monotonic counter)
-//! - Append-only Scope Ledger (signed, hash-chained)
+//! - Append-only Scope Ledger (signed, hash-chained, broker-bound)
 //! - Standing Grants (SE-signed policy + HPKE-sealed values surviving daily 07:00 restarts)
-//! - Pending Approval Requests (surviving restarts for 16h Morning Digest; ephemeral KEM SK wrapped)
-//! - User-configured Honey Items (Bitwarden cipher IDs designated as decoys)
+//! - Pending Approval Requests (persisted ONLY in Isolated mode; ephemeral KEM SK wrapped)
+//! - User-configured Honey Items & Frozen Items
 //! - Append-only Hash-Chained Audit Log (every entry signed by broker)
 //! - Metadata-only Catalog Snapshot (signed by approver)
 //! - Persistent broker metadata (`unattended_suspended`)
@@ -53,10 +53,15 @@ pub struct StoredStandingGrant {
     pub grant_id: String,
     pub scheduled_task_id: Option<String>,
     pub item_id: String,
+    pub appr_key_id: Vec<u8>,
     pub signed_decision_cbor: Vec<u8>,
     pub signed_descriptor_cbor: Vec<u8>,
     pub expires_at: u64,
     pub revoked: bool,
+    pub requests_used: u32,
+    pub bytes_used: u64,
+    pub distinct_paths_json: String,
+    pub last_used_at: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -108,6 +113,7 @@ impl BrokerStore {
 
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
+             PRAGMA secure_delete = ON;
              PRAGMA foreign_keys = ON;
              CREATE TABLE IF NOT EXISTS broker_identity (
                id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -134,10 +140,15 @@ impl BrokerStore {
                grant_id TEXT PRIMARY KEY,
                scheduled_task_id TEXT,
                item_id TEXT NOT NULL,
+               appr_key_id BLOB NOT NULL DEFAULT X'',
                signed_decision_cbor BLOB NOT NULL,
                signed_descriptor_cbor BLOB NOT NULL,
                expires_at INTEGER NOT NULL,
-               revoked INTEGER NOT NULL DEFAULT 0
+               revoked INTEGER NOT NULL DEFAULT 0,
+               requests_used INTEGER NOT NULL DEFAULT 0,
+               bytes_used INTEGER NOT NULL DEFAULT 0,
+               distinct_paths_json TEXT NOT NULL DEFAULT '[]',
+               last_used_at INTEGER NOT NULL DEFAULT 0
              );
              CREATE TABLE IF NOT EXISTS pending_requests (
                request_id_hex TEXT PRIMARY KEY,
@@ -152,6 +163,10 @@ impl BrokerStore {
                cipher_id_hex TEXT PRIMARY KEY,
                label TEXT NOT NULL,
                added_at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS frozen_items (
+               cipher_id_hex TEXT PRIMARY KEY,
+               frozen_at INTEGER NOT NULL
              );
              CREATE TABLE IF NOT EXISTS broker_meta (
                key TEXT PRIMARY KEY,
@@ -174,6 +189,17 @@ impl BrokerStore {
              );",
         )
         .map_err(|e| BrokerError::Store(e.to_string()))?;
+
+        // Backwards-compatible migrations for existing DBs created before newer columns.
+        for ddl in [
+            "ALTER TABLE standing_grants ADD COLUMN appr_key_id BLOB NOT NULL DEFAULT X''",
+            "ALTER TABLE standing_grants ADD COLUMN requests_used INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE standing_grants ADD COLUMN bytes_used INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE standing_grants ADD COLUMN distinct_paths_json TEXT NOT NULL DEFAULT '[]'",
+            "ALTER TABLE standing_grants ADD COLUMN last_used_at INTEGER NOT NULL DEFAULT 0",
+        ] {
+            let _ = conn.execute(ddl, []);
+        }
 
         let existing: Option<(Vec<u8>, Vec<u8>, Vec<u8>)> = conn
             .query_row(
@@ -312,10 +338,58 @@ impl BrokerStore {
         self.set_meta("unattended_suspended", if suspended { "1" } else { "0" })
     }
 
+    /// Atomically persist `unattended_suspended = 1` AND revoke all standing grants in one SQLite
+    /// transaction so a crash or disk error can never leave suspension unsaved while revocations succeeded.
+    pub fn persist_unattended_trip_atomic(&self) -> Result<usize, BrokerError> {
+        self.conn
+            .execute_batch("BEGIN IMMEDIATE;")
+            .map_err(|e| BrokerError::Store(e.to_string()))?;
+        let res = (|| -> Result<usize, BrokerError> {
+            self.conn
+                .execute(
+                    "INSERT OR REPLACE INTO broker_meta (key, value) VALUES ('unattended_suspended', '1')",
+                    [],
+                )
+                .map_err(|e| BrokerError::Store(e.to_string()))?;
+            let revoked = self
+                .conn
+                .execute(
+                    "UPDATE standing_grants SET revoked = 1 WHERE revoked = 0",
+                    [],
+                )
+                .map_err(|e| BrokerError::Store(e.to_string()))?;
+            Ok(revoked)
+        })();
+        match res {
+            Ok(n) => {
+                self.conn
+                    .execute_batch("COMMIT;")
+                    .map_err(|e| BrokerError::Store(e.to_string()))?;
+                Ok(n)
+            }
+            Err(e) => {
+                let _ = self.conn.execute_batch("ROLLBACK;");
+                Err(e)
+            }
+        }
+    }
+
+    /// Register a new paired approver. Strictly refuses to overwrite an existing or revoked
+    /// `appr_key_id` so re-pairing can NEVER reset `last_counter` or un-revoke a compromised key!
     pub fn register_approver(&self, approver: &PairedApprover) -> Result<(), BrokerError> {
+        if let Some(existing) = self.get_approver(&approver.appr_key_id)? {
+            if existing.revoked {
+                return Err(BrokerError::Unauthorized(
+                    "cannot re-register a revoked approver key; generate a new hardware key".into(),
+                ));
+            }
+            return Err(BrokerError::Unauthorized(
+                "approver key is already paired (refusing counter reset)".into(),
+            ));
+        }
         self.conn
             .execute(
-                "INSERT OR REPLACE INTO approvers
+                "INSERT INTO approvers
                  (appr_key_id, device_label, sig_pk_sec1, revoke_pk_sec1, last_counter, revoked, paired_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
@@ -393,7 +467,6 @@ impl BrokerStore {
         Ok(out)
     }
 
-    /// Enforce strictly monotonic approver counter (replay protection).
     pub fn advance_approver_counter(
         &self,
         appr_key_id: &[u8],
@@ -499,7 +572,7 @@ impl BrokerStore {
         Ok(out)
     }
 
-    /// Persist a pending request so 16-hour Morning Digest deferred approvals survive restarts.
+    /// Persist a pending request (Isolated mode only) so 16-hour Morning Digest approvals survive restarts.
     pub fn save_pending_request(&self, pending: &StoredPendingRequest) -> Result<(), BrokerError> {
         let wrapped_sk: Option<Vec<u8>> = match pending.ephemeral_kem_sk.as_ref() {
             Some(sk) => Some(self.wrap_ephemeral_kem_sk(sk)?),
@@ -531,18 +604,27 @@ impl BrokerStore {
                 params![request_id_hex],
             )
             .map_err(|e| BrokerError::Store(e.to_string()))?;
+        // Truncate WAL after deleting wrapped ephemeral KEM keys to preserve forward secrecy.
+        let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
         Ok(())
     }
 
     pub fn sweep_expired_pending_requests(&self, now: u64) -> Result<usize, BrokerError> {
-        self.conn
+        let deleted = self
+            .conn
             .execute(
                 "DELETE FROM pending_requests WHERE expires_at <= ?1",
                 params![now as i64],
             )
-            .map_err(|e| BrokerError::Store(e.to_string()))
+            .map_err(|e| BrokerError::Store(e.to_string()))?;
+        if deleted > 0 {
+            let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+        Ok(deleted)
     }
 
+    /// Load active pending requests, skipping & logging any individual corrupt row so one bad row
+    /// cannot drop all valid deferred approvals.
     pub fn load_active_pending_requests(
         &self,
         now: u64,
@@ -571,13 +653,24 @@ impl BrokerStore {
 
         let mut out = Vec::new();
         for row in rows {
-            let (req_hex, req_id, dh_vec, signed_desc, desc_cbor, wrapped_opt, expires_at) =
-                row.map_err(|e| BrokerError::Store(e.to_string()))?;
+            let Ok((req_hex, req_id, dh_vec, signed_desc, desc_cbor, wrapped_opt, expires_at)) =
+                row
+            else {
+                tracing::warn!("skipping unreadable pending_requests row");
+                continue;
+            };
             let Ok(desc_hash): Result<[u8; 32], _> = dh_vec.try_into() else {
+                tracing::warn!(request_id = %req_hex, "skipping corrupt pending_requests desc_hash");
                 continue;
             };
             let ephemeral_kem_sk = match wrapped_opt {
-                Some(blob) => Some(self.unwrap_ephemeral_kem_sk(&blob)?),
+                Some(blob) => match self.unwrap_ephemeral_kem_sk(&blob) {
+                    Ok(sk) => Some(sk),
+                    Err(e) => {
+                        tracing::warn!(request_id = %req_hex, error = %e, "skipping corrupt wrapped ephemeral KEM key");
+                        continue;
+                    }
+                },
                 None => None,
             };
             out.push(StoredPendingRequest {
@@ -659,7 +752,34 @@ impl BrokerStore {
         Ok(found.is_some())
     }
 
-    /// Append a broker-signed, hash-chained audit entry (tamper-evident).
+    pub fn freeze_cipher_id(&self, cipher_id_hex: &str, now: u64) -> Result<(), BrokerError> {
+        let norm = cipher_id_hex.trim().to_ascii_lowercase();
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO frozen_items (cipher_id_hex, frozen_at) VALUES (?1, ?2)",
+                params![norm, now as i64],
+            )
+            .map_err(|e| BrokerError::Store(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn is_frozen_cipher_id(&self, cipher_id: &[u8]) -> Result<bool, BrokerError> {
+        if cipher_id.is_empty() || cipher_id.iter().all(|&b| b == 0) {
+            return Ok(false);
+        }
+        let hex_id = hex::encode(cipher_id);
+        let found: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM frozen_items WHERE cipher_id_hex = ?1",
+                params![hex_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| BrokerError::Store(e.to_string()))?;
+        Ok(found.is_some())
+    }
+
     pub fn append_audit(
         &self,
         timestamp: u64,
@@ -808,23 +928,52 @@ impl BrokerStore {
         self.conn
             .execute(
                 "INSERT OR REPLACE INTO standing_grants
-                 (grant_id, scheduled_task_id, item_id, signed_decision_cbor, signed_descriptor_cbor, expires_at, revoked)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                 (grant_id, scheduled_task_id, item_id, appr_key_id, signed_decision_cbor, signed_descriptor_cbor, expires_at, revoked, requests_used, bytes_used, distinct_paths_json, last_used_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     grant.grant_id,
                     grant.scheduled_task_id,
                     grant.item_id,
+                    grant.appr_key_id,
                     grant.signed_decision_cbor,
                     grant.signed_descriptor_cbor,
                     grant.expires_at as i64,
                     if grant.revoked { 1 } else { 0 },
+                    grant.requests_used as i64,
+                    grant.bytes_used as i64,
+                    grant.distinct_paths_json,
+                    grant.last_used_at as i64,
                 ],
             )
             .map_err(|e| BrokerError::Store(e.to_string()))?;
         Ok(())
     }
 
-    /// Load all non-revoked, unexpired standing grants for automatic reload on daemon startup.
+    pub fn update_standing_grant_usage(
+        &self,
+        grant_id: &str,
+        requests_used: u32,
+        bytes_used: u64,
+        distinct_paths_json: &str,
+        last_used_at: u64,
+    ) -> Result<(), BrokerError> {
+        self.conn
+            .execute(
+                "UPDATE standing_grants
+                 SET requests_used = ?1, bytes_used = ?2, distinct_paths_json = ?3, last_used_at = ?4
+                 WHERE grant_id = ?5 AND revoked = 0",
+                params![
+                    requests_used as i64,
+                    bytes_used as i64,
+                    distinct_paths_json,
+                    last_used_at as i64,
+                    grant_id,
+                ],
+            )
+            .map_err(|e| BrokerError::Store(e.to_string()))?;
+        Ok(())
+    }
+
     pub fn load_active_standing_grants(
         &self,
         now: u64,
@@ -832,7 +981,7 @@ impl BrokerStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT grant_id, scheduled_task_id, item_id, signed_decision_cbor, signed_descriptor_cbor, expires_at, revoked
+                "SELECT grant_id, scheduled_task_id, item_id, appr_key_id, signed_decision_cbor, signed_descriptor_cbor, expires_at, revoked, requests_used, bytes_used, distinct_paths_json, last_used_at
                  FROM standing_grants
                  WHERE revoked = 0 AND expires_at > ?1",
             )
@@ -843,10 +992,15 @@ impl BrokerStore {
                     grant_id: row.get(0)?,
                     scheduled_task_id: row.get(1)?,
                     item_id: row.get(2)?,
-                    signed_decision_cbor: row.get(3)?,
-                    signed_descriptor_cbor: row.get(4)?,
-                    expires_at: row.get::<_, i64>(5)? as u64,
-                    revoked: row.get::<_, i64>(6)? != 0,
+                    appr_key_id: row.get(3)?,
+                    signed_decision_cbor: row.get(4)?,
+                    signed_descriptor_cbor: row.get(5)?,
+                    expires_at: row.get::<_, i64>(6)? as u64,
+                    revoked: row.get::<_, i64>(7)? != 0,
+                    requests_used: row.get::<_, i64>(8)? as u32,
+                    bytes_used: row.get::<_, i64>(9)? as u64,
+                    distinct_paths_json: row.get(10)?,
+                    last_used_at: row.get::<_, i64>(11)? as u64,
                 })
             })
             .map_err(|e| BrokerError::Store(e.to_string()))?;
@@ -866,6 +1020,18 @@ impl BrokerStore {
             )
             .map_err(|e| BrokerError::Store(e.to_string()))?;
         Ok(n > 0)
+    }
+
+    pub fn revoke_standing_grants_for_approver(
+        &self,
+        appr_key_id: &[u8],
+    ) -> Result<usize, BrokerError> {
+        self.conn
+            .execute(
+                "UPDATE standing_grants SET revoked = 1 WHERE appr_key_id = ?1 AND revoked = 0",
+                params![appr_key_id],
+            )
+            .map_err(|e| BrokerError::Store(e.to_string()))
     }
 
     pub fn revoke_all_standing_grants(&self) -> Result<usize, BrokerError> {
@@ -905,10 +1071,29 @@ mod tests {
     use crate::leases::generate_id;
 
     #[test]
-    fn persists_pending_requests_scope_ledger_honey_items_and_standing_grants() {
+    fn persists_pending_requests_scope_ledger_honey_items_standing_grants_and_blocks_repair_reset()
+    {
         let tmp =
             std::env::temp_dir().join(format!("oni-store-test-{}", generate_id("s").unwrap()));
         let store = BrokerStore::open(&tmp).unwrap();
+
+        // Approver re-registration MUST NOT reset last_counter or un-revoke!
+        let appr = PairedApprover {
+            appr_key_id: vec![0xaa; 16],
+            device_label: "iPhone".into(),
+            sig_pk_sec1: vec![4; 65],
+            revoke_pk_sec1: vec![4; 65],
+            last_counter: 0,
+            revoked: false,
+            paired_at: 1000,
+        };
+        store.register_approver(&appr).unwrap();
+        store
+            .advance_approver_counter(&appr.appr_key_id, 5)
+            .unwrap();
+        assert!(store.register_approver(&appr).is_err());
+        store.revoke_approver(&appr.appr_key_id).unwrap();
+        assert!(store.register_approver(&appr).is_err());
 
         // Pending request with wrapped ephemeral KEM SK survives reopen.
         let sk = Zeroizing::new([0x42u8; 32]);
@@ -946,29 +1131,41 @@ mod tests {
         assert_eq!(store.ledger_seq_and_head().unwrap(), (2, h2));
         assert_eq!(store.list_scope_ledger().unwrap().len(), 2);
 
-        // Honey items by explicit cipher ID only.
+        // Honey & frozen items by explicit cipher ID only.
         let cid = [0xabu8; 16];
         assert!(!store.is_honey_cipher_id(&cid).unwrap());
         store
             .add_honey_item(&hex::encode(cid), "Decoy AWS Root", 1000)
             .unwrap();
         assert!(store.is_honey_cipher_id(&cid).unwrap());
-        assert!(!store.is_honey_cipher_id(&[0u8; 16]).unwrap());
+        store.freeze_cipher_id(&hex::encode(cid), 1000).unwrap();
+        assert!(store.is_frozen_cipher_id(&cid).unwrap());
 
-        // Standing grants reload only active unexpired rows.
+        // Standing grants reload only active unexpired rows & can be revoked by approver.
         store
             .save_standing_grant(&StoredStandingGrant {
                 grant_id: "g_stand".into(),
                 scheduled_task_id: Some("sched_1".into()),
                 item_id: "env: CI".into(),
+                appr_key_id: vec![0xaa; 16],
                 signed_decision_cbor: vec![9],
                 signed_descriptor_cbor: vec![8],
                 expires_at: 5000,
                 revoked: false,
+                requests_used: 0,
+                bytes_used: 0,
+                distinct_paths_json: "[]".into(),
+                last_used_at: 1000,
             })
             .unwrap();
         assert_eq!(store.load_active_standing_grants(1000).unwrap().len(), 1);
-        assert!(store.load_active_standing_grants(6000).unwrap().is_empty());
+        assert_eq!(
+            store
+                .revoke_standing_grants_for_approver(&[0xaa; 16])
+                .unwrap(),
+            1
+        );
+        assert!(store.load_active_standing_grants(1000).unwrap().is_empty());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -229,11 +229,12 @@ pub fn verify_signed_admin_action(
     Ok(payload)
 }
 
-/// Verify an approver-signed Scope Ledger entry (`TAG_LEDGER`).
+/// Verify an approver-signed Scope Ledger entry (`TAG_LEDGER`), bound to `expected_broker_id`.
 /// `key_role == 1` (`apprRevoke`) is ONLY permitted for tightening ops (`Unpin`, `Freeze`, `RevokeAll`).
 pub fn verify_signed_ledger_entry(
     sig_vk: &P256VerifyingKey,
     revoke_vk: &P256VerifyingKey,
+    expected_broker_id: &[u8; 16],
     signed: &SignedLedgerEntry,
 ) -> ProtoResult<(LedgerEntry, [u8; 32])> {
     let entry: LedgerEntry = decode_canonical(&signed.entry_cbor)?;
@@ -242,6 +243,11 @@ pub fn verify_signed_ledger_entry(
             expected: TAG_LEDGER,
             actual: entry.tag,
         });
+    }
+    if entry.broker_id.as_slice() != expected_broker_id.as_slice() {
+        return Err(ProtoError::InvalidField(
+            "ledger entry broker_id mismatch".into(),
+        ));
     }
     let vk = match signed.key_role {
         0 => sig_vk,
@@ -477,6 +483,12 @@ pub fn verify_narrowing(descriptor: &Descriptor, narrowed: &NarrowedPolicy) -> P
                     .path_globs
                     .iter()
                     .all(|ng| dr.path_globs.iter().any(|dg| dg == ng || dg == "/**"))
+                && (dr.ssh_host_key_sha256.is_empty()
+                    || (!nr.ssh_host_key_sha256.is_empty()
+                        && nr
+                            .ssh_host_key_sha256
+                            .iter()
+                            .all(|fp| dr.ssh_host_key_sha256.contains(fp))))
         });
         if matching.is_none() {
             return Err(ProtoError::NarrowingViolation(format!(
@@ -527,6 +539,7 @@ mod tests {
                 template: "cloudflare".into(),
                 tier: 1,
                 allow_private_ip: false,
+                ssh_host_key_sha256: vec![],
             }],
             lifetime: LifetimeSpec {
                 mode: 1,

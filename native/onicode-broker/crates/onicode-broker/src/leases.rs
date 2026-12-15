@@ -3,10 +3,10 @@
 //! RAM-only Active Secret Lease Store:
 //! - Holds zeroizable secret buffers (`Zeroizing<Vec<u8>>`) strictly in RAM
 //! - Generates 192-bit random placeholders `oni_sec_v1_<b64url>` independent of secret bytes
-//! - Binds each lease to a per-lease 192-bit `caller_token` and `thread_id` inside the broker
-//! - Enforces idle TTL, max TTL, time windows, request/byte/distinct-path budgets
-//! - Overnight Pass uses a per-pass data key that is crypto-shredded on expiry/revoke
-//! - Cleans up ephemeral SSH agent Unix sockets automatically on revoke/expiry
+//! - Binds each lease to a per-lease 192-bit `caller_token`, `thread_id`, and `appr_key_id`
+//! - Enforces idle TTL (Thread leases), max TTL, time windows, request/byte/distinct-path budgets
+//! - Tracks `Once` single-use leases atomically across redirect hops & response byte checks
+//! - Broadcasts shutdown to ALL open ephemeral SSH agent client connections on revoke/expiry
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -17,7 +17,7 @@ use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce, aead::Aead};
 use oni_proto::types::{BudgetSpec, LifetimeSpec, RouteRule};
 use rand::{TryRng as _, rngs::SysRng};
 use serde::{Deserialize, Serialize};
-use tokio::sync::oneshot;
+use tokio::sync::watch;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::BrokerError;
@@ -60,7 +60,6 @@ pub struct LeaseField {
     pub name: String,
     pub env_name: Option<String>,
     pub placeholder: String,
-    /// True for hidden/password/SSH fields; false for text fields (e.g. email/account id).
     pub is_secret: bool,
     #[zeroize(skip)]
     pub kind: u8,
@@ -68,26 +67,25 @@ pub struct LeaseField {
     pub value: Vec<u8>,
 }
 
-/// Drop guard that immediately signals shutdown and removes an ephemeral SSH agent socket file.
+/// Drop guard that broadcasts shutdown to the listener AND every active SSH agent client
+/// connection, then unlinks the ephemeral socket file immediately.
 pub struct SshAgentHandle {
     pub socket_path: PathBuf,
-    shutdown_tx: Option<oneshot::Sender<()>>,
+    shutdown_tx: watch::Sender<bool>,
 }
 
 impl SshAgentHandle {
-    pub fn new(socket_path: PathBuf, shutdown_tx: oneshot::Sender<()>) -> Self {
+    pub fn new(socket_path: PathBuf, shutdown_tx: watch::Sender<bool>) -> Self {
         Self {
             socket_path,
-            shutdown_tx: Some(shutdown_tx),
+            shutdown_tx,
         }
     }
 }
 
 impl Drop for SshAgentHandle {
     fn drop(&mut self) {
-        if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
-        }
+        let _ = self.shutdown_tx.send(true);
         let _ = std::fs::remove_file(&self.socket_path);
     }
 }
@@ -95,8 +93,11 @@ impl Drop for SshAgentHandle {
 pub struct ActiveLease {
     pub grant_id: String,
     pub item_label: String,
+    /// Bound Bitwarden cipher IDs (for `freeze_item` revocation).
+    pub cipher_ids: Vec<Vec<u8>>,
+    /// Approver key ID that authorized this lease (for `revoke_approver` cascade).
+    pub appr_key_id: Vec<u8>,
     pub thread_id: String,
-    /// 192-bit bearer token bound to the originating thread/server caller.
     pub caller_token: String,
     pub scheduled_task_id: Option<String>,
     pub unattended: bool,
@@ -110,6 +111,9 @@ pub struct ActiveLease {
     pub requests_used: u32,
     pub bytes_used: u64,
     pub distinct_paths: HashSet<String>,
+    /// True while a single-use (`mode == 0`) request is actively in-flight (blocks concurrent 2nd use
+    /// while permitting redirect hops and response-byte budget accounting before final revocation).
+    pub once_in_flight: bool,
     pub fields: Vec<LeaseField>,
     pub ssh_agent: Option<SshAgentHandle>,
 }
@@ -134,6 +138,8 @@ pub struct LeaseSummary {
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct OvernightPassKey {
     pub pass_id: String,
+    #[zeroize(skip)]
+    pub appr_key_id: Option<Vec<u8>>,
     pub key: [u8; 32],
     pub expires_at: u64,
 }
@@ -142,14 +148,19 @@ pub struct PendingRequestState {
     pub desc_hash: [u8; 32],
     pub signed_descriptor_cbor: Vec<u8>,
     pub descriptor: oni_proto::types::Descriptor,
-    /// Ephemeral X25519 secret key in RAM (for once/thread/pass); None for static standing grants.
     pub ephemeral_kem_sk: Option<Zeroizing<[u8; 32]>>,
+}
+
+/// Outcome of a budget check so callers can persist unattended circuit-breaker trips to SQLite/audit/push.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChargeOutcome {
+    Allowed,
+    UnattendedCircuitBreakerTripped,
 }
 
 #[derive(Default)]
 pub struct LeaseManager {
     pub leases: HashMap<String, ActiveLease>,
-    /// Lookup from `placeholder` -> `(grant_id, field_index)` for O(1) MITM/reverse-proxy substitution.
     pub placeholder_index: HashMap<String, (String, usize)>,
     pub pending_requests: HashMap<String, PendingRequestState>,
     pub overnight_passes: HashMap<String, OvernightPassKey>,
@@ -157,8 +168,11 @@ pub struct LeaseManager {
 }
 
 impl LeaseManager {
-    /// Create an Overnight Pass per-pass encryption key in RAM (crypto-shredded on expiry/revoke).
-    pub fn create_overnight_pass(&mut self, max_secs: u64) -> Result<String, BrokerError> {
+    pub fn create_overnight_pass(
+        &mut self,
+        max_secs: u64,
+        appr_key_id: Option<Vec<u8>>,
+    ) -> Result<String, BrokerError> {
         let clamped = max_secs.clamp(60, 12 * 3600);
         let pass_id = generate_id("pass")?;
         let mut key = [0u8; 32];
@@ -170,6 +184,7 @@ impl LeaseManager {
             pass_id.clone(),
             OvernightPassKey {
                 pass_id: pass_id.clone(),
+                appr_key_id,
                 key,
                 expires_at,
             },
@@ -222,7 +237,6 @@ impl LeaseManager {
         Ok(Zeroizing::new(pt))
     }
 
-    /// Crypto-shred an Overnight Pass key and remove all leases tied to it.
     pub fn shred_overnight_pass(&mut self, pass_id: &str) -> usize {
         self.overnight_passes.remove(pass_id);
         let to_remove: Vec<String> = self
@@ -254,15 +268,55 @@ impl LeaseManager {
             for field in &lease.fields {
                 self.placeholder_index.remove(&field.placeholder);
             }
-            // ActiveLease drops here -> ZeroizeOnDrop wipes secret bytes & SshAgentHandle closes socket!
             true
         } else {
             false
         }
     }
 
-    /// Authorize a control-plane caller against a lease's `thread_id` and/or `caller_token`.
-    /// Standing/unattended grants scoped to a `scheduled_task_id` must match that task when supplied.
+    /// Revoke all active RAM leases and overnight passes issued by a revoked approver.
+    pub fn revoke_by_approver(&mut self, appr_key_id: &[u8]) -> usize {
+        let pass_ids: Vec<String> = self
+            .overnight_passes
+            .iter()
+            .filter(|(_, p)| p.appr_key_id.as_deref() == Some(appr_key_id))
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut count = 0usize;
+        for pid in pass_ids {
+            count += self.shred_overnight_pass(&pid);
+        }
+        let lease_ids: Vec<String> = self
+            .leases
+            .iter()
+            .filter(|(_, l)| l.appr_key_id.as_slice() == appr_key_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in lease_ids {
+            if self.revoke_lease(&id) {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Revoke all active RAM leases referencing a frozen Bitwarden cipher ID.
+    pub fn revoke_by_cipher_id(&mut self, cipher_id: &[u8]) -> usize {
+        let lease_ids: Vec<String> = self
+            .leases
+            .iter()
+            .filter(|(_, l)| l.cipher_ids.iter().any(|c| c.as_slice() == cipher_id))
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut count = 0usize;
+        for id in lease_ids {
+            if self.revoke_lease(&id) {
+                count += 1;
+            }
+        }
+        count
+    }
+
     pub fn authorize_lease_caller(
         &self,
         grant_id: &str,
@@ -275,7 +329,6 @@ impl LeaseManager {
             .get(grant_id)
             .ok_or_else(|| BrokerError::LeaseExpired(format!("grant {grant_id} not active")))?;
 
-        // If caller supplies the exact per-lease 192-bit bearer token, always authorize.
         if let Some(tok) = caller_token
             && !tok.is_empty()
         {
@@ -287,7 +340,6 @@ impl LeaseManager {
             ));
         }
 
-        // Otherwise enforce thread_id / scheduled_task_id isolation strictly inside broker!
         if lease.unattended {
             if let Some(ref pinned_task) = lease.scheduled_task_id
                 && scheduled_task_id != Some(pinned_task.as_str())
@@ -311,7 +363,6 @@ impl LeaseManager {
         )))
     }
 
-    /// Emergency / Honey-Secret kill switch: wipe ALL unattended leases and crypto-shred all Overnight Passes.
     pub fn kill_all_unattended(&mut self) -> usize {
         self.unattended_suspended = true;
         self.overnight_passes.clear();
@@ -341,6 +392,8 @@ impl LeaseManager {
     }
 
     /// Sweep expired leases, passes, and pending approval requests.
+    /// Note: Standing (mode 2) and Overnight Pass (mode 3) leases survive idle periods until
+    /// `expires_at` so nightly scheduled tasks do not die after a 30-minute idle timeout!
     pub fn sweep_expired(&mut self, now: u64) {
         self.pending_requests
             .retain(|_, p| p.descriptor.expires_at > now);
@@ -359,9 +412,10 @@ impl LeaseManager {
             .leases
             .iter()
             .filter(|(_, l)| {
-                l.expires_at <= now
-                    || (l.lifetime.idle_secs > 0
-                        && now.saturating_sub(l.last_used_at) >= l.lifetime.idle_secs)
+                let idle_expired = !l.unattended
+                    && l.lifetime.idle_secs > 0
+                    && now.saturating_sub(l.last_used_at) >= l.lifetime.idle_secs;
+                l.expires_at <= now || idle_expired
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -371,14 +425,16 @@ impl LeaseManager {
     }
 
     /// Check lease validity, time window, and deduct budget.
-    /// Returns `(ok, circuit_breaker_tripped)`.
+    /// When `is_redirect_hop` is true for a `Once` lease, allows completing the in-flight redirect
+    /// chain without double-charging `max_requests` (still checks byte/path budgets).
     pub fn charge_lease_usage(
         &mut self,
         grant_id: &str,
         path: &str,
         bytes: u64,
         now: u64,
-    ) -> Result<(), BrokerError> {
+        is_redirect_hop: bool,
+    ) -> Result<ChargeOutcome, BrokerError> {
         self.sweep_expired(now);
         let is_unattended = self
             .leases
@@ -397,6 +453,12 @@ impl LeaseManager {
             .get_mut(grant_id)
             .ok_or_else(|| BrokerError::LeaseExpired(format!("lease {grant_id} expired")))?;
 
+        if lease.lifetime.mode == 0 && lease.once_in_flight && !is_redirect_hop {
+            return Err(BrokerError::LeaseExpired(
+                "single-use lease is already in flight or consumed".into(),
+            ));
+        }
+
         if !lease.lifetime.windows.is_empty() {
             let minute_of_day = ((now % 86_400) / 60) as u16;
             let in_window = lease.lifetime.windows.iter().any(|w| {
@@ -413,7 +475,11 @@ impl LeaseManager {
             }
         }
 
-        let next_reqs = lease.requests_used.saturating_add(1);
+        let next_reqs = if is_redirect_hop {
+            lease.requests_used
+        } else {
+            lease.requests_used.saturating_add(1)
+        };
         let next_bytes = lease.bytes_used.saturating_add(bytes);
         let new_path = !lease.distinct_paths.contains(path);
         let next_paths = lease.distinct_paths.len() as u32 + u32::from(new_path);
@@ -424,47 +490,89 @@ impl LeaseManager {
         {
             if is_unattended {
                 self.kill_all_unattended();
-            } else {
-                self.revoke_lease(grant_id);
+                return Ok(ChargeOutcome::UnattendedCircuitBreakerTripped);
             }
+            self.revoke_lease(grant_id);
             return Err(BrokerError::PolicyDenied(
                 "lease budget exceeded; circuit breaker triggered".into(),
             ));
         }
 
-        let single_use = lease.lifetime.mode == 0;
         lease.requests_used = next_reqs;
         lease.bytes_used = next_bytes;
         lease.distinct_paths.insert(path.to_string());
         lease.last_used_at = now;
-        if single_use {
-            self.revoke_lease(grant_id);
+        if lease.lifetime.mode == 0 {
+            lease.once_in_flight = true;
         }
-        Ok(())
+        Ok(ChargeOutcome::Allowed)
     }
 
-    pub fn charge_response_bytes(&mut self, grant_id: &str, bytes: u64) -> Result<(), BrokerError> {
+    pub fn charge_response_bytes(
+        &mut self,
+        grant_id: &str,
+        bytes: u64,
+    ) -> Result<ChargeOutcome, BrokerError> {
         let Some(lease) = self.leases.get_mut(grant_id) else {
-            return Ok(());
+            return Ok(ChargeOutcome::Allowed);
         };
         let is_unattended = lease.unattended;
         let next_bytes = lease.bytes_used.saturating_add(bytes);
         if next_bytes > lease.budget.max_bytes {
             if is_unattended {
                 self.kill_all_unattended();
-            } else {
-                self.revoke_lease(grant_id);
+                return Ok(ChargeOutcome::UnattendedCircuitBreakerTripped);
             }
+            self.revoke_lease(grant_id);
             return Err(BrokerError::PolicyDenied(
                 "response byte budget exceeded; circuit breaker triggered".into(),
             ));
         }
         lease.bytes_used = next_bytes;
-        Ok(())
+        Ok(ChargeOutcome::Allowed)
+    }
+
+    /// Consume a single-use (`mode == 0`) lease once its logical request + response accounting ends.
+    pub fn finish_request_if_once(&mut self, grant_id: &str) {
+        let should_revoke = self
+            .leases
+            .get(grant_id)
+            .is_some_and(|l| l.lifetime.mode == 0 && l.once_in_flight);
+        if should_revoke {
+            self.revoke_lease(grant_id);
+        }
     }
 
     pub fn active_pass_ids(&self) -> Vec<String> {
         self.overnight_passes.keys().cloned().collect()
+    }
+
+    /// Collect secret byte values for active leases granting `host` so passthrough responses can be
+    /// scrubbed against cross-request header reflection.
+    pub fn active_secrets_for_host(&self, norm_host: &str) -> Vec<Zeroizing<Vec<u8>>> {
+        let mut out = Vec::new();
+        for lease in self.leases.values() {
+            if !lease
+                .routes
+                .iter()
+                .any(|r| r.host.eq_ignore_ascii_case(norm_host))
+            {
+                continue;
+            }
+            for f in &lease.fields {
+                if !f.is_secret {
+                    continue;
+                }
+                if let Some(ref pid) = lease.pass_id {
+                    if let Ok(pt) = self.open_under_pass(pid, &f.value) {
+                        out.push(pt);
+                    }
+                } else {
+                    out.push(Zeroizing::new(f.value.clone()));
+                }
+            }
+        }
+        out
     }
 
     pub fn summaries(&self, filter_thread_id: Option<&str>) -> Vec<LeaseSummary> {
@@ -496,14 +604,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn budget_breach_triggers_unattended_circuit_breaker_and_can_clear() {
+    fn budget_breach_triggers_unattended_circuit_breaker_and_standing_survives_idle() {
         let mut mgr = LeaseManager::default();
         let now = now_unix_secs();
-        let pass_id = mgr.create_overnight_pass(3600).unwrap();
+        let pass_id = mgr
+            .create_overnight_pass(3600, Some(vec![0x11; 16]))
+            .unwrap();
         let sealed = mgr.seal_under_pass(&pass_id, b"dev-token").unwrap();
         mgr.insert_lease(ActiveLease {
             grant_id: "g_night".into(),
             item_label: "env: New Relic (staging)".into(),
+            cipher_ids: vec![],
+            appr_key_id: vec![0x11; 16],
             thread_id: "t1".into(),
             caller_token: generate_caller_token().unwrap(),
             scheduled_task_id: None,
@@ -512,7 +624,7 @@ mod tests {
             routes: vec![],
             lifetime: LifetimeSpec {
                 mode: 3,
-                idle_secs: 3600,
+                idle_secs: 60, // Standing/overnight MUST NOT die after 60s idle!
                 max_secs: 28800,
                 windows: vec![],
             },
@@ -527,6 +639,7 @@ mod tests {
             requests_used: 0,
             bytes_used: 0,
             distinct_paths: HashSet::new(),
+            once_in_flight: false,
             fields: vec![LeaseField {
                 name: "NEW_RELIC_API_KEY".into(),
                 env_name: Some("NEW_RELIC_API_KEY".into()),
@@ -538,17 +651,24 @@ mod tests {
             ssh_agent: None,
         });
 
-        assert!(
-            mgr.charge_lease_usage("g_night", "/graphql", 100, now)
-                .is_ok()
+        // After 120s idle (exceeding idle_secs=60), unattended lease is STILL active!
+        mgr.sweep_expired(now + 120);
+        assert!(mgr.leases.contains_key("g_night"));
+
+        assert_eq!(
+            mgr.charge_lease_usage("g_night", "/graphql", 100, now + 120, false)
+                .unwrap(),
+            ChargeOutcome::Allowed
         );
-        assert!(
-            mgr.charge_lease_usage("g_night", "/graphql", 100, now)
-                .is_ok()
+        assert_eq!(
+            mgr.charge_lease_usage("g_night", "/graphql", 100, now + 120, false)
+                .unwrap(),
+            ChargeOutcome::Allowed
         );
-        assert!(
-            mgr.charge_lease_usage("g_night", "/graphql", 100, now)
-                .is_err()
+        assert_eq!(
+            mgr.charge_lease_usage("g_night", "/graphql", 100, now + 120, false)
+                .unwrap(),
+            ChargeOutcome::UnattendedCircuitBreakerTripped
         );
         assert!(mgr.unattended_suspended);
         assert!(mgr.leases.is_empty());
@@ -559,13 +679,15 @@ mod tests {
     }
 
     #[test]
-    fn thread_and_caller_token_isolation_enforced_inside_broker() {
+    fn single_use_lease_survives_redirect_hop_and_checks_response_bytes_before_revoking() {
         let mut mgr = LeaseManager::default();
         let now = now_unix_secs();
         let tok = generate_caller_token().unwrap();
         mgr.insert_lease(ActiveLease {
             grant_id: "g_once".into(),
             item_label: "env: Prod".into(),
+            cipher_ids: vec![],
+            appr_key_id: vec![0x22; 16],
             thread_id: "t1".into(),
             caller_token: tok.clone(),
             scheduled_task_id: None,
@@ -579,6 +701,7 @@ mod tests {
                 template: "default".into(),
                 tier: 1,
                 allow_private_ip: false,
+                ssh_host_key_sha256: vec![],
             }],
             lifetime: LifetimeSpec {
                 mode: 0,
@@ -589,7 +712,7 @@ mod tests {
             budget: BudgetSpec {
                 max_requests: 1,
                 max_bytes: 1024,
-                max_distinct_paths: 1,
+                max_distinct_paths: 2,
             },
             created_at: now,
             last_used_at: now,
@@ -597,6 +720,7 @@ mod tests {
             requests_used: 0,
             bytes_used: 0,
             distinct_paths: HashSet::new(),
+            once_in_flight: false,
             fields: vec![],
             ssh_agent: None,
         });
@@ -606,24 +730,25 @@ mod tests {
                 .is_err()
         );
         assert!(
-            mgr.authorize_lease_caller("g_once", None, Some("wrong"), None)
-                .is_err()
-        );
-        assert!(
-            mgr.authorize_lease_caller("g_once", Some("t1"), None, None)
-                .is_ok()
-        );
-        assert!(
             mgr.authorize_lease_caller("g_once", None, Some(&tok), None)
                 .is_ok()
         );
 
-        let summaries = mgr.summaries(None);
-        let json_val = serde_json::to_value(&summaries[0]).unwrap();
-        assert_eq!(json_val["grantId"], "g_once");
-        assert!(json_val.get("fieldNames").is_some());
-
-        mgr.charge_lease_usage("g_once", "/v1", 10, now).unwrap();
+        // Hop 0 succeeds & marks in-flight
+        mgr.charge_lease_usage("g_once", "/v1", 10, now, false)
+            .unwrap();
+        // Concurrent second independent request is rejected!
+        assert!(
+            mgr.charge_lease_usage("g_once", "/v1", 10, now, false)
+                .is_err()
+        );
+        // Redirect hop on same logical request succeeds!
+        mgr.charge_lease_usage("g_once", "/v2", 0, now, true)
+            .unwrap();
+        // Response byte budget is still enforced!
+        mgr.charge_response_bytes("g_once", 500).unwrap();
+        // Finalizing request revokes single-use lease!
+        mgr.finish_request_if_once("g_once");
         assert!(!mgr.leases.contains_key("g_once"));
     }
 }

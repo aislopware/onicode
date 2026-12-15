@@ -248,8 +248,9 @@ fn impl_verify_and_summarize(raw: &str) -> Result<VerifyDescRes, FfiErr> {
         .decode(&req.signed_descriptor_b64)
         .map_err(|e| e.to_string())?;
     let signed: SignedDescriptor = decode_canonical(&signed_bytes).map_err(|e| e.to_string())?;
+    let allow_dev_tag = cfg!(any(test, debug_assertions)) && req.allow_dev_tag;
     let (desc, desc_hash) =
-        verify_descriptor(&vk, &signed, req.allow_dev_tag).map_err(|e| e.to_string())?;
+        verify_descriptor(&vk, &signed, allow_dev_tag).map_err(|e| e.to_string())?;
     let summary = render_summary(&desc, &req.decrypted_item_names);
     Ok(VerifyDescRes {
         desc_hash_hex: hex::encode(desc_hash),
@@ -407,6 +408,7 @@ fn impl_bitwarden_sync(raw: &str) -> Result<BitwardenSyncFfiRes, FfiErr> {
         _ => None,
     };
 
+    let allow_loopback_http = cfg!(any(test, debug_assertions)) && req.allow_loopback_http;
     let output = sync_bitwarden_vault(&BitwardenSyncRequest {
         server_url: req.server_url.clone(),
         device_identifier: req.device_identifier.clone(),
@@ -417,7 +419,7 @@ fn impl_bitwarden_sync(raw: &str) -> Result<BitwardenSyncFfiRes, FfiErr> {
         collection_pins: req.collection_pins.clone(),
         item_pins: req.item_pins.clone(),
         extra_ca_pem: req.extra_ca_pem.clone(),
-        allow_loopback_http: req.allow_loopback_http,
+        allow_loopback_http,
     })?;
 
     let sealed_maint = output.maint_keyring.seal(&k_maint)?;
@@ -471,9 +473,10 @@ fn impl_list_scope_items(raw: &str) -> Result<ListScopeItemsRes, FfiErr> {
 
     let mut items = Vec::with_capacity(keyring.entries.len());
     for entry in keyring.entries.values() {
+        // Fail closed: unknown / missing tier MUST be treated as Tier A (strict live biometric).
         let tier = match entry.tier {
-            Some(oni_proto::types::SecretTier::TierA) => "tier_a",
-            _ => "tier_b",
+            Some(oni_proto::types::SecretTier::TierB) => "tier_b",
+            _ => "tier_a",
         };
         items.push(CatalogItemSummary {
             item_id: entry.cipher_id.clone(),
@@ -550,6 +553,10 @@ struct ApproveFromScopeReq {
     #[zeroize(skip)]
     #[serde(default)]
     unix_time_secs: Option<u64>,
+    /// Set to `true` only after the user explicitly re-verified an item flagged `changed_since_pin`.
+    #[zeroize(skip)]
+    #[serde(default)]
+    acknowledge_changed: bool,
 }
 
 #[derive(Serialize)]
@@ -667,8 +674,23 @@ fn impl_approve_from_scope(raw: &str) -> Result<ApproveFromScopeRes, FfiErr> {
         .decode(&req.signed_descriptor_b64)
         .map_err(|e| e.to_string())?;
     let signed: SignedDescriptor = decode_canonical(&signed_bytes).map_err(|e| e.to_string())?;
+    let allow_dev_tag = cfg!(any(test, debug_assertions)) && req.allow_dev_tag;
     let (desc, desc_hash) =
-        verify_descriptor(&vk, &signed, req.allow_dev_tag).map_err(|e| e.to_string())?;
+        verify_descriptor(&vk, &signed, allow_dev_tag).map_err(|e| e.to_string())?;
+
+    let unix_now = req.unix_time_secs.unwrap_or(req.signed_at);
+    if desc.items.is_empty() {
+        return Err("descriptor has no requested items".into());
+    }
+    if req.verdict == 1 && unix_now > desc.expires_at {
+        return Err(VaultError::ScopeViolation("descriptor has expired".into()).into());
+    }
+    if req.verdict == 1 && desc.exposure == 3 {
+        return Err(VaultError::ScopeViolation(
+            "plaintext break-glass exposure is forbidden for Bitwarden scope approvals".into(),
+        )
+        .into());
+    }
 
     let appr_key_id = B64URL
         .decode(&req.appr_key_id_b64)
@@ -678,7 +700,7 @@ fn impl_approve_from_scope(raw: &str) -> Result<ApproveFromScopeRes, FfiErr> {
     }
 
     let narrowed = req.narrowed.clone().unwrap_or_else(|| NarrowedPolicy {
-        items_mask: vec![1; desc.items.len().max(1)],
+        items_mask: vec![1; desc.items.len()],
         routes: desc.routes.clone(),
         lifetime: desc.lifetime.clone(),
         budget: desc.budget.clone(),
@@ -689,18 +711,17 @@ fn impl_approve_from_scope(raw: &str) -> Result<ApproveFromScopeRes, FfiErr> {
 
     let mut sealed_values_cbor_b64 = Vec::new();
     let mut sealed_refs = Vec::new();
-    let mut resolved_item_names = Vec::new();
+    let mut resolved_item_names: Vec<String> = vec![String::new(); desc.items.len()];
     let mut resolved_field_names = Vec::new();
 
     if req.verdict == 1 {
-        // 2. Open ScopeKeyring under K_scope strictly inside Rust!
         let k_scope = decode_key32(&req.k_scope_b64, "k_scope_b64")?;
         let sealed_scope_bytes = B64URL
             .decode(&req.sealed_scope_b64)
             .map_err(|e| format!("bad sealed_scope_b64: {e}"))?;
         let keyring = ScopeKeyring::open(&sealed_scope_bytes, &k_scope)?;
 
-        let unix_now = req.unix_time_secs.unwrap_or(req.signed_at);
+        let is_unattended_lifetime = matches!(narrowed.lifetime.mode, 2 | 3);
         let mut field_idx: u32 = 0;
 
         for (item_i, item_req) in desc.items.iter().enumerate() {
@@ -712,17 +733,64 @@ fn impl_approve_from_scope(raw: &str) -> Result<ApproveFromScopeRes, FfiErr> {
                 &item_req.cipher_id,
                 req.selected_cipher_id.as_deref(),
             )?;
-            resolved_item_names.push(entry.name.clone());
 
-            // Determine which fields to seal: explicit user selection -> matching descriptor fields -> all entry fields.
+            if entry.changed_since_pin && !req.acknowledge_changed {
+                return Err(VaultError::ScopeViolation(format!(
+                    "item '{}' changed since it was pinned; explicit re-verification required",
+                    entry.name
+                ))
+                .into());
+            }
+            if is_unattended_lifetime {
+                if entry.tier != Some(oni_proto::types::SecretTier::TierB) {
+                    return Err(VaultError::ScopeViolation(format!(
+                        "item '{}' is Tier A and cannot be approved for standing/overnight unattended use",
+                        entry.name
+                    ))
+                    .into());
+                }
+                if !entry.pinned || entry.changed_since_pin {
+                    return Err(VaultError::ScopeViolation(format!(
+                        "item '{}' must be pinned and unchanged for unattended approval",
+                        entry.name
+                    ))
+                    .into());
+                }
+            }
+            if !entry.host_pins.is_empty() {
+                for route in &narrowed.routes {
+                    if !entry
+                        .host_pins
+                        .iter()
+                        .any(|h| h.eq_ignore_ascii_case(&route.host))
+                    {
+                        return Err(VaultError::ScopeViolation(format!(
+                            "route host '{}' is not in pinned hosts {:?} for item '{}'",
+                            route.host, entry.host_pins, entry.name
+                        ))
+                        .into());
+                    }
+                }
+            }
+
+            resolved_item_names[item_i] = entry.name.clone();
+
             let target_metas: Vec<&crate::scope::ScopeFieldMeta> =
                 if let Some(ref explicit) = req.selected_field_names {
-                    entry
+                    let matched: Vec<_> = entry
                         .field_meta
                         .iter()
                         .filter(|m| explicit.iter().any(|n| n == &m.name))
-                        .collect()
-                } else {
+                        .collect();
+                    if matched.is_empty() {
+                        return Err(VaultError::ScopeViolation(format!(
+                            "none of the selected fields {:?} exist in item '{}'",
+                            explicit, entry.name
+                        ))
+                        .into());
+                    }
+                    matched
+                } else if !item_req.fields.is_empty() {
                     let matched: Vec<_> = entry
                         .field_meta
                         .iter()
@@ -733,11 +801,16 @@ fn impl_approve_from_scope(raw: &str) -> Result<ApproveFromScopeRes, FfiErr> {
                                 .any(|f| f.name.eq_ignore_ascii_case(&m.name))
                         })
                         .collect();
-                    if !matched.is_empty() {
-                        matched
-                    } else {
-                        entry.field_meta.iter().collect()
+                    if matched.is_empty() {
+                        return Err(VaultError::ScopeViolation(format!(
+                            "requested fields do not match any field in item '{}'",
+                            entry.name
+                        ))
+                        .into());
                     }
+                    matched
+                } else {
+                    entry.field_meta.iter().collect()
                 };
 
             if target_metas.is_empty() {
@@ -796,7 +869,12 @@ fn impl_approve_from_scope(raw: &str) -> Result<ApproveFromScopeRes, FfiErr> {
         decision_cbor_b64: B64URL.encode(&decision_cbor),
         signing_message_b64: B64URL.encode(&signing_message),
         sealed_values_cbor_b64,
-        resolved_item_name: resolved_item_names.join(", "),
+        resolved_item_name: resolved_item_names
+            .iter()
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", "),
         resolved_field_names,
         compact_reason: summary.compact_reason,
         broker_mode: summary.broker_mode.into(),
@@ -1410,10 +1488,12 @@ fn impl_parse_pair_uri(raw: &str) -> Result<ParsePairUriRes, FfiErr> {
 pub fn dispatch_json_op(op: &str, req_json: &str) -> String {
     match std::panic::catch_unwind(AssertUnwindSafe(|| match op {
         "verify_and_summarize" => format_json_response(impl_verify_and_summarize(req_json)),
+        #[cfg(any(test, debug_assertions))]
         "unwrap_user_key" => format_json_response(impl_unwrap_user_key(req_json)),
         "bitwarden_sync" => format_json_response(impl_bitwarden_sync(req_json)),
         "list_scope_items" => format_json_response(impl_list_scope_items(req_json)),
         "approve_from_scope" => format_json_response(impl_approve_from_scope(req_json)),
+        #[cfg(any(test, debug_assertions))]
         "decrypt_and_seal_field" => format_json_response(impl_decrypt_and_seal_field(req_json)),
         "prepare_decision" => format_json_response(impl_prepare_decision(req_json)),
         "assemble_signed_decision" => format_json_response(impl_assemble_signed_decision(req_json)),
@@ -1531,6 +1611,7 @@ mod tests {
                 template: "default".into(),
                 tier: 1,
                 allow_private_ip: false,
+                ssh_host_key_sha256: vec![],
             }],
             lifetime: LifetimeSpec {
                 mode: 1,
@@ -1688,6 +1769,7 @@ mod tests {
                 template: "cloudflare".into(),
                 tier: 1,
                 allow_private_ip: false,
+                ssh_host_key_sha256: vec![],
             }],
             lifetime: LifetimeSpec {
                 mode: 1,

@@ -134,6 +134,10 @@ pub struct RouteRule {
     #[n(6)]
     #[serde(default)]
     pub allow_private_ip: bool,
+    /// Pinned OpenSSH host key SHA-256 fingerprints (`SHA256:...`) required for `tier == 4` (SSH agent).
+    #[n(7)]
+    #[serde(default)]
+    pub ssh_host_key_sha256: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
@@ -385,6 +389,11 @@ pub struct LedgerEntry {
     #[n(6)]
     #[cbor(with = "minicbor::bytes")]
     pub op_payload: Vec<u8>,
+    /// Broker identity bound to this scope ledger so genesis entries cannot replay across brokers.
+    #[n(7)]
+    #[cbor(with = "minicbor::bytes")]
+    #[serde(default)]
+    pub broker_id: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
@@ -465,7 +474,14 @@ pub struct SignedOvernightPassRequest {
 }
 
 /// Approver-signed administrative / revocation action (production `admin.action_signed`).
-/// Actions: `"revoke_grant"`, `"revoke_all"`, `"clear_suspension"`, `"revoke_approver"`, `"set_honey_items"`.
+/// Actions:
+/// - `"revoke_grant"` (target: grantId; `key_role` 0 or 1)
+/// - `"revoke_all"` (target: empty; `key_role` 0 or 1)
+/// - `"freeze_item"` (target: 16-byte cipher UUID/hex; `key_role` 0 or 1)
+/// - `"revoke_approver"` (target: 16-byte appr_key_id b64url/hex; `key_role` 0)
+/// - `"clear_unattended_suspension"` / `"clear_suspension"` (`key_role` 0)
+/// - `"add_honey_item"` / `"remove_honey_item"` (target: 16-byte cipher UUID/hex; `key_role` 0)
+/// - `"authorize_pairing"` (target: pairingId; `key_role` 0)
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
 #[cbor(array)]
 pub struct AdminActionPayload {

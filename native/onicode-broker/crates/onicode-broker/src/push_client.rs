@@ -71,6 +71,24 @@ pub fn build_honey_secret_alert(
     }
 }
 
+pub fn build_budget_circuit_breaker_alert(
+    broker_id: &[u8; 16],
+    grant_id: &str,
+    reason: &str,
+    timestamp: u64,
+) -> BrokerAlertPayload {
+    BrokerAlertPayload {
+        broker_id_hex: hex::encode(broker_id),
+        severity: "critical".into(),
+        kind: "budget_circuit_breaker".into(),
+        title: "Onicode Unattended Budget Circuit Breaker".into(),
+        body: format!(
+            "Unattended grant '{grant_id}' tripped circuit breaker ({reason}). All unattended grants and overnight passes have been suspended."
+        ),
+        timestamp,
+    }
+}
+
 /// Best-effort outbound HTTPS POST alert delivery directly from the broker process.
 pub async fn send_broker_alert(
     tls_config: Arc<rustls::ClientConfig>,
@@ -99,7 +117,8 @@ pub async fn send_broker_alert(
         .await
         .map_err(|_| BrokerError::Upstream("push gateway connect timeout".into()))?
         .map_err(|e| BrokerError::Upstream(format!("push gateway connect: {e}")))?;
-    let server_name = ServerName::try_from(host.clone())
+    let sni_host = host.trim_matches(|c| c == '[' || c == ']').to_string();
+    let server_name = ServerName::try_from(sni_host)
         .map_err(|_| BrokerError::InvalidRequest(format!("bad push SNI host {host}")))?;
     let tls = timeout(
         PUSH_TIMEOUT,
@@ -117,10 +136,15 @@ pub async fn send_broker_alert(
     });
 
     let body_bytes = serde_json::to_vec(payload).map_err(|e| BrokerError::Sys(e.to_string()))?;
+    let host_header = if port == 443 {
+        host
+    } else {
+        format!("{host}:{port}")
+    };
     let req = Request::builder()
         .method(Method::POST)
         .uri(path_query)
-        .header(http::header::HOST, host)
+        .header(http::header::HOST, host_header)
         .header(http::header::CONTENT_TYPE, "application/json")
         .header(
             http::header::AUTHORIZATION,

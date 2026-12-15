@@ -183,24 +183,21 @@ fn resolve_endpoints(
         });
     }
 
-    let base = with_scheme.trim_end_matches('/').to_string();
+    let origin = parsed.origin().ascii_serialization();
     Ok(BitwardenEndpoints {
-        identity_base: format!("{base}/identity"),
-        api_base: format!("{base}/api"),
+        identity_base: format!("{origin}/identity"),
+        api_base: format!("{origin}/api"),
     })
 }
 
-fn build_http_agent(extra_ca_pem: Option<&str>) -> VaultResult<ureq::Agent> {
+fn build_http_agent_with_os_paths(
+    extra_ca_pem: Option<&str>,
+    os_cert_paths: &[&str],
+) -> VaultResult<ureq::Agent> {
     let mut custom_ders: Vec<ureq::tls::Certificate<'static>> = Vec::new();
-    let has_extra = extra_ca_pem.is_some_and(|p| !p.trim().is_empty());
+    let trimmed_extra = extra_ca_pem.map(str::trim).filter(|s| !s.is_empty());
 
-    // Load OS PEM bundle when present (macOS / Linux) so enterprise roots in system bundles work,
-    // and combine with any caller-supplied `extra_ca_pem` (e.g. from macOS Keychain / mobile MDM).
-    for path in [
-        "/etc/ssl/cert.pem",
-        "/etc/ssl/certs/ca-certificates.crt",
-        "/etc/pki/tls/certs/ca-bundle.crt",
-    ] {
+    for path in os_cert_paths {
         if let Ok(bytes) = std::fs::read(path) {
             for cert in CertificateDer::pem_slice_iter(&bytes).flatten() {
                 custom_ders.push(ureq::tls::Certificate::from_der(cert.as_ref()).to_owned());
@@ -210,15 +207,24 @@ fn build_http_agent(extra_ca_pem: Option<&str>) -> VaultResult<ureq::Agent> {
             }
         }
     }
-    if let Some(pem) = extra_ca_pem {
+
+    if let Some(pem) = trimmed_extra {
+        let mut parsed_extra = 0usize;
         for cert in CertificateDer::pem_slice_iter(pem.as_bytes()).flatten() {
             custom_ders.push(ureq::tls::Certificate::from_der(cert.as_ref()).to_owned());
+            parsed_extra += 1;
+        }
+        if parsed_extra == 0 {
+            return Err(VaultError::Network(
+                "extra_ca_pem did not contain any valid PEM certificates".into(),
+            ));
         }
     }
 
-    let root_certs = if has_extra || !custom_ders.is_empty() {
+    let root_certs = if trimmed_extra.is_some() || !custom_ders.is_empty() {
         ureq::tls::RootCerts::new_with_certs(&custom_ders)
     } else {
+        // Backed by `ureq`'s `rustls-webpki-roots` feature (never panics on iOS/Android).
         ureq::tls::RootCerts::WebPki
     };
 
@@ -240,6 +246,17 @@ fn build_http_agent(extra_ca_pem: Option<&str>) -> VaultResult<ureq::Agent> {
     Ok(ureq::Agent::new_with_config(config))
 }
 
+fn build_http_agent(extra_ca_pem: Option<&str>) -> VaultResult<ureq::Agent> {
+    build_http_agent_with_os_paths(
+        extra_ca_pem,
+        &[
+            "/etc/ssl/cert.pem",
+            "/etc/ssl/certs/ca-certificates.crt",
+            "/etc/pki/tls/certs/ca-bundle.crt",
+        ],
+    )
+}
+
 fn check_allowed_url(method: &str, full_url: &str) -> VaultResult<()> {
     let parsed = Url::parse(full_url)
         .map_err(|e| VaultError::Network(format!("bad Bitwarden endpoint URL: {e}")))?;
@@ -254,6 +271,29 @@ fn check_allowed_url(method: &str, full_url: &str) -> VaultResult<()> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct PreloginKdfSettings {
+    #[serde(alias = "KdfType", alias = "kdf", alias = "Kdf", default)]
+    kdf_type: u8,
+    #[serde(
+        alias = "Iterations",
+        alias = "kdfIterations",
+        alias = "KdfIterations",
+        default = "default_pbkdf2_iter"
+    )]
+    iterations: u32,
+    #[serde(alias = "Memory", alias = "kdfMemory", alias = "KdfMemory", default)]
+    memory: Option<u32>,
+    #[serde(
+        alias = "Parallelism",
+        alias = "kdfParallelism",
+        alias = "KdfParallelism",
+        default
+    )]
+    parallelism: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PreloginResponse {
     #[serde(alias = "Kdf", default)]
     kdf: u8,
@@ -263,6 +303,19 @@ struct PreloginResponse {
     kdf_memory: Option<u32>,
     #[serde(alias = "KdfParallelism", default)]
     kdf_parallelism: Option<u32>,
+    #[serde(alias = "Salt", default)]
+    salt: Option<String>,
+    #[serde(alias = "KdfSettings", default)]
+    kdf_settings: Option<PreloginKdfSettings>,
+}
+
+struct PreloginParams {
+    kdf_type: u8,
+    kdf_iterations: u32,
+    kdf_memory: Option<u32>,
+    kdf_parallelism: Option<u32>,
+    /// Explicit Bitwarden account salt (if server returned one distinct from email).
+    salt: Option<String>,
 }
 
 fn default_pbkdf2_iter() -> u32 {
@@ -454,7 +507,7 @@ fn fetch_prelogin(
     agent: &ureq::Agent,
     endpoints: &BitwardenEndpoints,
     email: &str,
-) -> VaultResult<(u8, u32, Option<u32>, Option<u32>)> {
+) -> VaultResult<PreloginParams> {
     let url = format!("{}/accounts/prelogin", endpoints.identity_base);
     check_allowed_url("POST", &url)?;
     let body = serde_json::json!({ "email": email.trim().to_lowercase() }).to_string();
@@ -478,12 +531,25 @@ fn fetch_prelogin(
     }
     let parsed: PreloginResponse = serde_json::from_str(&text)
         .map_err(|e| VaultError::Network(format!("prelogin json: {e}")))?;
-    Ok((
-        parsed.kdf,
-        parsed.kdf_iterations,
-        parsed.kdf_memory,
-        parsed.kdf_parallelism,
-    ))
+    let (kdf_type, kdf_iterations, kdf_memory, kdf_parallelism) =
+        if let Some(ks) = parsed.kdf_settings {
+            (ks.kdf_type, ks.iterations, ks.memory, ks.parallelism)
+        } else {
+            (
+                parsed.kdf,
+                parsed.kdf_iterations,
+                parsed.kdf_memory,
+                parsed.kdf_parallelism,
+            )
+        };
+    let salt = parsed.salt.filter(|s| !s.is_empty());
+    Ok(PreloginParams {
+        kdf_type,
+        kdf_iterations,
+        kdf_memory,
+        kdf_parallelism,
+        salt,
+    })
 }
 
 fn exchange_token(
@@ -565,9 +631,29 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
             master_password,
             two_factor,
         } => {
-            let (kdf_type, kdf_iter, kdf_mem, kdf_par) = fetch_prelogin(&agent, &endpoints, email)?;
+            let pre = fetch_prelogin(&agent, &endpoints, email)?;
+            let (kdf_type, kdf_iter, kdf_mem, kdf_par) = (
+                pre.kdf_type,
+                pre.kdf_iterations,
+                pre.kdf_memory,
+                pre.kdf_parallelism,
+            );
+            if let Some(ref existing) = req.existing_maint_keyring {
+                if existing.kdf_type == 1 && kdf_type == 0 {
+                    return Err(VaultError::KdfDowngrade(
+                        "Bitwarden server attempted KDF downgrade from Argon2id to PBKDF2".into(),
+                    ));
+                }
+                if existing.kdf_type == kdf_type && kdf_iter < existing.kdf_iterations {
+                    return Err(VaultError::KdfDowngrade(format!(
+                        "Bitwarden server attempted KDF iteration downgrade ({kdf_iter} < {})",
+                        existing.kdf_iterations
+                    )));
+                }
+            }
             let kdf = kdf_from_parts(kdf_type, kdf_iter, kdf_mem, kdf_par)?;
-            let (mk, warn) = derive_master_key_with_policy(master_password, email, kdf)?;
+            let kdf_salt = pre.salt.as_deref().unwrap_or(email);
+            let (mk, warn) = derive_master_key_with_policy(master_password, kdf_salt, kdf)?;
             if let Some(w) = warn {
                 warnings.push(w);
             }
@@ -617,14 +703,30 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
                 ("deviceName", req.device_name.as_str()),
             ];
             let tok = exchange_token(&agent, &endpoints, email, &form)?;
+            // Fetch prelogin to discover any explicit Bitwarden account salt (distinct from email)
+            // and modern `kdfSettings` alongside token KDF metadata.
+            let pre_opt = fetch_prelogin(&agent, &endpoints, email).ok();
             let (kdf_type, kdf_iter, kdf_mem, kdf_par) =
                 if let (Some(k), Some(i)) = (tok.kdf, tok.kdf_iterations) {
                     (k, i, tok.kdf_memory, tok.kdf_parallelism)
                 } else {
-                    fetch_prelogin(&agent, &endpoints, email)?
+                    let pre = match pre_opt.as_ref() {
+                        Some(p) => p,
+                        None => return Err(VaultError::AuthFailed("prelogin failed".into())),
+                    };
+                    (
+                        pre.kdf_type,
+                        pre.kdf_iterations,
+                        pre.kdf_memory,
+                        pre.kdf_parallelism,
+                    )
                 };
             let kdf = kdf_from_parts(kdf_type, kdf_iter, kdf_mem, kdf_par)?;
-            let (mk, warn) = derive_master_key_with_policy(master_password, email, kdf)?;
+            let kdf_salt = pre_opt
+                .as_ref()
+                .and_then(|p| p.salt.as_deref())
+                .unwrap_or(email);
+            let (mk, warn) = derive_master_key_with_policy(master_password, kdf_salt, kdf)?;
             if let Some(w) = warn {
                 warnings.push(w);
             }
@@ -649,6 +751,19 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
                     "refresh token sync requires existing sealed maintenance keyring".into(),
                 )
             })?;
+            if !existing.email.eq_ignore_ascii_case(email.trim()) {
+                return Err(VaultError::ScopeViolation(
+                    "refresh token email does not match sealed maintenance keyring".into(),
+                ));
+            }
+            let existing_ep = resolve_endpoints(&existing.server_url, req.allow_loopback_http)?;
+            if existing_ep.identity_base != endpoints.identity_base
+                || existing_ep.api_base != endpoints.api_base
+            {
+                return Err(VaultError::ScopeViolation(
+                    "refresh token server_url does not match sealed maintenance keyring".into(),
+                ));
+            }
             let form = [
                 ("grant_type", "refresh_token"),
                 ("client_id", "cli"),
@@ -768,6 +883,12 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
             }
         } else {
             let commit = key_commitment(&pin_key_32, unwrapped_bytes.as_slice());
+            if req.existing_maint_keyring.is_some() {
+                warnings.push(format!(
+                    "Discovered newly joined Bitwarden organization '{}' ({}) — review scope pins before approving org items.",
+                    org.name, org.id
+                ));
+            }
             org_key_pins.insert(org.id.clone(), hex::encode(commit));
         }
         org_keys.insert(org.id.clone(), unwrapped);
@@ -820,27 +941,46 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
         })
         .collect();
 
-    // Anti-mix-and-match: collect all secret EncStrings across ciphers and verify uniqueness!
+    // Anti-mix-and-match: collect EVERY EncString across EVERY cipher (including cipher.key,
+    // name, username, password, totp, uris, ssh_key, AND all text + hidden custom fields) so a
+    // malicious server cannot copy a Tier A password into a Tier B plaintext Text field!
     let mut all_enc_refs: Vec<(&str, &str)> = Vec::new();
     for c in &sync.ciphers {
+        if let Some(ref ck) = c.key {
+            all_enc_refs.push((c.id.as_str(), ck.as_str()));
+        }
+        if let Some(ref nm) = c.name {
+            all_enc_refs.push((c.id.as_str(), nm.as_str()));
+        }
         if let Some(ref login) = c.login {
+            if let Some(ref u) = login.username {
+                all_enc_refs.push((c.id.as_str(), u.as_str()));
+            }
             if let Some(ref pw) = login.password {
                 all_enc_refs.push((c.id.as_str(), pw.as_str()));
             }
             if let Some(ref totp) = login.totp {
                 all_enc_refs.push((c.id.as_str(), totp.as_str()));
             }
+            if let Some(ref uris) = login.uris {
+                for u in uris {
+                    if let Some(ref uri) = u.uri {
+                        all_enc_refs.push((c.id.as_str(), uri.as_str()));
+                    }
+                }
+            }
         }
-        if let Some(ref ssh) = c.ssh_key
-            && let Some(ref pk) = ssh.private_key
-        {
-            all_enc_refs.push((c.id.as_str(), pk.as_str()));
+        if let Some(ref ssh) = c.ssh_key {
+            if let Some(ref pk) = ssh.private_key {
+                all_enc_refs.push((c.id.as_str(), pk.as_str()));
+            }
+            if let Some(ref pubk) = ssh.public_key {
+                all_enc_refs.push((c.id.as_str(), pubk.as_str()));
+            }
         }
         if let Some(ref fields) = c.fields {
             for f in fields {
-                if f.field_type == 1
-                    && let Some(ref v) = f.value
-                {
+                if let Some(ref v) = f.value {
                     all_enc_refs.push((c.id.as_str(), v.as_str()));
                 }
             }
@@ -871,6 +1011,9 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
 
     for c in &sync.ciphers {
         if c.deleted_date.is_some() {
+            if let Some(pin) = item_pins.get_mut(&c.id) {
+                pin.flags_seen.deleted = true;
+            }
             continue;
         }
         let base_key: &SymmetricKey64 = match c.organization_id.as_deref() {
@@ -880,8 +1023,18 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
             },
             None => &user_key,
         };
+        // NEVER silently fall back to `base_key` if a non-empty `cipher.key` fails to unwrap!
         let per_item_key: Option<SymmetricKey64> = match c.key.as_deref() {
-            Some(enc_ck) if !enc_ck.is_empty() => unwrap_symmetric_key(enc_ck, base_key).ok(),
+            Some(enc_ck) if !enc_ck.is_empty() => match unwrap_symmetric_key(enc_ck, base_key) {
+                Ok(k) => Some(k),
+                Err(_) => {
+                    warnings.push(format!(
+                        "Skipped cipher {} because its per-item key failed authenticated unwrap",
+                        c.id
+                    ));
+                    continue;
+                }
+            },
             _ => None,
         };
         let effective_key = per_item_key.as_ref().unwrap_or(base_key);
@@ -924,11 +1077,15 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
         let mut org_env_tag: Option<String> = None;
 
         // Helper closure to record a field cleanly without leaking plaintext into catalog.
+        // Reject duplicate field names so a coworker custom field cannot overwrite `password`/`totp`.
         let mut add_field = |field_name: String,
                              kind: FieldKind,
                              secret: bool,
                              enc_str: &str,
                              env_hint: Option<String>| {
+            if ct_hashes.contains_key(&field_name) {
+                return;
+            }
             let ct_hex = hex::encode(ciphertext_hash(enc_str));
             ct_hashes.insert(field_name.clone(), ct_hex.clone());
             // When cipher lacks a per-item `cipher.key`, snapshot field bytes inside `ScopeKeyring`
@@ -1058,22 +1215,52 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
             continue;
         }
 
+        if let Some(pin_mut) = item_pins.get_mut(&c.id) {
+            pin_mut.flags_seen.merge_tighten(&current_flags);
+        }
         let item_pin = item_pins.get(&c.id);
         let prev_entry = req
             .existing_scope_keyring
             .as_ref()
             .and_then(|sk| sk.entries.get(&c.id));
-        let changed_since_pin = if let Some(pin) = item_pin {
-            pin.field_pins
-                .iter()
-                .any(|fp| ct_hashes.get(&fp.field_ref) != Some(&fp.ct_hash_hex))
-        } else if let Some(prev) = prev_entry {
-            prev.ct_hashes
-                .iter()
-                .any(|(k, v)| ct_hashes.get(k) != Some(v))
+
+        let item_key_changed = if let Some(pin) = item_pin
+            && let Some(ref expected_hex) = pin.item_key_commit_hex
+        {
+            match hex::decode(expected_hex)
+                .ok()
+                .and_then(|v| <[u8; 32]>::try_from(v).ok())
+            {
+                Some(expected_arr) => {
+                    let eff_bytes = effective_key.to_bytes();
+                    !verify_key_commitment(&pin_key_32, eff_bytes.as_slice(), &expected_arr)
+                }
+                None => true,
+            }
         } else {
             false
         };
+
+        let changed_since_pin = item_key_changed
+            || if let Some(pin) = item_pin {
+                let pin_modified = pin
+                    .field_pins
+                    .iter()
+                    .any(|fp| ct_hashes.get(&fp.field_ref) != Some(&fp.ct_hash_hex));
+                let new_field_added = !pin.field_pins.is_empty()
+                    && ct_hashes
+                        .keys()
+                        .any(|k| !pin.field_pins.iter().any(|fp| &fp.field_ref == k));
+                pin_modified || new_field_added
+            } else if let Some(prev) = prev_entry {
+                prev.ct_hashes.len() != ct_hashes.len()
+                    || prev
+                        .ct_hashes
+                        .iter()
+                        .any(|(k, v)| ct_hashes.get(k) != Some(v))
+            } else {
+                false
+            };
 
         let policy = compute_effective_policy(&EffectivePolicyInput {
             decrypted_name: &name,
@@ -1199,6 +1386,11 @@ mod tests {
         assert_eq!(ent.api_base, "https://bw.internal.example/api");
 
         assert!(resolve_endpoints("http://bw.internal.example", false).is_err());
+
+        // Regression test (Opus #3): WebPki root certs MUST build cleanly without panicking when
+        // no OS cert files exist (iOS / Android sandbox), and invalid extra_ca_pem MUST error!
+        let _mobile_agent = build_http_agent_with_os_paths(None, &[]).unwrap();
+        assert!(build_http_agent_with_os_paths(Some("not-a-valid-pem"), &[]).is_err());
     }
 
     #[test]

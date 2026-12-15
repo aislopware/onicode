@@ -12,26 +12,62 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
+const UDS_IO_TIMEOUT: Duration = Duration::from_secs(15);
 
 fn current_uid_string() -> String {
-    if let Ok(uid) = env::var("UID")
-        && !uid.trim().is_empty()
-    {
-        return uid.trim().to_string();
-    }
     if let Ok(out) = Command::new("/usr/bin/id").arg("-u").output()
         && out.status.success()
     {
         let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !s.is_empty() {
+        if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) {
             return s;
         }
     }
+    if let Ok(uid) = env::var("UID")
+        && !uid.trim().is_empty()
+        && uid.trim().chars().all(|c| c.is_ascii_digit())
+    {
+        return uid.trim().to_string();
+    }
     "0".to_string()
+}
+
+fn is_reserved_shim_env(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "HTTP_PROXY"
+            | "HTTPS_PROXY"
+            | "ALL_PROXY"
+            | "NO_PROXY"
+            | "SSL_CERT_FILE"
+            | "SSL_CERT_DIR"
+            | "NODE_EXTRA_CA_CERTS"
+            | "REQUESTS_CA_BUNDLE"
+            | "CURL_CA_BUNDLE"
+            | "GIT_SSL_CAINFO"
+            | "AWS_CA_BUNDLE"
+            | "DENO_CERT"
+            | "CARGO_HTTP_CAINFO"
+            | "NPM_CONFIG_CAFILE"
+            | "ONICODE_REVERSE_PROXY_BASE"
+            | "SSH_AUTH_SOCK"
+            | "PATH"
+            | "HOME"
+            | "SHELL"
+            | "NODE_OPTIONS"
+            | "ELECTRON_RUN_AS_NODE"
+            | "BASH_ENV"
+            | "ENV"
+            | "IFS"
+    ) || upper.starts_with("LD_")
+        || upper.starts_with("DYLD_")
+        || upper.starts_with("GIT_")
 }
 
 fn resolve_socket_path() -> Result<PathBuf, String> {
@@ -88,6 +124,8 @@ fn rpc_call(method: &str, params: Value) -> Result<Value, String> {
     let sock_path = resolve_socket_path()?;
     let mut stream = UnixStream::connect(&sock_path)
         .map_err(|e| format!("cannot connect to broker at {}: {e}", sock_path.display()))?;
+    let _ = stream.set_read_timeout(Some(UDS_IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(UDS_IO_TIMEOUT));
     let req = json!({ "v": 1, "id": 1, "method": method, "params": params });
     let bytes = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
     stream
@@ -197,7 +235,9 @@ fn main() -> ExitCode {
             cmd.args(&cmd_args[1..]);
 
             if let Some(proxy_url) = lease["proxyUrl"].as_str() {
-                for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+                // Only set HTTPS_PROXY / https_proxy (the broker proxy is HTTPS CONNECT + reverse proxy,
+                // never plaintext HTTP forward proxy).
+                for k in ["HTTPS_PROXY", "https_proxy"] {
                     cmd.env(k, proxy_url);
                 }
                 let no_proxy = "localhost,127.0.0.1,::1,.local";
@@ -227,6 +267,9 @@ fn main() -> ExitCode {
             }
             if let Some(env_map) = lease["env"].as_object() {
                 for (k, v) in env_map {
+                    if is_reserved_shim_env(k) {
+                        continue;
+                    }
                     if let Some(vs) = v.as_str() {
                         cmd.env(k, vs);
                     }

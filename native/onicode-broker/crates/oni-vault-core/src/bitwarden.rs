@@ -23,12 +23,16 @@ pub const MIN_PBKDF2_ITERATIONS: u32 = 600_000;
 /// Hard reject threshold: legacy Bitwarden Enterprise accounts from 2019-2023 used 100k-500k
 /// PBKDF2 iterations, which emit a weak-KDF warning rather than bricking valid enterprise sign-ins.
 pub const HARD_MIN_PBKDF2_ITERATIONS: u32 = 100_000;
+pub const MAX_PBKDF2_ITERATIONS: u32 = 5_000_000;
 pub const MIN_ARGON2_MEMORY_MIB: u32 = 64;
 pub const HARD_MIN_ARGON2_MEMORY_MIB: u32 = 16;
+pub const MAX_ARGON2_MEMORY_MIB: u32 = 1024;
 pub const MIN_ARGON2_ITERATIONS: u32 = 3;
 pub const HARD_MIN_ARGON2_ITERATIONS: u32 = 2;
+pub const MAX_ARGON2_ITERATIONS: u32 = 32;
 pub const MIN_ARGON2_PARALLELISM: u32 = 4;
 pub const HARD_MIN_ARGON2_PARALLELISM: u32 = 1;
+pub const MAX_ARGON2_PARALLELISM: u32 = 16;
 pub const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024;
 
 /// 64-byte Bitwarden symmetric key: `enc_key[0..32] || mac_key[32..64]`.
@@ -130,6 +134,11 @@ pub fn derive_master_key_with_policy(
                     "PBKDF2 iterations {iterations} < hard minimum {HARD_MIN_PBKDF2_ITERATIONS}"
                 )));
             }
+            if iterations > MAX_PBKDF2_ITERATIONS {
+                return Err(VaultError::KdfDowngrade(format!(
+                    "PBKDF2 iterations {iterations} exceeds safe cap {MAX_PBKDF2_ITERATIONS}"
+                )));
+            }
             if iterations < MIN_PBKDF2_ITERATIONS {
                 Some(format!(
                     "Bitwarden account uses legacy PBKDF2 ({iterations} iterations < recommended {MIN_PBKDF2_ITERATIONS}). Upgrade KDF in Bitwarden web vault."
@@ -149,6 +158,14 @@ pub fn derive_master_key_with_policy(
             {
                 return Err(VaultError::KdfDowngrade(format!(
                     "Argon2id m={memory_mib}MiB t={iterations} p={parallelism} below hard floor"
+                )));
+            }
+            if memory_mib > MAX_ARGON2_MEMORY_MIB
+                || iterations > MAX_ARGON2_ITERATIONS
+                || parallelism > MAX_ARGON2_PARALLELISM
+            {
+                return Err(VaultError::KdfDowngrade(format!(
+                    "Argon2id m={memory_mib}MiB t={iterations} p={parallelism} exceeds safe cap"
                 )));
             }
             if memory_mib < MIN_ARGON2_MEMORY_MIB
@@ -245,6 +262,35 @@ pub fn encrypt_enc_string_type2(
         B64.encode(&ct),
         B64.encode(tag)
     ))
+}
+
+/// Canonical SHA-256 fingerprint of a Bitwarden `EncString` over decoded `(type, iv, ct, mac)`
+/// bytes so syntactic variants (`02.`, `+2.`, base64 padding/whitespace) cannot evade duplicate
+/// EncString mix-and-match detection.
+pub fn canonical_enc_string_fingerprint(enc_string: &str) -> [u8; 32] {
+    let trimmed = enc_string.trim();
+    if let Some((type_str, rest)) = trimmed.split_once('.')
+        && let Ok(enc_type) = type_str.parse::<u8>()
+    {
+        let mut hasher = Sha256::new();
+        hasher.update(b"oni-enc-fp-v1\0");
+        hasher.update([enc_type]);
+        for part in rest.split('|') {
+            if let Ok(raw) = B64.decode(part.trim()) {
+                hasher.update((raw.len() as u32).to_be_bytes());
+                hasher.update(&raw);
+            } else {
+                let raw = part.trim().as_bytes();
+                hasher.update((raw.len() as u32).to_be_bytes());
+                hasher.update(raw);
+            }
+        }
+        return hasher.finalize().into();
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(b"oni-enc-raw-v1\0");
+    hasher.update(trimmed.as_bytes());
+    hasher.finalize().into()
 }
 
 /// Decrypt a Bitwarden `EncString`.

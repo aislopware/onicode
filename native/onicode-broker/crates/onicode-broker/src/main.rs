@@ -17,6 +17,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
 use clap::{Parser, Subcommand};
@@ -25,7 +26,9 @@ use thiserror::Error;
 use tokio::sync::Mutex;
 
 use crate::{
-    control::{BrokerMode, BrokerRuntime, reload_persisted_state, run_control_server},
+    control::{
+        BrokerMode, BrokerRuntime, UnattendedTripSink, reload_persisted_state, run_control_server,
+    },
     http_engine::{EphemeralCa, build_upstream_tls_config, start_loopback_proxy},
     leases::LeaseManager,
     push_client::PushGatewayConfig,
@@ -204,6 +207,9 @@ fn cli_uds_rpc(socket_path: &Path, method: &str, params: Value) -> Result<Value,
             socket_path.display()
         ))
     })?;
+    let io_timeout = Some(Duration::from_secs(15));
+    let _ = stream.set_read_timeout(io_timeout);
+    let _ = stream.set_write_timeout(io_timeout);
     let req = json!({ "v": 1, "id": 1, "method": method, "params": params });
     let bytes = serde_json::to_vec(&req).map_err(|e| BrokerError::Sys(e.to_string()))?;
     stream
@@ -235,6 +241,22 @@ fn cli_uds_rpc(socket_path: &Path, method: &str, params: Value) -> Result<Value,
         )));
     }
     Ok(resp.get("ok").cloned().unwrap_or(Value::Null))
+}
+
+/// Ensure offline CLI operations never open SQLite as root inside a state directory owned by
+/// `_onicode-broker` (which would create root-owned `-wal`/`-shm` files breaking the daemon).
+fn open_store_offline_safely(dir: &Path) -> Result<BrokerStore, BrokerError> {
+    if dir.exists() {
+        let owner = sys::path_owner_uid(dir)?;
+        let cur = sys::current_uid();
+        if owner != cur {
+            return Err(BrokerError::Unauthorized(format!(
+                "refusing to open offline SQLite store at {} as uid {cur} (dir owned by uid {owner}); start the broker daemon and talk over UDS instead",
+                dir.display()
+            )));
+        }
+    }
+    BrokerStore::open(dir)
 }
 
 async fn run(cli: Cli) -> Result<(), BrokerError> {
@@ -283,7 +305,7 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
             });
             let client_uid = client_uid.unwrap_or_else(sys::current_uid);
 
-            let store = BrokerStore::open(&state_dir)?;
+            let store = Arc::new(Mutex::new(BrokerStore::open(&state_dir)?));
             let ca = Arc::new(EphemeralCa::generate()?);
 
             let run_dir = socket_path
@@ -338,10 +360,17 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
 
             let leases = Arc::new(Mutex::new(LeaseManager::default()));
             let tls_config = build_upstream_tls_config();
+            let push_config = PushGatewayConfig::from_env();
+            let trip_sink = UnattendedTripSink {
+                store: Arc::clone(&store),
+                tls_config: Arc::clone(&tls_config),
+                push_config: push_config.clone(),
+            };
             let proxy_port = start_loopback_proxy(
                 Arc::clone(&leases),
                 Arc::clone(&ca),
                 Arc::clone(&tls_config),
+                Some(trip_sink),
             )
             .await?;
 
@@ -352,14 +381,34 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                 ca_bundle_path: ca_bundle_path.to_string_lossy().into_owned(),
                 run_dir,
                 binary_sha256,
-                store: Mutex::new(store),
+                store,
                 leases,
                 pairings: Mutex::new(HashMap::new()),
                 tls_config,
-                push_config: PushGatewayConfig::from_env(),
+                push_config,
             });
 
             let (reloaded_pending, reloaded_standing) = reload_persisted_state(&runtime).await?;
+
+            // Periodic 30s background sweeper so expired leases, SSH agent sockets, overnight passes,
+            // and persisted pending requests are cleaned up promptly even when idle.
+            let sweep_rt = Arc::clone(&runtime);
+            tokio::spawn(async move {
+                let mut ticker = tokio::time::interval(Duration::from_secs(30));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    ticker.tick().await;
+                    let now = leases::now_unix_secs();
+                    {
+                        let mut mgr = sweep_rt.leases.lock().await;
+                        mgr.sweep_expired(now);
+                    }
+                    if sweep_rt.mode == BrokerMode::Isolated {
+                        let store = sweep_rt.store.lock().await;
+                        let _ = store.sweep_expired_pending_requests(now);
+                    }
+                }
+            });
 
             tracing::info!(
                 socket = %socket_path.display(),
@@ -595,12 +644,21 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                             .args(["root:wheel", &parent.to_string_lossy()])
                             .status();
                     }
-                    std::fs::copy(&exe, &bin).map_err(|e| BrokerError::Sys(e.to_string()))?;
-                    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+                    let tmp_bin = Path::new(&bin).with_extension("install.tmp");
+                    std::fs::copy(&exe, &tmp_bin).map_err(|e| BrokerError::Sys(e.to_string()))?;
+                    std::fs::set_permissions(&tmp_bin, std::fs::Permissions::from_mode(0o755))
                         .map_err(|e| BrokerError::Sys(e.to_string()))?;
-                    let _ = Command::new("/usr/sbin/chown")
-                        .args(["root:wheel", &bin])
-                        .status();
+                    let chown_bin = Command::new("/usr/sbin/chown")
+                        .args(["root:wheel", &tmp_bin.to_string_lossy()])
+                        .status()
+                        .map_err(|e| BrokerError::Sys(format!("chown binary: {e}")))?;
+                    if !chown_bin.success() {
+                        let _ = std::fs::remove_file(&tmp_bin);
+                        return Err(BrokerError::Sys(
+                            "chown root:wheel on installed binary failed".into(),
+                        ));
+                    }
+                    std::fs::rename(&tmp_bin, &bin).map_err(|e| BrokerError::Sys(e.to_string()))?;
                 }
 
                 let plist_path = "/Library/LaunchDaemons/dev.aislopware.onicode.broker.plist";
@@ -670,20 +728,31 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                         std::fs::create_dir_all(parent)
                             .map_err(|e| BrokerError::Sys(e.to_string()))?;
                     }
-                    std::fs::copy(&exe, &bin).map_err(|e| BrokerError::Sys(e.to_string()))?;
-                    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+                    let tmp_bin = Path::new(&bin).with_extension("install.tmp");
+                    std::fs::copy(&exe, &tmp_bin).map_err(|e| BrokerError::Sys(e.to_string()))?;
+                    std::fs::set_permissions(&tmp_bin, std::fs::Permissions::from_mode(0o755))
                         .map_err(|e| BrokerError::Sys(e.to_string()))?;
+                    std::fs::rename(&tmp_bin, &bin).map_err(|e| BrokerError::Sys(e.to_string()))?;
                 }
                 std::fs::write("/etc/systemd/system/onicode-broker.service", unit)
                     .map_err(|e| BrokerError::Sys(e.to_string()))?;
                 let _ = Command::new("systemctl").args(["daemon-reload"]).status();
                 let en = Command::new("systemctl")
-                    .args(["enable", "--now", "onicode-broker.service"])
+                    .args(["enable", "onicode-broker.service"])
                     .status()
                     .map_err(|e| BrokerError::Sys(format!("systemctl enable: {e}")))?;
                 if !en.success() {
                     return Err(BrokerError::Sys(
-                        "systemctl enable --now onicode-broker.service failed".into(),
+                        "systemctl enable onicode-broker.service failed".into(),
+                    ));
+                }
+                let restart = Command::new("systemctl")
+                    .args(["restart", "onicode-broker.service"])
+                    .status()
+                    .map_err(|e| BrokerError::Sys(format!("systemctl restart: {e}")))?;
+                if !restart.success() {
+                    return Err(BrokerError::Sys(
+                        "systemctl restart onicode-broker.service failed".into(),
                     ));
                 }
             }
@@ -710,12 +779,6 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                     source.display()
                 )));
             }
-            #[cfg(target_os = "macos")]
-            if !skip_signature_check {
-                sys::verify_macos_developer_id_signature(&source, &expected_team_id)?;
-            }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (&expected_team_id, skip_signature_check);
 
             let target = binary_path.unwrap_or_else(|| {
                 #[cfg(target_os = "macos")]
@@ -728,33 +791,141 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                 }
             });
             let target_path = Path::new(&target);
-            let tmp_dest = target_path.with_extension("upgrade.tmp");
+            if let Some(parent) = target_path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| BrokerError::Sys(format!("mkdir {}: {e}", parent.display())))?;
+            }
+            // Copy into root-owned staging file FIRST, verify signature on the immutable staging
+            // file (eliminating user-dir TOCTOU swap!), then atomically rename into place.
+            let tmp_dest =
+                target_path.with_extension(format!("upgrade.tmp.{}", std::process::id()));
             {
                 use std::os::unix::fs::PermissionsExt;
                 std::fs::copy(&source, &tmp_dest)
                     .map_err(|e| BrokerError::Sys(format!("copy upgrade binary: {e}")))?;
                 std::fs::set_permissions(&tmp_dest, std::fs::Permissions::from_mode(0o755))
-                    .map_err(|e| BrokerError::Sys(e.to_string()))?;
+                    .map_err(|e| {
+                        let _ = std::fs::remove_file(&tmp_dest);
+                        BrokerError::Sys(e.to_string())
+                    })?;
                 #[cfg(target_os = "macos")]
                 {
-                    let _ = std::process::Command::new("/usr/sbin/chown")
+                    let ch = std::process::Command::new("/usr/sbin/chown")
                         .args(["root:wheel", &tmp_dest.to_string_lossy()])
-                        .status();
+                        .status()
+                        .map_err(|e| {
+                            let _ = std::fs::remove_file(&tmp_dest);
+                            BrokerError::Sys(format!("chown staging binary: {e}"))
+                        })?;
+                    if !ch.success() {
+                        let _ = std::fs::remove_file(&tmp_dest);
+                        return Err(BrokerError::Sys(
+                            "chown root:wheel on staging binary failed".into(),
+                        ));
+                    }
+                    if !skip_signature_check
+                        && let Err(e) =
+                            sys::verify_macos_developer_id_signature(&tmp_dest, &expected_team_id)
+                    {
+                        let _ = std::fs::remove_file(&tmp_dest);
+                        return Err(e);
+                    }
                 }
-                std::fs::rename(&tmp_dest, target_path)
-                    .map_err(|e| BrokerError::Sys(format!("atomic replace binary: {e}")))?;
+                #[cfg(not(target_os = "macos"))]
+                let _ = (&expected_team_id, skip_signature_check);
+
+                std::fs::rename(&tmp_dest, target_path).map_err(|e| {
+                    let _ = std::fs::remove_file(&tmp_dest);
+                    BrokerError::Sys(format!("atomic replace binary: {e}"))
+                })?;
             }
             #[cfg(target_os = "macos")]
             {
-                let _ = std::process::Command::new("/bin/launchctl")
-                    .args(["kickstart", "-k", "system/dev.aislopware.onicode.broker"])
-                    .status();
+                use std::os::unix::fs::PermissionsExt;
+                use std::process::Command;
+
+                // Ensure upgraded installs prepare the non-volatile `/var/db/onicode-broker/{state,run}`
+                // layout (0755 root:wheel parent so non-root clients can traverse to `run/control.sock`)
+                // and migrate any legacy `/var/db/onicode-broker/broker.db` while the daemon is stopped!
+                let base_dir = Path::new("/var/db/onicode-broker");
+                let state_dir_p = base_dir.join("state");
+                let run_dir_p = base_dir.join("run");
+                let legacy_db = base_dir.join("broker.db");
+                let new_db = state_dir_p.join("broker.db");
+
+                if base_dir.exists() {
+                    let _ =
+                        std::fs::set_permissions(base_dir, std::fs::Permissions::from_mode(0o755));
+                    let _ = Command::new("/usr/sbin/chown")
+                        .args(["root:wheel", "/var/db/onicode-broker"])
+                        .status();
+                }
+                for (dir, mode) in [(&state_dir_p, 0o700u32), (&run_dir_p, 0o755u32)] {
+                    std::fs::create_dir_all(dir)
+                        .map_err(|e| BrokerError::Sys(format!("mkdir {}: {e}", dir.display())))?;
+                    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode))
+                        .map_err(|e| BrokerError::Sys(e.to_string()))?;
+                    let _ = Command::new("/usr/sbin/chown")
+                        .args(["_onicode-broker:_onicode-broker", &dir.to_string_lossy()])
+                        .status();
+                }
+
+                let plist_path = "/Library/LaunchDaemons/dev.aislopware.onicode.broker.plist";
+                if legacy_db.is_file() && !new_db.exists() {
+                    // Stop running daemon before moving SQLite files so WAL/SHM stay consistent.
+                    let _ = Command::new("/bin/launchctl")
+                        .args(["bootout", "system/dev.aislopware.onicode.broker"])
+                        .status();
+                    for suffix in ["", "-wal", "-shm"] {
+                        let src = base_dir.join(format!("broker.db{suffix}"));
+                        let dst = state_dir_p.join(format!("broker.db{suffix}"));
+                        if src.exists() {
+                            std::fs::rename(&src, &dst).map_err(|e| {
+                                BrokerError::Sys(format!(
+                                    "migrate {} -> {}: {e}",
+                                    src.display(),
+                                    dst.display()
+                                ))
+                            })?;
+                            let _ = Command::new("/usr/sbin/chown")
+                                .args(["_onicode-broker:_onicode-broker", &dst.to_string_lossy()])
+                                .status();
+                        }
+                    }
+                    if Path::new(plist_path).exists() {
+                        let boot = Command::new("/bin/launchctl")
+                            .args(["bootstrap", "system", plist_path])
+                            .status()
+                            .map_err(|e| BrokerError::Sys(format!("launchctl bootstrap: {e}")))?;
+                        if !boot.success() {
+                            return Err(BrokerError::Sys(format!(
+                                "launchctl bootstrap failed after DB migration with {boot}"
+                            )));
+                        }
+                    }
+                } else {
+                    let st = Command::new("/bin/launchctl")
+                        .args(["kickstart", "-k", "system/dev.aislopware.onicode.broker"])
+                        .status()
+                        .map_err(|e| BrokerError::Sys(format!("launchctl kickstart: {e}")))?;
+                    if !st.success() {
+                        return Err(BrokerError::Sys(format!(
+                            "launchctl kickstart failed with {st}; daemon may still be running old binary"
+                        )));
+                    }
+                }
             }
             #[cfg(not(target_os = "macos"))]
             {
-                let _ = std::process::Command::new("systemctl")
+                let st = std::process::Command::new("systemctl")
                     .args(["restart", "onicode-broker.service"])
-                    .status();
+                    .status()
+                    .map_err(|e| BrokerError::Sys(format!("systemctl restart: {e}")))?;
+                if !st.success() {
+                    return Err(BrokerError::Sys(format!(
+                        "systemctl restart failed with {st}; daemon may still be running old binary"
+                    )));
+                }
             }
             println!(
                 "Upgraded isolated broker binary at {target} (sha256={}).",
@@ -773,7 +944,7 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
             confirm_pairing_id,
             sas,
         } => {
-            let sock = resolve_cli_socket(socket);
+            let sock = resolve_cli_socket(socket.clone());
             if let (Some(pid), Some(code)) = (confirm_pairing_id, sas) {
                 let res = cli_uds_rpc(
                     &sock,
@@ -784,22 +955,31 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                 return Ok(());
             }
             if let (Some(kid_b64), Some(sig_b64)) = (approver_key_id, sig_pk_sec1) {
-                if sock.exists() {
-                    let res = cli_uds_rpc(
-                        &sock,
+                // If user explicitly supplied `--state-dir` without `--socket`, target ONLY that state dir!
+                let live_sock = match (&socket, &state_dir) {
+                    (None, Some(dir)) => {
+                        let s = dir.join("control.sock");
+                        s.exists().then_some(s)
+                    }
+                    _ => Some(sock.clone()),
+                };
+                if let Some(ref s) = live_sock
+                    && let Ok(res) = cli_uds_rpc(
+                        s,
                         "approver.pair_direct",
                         json!({
                             "apprKeyIdB64": kid_b64,
                             "sigPkSec1B64": sig_b64,
                             "revokePkSec1B64": revoke_pk_sec1,
-                            "deviceLabel": device_label.unwrap_or_else(|| "Paired Approver".into()),
+                            "deviceLabel": device_label.clone().unwrap_or_else(|| "Paired Approver".into()),
                         }),
-                    )?;
+                    )
+                {
                     println!("{}", serde_json::to_string_pretty(&res).unwrap());
                     return Ok(());
                 }
                 let dir = state_dir.unwrap_or_else(sys::default_production_state_dir);
-                let store = BrokerStore::open(&dir)?;
+                let store = open_store_offline_safely(&dir)?;
                 let appr_key_id = B64URL.decode(kid_b64).map_err(|e| {
                     BrokerError::InvalidRequest(format!("bad approver_key_id: {e}"))
                 })?;
@@ -826,19 +1006,26 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
             }
             // Start a real challenge-bound pairing session on the running daemon!
             let res = cli_uds_rpc(&sock, "approver.pair_start", json!({}))?;
-            println!("{}", res["uri"].as_str().unwrap_or(""));
+            println!("{}", serde_json::to_string_pretty(&res).unwrap());
             Ok(())
         }
 
         Commands::Status { socket, state_dir } => {
-            let sock = resolve_cli_socket(socket);
-            if sock.exists() {
-                let res = cli_uds_rpc(&sock, "status", json!({}))?;
+            let live_sock = match (&socket, &state_dir) {
+                (None, Some(dir)) => {
+                    let s = dir.join("control.sock");
+                    s.exists().then_some(s)
+                }
+                _ => Some(resolve_cli_socket(socket)),
+            };
+            if let Some(ref sock) = live_sock
+                && let Ok(res) = cli_uds_rpc(sock, "status", json!({}))
+            {
                 println!("{}", serde_json::to_string_pretty(&res).unwrap());
                 return Ok(());
             }
             let dir = state_dir.unwrap_or_else(sys::default_production_state_dir);
-            let store = BrokerStore::open(&dir)?;
+            let store = open_store_offline_safely(&dir)?;
             let (count, head) = store.verify_audit_chain()?;
             println!(
                 "{}",
@@ -855,9 +1042,16 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
         }
 
         Commands::RevokeAll { socket, state_dir } => {
-            let sock = resolve_cli_socket(socket);
-            if sock.exists() {
-                let res = cli_uds_rpc(&sock, "lease.revoke_all", json!({}))?;
+            let live_sock = match (&socket, &state_dir) {
+                (None, Some(dir)) => {
+                    let s = dir.join("control.sock");
+                    s.exists().then_some(s)
+                }
+                _ => Some(resolve_cli_socket(socket)),
+            };
+            if let Some(ref sock) = live_sock
+                && let Ok(res) = cli_uds_rpc(sock, "lease.revoke_all", json!({}))
+            {
                 println!(
                     "Revoked {} active RAM lease(s) and {} standing grant(s).",
                     res["revoked"].as_u64().unwrap_or(0),
@@ -866,14 +1060,14 @@ async fn run(cli: Cli) -> Result<(), BrokerError> {
                 return Ok(());
             }
             let dir = state_dir.unwrap_or_else(sys::default_production_state_dir);
-            let store = BrokerStore::open(&dir)?;
+            let store = open_store_offline_safely(&dir)?;
             let n = store.revoke_all_standing_grants()?;
             println!("Broker offline; revoked {n} persisted standing grant(s).");
             Ok(())
         }
 
         Commands::ClearSuspension { socket } => {
-            let sock = resolve_cli_socket(socket);
+            let sock = resolve_cli_socket(socket.clone());
             let res = cli_uds_rpc(&sock, "admin.clear_suspension", json!({}))?;
             println!("{}", serde_json::to_string_pretty(&res).unwrap());
             Ok(())

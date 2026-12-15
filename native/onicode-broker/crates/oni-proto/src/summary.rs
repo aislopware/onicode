@@ -50,7 +50,8 @@ pub fn render_summary(desc: &Descriptor, decrypted_item_names: &[String]) -> App
         .map(|(i, item)| {
             let name = decrypted_item_names
                 .get(i)
-                .map(|s| s.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
                 .unwrap_or("<unrecognized item>");
             let field_names: Vec<&str> = item.fields.iter().map(|f| f.name.as_str()).collect();
             format!("{name} [{}]", field_names.join(", "))
@@ -60,20 +61,62 @@ pub fn render_summary(desc: &Descriptor, decrypted_item_names: &[String]) -> App
     let verified_hosts: Vec<String> = desc
         .routes
         .iter()
-        .map(|r| format!("{}:{} ({})", r.host, r.port, r.methods.join("/")))
+        .map(|r| {
+            let paths = if r.path_globs.is_empty() {
+                "*".to_string()
+            } else if r.path_globs.len() == 1 {
+                r.path_globs[0].clone()
+            } else {
+                format!("{} +{} more", r.path_globs[0], r.path_globs.len() - 1)
+            };
+            let priv_tag = if r.allow_private_ip {
+                " [PRIVATE IP]"
+            } else {
+                ""
+            };
+            format!(
+                "{}:{} ({} {paths}){priv_tag}",
+                r.host,
+                r.port,
+                r.methods.join("/")
+            )
+        })
         .collect();
 
     let first_item = verified_items
         .first()
         .map(|s| s.as_str())
         .unwrap_or("secret");
-    let first_host = desc
-        .routes
-        .first()
-        .map(|r| r.host.as_str())
-        .unwrap_or("no-network");
+    let item_summary = if verified_items.len() > 1 {
+        format!("{first_item} (+{} more)", verified_items.len() - 1)
+    } else {
+        first_item.to_string()
+    };
+
+    let host_summary = match desc.routes.first() {
+        Some(r) => {
+            let path_part = r
+                .path_globs
+                .first()
+                .map(|p| format!(" {p}"))
+                .unwrap_or_default();
+            let extra = if desc.routes.len() > 1 {
+                format!(" (+{} more)", desc.routes.len() - 1)
+            } else {
+                String::new()
+            };
+            let priv_tag = if desc.routes.iter().any(|rt| rt.allow_private_ip) {
+                " [PRIVATE IP]"
+            } else {
+                ""
+            };
+            format!("{}{path_part}{extra}{priv_tag}", r.host)
+        }
+        None => "no-network".to_string(),
+    };
+
     let raw_compact =
-        format!("Approve {first_item} -> {first_host} ({exposure_label}, {lifetime_label})");
+        format!("Approve {item_summary} -> {host_summary} ({exposure_label}, {lifetime_label})");
     let compact_reason = if raw_compact.chars().count() <= MACOS_LOCALIZED_REASON_MAX_CHARS {
         raw_compact
     } else {

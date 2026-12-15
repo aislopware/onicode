@@ -11,6 +11,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
 use oni_proto::{
@@ -37,25 +38,37 @@ use subtle::ConstantTimeEq as _;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::Mutex;
+use tokio::time::timeout;
 use zeroize::Zeroizing;
 
 use crate::{
     BrokerError,
     http_engine::{SealedFetchRequest, execute_sealed_fetch},
     leases::{
-        ActiveLease, LeaseField, LeaseManager, PendingRequestState, generate_caller_token,
-        generate_id, generate_placeholder, now_unix_secs,
+        ActiveLease, ChargeOutcome, LeaseField, LeaseManager, PendingRequestState,
+        generate_caller_token, generate_id, generate_placeholder, now_unix_secs,
     },
     policy::normalize_host,
-    push_client::{PushGatewayConfig, build_honey_secret_alert, send_broker_alert},
+    push_client::{
+        PushGatewayConfig, build_budget_circuit_breaker_alert, build_honey_secret_alert,
+        send_broker_alert,
+    },
     scrubber::SecretScrubber,
-    sealed_actions::{SealedActionSpec, SealedActionTemplate, run_sealed_action},
-    ssh_agent::{EphemeralSshKey, spawn_ephemeral_ssh_agent},
+    sealed_actions::{
+        SealedActionSpec, SealedActionTemplate, run_sealed_action, validate_action_spec,
+    },
+    ssh_agent::{parse_non_ca_private_key, spawn_ephemeral_ssh_agent},
     store::{BrokerStore, PairedApprover, StoredPendingRequest, StoredStandingGrant},
 };
 
 pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024; // 4 MiB (supports signed 2 MiB catalog publish)
 const PAIRING_SESSION_TTL_SECS: u64 = 300;
+const MAX_CLOCK_SKEW_SECS: u64 = 300;
+const MAX_PENDING_REQUESTS: usize = 256;
+const MAX_PENDING_PAIRINGS: usize = 32;
+const MAX_SAS_ATTEMPTS: u8 = 3;
+const UDS_IDLE_READ_TIMEOUT: Duration = Duration::from_secs(60);
+const UDS_BODY_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrokerMode {
@@ -85,6 +98,7 @@ impl BrokerMode {
 pub struct PendingPairingSession {
     pub challenge: Vec<u8>,
     pub expires_at: u64,
+    pub failed_attempts: u8,
     pub submitted: Option<SubmittedPairing>,
 }
 
@@ -96,6 +110,65 @@ pub struct SubmittedPairing {
     pub sas: String,
 }
 
+/// Async persistence hook triggered when any unattended lease trips its budget circuit breaker
+/// (via HTTP fetch, proxy, SSH agent, or sealed action). Persists `unattended_suspended = 1`,
+/// revokes all standing grants in SQLite, appends an audit entry, and fires an outbound push alert.
+#[derive(Clone)]
+pub struct UnattendedTripSink {
+    pub store: Arc<Mutex<BrokerStore>>,
+    pub tls_config: Arc<rustls::ClientConfig>,
+    pub push_config: Option<PushGatewayConfig>,
+}
+
+impl UnattendedTripSink {
+    pub async fn persist_trip(&self, grant_id: &str, reason: &str) {
+        let now = now_unix_secs();
+        let broker_id = {
+            let store = self.store.lock().await;
+            if let Err(e) = store.persist_unattended_trip_atomic() {
+                tracing::error!(error = %e, grant_id = %grant_id, "failed to persist atomic unattended tripwire");
+            }
+            let _ = store.append_audit(
+                now,
+                "unattended_budget_circuit_breaker",
+                &json!({ "grantId": grant_id, "reason": reason }).to_string(),
+                "{}",
+            );
+            store.broker_id
+        };
+        if let Some(ref push_cfg) = self.push_config {
+            let alert = build_budget_circuit_breaker_alert(&broker_id, grant_id, reason, now);
+            let tls = Arc::clone(&self.tls_config);
+            let cfg = push_cfg.clone();
+            tokio::spawn(async move {
+                let _ = send_broker_alert(tls, &cfg, &alert).await;
+            });
+        }
+    }
+
+    pub async fn persist_standing_usage(
+        &self,
+        grant_id: &str,
+        requests_used: u32,
+        bytes_used: u64,
+        distinct_paths: &HashSet<String>,
+        last_used_at: u64,
+    ) {
+        let paths_vec: Vec<&String> = distinct_paths.iter().collect();
+        let paths_json = serde_json::to_string(&paths_vec).unwrap_or_else(|_| "[]".to_string());
+        let store = self.store.lock().await;
+        if let Err(e) = store.update_standing_grant_usage(
+            grant_id,
+            requests_used,
+            bytes_used,
+            &paths_json,
+            last_used_at,
+        ) {
+            tracing::warn!(grant_id = %grant_id, error = %e, "failed to persist standing grant usage accounting");
+        }
+    }
+}
+
 pub struct BrokerRuntime {
     pub mode: BrokerMode,
     pub client_uid: u32,
@@ -103,11 +176,44 @@ pub struct BrokerRuntime {
     pub ca_bundle_path: String,
     pub run_dir: PathBuf,
     pub binary_sha256: String,
-    pub store: Mutex<BrokerStore>,
+    pub store: Arc<Mutex<BrokerStore>>,
     pub leases: Arc<Mutex<LeaseManager>>,
     pub pairings: Mutex<HashMap<String, PendingPairingSession>>,
     pub tls_config: Arc<rustls::ClientConfig>,
     pub push_config: Option<PushGatewayConfig>,
+}
+
+impl BrokerRuntime {
+    pub fn trip_sink(&self) -> UnattendedTripSink {
+        UnattendedTripSink {
+            store: Arc::clone(&self.store),
+            tls_config: Arc::clone(&self.tls_config),
+            push_config: self.push_config.clone(),
+        }
+    }
+}
+
+fn verify_fresh_timestamp(ts: u64, now: u64, label: &str) -> Result<(), BrokerError> {
+    if ts > now.saturating_add(MAX_CLOCK_SKEW_SECS) || now > ts.saturating_add(MAX_CLOCK_SKEW_SECS)
+    {
+        return Err(BrokerError::Unauthorized(format!(
+            "{label} timestamp {ts} outside ±{MAX_CLOCK_SKEW_SECS}s freshness window (now={now})"
+        )));
+    }
+    Ok(())
+}
+
+fn collect_ssh_host_key_pins(routes: &[RouteRule]) -> HashSet<String> {
+    let mut pins = HashSet::new();
+    for r in routes {
+        for fp in &r.ssh_host_key_sha256 {
+            let trimmed = fp.trim();
+            if !trimmed.is_empty() {
+                pins.insert(trimmed.to_string());
+            }
+        }
+    }
+    pins
 }
 
 #[derive(Deserialize)]
@@ -143,22 +249,28 @@ fn uuid_or_hex_to_16_bytes(raw: &str) -> Option<Vec<u8>> {
 }
 
 /// Reload persisted broker metadata (`unattended_suspended`), active pending approval requests
-/// (for 16h Morning Digest), and active standing grants (for Isolated/Dev modes) on startup.
+/// (ONLY in Isolated mode), and active standing grants (for Isolated/Dev modes) on startup.
 pub async fn reload_persisted_state(
     rt: &Arc<BrokerRuntime>,
 ) -> Result<(usize, usize), BrokerError> {
     let now = now_unix_secs();
     let (suspended, pending_rows, standing_rows, broker_ed_vk, static_kem_sk, approvers_by_id) = {
         let store = rt.store.lock().await;
-        let suspended = store.is_unattended_suspended().unwrap_or(false);
-        let pending = store.load_active_pending_requests(now).unwrap_or_default();
+        // Fail closed if SQLite metadata cannot be read!
+        let suspended = store.is_unattended_suspended()?;
+        // Pending ephemeral KEM keys are persisted ONLY in Isolated mode.
+        let pending = if rt.mode == BrokerMode::Isolated {
+            store.load_active_pending_requests(now)?
+        } else {
+            Vec::new()
+        };
         let standing = if rt.mode != BrokerMode::Managed {
-            store.load_active_standing_grants(now).unwrap_or_default()
+            store.load_active_standing_grants(now)?
         } else {
             Vec::new()
         };
         let mut approvers = HashMap::new();
-        for a in store.list_approvers().unwrap_or_default() {
+        for a in store.list_approvers()? {
             approvers.insert(a.appr_key_id.clone(), a);
         }
         (
@@ -173,25 +285,31 @@ pub async fn reload_persisted_state(
 
     let mut reloaded_pending = 0usize;
     let mut reloaded_standing = 0usize;
-    let mut mgr = rt.leases.lock().await;
-    mgr.unattended_suspended = suspended;
+    let mut ssh_spawns: Vec<(String, HashSet<String>)> = Vec::new();
 
-    for row in pending_rows {
-        if let Ok(desc) = decode_canonical::<Descriptor>(&row.descriptor_cbor) {
-            mgr.pending_requests.insert(
-                row.request_id_hex,
-                PendingRequestState {
-                    desc_hash: row.desc_hash,
-                    signed_descriptor_cbor: row.signed_descriptor_cbor,
-                    descriptor: desc,
-                    ephemeral_kem_sk: row.ephemeral_kem_sk,
-                },
-            );
-            reloaded_pending += 1;
+    {
+        let mut mgr = rt.leases.lock().await;
+        mgr.unattended_suspended = suspended;
+
+        for row in pending_rows {
+            if let Ok(desc) = decode_canonical::<Descriptor>(&row.descriptor_cbor) {
+                mgr.pending_requests.insert(
+                    row.request_id_hex,
+                    PendingRequestState {
+                        desc_hash: row.desc_hash,
+                        signed_descriptor_cbor: row.signed_descriptor_cbor,
+                        descriptor: desc,
+                        ephemeral_kem_sk: row.ephemeral_kem_sk,
+                    },
+                );
+                reloaded_pending += 1;
+            }
         }
     }
 
     if !suspended {
+        let store_lock = rt.store.lock().await;
+        let mut prepared_leases: Vec<(ActiveLease, Option<HashSet<String>>)> = Vec::new();
         for sg in standing_rows {
             let Ok(signed_desc) = decode_canonical::<SignedDescriptor>(&sg.signed_descriptor_cbor)
             else {
@@ -211,7 +329,13 @@ pub async fn reload_persisted_state(
             else {
                 continue;
             };
-            if decision.verdict != 1 || decision.desc_hash.as_slice() != desc_hash.as_slice() {
+            if decision.tag != TAG_GRANT
+                || decision.verdict != 1
+                || decision.desc_hash.as_slice() != desc_hash.as_slice()
+            {
+                continue;
+            }
+            if signed_dec.envelopes.len() != decision.sealed.len() {
                 continue;
             }
             let Some(approver) = approvers_by_id.get(&decision.appr_key_id) else {
@@ -237,10 +361,34 @@ pub async fn reload_persisted_state(
                 continue;
             }
 
+            // Skip standing grant if any approved item has since been frozen!
+            let mut cipher_ids = Vec::new();
+            let mut any_frozen = false;
+            for (idx, it) in desc.items.iter().enumerate() {
+                if decision.narrowed.items_mask.get(idx).copied().unwrap_or(0) != 0 {
+                    if store_lock
+                        .is_frozen_cipher_id(&it.cipher_id)
+                        .unwrap_or(true)
+                    {
+                        any_frozen = true;
+                        break;
+                    }
+                    cipher_ids.push(it.cipher_id.clone());
+                }
+            }
+            if any_frozen {
+                continue;
+            }
+
             let mut lease_fields = Vec::new();
-            let mut ssh_keys = Vec::new();
+            let mut has_ssh_key = false;
+            let mut seen_field_idxs = HashSet::new();
             let mut open_ok = true;
             for env in &signed_dec.envelopes {
+                if !seen_field_idxs.insert(env.field_idx) {
+                    open_ok = false;
+                    break;
+                }
                 let Ok(env_cbor) = encode_canonical(env) else {
                     open_ok = false;
                     break;
@@ -272,14 +420,16 @@ pub async fn reload_persisted_state(
                     open_ok = false;
                     break;
                 }
-                if pt.kind == FieldKind::SshPrivateKey as u8
-                    && let Ok(pem) = String::from_utf8(pt.value.clone())
-                {
-                    ssh_keys.push(EphemeralSshKey {
-                        label: var_name.clone(),
-                        openssh_pem: pem,
-                        allowed_host_key_sha256: HashSet::new(),
-                    });
+                if pt.kind == FieldKind::SshPrivateKey as u8 {
+                    let Ok(pem) = std::str::from_utf8(&pt.value) else {
+                        open_ok = false;
+                        break;
+                    };
+                    if parse_non_ca_private_key(pem).is_err() {
+                        open_ok = false;
+                        break;
+                    }
+                    has_ssh_key = true;
                 }
                 lease_fields.push(LeaseField {
                     name: var_name,
@@ -294,35 +444,96 @@ pub async fn reload_persisted_state(
                 continue;
             }
 
-            let ssh_agent = if !ssh_keys.is_empty() {
-                spawn_ephemeral_ssh_agent(&rt.run_dir, &sg.grant_id, ssh_keys, rt.client_uid).ok()
+            let ssh_pins = if has_ssh_key {
+                let pins = collect_ssh_host_key_pins(&decision.narrowed.routes);
+                if pins.is_empty() {
+                    continue;
+                }
+                Some(pins)
             } else {
                 None
             };
             let Ok(caller_token) = generate_caller_token() else {
                 continue;
             };
-            mgr.insert_lease(ActiveLease {
-                grant_id: sg.grant_id.clone(),
-                item_label: sg.item_id.clone(),
-                thread_id: desc.origin.thread_id.clone(),
-                caller_token,
-                scheduled_task_id: sg.scheduled_task_id.clone(),
-                unattended: true,
-                pass_id: None,
-                routes: decision.narrowed.routes.clone(),
-                lifetime: decision.narrowed.lifetime.clone(),
-                budget: decision.narrowed.budget.clone(),
-                created_at: decision.signed_at,
-                last_used_at: now,
-                expires_at: sg.expires_at,
-                requests_used: 0,
-                bytes_used: 0,
-                distinct_paths: HashSet::new(),
-                fields: lease_fields,
-                ssh_agent,
-            });
-            reloaded_standing += 1;
+            let distinct_paths: HashSet<String> =
+                serde_json::from_str(&sg.distinct_paths_json).unwrap_or_default();
+            // Do not reactivate a standing grant whose persisted budget is already exhausted!
+            if sg.requests_used >= decision.narrowed.budget.max_requests
+                || sg.bytes_used >= decision.narrowed.budget.max_bytes
+                || distinct_paths.len() as u32 > decision.narrowed.budget.max_distinct_paths
+            {
+                continue;
+            }
+            prepared_leases.push((
+                ActiveLease {
+                    grant_id: sg.grant_id.clone(),
+                    item_label: sg.item_id.clone(),
+                    cipher_ids,
+                    appr_key_id: decision.appr_key_id.clone(),
+                    thread_id: desc.origin.thread_id.clone(),
+                    caller_token,
+                    scheduled_task_id: sg.scheduled_task_id.clone(),
+                    unattended: true,
+                    pass_id: None,
+                    routes: decision.narrowed.routes.clone(),
+                    lifetime: decision.narrowed.lifetime.clone(),
+                    budget: decision.narrowed.budget.clone(),
+                    created_at: decision.signed_at,
+                    last_used_at: if sg.last_used_at > 0 {
+                        sg.last_used_at
+                    } else {
+                        decision.signed_at
+                    },
+                    expires_at: sg.expires_at,
+                    requests_used: sg.requests_used,
+                    bytes_used: sg.bytes_used,
+                    distinct_paths,
+                    once_in_flight: false,
+                    fields: lease_fields,
+                    ssh_agent: None,
+                },
+                ssh_pins,
+            ));
+        }
+        drop(store_lock);
+
+        {
+            let mut mgr = rt.leases.lock().await;
+            for (lease, ssh_pins) in prepared_leases {
+                let gid = lease.grant_id.clone();
+                mgr.insert_lease(lease);
+                if let Some(pins) = ssh_pins {
+                    ssh_spawns.push((gid, pins));
+                }
+                reloaded_standing += 1;
+            }
+        }
+
+        let trip_sink = rt.trip_sink();
+        for (gid, pins) in ssh_spawns {
+            match spawn_ephemeral_ssh_agent(
+                &rt.run_dir,
+                gid.clone(),
+                Arc::clone(&rt.leases),
+                pins,
+                rt.client_uid,
+                Some(trip_sink.clone()),
+            ) {
+                Ok(handle) => {
+                    let mut mgr = rt.leases.lock().await;
+                    if let Some(l) = mgr.leases.get_mut(&gid) {
+                        l.ssh_agent = Some(handle);
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(grant_id = %gid, error = %e, "failed to spawn ssh agent for reloaded standing grant; revoking");
+                    let mut mgr = rt.leases.lock().await;
+                    if mgr.revoke_lease(&gid) {
+                        reloaded_standing = reloaded_standing.saturating_sub(1);
+                    }
+                }
+            }
         }
     }
 
@@ -355,14 +566,18 @@ pub async fn run_control_server(
     }
 
     loop {
-        let (stream, _) = listener
-            .accept()
-            .await
-            .map_err(|e| BrokerError::Sys(format!("accept uds: {e}")))?;
-        let rt = Arc::clone(&runtime);
-        tokio::spawn(async move {
-            let _ = handle_client(stream, rt).await;
-        });
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                let rt = Arc::clone(&runtime);
+                tokio::spawn(async move {
+                    let _ = handle_client(stream, rt).await;
+                });
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "control uds accept transient error");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
     }
 }
 
@@ -370,10 +585,11 @@ async fn handle_client(mut stream: UnixStream, rt: Arc<BrokerRuntime>) -> Result
     let peer_uid = crate::sys::check_peer_uid(&stream, rt.client_uid)?;
     loop {
         let mut len_buf = [0u8; 4];
-        match stream.read_exact(&mut len_buf).await {
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(()),
-            Err(e) => return Err(BrokerError::Sys(e.to_string())),
+        match timeout(UDS_IDLE_READ_TIMEOUT, stream.read_exact(&mut len_buf)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(()),
+            Ok(Err(e)) => return Err(BrokerError::Sys(e.to_string())),
+            Err(_) => return Ok(()),
         }
         let len = u32::from_be_bytes(len_buf) as usize;
         if len == 0 || len > MAX_FRAME_BYTES {
@@ -382,9 +598,9 @@ async fn handle_client(mut stream: UnixStream, rt: Arc<BrokerRuntime>) -> Result
             )));
         }
         let mut payload = vec![0u8; len];
-        stream
-            .read_exact(&mut payload)
+        timeout(UDS_BODY_READ_TIMEOUT, stream.read_exact(&mut payload))
             .await
+            .map_err(|_| BrokerError::InvalidRequest("control frame read timed out".into()))?
             .map_err(|e| BrokerError::Sys(e.to_string()))?;
 
         let req: RpcRequest = match serde_json::from_slice(&payload) {
@@ -565,11 +781,17 @@ async fn dispatch(
 
             let mut pairings = rt.pairings.lock().await;
             pairings.retain(|_, s| s.expires_at > now);
+            if pairings.len() >= MAX_PENDING_PAIRINGS {
+                return Err(BrokerError::InvalidRequest(
+                    "too many concurrent pairing sessions".into(),
+                ));
+            }
             pairings.insert(
                 pairing_id.clone(),
                 PendingPairingSession {
                     challenge,
                     expires_at,
+                    failed_attempts: 0,
                     submitted: None,
                 },
             );
@@ -617,6 +839,7 @@ async fn dispatch(
                 BrokerError::LeaseExpired("pairing session expired or unknown".into())
             })?;
             let reg = verify_signed_pairing_registration(&broker_id, &session.challenge, &signed)?;
+            verify_fresh_timestamp(reg.signed_at, now, "pairing registration")?;
 
             let sas = compute_pairing_sas(
                 &broker_ed_pk,
@@ -631,12 +854,13 @@ async fn dispatch(
                 sig_pk_sec1: reg.sig_pk_sec1,
                 revoke_pk_sec1: reg.revoke_pk_sec1,
                 device_label: reg.device_label,
-                sas: sas.clone(),
+                sas,
             });
 
+            // SECURITY: NEVER return `sas` to P_user! The user reads the 6-digit SAS directly
+            // off the hardware approver screen and submits it to `approver.pair_confirm`.
             Ok(json!({
                 "pairingId": pairing_id,
-                "sas": sas,
                 "apprKeyIdB64": appr_key_id_b64,
                 "deviceLabel": device_label,
                 "status": "awaiting_sas_confirmation",
@@ -652,45 +876,124 @@ async fn dispatch(
                 .as_str()
                 .ok_or_else(|| BrokerError::InvalidRequest("missing sas".into()))?
                 .trim();
+            let signed_auth_b64 = params.get("signedAuthB64").and_then(|v| v.as_str());
+
+            let active_approvers = {
+                let store = rt.store.lock().await;
+                store
+                    .list_approvers()?
+                    .into_iter()
+                    .filter(|a| !a.revoked)
+                    .count()
+            };
+
+            // Authorization gate BEFORE confirming pairing:
+            // - Isolated mode (Tier B): ALWAYS requires root (`sudo onicode-broker pair --confirm-pairing-id ... --sas ...`)
+            //   OR (when >= 1 approver already paired) a biometric `SignedAdminAction` (`action = "authorize_pairing"`, `target = pairing_id`)
+            //   from an already-paired approver.
+            // - Managed mode (Tier A): first approver pairs out-of-the-box via SAS; adding subsequent approvers
+            //   requires root OR a biometric `SignedAdminAction` (`action = "authorize_pairing"`) from an existing approver.
+            let mut authorized_by_existing_approver = false;
+            if let Some(auth_b64) = signed_auth_b64 {
+                let raw = B64URL
+                    .decode(auth_b64)
+                    .map_err(|e| BrokerError::InvalidRequest(format!("bad signedAuthB64: {e}")))?;
+                let signed: SignedAdminAction = decode_canonical(&raw)?;
+                if signed.key_role != 0 {
+                    return Err(BrokerError::Unauthorized(
+                        "authorize_pairing requires biometric K_sig (key_role=0)".into(),
+                    ));
+                }
+                let preview: oni_proto::types::AdminActionPayload =
+                    decode_canonical(&signed.action_cbor)?;
+                let store = rt.store.lock().await;
+                let existing = store.get_approver(&preview.appr_key_id)?.ok_or_else(|| {
+                    BrokerError::Unauthorized("unknown authorizing approver".into())
+                })?;
+                if existing.revoked {
+                    return Err(BrokerError::Unauthorized(
+                        "authorizing approver is revoked".into(),
+                    ));
+                }
+                let sig_vk = P256VerifyingKey::from_sec1_bytes(&existing.sig_pk_sec1)
+                    .map_err(|e| BrokerError::Crypto(format!("bad sig pk: {e}")))?;
+                let rev_vk = P256VerifyingKey::from_sec1_bytes(&existing.revoke_pk_sec1)
+                    .map_err(|e| BrokerError::Crypto(format!("bad revoke pk: {e}")))?;
+                let verified =
+                    verify_signed_admin_action(&sig_vk, &rev_vk, &store.broker_id, &signed)?;
+                verify_fresh_timestamp(verified.signed_at, now, "authorize_pairing")?;
+                if verified.action != "authorize_pairing" || verified.target.trim() != pairing_id {
+                    return Err(BrokerError::Unauthorized(
+                        "signedAuthB64 does not authorize this pairingId".into(),
+                    ));
+                }
+                store.advance_approver_counter(&verified.appr_key_id, verified.counter)?;
+                authorized_by_existing_approver = true;
+            }
+
+            let needs_elevated_auth = match rt.mode {
+                BrokerMode::Isolated => true,
+                BrokerMode::Managed => active_approvers > 0,
+                BrokerMode::Dev => false,
+            };
+            if needs_elevated_auth && peer_uid != 0 && !authorized_by_existing_approver {
+                return Err(BrokerError::Unauthorized(
+                    "confirming pairing requires root (`sudo onicode-broker pair --confirm-pairing-id <id> --sas <sas>`) or biometric authorization from an existing paired approver".into(),
+                ));
+            }
 
             let submitted = {
                 let mut pairings = rt.pairings.lock().await;
                 pairings.retain(|_, s| s.expires_at > now);
-                let session = pairings.get(pairing_id).ok_or_else(|| {
+                let session = pairings.get_mut(pairing_id).ok_or_else(|| {
                     BrokerError::LeaseExpired("pairing session expired or unknown".into())
                 })?;
-                let sub = session.submitted.as_ref().ok_or_else(|| {
-                    BrokerError::InvalidRequest(
-                        "approver has not submitted registration yet".into(),
-                    )
-                })?;
-                if !bool::from(supplied_sas.as_bytes().ct_eq(sub.sas.as_bytes())) {
+                let sub_sas = session
+                    .submitted
+                    .as_ref()
+                    .ok_or_else(|| {
+                        BrokerError::InvalidRequest(
+                            "approver has not submitted registration yet".into(),
+                        )
+                    })?
+                    .sas
+                    .clone();
+                if !bool::from(supplied_sas.as_bytes().ct_eq(sub_sas.as_bytes())) {
+                    session.failed_attempts = session.failed_attempts.saturating_add(1);
+                    if session.failed_attempts >= MAX_SAS_ATTEMPTS {
+                        pairings.remove(pairing_id);
+                        return Err(BrokerError::Unauthorized(
+                            "pairing session cancelled after 3 failed SAS verification attempts"
+                                .into(),
+                        ));
+                    }
                     return Err(BrokerError::Unauthorized(
                         "6-digit SAS verification code mismatch".into(),
-                    ));
-                }
-                // In Isolated mode, once at least one approver is already paired, adding additional
-                // approvers requires root (`sudo onicode-broker pair`) so an untrusted same-UID
-                // caller cannot silently add a rogue device.
-                let active_approvers = {
-                    let store = rt.store.lock().await;
-                    store
-                        .list_approvers()?
-                        .into_iter()
-                        .filter(|a| !a.revoked)
-                        .count()
-                };
-                if rt.mode == BrokerMode::Isolated && active_approvers > 0 && peer_uid != 0 {
-                    return Err(BrokerError::Unauthorized(
-                        "adding additional approvers in isolated mode requires sudo (`sudo onicode-broker pair`)".into(),
                     ));
                 }
                 pairings.remove(pairing_id).unwrap().submitted.unwrap()
             };
 
+            // Hold ONE `store` lock across BOTH the active_approvers authorization re-check AND
+            // `register_approver` to eliminate concurrent first-enrollment TOCTOU races!
             let appr_key_id_b64 = B64URL.encode(&submitted.appr_key_id);
             {
                 let store = rt.store.lock().await;
+                let cur_active = store
+                    .list_approvers()?
+                    .into_iter()
+                    .filter(|a| !a.revoked)
+                    .count();
+                let still_needs_elevated = match rt.mode {
+                    BrokerMode::Isolated => true,
+                    BrokerMode::Managed => cur_active > 0,
+                    BrokerMode::Dev => false,
+                };
+                if still_needs_elevated && peer_uid != 0 && !authorized_by_existing_approver {
+                    return Err(BrokerError::Unauthorized(
+                        "an approver is already enrolled; additional enrollment requires root or biometric authorization from an existing paired approver".into(),
+                    ));
+                }
                 store.register_approver(&PairedApprover {
                     appr_key_id: submitted.appr_key_id,
                     device_label: submitted.device_label.clone(),
@@ -822,13 +1125,13 @@ async fn dispatch(
             let vk = P256VerifyingKey::from_sec1_bytes(&approver.sig_pk_sec1)
                 .map_err(|e| BrokerError::Crypto(format!("bad approver pk: {e}")))?;
             let verified = verify_signed_catalog_publish(&vk, &store.broker_id, &signed)?;
-            store.advance_approver_counter(&verified.appr_key_id, verified.counter)?;
-
-            // Verify JSON array validity before saving metadata catalog.
+            verify_fresh_timestamp(verified.published_at, now, "catalog publish")?;
+            // Verify JSON array validity BEFORE advancing approver counter.
             let parsed_items: Vec<Value> =
                 serde_json::from_str(&verified.catalog_json).map_err(|e| {
                     BrokerError::InvalidRequest(format!("catalog_json must be array: {e}"))
                 })?;
+            store.advance_approver_counter(&verified.appr_key_id, verified.counter)?;
             store.save_catalog_snapshot(&verified.catalog_json, now)?;
             let _ = store.append_audit(
                 now,
@@ -854,35 +1157,70 @@ async fn dispatch(
             let preview: oni_proto::types::LedgerEntry = decode_canonical(&signed.entry_cbor)?;
 
             let now = now_unix_secs();
-            let store = rt.store.lock().await;
-            let approver = store
-                .get_approver(&preview.appr_key_id)?
-                .ok_or_else(|| BrokerError::Unauthorized("unknown approver".into()))?;
-            if approver.revoked {
-                return Err(BrokerError::Unauthorized("approver revoked".into()));
-            }
-            let sig_vk = P256VerifyingKey::from_sec1_bytes(&approver.sig_pk_sec1)
-                .map_err(|e| BrokerError::Crypto(format!("bad approver sig pk: {e}")))?;
-            let rev_vk = P256VerifyingKey::from_sec1_bytes(&approver.revoke_pk_sec1)
-                .map_err(|e| BrokerError::Crypto(format!("bad approver revoke pk: {e}")))?;
-            let (verified, entry_hash) = verify_signed_ledger_entry(&sig_vk, &rev_vk, &signed)?;
+            let (verified, entry_hash) = {
+                let store = rt.store.lock().await;
+                let approver = store
+                    .get_approver(&preview.appr_key_id)?
+                    .ok_or_else(|| BrokerError::Unauthorized("unknown approver".into()))?;
+                if approver.revoked {
+                    return Err(BrokerError::Unauthorized("approver revoked".into()));
+                }
+                let sig_vk = P256VerifyingKey::from_sec1_bytes(&approver.sig_pk_sec1)
+                    .map_err(|e| BrokerError::Crypto(format!("bad approver sig pk: {e}")))?;
+                let rev_vk = P256VerifyingKey::from_sec1_bytes(&approver.revoke_pk_sec1)
+                    .map_err(|e| BrokerError::Crypto(format!("bad approver revoke pk: {e}")))?;
+                let (verified, entry_hash) =
+                    verify_signed_ledger_entry(&sig_vk, &rev_vk, &store.broker_id, &signed)?;
+                verify_fresh_timestamp(verified.signed_at, now, "scope ledger entry")?;
 
-            let prev_hash: [u8; 32] =
-                verified.prev_hash.as_slice().try_into().map_err(|_| {
-                    BrokerError::InvalidRequest("prev_hash must be 32 bytes".into())
-                })?;
-            store.append_scope_ledger(verified.seq, &prev_hash, &entry_hash, &raw)?;
-            let _ = store.append_audit(
-                now,
-                "scope_ledger_appended",
-                &json!({
-                    "seq": verified.seq,
-                    "entryHashHex": hex::encode(entry_hash),
-                    "approver": approver.device_label,
-                })
-                .to_string(),
-                "{}",
-            );
+                let prev_hash: [u8; 32] =
+                    verified.prev_hash.as_slice().try_into().map_err(|_| {
+                        BrokerError::InvalidRequest("prev_hash must be 32 bytes".into())
+                    })?;
+                store.append_scope_ledger(verified.seq, &prev_hash, &entry_hash, &raw)?;
+                if verified.op_kind == "RevokeAll" {
+                    let _ = store.revoke_all_standing_grants();
+                } else if verified.op_kind == "Freeze"
+                    && let Ok(val) = serde_json::from_slice::<Value>(&verified.op_payload)
+                    && let Some(cid) = val
+                        .get("cipherId")
+                        .or_else(|| val.get("itemId"))
+                        .and_then(|v| v.as_str())
+                        .and_then(uuid_or_hex_to_16_bytes)
+                {
+                    let _ = store.freeze_cipher_id(&hex::encode(&cid), now);
+                }
+                let _ = store.append_audit(
+                    now,
+                    "scope_ledger_appended",
+                    &json!({
+                        "seq": verified.seq,
+                        "opKind": verified.op_kind,
+                        "entryHashHex": hex::encode(entry_hash),
+                        "approver": approver.device_label,
+                    })
+                    .to_string(),
+                    "{}",
+                );
+                (verified, entry_hash)
+            };
+
+            // Enforce ledger tightening ops immediately on live RAM leases!
+            if verified.op_kind == "RevokeAll" {
+                let mut mgr = rt.leases.lock().await;
+                mgr.revoke_all();
+            } else if verified.op_kind == "Freeze"
+                && let Ok(val) = serde_json::from_slice::<Value>(&verified.op_payload)
+                && let Some(cid) = val
+                    .get("cipherId")
+                    .or_else(|| val.get("itemId"))
+                    .and_then(|v| v.as_str())
+                    .and_then(uuid_or_hex_to_16_bytes)
+            {
+                let mut mgr = rt.leases.lock().await;
+                mgr.revoke_by_cipher_id(&cid);
+            }
+
             Ok(json!({
                 "seq": verified.seq,
                 "entryHashHex": hex::encode(entry_hash),
@@ -942,14 +1280,44 @@ async fn dispatch(
                 .as_u64()
                 .unwrap_or(28_800)
                 .clamp(60, 30 * 24 * 3600);
-            let exposure = params["exposure"].as_u64().unwrap_or(1) as u8;
-            let lifetime_mode = params["lifetimeMode"].as_u64().unwrap_or(1) as u8;
+            let exposure_u64 = params["exposure"].as_u64().unwrap_or(1);
+            let exposure = u8::try_from(exposure_u64)
+                .ok()
+                .filter(|&e| e == 1 || e == 2)
+                .ok_or_else(|| {
+                    BrokerError::InvalidRequest(format!(
+                        "invalid exposure {exposure_u64}: must be 1 (Brokered) or 2 (Ephemeral)"
+                    ))
+                })?;
+            let lifetime_mode_u64 = params["lifetimeMode"].as_u64().unwrap_or(1);
+            let lifetime_mode = u8::try_from(lifetime_mode_u64)
+                .ok()
+                .filter(|&m| m <= 3)
+                .ok_or_else(|| {
+                    BrokerError::InvalidRequest(format!(
+                        "invalid lifetimeMode {lifetime_mode_u64}: must be 0..=3"
+                    ))
+                })?;
 
             if lifetime_mode == 2 && rt.mode == BrokerMode::Managed {
                 return Err(BrokerError::PolicyDenied(
                     "persistent standing grants (lifetimeMode=2) require Isolated separate-UID mode (Tier B)"
                         .into(),
                 ));
+            }
+            {
+                let mut mgr = rt.leases.lock().await;
+                mgr.sweep_expired(now);
+                if matches!(lifetime_mode, 2 | 3) && mgr.unattended_suspended {
+                    return Err(BrokerError::PolicyDenied(
+                        "unattended grants are suspended by security tripwire".into(),
+                    ));
+                }
+                if mgr.pending_requests.len() >= MAX_PENDING_REQUESTS {
+                    return Err(BrokerError::InvalidRequest(
+                        "too many pending grant requests".into(),
+                    ));
+                }
             }
 
             let raw_routes: Vec<RouteRule> =
@@ -1037,34 +1405,43 @@ async fn dispatch(
                 }]
             };
 
-            // Honey Secret tripwire: triggered ONLY on user-configured honey cipher IDs!
-            let is_honey = {
+            // Honey Secret tripwire & Frozen item enforcement!
+            let (is_honey, is_frozen) = {
                 let store = rt.store.lock().await;
-                let mut hit = false;
+                let mut hit_honey = false;
+                let mut hit_frozen = false;
                 for it in &items {
                     if store.is_honey_cipher_id(&it.cipher_id)? {
-                        hit = true;
+                        hit_honey = true;
                         break;
                     }
+                    if store.is_frozen_cipher_id(&it.cipher_id)? {
+                        hit_frozen = true;
+                    }
                 }
-                hit
+                (hit_honey, hit_frozen)
             };
             if is_honey {
                 let killed = {
                     let mut mgr = rt.leases.lock().await;
                     mgr.kill_all_unattended()
                 };
-                let broker_id = {
+                let (broker_id, durable_ok) = {
                     let store = rt.store.lock().await;
-                    let _ = store.set_unattended_suspended(true);
-                    let _ = store.revoke_all_standing_grants();
+                    let durable = match store.persist_unattended_trip_atomic() {
+                        Ok(_) => true,
+                        Err(e) => {
+                            tracing::error!(error = %e, "honey tripwire durable persistence failed");
+                            false
+                        }
+                    };
                     let _ = store.append_audit(
                         now,
                         "honey_secret_tripwire",
-                        &json!({ "item": item_label, "killedUnattended": killed }).to_string(),
+                        &json!({ "item": item_label, "killedUnattended": killed, "durable": durable }).to_string(),
                         &json!({ "threadId": thread_id, "runId": run_id }).to_string(),
                     );
-                    store.broker_id
+                    (store.broker_id, durable)
                 };
                 if let Some(ref push_cfg) = rt.push_config {
                     let alert = build_honey_secret_alert(&broker_id, &item_label, now);
@@ -1074,8 +1451,16 @@ async fn dispatch(
                         let _ = send_broker_alert(tls, &cfg, &alert).await;
                     });
                 }
+                let detail = if durable_ok {
+                    "HONEY SECRET TRIPWIRE TRIGGERED: all unattended grants revoked"
+                } else {
+                    "HONEY SECRET TRIPWIRE TRIGGERED: live unattended grants revoked (warning: durable store update failed)"
+                };
+                return Err(BrokerError::PolicyDenied(detail.into()));
+            }
+            if is_frozen {
                 return Err(BrokerError::PolicyDenied(
-                    "HONEY SECRET TRIPWIRE TRIGGERED: all unattended grants revoked".into(),
+                    "requested secret item is frozen by approver policy".into(),
                 ));
             }
 
@@ -1127,10 +1512,20 @@ async fn dispatch(
                         windows: vec![],
                     },
                     budget: BudgetSpec {
-                        max_requests: params["maxRequests"].as_u64().unwrap_or(200) as u32,
-                        max_bytes: params["maxBytes"].as_u64().unwrap_or(50 * 1024 * 1024),
-                        max_distinct_paths: params["maxDistinctPaths"].as_u64().unwrap_or(50)
-                            as u32,
+                        max_requests: params["maxRequests"]
+                            .as_u64()
+                            .and_then(|v| u32::try_from(v).ok())
+                            .unwrap_or(200)
+                            .clamp(1, 100_000),
+                        max_bytes: params["maxBytes"]
+                            .as_u64()
+                            .unwrap_or(50 * 1024 * 1024)
+                            .clamp(1024, 1024 * 1024 * 1024),
+                        max_distinct_paths: params["maxDistinctPaths"]
+                            .as_u64()
+                            .and_then(|v| u32::try_from(v).ok())
+                            .unwrap_or(50)
+                            .clamp(1, 10_000),
                     },
                     seal_to,
                     seal_kind,
@@ -1139,16 +1534,19 @@ async fn dispatch(
                 let signed = sign_descriptor(&store.ed_signing_key, &desc)?;
                 let signed_cbor = encode_canonical(&signed)?;
                 let desc_hash = sha256(&signed.desc_cbor);
-                // Persist pending request so 16h Morning Digest survives daemon restarts!
-                store.save_pending_request(&StoredPendingRequest {
-                    request_id_hex: req_id_hex.clone(),
-                    request_id: request_id.clone(),
-                    desc_hash,
-                    signed_descriptor_cbor: signed_cbor.clone(),
-                    descriptor_cbor: signed.desc_cbor,
-                    ephemeral_kem_sk: ephemeral_sk.clone(),
-                    expires_at: desc.expires_at,
-                })?;
+                // Persist pending requests ONLY in Isolated separate-UID mode so 16h Morning Digest
+                // survives daemon restarts; in Managed/Dev mode keep ephemeral KEM keys strictly in RAM!
+                if rt.mode == BrokerMode::Isolated {
+                    store.save_pending_request(&StoredPendingRequest {
+                        request_id_hex: req_id_hex.clone(),
+                        request_id: request_id.clone(),
+                        desc_hash,
+                        signed_descriptor_cbor: signed_cbor.clone(),
+                        descriptor_cbor: signed.desc_cbor,
+                        ephemeral_kem_sk: ephemeral_sk.clone(),
+                        expires_at: desc.expires_at,
+                    })?;
+                }
                 (desc, signed_cbor, desc_hash)
             };
 
@@ -1205,11 +1603,17 @@ async fn dispatch(
                     let mut mgr = rt.leases.lock().await;
                     mgr.pending_requests.remove(req_id_hex);
                 }
-                {
+                if rt.mode == BrokerMode::Isolated {
                     let store = rt.store.lock().await;
                     let _ = store.remove_pending_request(req_id_hex);
                 }
                 return Err(BrokerError::LeaseExpired("descriptor expired".into()));
+            }
+            if decision.tag != TAG_GRANT {
+                return Err(BrokerError::Unauthorized(format!(
+                    "invalid decision tag '{}'",
+                    decision.tag
+                )));
             }
             if decision.desc_hash.as_slice() != desc_hash.as_slice() {
                 return Err(BrokerError::Unauthorized(
@@ -1223,6 +1627,7 @@ async fn dispatch(
                 )));
             }
 
+            // Phase 1: Cryptographic signature & policy validation BEFORE mutating counter or pending state!
             let (approver_label, static_kem_sk) = {
                 let store = rt.store.lock().await;
                 let approver = store
@@ -1233,6 +1638,11 @@ async fn dispatch(
                         "approver device is revoked".into(),
                     ));
                 }
+                if decision.counter <= approver.last_counter {
+                    return Err(BrokerError::Unauthorized(
+                        "stale or replayed approver counter".into(),
+                    ));
+                }
                 let vk = P256VerifyingKey::from_sec1_bytes(&approver.sig_pk_sec1)
                     .map_err(|e| BrokerError::Crypto(format!("bad approver pk: {e}")))?;
                 verify_p256_low_s(
@@ -1241,31 +1651,28 @@ async fn dispatch(
                     &signed_dec.decision_cbor,
                     &signed_dec.ecdsa_sig,
                 )?;
-                store.advance_approver_counter(&decision.appr_key_id, decision.counter)?;
                 (approver.device_label, Zeroizing::new(*store.static_kem_sk))
             };
 
-            {
-                let mut mgr = rt.leases.lock().await;
-                if mgr.pending_requests.remove(req_id_hex).is_none() {
-                    return Err(BrokerError::InvalidRequest(
-                        "pending request already consumed".into(),
-                    ));
-                }
-            }
-            {
-                let store = rt.store.lock().await;
-                let _ = store.remove_pending_request(req_id_hex);
-            }
-
             if decision.verdict == 0 {
-                let store = rt.store.lock().await;
-                let _ = store.append_audit(
-                    now,
-                    "grant_declined",
-                    &json!({ "requestId": req_id_hex }).to_string(),
-                    "{}",
-                );
+                // Commit decline: advance counter + consume pending request.
+                {
+                    let store = rt.store.lock().await;
+                    store.advance_approver_counter(&decision.appr_key_id, decision.counter)?;
+                    if rt.mode == BrokerMode::Isolated {
+                        let _ = store.remove_pending_request(req_id_hex);
+                    }
+                    let _ = store.append_audit(
+                        now,
+                        "grant_declined",
+                        &json!({ "requestId": req_id_hex }).to_string(),
+                        "{}",
+                    );
+                }
+                {
+                    let mut mgr = rt.leases.lock().await;
+                    mgr.pending_requests.remove(req_id_hex);
+                }
                 return Ok(json!({ "status": "declined" }));
             }
 
@@ -1276,12 +1683,39 @@ async fn dispatch(
                     "standing grants (mode 2) are forbidden in Managed mode".into(),
                 ));
             }
+            if signed_dec.envelopes.len() != decision.sealed.len() {
+                return Err(BrokerError::Unauthorized(
+                    "decision sealed envelope count mismatch".into(),
+                ));
+            }
+
+            // Collect approved cipher IDs and reject if any is frozen.
+            let mut cipher_ids = Vec::new();
+            {
+                let store = rt.store.lock().await;
+                for (idx, it) in descriptor.items.iter().enumerate() {
+                    if decision.narrowed.items_mask.get(idx).copied().unwrap_or(0) != 0 {
+                        if store.is_frozen_cipher_id(&it.cipher_id)? {
+                            return Err(BrokerError::PolicyDenied(
+                                "cannot approve grant: item is frozen".into(),
+                            ));
+                        }
+                        cipher_ids.push(it.cipher_id.clone());
+                    }
+                }
+            }
 
             let kem_sk: Zeroizing<[u8; 32]> = ephemeral_kem_sk.unwrap_or(static_kem_sk);
             let mut lease_fields = Vec::new();
-            let mut ssh_keys = Vec::new();
+            let mut has_ssh_key = false;
+            let mut seen_field_idxs = HashSet::new();
             let mut public_env = serde_json::Map::new();
             for env in &signed_dec.envelopes {
+                if !seen_field_idxs.insert(env.field_idx) {
+                    return Err(BrokerError::Unauthorized(
+                        "duplicate field_idx in sealed envelopes".into(),
+                    ));
+                }
                 let env_cbor = encode_canonical(env)?;
                 let env_hash = sha256(&env_cbor);
                 let bound = decision.sealed.iter().any(|s| {
@@ -1302,14 +1736,11 @@ async fn dispatch(
                 crate::policy::validate_env_var_name(&var_name)
                     .map_err(|e| BrokerError::PolicyDenied(format!("unsafe env var name: {e}")))?;
                 if pt.kind == FieldKind::SshPrivateKey as u8 {
-                    let pem = String::from_utf8(pt.value.clone()).map_err(|_| {
+                    let pem = std::str::from_utf8(&pt.value).map_err(|_| {
                         BrokerError::Crypto("SSH private key field is not valid UTF-8".into())
                     })?;
-                    ssh_keys.push(EphemeralSshKey {
-                        label: var_name.clone(),
-                        openssh_pem: pem,
-                        allowed_host_key_sha256: HashSet::new(),
-                    });
+                    parse_non_ca_private_key(pem)?;
+                    has_ssh_key = true;
                 } else if is_secret {
                     public_env.insert(var_name.clone(), Value::String(placeholder.clone()));
                 } else {
@@ -1328,51 +1759,88 @@ async fn dispatch(
                 });
             }
 
+            let ssh_pins = if has_ssh_key {
+                let pins = collect_ssh_host_key_pins(&decision.narrowed.routes);
+                if pins.is_empty() {
+                    return Err(BrokerError::PolicyDenied(
+                        "SSH key leases require pinned ssh_host_key_sha256 host key fingerprints in signed routes"
+                            .into(),
+                    ));
+                }
+                Some(pins)
+            } else {
+                None
+            };
+
             let grant_id = generate_id("g")?;
             let caller_token = generate_caller_token()?;
             let max_secs = decision.narrowed.lifetime.max_secs.max(60);
-            let expires_at = now + max_secs;
+            let mut expires_at = now + max_secs;
             let unattended = matches!(decision.narrowed.lifetime.mode, 2 | 3);
             let mut budget = decision.narrowed.budget.clone();
             if decision.narrowed.lifetime.mode == 0 {
                 budget.max_requests = 1;
             }
 
-            if decision.narrowed.lifetime.mode == 2 {
-                let store = rt.store.lock().await;
-                store.save_standing_grant(&StoredStandingGrant {
-                    grant_id: grant_id.clone(),
-                    scheduled_task_id: descriptor.origin.scheduled_task_id.clone(),
-                    item_id: params["itemLabel"].as_str().unwrap_or("standing").into(),
-                    signed_decision_cbor: raw.clone(),
-                    signed_descriptor_cbor: signed_descriptor_cbor.clone(),
-                    expires_at,
-                    revoked: false,
-                })?;
-            }
-
-            let ssh_agent = if !ssh_keys.is_empty() {
-                Some(spawn_ephemeral_ssh_agent(
-                    &rt.run_dir,
-                    &grant_id,
-                    ssh_keys,
-                    rt.client_uid,
-                )?)
-            } else {
-                None
-            };
-            let ssh_auth_sock = ssh_agent
-                .as_ref()
-                .map(|h| h.socket_path.to_string_lossy().into_owned());
-
-            {
+            // Pre-check unattended suspension & Overnight Pass availability BEFORE committing counter!
+            let pass_id_and_expiry = {
                 let mut mgr = rt.leases.lock().await;
-                let pass_id = if decision.narrowed.lifetime.mode == 3 {
+                mgr.sweep_expired(now);
+                if unattended && mgr.unattended_suspended {
+                    return Err(BrokerError::PolicyDenied(
+                        "unattended grants are suspended by security tripwire".into(),
+                    ));
+                }
+                if !mgr.pending_requests.contains_key(req_id_hex) {
+                    return Err(BrokerError::InvalidRequest(
+                        "pending request already consumed".into(),
+                    ));
+                }
+                if decision.narrowed.lifetime.mode == 3 {
                     let active = mgr.active_pass_ids().into_iter().next().ok_or_else(|| {
                         BrokerError::PolicyDenied(
                             "overnight pass lease requires an active overnight pass".into(),
                         )
                     })?;
+                    let pass_exp = mgr
+                        .overnight_passes
+                        .get(&active)
+                        .map(|p| p.expires_at)
+                        .unwrap_or(expires_at);
+                    Some((active, pass_exp))
+                } else {
+                    None
+                }
+            };
+            if let Some((_, pass_exp)) = &pass_id_and_expiry {
+                expires_at = expires_at.min(*pass_exp);
+            }
+
+            // Phase 2: Commit counter + consume pending request + activate lease + persist standing grant.
+            {
+                let mut mgr = rt.leases.lock().await;
+                if unattended && mgr.unattended_suspended {
+                    return Err(BrokerError::PolicyDenied(
+                        "unattended grants are suspended by security tripwire".into(),
+                    ));
+                }
+                if mgr.pending_requests.remove(req_id_hex).is_none() {
+                    return Err(BrokerError::InvalidRequest(
+                        "pending request already consumed".into(),
+                    ));
+                }
+            }
+            {
+                let store = rt.store.lock().await;
+                store.advance_approver_counter(&decision.appr_key_id, decision.counter)?;
+                if rt.mode == BrokerMode::Isolated {
+                    let _ = store.remove_pending_request(req_id_hex);
+                }
+            }
+
+            {
+                let mut mgr = rt.leases.lock().await;
+                let pass_id = if let Some((active, _)) = pass_id_and_expiry {
                     for f in &mut lease_fields {
                         if f.is_secret {
                             f.value = mgr.seal_under_pass(&active, &f.value)?;
@@ -1388,6 +1856,8 @@ async fn dispatch(
                         .as_str()
                         .unwrap_or("Bitwarden secret")
                         .into(),
+                    cipher_ids,
+                    appr_key_id: decision.appr_key_id.clone(),
                     thread_id: descriptor.origin.thread_id.clone(),
                     caller_token: caller_token.clone(),
                     scheduled_task_id: descriptor.origin.scheduled_task_id.clone(),
@@ -1402,9 +1872,68 @@ async fn dispatch(
                     requests_used: 0,
                     bytes_used: 0,
                     distinct_paths: HashSet::new(),
+                    once_in_flight: false,
                     fields: lease_fields,
-                    ssh_agent,
+                    ssh_agent: None,
                 });
+            }
+
+            let ssh_auth_sock = if let Some(pins) = ssh_pins {
+                match spawn_ephemeral_ssh_agent(
+                    &rt.run_dir,
+                    grant_id.clone(),
+                    Arc::clone(&rt.leases),
+                    pins,
+                    rt.client_uid,
+                    Some(rt.trip_sink()),
+                ) {
+                    Ok(handle) => {
+                        let sock = handle.socket_path.to_string_lossy().into_owned();
+                        let mut mgr = rt.leases.lock().await;
+                        if let Some(l) = mgr.leases.get_mut(&grant_id) {
+                            l.ssh_agent = Some(handle);
+                        }
+                        Some(sock)
+                    }
+                    Err(e) => {
+                        let mut mgr = rt.leases.lock().await;
+                        mgr.revoke_lease(&grant_id);
+                        return Err(e);
+                    }
+                }
+            } else {
+                None
+            };
+
+            // Persist standing grant ONLY AFTER SSH provisioning succeeded and confirm suspension did not trip!
+            if decision.narrowed.lifetime.mode == 2 {
+                let suspended_now = rt.leases.lock().await.unattended_suspended;
+                if suspended_now {
+                    rt.leases.lock().await.revoke_lease(&grant_id);
+                    return Err(BrokerError::PolicyDenied(
+                        "unattended grants were suspended before standing grant could be saved"
+                            .into(),
+                    ));
+                }
+                let store = rt.store.lock().await;
+                if let Err(e) = store.save_standing_grant(&StoredStandingGrant {
+                    grant_id: grant_id.clone(),
+                    scheduled_task_id: descriptor.origin.scheduled_task_id.clone(),
+                    item_id: params["itemLabel"].as_str().unwrap_or("standing").into(),
+                    appr_key_id: decision.appr_key_id.clone(),
+                    signed_decision_cbor: raw.clone(),
+                    signed_descriptor_cbor: signed_descriptor_cbor.clone(),
+                    expires_at,
+                    revoked: false,
+                    requests_used: 0,
+                    bytes_used: 0,
+                    distinct_paths_json: "[]".into(),
+                    last_used_at: now,
+                }) {
+                    drop(store);
+                    rt.leases.lock().await.revoke_lease(&grant_id);
+                    return Err(e);
+                }
             }
 
             {
@@ -1490,9 +2019,11 @@ async fn dispatch(
                 let mut mgr = rt.leases.lock().await;
                 mgr.revoke_lease(grant_id)
             };
+            // Propagate durable SQLite errors so revocation never falsely reports success if a
+            // Standing grant could still reload after restart!
             let standing_removed = {
                 let store = rt.store.lock().await;
-                store.revoke_standing_grant(grant_id).unwrap_or(false)
+                store.revoke_standing_grant(grant_id)?
             };
             Ok(json!({ "revoked": removed || standing_removed }))
         }
@@ -1529,7 +2060,9 @@ async fn dispatch(
                     req.scheduled_task_id.as_deref(),
                 )?;
             }
-            let resp = execute_sealed_fetch(&rt.leases, &rt.tls_config, req, true).await?;
+            let sink = rt.trip_sink();
+            let resp =
+                execute_sealed_fetch(&rt.leases, &rt.tls_config, req, true, Some(&sink)).await?;
             Ok(serde_json::to_value(resp).unwrap_or(Value::Null))
         }
 
@@ -1551,7 +2084,21 @@ async fn dispatch(
             let scheduled_task_id = params.get("scheduledTaskId").and_then(|v| v.as_str());
 
             let template = SealedActionTemplate::from_name(template_name)?;
-            let (stdin_secret, raw_secrets) = {
+            let spec = SealedActionSpec {
+                template,
+                target_host_port,
+                timeout_secs,
+                require_root_owned: rt.mode == BrokerMode::Isolated,
+            };
+            let (target_host, target_port) = validate_action_spec(&spec)?;
+
+            struct SealedActionSecrets {
+                stdin_secret: Zeroizing<Vec<u8>>,
+                raw_secrets: Vec<Zeroizing<Vec<u8>>>,
+            }
+            let mut tripped_unattended = false;
+            let mut standing_snapshot: Option<(u32, u64, HashSet<String>, u64)> = None;
+            let action_secrets: Result<SealedActionSecrets, BrokerError> = {
                 let mut mgr = rt.leases.lock().await;
                 let now = now_unix_secs();
                 mgr.sweep_expired(now);
@@ -1560,6 +2107,21 @@ async fn dispatch(
                     .leases
                     .get(grant_id)
                     .ok_or_else(|| BrokerError::LeaseExpired("lease expired".into()))?;
+                // SECURITY: REQUIRE an explicitly signed tier=1 route authorizing this sealed action template
+                // and exact `<host:port>`! Prevents piping unrelated API tokens into `sealed.run`.
+                let route_authorized = lease.routes.iter().any(|r| {
+                    r.tier == 1
+                        && r.template.eq_ignore_ascii_case(template_name)
+                        && r.host
+                            .trim_matches(|c| c == '[' || c == ']')
+                            .eq_ignore_ascii_case(&target_host)
+                        && r.port == target_port
+                });
+                if !route_authorized {
+                    return Err(BrokerError::PolicyDenied(format!(
+                        "sealed action '{template_name}' to {target_host}:{target_port} is not authorized by signed lease routes"
+                    )));
+                }
                 let target_field = match field_name {
                     Some(name) => lease.fields.iter().find(|f| f.name == name),
                     None => lease.fields.iter().find(|f| f.is_secret),
@@ -1584,22 +2146,61 @@ async fn dispatch(
                         }
                     })
                     .collect();
-                mgr.charge_lease_usage(grant_id, &format!("sealed:{template_name}"), 0, now)?;
-                (secret_val, all_raws)
+                match mgr.charge_lease_usage(
+                    grant_id,
+                    &format!("sealed:{template_name}"),
+                    0,
+                    now,
+                    false,
+                ) {
+                    Ok(ChargeOutcome::Allowed) => {
+                        if let Some(l) = mgr.leases.get(grant_id)
+                            && l.lifetime.mode == 2
+                        {
+                            standing_snapshot = Some((
+                                l.requests_used,
+                                l.bytes_used,
+                                l.distinct_paths.clone(),
+                                l.last_used_at,
+                            ));
+                        }
+                        Ok(SealedActionSecrets {
+                            stdin_secret: secret_val,
+                            raw_secrets: all_raws,
+                        })
+                    }
+                    Ok(ChargeOutcome::UnattendedCircuitBreakerTripped) => {
+                        tripped_unattended = true;
+                        Err(BrokerError::PolicyDenied(
+                            "unattended sealed action budget exceeded; all unattended grants suspended".into(),
+                        ))
+                    }
+                    Err(e) => Err(e),
+                }
             };
+            if tripped_unattended {
+                rt.trip_sink()
+                    .persist_trip(grant_id, "sealed_action_budget_exceeded")
+                    .await;
+            }
+            if let Some((reqs, bytes, paths, last_used)) = standing_snapshot {
+                rt.trip_sink()
+                    .persist_standing_usage(grant_id, reqs, bytes, &paths, last_used)
+                    .await;
+            }
+            let SealedActionSecrets {
+                stdin_secret,
+                raw_secrets,
+            } = action_secrets?;
 
             let slices: Vec<&[u8]> = raw_secrets.iter().map(|s| s.as_slice()).collect();
             let scrubber = SecretScrubber::new(&slices);
-            let out = run_sealed_action(
-                &SealedActionSpec {
-                    template,
-                    target_host_port,
-                    timeout_secs,
-                },
-                &stdin_secret,
-                &scrubber,
-            )
-            .await?;
+            let run_res = run_sealed_action(&spec, &stdin_secret, &scrubber).await;
+            {
+                let mut mgr = rt.leases.lock().await;
+                mgr.finish_request_if_once(grant_id);
+            }
+            let out = run_res?;
 
             Ok(json!({
                 "exitCode": out.exit_code,
@@ -1649,7 +2250,7 @@ async fn dispatch(
                 decode_canonical(&signed.req_cbor)?;
 
             let now = now_unix_secs();
-            let (approver_label, max_secs) = {
+            let (approver_label, appr_key_id, max_secs) = {
                 let store = rt.store.lock().await;
                 if preview.broker_id.as_slice() != store.broker_id.as_slice() {
                     return Err(BrokerError::Unauthorized(
@@ -1665,8 +2266,13 @@ async fn dispatch(
                 let vk = P256VerifyingKey::from_sec1_bytes(&approver.sig_pk_sec1)
                     .map_err(|e| BrokerError::Crypto(format!("bad approver pk: {e}")))?;
                 let verified = verify_signed_overnight_pass(&vk, &store.broker_id, &signed)?;
+                verify_fresh_timestamp(verified.signed_at, now, "overnight pass request")?;
                 store.advance_approver_counter(&verified.appr_key_id, verified.counter)?;
-                (approver.device_label, verified.max_secs)
+                (
+                    approver.device_label,
+                    verified.appr_key_id,
+                    verified.max_secs,
+                )
             };
 
             let (pass_id, expires_at) = {
@@ -1677,7 +2283,7 @@ async fn dispatch(
                             .into(),
                     ));
                 }
-                let pass_id = mgr.create_overnight_pass(max_secs)?;
+                let pass_id = mgr.create_overnight_pass(max_secs, Some(appr_key_id))?;
                 let expires_at = mgr
                     .overnight_passes
                     .get(&pass_id)
@@ -1733,6 +2339,7 @@ async fn dispatch(
                     .map_err(|e| BrokerError::Crypto(format!("bad revoke pk: {e}")))?;
                 let verified =
                     verify_signed_admin_action(&sig_vk, &rev_vk, &store.broker_id, &signed)?;
+                verify_fresh_timestamp(verified.signed_at, now, "admin action")?;
                 store.advance_approver_counter(&verified.appr_key_id, verified.counter)?;
                 (verified, approver.device_label)
             };
@@ -1760,7 +2367,7 @@ async fn dispatch(
                     };
                     let standing = {
                         let store = rt.store.lock().await;
-                        store.revoke_standing_grant(target).unwrap_or(false)
+                        store.revoke_standing_grant(target)?
                     };
                     json!({ "action": "revoke_grant", "revoked": active || standing })
                 }
@@ -1769,24 +2376,64 @@ async fn dispatch(
                     if target.is_empty() {
                         return Err(BrokerError::InvalidRequest("missing target".into()));
                     }
+                    // Require exact 16-byte approver key ID so a 32-char hex string is never
+                    // mis-decoded as 24-byte base64url!
                     let target_bytes = B64URL
                         .decode(target)
-                        .or_else(|_| hex::decode(target))
-                        .map_err(|e| {
-                            BrokerError::InvalidRequest(format!("bad target approver id: {e}"))
+                        .ok()
+                        .filter(|b| b.len() == 16)
+                        .or_else(|| hex::decode(target).ok().filter(|b| b.len() == 16))
+                        .ok_or_else(|| {
+                            BrokerError::InvalidRequest(
+                                "bad target approver id: expected 16-byte base64url or 32-char hex"
+                                    .into(),
+                            )
                         })?;
-                    let store = rt.store.lock().await;
-                    let revoked = store.revoke_approver(&target_bytes)?;
-                    json!({ "action": "revoke_approver", "revoked": revoked })
+                    let (revoked, standing_revoked) = {
+                        let store = rt.store.lock().await;
+                        let revoked = store.revoke_approver(&target_bytes)?;
+                        let standing = store.revoke_standing_grants_for_approver(&target_bytes)?;
+                        (revoked, standing)
+                    };
+                    let active_revoked = {
+                        let mut mgr = rt.leases.lock().await;
+                        mgr.revoke_by_approver(&target_bytes)
+                    };
+                    json!({
+                        "action": "revoke_approver",
+                        "revoked": revoked,
+                        "activeRevoked": active_revoked,
+                        "standingRevoked": standing_revoked,
+                    })
+                }
+                "freeze_item" => {
+                    let target = verified.target.trim();
+                    let bytes = uuid_or_hex_to_16_bytes(target).ok_or_else(|| {
+                        BrokerError::InvalidRequest("target must be 16-byte UUID/hex".into())
+                    })?;
+                    {
+                        let store = rt.store.lock().await;
+                        store.freeze_cipher_id(&hex::encode(&bytes), now)?;
+                    }
+                    let active_revoked = {
+                        let mut mgr = rt.leases.lock().await;
+                        mgr.revoke_by_cipher_id(&bytes)
+                    };
+                    json!({
+                        "action": "freeze_item",
+                        "frozen": true,
+                        "activeRevoked": active_revoked,
+                    })
                 }
                 "clear_unattended_suspension" | "clear_suspension" => {
-                    {
-                        let mut mgr = rt.leases.lock().await;
-                        mgr.clear_unattended_suspension();
-                    }
+                    // Persist durable clear BEFORE mutating live RAM state!
                     {
                         let store = rt.store.lock().await;
                         store.set_unattended_suspended(false)?;
+                    }
+                    {
+                        let mut mgr = rt.leases.lock().await;
+                        mgr.clear_unattended_suspension();
                     }
                     json!({ "action": "clear_unattended_suspension", "cleared": true })
                 }
@@ -1838,10 +2485,6 @@ async fn dispatch(
                 ));
             }
             {
-                let mut mgr = rt.leases.lock().await;
-                mgr.clear_unattended_suspension();
-            }
-            {
                 let store = rt.store.lock().await;
                 store.set_unattended_suspended(false)?;
                 let _ = store.append_audit(
@@ -1850,6 +2493,10 @@ async fn dispatch(
                     &json!({ "peerUid": peer_uid }).to_string(),
                     "{}",
                 );
+            }
+            {
+                let mut mgr = rt.leases.lock().await;
+                mgr.clear_unattended_suspension();
             }
             Ok(json!({ "cleared": true }))
         }
@@ -1930,7 +2577,7 @@ async fn dispatch(
                         "unattended grants are suspended by security tripwire".into(),
                     ));
                 }
-                let pass_id = mgr.create_overnight_pass(max_secs)?;
+                let pass_id = mgr.create_overnight_pass(max_secs, None)?;
                 let expires_at = mgr
                     .overnight_passes
                     .get(&pass_id)
@@ -2005,7 +2652,7 @@ mod tests {
             ca_bundle_path: tmp.join("ca.pem").to_string_lossy().into_owned(),
             run_dir: tmp.to_path_buf(),
             binary_sha256: "test-sha".into(),
-            store: Mutex::new(store),
+            store: Arc::new(Mutex::new(store)),
             leases: Arc::new(Mutex::new(LeaseManager::default())),
             pairings: Mutex::new(HashMap::new()),
             tls_config: build_upstream_tls_config(),
@@ -2088,22 +2735,50 @@ mod tests {
         )
         .await
         .unwrap();
-        let sas = sub["sas"].as_str().unwrap().to_string();
-        // Wrong SAS rejected:
+        // SECURITY: `approver.pair_submit` must NEVER leak `sas` back to P_user!
+        assert!(sub.get("sas").is_none());
+
+        // Compute the SAS out-of-band on the hardware approver side (just like Approver.app / Mobile).
+        let broker_ed_pk: [u8; 32] = B64URL
+            .decode(start["brokerEd25519Pk"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let broker_kem_pk: [u8; 32] = B64URL
+            .decode(start["brokerKemPk"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let sas = compute_pairing_sas(&broker_ed_pk, &broker_kem_pk, &appr_pk_sec1, &challenge);
+
+        // Non-root confirm in Isolated mode MUST fail!
+        if uid != 0 {
+            assert!(
+                dispatch(
+                    &rt,
+                    uid,
+                    "approver.pair_confirm",
+                    json!({ "pairingId": pairing_id, "sas": sas })
+                )
+                .await
+                .is_err()
+            );
+        }
+        // Wrong SAS as root rejected (up to 3 attempts):
         assert!(
             dispatch(
                 &rt,
-                uid,
+                0,
                 "approver.pair_confirm",
                 json!({ "pairingId": pairing_id, "sas": "000-000" })
             )
             .await
             .is_err()
         );
-        // Correct SAS pairs approver:
+        // Correct SAS as root pairs approver:
         let conf = dispatch(
             &rt,
-            uid,
+            0,
             "approver.pair_confirm",
             json!({ "pairingId": pairing_id, "sas": sas }),
         )
@@ -2468,6 +3143,144 @@ mod tests {
         let st = dispatch(&rt, uid, "status", json!({})).await.unwrap();
         assert_eq!(st["mode"], "managed");
         assert_eq!(st["protocolVersion"], BROKER_PROTOCOL_VERSION);
+
+        // Restricted lease must reject `sealed.run` for mismatched template OR mismatched target host:port
+        // BEFORE opening secrets, charging usage, or spawning adb!
+        let now = now_unix_secs();
+        let tok = generate_caller_token().unwrap();
+        {
+            let mut mgr = rt.leases.lock().await;
+            mgr.insert_lease(ActiveLease {
+                grant_id: "g_sealed_test".into(),
+                item_label: "ADB Pair".into(),
+                cipher_ids: vec![],
+                appr_key_id: vec![0xbb; 16],
+                thread_id: "t_adb".into(),
+                caller_token: tok.clone(),
+                scheduled_task_id: None,
+                unattended: false,
+                pass_id: None,
+                routes: vec![RouteRule {
+                    host: "192.168.1.50".into(),
+                    port: 37123,
+                    methods: vec!["POST".into()],
+                    path_globs: vec!["/**".into()],
+                    template: "adb_pair".into(),
+                    tier: 1,
+                    allow_private_ip: true,
+                    ssh_host_key_sha256: vec![],
+                }],
+                lifetime: LifetimeSpec {
+                    mode: 1,
+                    idle_secs: 600,
+                    max_secs: 3600,
+                    windows: vec![],
+                },
+                budget: BudgetSpec {
+                    max_requests: 5,
+                    max_bytes: 1_000_000,
+                    max_distinct_paths: 5,
+                },
+                created_at: now,
+                last_used_at: now,
+                expires_at: now + 3600,
+                requests_used: 0,
+                bytes_used: 0,
+                distinct_paths: HashSet::new(),
+                once_in_flight: false,
+                fields: vec![LeaseField {
+                    name: "PAIRING_CODE".into(),
+                    env_name: None,
+                    placeholder: generate_placeholder().unwrap(),
+                    is_secret: true,
+                    kind: 3,
+                    value: b"123456".to_vec(),
+                }],
+                ssh_agent: None,
+            });
+            mgr.insert_lease(ActiveLease {
+                grant_id: "g_api_only".into(),
+                item_label: "GitHub Token".into(),
+                cipher_ids: vec![],
+                appr_key_id: vec![0xbb; 16],
+                thread_id: "t_adb".into(),
+                caller_token: tok.clone(),
+                scheduled_task_id: None,
+                unattended: false,
+                pass_id: None,
+                routes: vec![RouteRule {
+                    host: "api.github.com".into(),
+                    port: 443,
+                    methods: vec!["GET".into()],
+                    path_globs: vec!["/**".into()],
+                    template: "github".into(),
+                    tier: 1,
+                    allow_private_ip: false,
+                    ssh_host_key_sha256: vec![],
+                }],
+                lifetime: LifetimeSpec {
+                    mode: 1,
+                    idle_secs: 600,
+                    max_secs: 3600,
+                    windows: vec![],
+                },
+                budget: BudgetSpec {
+                    max_requests: 5,
+                    max_bytes: 1_000_000,
+                    max_distinct_paths: 5,
+                },
+                created_at: now,
+                last_used_at: now,
+                expires_at: now + 3600,
+                requests_used: 0,
+                bytes_used: 0,
+                distinct_paths: HashSet::new(),
+                once_in_flight: false,
+                fields: vec![LeaseField {
+                    name: "GH_TOKEN".into(),
+                    env_name: None,
+                    placeholder: generate_placeholder().unwrap(),
+                    is_secret: true,
+                    kind: 3,
+                    value: b"ghp_secret".to_vec(),
+                }],
+                ssh_agent: None,
+            });
+        }
+        // Wrong target host:port on adb_pair lease -> PolicyDenied and 0 requests_used!
+        let bad_target = dispatch(
+            &rt,
+            uid,
+            "sealed.run",
+            json!({
+                "grantId": "g_sealed_test",
+                "template": "adb_pair",
+                "targetHostPort": "192.168.1.99:37123",
+                "callerToken": tok,
+            }),
+        )
+        .await;
+        assert!(matches!(bad_target, Err(BrokerError::PolicyDenied(_))));
+        assert_eq!(
+            rt.leases.lock().await.leases["g_sealed_test"].requests_used,
+            0
+        );
+
+        // API lease (template="github") trying to run `adb_pair` -> PolicyDenied and 0 requests_used!
+        let bad_tpl = dispatch(
+            &rt,
+            uid,
+            "sealed.run",
+            json!({
+                "grantId": "g_api_only",
+                "template": "adb_pair",
+                "targetHostPort": "api.github.com:443",
+                "callerToken": tok,
+            }),
+        )
+        .await;
+        assert!(matches!(bad_tpl, Err(BrokerError::PolicyDenied(_))));
+        assert_eq!(rt.leases.lock().await.leases["g_api_only"].requests_used, 0);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

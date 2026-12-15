@@ -69,6 +69,9 @@ const ENV_NAME_EXACT_DENYLIST: &[&str] = &[
     "BW_CLIENTSECRET",
     "BW_PASSWORD",
     "CARGO_HTTP_CAINFO",
+    "JAVA_TOOL_OPTIONS",
+    "RUSTC_WRAPPER",
+    "PROMPT_COMMAND",
     "EDITOR",
     "VISUAL",
     "PAGER",
@@ -77,6 +80,7 @@ const ENV_NAME_EXACT_DENYLIST: &[&str] = &[
 const ENV_NAME_PREFIX_DENYLIST: &[&str] = &[
     "DYLD_",
     "LD_",
+    "GIT_",
     "PYTHON",
     "RUBY",
     "PERL",
@@ -186,17 +190,19 @@ pub fn verify_key_commitment(pin_key: &[u8; 32], key_bytes: &[u8], expected: &[u
 }
 
 /// Detect server mix-and-match attacks: verify no `EncString` ciphertext appears across two
-/// distinct ciphers in a sync payload (random 128-bit IVs make accidental collision impossible).
+/// distinct ciphers in a sync payload (compares canonical decoded `(type, iv, ct, mac)` digests so
+/// `02.` / `+2.` formatting variations cannot evade detection).
 pub fn detect_duplicate_enc_strings<'a, I>(cipher_fields: I) -> VaultResult<()>
 where
     I: IntoIterator<Item = (&'a str, &'a str)>,
 {
-    let mut seen: BTreeMap<&'a str, &'a str> = BTreeMap::new();
+    let mut seen: BTreeMap<[u8; 32], &'a str> = BTreeMap::new();
     for (cipher_id, enc_string) in cipher_fields {
-        if enc_string.is_empty() {
+        if enc_string.trim().is_empty() {
             continue;
         }
-        if let Some(prev_cipher) = seen.insert(enc_string, cipher_id)
+        let fp = crate::bitwarden::canonical_enc_string_fingerprint(enc_string);
+        if let Some(prev_cipher) = seen.insert(fp, cipher_id)
             && prev_cipher != cipher_id
         {
             return Err(VaultError::ScopeViolation(format!(
@@ -583,6 +589,16 @@ impl ScopeKeyring {
 pub fn is_allowed_bitwarden_endpoint(method: &str, path: &str) -> bool {
     let m = method.to_ascii_uppercase();
     let p = path.split('?').next().unwrap_or(path);
+    let lower = p.to_ascii_lowercase();
+    if p.contains("..")
+        || lower.contains("%2e")
+        || lower.contains("%2f")
+        || lower.contains("%5c")
+        || lower.contains("%00")
+        || p.contains('\\')
+    {
+        return false;
+    }
     match (m.as_str(), p) {
         (
             "POST",

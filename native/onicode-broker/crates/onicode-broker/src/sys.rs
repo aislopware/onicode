@@ -94,6 +94,13 @@ pub fn check_peer_uid(
     Ok(uid)
 }
 
+/// Return the owning UID of an existing path (without following symlinks).
+pub fn path_owner_uid(path: &Path) -> Result<u32, BrokerError> {
+    let meta = fs::symlink_metadata(path)
+        .map_err(|e| BrokerError::Sys(format!("stat {}: {e}", path.display())))?;
+    Ok(meta.uid())
+}
+
 /// Compute lowercase hex SHA-256 of a file (used for binary version/drift checks).
 pub fn compute_file_sha256(path: &Path) -> Result<String, BrokerError> {
     let bytes = fs::read(path)
@@ -101,44 +108,32 @@ pub fn compute_file_sha256(path: &Path) -> Result<String, BrokerError> {
     Ok(hex::encode(Sha256::digest(&bytes)))
 }
 
-/// Verify a candidate broker binary's macOS Developer ID signature + TeamIdentifier before
-/// replacing the root-owned `/Library/Application Support/Onicode/onicode-broker` binary.
+/// Verify a candidate broker binary's macOS Developer ID signature + Apple-anchored
+/// `subject.OU` designated requirement before replacing the root-owned broker binary.
 #[cfg(target_os = "macos")]
 pub fn verify_macos_developer_id_signature(
     binary: &Path,
     expected_team_id: &str,
 ) -> Result<(), BrokerError> {
     use std::process::Command;
+    let team = expected_team_id.trim();
+    if team.len() != 10 || !team.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(BrokerError::InvalidRequest(format!(
+            "invalid Apple TeamIdentifier '{expected_team_id}'"
+        )));
+    }
+    let requirement = format!("anchor apple generic and certificate leaf[subject.OU] = \"{team}\"");
     let verify = Command::new("/usr/bin/codesign")
-        .args(["--verify", "--strict", "--deep"])
+        .args(["--verify", "--strict", "--deep", "-R"])
+        .arg(&requirement)
         .arg(binary)
         .output()
         .map_err(|e| BrokerError::Sys(format!("codesign --verify failed: {e}")))?;
     if !verify.status.success() {
         return Err(BrokerError::Unauthorized(format!(
-            "codesign verification failed for {}: {}",
+            "codesign Apple-anchored Developer ID verification failed for {}: {}",
             binary.display(),
             String::from_utf8_lossy(&verify.stderr).trim()
-        )));
-    }
-    let info = Command::new("/usr/bin/codesign")
-        .args(["-dv", "--verbose=2"])
-        .arg(binary)
-        .output()
-        .map_err(|e| BrokerError::Sys(format!("codesign -dv failed: {e}")))?;
-    if !info.status.success() {
-        return Err(BrokerError::Unauthorized(format!(
-            "codesign inspect failed for {}",
-            binary.display()
-        )));
-    }
-    // `codesign -dv` prints metadata to stderr.
-    let stderr = String::from_utf8_lossy(&info.stderr);
-    let expected_line = format!("TeamIdentifier={expected_team_id}");
-    if !stderr.lines().any(|l| l.trim() == expected_line) {
-        return Err(BrokerError::Unauthorized(format!(
-            "candidate binary {} does not match expected {expected_line}",
-            binary.display()
         )));
     }
     Ok(())
@@ -189,7 +184,24 @@ pub fn default_managed_socket_path(state_dir: &Path) -> PathBuf {
 }
 
 #[cfg(any(target_os = "macos", test))]
+fn xml_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+#[cfg(any(target_os = "macos", test))]
 pub fn render_launchd_plist(binary_path: &str, client_uid: u32) -> String {
+    let escaped_bin = xml_escape(binary_path);
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -203,7 +215,7 @@ pub fn render_launchd_plist(binary_path: &str, client_uid: u32) -> String {
   <string>_onicode-broker</string>
   <key>ProgramArguments</key>
   <array>
-    <string>{binary_path}</string>
+    <string>{escaped_bin}</string>
     <string>serve</string>
     <string>--state-dir</string>
     <string>/var/db/onicode-broker/state</string>
@@ -230,6 +242,7 @@ pub fn render_launchd_plist(binary_path: &str, client_uid: u32) -> String {
 
 #[cfg(any(not(target_os = "macos"), test))]
 pub fn render_systemd_unit(binary_path: &str, client_uid: u32) -> String {
+    let quoted_bin = binary_path.replace('\\', "\\\\").replace('"', "\\\"");
     format!(
         r#"[Unit]
 Description=Onicode Zero-Exposure Secret Broker
@@ -243,7 +256,7 @@ RuntimeDirectory=onicode-broker
 RuntimeDirectoryMode=0755
 StateDirectory=onicode-broker
 StateDirectoryMode=0700
-ExecStart={binary_path} serve --client-uid {client_uid}
+ExecStart="{quoted_bin}" serve --client-uid {client_uid}
 Restart=always
 RestartSec=2
 ProtectHome=yes
