@@ -1,4 +1,5 @@
 import {
+  isProviderCheckoutInvestigationCapable,
   type ProviderInstanceId,
   type ServerProvider,
   textGeneratorForSelection,
@@ -28,6 +29,7 @@ export function createScopedModelDisabledReason(input: {
   }>;
   readonly providersByEnvironment: ReadonlyMap<string, ReadonlyArray<ServerProvider>>;
   readonly textGeneration: boolean;
+  readonly requireCheckoutInvestigation?: boolean;
   readonly unavailableMessage: (environmentLabel: string | undefined) => string;
 }): (instanceId: ProviderInstanceId, model: string) => string | null {
   const { settings, entries, targets, environments, providersByEnvironment } = input;
@@ -45,16 +47,21 @@ export function createScopedModelDisabledReason(input: {
   const catalogFor = (target: ScopedSettingsTarget, providers: ReadonlyArray<ServerProvider>) => {
     const cached = catalogs.get(target);
     if (cached) return cached;
+    const eligibleProviders = input.requireCheckoutInvestigation
+      ? providers.filter(isProviderCheckoutInvestigationCapable)
+      : providers;
     const entryById = new Map<ProviderInstanceId, ProviderInstanceEntry>();
     for (const entry of applyProviderInstanceSettings(
-      deriveProviderInstanceEntries(providers),
+      deriveProviderInstanceEntries(eligibleProviders),
       target.settings,
       target.projectId,
     )) {
       if (!entryById.has(entry.instanceId)) entryById.set(entry.instanceId, entry);
     }
     const availableSlugsById = new Map(
-      [...optionsForInstance(mergeEnvironmentSettings(target.settings, settings), providers)].map(
+      [
+        ...optionsForInstance(mergeEnvironmentSettings(target.settings, settings), eligibleProviders),
+      ].map(
         ([instanceId, options]) =>
           [
             instanceId,

@@ -9617,3 +9617,4 @@ a580c09578	skip	T3 Connect AgentAwarenessRelay removed in Onicode
 28e50c819d	take	fix(web): select the first visible cell in spreadsheet previews (#55746)
 ede60c8ad0	take	Skip unnecessary full-patch scans in relativeHeaderPaths while keeping Onicode trimTruncatedMultiFileHeader
 c9d2e740b7	take	Failed earlier-turns load hides raw request URL and cursor
+05e59d565f	take	Seed review guide model override from selectable capable agent preserving cached scopedModelAvailability.logic
