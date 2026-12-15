@@ -9531,3 +9531,4 @@ aae9c53856	take	perf(mobile): skip the PR autolink parser when no references or 
 da4da208e1	take	fix(shared): preserve drive-relative Windows project paths (#29375)
 a568185547	take	fix(speech): filler removal preserves names written with decomposed accents (#44076)
 00807f2ddd	take	fix(shared): leading spaces stay intact when a quoted alert marker has inline content on the same line (#45325)
+0fa3c08405	take	fix(server): Claude CLIs that ignore TERM no longer outlive a hung PATH entry (#54589)
