@@ -53,7 +53,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useEnvironmentPresentation } from "../../state/presentation";
-import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -255,7 +255,7 @@ function EnvironmentMcpServers({
   const query = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
   );
-  const syncCapable = offersProfileSync(config);
+  const syncCapable = config != null;
   const pendingQuery = useEnvironmentQuery(
     syncCapable ? profileSyncEnvironment.pendingApprovals({ environmentId, input: {} }) : null,
   );
@@ -310,13 +310,7 @@ function EnvironmentMcpServers({
     const result = await updateSettings({
       environmentId,
       input: {
-        patch: mcpSignInDismissalPatch({
-          server: serverName,
-          dismissed: false,
-          currentDismissed: settings?.dismissedMcpSignIns ?? [],
-          supportsAtomicChanges:
-            config?.environment.capabilities.mcpSignInDismissalChanges === true,
-        }),
+        patch: mcpSignInDismissalPatch({ server: serverName, dismissed: false }),
       },
     }).finally(() =>
       setRestoringDismissals((current) => {
@@ -489,9 +483,6 @@ function EnvironmentMcpServers({
           projectOverrides={settings?.projectSettingsOverrides ?? {}}
           canSwitch={canSwitchAgentMcpServers}
           switchLockedReason={disabledAgentMcpServersLockedReason}
-          supportsAtomicChanges={
-            config?.environment?.capabilities?.disabledAgentMcpServerChanges === true
-          }
           canAdd={canEdit && !addLocked}
           onImport={(server) =>
             navigation.navigate("SettingsEnvironmentToolEdit", {
@@ -667,7 +658,6 @@ function AgentMcpServersSection({
   projectOverrides,
   canSwitch,
   switchLockedReason,
-  supportsAtomicChanges,
   canAdd,
   onImport,
 }: {
@@ -678,7 +668,6 @@ function AgentMcpServersSection({
   readonly projectOverrides: ServerSettings["projectSettingsOverrides"];
   readonly canSwitch: boolean;
   readonly switchLockedReason: string | undefined;
-  readonly supportsAtomicChanges: boolean;
   readonly canAdd: boolean;
   readonly onImport: (server: AgentMcpServer) => void;
 }) {
@@ -709,7 +698,6 @@ function AgentMcpServersSection({
           serversOff,
           { server: name, off: false },
           (patch) => updateSettings({ environmentId, input: { patch } }),
-          { supportsAtomicChanges },
         )
       }
     />

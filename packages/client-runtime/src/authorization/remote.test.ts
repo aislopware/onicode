@@ -98,7 +98,7 @@ describe("remote environment authorization", () => {
       expectFetchCall(fetch.calls, 1, {
         url: "https://remote.example.com/oauth/token",
         method: "POST",
-        body: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=pairing-token&subject_token_type=urn%3Aonicode%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&scope=orchestration%3Aread",
+        body: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=pairing-token&subject_token_type=urn%3Aonicode%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&scope=orchestration%3Aread&client_version=0.0.0",
       });
     }),
   );
@@ -120,6 +120,7 @@ describe("remote environment authorization", () => {
       const error = yield* issueRemoteWebSocketTicket({
         httpBaseUrl: "https://remote.example.com/",
         bearerToken: "expired-token",
+        use: "rpc",
       }).pipe(provideRemoteHttp(fetch.fetchFn), Effect.flip);
 
       expect(isEnvironmentAuthInvalidError(error)).toBe(true);
@@ -130,11 +131,10 @@ describe("remote environment authorization", () => {
     }),
   );
 
-  it.effect("falls back to the bare ticket path on a server without the audience route", () =>
+  it.effect("mints an audience-scoped WebSocket ticket", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
-        Response.json({ message: "Not Found" }, { status: 404 }),
-        Response.json({ ticket: "old-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+        Response.json({ ticket: "rpc-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
       );
 
       const url = yield* resolveRemoteWebSocketConnectionUrl({
@@ -145,14 +145,13 @@ describe("remote environment authorization", () => {
 
       expect(fetch.calls.map(([target]) => String(target))).toEqual([
         "https://remote.example.com/api/auth/websocket-ticket/rpc",
-        "https://remote.example.com/api/auth/websocket-ticket",
       ]);
-      expectFetchCall(fetch.calls, 2, {
-        url: "https://remote.example.com/api/auth/websocket-ticket",
+      expectFetchCall(fetch.calls, 1, {
+        url: "https://remote.example.com/api/auth/websocket-ticket/rpc",
         method: "POST",
         headers: { authorization: "Bearer bearer-token" },
       });
-      expect(new URL(url).searchParams.get("wsTicket")).toBe("old-ticket");
+      expect(new URL(url).searchParams.get("wsTicket")).toBe("rpc-ticket");
     }),
   );
 

@@ -9,7 +9,7 @@ import type { ZipTreeRow } from "./zipTree";
 const files = vi.hoisted(() => new Map<string, Uint8Array>());
 const navigation = vi.hoisted(() => ({ remove: null as (() => void) | null }));
 const server = vi.hoisted(() => ({
-  capabilities: { repositoryIdentity: false } as ServerConfig["environment"]["capabilities"],
+  capabilities: {} as ServerConfig["environment"]["capabilities"],
   refresh: vi.fn(async () => "file:///first.zip"),
 }));
 
@@ -174,7 +174,7 @@ function setup() {
   vi.useFakeTimers({ toFake: ["setImmediate", "clearImmediate", "setTimeout", "clearTimeout"] });
   files.clear();
   navigation.remove = null;
-  server.capabilities = { repositoryIdentity: false };
+  server.capabilities = {};
   server.refresh.mockClear();
   appAtomRegistry.set(composerDraftsAtom, {});
   files.set(
@@ -226,8 +226,6 @@ function setup() {
 it("opens an oversized ZIP chat attachment after the user confirms", async () => {
   const screen = setup();
   server.capabilities = {
-    repositoryIdentity: false,
-    attachmentUploads: true,
     fileAttachments: { maxUploadBytes: 1024 },
   };
   const { fetch } = await import("expo/fetch");

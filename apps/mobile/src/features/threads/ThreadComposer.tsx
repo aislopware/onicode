@@ -459,9 +459,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     { editingQueuedMessage: queuedEdit !== null },
   );
   const freshSessionSupported =
-    !props.isDraft &&
-    props.selectedThread.latestRun != null &&
-    props.serverConfig?.environment.capabilities.freshContext === true;
+    !props.isDraft && props.selectedThread.latestRun != null && props.serverConfig != null;
   // A send waits for converting images, so they count as attached.
   const holdsOnlyText = draftAttachments.length === 0 && !imagesConverting;
   const draftRunsLocally = composerRunsDraftLocally({

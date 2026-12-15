@@ -83,7 +83,7 @@ import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { buildModelOptions } from "../../lib/modelOptions";
 import { withImplicitFastModeSelection } from "../../lib/providerOptions";
 import { useProjects, useEnvironmentServerConfig } from "../../state/entities";
-import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
 import { usePaginatedBranches } from "../../state/queries";
 import { serverEnvironment } from "../../state/server";
@@ -848,15 +848,6 @@ function TaskForm({
     }
   };
 
-  const offersOnce =
-    config?.environment.capabilities.oneTimeSchedules === true ||
-    draft.task?.schedule.type === "once";
-  // Older servers have no webhook schedules; a webhook task keeps the option to stay one.
-  const offersWebhook =
-    config?.environment.capabilities.webhookSchedules === true ||
-    draft.task?.schedule.type === "webhook";
-  const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
-  const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
   const save = async () => {
     const current = readEditor();
     if (!current || current.environmentId !== environmentId) return;
@@ -872,13 +863,6 @@ function TaskForm({
       (draft.schedule.mode === "webhook" && webhookDenial !== undefined && draft.enabled)
     )
       return;
-    if (draft.schedule.mode === "webhook" && !offersWebhook) {
-      Dialog.alert(
-        gt`Webhooks are not available here`,
-        gt`This environment runs an older ${{ product: "Onicode" }}. Update it to run a task on a webhook, or pick another schedule.`,
-      );
-      return;
-    }
     if (draft.schedule.mode === "webhook") {
       const parsedFilters = parseWebhookFilterDrafts(draft.schedule.filters, m);
       if ("error" in parsedFilters) {
@@ -909,13 +893,6 @@ function TaskForm({
       }
     }
     const schedule = scheduleFromDraft(draft.schedule);
-    if (draft.schedule.mode === "once" && !offersOnce) {
-      Dialog.alert(
-        gt`Once is not available here`,
-        gt`This environment runs an older ${{ product: "Onicode" }}. Update it to schedule a one-time task, or pick another schedule.`,
-      );
-      return;
-    }
     if (
       !draft.title.trim() ||
       !draft.prompt.trim() ||
@@ -944,7 +921,7 @@ function TaskForm({
       enabled: draft.enabled,
       threadId: draft.threadId,
       ...(draft.threadId === null && draft.task?.threadId != null ? { unbindThread: true } : {}),
-      ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
+      threadMode: draft.threadMode,
       ...(draft.sendMode === (draft.task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
       workspaceStrategy:
         draft.workspace === "root"
@@ -963,9 +940,7 @@ function TaskForm({
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
       interactionMode: draft.task?.interactionMode ?? "default",
-      ...(offersGateScripts
-        ? { gateScript: draft.schedule.mode === "webhook" ? null : draft.gateScript.trim() || null }
-        : {}),
+      gateScript: draft.schedule.mode === "webhook" ? null : draft.gateScript.trim() || null,
       creationSource: draft.task?.creationSource ?? "mobile",
       ...(draft.task === null ? {} : { expected: scheduledTaskExpected(draft.task) }),
     };
@@ -1103,61 +1078,47 @@ function TaskForm({
           />
         </SettingsSection>
 
-        {offersThreadModes || draft.threadMode !== "new_thread" ? (
-          <SettingsSection
-            title={gt`Destination`}
-            footer={
-              draft.threadMode === "new_thread"
-                ? gt`Each run starts a new thread.`
-                : draft.threadMode === "continue"
-                  ? draft.threadId === null
-                    ? gt`Runs continue one conversation. The first run starts the thread. Deleting it also deletes this task.`
-                    : gt`Runs continue one conversation. Deleting it also deletes this task.`
-                  : draft.threadId === null
-                    ? gt`Runs share one thread, each in a fresh session without earlier runs' context. The first run starts the thread. Deleting it also deletes this task.`
-                    : gt`Runs share one thread, each in a fresh session without earlier runs' context. Deleting it also deletes this task.`
-            }
-          >
-            {offersThreadModes ? (
-              <SelectRow
-                label={gt`Runs go to`}
-                value={m(THREAD_MODE_LABELS[draft.threadMode])}
-                actions={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map(
-                  (mode) => ({
-                    id: mode,
-                    title: m(THREAD_MODE_LABELS[mode]),
-                    state: draft.threadMode === mode ? "on" : undefined,
-                  }),
-                )}
-                onSelect={(id) => {
-                  if (id === "new_thread")
-                    setDraft((current) => ({ ...unbindDraftFromThread(current), threadMode: id }));
-                  else if (id === "continue" || id === "fresh_session")
-                    setDraft((current) => ({ ...current, threadMode: id }));
-                }}
-              />
-            ) : null}
-            {draft.threadMode !== "new_thread" ? (
-              <PickerRow
-                label={gt`Thread`}
-                borderTop={offersThreadModes}
-                value={destinationLabel}
-                onPress={() => navigation.navigate("SettingsScheduledTaskThread")}
-                // Without thread modes there is no way back to a new thread each run, so stay read-only.
-                disabled={
-                  !offersThreadModes ||
-                  !draft.projectId ||
-                  saving ||
-                  dictationPending ||
-                  environmentUnavailable
-                }
-              />
-            ) : null}
-          </SettingsSection>
-        ) : null}
+        <SettingsSection
+          title={gt`Destination`}
+          footer={
+            draft.threadMode === "new_thread"
+              ? gt`Each run starts a new thread.`
+              : draft.threadMode === "continue"
+                ? draft.threadId === null
+                  ? gt`Runs continue one conversation. The first run starts the thread. Deleting it also deletes this task.`
+                  : gt`Runs continue one conversation. Deleting it also deletes this task.`
+                : draft.threadId === null
+                  ? gt`Runs share one thread, each in a fresh session without earlier runs' context. The first run starts the thread. Deleting it also deletes this task.`
+                  : gt`Runs share one thread, each in a fresh session without earlier runs' context. Deleting it also deletes this task.`
+          }
+        >
+          <SelectRow
+            label={gt`Runs go to`}
+            value={m(THREAD_MODE_LABELS[draft.threadMode])}
+            actions={(Object.keys(THREAD_MODE_LABELS) as ScheduledTaskThreadMode[]).map((mode) => ({
+              id: mode,
+              title: m(THREAD_MODE_LABELS[mode]),
+              state: draft.threadMode === mode ? "on" : undefined,
+            }))}
+            onSelect={(id) => {
+              if (id === "new_thread")
+                setDraft((current) => ({ ...unbindDraftFromThread(current), threadMode: id }));
+              else if (id === "continue" || id === "fresh_session")
+                setDraft((current) => ({ ...current, threadMode: id }));
+            }}
+          />
+          {draft.threadMode !== "new_thread" ? (
+            <PickerRow
+              label={gt`Thread`}
+              borderTop
+              value={destinationLabel}
+              onPress={() => navigation.navigate("SettingsScheduledTaskThread")}
+              disabled={!draft.projectId || saving || dictationPending || environmentUnavailable}
+            />
+          ) : null}
+        </SettingsSection>
 
-        {draft.threadMode === "continue" &&
-        config?.environment.capabilities.scheduledTaskSendMode === true ? (
+        {draft.threadMode === "continue" ? (
           <SettingsSection
             title={gt`Thread`}
             footer={m(SCHEDULED_TASK_SEND_MODE_COPY[draft.sendMode].description)}
@@ -1252,18 +1213,12 @@ function TaskForm({
               variant="card"
               options={[
                 { value: "fixed_time", label: gt`At a time` },
-                // Older servers reject one-time schedules on save.
-                ...(offersOnce || draft.schedule.mode === "once"
-                  ? [
-                      {
-                        value: "once" as const,
-                        label: gt({ context: "one-time schedule option" })`Once`,
-                      },
-                    ]
-                  : []),
+                {
+                  value: "once" as const,
+                  label: gt({ context: "one-time schedule option" })`Once`,
+                },
                 { value: "interval", label: gt`Interval` },
-                ...((offersWebhook && webhookDenial === undefined) ||
-                draft.schedule.mode === "webhook"
+                ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
                   ? [{ value: "webhook" as const, label: gt`On webhook` }]
                   : []),
               ]}
@@ -1475,7 +1430,7 @@ function TaskForm({
               ) : null}
             </>
           )}
-          {offersGateScripts && draft.schedule.mode !== "webhook" ? (
+          {draft.schedule.mode !== "webhook" ? (
             <>
               <FormField
                 label={gt`Gate script (optional)`}
@@ -1787,8 +1742,7 @@ function EnvironmentTasks({
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
-  const joinedProfile =
-    offersProfileSync(environment.serverConfig) && environment.serverConfig.profileId !== undefined;
+  const joinedProfile = environment.serverConfig.profileId !== undefined;
   const remoteSchedules = useEnvironmentQuery(
     joinedProfile ? profileSyncEnvironment.remoteSchedules({ environmentId, input: {} }) : null,
   );

@@ -64,7 +64,6 @@ import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import {
   AcpRegistryOperationError,
   CommandId,
-  authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
@@ -98,10 +97,7 @@ import {
   OrchestrationGetTurnDiffError,
   ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-  CLIENT_CAPABILITIES_QUERY_PARAM,
   CLIENT_SETTINGS_SYNC,
-  HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
-  PROFILE_SYNC_CAPABILITY,
   ProfileSyncError,
   type ProfileSyncClientPrefEntry,
   RepoBindingError,
@@ -159,6 +155,11 @@ import {
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
+  AuthEnvironmentMaintainScope,
+  CLIENT_VERSION_HEADER,
+  CLIENT_VERSION_QUERY_PARAM,
+  WS_UPDATE_ONLY_QUERY_PARAM,
+  UpdateOnlyWsRpcGroup,
   WS_METHODS,
   WsRpcGroup,
 } from "@onicode/contracts";
@@ -173,6 +174,7 @@ import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
+import * as ServerVersionPolicy from "./versionPolicy.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -371,7 +373,11 @@ import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
-import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
+import {
+  failEnvironmentAuthInvalid,
+  failEnvironmentInternal,
+  failEnvironmentScopeRequired,
+} from "./auth/http.ts";
 import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
 import * as SourceControlRateLimit from "@onicode/source-control-core/server/SourceControlRateLimit";
 import { isNetworkPath } from "@onicode/shared/path";
@@ -1248,6 +1254,22 @@ const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 
 // Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
 const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
+const UpdateOnlyServerWsRpcGroup = UpdateOnlyWsRpcGroup.middleware(
+  RpcInstrumentation.RpcInstrumentation,
+);
+
+const layerUpdateOnlyWsRpc = (serverSelfUpdate: ServerSelfUpdate.ServerSelfUpdate["Service"]) =>
+  UpdateOnlyServerWsRpcGroup.toLayer(
+    Effect.succeed(
+      UpdateOnlyServerWsRpcGroup.of({
+        [WS_METHODS.serverUpdateServer]: (input) => serverSelfUpdate.update(input),
+        [WS_METHODS.serverUpdateServerWithProgress]: (input) =>
+          ServerSelfUpdate.updateProgressStream(serverSelfUpdate, input),
+        [WS_METHODS.serverCommitDesktopUpdate]: (input) =>
+          serverSelfUpdate.commitDesktopUpdate(input.requestId),
+      }),
+    ),
+  );
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
 // the group, so its type cost grows with handlers × RPCs. Near 200 methods that
@@ -1301,7 +1323,7 @@ function toAuthAccessStreamEvent(
         version: 1,
         revision,
         type: "pairingLinkUpserted",
-        payload: { ...change.pairingLink, ...authScopeResponse(change.pairingLink.scopes) },
+        payload: change.pairingLink,
       };
     case "pairingLinkRemoved":
       return {
@@ -1317,7 +1339,6 @@ function toAuthAccessStreamEvent(
         type: "clientUpserted",
         payload: {
           ...change.clientSession,
-          ...authScopeResponse(change.clientSession.scopes),
           current: change.clientSession.sessionId === currentSessionId,
         },
       };
@@ -1338,23 +1359,11 @@ function hasCompatibleOrchestrationProtocol(url: URL): boolean {
   );
 }
 
-export interface WsClientCapabilities extends ServerSettings.SettingsClient {
-  readonly profileSync?: boolean;
-}
-
 const DEFAULT_WS_UNLOCK_TRANSPORT: BrokerSyncTransportContext = {
   isLoopback: true,
   isTls: false,
   isTailscale: false,
 };
-
-function readSettingsClient(url: URL): WsClientCapabilities {
-  const capabilities = url.searchParams.get(CLIENT_CAPABILITIES_QUERY_PARAM)?.split(",") ?? [];
-  return {
-    httpUsageLimitSources: capabilities.includes(HTTP_USAGE_LIMIT_SOURCES_CAPABILITY),
-    profileSync: capabilities.includes(PROFILE_SYNC_CAPABILITY),
-  };
-}
 
 function normalizeSocketIp(address: string | undefined): string {
   const trimmed = address?.trim() ?? "";
@@ -2269,7 +2278,6 @@ export const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
-  settingsClient: WsClientCapabilities,
   unlockTransport:
     | BrokerSyncTransportContext
     | Effect.Effect<BrokerSyncTransportContext> = DEFAULT_WS_UNLOCK_TRANSPORT,
@@ -2997,10 +3005,7 @@ export const layerWsRpc = (
               options.catalogDigests,
             )
           : commandProviders;
-        const settings = ServerSettings.redactServerSettingsForClient(
-          currentSettings,
-          settingsClient,
-        );
+        const settings = ServerSettings.redactServerSettingsForClient(currentSettings);
         const discovery = yield* resolveOpenDiscoveryForConfig({
           editors: options.deferOpenDiscovery
             ? Effect.succeed([])
@@ -3075,17 +3080,7 @@ export const layerWsRpc = (
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
-          shellResumeCompletionMarker: true,
-          shellThreadFamilies: true,
-          threadLinkMetadata: true,
-          shellOlderSettled: true,
-          remoteDesktop: true,
-          threadResumeCompletionMarker: true,
-          threadSnapshotPagination: true,
-          threadFind: true,
-          threadFindProgressive: true,
           ...((yield* directorySearch.isAvailable) ? { findDirectories: true } : {}),
-          threadFindServerSkills: true,
           ...((yield* pushNotifications.alertsOnInput.pipe(Effect.orElseSucceed(() => false)))
             ? { phoneAlertedOnInput: true }
             : {}),
@@ -3280,8 +3275,6 @@ export const layerWsRpc = (
         [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),
         [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
           threadManagement.forceStopThread(input),
-        // Accepted no-op kept for wire compatibility with older shipped mobile clients.
-        [ORCHESTRATION_V2_WS_METHODS.prewarmThread]: () => Effect.void,
         [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>
           readWorkflowScript({ scriptPath: input.scriptPath }),
         [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: (input) =>
@@ -3688,7 +3681,7 @@ export const layerWsRpc = (
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
-        [WS_METHODS.workflowsSubscribe]: (input) => Workflows.subscribed(workflows.watch, input),
+        [WS_METHODS.workflowsSubscribe]: () => workflows.watch,
         [WS_METHODS.workflowsCounts]: (_input) => workflows.counts,
         [WS_METHODS.workflowsGet]: (input) =>
           workflows.get(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
@@ -4751,16 +4744,6 @@ export const layerWsRpc = (
             Effect.andThen(threadHandoff.cancel(input)),
             Effect.as({}),
           ),
-        // Kept for released clients: scripts save no state between runs any more.
-        [WS_METHODS.threadScriptStateRead]: () =>
-          Effect.succeed({
-            values: [],
-            declarations: [],
-            packages: [],
-            totalBytes: 0,
-            allowedServers: [],
-          }),
-        [WS_METHODS.threadScriptStateClear]: () => Effect.succeed({}),
         [WS_METHODS.instructionsRead]: (input) => instructions.read(input),
         [WS_METHODS.instructionsWrite]: (input) => instructions.write(input),
         [WS_METHODS.instructionsSubscribe]: () => Stream.unwrap(instructions.subscribeChanges),
@@ -5134,17 +5117,10 @@ export const layerWsRpc = (
                 )
               : undefined;
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
-            const writeOptions = {
-              clientSupportsProfileSync: settingsClient.profileSync === true,
-            } as const;
             const settings = yield* providerInstanceMutation === undefined
-              ? serverSettings.updateSettings(nextPatch, writeOptions)
-              : serverSettings.updateProviderInstance(
-                  providerInstanceMutation,
-                  nextPatch,
-                  writeOptions,
-                );
-            const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
+              ? serverSettings.updateSettings(nextPatch)
+              : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
+            const redacted = ServerSettings.redactServerSettingsForClient(settings);
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST
               ? { ...redacted, sparseWire: true as const }
@@ -5264,10 +5240,7 @@ export const layerWsRpc = (
                     ),
               ),
             ),
-        [WS_METHODS.pullRequestsSubscribeRefreshes]: (input) =>
-          input.scoped === true
-            ? pullRequests.subscribeRefreshEvents
-            : pullRequests.subscribeRefreshes,
+        [WS_METHODS.pullRequestsSubscribeRefreshes]: () => pullRequests.subscribeRefreshEvents,
         [WS_METHODS.pullRequestsSubscribeLinkedThreadRefreshes]: () =>
           pullRequests.subscribeLinkedThreadRefreshes,
         [WS_METHODS.pullRequestsReviewerCandidates]: (input) =>
@@ -6012,19 +5985,13 @@ export const layerWsRpc = (
                 })),
                 Stream.debounce(Duration.millis(PROVIDER_STATUS_DEBOUNCE_MS)),
               );
-              // Gate capability-specific events; older clients reject them and lose their config subscription.
               const environmentThemeUpdates =
                 input.environmentThemes === true
                   ? environmentTheme.streamChanges.pipe(
                       Stream.map((themes) => ({
                         version: 1 as const,
                         type: "environmentThemesUpdated" as const,
-                        payload: {
-                          themes: EnvironmentTheme.themesForClient(
-                            themes,
-                            input.longThemeCss === true,
-                          ),
-                        },
+                        payload: { themes },
                       })),
                     )
                   : Stream.empty;
@@ -6049,9 +6016,7 @@ export const layerWsRpc = (
                     )
                   : Stream.empty;
               const settingsUpdates = settingsChanges.pipe(
-                Stream.map((settings) =>
-                  ServerSettings.redactServerSettingsForClient(settings, settingsClient),
-                ),
+                Stream.map((settings) => ServerSettings.redactServerSettingsForClient(settings)),
                 Stream.map((settings) => ({
                   version: 1 as const,
                   type: "settingsUpdated" as const,
@@ -6220,6 +6185,7 @@ export const WS_RPC_SERVER_OPTIONS = {
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverConfig = yield* ServerConfig.ServerConfig;
+    const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
@@ -6244,7 +6210,65 @@ export const layer = Layer.unwrap(
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const url = requestUrl(request);
-        if (Option.isNone(url) || !hasCompatibleOrchestrationProtocol(url.value)) {
+        const updateOnly =
+          Option.isSome(url) && url.value.searchParams.get(WS_UPDATE_ONLY_QUERY_PARAM) === "1";
+        const clientVersion = Option.isSome(url)
+          ? (url.value.searchParams.get(CLIENT_VERSION_QUERY_PARAM) ??
+            request.headers[CLIENT_VERSION_HEADER])
+          : request.headers[CLIENT_VERSION_HEADER];
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const authenticateUpgrade = () =>
+          serverAuth.authenticateWebSocketUpgrade(request, updateOnly ? "update" : "rpc").pipe(
+            Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+              failEnvironmentAuthInvalid(
+                EnvironmentAuth.serverAuthCredentialReason(error),
+                EnvironmentAuth.serverAuthCredentialFailureReason(error),
+              ),
+            ),
+            Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+              failEnvironmentInternal("internal_error", error),
+            ),
+          );
+        let preAuthenticatedSession: EnvironmentAuth.AuthenticatedSession | null = null;
+        yield* versionPolicy
+          .checkClientVersion({
+            clientVersion: typeof clientVersion === "string" ? clientVersion : undefined,
+            surface: updateOnly ? "ws_update" : "ws",
+            mode: updateOnly ? "update-only" : "normal",
+          })
+          .pipe(
+            Effect.catchTags({
+              // Never lock desktop out of its own same-version embedded backend when a feed floor rises,
+              // while still re-checking exact clientVersion === serverVersion parity.
+              EnvironmentVersionIncompatibleError: (error) =>
+                error.reason === "client_below_min_version" && error.outdatedSide === "both"
+                  ? authenticateUpgrade().pipe(
+                      Effect.mapError(() => error),
+                      Effect.flatMap((authenticated) =>
+                        authenticated.subject === "desktop-bootstrap"
+                          ? versionPolicy
+                              .checkClientVersion({
+                                clientVersion:
+                                  typeof clientVersion === "string" ? clientVersion : undefined,
+                                surface: updateOnly ? "ws_update" : "ws",
+                                mode: updateOnly ? "update-only" : "normal",
+                                ignoreMinClientFloor: true,
+                              })
+                              .pipe(
+                                Effect.tap(() =>
+                                  Effect.sync(() => {
+                                    preAuthenticatedSession = authenticated;
+                                  }),
+                                ),
+                              )
+                          : Effect.fail(error),
+                      ),
+                    )
+                  : Effect.fail(error),
+            }),
+          );
+        if (Option.isNone(url) || (!updateOnly && !hasCompatibleOrchestrationProtocol(url.value))) {
           return HttpServerResponse.jsonUnsafe(
             {
               code: "orchestration_protocol_incompatible",
@@ -6254,19 +6278,10 @@ export const layer = Layer.unwrap(
             { status: 426 },
           );
         }
-        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-        const sessions = yield* SessionStore.SessionStore;
-        const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "rpc").pipe(
-          Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-            failEnvironmentAuthInvalid(
-              EnvironmentAuth.serverAuthCredentialReason(error),
-              EnvironmentAuth.serverAuthCredentialFailureReason(error),
-            ),
-          ),
-          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-            failEnvironmentInternal("internal_error", error),
-          ),
-        );
+        const session = preAuthenticatedSession ?? (yield* authenticateUpgrade());
+        if (updateOnly && !session.scopes.includes(AuthEnvironmentMaintainScope)) {
+          return yield* failEnvironmentScopeRequired(AuthEnvironmentMaintainScope);
+        }
         // Desktop bootstrap sessions connect to their own backend, including same-machine WSL.
         if (session.subject === "desktop-bootstrap") {
           delete NodeHttpServerRequest.toIncomingMessage(request).headers[
@@ -6287,86 +6302,111 @@ export const layer = Layer.unwrap(
         const unlockTransport = resolveWsUnlockTransportSnapshot(unlockTransportSnapshot, {
           childProcessSpawner,
         });
-        const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
-          const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
-          yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
-            Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow })),
-            Effect.provide(
-              Layer.merge(
-                RpcAuthorization.layer(session.scopes),
-                RpcInstrumentation.makeRpcInstrumentationLayer({
-                  userAgent: request.headers["user-agent"],
-                  surface: session.clientSurface,
-                }),
-              ),
-            ),
-            Effect.forkScoped,
-          );
-          return httpEffect;
-        }).pipe(
-          Effect.provide(
-            layerWsRpc(
-              session,
-              serverBrowser,
-              reportProfiles,
-              readSettingsClient(url.value),
-              unlockTransport,
-              isDirectRouteRequest(request)
-                ? {
-                    maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-                    ...(isTailscalePeerRequest(request) ? { tailscalePeer: true as const } : {}),
-                  }
-                : undefined,
-            ).pipe(
-              Layer.provideMerge(RpcSerialization.layerJson),
-              // Handler-context reporters see only request defects, not server-wide defects.
-              Layer.provide(DefectReporter.layer),
-              Layer.provide(AcpRegistrySessions.layer),
-              Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
-              // Installs outlive the connection that started them and lock across clients.
-              Layer.provide(
-                Layer.succeed(
-                  ProviderMaintenanceRunner.ProviderMaintenanceRunner,
-                  providerMaintenanceRunner,
+        const instrumentationLayer = RpcInstrumentation.makeRpcInstrumentationLayer({
+          userAgent: request.headers["user-agent"],
+          surface: session.clientSurface,
+        });
+        const rpcWebSocketHttpEffect = updateOnly
+          ? yield* Effect.gen(function* () {
+              const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
+              yield* RpcServer.make(UpdateOnlyServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
+                Effect.provideService(
+                  RpcServer.Protocol,
+                  withOutputWindow(protocol, { ackWindow }),
+                ),
+                Effect.provide(
+                  Layer.merge(RpcAuthorization.layer(session.scopes), instrumentationLayer),
+                ),
+                Effect.forkScoped,
+              );
+              return httpEffect;
+            }).pipe(
+              Effect.provide(
+                layerUpdateOnlyWsRpc(serverSelfUpdate).pipe(
+                  Layer.provideMerge(RpcSerialization.layerJson),
                 ),
               ),
-              Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
-              // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
-              Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
-              Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
-              Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
-              Layer.provide(
-                Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
-              ),
-              Layer.provide(OtlpEndpointCheck.layer),
-              Layer.provide(
-                Layer.succeed(
-                  PullRequestReviewGuideService.PullRequestReviewGuideService,
-                  reviewGuides,
+            )
+          : yield* Effect.gen(function* () {
+              const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
+              yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
+                Effect.provideService(
+                  RpcServer.Protocol,
+                  withOutputWindow(protocol, { ackWindow }),
                 ),
-              ),
-              Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
-              Layer.provide(Layer.succeed(TailnetAccess.TailnetAccess, tailnet)),
-              Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
-              Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
-              Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
-              Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
-              Layer.provide(
-                SourceControlDiscovery.layer.pipe(
+                Effect.provide(
+                  Layer.merge(RpcAuthorization.layer(session.scopes), instrumentationLayer),
+                ),
+                Effect.forkScoped,
+              );
+              return httpEffect;
+            }).pipe(
+              Effect.provide(
+                layerWsRpc(
+                  session,
+                  serverBrowser,
+                  reportProfiles,
+                  unlockTransport,
+                  isDirectRouteRequest(request)
+                    ? {
+                        maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+                        ...(isTailscalePeerRequest(request)
+                          ? { tailscalePeer: true as const }
+                          : {}),
+                      }
+                    : undefined,
+                ).pipe(
+                  Layer.provideMerge(RpcSerialization.layerJson),
+                  // Handler-context reporters see only request defects, not server-wide defects.
+                  Layer.provide(DefectReporter.layer),
+                  Layer.provide(AcpRegistrySessions.layer),
+                  Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+                  // Installs outlive the connection that started them and lock across clients.
                   Layer.provide(
-                    SourceControlProviderRegistry.layer.pipe(
-                      Layer.provide(SourceControlBuiltInDrivers.layer),
-                      Layer.provideMerge(GitVcsDriver.layer),
+                    Layer.succeed(
+                      ProviderMaintenanceRunner.ProviderMaintenanceRunner,
+                      providerMaintenanceRunner,
+                    ),
+                  ),
+                  Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
+                  // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
+                  Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
+                  Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
+                  Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
+                  Layer.provide(
+                    Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
+                  ),
+                  Layer.provide(OtlpEndpointCheck.layer),
+                  Layer.provide(
+                    Layer.succeed(
+                      PullRequestReviewGuideService.PullRequestReviewGuideService,
+                      reviewGuides,
+                    ),
+                  ),
+                  Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
+                  Layer.provide(Layer.succeed(TailnetAccess.TailnetAccess, tailnet)),
+                  Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
+                  Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
+                  Layer.provide(
+                    Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing),
+                  ),
+                  Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+                  Layer.provide(
+                    SourceControlDiscovery.layer.pipe(
                       Layer.provide(
-                        VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
+                        SourceControlProviderRegistry.layer.pipe(
+                          Layer.provide(SourceControlBuiltInDrivers.layer),
+                          Layer.provideMerge(GitVcsDriver.layer),
+                          Layer.provide(
+                            VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
-        );
+            );
         if (clientDeclinesSocketCompression(url.value)) declineSocketCompression(request);
         const splitFrames = url.value.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
         const framedRpcWebSocketHttpEffect = rpcWebSocketHttpEffect.pipe(
@@ -6400,6 +6440,8 @@ export const layer = Layer.unwrap(
         );
       }).pipe(
         Effect.catchTags({
+          EnvironmentVersionIncompatibleError: HttpServerRespondable.toResponse,
+          EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
           EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
           EnvironmentInternalError: HttpServerRespondable.toResponse,
         }),

@@ -1,4 +1,4 @@
-import type { ServerConfig } from "@onicode/contracts";
+import type { ServerConfig, VersionMismatchDetails } from "@onicode/contracts";
 import { isLocalLoopbackHost } from "@onicode/shared/hostClassification";
 import * as Option from "effect/Option";
 import { mFallback, msg, type M } from "gt-i18n";
@@ -23,6 +23,8 @@ export interface EnvironmentConnectionPresentation {
   /** `error` as marked text, when the failure carries it. Read both through `connectionErrorText`. */
   readonly i18nError?: MarkedText;
   readonly traceId: string | null;
+  /** Structured version mismatch details when blocked on version sync. */
+  readonly versionMismatch?: VersionMismatchDetails;
 }
 
 /**
@@ -42,11 +44,14 @@ export interface EnvironmentPresentation {
 
 function failureError(
   failure: SupervisorConnectionState["lastFailure"],
-): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId"> {
+): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId" | "versionMismatch"> {
+  const versionMismatch =
+    failure?._tag === "ConnectionBlockedError" ? failure.versionMismatch : undefined;
   return {
     error: failure?.message ?? null,
     ...(failure?.i18nMessage !== undefined ? { i18nError: failure.i18nMessage } : {}),
     traceId: failure?.traceId ?? null,
+    ...(versionMismatch !== undefined ? { versionMismatch } : {}),
   };
 }
 
@@ -108,6 +113,15 @@ export function connectionStatusText(
     case "connected":
       return resolve(msg({ context: "connection status" })`Connected`);
     case "unsupported":
+      if (connection.versionMismatch?.outdatedSide === "server") {
+        return resolve(msg("Server update required"));
+      }
+      if (
+        connection.versionMismatch?.outdatedSide === "client" ||
+        connection.versionMismatch?.outdatedSide === "both"
+      ) {
+        return resolve(msg("App update required"));
+      }
       return resolve(msg("Client not supported"));
     case "error":
       return error

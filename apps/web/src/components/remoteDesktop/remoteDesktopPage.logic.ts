@@ -4,7 +4,7 @@ import type { EnvironmentId, RemoteDesktopHost, RemoteDesktopState } from "@onic
 interface RemoteDesktopEnvironment {
   readonly environmentId: EnvironmentId;
   readonly connection: { readonly phase: string };
-  readonly serverConfig: { readonly remoteDesktop?: boolean } | null;
+  readonly serverConfig: object | null;
 }
 
 /**
@@ -18,7 +18,7 @@ export function canOpenRemoteDesktop(
 ): boolean {
   return (
     environment.connection.phase === "connected" &&
-    environment.serverConfig?.remoteDesktop === true &&
+    environment.serverConfig !== null &&
     (allowPrimary || environment.environmentId !== primaryEnvironmentId)
   );
 }
@@ -27,7 +27,6 @@ export type RemoteDesktopPageState =
   | { readonly kind: "unknown-environment" }
   | { readonly kind: "disconnected" }
   | { readonly kind: "loading" }
-  | { readonly kind: "unsupported" }
   | { readonly kind: "forbidden" }
   | { readonly kind: "error"; readonly message: string }
   | { readonly kind: "no-host" }
@@ -44,7 +43,6 @@ export function resolveRemoteDesktopPageState(input: {
   if (environment === null) return { kind: "unknown-environment" };
   if (environment.connection.phase !== "connected") return { kind: "disconnected" };
   if (environment.serverConfig === null) return { kind: "loading" };
-  if (environment.serverConfig.remoteDesktop !== true) return { kind: "unsupported" };
   if (input.canConnect === null) return { kind: "loading" };
   if (!input.canConnect) return { kind: "forbidden" };
   if (input.state === null) {

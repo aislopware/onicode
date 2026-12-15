@@ -196,26 +196,19 @@ function projectOverrideWrites(
   keys: readonly string[],
   next: (settings: ServerSettings, projectId: ProjectId) => ProjectSettingsOverrides | null,
 ) {
-  const writes = new Map<
-    EnvironmentId,
-    { readonly perKey: boolean; readonly entries: ProjectOverrideWrite[] }
-  >();
+  const writes = new Map<EnvironmentId, ProjectOverrideWrite[]>();
   for (const { environment, projectId } of targets) {
     if (projectId === null) continue;
-    const pending = writes.get(environment.environmentId) ?? {
-      perKey:
-        environment.serverConfig.environment.capabilities.projectSettingsOverrideKeys === true,
-      entries: [],
-    };
-    pending.entries.push({
+    const entries = writes.get(environment.environmentId) ?? [];
+    entries.push({
       projectId,
       keys,
       next: next(environment.serverConfig.settings, projectId),
     });
-    writes.set(environment.environmentId, pending);
+    writes.set(environment.environmentId, entries);
   }
-  return [...writes].map(([environmentId, { perKey, entries }]) => ({
+  return [...writes].map(([environmentId, entries]) => ({
     environmentId,
-    patch: projectOverridesPatch(entries, perKey),
+    patch: projectOverridesPatch(entries),
   }));
 }

@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -585,12 +586,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         );
         const mediaOnRpc = yield* Effect.flip(upgrade(Redacted.value(media.ticket), "rpc"));
         expect(mediaOnRpc._tag).toBe("ServerAuthInvalidCredentialError");
-
-        // Clients that predate ticket binding still connect with the unbound ticket they mint.
-        const legacy = yield* serverAuth.issueWebSocketTicket(session);
-        expect((yield* upgrade(Redacted.value(legacy.ticket), "rpc")).sessionId).toBe(
-          session.sessionId,
-        );
       }).pipe(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),
@@ -684,6 +679,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),
+    );
+
+    it.effect(
+      "rejects duplicate or blank wsTicket query parameters without falling back to Bearer auth",
+      () =>
+        Effect.gen(function* () {
+          const auth = yield* EnvironmentAuth.EnvironmentAuth;
+          const issued = yield* auth.exchangeBootstrapCredentialForAccessToken(
+            "desktop-bootstrap-token",
+            undefined,
+            { deviceType: "desktop" },
+          );
+
+          for (const pollutedUrl of [
+            "http://127.0.0.1:3773/api/device-hub/api/devices?wsTicket=x&wsTicket=",
+            "http://127.0.0.1:3773/api/device-hub/api/devices?wsTicket=",
+          ]) {
+            const error = yield* Effect.flip(
+              auth.authenticateWebSocketUpgrade(
+                HttpServerRequest.fromWeb(
+                  new Request(pollutedUrl, {
+                    headers: { authorization: `Bearer ${issued.access_token}` },
+                  }),
+                ),
+                "media",
+              ),
+            );
+            expect(error._tag).toBe("ServerAuthInvalidCredentialError");
+          }
+        }).pipe(
+          Effect.provide(
+            layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" }),
+          ),
+        ),
     );
   },
 );

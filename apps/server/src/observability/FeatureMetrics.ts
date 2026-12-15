@@ -1146,6 +1146,46 @@ export const storageCleanupBytes = counter(
   "byte",
 );
 
+export const versionSyncChecks = counter(
+  "version_sync.check",
+  "Client and peer version-sync handshake checks by surface, outcome, and mismatch reason.",
+  {
+    surface: [
+      "ws",
+      "ws_update",
+      "http",
+      "pairing",
+      "session",
+      "peer_in",
+      "peer_out",
+      "profile_sync",
+    ],
+    outcome: ["ok", "rejected", "dev_bypass", "update_only"],
+    reason: [
+      "none",
+      "client_version_required",
+      "client_below_min_version",
+      "client_outdated",
+      "server_outdated",
+      "peer_version_required",
+      "peer_below_min_version",
+      "local_below_min_version",
+      "peer_outdated",
+      "local_outdated",
+    ],
+    side: ["none", "client", "server", "peer", "local", "both"],
+  },
+);
+
+export const versionSyncMinSource = counter(
+  "version_sync.min_source",
+  "Minimum client version updates observed by policy source.",
+  {
+    source: ["cli", "policy", "desktop_feed", "remote_feed"],
+    outcome: ["ok", "failed"],
+  },
+);
+
 export type AnyFeatureMetric = FeatureMetric<Readonly<Record<string, Domain>>>;
 
 export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
@@ -1230,6 +1270,8 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   storageAgyGcFamilies,
   storageAgyGcBytes,
   storageCleanupBytes,
+  versionSyncChecks,
+  versionSyncMinSource,
 ];
 
 const byName = new Map(FEATURE_METRICS.map((metric) => [metric.name, metric]));

@@ -1,7 +1,7 @@
 import * as Dialog from "../components/ui/Dialog";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId, VersionMismatchDetails } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-react-native";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -10,6 +10,7 @@ import { runAtomCommand } from "@onicode/client-runtime/state/runtime";
 import { m } from "../i18n/messages";
 import { useConnectionController } from "../features/connection/useConnectionController";
 import { useRetryEnvironment } from "../features/connection/useRetryEnvironment";
+import { openMobileAppUpdate } from "../features/updates/store-update";
 import { environmentPresentations } from "./presentation";
 import { useWorkspaceConnectionState, useWorkspaceEnvironments } from "./workspace";
 import type { SavedRemoteConnection } from "../lib/connection";
@@ -78,10 +79,43 @@ function failureReason(error: unknown): unknown {
     : undefined;
 }
 
+function failureVersionMismatch(error: unknown): VersionMismatchDetails | undefined {
+  return error !== null &&
+    typeof error === "object" &&
+    "versionMismatch" in error &&
+    error.versionMismatch !== undefined &&
+    error.versionMismatch !== null &&
+    typeof error.versionMismatch === "object"
+    ? (error.versionMismatch as VersionMismatchDetails)
+    : undefined;
+}
+
 function pairingFailure(error: unknown): PairingOutcome {
   const message = errorDisplayMessage(error, m) ?? m(msg("Failed to pair with the environment."));
   if (failureReason(error) === "unsupported") {
-    Dialog.alert(m(msg("Client not supported")), message);
+    const mismatch = failureVersionMismatch(error);
+    const title =
+      mismatch?.outdatedSide === "server"
+        ? m(msg("Server update required"))
+        : mismatch?.outdatedSide === "client"
+          ? m(msg("App update required"))
+          : m(msg("Version mismatch"));
+    if (
+      mismatch !== undefined &&
+      (mismatch.outdatedSide === "client" || mismatch.outdatedSide === "both")
+    ) {
+      Dialog.alert(title, message, [
+        { text: m(msg("Later")), style: "cancel" },
+        {
+          text: m(msg("Update app")),
+          onPress: () => {
+            void openMobileAppUpdate(mismatch.minClientVersion ?? mismatch.serverVersion);
+          },
+        },
+      ]);
+    } else {
+      Dialog.alert(title, message);
+    }
     return { ok: false, error: null };
   }
   return { ok: false, error: message };

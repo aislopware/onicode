@@ -58,7 +58,6 @@ const LIVE_SHELL_SNAPSHOT: OrchestrationV2ShellSnapshot = {
 function session(
   client: WsRpcProtocolClient,
   config: Record<string, unknown> = {
-    shellResumeCompletionMarker: true,
     environment: { serverVersion: "1.0.0" },
   },
 ): RpcSession.RpcSession {
@@ -524,9 +523,6 @@ describe("environment shell synchronization", () => {
       const familySession: RpcSession.RpcSession = {
         ...session(client),
         initialConfig: Effect.succeed({
-          shellResumeCompletionMarker: true,
-          shellThreadFamilies: true,
-          shellOlderSettled: true,
           environment: { serverVersion: "1.0.0", databaseMigration: 70 },
         } as never),
       };
@@ -640,23 +636,21 @@ describe("environment shell cold start", () => {
   const HOUR = 60 * 60 * 1000;
   const CACHED_SEQUENCE = 7;
   const HTTP_SEQUENCE = 9;
-  // What `session()` advertises: server 1.0.0, no omissions, no migration.
+  // What `session()` advertises: server 1.0.0, standard omissions, no migration.
   const CURRENT_ORIGIN = {
     serverVersion: "1.0.0",
     databaseMigration: null,
-    omitIdleSubagents: false,
-    omitOlderSettled: false,
+    omitIdleSubagents: true,
+    omitOlderSettled: true,
   };
   const RECENT_ORIGIN = { ...CURRENT_ORIGIN, snapshotAt: NOW - HOUR };
 
-  // A server that names its shell flags in the descriptor, and the matching live config.
+  // A server descriptor and the matching live config.
   const FAMILY_DESCRIPTOR = {
     serverVersion: "1.0.0",
-    capabilities: { shellThreadFamilies: true, shellOlderSettled: true },
+    capabilities: {},
   } as ExecutionEnvironmentDescriptor;
   const FAMILY_CONFIG = {
-    shellThreadFamilies: true,
-    shellOlderSettled: true,
     environment: { serverVersion: "1.0.0" },
   };
   const FAMILY_FLAGS = { omitIdleSubagents: true, omitOlderSettled: true };
@@ -811,7 +805,7 @@ describe("environment shell cold start", () => {
     { label: "no origin", origin: undefined, resumes: false },
     {
       label: "other omissions",
-      origin: { ...RECENT_ORIGIN, omitIdleSubagents: true },
+      origin: { ...RECENT_ORIGIN, omitIdleSubagents: false },
       resumes: false,
     },
     {
@@ -1143,12 +1137,15 @@ describe("environment shell cold start", () => {
           environment: {
             ...FAMILY_CONFIG.environment,
             environmentId: TARGET.environmentId,
+            databaseMigration: 71,
           },
-          shellThreadFamilies: false,
-          shellOlderSettled: false,
         } as never);
         const reloadedSub = yield* Queue.take(lateMismatch.subscriptions);
-        expect(reloadedSub.input).toEqual({ ...SHELL_WIRE_FLAGS, requestCompletionMarker: true });
+        expect(reloadedSub.input).toEqual({
+          ...FAMILY_FLAGS,
+          ...SHELL_WIRE_FLAGS,
+          requestCompletionMarker: true,
+        });
         yield* Queue.offerAll(reloadedSub.events, [
           { kind: "snapshot", snapshot: { ...v2ShellSnapshot, snapshotSequence: 56 } },
           { kind: "synchronized" },
@@ -1347,14 +1344,12 @@ describe("environment shell cold start", () => {
         expect(reloaded.input).toEqual({
           afterSequence: HTTP_SEQUENCE,
           knownProjectIdentities: "identities-1",
+          ...FAMILY_FLAGS,
           ...SHELL_WIRE_FLAGS,
           requestCompletionMarker: true,
         });
         expect(yield* Ref.get(h.httpLoads)).toBe(1);
-        expect(yield* Queue.take(h.loadOptions)).toEqual({
-          omitIdleSubagents: false,
-          omitOlderSettled: false,
-        });
+        expect(yield* Queue.take(h.loadOptions)).toEqual(FAMILY_FLAGS);
         yield* Queue.offer(reloaded.events, { kind: "synchronized" });
         const recovered = yield* h.liveAt(HTTP_SEQUENCE);
         expect(recovered.generation).toBeGreaterThan(patchedState.generation);

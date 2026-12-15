@@ -67,18 +67,7 @@ export function UseInAnotherAppDialog({ requested }: { readonly requested: Envir
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : closeUseInAnotherApp())}>
       <WizardPopup>
-        {environment !== null &&
-        environment.connection.phase === "connected" &&
-        environment.serverConfig?.environment.capabilities.webhookSchedules !== true ? (
-          <>
-            <WizardHeader title={title} />
-            <WizardPanel>
-              <p className="text-sm text-muted-foreground">
-                <T>Update Onicode on this environment to connect other apps.</T>
-              </p>
-            </WizardPanel>
-          </>
-        ) : environment !== null && environment.connection.phase === "connected" ? (
+        {environment !== null && environment.connection.phase === "connected" ? (
           <Wizard key={environment.environmentId} environment={environment} title={title} />
         ) : (
           <>

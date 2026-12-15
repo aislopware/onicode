@@ -1,4 +1,5 @@
 import {
+  CLIENT_VERSION_HEADER,
   type EnvironmentId,
   EnvironmentHttpApi,
   type PushActivityRelayRequest,
@@ -9,9 +10,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
+import * as ServerVersionPolicy from "../versionPolicy.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
 const PeerLinkApi = HttpApi.make(EnvironmentHttpApi.identifier)
@@ -42,16 +45,19 @@ export class PushActivityRelay extends Context.Service<
 const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const httpClient = yield* HttpClient.HttpClient;
+  const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
 
   const report: PushActivityRelay["Service"]["report"] = Effect.fn("PushActivityRelay.report")(
     function* (hub, request) {
       const fail = (reason: string) => new PushActivityRelayError({ environmentId: hub, reason });
       if (links.disabled !== undefined) return yield* fail(links.disabled);
       const peer = yield* links.resolve(hub).pipe(Effect.mapError((error) => fail(error.reason)));
-      if (peer.capabilities.linkPushActivity !== true) return yield* fail("version");
-      const api = yield* HttpApiClient.make(PeerLinkApi, { baseUrl: peer.url }).pipe(
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      );
+      const api = yield* HttpApiClient.make(PeerLinkApi, {
+        baseUrl: peer.url,
+        transformClient: HttpClient.mapRequest(
+          HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, versionPolicy.serverVersion),
+        ),
+      }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
       const result = yield* api.peerLink
         .pushActivity({ headers: { authorization: `Bearer ${peer.token}` }, payload: request })
         .pipe(

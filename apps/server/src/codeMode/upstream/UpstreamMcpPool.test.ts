@@ -842,8 +842,6 @@ it.effect("only a change to MCP servers re-reads code mode's servers", () =>
       { ...DEFAULT_SERVER_SETTINGS, fastWorktreeCheckout: true },
       withServer,
       { ...withServer, fastWorktreeCheckout: true },
-      // The old Labs switch no longer matters.
-      { ...withServer, fastWorktreeCheckout: true, codeMode: false },
       DEFAULT_SERVER_SETTINGS,
     ]);
     yield* Queue.take(reread);

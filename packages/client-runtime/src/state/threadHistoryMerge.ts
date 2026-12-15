@@ -135,7 +135,7 @@ function interleavePage(
   return merged;
 }
 
-export function deferredWorkRequiresDeferredTurnPage(
+function deferredWorkRequiresDeferredTurnPage(
   deferred: NonNullable<OrchestrationV2TurnItem["deferredWork"]>,
 ): boolean {
   if (deferred.deferredTurn === true) return true;

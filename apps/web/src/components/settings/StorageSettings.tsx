@@ -42,7 +42,6 @@ import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayo
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
-import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { SettingsGroup } from "./SettingsGroup";
 import type { ScopedSettingsTarget } from "./scopedSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -60,19 +59,12 @@ import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 export function WorktreesDirectoryRow() {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const { connectedEnvironments, targets } = useSettingsScope();
+  const { targets } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const mixed = useScopedSettingsMixed(["worktreesDirectory"]);
   const edited = useRef(false);
   const draft = useRef("");
-  if (
-    connectedEnvironments.some(
-      (environment) =>
-        environment.serverConfig?.environment.capabilities.worktreesDirectory !== true,
-    )
-  )
-    return null;
   const scopeKey = targets.map((target) => target.environmentId).join(",");
 
   return (
@@ -494,7 +486,7 @@ function CleanupSection() {
   const [pending, setPending] = useState(false);
   const run = useAtomCommand(serverEnvironment.runStorageCleanup);
   const supported = connectedEnvironments.filter(
-    (environment) => environment.serverConfig?.environment.capabilities.storageCleanupRun === true,
+    (environment) => environment.serverConfig !== null,
   );
   const supportedIds = supported.map(({ environmentId }) => environmentId);
   const reports = useAtomValue(storageCleanupReportsAtom(environmentIdsKey(supportedIds)));
@@ -638,38 +630,6 @@ function CleanupSection() {
   );
 }
 
-function supportsStorageCleanup(
-  environments: ReadonlyArray<{
-    readonly serverConfig: {
-      readonly environment: { readonly capabilities: { readonly storageCleanup?: boolean } };
-    } | null;
-  }>,
-) {
-  return environments.every(
-    (environment) => environment.serverConfig?.environment.capabilities.storageCleanup === true,
-  );
-}
-
-/** Narrows a mixed selection to the machines that support cleanup. */
-function StorageCleanupScopeNotice() {
-  const gt = useGT();
-  const { connectedEnvironments } = useSettingsScope();
-  return (
-    <SettingsScopeNotice
-      inline
-      target="environment"
-      eligibleEnvironmentIds={connectedEnvironments
-        .filter(
-          (environment) =>
-            environment.serverConfig?.environment.capabilities.storageCleanup === true,
-        )
-        .map((environment) => environment.environmentId)}
-    >
-      {gt`Update the selected environments to use storage cleanup, or choose a machine that supports it.`}
-    </SettingsScopeNotice>
-  );
-}
-
 export function WorktreeCleanupSection() {
   const messages = useMessages();
   const setting = useSearchableSetting();
@@ -707,29 +667,6 @@ export function WorktreeCleanupSection() {
     isProjectScope
       ? updateSettings({ worktreeCleanup: { mode: "custom", rules: patch } }, options)
       : update(patch, options);
-
-  if (
-    isProjectScope &&
-    connectedEnvironments.some(
-      (environment) =>
-        environment.serverConfig?.environment.capabilities.projectWorktreeCleanup !== true,
-    )
-  ) {
-    return (
-      <SettingsSection id="storage-worktrees" title={gt`Cleanup`} variant="plain">
-        <SettingsScopeNotice inline target="all">
-          {gt`Update the selected machines to configure project worktree cleanup.`}
-        </SettingsScopeNotice>
-      </SettingsSection>
-    );
-  }
-  if (!supportsStorageCleanup(connectedEnvironments)) {
-    return (
-      <SettingsSection id="storage-worktrees" title={gt`Cleanup`} variant="plain">
-        <StorageCleanupScopeNotice />
-      </SettingsSection>
-    );
-  }
 
   return (
     <SettingsSection id="storage-worktrees" title={gt`Cleanup`}>
@@ -833,37 +770,32 @@ export function WorktreeCleanupSection() {
               // The keep-when search result lands on this section, not its row.
               targetIds={["storage-worktrees", setting("storage-worktree-keep-when").id]}
             >
-              {connectedEnvironments.length > 0 &&
-                connectedEnvironments.every(
-                  (environment) =>
-                    environment.serverConfig?.environment.capabilities.settledWorktreeCleanup ===
-                    true,
-                ) && (
-                  <SettingsRow
-                    title={gt`Delete settled worktrees`}
-                    managedPaths={lockablePath("worktreeSettledAfterDays")}
-                    status={[
-                      ruleStatus("worktreeSettledAfterDays"),
-                      environments.length > connectedEnvironments.length
-                        ? gt`Offline machines will not get this setting`
-                        : undefined,
-                    ]
-                      .filter(Boolean)
-                      .join(". ")}
-                    description={gt`Remove worktrees this many days after their thread settles. Set 0 days to remove them at the next cleanup. Branches and thread history are kept.`}
-                    serverScoped={!isProjectScope}
-                    control={
-                      <RetentionControl
-                        label={gt`Delete settled worktrees`}
-                        value={settings.worktreeSettledAfterDays}
-                        minimum={0}
-                        onChange={(worktreeSettledAfterDays, onFailed) =>
-                          updateWorktree({ worktreeSettledAfterDays }, { onFailed })
-                        }
-                      />
-                    }
-                  />
-                )}
+              {connectedEnvironments.length > 0 && (
+                <SettingsRow
+                  title={gt`Delete settled worktrees`}
+                  managedPaths={lockablePath("worktreeSettledAfterDays")}
+                  status={[
+                    ruleStatus("worktreeSettledAfterDays"),
+                    environments.length > connectedEnvironments.length
+                      ? gt`Offline machines will not get this setting`
+                      : undefined,
+                  ]
+                    .filter(Boolean)
+                    .join(". ")}
+                  description={gt`Remove worktrees this many days after their thread settles. Set 0 days to remove them at the next cleanup. Branches and thread history are kept.`}
+                  serverScoped={!isProjectScope}
+                  control={
+                    <RetentionControl
+                      label={gt`Delete settled worktrees`}
+                      value={settings.worktreeSettledAfterDays}
+                      minimum={0}
+                      onChange={(worktreeSettledAfterDays, onFailed) =>
+                        updateWorktree({ worktreeSettledAfterDays }, { onFailed })
+                      }
+                    />
+                  }
+                />
+              )}
               <SettingsRow
                 title={gt`Delete unchanged worktrees`}
                 status={ruleStatus("worktreeUnchanged")}
@@ -878,56 +810,51 @@ export function WorktreeCleanupSection() {
                   />
                 }
               />
-              {connectedEnvironments.every(
-                (environment) =>
-                  environment.serverConfig?.environment.capabilities.storageCleanupRun === true,
-              ) && (
-                <SettingsRow
-                  {...setting("storage-worktree-keep-when")}
-                  status={ruleStatus("worktreeKeepWhen")}
-                  managedPaths={lockablePath("worktreeKeepWhen")}
-                  description={
-                    settings.worktreeKeepWhen === "any-local-files"
-                      ? gt`Includes ignored files, except node_modules.`
-                      : settings.worktreeKeepWhen === "tracked-changes"
-                        ? gt`Deletes untracked and ignored files, including .env.`
-                        : gt`Keeps edits and untracked files. Deletes ignored files, including .env.`
-                  }
-                  serverScoped={!isProjectScope}
-                  control={
-                    <Select
-                      value={ruleStatus("worktreeKeepWhen") ? null : settings.worktreeKeepWhen}
-                      onValueChange={(next) => {
-                        if (
-                          next === "any-local-files" ||
-                          next === "uncommitted-changes" ||
-                          next === "tracked-changes"
-                        )
-                          updateWorktree({ worktreeKeepWhen: next });
-                      }}
-                    >
-                      <SelectTrigger size="sm" aria-label={gt`Keep worktrees with local changes`}>
-                        <SelectValue>
-                          {ruleStatus("worktreeKeepWhen")
-                            ? gt`Mixed`
-                            : messages(KEEP_WHEN_LABELS[settings.worktreeKeepWhen])}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup align="end" alignItemWithTrigger={false}>
-                        <SelectItem value="any-local-files">
-                          <T>Any local files</T>
-                        </SelectItem>
-                        <SelectItem value="uncommitted-changes">
-                          <T>Uncommitted changes</T>
-                        </SelectItem>
-                        <SelectItem value="tracked-changes">
-                          <T>Edited tracked files</T>
-                        </SelectItem>
-                      </SelectPopup>
-                    </Select>
-                  }
-                />
-              )}
+              <SettingsRow
+                {...setting("storage-worktree-keep-when")}
+                status={ruleStatus("worktreeKeepWhen")}
+                managedPaths={lockablePath("worktreeKeepWhen")}
+                description={
+                  settings.worktreeKeepWhen === "any-local-files"
+                    ? gt`Includes ignored files, except node_modules.`
+                    : settings.worktreeKeepWhen === "tracked-changes"
+                      ? gt`Deletes untracked and ignored files, including .env.`
+                      : gt`Keeps edits and untracked files. Deletes ignored files, including .env.`
+                }
+                serverScoped={!isProjectScope}
+                control={
+                  <Select
+                    value={ruleStatus("worktreeKeepWhen") ? null : settings.worktreeKeepWhen}
+                    onValueChange={(next) => {
+                      if (
+                        next === "any-local-files" ||
+                        next === "uncommitted-changes" ||
+                        next === "tracked-changes"
+                      )
+                        updateWorktree({ worktreeKeepWhen: next });
+                    }}
+                  >
+                    <SelectTrigger size="sm" aria-label={gt`Keep worktrees with local changes`}>
+                      <SelectValue>
+                        {ruleStatus("worktreeKeepWhen")
+                          ? gt`Mixed`
+                          : messages(KEEP_WHEN_LABELS[settings.worktreeKeepWhen])}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="end" alignItemWithTrigger={false}>
+                      <SelectItem value="any-local-files">
+                        <T>Any local files</T>
+                      </SelectItem>
+                      <SelectItem value="uncommitted-changes">
+                        <T>Uncommitted changes</T>
+                      </SelectItem>
+                      <SelectItem value="tracked-changes">
+                        <T>Edited tracked files</T>
+                      </SelectItem>
+                    </SelectPopup>
+                  </Select>
+                }
+              />
             </AdvancedSettings>
           </>
         )}
@@ -992,21 +919,10 @@ export function StorageCleanupSections() {
   const databaseStorageNotice = (
     <DatabaseStorageNotice
       environments={connectedEnvironments.filter(
-        (environment) =>
-          environment.serverConfig?.environment.capabilities.databaseStorage === true,
+        (environment) => environment.serverConfig !== null,
       )}
     />
   );
-  if (!supportsStorageCleanup(connectedEnvironments)) {
-    return (
-      <>
-        <SettingsSection id="storage-artifacts" title={gt`Artifacts and logs`} variant="plain">
-          <StorageCleanupScopeNotice />
-        </SettingsSection>
-        {databaseStorageNotice}
-      </>
-    );
-  }
 
   // Machines report their databases after the page renders, so the notice goes last to push nothing down.
   return (

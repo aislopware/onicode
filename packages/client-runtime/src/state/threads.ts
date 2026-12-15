@@ -67,7 +67,6 @@ import {
   applyHistoryPageMeta,
   applyHistoryRangeMeta,
   clearActiveHistoryLoading,
-  deferredWorkRequiresDeferredTurnPage,
   EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
   EMPTY_THREAD_HISTORY_META,
   holdsHistoryCursor,
@@ -564,9 +563,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // replacement even when both snapshots share a cursor (including null), without
   // invalidating loads on incremental reconciliations that keep history.loading.
   let snapshotGeneration = 0;
-  // Set once a server ignores deferred-turn expansion (e.g. downgrade) so subsequent
-  // snapshots and history pages stop requesting `deferTurns` / `acceptDeferredTurns`.
-  const deferTurnsDisabled = yield* Ref.make(false);
 
   // Invariant I4: while a gap page fetch is in flight, buffer live `turn-item.updated` events
   // whose ordinal sits inside an active gap so merging the page replays fresh state on top.
@@ -671,10 +667,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   });
 
   type EventItem = Extract<OrchestrationV2ThreadStreamItem, { kind: "event" }>;
-  type SequencedItem = Extract<
-    OrchestrationV2ThreadStreamItem,
-    { kind: "event" | "text-delta" | "unknown-event" }
-  >;
+  type SequencedItem = Extract<OrchestrationV2ThreadStreamItem, { kind: "event" | "text-delta" }>;
   // Hold live progress that arrives before its background `exec-item:` or parallel row lands.
   const pendingCodeModeProgress = new Map<
     string,
@@ -711,16 +704,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       if (item.sequence <= seenSequence) continue;
       seenSequence = item.sequence;
       fresh.push(item);
-      if (item.kind === "unknown-event") {
-        yield* Effect.logDebug("Skipped a thread event type this client does not know.").pipe(
-          Effect.annotateLogs({
-            environmentId,
-            threadId,
-            eventType: item.eventType.slice(0, 64),
-            sequence: item.sequence,
-          }),
-        );
-      }
     }
     if (fresh.length === 0) return false;
 
@@ -845,10 +828,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         let deleted = false;
         let mismatch: OrchestrationV2ThreadTextDelta | null = null;
         for (const item of fresh) {
-          if (item.kind === "unknown-event") {
-            committedSequence = item.sequence;
-            continue;
-          }
           if (item.kind === "text-delta") {
             if (current.status === "deleted") {
               committedSequence = item.sequence;
@@ -1112,7 +1091,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         let resyncing = false;
         for (const item of items) {
           if (
-            item.kind === "unknown-event" ||
             item.kind === "text-delta" ||
             (item.kind === "event" && item.event.type !== "thread.deleted")
           ) {
@@ -1157,11 +1135,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const [current, startGeneration] = yield* Effect.sync(
       () => [SubscriptionRef.getUnsafe(state), snapshotGeneration] as const,
     );
-    const initialDeferredWork =
-      workAnchorId === undefined ? undefined : workDeferredOf(current, workAnchorId);
-    const expectsDeferredTurn =
-      initialDeferredWork !== undefined &&
-      deferredWorkRequiresDeferredTurnPage(initialDeferredWork);
     const gaps = current.history.gaps ?? [];
     const gapSeamItemId = workAnchorId === undefined ? range?.gapSeamItemId : undefined;
     const detach =
@@ -1332,7 +1305,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const preparedOption = yield* SubscriptionRef.get(supervisor.prepared);
         if (Option.isNone(preparedOption) || Option.isNone(httpClient))
           return yield* failLoad("Environment is not connected.");
-        const deferTurns = !(yield* Ref.get(deferTurnsDisabled));
         const pageResult = yield* fetchEnvironmentThreadHistoryPage({
           prepared: preparedOption.value,
           threadId,
@@ -1341,79 +1313,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           view: workAnchorId === undefined ? undefined : "work",
           detach: detach || throughStart,
           throughStart: throughStart && fetchCursor === initialCursor,
-          deferTurns,
         }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient.value), Effect.result);
         if (Result.isFailure(pageResult))
           return yield* failLoad(formatHistoryError(pageResult.failure));
         const page = pageResult.success;
-        if (workAnchorId !== undefined && expectsDeferredTurn && page.deferredTurn !== true) {
-          yield* Ref.set(deferTurnsDisabled, true);
-          const reloadResult = yield* snapshotLoader.load(preparedOption.value, threadId, {
-            deferTurns: false,
-          });
-          if (reloadResult._tag === "present") {
-            const applied = yield* applyLock.withPermits(1)(
-              Effect.gen(function* () {
-                const latest = yield* SubscriptionRef.get(state);
-                if (!isCurrent(latest)) return staleResult(latest);
-                if (latest.status === "deleted") return { _tag: "noop" } as const;
-                attempt = undefined;
-                catchUp = [];
-                yield* Ref.set(awaitingCompletion, true);
-                yield* SubscriptionRef.set(lastSequence, reloadResult.snapshot.snapshotSequence);
-                const history: ThreadHistoryMeta =
-                  reloadResult.history !== undefined
-                    ? historyMetaFromSnapshot({
-                        ...reloadResult.snapshot,
-                        ...reloadResult.history,
-                      })
-                    : EMPTY_THREAD_HISTORY_META;
-                yield* setThread(reloadResult.snapshot.projection, { history });
-                yield* remember();
-                yield* Queue.offer(resubscribes, undefined);
-                return { _tag: "loaded" } as const;
-              }),
-            );
-            if (applied._tag !== "loaded") return applied;
-            // The legacy snapshot keeps more rows per turn, so its window can stop short of the fold.
-            const holdsAnchor = (latest: EnvironmentThreadState) =>
-              Option.getOrNull(latest.data)?.visibleTurnItems.some(
-                (row) => row.sourceItemId === workAnchorId,
-              ) === true;
-            let reloaded = yield* SubscriptionRef.get(state);
-            if (!holdsAnchor(reloaded) && reloaded.history.hasMoreHistory) {
-              const throughAnchor = yield* loadEarlier(workAnchorId);
-              if (throughAnchor._tag !== "loaded") return throughAnchor;
-              reloaded = yield* SubscriptionRef.get(state);
-            }
-            if (!holdsAnchor(reloaded)) {
-              return { _tag: "error", message: WORK_HISTORY_CHANGED_ERROR } as const;
-            }
-            const reloadedDeferred = workDeferredOf(reloaded, workAnchorId);
-            if (reloadedDeferred !== undefined) {
-              if (!deferredWorkRequiresDeferredTurnPage(reloadedDeferred)) {
-                return yield* loadEarlier(undefined, workAnchorId);
-              }
-              return { _tag: "error", message: WORK_HISTORY_CHANGED_ERROR } as const;
-            }
-            return applied;
-          }
-          if (reloadResult._tag === "missing") {
-            return yield* applyLock.withPermits(1)(
-              Effect.gen(function* () {
-                const latest = yield* SubscriptionRef.get(state);
-                if (!isCurrent(latest)) return staleResult(latest);
-                confirmedDeleted = true;
-                httpMisses = 0;
-                yield* setDeleted();
-                return { _tag: "noop" } as const;
-              }),
-            );
-          }
-          yield* Ref.set(forceSnapshot, true);
-          yield* Queue.offer(resubscribes, undefined);
-          return yield* failLoad(WORK_HISTORY_CHANGED_ERROR);
-        }
         const closesGap =
           fromGap &&
           gap !== undefined &&
@@ -1759,18 +1662,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
         const recheckDeletion = confirmedDeleted;
 
-        const config = yield* Effect.option(session.initialConfig);
         yield* Ref.set(awaitingCompletion, true);
         yield* markSynchronizing;
         yield* Ref.set(resumingLive, false);
 
-        // A server that pages snapshots sends the same bounded window over the
-        // socket, so a cold open can skip the HTTP round trip.
+        // The server sends the same bounded window over the socket, so a cold
+        // open skips the HTTP round trip once when history paging is enabled.
         const socketOnly =
           !recheckDeletion &&
           Option.isNone(current.data) &&
           canLoadHistory &&
-          Option.exists(config, (value) => value.threadSnapshotPagination === true) &&
           !(yield* Ref.getAndSet(socketOpenTried, true));
         yield* Ref.set(socketOnlyOpen, socketOnly);
 
@@ -1789,13 +1690,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               }),
             ),
           );
-          const allowDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
           const httpResult: ThreadSnapshotLoader.ThreadSnapshotLoadResult =
-            yield* snapshotLoader.load(
-              prepared,
-              threadId,
-              allowDeferredTurns ? undefined : { deferTurns: false },
-            );
+            yield* snapshotLoader.load(prepared, threadId);
           switch (httpResult._tag) {
             case "present": {
               httpMisses = 0;
@@ -1848,7 +1744,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             yield* Ref.set(resuming, canResume);
             const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
             const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;
-            const acceptDeferredTurns = !(yield* Ref.get(deferTurnsDisabled));
 
             const input = {
               threadId,
@@ -1858,7 +1753,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 ? {
                     acceptBoundedSnapshot: true as const,
                     acceptDeferredWork: true as const,
-                    ...(acceptDeferredTurns ? { acceptDeferredTurns: true as const } : {}),
+                    acceptDeferredTurns: true as const,
                     acceptCompactTurnItems: true as const,
                     acceptCompactIds: true as const,
                     acceptPrunedOffWindowMessages: true as const,

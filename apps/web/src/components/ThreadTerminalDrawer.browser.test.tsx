@@ -27,7 +27,6 @@ import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
 const fixture = vi.hoisted(() => ({
   statusByThreadId: new Map<string, "starting" | "running" | "exited">(),
-  supportsConditionalWrites: true,
   pendingSurfaces: [] as Array<() => void>,
   typeIntoSurface: null as ((data: string) => void) | null,
   pressKey: null as ((event: KeyboardEvent) => boolean) | null,
@@ -145,7 +144,6 @@ vi.mock("../state/terminalSessions", async () => {
       ...EMPTY_TERMINAL_SESSION_STATE,
       summary: summary(threadId, 123),
       pid: 123,
-      supportsConditionalWrites: fixture.supportsConditionalWrites,
       status: fixture.statusByThreadId.get(threadId) ?? "closed",
       version: 1,
     }).pipe(Atom.keepAlive);
@@ -222,7 +220,6 @@ vi.mock("../state/terminalSessions", async () => {
                   worktreePath: null,
                   status: "running",
                   pid,
-                  supportsConditionalWrites: fixture.supportsConditionalWrites,
                   history: options.history ?? "",
                   ...(options.incremental === undefined
                     ? {}
@@ -439,7 +436,6 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   fixture.reportedSize = null;
   fixture.runResize = () => Promise.resolve(AsyncResult.success(undefined));
   fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
-  fixture.supportsConditionalWrites = true;
   fixture.metadata.clear();
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
   useTerminalUiStateStore.setState(useTerminalUiStateStore.getInitialState());

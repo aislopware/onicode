@@ -178,24 +178,20 @@ interface ShellSubscription {
 
 function shellIdentity(
   environment: Pick<ExecutionEnvironmentDescriptor, "serverVersion" | "databaseMigration">,
-  flags: { readonly shellThreadFamilies?: boolean; readonly shellOlderSettled?: boolean },
 ): ShellOriginIdentity {
-  const omitIdleSubagents = flags.shellThreadFamilies === true;
   return {
     serverVersion: environment.serverVersion,
     // Migrations rewrite projections without events, so a migrated server reloads.
     databaseMigration: environment.databaseMigration ?? null,
-    omitIdleSubagents,
-    omitOlderSettled: flags.shellOlderSettled === true && omitIdleSubagents,
+    omitIdleSubagents: true,
+    omitOlderSettled: true,
   };
 }
 
-/** Null for a server whose descriptor does not name its shell flags; only its config does. */
 function descriptorShellIdentity(
   descriptor: ExecutionEnvironmentDescriptor | undefined,
 ): ShellOriginIdentity | null {
-  if (descriptor?.capabilities.shellThreadFamilies === undefined) return null;
-  return shellIdentity(descriptor, descriptor.capabilities);
+  return descriptor === undefined ? null : shellIdentity(descriptor);
 }
 
 function sameShellIdentity(left: ShellOriginIdentity, right: ShellOriginIdentity): boolean {
@@ -863,7 +859,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
                     Effect.asVoid,
                   );
                 }
-                const liveIdentity = shellIdentity(config.environment, config);
+                const liveIdentity = shellIdentity(config.environment);
                 verifiedConfigIdentity.set(session, liveIdentity);
                 if (sameShellIdentity(descriptorIdentity, liveIdentity)) {
                   return Deferred.succeed(currentVerification, {
@@ -897,7 +893,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           );
         } else {
           identity = yield* session.initialConfig.pipe(
-            Effect.map((config) => shellIdentity(config.environment, config)),
+            Effect.map((config) => shellIdentity(config.environment)),
             Effect.orElseSucceed(() => null),
           );
           verifiedConfigIdentity.set(session, identity);

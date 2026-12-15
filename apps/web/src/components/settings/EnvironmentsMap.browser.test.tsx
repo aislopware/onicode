@@ -129,18 +129,6 @@ describe("EnvironmentsMap", () => {
       mentionsLabs: false,
     },
     {
-      name: "older server missing peerLinks capability",
-      reason: { kind: "unsupported" as const },
-      expected: "hub does not support linked environments. Update Onicode on it.",
-      mentionsLabs: false,
-    },
-    {
-      name: "legacy server with Linked environments turned off in Labs",
-      reason: { kind: "legacy-labs" as const },
-      expected: "To link from hub, turn on Linked environments in its Labs settings.",
-      mentionsLabs: true,
-    },
-    {
       name: "off without a specific reason",
       reason: undefined,
       expected: "Linked environments is unavailable on hub.",

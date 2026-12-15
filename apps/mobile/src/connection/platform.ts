@@ -64,6 +64,7 @@ const layerCapabilities = Layer.succeedContext(
       bearerToken: Effect.succeedNone,
     }),
   ).pipe(
+    Context.add(ClientCapabilities.ClientAppVersion, Constants.expoConfig?.version ?? "0.0.0"),
     Context.add(
       ClientCapabilities.ClientPresentation,
       ClientCapabilities.ClientPresentation.of({

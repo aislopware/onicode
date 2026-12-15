@@ -59,10 +59,7 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
     issueTrackerEnvironment.connections({ environmentId, input: {} }),
     useMessages(),
   );
-  const canAddAccounts = useServerConfig(
-    environmentId,
-    (config) => config?.environment.capabilities.issueTrackerAccounts === true,
-  );
+  const canAddAccounts = useServerConfig(environmentId, (config) => config != null);
   const trackers = query.data?.trackers ?? [];
   const accounts = query.data?.accounts ?? [];
   if (query.data === null && query.isPending) {

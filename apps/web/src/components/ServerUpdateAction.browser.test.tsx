@@ -67,10 +67,7 @@ const legacyAuth = {
 const currentSession = {
   authenticated: true,
   scopes: ["environment:maintain"],
-  auth: {
-    ...legacyAuth,
-    serverUpdateScope: "environment:maintain",
-  },
+  auth: legacyAuth,
 } as const satisfies AuthSessionState;
 
 const success = (method: "boot-service" | "desktop-app" = "boot-service", version = "0.0.31") =>
@@ -123,37 +120,27 @@ function renderAction(props: Partial<Parameters<typeof ServerUpdateAction>[0]> =
 
 describe("ServerUpdateAction", () => {
   it.each([
-    { serverUpdateScope: undefined, scopes: ["orchestration:operate"], allowed: true },
-    {
-      serverUpdateScope: "environment:maintain",
-      scopes: ["orchestration:operate"],
-      allowed: false,
-    },
-  ] as const)(
-    "uses the advertised update scope $serverUpdateScope with grant $scopes",
-    async ({ serverUpdateScope, scopes, allowed }) => {
-      using _state = setup();
-      setSession(
-        AsyncResult.success(
-          decodeSessionState({
-            ...currentSession,
-            scopes,
-            auth: {
-              ...legacyAuth,
-              ...(serverUpdateScope === undefined ? {} : { serverUpdateScope }),
-            },
-          }),
-        ),
-      );
-      testState.updateServer.mockResolvedValue(success());
+    { scopes: ["environment:maintain"], allowed: true },
+    { scopes: ["orchestration:operate"], allowed: false },
+  ] as const)("requires environment:maintain with grant $scopes", async ({ scopes, allowed }) => {
+    using _state = setup();
+    setSession(
+      AsyncResult.success(
+        decodeSessionState({
+          ...currentSession,
+          scopes,
+          auth: legacyAuth,
+        }),
+      ),
+    );
+    testState.updateServer.mockResolvedValue(success());
 
-      await using screen = await renderAction();
-      expect(button(screen, "Update")!.disabled).toBe(!allowed);
-      await click(screen, "Update");
+    await using screen = await renderAction();
+    expect(button(screen, "Update")!.disabled).toBe(!allowed);
+    await click(screen, "Update");
 
-      expect(testState.updateServer).toHaveBeenCalledTimes(allowed ? 1 : 0);
-    },
-  );
+    expect(testState.updateServer).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  });
 });
 
 describe("ServerUpdatesAction", () => {

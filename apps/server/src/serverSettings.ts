@@ -26,8 +26,6 @@ import {
   type ServerSettingsPatch,
   serverSettingsKeysForPatch,
   type ManagedPolicySummary,
-  globalIdleCompaction,
-  withIdleCompaction,
 } from "@onicode/contracts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -60,7 +58,6 @@ import { type DeepPartial, deepMerge } from "@onicode/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@onicode/shared/schemaJson";
 import {
   applyServerSettingsPatch,
-  deriveLegacyProjectOverrides,
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
 } from "@onicode/shared/serverSettings";
@@ -168,16 +165,6 @@ const normalizeServerSettings = (
   encodeServerSettings(settings).pipe(
     Effect.flatMap(decodeServerSettings),
     Effect.map(normalizeProviderInstances),
-    Effect.map((next) => withIdleCompaction(next, globalIdleCompaction(next))),
-    Effect.map((next) => ({ ...next, ...deriveLegacyProjectOverrides(next) })),
-    // Code mode, MCP, and linked environments are always on (unless policy disables links);
-    // old clients' Labs switches read them as on and spring back.
-    Effect.map((next) => ({
-      ...next,
-      codeMode: true,
-      mcpGatewayEnabled: true,
-      linkedEnvironmentsEnabled: true,
-    })),
     Effect.mapError(
       (cause) =>
         new ServerSettingsError({
@@ -188,14 +175,7 @@ const normalizeServerSettings = (
     ),
   );
 
-export interface SettingsClient {
-  readonly httpUsageLimitSources?: boolean;
-}
-
-export function redactServerSettingsForClient(
-  settings: ServerSettings,
-  client: SettingsClient = {},
-): ServerSettings {
+export function redactServerSettingsForClient(settings: ServerSettings): ServerSettings {
   const redacted = mapSettingsSecrets(settings, (secret) =>
     secret.sensitive
       ? { value: "", redacted: secret.redacted || secret.value.length > 0 }
@@ -204,14 +184,6 @@ export function redactServerSettingsForClient(
   return redactMcpServerSecrets({
     ...redacted,
     observability: mapObservabilityUrls(redacted.observability, redactConfiguredUrl),
-    // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
-    usageLimitSources: client.httpUsageLimitSources
-      ? redacted.usageLimitSources
-      : Object.fromEntries(
-          Object.entries(redacted.usageLimitSources).filter(
-            ([, source]) => source.kind === "cliproxy",
-          ),
-        ),
   });
 }
 
@@ -444,7 +416,6 @@ export type ServerSettingsWriteOrigin = "user" | "sync" | "migration" | "interna
 
 export interface ServerSettingsWriteOptions {
   readonly origin?: ServerSettingsWriteOrigin;
-  readonly clientSupportsProfileSync?: boolean;
 }
 
 export interface ServerSettingsMutationEvent {
@@ -456,7 +427,6 @@ export interface ServerSettingsMutationEvent {
   readonly effectiveAfter?: ServerSettings;
   readonly patch: ServerSettingsPatch;
   readonly origin: ServerSettingsWriteOrigin;
-  readonly clientSupportsProfileSync?: boolean;
   readonly changedTopLevelKeys: ReadonlySet<string>;
 }
 
@@ -652,10 +622,8 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   const writeSemaphore = yield* Semaphore.make(1);
   const hookDispatcher = yield* makeMutationHookDispatcher;
   const registerMutationHook = hookDispatcher.registerMutationHook;
-  const toTestEffective = (settings: ServerSettings): ServerSettings => ({
-    ...resolveTextGenerationProvider(settings),
-    linkedEnvironmentsEnabled: managedPolicy?.limits?.linkedEnvironments !== false,
-  });
+  const toTestEffective = (settings: ServerSettings): ServerSettings =>
+    resolveTextGenerationProvider(settings);
   const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(toTestEffective));
 
   const updateTestSettings = Effect.fn("ServerSettings.updateTestSettings")(function* (
@@ -689,9 +657,6 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
                 effectiveAfter: resolvedValue,
                 patch,
                 origin: effectiveOrigin,
-                ...(options?.clientSupportsProfileSync !== undefined
-                  ? { clientSupportsProfileSync: options.clientSupportsProfileSync }
-                  : {}),
                 changedTopLevelKeys: keys,
               });
               return resolvedValue;
@@ -833,6 +798,24 @@ const PersistedServerSettings = Schema.Struct({
     ),
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 });
+/** Migrates legacy `compactIdleThreads` from pre-update `settings.json` into `idleCompaction`. */
+function migrateLegacyIdleCompactionJson(file: unknown): unknown {
+  if (!Predicate.isObject(file) || file.idleCompaction !== undefined) return file;
+  const legacy = file.compactIdleThreads;
+  if (legacy === undefined) return file;
+  const mode =
+    typeof legacy === "string"
+      ? legacy
+      : typeof legacy === "boolean"
+        ? legacy
+          ? "beforeCacheExpires"
+          : "onReturn"
+        : undefined;
+  if (mode === undefined) return file;
+  const { compactIdleThreads: _removed, ...rest } = file;
+  return { ...rest, idleCompaction: mode };
+}
+
 // Parse first and decode second, so a managed policy can fill its defaults in between.
 const decodeSettingsFileJsonExit = Schema.decodeUnknownExit(fromLenientJson(Schema.Unknown));
 const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServerSettings);
@@ -849,16 +832,16 @@ export const readServerSettingsFileFailure = Effect.gen(function* () {
     : decodePersistedServerSettingsExit(
         managed.withDefaults(
           readInstanceBinaryPaths(
-            readMcpServerSnippets(sanitizeLegacySettingsJson(parsed.value).sanitized),
+            readMcpServerSnippets(
+              migrateLegacyIdleCompactionJson(sanitizeLegacySettingsJson(parsed.value).sanitized),
+            ),
           ),
         ),
       );
   const legacy = decodeLegacyProviderSettingsJsonExit(raw.value);
-  const failure = Exit.isFailure(decoded)
-    ? decoded.cause
-    : Exit.isFailure(legacy)
-      ? legacy.cause
-      : undefined;
+  const legacyFailed =
+    Exit.isFailure(legacy) && !(Exit.isSuccess(decoded) && decoded.value.projectSettingsFolded);
+  const failure = Exit.isFailure(decoded) ? decoded.cause : legacyFailed ? legacy.cause : undefined;
   if (failure === undefined) return Option.none();
   const squashed = Cause.squash(failure);
   return Option.some({
@@ -871,6 +854,13 @@ const LegacyProviderSettingsJson = fromLenientJson(
     providers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
     bitbucket: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
     github: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+    projectAgentBrowserAccessOverrides: Schema.optionalKey(
+      Schema.Record(ProjectId, Schema.Boolean),
+    ),
+    projectAutoPullOverrides: Schema.optionalKey(Schema.Record(ProjectId, Schema.Boolean)),
+    projectScriptOverrides: Schema.optionalKey(
+      Schema.Record(ProjectId, Schema.NullOr(Schema.Array(ProjectScript))),
+    ),
   }),
 );
 const decodeLegacyProviderSettingsJsonExit = Schema.decodeUnknownExit(LegacyProviderSettingsJson);
@@ -1312,17 +1302,30 @@ interface LegacyProjectSettingsRow {
   readonly scripts: string;
 }
 
+interface LegacyProjectOverridesFromDisk {
+  readonly projectAgentBrowserAccessOverrides: Readonly<Record<string, boolean>>;
+  readonly projectAutoPullOverrides: Readonly<Record<string, boolean>>;
+  readonly projectScriptOverrides: Readonly<Record<string, ReadonlyArray<ProjectScript> | null>>;
+}
+
+const EMPTY_LEGACY_PROJECT_OVERRIDES: LegacyProjectOverridesFromDisk = {
+  projectAgentBrowserAccessOverrides: {},
+  projectAutoPullOverrides: {},
+  projectScriptOverrides: {},
+};
+
 // projectSettingsFolded prevents restarts from undoing later UI resets.
 function foldLegacyProjectSettings(
   settings: ServerSettings,
   rows: ReadonlyArray<LegacyProjectSettingsRow>,
+  legacyOverrides: LegacyProjectOverridesFromDisk,
 ): ServerSettings {
   if (settings.projectSettingsFolded) return settings;
   if (
     rows.length === 0 &&
-    Object.keys(settings.projectAgentBrowserAccessOverrides).length === 0 &&
-    Object.keys(settings.projectAutoPullOverrides).length === 0 &&
-    Object.keys(settings.projectScriptOverrides).length === 0
+    Object.keys(legacyOverrides.projectAgentBrowserAccessOverrides).length === 0 &&
+    Object.keys(legacyOverrides.projectAutoPullOverrides).length === 0 &&
+    Object.keys(legacyOverrides.projectScriptOverrides).length === 0
   ) {
     return settings;
   }
@@ -1339,15 +1342,17 @@ function foldLegacyProjectSettings(
     if (Object.hasOwn(entry, key)) return;
     entries[projectId] = { ...entry, [key]: value };
   };
-  for (const [projectId, value] of Object.entries(settings.projectAgentBrowserAccessOverrides)) {
+  for (const [projectId, value] of Object.entries(
+    legacyOverrides.projectAgentBrowserAccessOverrides,
+  )) {
     set(projectId, "enableAgentBrowserAccess", value);
   }
-  for (const [projectId, value] of Object.entries(settings.projectAutoPullOverrides)) {
+  for (const [projectId, value] of Object.entries(legacyOverrides.projectAutoPullOverrides)) {
     set(projectId, "defaultAutoPull", value);
   }
   // A stored null resets to machine defaults, so the project's aggregate scripts must not resurface.
   const resetScripts = new Set<string>();
-  for (const [projectId, value] of Object.entries(settings.projectScriptOverrides)) {
+  for (const [projectId, value] of Object.entries(legacyOverrides.projectScriptOverrides)) {
     if (value === null) resetScripts.add(projectId);
     else set(projectId, "defaultProjectScripts", value);
   }
@@ -1372,7 +1377,6 @@ function foldLegacyProjectSettings(
     ...settings,
     projectSettingsOverrides,
     projectSettingsFolded: true,
-    ...deriveLegacyProjectOverrides({ projectSettingsOverrides }),
   };
 }
 
@@ -1388,13 +1392,11 @@ const make = Effect.gen(function* () {
     summary: managedPolicy,
   } = yield* ManagedPolicy.ManagedPolicy;
   // Locks are laid over every settings value that leaves this service, never persisted.
-  const toEffective = (settings: ServerSettings): ServerSettings => ({
-    ...resolveTextGenerationProvider(
+  const toEffective = (settings: ServerSettings): ServerSettings =>
+    resolveTextGenerationProvider(
       managedProviders.applyLimits(managed.applyLocks(settings)),
       managedProviders.isDriverAllowed,
-    ),
-    linkedEnvironmentsEnabled: managedPolicy?.limits?.linkedEnvironments !== false,
-  });
+    );
   const writeSemaphore = yield* Semaphore.make(1);
   const hookDispatcher = yield* makeMutationHookDispatcher;
   const registerMutationHook = hookDispatcher.registerMutationHook;
@@ -1434,7 +1436,7 @@ const make = Effect.gen(function* () {
   const readStoredSettings = Effect.gen(function* () {
     if (!(yield* readConfigExists)) return undefined;
     const parsed = decodeSettingsFileJsonExit(yield* readRawConfig);
-    return Exit.isSuccess(parsed) ? parsed.value : undefined;
+    return Exit.isSuccess(parsed) ? migrateLegacyIdleCompactionJson(parsed.value) : undefined;
   });
 
   const writeSettingsAtomically = Effect.fnUntraced(
@@ -1528,6 +1530,7 @@ const make = Effect.gen(function* () {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
+    let legacyProjectOverrides: LegacyProjectOverridesFromDisk = EMPTY_LEGACY_PROJECT_OVERRIDES;
     let parseFailure = Option.none<unknown>();
 
     let legacySanitized: ReturnType<typeof sanitizeLegacySettingsJson> | undefined;
@@ -1543,7 +1546,11 @@ const make = Effect.gen(function* () {
       const decoded = Exit.isFailure(parsed)
         ? parsed
         : decodePersistedServerSettingsExit(
-            managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(sanitizedValue))),
+            managed.withDefaults(
+              readInstanceBinaryPaths(
+                readMcpServerSnippets(migrateLegacyIdleCompactionJson(sanitizedValue)),
+              ),
+            ),
           );
       const legacySettings = decodeLegacyProviderSettingsJsonExit(raw);
       if (legacySettings._tag === "Success") {
@@ -1576,8 +1583,17 @@ const make = Effect.gen(function* () {
               ? (sanitizedRecord.github as Readonly<Record<string, unknown>>)
               : legacySettings.value.github,
         };
+        legacyProjectOverrides = {
+          projectAgentBrowserAccessOverrides:
+            legacySettings.value.projectAgentBrowserAccessOverrides ?? {},
+          projectAutoPullOverrides: legacySettings.value.projectAutoPullOverrides ?? {},
+          projectScriptOverrides: legacySettings.value.projectScriptOverrides ?? {},
+        };
       }
-      if (decoded._tag === "Failure" || legacySettings._tag === "Failure") {
+      const legacyFailed =
+        legacySettings._tag === "Failure" &&
+        !(decoded._tag === "Success" && decoded.value.projectSettingsFolded);
+      if (decoded._tag === "Failure" || legacyFailed) {
         const failure = decoded._tag === "Failure" ? decoded : legacySettings;
         // The file may hold choices we can no longer read, so opt-in behaviour stays off.
         settings = {
@@ -1629,16 +1645,6 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    // Settings saved by a server that kept the mode in `compactIdleThreads` move
-    // it to `idleCompaction`, so that switch goes to clients as a boolean. The
-    // defaults gain the field too, which tells clients this server reads modes.
-    settings = withIdleCompaction(settings, globalIdleCompaction(settings));
-    settings = {
-      ...settings,
-      codeMode: true,
-      mcpGatewayEnabled: true,
-      linkedEnvironmentsEnabled: true,
-    };
 
     // A file that failed to decode must stay on disk for the user to repair.
     const settingsFileTrusted = Option.isNone(parseFailure);
@@ -1701,7 +1707,7 @@ const make = Effect.gen(function* () {
       ),
     );
     const folded = settingsFileTrusted
-      ? foldLegacyProjectSettings(loaded, legacyProjectRows)
+      ? foldLegacyProjectSettings(loaded, legacyProjectRows, legacyProjectOverrides)
       : loaded;
     // Remove retired keys only after copying secrets and writing the new file; failures retry on next load.
     const legacySecretsCopied = yield* Effect.forEach(
@@ -2184,9 +2190,6 @@ const make = Effect.gen(function* () {
                 effectiveAfter: materialized.value,
                 patch,
                 origin: effectiveOrigin,
-                ...(options?.clientSupportsProfileSync !== undefined
-                  ? { clientSupportsProfileSync: options.clientSupportsProfileSync }
-                  : {}),
                 changedTopLevelKeys: keys,
               });
               return materialized.value;

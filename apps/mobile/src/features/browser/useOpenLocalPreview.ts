@@ -24,16 +24,13 @@ export function useOpenLocalPreview() {
 
 /**
  * Why this device can't open the environment's localhost pages, once the host has said so: its
- * Onicode has no tunnel, its setting or a policy turned the tunnel off, or this connection may not
- * use it (the tunnel is raw TCP into the host, so the host opens it only for terminal operators).
+ * setting or a policy turned the tunnel off, or this connection may not use it (the tunnel is raw
+ * TCP into the host, so the host opens it only for terminal operators).
  */
-export function useLocalPreviewBlocker(
-  environmentId: EnvironmentId,
-): "update" | "off" | "permission" | null {
+export function useLocalPreviewBlocker(environmentId: EnvironmentId): "off" | "permission" | null {
   const tunnel = useAtomValue(environmentServerConfigsAtom, (configs) => {
     const config = configs.get(environmentId);
     if (config === undefined) return null;
-    if (config.environment.capabilities.previewTunnel !== true) return "update";
     return allowsPreviewTunnel(config) ? null : "off";
   });
   const denied = useEnvironmentScopeDenied(environmentId, AuthTerminalOperateScope);
@@ -47,7 +44,7 @@ export function useLocalPreviewBlocker(
 export function useLocalPreviewUrl(environmentId: EnvironmentId) {
   const tunnel = useAtomValue(environmentServerConfigsAtom, (configs) => {
     const config = configs.get(environmentId);
-    return config?.environment.capabilities.previewTunnel === true && allowsPreviewTunnel(config);
+    return config !== undefined && allowsPreviewTunnel(config);
   });
   const canTunnel = useEnvironmentScope(environmentId, AuthTerminalOperateScope) && tunnel;
   return (href: string) => {

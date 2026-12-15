@@ -21,7 +21,6 @@ import {
   ServerSettingsPatch,
   splitStoredClientSettings,
   StoredClientSettingsSchema,
-  withIdleCompaction,
 } from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
@@ -221,18 +220,6 @@ describe("resolveIdleCompaction", () => {
     );
     expect(resolveIdleCompaction(settings, ProviderInstanceId.make("claude_personal"))).toBe("off");
     expect(resolveIdleCompaction(settings, ProviderInstanceId.make("claudeAgent"))).toBe("off");
-  });
-
-  it("keeps the legacy switch a boolean, as shipped clients decode it", () => {
-    const encode = Schema.encodeSync(Schema.toCodecJson(ServerSettings));
-    for (const mode of ["onReturn", "beforeCacheExpires", "off"] as const) {
-      const encoded = encode(withIdleCompaction(DEFAULT_SERVER_SETTINGS, mode)) as {
-        readonly compactIdleThreads: unknown;
-        readonly idleCompaction: unknown;
-      };
-      expect(encoded.compactIdleThreads).toBe(mode === "beforeCacheExpires");
-      expect(encoded.idleCompaction).toBe(mode);
-    }
   });
 });
 

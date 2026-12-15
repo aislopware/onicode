@@ -4,7 +4,10 @@ import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type EnvironmentId } from "@onicode/contracts";
-import { type EnvironmentConnectionPresentation } from "@onicode/client-runtime/connection";
+import {
+  connectionErrorText,
+  type EnvironmentConnectionPresentation,
+} from "@onicode/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
@@ -12,7 +15,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import { WifiOffIcon } from "~/icons";
+import { TriangleAlertIcon, WifiOffIcon } from "~/icons";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { environmentCatalog } from "../../connection/catalog";
 import { ConnectionDiagnosisHeadline } from "../settings/ConnectionDiagnosisDetails";
@@ -27,7 +30,21 @@ import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ENVIRONMENT_RECONNECT_WARNING_GRACE_MS } from "../ChatView.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { ServerUpdateAction, serverUpdateStageLabel } from "../ServerUpdateAction";
+import { APP_VERSION } from "~/branding";
+import { useDesktopUpdateState } from "~/state/desktopUpdate";
+import {
+  canCheckForUpdate,
+  getDesktopUpdateDownloadedVersion,
+  getDesktopUpdateReleaseHistoryUrl,
+  getDesktopUpdateReleaseUrl,
+  resolveDesktopUpdateButtonAction,
+} from "../desktopUpdate.logic";
+import { downloadLocalUpdate, installLocalUpdateWithNotice } from "../sidebar/SidebarUpdatePill";
+import {
+  OutdatedServerUpdateAction,
+  ServerUpdateAction,
+  serverUpdateStageLabel,
+} from "../ServerUpdateAction";
 import { useAutoBalanceUpdateBanner } from "./useAutoBalanceUpdateBanner";
 import { useActiveSecretGrantsBanner } from "./useActiveSecretGrantsBanner";
 import { ComposerServerUpdateIcon } from "./ComposerServerUpdateStatus";
@@ -37,6 +54,7 @@ import {
   resolveServerConfigVersionMismatch,
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
+  versionMismatchHeadline,
 } from "../../versionSkew";
 
 export type EnvironmentUnavailableState = {
@@ -147,6 +165,8 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const handleDisconnectActiveEnvironmentStable = useStableCallback(
     handleDisconnectActiveEnvironment,
   );
+  const desktopUpdateState = useDesktopUpdateState();
+  const [updatingApp, setUpdatingApp] = useState(false);
   const autoBalanceUpdateBanner = useAutoBalanceUpdateBanner(autoUpdateEnvironments);
   const versionMismatch = resolveServerConfigVersionMismatch(serverConfig, messages);
   const versionMismatchServerName =
@@ -205,37 +225,141 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       unavailableConnection !== null &&
       !suppressUnavailableBanner;
     if (showUnavailableBanner) {
-      items.push({
-        id: `environment-unavailable:${activeEnvironmentUnavailableState.environmentId}`,
-        variant: unavailableConnection.phase === "error" ? "error" : "warning",
-        group: "environment",
-        icon: <WifiOffIcon />,
-        title: environmentReconnecting
-          ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is reconnecting`
-          : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
-        description: activeEnvironment ? (
-          <ConnectionDiagnosisHeadline environment={activeEnvironment} />
-        ) : undefined,
-        // Actions are right-aligned, so the retry button stays last and stays mounted: Disconnect
-        // appearing later or an attempt starting must never slide Disconnect under the cursor.
-        actions: (
-          <>
-            {disconnectAction}
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={unavailableConnection.phase === "connecting"}
-              onClick={() =>
-                void handleReconnectActiveEnvironmentStable(
-                  activeEnvironmentUnavailableState.environmentId,
+      const blockedMismatch =
+        unavailableConnection.phase === "unsupported"
+          ? unavailableConnection.versionMismatch
+          : undefined;
+      if (unavailableConnection.phase === "unsupported" && blockedMismatch !== undefined) {
+        const clientOutdated =
+          blockedMismatch.outdatedSide === "client" || blockedMismatch.outdatedSide === "both";
+        const serverCanSelfUpdate = activeEnvironment?.entry.serverUpdateRequired === true;
+        const desktopAction = desktopUpdateState
+          ? resolveDesktopUpdateButtonAction(desktopUpdateState)
+          : "none";
+        const handleUpdateApp = async () => {
+          const bridge = window.desktopBridge;
+          const targetVersion =
+            blockedMismatch.minClientVersion ?? blockedMismatch.serverVersion ?? null;
+          const openReleases = () => {
+            const url =
+              getDesktopUpdateReleaseUrl(targetVersion) ?? getDesktopUpdateReleaseHistoryUrl();
+            if (bridge) {
+              void bridge.openExternal(url);
+            } else {
+              window.open(url, "_blank", "noopener,noreferrer");
+            }
+          };
+          if (
+            !bridge ||
+            !desktopUpdateState?.enabled ||
+            desktopUpdateState.status === "manual" ||
+            (desktopAction === "none" && !canCheckForUpdate(desktopUpdateState))
+          ) {
+            openReleases();
+            return;
+          }
+          setUpdatingApp(true);
+          const work =
+            desktopAction === "install"
+              ? installLocalUpdateWithNotice(
+                  bridge,
+                  getDesktopUpdateDownloadedVersion(desktopUpdateState),
                 )
-              }
-            >
-              {environmentReconnecting ? gt`Retry now` : gt`Reconnect`}
-            </Button>
-          </>
-        ),
-      });
+              : desktopAction === "download"
+                ? downloadLocalUpdate(bridge)
+                : bridge.checkForUpdate();
+          await work.finally(() => {
+            setUpdatingApp(false);
+          });
+        };
+        items.push({
+          id: `environment-version-mismatch:${activeEnvironmentUnavailableState.environmentId}`,
+          variant: "error",
+          group: "environment",
+          icon: <TriangleAlertIcon />,
+          title: gt`${{ environment: activeEnvironmentUnavailableState.label }}: ${{ status: versionMismatchHeadline(blockedMismatch, messages) }}`,
+          description:
+            connectionErrorText(unavailableConnection, messages) ??
+            (activeEnvironment ? (
+              <ConnectionDiagnosisHeadline environment={activeEnvironment} />
+            ) : undefined),
+          actions: (
+            <>
+              {disconnectAction}
+              {updateRunning ? null : serverCanSelfUpdate ? (
+                <OutdatedServerUpdateAction
+                  environmentId={activeEnvironmentUnavailableState.environmentId}
+                  serverLabel={gt({
+                    context:
+                      "names an Onicode server inside sentences such as {serverLabel} updated",
+                  })`${{ label: activeEnvironmentUnavailableState.label }} server`}
+                  fromVersion={blockedMismatch.serverVersion}
+                  targetVersion={APP_VERSION}
+                  switchedOn={activeEnvironment?.entry.enabled ?? true}
+                  label={gt`Update server`}
+                />
+              ) : clientOutdated ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={updatingApp || desktopUpdateState?.status === "downloading"}
+                  onClick={() => void handleUpdateApp()}
+                >
+                  {desktopUpdateState?.status === "downloading"
+                    ? gt`Downloading…`
+                    : desktopAction === "install"
+                      ? gt`Restart to update`
+                      : gt`Update app`}
+                </Button>
+              ) : (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() =>
+                    void handleReconnectActiveEnvironmentStable(
+                      activeEnvironmentUnavailableState.environmentId,
+                    )
+                  }
+                >
+                  {gt`Retry`}
+                </Button>
+              )}
+            </>
+          ),
+        });
+      } else {
+        items.push({
+          id: `environment-unavailable:${activeEnvironmentUnavailableState.environmentId}`,
+          variant: unavailableConnection.phase === "error" ? "error" : "warning",
+          group: "environment",
+          icon: <WifiOffIcon />,
+          title: environmentReconnecting
+            ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is reconnecting`
+            : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
+          description: activeEnvironment ? (
+            <ConnectionDiagnosisHeadline environment={activeEnvironment} />
+          ) : undefined,
+          // Actions are right-aligned, so the retry button stays last and stays mounted: Disconnect
+          // appearing later or an attempt starting must never slide Disconnect under the cursor.
+          actions: (
+            <>
+              {disconnectAction}
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={unavailableConnection.phase === "connecting"}
+                onClick={() =>
+                  void handleReconnectActiveEnvironmentStable(
+                    activeEnvironmentUnavailableState.environmentId,
+                  )
+                }
+              >
+                {environmentReconnecting ? gt`Retry now` : gt`Reconnect`}
+              </Button>
+            </>
+          ),
+        });
+      }
     }
     // An available update is offered by the sidebar's update pill; the composer only shows one
     // that is running or failed, since either explains what this thread's server is doing.

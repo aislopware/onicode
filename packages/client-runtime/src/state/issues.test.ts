@@ -240,14 +240,12 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
         platform: { os: "darwin", arch: "arm64" },
         serverVersion: "0.0.0-test",
         capabilities: {
-          repositoryIdentity: true,
           ...capabilities,
         },
       },
       auth: {
         policy: "loopback",
         bootstrapMethods: ["one-time-token"],
-        sessionMethods: ["bearer-access-token"],
       },
       cwd: "/workspace/issues",
       keybindingsConfigPath: "/workspace/issues/keybindings.json",
@@ -342,7 +340,6 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
       authenticated: true,
       auth: { policy: "loopback", bootstrapMethods: ["one-time-token"] },
       scopes: [AuthSourceControlWriteScope],
-      permissions: [AuthSourceControlWriteScope],
     };
     const testHttpClient = HttpClient.make((request) =>
       Effect.succeed(
@@ -413,78 +410,6 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
     );
 
   it.live(
-    "falls back to issues.summary on older Onicode servers and returns null when unsupported",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const singleCalls: IssueRef[] = [];
-          const batchCalls: IssueSummariesInput[] = [];
-          const client = {
-            [WS_METHODS.issuesSummary]: (input: IssueRef) =>
-              Effect.sync(() => {
-                singleCalls.push(input);
-                return makeSummary(input, "2026-10-01T00:00:00.000Z");
-              }),
-            [WS_METHODS.issuesSummaries]: (input: IssueSummariesInput) =>
-              Effect.sync(() => {
-                batchCalls.push(input);
-                return [];
-              }),
-          } as unknown as WsRpcProtocolClient;
-
-          const { issues, registry } = yield* makeHarness(client, {
-            issues: true,
-            issueSummaries: true,
-          });
-          const refs: IssueRef[] = [
-            {
-              projectId: PROJECT_ID,
-              tracker: GITLAB,
-              host: "gitlab.com",
-              scope: "acme/gl",
-              key: "1",
-            },
-            {
-              projectId: PROJECT_ID,
-              tracker: GITLAB,
-              host: "gitlab.com",
-              scope: "acme/gl",
-              key: "2",
-            },
-            {
-              projectId: PROJECT_ID,
-              tracker: GITHUB,
-              host: "github.com",
-              scope: "acme/gh",
-              key: "3",
-            },
-          ];
-          const atoms = refs.map((input) => issues.summary({ environmentId: ENV_ID, input }));
-          const unmounts = atoms.map((atom) => registry.mount(atom));
-          yield* Effect.addFinalizer(() => Effect.sync(() => unmounts.forEach((fn) => fn())));
-
-          const values = yield* Effect.forEach(atoms, (atom) => readAtom(registry, atom));
-          expect(values.map((v) => v?.key)).toEqual(["1", "2", "3"]);
-          expect(batchCalls).toEqual([]);
-          expect(singleCalls.map((ref) => `${ref.tracker}:${ref.key}`).sort()).toEqual([
-            "github:3",
-            "gitlab:1",
-            "gitlab:2",
-          ]);
-
-          // A legacy server with neither issueSummaries nor gitLabIssueSummaries returns null with 0 RPCs.
-          singleCalls.length = 0;
-          const legacy = yield* makeHarness(client, { issues: true });
-          const ghAtom = legacy.issues.summary({ environmentId: ENV_ID, input: refs[2]! });
-          const unmountGh = legacy.registry.mount(ghAtom);
-          yield* Effect.addFinalizer(() => Effect.sync(unmountGh));
-          expect(yield* readAtom(legacy.registry, ghAtom)).toBeNull();
-          expect(singleCalls).toEqual([]);
-        }),
-      ),
-  );
-
-  it.live(
     "does not fire summary RPCs on mutations when summary is unmounted or double-refresh when in flight",
     () =>
       Effect.scoped(
@@ -523,7 +448,7 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
           } as unknown as WsRpcProtocolClient;
 
           // 1. Unmounted summary (mobile / Issues list / closed hover card): comment + detail answer starts 0 summary RPCs.
-          const unmounted = yield* makeHarness(client, { issues: true });
+          const unmounted = yield* makeHarness(client, {});
           const detailAtom = unmounted.issues.detail({ environmentId: ENV_ID, input: ghRef });
           const unmountDetail = unmounted.registry.mount(detailAtom);
           yield* Effect.addFinalizer(() => Effect.sync(unmountDetail));
@@ -562,7 +487,7 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
 
           // 2. Mounted summary: detail.onAnswer refreshes once on external change, and never double-refreshes an in-flight refreshDetail.
           detailVersion = 1;
-          const mounted = yield* makeHarness(client, { issues: true, issueSummaries: true });
+          const mounted = yield* makeHarness(client, {});
           const mountedSummary = mounted.issues.summary({ environmentId: ENV_ID, input: ghRef });
           const mountedDetail = mounted.issues.detail({ environmentId: ENV_ID, input: ghRef });
           const unmountSummary = mounted.registry.mount(mountedSummary);
@@ -682,11 +607,7 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
               ),
           } as unknown as WsRpcProtocolClient;
 
-          const { issues, registry } = yield* makeHarness(client, {
-            issues: true,
-            issueSummaries: true,
-            gitLabIssueSummaries: true,
-          });
+          const { issues, registry } = yield* makeHarness(client, {});
           const refs: IssueRef[] = [
             {
               projectId: PROJECT_ID,
@@ -773,11 +694,7 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
               Effect.sync(() => makeDetail(input, `2026-10-0${detailVersion}T00:00:00.000Z`)),
           } as unknown as WsRpcProtocolClient;
 
-          const { issues, registry } = yield* makeHarness(client, {
-            issues: true,
-            issueSummaries: true,
-            gitLabIssueSummaries: true,
-          });
+          const { issues, registry } = yield* makeHarness(client, {});
           const summaryAtom = issues.summary({ environmentId: ENV_ID, input: bigRef });
           const detailAtom = issues.detail({ environmentId: ENV_ID, input: bigRef });
           const unmountSummary = registry.mount(summaryAtom);
@@ -848,10 +765,7 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
             Effect.sync(() => makeDetail(input, "2026-10-01T00:00:00.000Z")),
         } as unknown as WsRpcProtocolClient;
 
-        const { issues, registry } = yield* makeHarness(client, {
-          issues: true,
-          issueSummaries: true,
-        });
+        const { issues, registry } = yield* makeHarness(client, {});
         const summaryAtom = issues.summary({ environmentId: ENV_ID, input: ghRef });
         const detailAtom = issues.detail({ environmentId: ENV_ID, input: ghRef });
         const unmountSummary = registry.mount(summaryAtom);

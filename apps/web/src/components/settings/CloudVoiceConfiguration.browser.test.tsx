@@ -32,7 +32,7 @@ vi.mock("../../state/environments", async (importOriginal) => {
             settings: {},
             environment: {
               platform: { os: "linux", arch: "x64" },
-              capabilities: { voiceTranscription: true, cloudVoiceTranscription: true },
+              capabilities: { voiceTranscription: true },
             },
           },
         },

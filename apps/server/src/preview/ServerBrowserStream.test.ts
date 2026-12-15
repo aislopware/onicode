@@ -7,10 +7,12 @@ import {
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
   AuthSessionId,
+  CLIENT_VERSION_HEADER,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PreviewStreamHostSetup,
   type AuthEnvironmentScope,
 } from "@onicode/contracts";
+import packageJson from "../../package.json" with { type: "json" };
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -344,7 +346,7 @@ it.effect.each([
     const response = yield* Effect.promise(() =>
       handler.handler(
         new Request("http://onicode.test/api/preview-stream/ws?threadId=thread&tabId=tab", {
-          headers: { upgrade: "websocket" },
+          headers: { upgrade: "websocket", [CLIENT_VERSION_HEADER]: packageJson.version },
         }),
       ),
     );
@@ -387,7 +389,11 @@ it.effect("serves a tab's download only to an authorized session", () =>
           ),
           ({ dispose }) => Effect.promise(dispose),
         );
-        return yield* Effect.promise(() => handler.handler(new Request(url)));
+        return yield* Effect.promise(() =>
+          handler.handler(
+            new Request(url, { headers: { [CLIENT_VERSION_HEADER]: packageJson.version } }),
+          ),
+        );
       });
     const base = "http://onicode.test/api/preview-stream/download?threadId=thread&tabId=tab";
     const denied = yield* serve([], `${base}&id=download-1`);
@@ -453,7 +459,7 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
           handler.handler(
             new Request(
               `http://onicode.test/api/preview-stream/upload?threadId=thread&tabId=tab&chooser=${chooser}`,
-              { method: "POST", body },
+              { method: "POST", body, headers: { [CLIENT_VERSION_HEADER]: packageJson.version } },
             ),
           ),
         );

@@ -132,7 +132,7 @@ vi.mock("../../state/entities", () => ({
   ],
   useServerConfigs: () => new Map(),
   useEnvironmentServerConfig: () => ({
-    environment: { platform: {}, capabilities: { webhookSchedules: true } },
+    environment: { platform: {}, capabilities: {} },
   }),
   useThreadShell: () => null,
 }));
@@ -164,7 +164,6 @@ vi.mock("../../state/server", () => ({
   },
 }));
 vi.mock("../../state/profileSync", () => ({
-  offersProfileSync: () => false,
   profileSyncEnvironment: {
     remoteSchedules: () => Atom.make(() => AsyncResult.success({ schedules: [] })),
   },

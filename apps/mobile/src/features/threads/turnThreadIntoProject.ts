@@ -16,11 +16,11 @@ import { environmentProjects, projectEnvironment } from "../../state/projects";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 
-/** A No project thread that already has its own folder, on a server that can promote it. */
+/** A No project thread that already has its own folder, ready to promote to a project. */
 export function canTurnThreadIntoProject(thread: EnvironmentThreadShell): boolean {
   if (thread.worktreePath === null) return false;
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId);
-  if (config?.environment.capabilities.threadProjectFromScratch !== true) return false;
+  if (config == null) return false;
   const project = appAtomRegistry.get(
     environmentProjects.projectAtom({
       environmentId: thread.environmentId,

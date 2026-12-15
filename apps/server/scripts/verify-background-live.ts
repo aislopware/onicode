@@ -15,6 +15,8 @@ import * as Stream from "effect/Stream";
 import { Socket } from "effect/socket";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import {
+  CLIENT_VERSION_HEADER,
+  CLIENT_VERSION_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_HEADER,
   CommandId,
@@ -24,6 +26,7 @@ import {
   WsRpcGroup,
   type OrchestrationV2ThreadProjection,
 } from "@onicode/contracts";
+import packageJson from "../package.json" with { type: "json" };
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -263,6 +266,7 @@ try {
     Authorization: `Bearer ${token.access_token}`,
     "Content-Type": "application/json",
     [ORCHESTRATION_PROTOCOL_HEADER]: String(ORCHESTRATION_PROTOCOL_VERSION),
+    [CLIENT_VERSION_HEADER]: packageJson.version,
   };
   const projectId = ProjectId.make(NodeCrypto.randomUUID());
   const created = await fetch(`${origin}/api/projects/mutate`, {
@@ -277,7 +281,7 @@ try {
     }),
   });
   NodeAssert.ok(created.ok, `Project creation failed: ${created.status} ${await created.text()}`);
-  const ticketResponse = await fetch(`${origin}/api/auth/websocket-ticket`, {
+  const ticketResponse = await fetch(`${origin}/api/auth/websocket-ticket/rpc`, {
     method: "POST",
     headers,
   });
@@ -286,7 +290,7 @@ try {
     await ticketResponse.json(),
   );
   const layerSocket = Socket.layerWebSocket(
-    `${origin.replace("http:", "ws:")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket.ticket)}`,
+    `${origin.replace("http:", "ws:")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=${encodeURIComponent(packageJson.version)}&wsTicket=${encodeURIComponent(ticket.ticket)}`,
   ).pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal));
   const layerProtocol = RpcClient.layerProtocolSocket().pipe(
     Layer.provide(layerSocket),

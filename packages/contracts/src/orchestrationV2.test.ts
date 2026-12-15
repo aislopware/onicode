@@ -59,7 +59,7 @@ const decodeMcpServerBeforeCodeMode = Schema.decodeUnknownSync(
 );
 
 describe("orchestration V2 contracts", () => {
-  it("decodes thread event types from a newer server as skippable items", () => {
+  it("rejects unknown or malformed thread event types on the wire", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),
     );
@@ -75,28 +75,21 @@ describe("orchestration V2 contracts", () => {
       },
     });
 
-    const items = decodeWireItems([
-      detached("event-1", 1),
-      {
-        kind: "event",
-        sequence: 2,
-        event: {
-          id: "event-2",
-          type: "run.from-a-future-server",
-          threadId: "thread-1",
-          occurredAt: DateTime.formatIso(now),
-          payload: { runId: "run-1" },
+    expect(() =>
+      decodeWireItems([
+        {
+          kind: "event",
+          sequence: 2,
+          event: {
+            id: "event-2",
+            type: "run.from-a-future-server",
+            threadId: "thread-1",
+            occurredAt: DateTime.formatIso(now),
+            payload: { runId: "run-1" },
+          },
         },
-      },
-      detached("event-3", 3),
-    ]);
-
-    expect(items.map((item) => item.kind)).toEqual(["event", "unknown-event", "event"]);
-    expect(items[1]).toEqual({
-      kind: "unknown-event",
-      sequence: 2,
-      eventType: "run.from-a-future-server",
-    });
+      ]),
+    ).toThrow();
     expect(() =>
       decodeWireItems([
         { ...detached("event-4", 4), event: { ...detached("event-4", 4).event, payload: {} } },
@@ -104,7 +97,7 @@ describe("orchestration V2 contracts", () => {
     ).toThrow();
   });
 
-  it("skips turn item types from a newer server in snapshots and turn-item events", () => {
+  it("skips unknown turn item types stored in snapshots and history pages while rejecting unknown live turn-item events", () => {
     const decodeWireItems = Schema.decodeUnknownSync(
       Schema.toCodecJson(Schema.Array(OrchestrationV2RpcSchemas.subscribeThread.output)),
     );
@@ -189,9 +182,8 @@ describe("orchestration V2 contracts", () => {
       },
     });
 
-    const [snapshot, futureEvent, knownEvent] = decodeWireItems([
+    const [snapshot, knownEvent] = decodeWireItems([
       { kind: "snapshot", snapshotSequence: 1, projection },
-      turnItemEvent(2, future),
       turnItemEvent(3, known),
     ]);
 
@@ -217,11 +209,7 @@ describe("orchestration V2 contracts", () => {
       },
     ]);
     expect(tabledSnapshot).toEqual(snapshot);
-    expect(futureEvent).toEqual({
-      kind: "unknown-event",
-      sequence: 2,
-      eventType: "turn-item.updated",
-    });
+    expect(() => decodeWireItems([turnItemEvent(2, future)])).toThrow();
     expect(knownEvent).toMatchObject({
       kind: "event",
       event: { type: "turn-item.updated", payload: { id: "item-known", type: "system_notice" } },
@@ -494,62 +482,7 @@ describe("orchestration V2 contracts", () => {
   });
 });
 
-describe("thread shell branches", () => {
-  it("sends a branch clients from before Git ref names cannot decode as no branch", () => {
-    const encode = Schema.encodeSync(OrchestrationV2ThreadShell.fields.branch);
-    const sent = ["\u3000", "feat\u3000", null].map((branch) => encode(branch));
-    expect(sent).toEqual([null, "feat\u3000", null]);
-    const decodeOld = Schema.decodeUnknownSync(Schema.NullOr(TrimmedNonEmptyString));
-    expect(sent.map((branch) => decodeOld(branch))).toEqual([null, "feat", null]);
-  });
-
-  it("sends a pull request with such a branch without the part that names it", () => {
-    const encode = Schema.encodeSync(OrchestrationV2ThreadShell.fields.pullRequests);
-    const snapshot = {
-      state: "open" as const,
-      title: "Feature",
-      headBranch: "feat\u3000",
-      baseBranch: "main",
-      isDraft: false,
-      updatedAt: null,
-      syncedAt: "2026-10-01T00:00:00.000Z",
-    };
-    const layer = { number: 1, headBranch: "feat", state: "open" as const };
-    const stack = {
-      kind: "native" as const,
-      id: "stack-1",
-      number: 1,
-      url: "https://github.com/acme/app/pull/1",
-      base: "main",
-      layers: [layer],
-    };
-    const link = {
-      host: "github.com",
-      repository: "acme/app",
-      number: 1,
-      url: "https://github.com/acme/app/pull/1",
-      source: "manual" as const,
-      linkedAt: "2026-10-01T00:00:00.000Z",
-      snapshot,
-      stack,
-    };
-    expect(
-      encode([
-        link,
-        { ...link, snapshot: { ...snapshot, headBranch: "\u3000" } },
-        { ...link, snapshot: { ...snapshot, baseBranch: "\u3000" } },
-        { ...link, stack: { ...stack, base: "\u3000" } },
-        { ...link, stack: { ...stack, layers: [layer, { ...layer, headBranch: "\u3000" }] } },
-      ]),
-    ).toEqual([
-      link,
-      { ...link, snapshot: null },
-      { ...link, snapshot: null },
-      { ...link, stack: null },
-      { ...link, stack: null },
-    ]);
-  });
-
+describe("thread shell pull requests", () => {
   it("omits endedWatch when encoding shell pull requests while still decoding it optionally", () => {
     const codec = Schema.toCodecJson(
       Schema.Struct({ pullRequests: OrchestrationV2ThreadShell.fields.pullRequests }),

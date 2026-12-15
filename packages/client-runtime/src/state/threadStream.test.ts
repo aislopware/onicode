@@ -797,17 +797,15 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
                 { kind: "synchronized" },
               ]);
             }
-            return Stream.fromQueue(secondStream);
+            return Stream.unwrap(
+              Deferred.succeed(repairRequested, undefined).pipe(
+                Effect.andThen(Deferred.await(allowRepairSubscribe)),
+                Effect.as(Stream.fromQueue(secondStream)),
+              ),
+            );
           },
           {
             resumeCache,
-            initialConfig: (call) =>
-              call === 1
-                ? Effect.succeed(CONFIG)
-                : Deferred.succeed(repairRequested, undefined).pipe(
-                    Effect.andThen(Deferred.await(allowRepairSubscribe)),
-                    Effect.as(CONFIG),
-                  ),
             onObserved: (value) =>
               Effect.gen(function* () {
                 if (value.status === "synchronizing") {

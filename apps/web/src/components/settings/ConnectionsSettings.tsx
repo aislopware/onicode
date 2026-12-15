@@ -342,7 +342,7 @@ function ConnectionsSettingsContent({
     accessEnvironmentId !== null && accessEnvironmentId === primaryEnvironmentId;
   const accessSessionState = useEnvironmentSessionState(accessEnvironmentId);
   const currentSessionScopes = accessSessionState.data?.authenticated
-    ? (accessSessionState.data.permissions ?? accessSessionState.data.scopes ?? null)
+    ? (accessSessionState.data.scopes ?? null)
     : null;
   const currentAuthPolicy = desktopBridge ? null : (accessSessionState.data?.auth.policy ?? null);
   const savedEnvironments = environments.filter(
@@ -1453,19 +1453,15 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : canManageLocalBackend ? (
               renderDisabledNetworkAccessRow()
             ) : null}
-            {accessServerConfig?.environment.capabilities.tailnetDevices === true
-              ? renderTailnetSignInRow()
-              : null}
+            {accessServerConfig !== null ? renderTailnetSignInRow() : null}
             {accessEnvironment && accessEnvironmentId !== null ? (
               <EnvironmentMcpUrlRow
                 environmentId={accessEnvironmentId}
                 environment={accessEnvironment}
-                publicAccess={
-                  accessServerConfig?.environment.capabilities.webhookSchedules === true
-                }
+                publicAccess={accessServerConfig !== null}
               />
             ) : null}
-            {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
+            {accessServerConfig !== null ? (
               <SettingsRow
                 title={searchableSetting("preview-tunnel").title}
                 description={gt`Lets other devices open this machine's local servers: browser tabs loaded on the device, Open on this device, and port forwarding. Off: browser tabs stream from this machine.`}
@@ -1499,7 +1495,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : null}
           </SettingsSection>
 
-          {accessServerConfig?.environment.capabilities.webhookSchedules === true ? (
+          {accessServerConfig !== null ? (
             <PublicAccessSettings environmentId={accessEnvironmentId} />
           ) : null}
 

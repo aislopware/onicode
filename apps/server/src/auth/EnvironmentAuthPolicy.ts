@@ -1,8 +1,4 @@
-import {
-  AuthEnvironmentMaintainScope,
-  type ServerAuthDescriptor,
-  type ServerAuthPolicy,
-} from "@onicode/contracts";
+import { type ServerAuthDescriptor, type ServerAuthPolicy } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -40,9 +36,6 @@ export const make = Effect.gen(function* () {
   const descriptor: ServerAuthDescriptor = {
     policy,
     bootstrapMethods,
-    sessionMethods: ["bearer-access-token"],
-    sessionCookieName: "onicode_session",
-    serverUpdateScope: AuthEnvironmentMaintainScope,
   };
 
   return EnvironmentAuthPolicy.of({

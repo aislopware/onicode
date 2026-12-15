@@ -1,6 +1,7 @@
 import {
-  authScopeRequiredResponse,
   AuthAccessWriteScope,
+  AuthEnvironmentBootstrapTokenType,
+  AuthEnvironmentMaintainScope,
   pairingCredentialScopes,
   AuthGrantScope,
   AuthTailnetIdentityTokenType,
@@ -17,6 +18,7 @@ import {
   EnvironmentResourceNotFoundError,
   type EnvironmentResourceNotFoundReason,
   EnvironmentScopeRequiredError,
+  type EnvironmentVersionIncompatibleError,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
 } from "@onicode/contracts";
@@ -34,6 +36,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import { deriveAuthClientMetadata, readRequestSocketPeer } from "./utils.ts";
 import * as TailnetAccess from "../tailnet/TailnetAccess.ts";
+import * as ServerVersionPolicy from "../versionPolicy.ts";
 import { requestUrl } from "../requestUrl.ts";
 
 const CREDENTIAL_RESPONSE_HEADERS = {
@@ -108,7 +111,7 @@ export function failEnvironmentScopeRequired(requiredScope: AuthEnvironmentScope
       Effect.fail(
         new EnvironmentScopeRequiredError({
           code: "insufficient_scope",
-          ...authScopeRequiredResponse(requiredScope),
+          requiredScope,
           traceId,
         }),
       ),
@@ -139,6 +142,43 @@ export function failEnvironmentNotFound(reason: EnvironmentResourceNotFoundReaso
 }
 
 /**
+ * Enforces `ServerVersionPolicy` while exempting Desktop's own `desktop-bootstrap` session ONLY
+ * from a `minClientVersion` floor strictly above `serverVersion` (and still re-checking exact
+ * `clientVersion === serverVersion` parity when exempting the floor).
+ */
+export const authenticateWithVersionPolicy = <E, R>(input: {
+  readonly checkVersion: (
+    ignoreMinClientFloor?: boolean,
+  ) => Effect.Effect<void, EnvironmentVersionIncompatibleError>;
+  readonly authenticate: () => Effect.Effect<EnvironmentAuth.AuthenticatedSession, E, R>;
+}): Effect.Effect<
+  EnvironmentAuth.AuthenticatedSession,
+  EnvironmentVersionIncompatibleError | E,
+  R
+> =>
+  input.checkVersion(false).pipe(
+    Effect.as<EnvironmentAuth.AuthenticatedSession | null>(null),
+    Effect.catchTags({
+      EnvironmentVersionIncompatibleError: (error) =>
+        error.reason === "client_below_min_version" && error.outdatedSide === "both"
+          ? input.authenticate().pipe(
+              Effect.mapError(() => error),
+              Effect.flatMap((authenticated) =>
+                authenticated.subject === "desktop-bootstrap"
+                  ? input.checkVersion(true).pipe(Effect.as(authenticated))
+                  : Effect.fail(error),
+              ),
+            )
+          : Effect.fail(error),
+    }),
+    Effect.filterOrElse(
+      (preAuthenticated): preAuthenticated is EnvironmentAuth.AuthenticatedSession =>
+        preAuthenticated !== null,
+      () => input.authenticate(),
+    ),
+  );
+
+/**
  * `<img>` and WebSocket cannot set headers, so media routes (device hub, preview stream)
  * authenticate the way the `/ws` upgrade does: a short-lived `wsTicket` minted over
  * authenticated HTTP.
@@ -148,19 +188,37 @@ export const authenticateMediaRequest =
   Effect.fnUntraced(function* (requiredScope: AuthEnvironmentScope) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "media").pipe(
-      Effect.catch((error) =>
-        Effect.gen(function* () {
-          if (EnvironmentAuth.isServerAuthCredentialError(error)) {
-            return yield* failEnvironmentAuthInvalid(
-              EnvironmentAuth.serverAuthCredentialReason(error),
-              EnvironmentAuth.serverAuthCredentialFailureReason(error),
-            );
-          }
-          return yield* failEnvironmentInternal("internal_error", error);
-        }),
-      ),
-    );
+    const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
+    const url = requestUrl(request);
+    // Treat ANY `wsTicket` query param (even blank/duplicate) as ticket mode; EnvironmentAuth
+    // strictly rejects blank/duplicate tickets without falling back to Bearer auth.
+    const hasWsTicket = url._tag === "Some" && url.value.searchParams.getAll("wsTicket").length > 0;
+    const authenticate = () =>
+      serverAuth.authenticateWebSocketUpgrade(request, "media").pipe(
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            if (EnvironmentAuth.isServerAuthCredentialError(error)) {
+              return yield* failEnvironmentAuthInvalid(
+                EnvironmentAuth.serverAuthCredentialReason(error),
+                EnvironmentAuth.serverAuthCredentialFailureReason(error),
+              );
+            }
+            return yield* failEnvironmentInternal("internal_error", error);
+          }),
+        ),
+      );
+    const session = hasWsTicket
+      ? yield* authenticate()
+      : yield* authenticateWithVersionPolicy({
+          checkVersion: (ignoreMinClientFloor) =>
+            versionPolicy.checkClientRequest({
+              request,
+              surface: "http",
+              mode: "normal",
+              ...(ignoreMinClientFloor ? { ignoreMinClientFloor: true } : {}),
+            }),
+          authenticate,
+        });
     if (!session.scopes.includes(requiredScope)) {
       return yield* failEnvironmentScopeRequired(requiredScope);
     }
@@ -204,20 +262,36 @@ export const layerAuthenticatedAuth = Layer.effect(
   EnvironmentAuthenticatedAuth,
   Effect.gen(function* () {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
     return (httpEffect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
-        const session = yield* serverAuth.authenticateHttpRequest(request).pipe(
-          Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-            failEnvironmentAuthInvalid(
-              EnvironmentAuth.serverAuthCredentialReason(error),
-              EnvironmentAuth.serverAuthCredentialFailureReason(error),
+        const url = requestUrl(request);
+        const isUpdateTicketRoute =
+          url._tag === "Some" &&
+          url.value.pathname.replace(/\/+$/, "").endsWith("/api/auth/websocket-ticket/update");
+        const authenticate = () =>
+          serverAuth.authenticateHttpRequest(request).pipe(
+            Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+              failEnvironmentAuthInvalid(
+                EnvironmentAuth.serverAuthCredentialReason(error),
+                EnvironmentAuth.serverAuthCredentialFailureReason(error),
+              ),
             ),
-          ),
-          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-            failEnvironmentInternal("internal_error", error),
-          ),
-        );
+            Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+              failEnvironmentInternal("internal_error", error),
+            ),
+          );
+        const session = yield* authenticateWithVersionPolicy({
+          checkVersion: (ignoreMinClientFloor) =>
+            versionPolicy.checkClientRequest({
+              request,
+              surface: "http",
+              mode: isUpdateTicketRoute ? "update-only" : "normal",
+              ...(ignoreMinClientFloor ? { ignoreMinClientFloor: true } : {}),
+            }),
+          authenticate,
+        });
         return yield* httpEffect.pipe(
           Effect.provideService(EnvironmentAuthenticatedPrincipal, {
             ...session,
@@ -234,6 +308,7 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const tailnet = yield* TailnetAccess.TailnetAccess;
+    const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
 
     return handlers
       .handle(
@@ -242,6 +317,32 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.identifier);
             const request = yield* HttpServerRequest.HttpServerRequest;
+            yield* versionPolicy
+              .checkClientRequest({
+                request,
+                surface: "session",
+                mode: "update-only",
+              })
+              .pipe(
+                Effect.catchTags({
+                  EnvironmentVersionIncompatibleError: (error) =>
+                    error.reason === "client_below_min_version" && error.outdatedSide === "both"
+                      ? serverAuth.authenticateHttpRequest(request).pipe(
+                          Effect.mapError(() => error),
+                          Effect.flatMap((authenticated) =>
+                            authenticated.subject === "desktop-bootstrap"
+                              ? versionPolicy.checkClientRequest({
+                                  request,
+                                  surface: "session",
+                                  mode: "update-only",
+                                  ignoreMinClientFloor: true,
+                                })
+                              : Effect.fail(error),
+                          ),
+                        )
+                      : Effect.fail(error),
+                }),
+              );
             return yield* serverAuth.getSessionState(request);
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
@@ -255,6 +356,16 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.identifier);
             const request = yield* HttpServerRequest.HttpServerRequest;
+            const isDesktopBootstrap =
+              args.payload.subject_token_type === AuthEnvironmentBootstrapTokenType &&
+              (yield* serverAuth.isDesktopBootstrapCredential(args.payload.subject_token));
+            yield* versionPolicy.checkClientRequest({
+              request,
+              surface: "pairing",
+              mode: versionPolicy.serverCanSelfUpdate ? "update-only" : "normal",
+              explicitClientVersion: args.payload.client_version,
+              ignoreMinClientFloor: isDesktopBootstrap,
+            });
             const requestedScopes =
               args.payload.scope === undefined
                 ? undefined
@@ -306,25 +417,14 @@ export const layer = HttpApiBuilder.group(
         ),
       )
       .handle(
-        "webSocketTicket",
-        Effect.fn("environment.auth.webSocketTicket")(
-          function* (args) {
-            yield* annotateEnvironmentRequest(args.endpoint.identifier);
-            const session = yield* EnvironmentAuthenticatedPrincipal;
-            yield* appendCredentialResponseHeaders;
-            return yield* serverAuth.issueWebSocketTicket(session);
-          },
-          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-            failEnvironmentInternal("websocket_ticket_issuance_failed", error),
-          ),
-        ),
-      )
-      .handle(
         "webSocketTicketFor",
         Effect.fn("environment.auth.webSocketTicketFor")(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.identifier);
-            const session = yield* EnvironmentAuthenticatedPrincipal;
+            const session =
+              args.params.use === "update"
+                ? yield* requireEnvironmentScope(AuthEnvironmentMaintainScope)
+                : yield* EnvironmentAuthenticatedPrincipal;
             yield* appendCredentialResponseHeaders;
             return yield* serverAuth.issueWebSocketTicket(session, { use: args.params.use });
           },

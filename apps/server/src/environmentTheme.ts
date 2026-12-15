@@ -66,24 +66,6 @@ const MAX_THEME_TOTAL_BYTES = 6 * MAX_THEME_FILE_BYTES;
 const MISSING_DIRECTORY = "missing";
 const STALE_READ = "\u0000stale";
 
-/** The CSS limit desktop 0.15.0 and older decode; longer CSS fails their whole config stream. */
-const LEGACY_CLIENT_THEME_CSS_MAX_LENGTH = 20_000;
-
-/** Clients without `longThemeCss` get a long-CSS theme's palette without its CSS. */
-export const themesForClient = (
-  themes: ReadonlyArray<EnvironmentTheme>,
-  longThemeCss: boolean,
-): ReadonlyArray<EnvironmentTheme> =>
-  longThemeCss
-    ? themes
-    : themes.map((theme) => {
-        if (theme.css === undefined || theme.css.length <= LEGACY_CLIENT_THEME_CSS_MAX_LENGTH) {
-          return theme;
-        }
-        const { css: _css, ...palette } = theme;
-        return palette;
-      });
-
 /** A theme's background is `<id>.<extension>` beside `<id>.json`; earlier extensions win. */
 const THEME_BACKGROUND_EXTENSIONS = ["webp", "png", "jpg", "jpeg"] as const;
 export const MAX_THEME_BACKGROUND_BYTES = PROFILE_SYNC_MAX_THEME_BACKGROUND_BYTES;

@@ -305,9 +305,11 @@ export interface DesktopUpdateState {
   notAppliedVersion?: string;
   /** A recent install for this version is still within its apply grace window. */
   pendingInstallVersion?: string;
+  /** Minimum supported Onicode version reported by the release feed, when set. */
+  minimumSupportedVersion?: string | null;
   /** The app blocks until this update installs; `requiredReason` says why. */
   required?: boolean;
-  /** `unsupported`: the feed's minimum version is above this one. `overdue`: the update waited too long. */
+  /** `unsupported`: the feed's minimum version is above this one. `overdue`: the update waited too long. `version-mismatch`: a server requires a newer client version. */
   requiredReason?: DesktopUpdateRequiredReason;
   /** ISO time this run first found an update it has not installed; absent while up to date. */
   pendingSince?: string;
@@ -315,7 +317,7 @@ export interface DesktopUpdateState {
   userAway?: boolean;
 }
 
-export type DesktopUpdateRequiredReason = "unsupported" | "overdue";
+export type DesktopUpdateRequiredReason = "unsupported" | "overdue" | "version-mismatch";
 
 export interface DesktopUpdateReleaseNote {
   version: string;
@@ -358,8 +360,11 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   canRetry: Schema.Boolean,
   notAppliedVersion: Schema.optionalKey(Schema.String),
   pendingInstallVersion: Schema.optionalKey(Schema.String),
+  minimumSupportedVersion: Schema.optionalKey(Schema.NullOr(Schema.String)),
   required: Schema.optionalKey(Schema.Boolean),
-  requiredReason: Schema.optionalKey(Schema.Literals(["unsupported", "overdue"])),
+  requiredReason: Schema.optionalKey(
+    Schema.Literals(["unsupported", "overdue", "version-mismatch"]),
+  ),
   pendingSince: Schema.optionalKey(Schema.String),
   userAway: Schema.optionalKey(Schema.Boolean),
 });

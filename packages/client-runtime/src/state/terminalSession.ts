@@ -35,7 +35,6 @@ export interface TerminalGrid {
 export interface TerminalSessionState {
   readonly summary: TerminalSummary | null;
   readonly pid: number | null;
-  readonly supportsConditionalWrites: boolean;
   readonly output: TerminalOutputState;
   /** Null when the server predates shared terminal geometry. */
   readonly grid: TerminalGrid | null;
@@ -52,7 +51,6 @@ export interface TerminalSessionState {
 
 export interface TerminalBufferState {
   readonly pid: number | null;
-  readonly supportsConditionalWrites: boolean;
   readonly output: TerminalOutputState;
   readonly grid: TerminalGrid | null;
   readonly status: TerminalSessionSnapshot["status"] | "closed";
@@ -86,7 +84,6 @@ export function selectRunningSubprocessTerminalIds(
 
 export const EMPTY_TERMINAL_BUFFER_STATE = Object.freeze<TerminalBufferState>({
   pid: null,
-  supportsConditionalWrites: false,
   output: EMPTY_TERMINAL_OUTPUT_STATE,
   grid: null,
   status: "closed",
@@ -102,7 +99,6 @@ export const EMPTY_TERMINAL_BUFFER_STATE = Object.freeze<TerminalBufferState>({
 export const EMPTY_TERMINAL_SESSION_STATE = Object.freeze<TerminalSessionState>({
   summary: null,
   pid: null,
-  supportsConditionalWrites: false,
   output: EMPTY_TERMINAL_OUTPUT_STATE,
   grid: null,
   status: "closed",
@@ -141,7 +137,6 @@ function terminalBufferStateFromSnapshot(
 ): TerminalBufferState {
   return {
     pid: snapshot.pid,
-    supportsConditionalWrites: snapshot.supportsConditionalWrites === true,
     output: resetOutput(current.output, snapshot, maxBufferBytes),
     grid: nextGrid(current.grid, snapshot),
     status: snapshot.status,
@@ -178,7 +173,6 @@ export function combineTerminalSessionState(
   return {
     summary,
     pid: buffer.pid,
-    supportsConditionalWrites: buffer.supportsConditionalWrites,
     output: buffer.output,
     grid: buffer.grid,
     status: buffer.version > 0 ? buffer.status : (summary?.status ?? buffer.status),
@@ -215,7 +209,6 @@ export function applyTerminalAttachStreamEvent(
         return {
           ...current,
           pid: event.snapshot.pid,
-          supportsConditionalWrites: event.snapshot.supportsConditionalWrites === true,
           output:
             !alreadyApplied && event.snapshot.history.length > 0
               ? appendOutput(current.output, event.snapshot.history, maxBufferBytes)

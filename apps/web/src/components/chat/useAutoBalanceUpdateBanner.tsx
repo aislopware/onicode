@@ -7,11 +7,8 @@ import { environmentIdsKey } from "@onicode/client-runtime/state/environment-ato
 import type { EnvironmentPresentation } from "~/state/environments";
 import { environmentUpdateStatesAtom } from "~/state/server";
 import {
-  buildVersionMismatchDismissalKey,
   dismissServerUpdateFailure,
-  dismissVersionMismatch,
   isServerUpdateFailureDismissed,
-  isVersionMismatchDismissed,
   resolveServerConfigVersionMismatch,
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
@@ -40,19 +37,14 @@ export function useAutoBalanceUpdateBanner(
     const state = updateStates[index];
     return state ? [{ environment, state }] : [];
   });
-  const [dismissedNotices, setDismissedNotices] = useState<ReadonlySet<string | ServerUpdateState>>(
+  const [dismissedNotices, setDismissedNotices] = useState<ReadonlySet<ServerUpdateState>>(
     () => new Set(),
   );
   const machines = states.flatMap(({ environment, state }) => {
     const mismatch = resolveServerConfigVersionMismatch(environment.serverConfig, m);
-    const dismissKey = mismatch
-      ? buildVersionMismatchDismissalKey(environment.environmentId, mismatch)
-      : null;
     if (
       state.status === "idle"
-        ? !mismatch ||
-          (dismissKey !== null && dismissedNotices.has(dismissKey)) ||
-          isVersionMismatchDismissed(dismissKey)
+        ? !mismatch
         : dismissedNotices.has(state) || isServerUpdateFailureDismissed(state)
     )
       return [];
@@ -69,7 +61,6 @@ export function useAutoBalanceUpdateBanner(
         connected: environment.connection.phase === "connected",
         remoteUpdate: selfUpdate !== null && (selfUpdate !== "desktop-managed" || desktopAppUpdate),
         state,
-        dismissKey,
       },
     ];
   });
@@ -177,16 +168,14 @@ export function useAutoBalanceUpdateBanner(
           }
         />
       ) : undefined,
-    dismissLabel: gt`Dismiss update notice`,
-    ...(running
+    ...(running || status === "idle"
       ? {}
       : {
+          dismissLabel: gt`Dismiss update notice`,
           onDismiss: () => {
             const next = new Set(dismissedNotices);
-            for (const { state, dismissKey } of machines) {
+            for (const { state } of machines) {
               dismissServerUpdateFailure(state);
-              dismissVersionMismatch(dismissKey);
-              if (dismissKey) next.add(dismissKey);
               if (state.status === "failed") next.add(state);
             }
             setDismissedNotices(next);

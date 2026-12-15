@@ -174,7 +174,7 @@ vi.mock("../../state/environments", () => {
       connection: { phase: "connected" },
       serverConfig: {
         profileId,
-        environment: { capabilities: { profileSync: true } },
+        environment: { capabilities: {} },
         ...(mockState.managedPolicy !== undefined
           ? { managedPolicy: mockState.managedPolicy }
           : {}),
@@ -186,7 +186,7 @@ vi.mock("../../state/environments", () => {
       connection: { phase: "connected" },
       serverConfig: {
         profileId: null,
-        environment: { capabilities: { profileSync: true } },
+        environment: { capabilities: {} },
       },
     },
   ];
@@ -210,7 +210,6 @@ vi.mock("../../state/profileSync", () => {
     permissionAtom: () => (mockState.permitted ? permittedAtom : deniedAtom),
   });
   return {
-    offersProfileSync: () => true,
     useHasJoinedSyncProfile: () => mockState.status?.profileId != null,
     profileSyncMachineOverridesListAtom: (idsKey: string) =>
       Atom.make(

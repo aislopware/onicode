@@ -1,7 +1,6 @@
 import {
   EnvironmentId,
   type ServerSelfUpdateProgressEvent,
-  type ServerConfig,
   type ServerLifecycleStreamEvent,
   WS_METHODS,
 } from "@onicode/contracts";
@@ -529,34 +528,22 @@ describe("environment RPC", () => {
   );
 });
 
-it.effect.each([true, false])(
-  "refreshes branches using the connected server capability (%s)",
-  (supported) =>
-    Effect.gen(function* () {
-      const { activeSession, supervisor } = yield* makeHarness();
-      const inputs: unknown[] = [];
-      const client = {
-        [supported ? WS_METHODS.vcsRefreshBranch : WS_METHODS.vcsRefreshStatus]: (
-          input: unknown,
-        ) => {
-          inputs.push(input);
-          return Effect.void;
-        },
-      } as unknown as WsRpcProtocolClient;
-      yield* SubscriptionRef.set(
-        activeSession,
-        Option.some({
-          ...session(client),
-          initialConfig: Effect.succeed({
-            environment: { capabilities: supported ? { vcsBranchStatus: true } : {} },
-          } as ServerConfig),
-        }),
-      );
-      expect(
-        yield* refreshVcsBranch({ cwd: "/repo" }).pipe(
-          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        ),
-      ).toBeUndefined();
-      expect(inputs).toEqual(supported ? [{ cwd: "/repo" }] : []);
-    }),
+it.effect("refreshes branches via vcsRefreshBranch", () =>
+  Effect.gen(function* () {
+    const { activeSession, supervisor } = yield* makeHarness();
+    const inputs: unknown[] = [];
+    const client = {
+      [WS_METHODS.vcsRefreshBranch]: (input: unknown) => {
+        inputs.push(input);
+        return Effect.void;
+      },
+    } as unknown as WsRpcProtocolClient;
+    yield* SubscriptionRef.set(activeSession, Option.some(session(client)));
+    expect(
+      yield* refreshVcsBranch({ cwd: "/repo" }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      ),
+    ).toBeUndefined();
+    expect(inputs).toEqual([{ cwd: "/repo" }]);
+  }),
 );

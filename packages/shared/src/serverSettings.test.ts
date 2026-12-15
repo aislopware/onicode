@@ -79,14 +79,11 @@ describe("fallbackTextGenerationModelSelection", () => {
 });
 
 describe("serverSettings helpers", () => {
-  it("translates a shipped client's idle compaction switch into a mode", () => {
+  it("updates idle compaction mode directly", () => {
     const off = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { idleCompaction: "off" });
-    expect([off.idleCompaction, off.compactIdleThreads]).toEqual(["off", false]);
-    // Turning the old switch off keeps "Never" instead of reverting to the default.
-    const stillOff = applyServerSettingsPatch(off, { compactIdleThreads: false });
-    expect(stillOff.idleCompaction).toBe("off");
-    const on = applyServerSettingsPatch(off, { compactIdleThreads: true });
-    expect([on.idleCompaction, on.compactIdleThreads]).toEqual(["beforeCacheExpires", true]);
+    expect(off.idleCompaction).toBe("off");
+    const on = applyServerSettingsPatch(off, { idleCompaction: "beforeCacheExpires" });
+    expect(on.idleCompaction).toBe("beforeCacheExpires");
   });
 
   it("changes a cleanup rule without replacing the machine's other rules", () => {
@@ -177,7 +174,7 @@ describe("serverSettings helpers", () => {
     expect(resolveProjectScripts(defaults, project)).toEqual([action]);
     expect(resolveProjectScripts(defaults, existing)).toEqual([action]);
     const disabled = applyServerSettingsPatch(defaults, {
-      projectScriptOverrides: { [project.id]: [] },
+      projectSettingsOverrides: { [project.id]: { defaultProjectScripts: [] } },
     });
     expect(resolveProjectScripts(disabled, project)).toEqual([]);
     const changedDefault = applyServerSettingsPatch(disabled, {
@@ -185,7 +182,7 @@ describe("serverSettings helpers", () => {
     });
     expect(resolveProjectScripts(changedDefault, project)).toEqual([]);
     const reset = applyServerSettingsPatch(changedDefault, {
-      projectScriptOverrides: { [project.id]: null },
+      projectSettingsOverrides: { [project.id]: null },
     });
     expect(resolveProjectScripts(reset, existing)).toEqual(changedDefault.defaultProjectScripts);
     expect(
@@ -210,22 +207,22 @@ describe("serverSettings helpers", () => {
     const secondAction = { ...defaultAction, command: "npm run build" };
     const firstUpdate = applyServerSettingsPatch(FOLDED_SERVER_SETTINGS, {
       defaultProjectScripts: [defaultAction],
-      projectScriptOverrides: { [firstProject.id]: [firstAction] },
+      projectSettingsOverrides: { [firstProject.id]: { defaultProjectScripts: [firstAction] } },
     });
     const secondUpdate = applyServerSettingsPatch(firstUpdate, {
-      projectScriptOverrides: { [secondProject.id]: [secondAction] },
+      projectSettingsOverrides: { [secondProject.id]: { defaultProjectScripts: [secondAction] } },
     });
     expect(resolveProjectScripts(secondUpdate, firstProject)).toEqual([firstAction]);
     expect(resolveProjectScripts(secondUpdate, secondProject)).toEqual([secondAction]);
 
     const cleared = applyServerSettingsPatch(secondUpdate, {
-      projectScriptOverrides: { [firstProject.id]: [] },
+      projectSettingsOverrides: { [firstProject.id]: { defaultProjectScripts: [] } },
     });
     expect(resolveProjectScripts(cleared, firstProject)).toEqual([]);
     expect(resolveProjectScripts(cleared, secondProject)).toEqual([secondAction]);
 
     const reset = applyServerSettingsPatch(cleared, {
-      projectScriptOverrides: { [firstProject.id]: null },
+      projectSettingsOverrides: { [firstProject.id]: null },
     });
     expect(resolveProjectScripts(reset, { ...firstProject, scripts: [firstAction] })).toEqual([
       defaultAction,
@@ -429,34 +426,6 @@ describe("serverSettings helpers", () => {
       displayName: "Codex Work",
       enabled: true,
       config: { homePath: "~/.codex" },
-    });
-  });
-
-  it("keeps a project's providerInstances and tool overrides when a patch entry omits them", () => {
-    const instanceId = ProviderInstanceId.make("codex_work");
-    const projectId = ProjectId.make("project-a");
-    // Older mobile builds replace the whole entry and know none of these keys.
-    const kept = {
-      providerInstances: { [instanceId]: { enabled: false } },
-      mcpServers: { linear: { enabled: false } },
-      disabledSkills: { "grill-me": true },
-    };
-    const current = {
-      ...DEFAULT_SERVER_SETTINGS,
-      projectSettingsOverrides: {
-        [projectId]: { newWorktreesStartFromOrigin: true, ...kept },
-      },
-    };
-
-    const patched = applyServerSettingsPatch(current, {
-      projectSettingsOverrides: {
-        [projectId]: { newWorktreesStartFromOrigin: false },
-      },
-    });
-
-    expect(patched.projectSettingsOverrides[projectId]).toEqual({
-      newWorktreesStartFromOrigin: false,
-      ...kept,
     });
   });
 

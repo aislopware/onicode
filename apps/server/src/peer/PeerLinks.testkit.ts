@@ -20,6 +20,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import packageJson from "../../package.json" with { type: "json" };
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as AuthHttp from "../auth/http.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
@@ -54,13 +55,9 @@ export const descriptorOf = (
   environmentId: EnvironmentId.make(environmentId),
   label,
   platform: { os: "linux", arch: "x64" },
-  serverVersion: "0.0.0-test",
+  serverVersion: packageJson.version,
+  minClientVersion: packageJson.version,
   capabilities: {
-    repositoryIdentity: true,
-    mcpModeLimitHeader: true,
-    linkFence: true,
-    linkInstructionsWrite: true,
-    linkPluginManage: true,
     ...capabilities,
   },
 });

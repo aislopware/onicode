@@ -199,7 +199,7 @@ describe("linkedEnvironmentNames", () => {
 describe("linkNamesQuery", () => {
   const config = (
     capabilities: Record<string, boolean>,
-    options: { readonly policyDisabled?: boolean; readonly legacyDisabled?: boolean } = {},
+    options: { readonly policyDisabled?: boolean } = {},
   ) =>
     ({
       environment: { capabilities },
@@ -212,34 +212,20 @@ describe("linkNamesQuery", () => {
             },
           }
         : {}),
-      ...(options.legacyDisabled ? { settings: { linkedEnvironmentsEnabled: false } } : {}),
     }) as unknown as ServerConfig;
   it.each([
     {
       name: "a server that serves link names",
-      capabilities: { peerLinks: true, linkThreadStream: true },
+      capabilities: {},
       options: {},
       expected: "names",
     },
     {
-      name: "a server from before link names",
-      capabilities: { peerLinks: true },
-      options: {},
-      expected: "list",
-    },
-    {
       name: "a server with links off by policy",
-      capabilities: { peerLinks: true, linkThreadStream: true },
+      capabilities: {},
       options: { policyDisabled: true },
       expected: null,
     },
-    {
-      name: "an older server with linkedEnvironmentsEnabled off",
-      capabilities: { peerLinks: true, linkThreadStream: true },
-      options: { legacyDisabled: true },
-      expected: null,
-    },
-    { name: "a server without links", capabilities: {}, options: {}, expected: null },
   ])("reads $name with $expected", ({ capabilities, options, expected }) => {
     expect(linkNamesQuery(config(capabilities, options))).toBe(expected);
   });

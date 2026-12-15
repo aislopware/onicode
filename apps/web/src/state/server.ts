@@ -183,8 +183,6 @@ export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
   environmentsAtom: environmentConnectionsAtom,
 }).pipe(Atom.withLabel("web-primary-server-keybindings"));
 
-const EMPTY_ENVIRONMENT_THEMES: ReadonlyArray<EnvironmentTheme> = [];
-
 const themeServerConfigAtom = Atom.make((get): ServerConfig | null => {
   const environmentId = get(localEnvironmentIdAtom);
   return environmentId === null ? null : get(serverEnvironment.configValueAtom(environmentId));
@@ -192,17 +190,14 @@ const themeServerConfigAtom = Atom.make((get): ServerConfig | null => {
 
 /**
  * Null until the theme environment says what it publishes. Cached configs and
- * snapshots never carry themes, so a capable server has none until its theme
+ * snapshots never carry themes, so an environment has none until its theme
  * event lands.
  */
 export const themeServerEnvironmentThemesAtom = Atom.make(
   (get): ReadonlyArray<EnvironmentTheme> | null => {
     const config = get(themeServerConfigAtom);
     if (config === null) return null;
-    if (config.environmentThemes !== undefined) return config.environmentThemes;
-    return config.environment.capabilities.environmentThemes === true
-      ? null
-      : EMPTY_ENVIRONMENT_THEMES;
+    return config.environmentThemes ?? null;
   },
 ).pipe(Atom.withLabel("web-theme-server-environment-themes"));
 

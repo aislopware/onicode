@@ -45,9 +45,7 @@ export function AgentSignInDialogHost() {
   return environments
     .filter(
       (environment) =>
-        environment.connection.phase === "connected" &&
-        // Older servers have no sign-in stream to subscribe to.
-        environment.serverConfig?.environment.capabilities.webhookSchedules === true,
+        environment.connection.phase === "connected" && environment.serverConfig !== null,
     )
     .map((environment) => (
       <EnvironmentAgentSignIns
