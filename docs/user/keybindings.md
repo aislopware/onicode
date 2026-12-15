@@ -204,6 +204,12 @@ through the pages you have visited, like a browser's back and forward buttons.
 [new-thread defaults](./thread-sidebar.md#start-a-thread). `chat.newWithoutProject`
 (`mod+alt+n`) starts a thread [without a project](./thread-sidebar.md#start-without-a-project).
 
+`thread.recent.next` (`ctrl+tab` by default) and `thread.recent.previous`
+(`ctrl+shift+tab`) switch between recently used threads in this window. A quick
+press returns to the previous thread; hold Ctrl to see the list, press Tab to
+move, and release to open (`Escape` cancels). A custom binding without Ctrl
+switches straight to the previous thread.
+
 `chat.citeSelection` cites the text selected in an assistant message, like clicking
 **Cite**. It has no default shortcut.
 
