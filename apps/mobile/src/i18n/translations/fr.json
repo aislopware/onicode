@@ -13442,7 +13442,6 @@
   "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
   "2f50aa20dc2b1bf0": "Groupes de fils",
-  "4ae50f4e814f3569": "Garde ensemble dans la liste des fils les fils liés d'une machine, avec des fils d'autres projets et machines. Ses agents peuvent lire et modifier les groupes. Activez-le pour chaque machine. Appuyez longuement sur un fil pour l'ajouter à un groupe, ou sur l'en-tête d'un groupe pour le renommer ou le dégrouper.",
   "eaa192350a5a77de": "Checkout rapide des worktrees",
   "830cf538cac08412": "Sur Mac, clone les nouveaux worktrees depuis une copie en cache dans le dossier Onicode home au lieu d’écrire chaque fichier. Utilise le checkout Git normal quand ce n’est pas possible. La désactivation supprime le cache.",
   "bfe8496c33b2169d": "Compactage en arrière-plan",
@@ -16653,5 +16652,7 @@
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
   "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
-  "df402692553d8fd4": "Autre sortie"
+  "df402692553d8fd4": "Autre sortie",
+  "9f93cd2411723c4a": "Appuyez longuement sur un fil. Choisissez « Plus » → « Ajouter au groupe » ou, s’il est déjà groupé, « Plus » → « Groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
+  "3842b7c563d94e76": "Appuyez longuement sur un fil. Dans « Plus » puis « Organiser » si présent, choisissez « Ajouter au groupe » ou « Déplacer vers le groupe ». Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part."
 }
