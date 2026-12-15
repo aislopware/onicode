@@ -9878,3 +9878,4 @@ d24468b44c	take	fix(web): Shift+Enter inserts a newline on iPad Safari with a ha
 e4a8e5a4e0	take	fix(shared): preview rake, gemspec and podspec attachments as text (#56350)
 fee61ad7c7	take	Used loop-tracked runId for failed workflow turn error extraction
 71c84b0b7e	take	Ported Word Symbol/Wingdings RTF bullets cleanly
+99d6d45f77	take	fix(web): Enter in the project icon picker's letters or emoji field saves the icon (#56374)
