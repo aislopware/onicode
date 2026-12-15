@@ -9305,6 +9305,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         DateTime.toEpochMillis(projection.thread.snoozedUntil) > nowMs &&
         !isAutoLimitSnooze;
       const failoverChain = source === undefined ? [] : walkFailoverChain(source, projection.runs);
+      let crossAccountHops = 0;
+      for (let i = 1; i < failoverChain.length; i += 1) {
+        if (failoverChain[i]!.providerInstanceId !== failoverChain[i - 1]!.providerInstanceId) {
+          crossAccountHops += 1;
+        }
+      }
       const failureSignal = classifyPoolFailureSignal(failure);
       const isSameInstanceResume =
         source !== undefined &&
@@ -9320,9 +9326,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !sameInstanceAllowed ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
         source.status !== "failed" ||
-        // Allow multi-hop failover across 3+ accounts (bounded to 4 hops = 5 runs total) AND
-        // same-account resume when the failed account resets first.
-        failoverChain.length >= 5 ||
+        // Bound cross-account hops to 4 (matching ProviderPoolRouter) while permitting
+        // same-account recovery after hops are spent, with a 12-run overall chain ceiling.
+        (!isSameInstanceResume && crossAccountHops >= 4) ||
+        failoverChain.length >= 12 ||
         projection.thread.providerInstanceId !== source.providerInstanceId ||
         failureSignal === null ||
         projection.thread.accountRouting?.mode !== "auto" ||

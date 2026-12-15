@@ -78,9 +78,11 @@ export const layer = Layer.effectDiscard(
 
     const wakeSignalRef = yield* Ref.make(yield* Deferred.make<void>());
     const lastAuthStatusRef = yield* Ref.make<ReadonlyMap<ProviderInstanceId, string>>(new Map());
+    const lastAuthStateRef = yield* Ref.make<ReadonlyMap<ProviderInstanceId, string>>(new Map());
     const lastCheckedAtRef = yield* Ref.make<ReadonlyMap<ProviderInstanceId, string>>(new Map());
-    // Track instances already observed authenticated so explicit `removeMember` is never undone.
-    const seenAuthenticatedRef = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
+    const sniperProbeStartedAtRef = yield* Ref.make<ReadonlyMap<ProviderInstanceId, number>>(
+      new Map(),
+    );
     // Track raw snapshot reset deadlines already probed so Section 2 fires once per reset.
     const probedSnapshotDeadlinesRef = yield* Ref.make<ReadonlySet<string>>(new Set());
     const scope = yield* Effect.scope;
@@ -153,28 +155,28 @@ export const layer = Layer.effectDiscard(
     const handleProviderSnapshot = Effect.fn("ProviderPoolResetSniper.handleProviderSnapshot")(
       function* (providers: ReadonlyArray<ServerProvider>) {
         const prevAuth = yield* Ref.get(lastAuthStatusRef);
+        const prevAuthState = yield* Ref.get(lastAuthStateRef);
         const prevChecked = yield* Ref.get(lastCheckedAtRef);
-        const prevSeenAuth = yield* Ref.get(seenAuthenticatedRef);
-        const isInitialBootSnapshot = prevAuth.size === 0 && prevSeenAuth.size === 0;
         const nextAuth = new Map(prevAuth);
+        const nextAuthState = new Map(prevAuthState);
         const nextChecked = new Map(prevChecked);
-        const nextSeenAuth = new Set(prevSeenAuth);
         const newlyAuthenticatedIds = new Set<ProviderInstanceId>();
 
         for (const provider of providers) {
           const authSig = `${provider.auth.status}:${provider.auth.email ?? ""}:${provider.auth.type ?? ""}`;
           const oldAuthSig = prevAuth.get(provider.instanceId);
+          const oldStatus = prevAuthState.get(provider.instanceId);
           nextAuth.set(provider.instanceId, authSig);
+          nextAuthState.set(provider.instanceId, provider.auth.status);
           if (provider.auth.status === "authenticated") {
-            if (!isInitialBootSnapshot && !prevSeenAuth.has(provider.instanceId)) {
+            // Only auto-enroll genuine unauthenticated -> authenticated sign-ins, never staggered
+            // boot probes (unknown -> authenticated) or already-authenticated snapshot refreshes.
+            if (oldStatus === "unauthenticated") {
               newlyAuthenticatedIds.add(provider.instanceId);
             }
-            nextSeenAuth.add(provider.instanceId);
             if (oldAuthSig !== undefined && oldAuthSig !== authSig) {
               yield* poolRouter.clearAuthBroken(provider.instanceId).pipe(Effect.ignore);
             }
-          } else {
-            nextSeenAuth.delete(provider.instanceId);
           }
 
           const checkedAt = provider.usageLimits?.checkedAt;
@@ -182,13 +184,29 @@ export const layer = Layer.effectDiscard(
             nextChecked.set(provider.instanceId, checkedAt);
             const parsedChecked = Date.parse(checkedAt);
             if (Number.isFinite(parsedChecked)) {
-              // Conservative probe start estimate (checkedAt is completion time; subtract max 35s
-              // probe latency so an in-flight pre-refusal probe can never look newer than a refusal).
-              const conservativeProbeStartedAtMs = parsedChecked - 35_000;
+              const sniperStart = yield* Ref.modify(sniperProbeStartedAtRef, (current) => {
+                const recorded = current.get(provider.instanceId);
+                if (recorded === undefined) return [undefined, current] as const;
+                if (parsedChecked >= recorded && parsedChecked - recorded <= 90_000) {
+                  const next = new Map(current);
+                  next.delete(provider.instanceId);
+                  return [recorded, next] as const;
+                }
+                if (parsedChecked - recorded > 90_000) {
+                  const next = new Map(current);
+                  next.delete(provider.instanceId);
+                  return [undefined, next] as const;
+                }
+                return [undefined, current] as const;
+              });
+              // Use the exact sniper probe start when known; fall back to conservative latency
+              // subtraction only for unsolicited background reads (5s Claude, 35s Antigravity).
+              const fallbackLatencyMs = provider.driver === "antigravity" ? 35_000 : 5_000;
+              const probeStartedAtMs = sniperStart ?? parsedChecked - fallbackLatencyMs;
               yield* poolRouter
                 .recordUsageObservation({
                   provider,
-                  probeStartedAtMs: conservativeProbeStartedAtMs,
+                  probeStartedAtMs,
                   windows: provider.usageLimits?.windows,
                 })
                 .pipe(Effect.ignore);
@@ -197,8 +215,8 @@ export const layer = Layer.effectDiscard(
         }
 
         yield* Ref.set(lastAuthStatusRef, nextAuth);
+        yield* Ref.set(lastAuthStateRef, nextAuthState);
         yield* Ref.set(lastCheckedAtRef, nextChecked);
-        yield* Ref.set(seenAuthenticatedRef, nextSeenAuth);
         yield* maybeAutoJoin(providers, newlyAuthenticatedIds).pipe(Effect.ignore);
         yield* wakeSniper;
       },
@@ -221,6 +239,12 @@ export const layer = Layer.effectDiscard(
     const runSniperProbeLadder = Effect.fn("ProviderPoolResetSniper.runSniperProbeLadder")(
       function* (instanceId: ProviderInstanceId, identityKey: string, scopeKey: string) {
         for (const delayMs of PROBE_RETRY_LADDER_MS) {
+          const probeStartedAtMs = yield* Clock.currentTimeMillis;
+          yield* Ref.update(sniperProbeStartedAtRef, (current) => {
+            const next = new Map(current);
+            next.set(instanceId, probeStartedAtMs);
+            return next;
+          });
           yield* providerRegistry
             .refreshUsageLimits(instanceId, { fresh: true })
             .pipe(Effect.ignore);
@@ -331,30 +355,84 @@ export const layer = Layer.effectDiscard(
                 (!Number.isFinite(checkedMs) || Date.parse(w.resetsAt) > checkedMs),
             );
             if (exhaustedWindows.length === 0) continue;
-            const blockingResetMs = Math.max(
-              ...exhaustedWindows.map((w) => Date.parse(w.resetsAt!)),
-            );
-            const fireAtMs =
-              blockingResetMs + sniperJitterMs(member.provider.driver, member.identityKey);
-            const probeKey = `${member.instanceId}:${limits.checkedAt}:${blockingResetMs}`;
-            if (nowMs >= fireAtMs) {
-              if (!probedKeys.has(probeKey)) {
-                yield* Ref.update(probedSnapshotDeadlinesRef, (current) => {
-                  const next = new Set(current);
-                  if (next.size > 256) {
-                    const oldest = next.values().next().value;
-                    if (oldest !== undefined) next.delete(oldest);
+            // Compute blocking reset per independent meter scope (e.g. Antigravity gemini vs 3p,
+            // Claude opus/sonnet/fable vs shared 5h/7d) so a 5-day 3p exhaustion never masks a 1h
+            // gemini reset.
+            const scopeScopes: ReadonlyArray<{
+              readonly scopeName: string;
+              readonly matches: (windowId: string) => boolean;
+            }> =
+              member.provider.driver === "antigravity"
+                ? [
+                    {
+                      scopeName: "gemini",
+                      matches: (id) => id.startsWith("gemini-") || !id.startsWith("3p-"),
+                    },
+                    {
+                      scopeName: "3p",
+                      matches: (id) => id.startsWith("3p-") || !id.startsWith("gemini-"),
+                    },
+                  ]
+                : member.provider.driver === "claudeAgent"
+                  ? [
+                      {
+                        scopeName: "claude",
+                        matches: (id) => !/^seven_day_(?:opus|sonnet|fable)/u.test(id),
+                      },
+                      {
+                        scopeName: "opus",
+                        matches: (id) =>
+                          id.includes("opus") || !/^seven_day_(?:sonnet|fable)/u.test(id),
+                      },
+                      {
+                        scopeName: "sonnet",
+                        matches: (id) =>
+                          id.includes("sonnet") || !/^seven_day_(?:opus|fable)/u.test(id),
+                      },
+                      {
+                        scopeName: "fable",
+                        matches: (id) =>
+                          id.includes("fable") || !/^seven_day_(?:opus|sonnet)/u.test(id),
+                      },
+                    ]
+                  : [{ scopeName: "default", matches: () => true }];
+            let triggeredMemberProbe = false;
+            for (const entry of scopeScopes) {
+              const scopedExhausted = exhaustedWindows.filter((w) => entry.matches(w.id));
+              if (scopedExhausted.length === 0) continue;
+              const blockingResetMs = Math.max(
+                ...scopedExhausted.map((w) => Date.parse(w.resetsAt!)),
+              );
+              const fireAtMs =
+                blockingResetMs + sniperJitterMs(member.provider.driver, member.identityKey);
+              const probeKey = `${member.instanceId}:${entry.scopeName}:${limits.checkedAt}:${blockingResetMs}`;
+              if (nowMs >= fireAtMs) {
+                if (!probedKeys.has(probeKey)) {
+                  yield* Ref.update(probedSnapshotDeadlinesRef, (current) => {
+                    const next = new Set(current);
+                    if (next.size > 256) {
+                      const oldest = next.values().next().value;
+                      if (oldest !== undefined) next.delete(oldest);
+                    }
+                    next.add(probeKey);
+                    return next;
+                  });
+                  if (!triggeredMemberProbe) {
+                    triggeredMemberProbe = true;
+                    yield* Ref.update(sniperProbeStartedAtRef, (current) => {
+                      const next = new Map(current);
+                      next.set(member.instanceId, nowMs);
+                      return next;
+                    });
+                    yield* providerRegistry
+                      .refreshUsageLimits(member.instanceId, { fresh: true })
+                      .pipe(Effect.ignore, Effect.forkIn(scope));
+                    wokeAny = true;
                   }
-                  next.add(probeKey);
-                  return next;
-                });
-                yield* providerRegistry
-                  .refreshUsageLimits(member.instanceId, { fresh: true })
-                  .pipe(Effect.ignore, Effect.forkIn(scope));
-                wokeAny = true;
+                }
+              } else if (fireAtMs < nextDeadlineMs) {
+                nextDeadlineMs = fireAtMs;
               }
-            } else if (fireAtMs < nextDeadlineMs) {
-              nextDeadlineMs = fireAtMs;
             }
           }
         }

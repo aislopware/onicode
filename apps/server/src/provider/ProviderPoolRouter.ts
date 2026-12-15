@@ -529,6 +529,9 @@ const makeProviderPoolRouter = Effect.gen(function* () {
 
   const reservationsRef = yield* Ref.make<ReadonlyMap<string, ActiveReservation>>(new Map());
   const canaryByRunIdRef = yield* Ref.make<ReadonlyMap<RunId, BoundCanaryClaim>>(new Map());
+  const freshProbeRequestedAtRef = yield* Ref.make<ReadonlyMap<ProviderInstanceId, number>>(
+    new Map(),
+  );
   const failoverHopsRef = yield* Ref.make<
     ReadonlyMap<ThreadId, ReadonlyArray<RecordedFailoverHop>>
   >(new Map());
@@ -987,12 +990,15 @@ const makeProviderPoolRouter = Effect.gen(function* () {
         input.activeRunsByInstance,
       );
 
-    if (!decision.shouldMove) {
+    const stayOnCurrentOrSpill = Effect.fnUntraced(function* (
+      stayReasonCode: ProviderPoolDecisionReason,
+      suggestBanner: boolean,
+    ) {
       // Even when staying on the current account, if it is `unproven` we MUST still gate through
-      // the single canary slot so multiple idle threads on the same account cannot stampede!
-      if (best.member.instanceId === input.modelSelection.instanceId && best.isCanary) {
+      // the single canary slot (even when another open sibling ranked #1) to prevent stampedes!
+      if (currentCandidate?.isCanary === true) {
         const stayCanaryToken = yield* claimCanaryIfNeeded({
-          identityKey: best.member.identityKey,
+          identityKey: currentCandidate.member.identityKey,
           scope,
           isCanary: true,
           nowMs,
@@ -1000,12 +1006,15 @@ const makeProviderPoolRouter = Effect.gen(function* () {
         if (stayCanaryToken !== null && stayCanaryToken !== undefined) {
           const stayReserved = yield* reserveSlot(
             "pool-next",
-            (counts) => (fitsLiveCap(best, counts) ? { instanceId: best.member.instanceId } : null),
+            (counts) =>
+              fitsLiveCap(currentCandidate, counts)
+                ? { instanceId: currentCandidate.member.instanceId }
+                : null,
             input.activeRunsByInstance,
           );
           if (stayReserved !== null) {
             yield* attachCanaryToReservation(stayReserved.reservationId, {
-              identityKey: best.member.identityKey,
+              identityKey: currentCandidate.member.identityKey,
               scope,
               token: stayCanaryToken,
             });
@@ -1013,16 +1022,16 @@ const makeProviderPoolRouter = Effect.gen(function* () {
               modelSelection: input.modelSelection,
               accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
               switched: false,
-              reasonCode: decision.reasonCode,
-              suggestSnapBackBanner: decision.suggestBanner,
+              reasonCode: stayReasonCode,
+              suggestSnapBackBanner: suggestBanner,
               reservationId: stayReserved.reservationId,
               canaryToken: stayCanaryToken,
               canaryScope: scope,
-              canaryIdentityKey: best.member.identityKey,
+              canaryIdentityKey: currentCandidate.member.identityKey,
             };
           }
           yield* healthTracker.releaseCanary({
-            identityKey: best.member.identityKey,
+            identityKey: currentCandidate.member.identityKey,
             scope,
             token: stayCanaryToken,
           });
@@ -1047,9 +1056,13 @@ const makeProviderPoolRouter = Effect.gen(function* () {
         modelSelection: input.modelSelection,
         accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
         switched: false,
-        reasonCode: decision.reasonCode,
-        suggestSnapBackBanner: decision.suggestBanner,
+        reasonCode: stayReasonCode,
+        suggestSnapBackBanner: suggestBanner,
       };
+    });
+
+    if (!decision.shouldMove) {
+      return yield* stayOnCurrentOrSpill(decision.reasonCode, decision.suggestBanner);
     }
 
     const canaryToken = yield* claimCanaryIfNeeded({
@@ -1059,15 +1072,10 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       nowMs,
     });
     if (canaryToken === null) {
-      // Single canary already busy: keep current if usable, else pick next non-canary candidate.
+      // Single canary already busy: keep current if usable (still canary-gated if unproven!),
+      // else pick next non-canary candidate.
       if (!currentUnusable) {
-        return {
-          modelSelection: input.modelSelection,
-          accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
-          switched: false,
-          reasonCode: "warm_cache_kept",
-          suggestSnapBackBanner: false,
-        };
+        return yield* stayOnCurrentOrSpill("warm_cache_kept", false);
       }
       const reservedFallback = yield* reserveFirstNonCanary();
       if (reservedFallback === null) {
@@ -1108,13 +1116,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
         });
       }
       if (!currentUnusable) {
-        return {
-          modelSelection: input.modelSelection,
-          accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
-          switched: false,
-          reasonCode: "warm_cache_kept",
-          suggestSnapBackBanner: false,
-        };
+        return yield* stayOnCurrentOrSpill("warm_cache_kept", false);
       }
       const reservedFallback = yield* reserveFirstNonCanary(best.member.instanceId);
       if (reservedFallback === null) {
@@ -1491,13 +1493,30 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       return null;
     }
 
-    // Unconfirmed throttle/unknown 429s only fail over once PoolHealthTracker escalated to `quota_soft` / `closed`.
+    // Inspect current account health & mark BEFORE evaluating throttle guard so a waiting thread
+    // whose `quota_soft` expired back to `open` (or reached `unproven`) can recover cleanly!
+    const currentIdentity = currentProvider
+      ? providerAccountIdentityKey(currentProvider)
+      : undefined;
+    const currentHealth = currentIdentity ? healthByIdentity.get(currentIdentity) : undefined;
+    const currentMark = currentIdentity
+      ? yield* healthTracker.getMark(currentIdentity, scope)
+      : undefined;
+    const recoveredMarkSinceFailure =
+      currentHealth?.state === "open" &&
+      currentMark !== undefined &&
+      currentMark.epoch > 0 &&
+      (input.failedRunCompletedAtMs === undefined ||
+        currentMark.updatedAtMs > input.failedRunCompletedAtMs);
+
+    // Unconfirmed throttle/unknown 429s only fail over once PoolHealthTracker escalated to
+    // `quota_soft`/`closed` (or after that closed mark recovered/progressed to `unproven`).
     if (effectiveFailureKind === "throttle" || effectiveFailureKind === "unknown_limit") {
-      const currentIdentity = currentProvider
-        ? providerAccountIdentityKey(currentProvider)
-        : undefined;
-      const currentHealth = currentIdentity ? healthByIdentity.get(currentIdentity) : undefined;
-      if (currentHealth?.state !== "closed") {
+      const progressedOrClosed =
+        currentHealth?.state === "closed" ||
+        currentHealth?.state === "unproven" ||
+        recoveredMarkSinceFailure;
+      if (!progressedOrClosed) {
         return null;
       }
     }
@@ -1530,9 +1549,6 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       effectiveFailureKind === "unknown_limit";
     let sameInstanceEligible = false;
     if (input.allowSameInstance && isQuotaLikeFailure && currentProvider !== undefined) {
-      const currentIdentity = providerAccountIdentityKey(currentProvider);
-      const currentHealth = healthByIdentity.get(currentIdentity);
-      const currentMark = yield* healthTracker.getMark(currentIdentity, scope);
       const currentHeadroom = providerHeadroom(
         currentProvider,
         nowMs,
@@ -1540,14 +1556,8 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       );
       const isUnprovenReady =
         currentHealth?.state === "unproven" && currentHealth.canaryInFlight !== true;
-      const recoveredMarkSinceFailure =
-        currentHealth?.state === "open" &&
-        currentMark !== undefined &&
-        currentMark.epoch > 0 &&
-        (input.failedRunCompletedAtMs === undefined ||
-          currentMark.updatedAtMs > input.failedRunCompletedAtMs);
       const freshOpenSnapshotSinceFailure =
-        currentHealth === undefined &&
+        currentMark === undefined &&
         !currentHeadroom.exhausted &&
         (input.failedRunCompletedAtMs === undefined ||
           (currentHeadroom.checkedAtMs != null &&
@@ -1730,13 +1740,52 @@ const makeProviderPoolRouter = Effect.gen(function* () {
             return [existing, next] as const;
           })
         : undefined;
+    const isQuotaLikeKind =
+      input.kind === "quota_hard" || input.kind === "throttle" || input.kind === "unknown_limit";
     if (boundCanary !== undefined) {
+      if (isQuotaLikeKind) {
+        // Quota/throttle canary failure: preserve failCanary's 1m->2m->4m->8m->15m backoff
+        // without calling `healthTracker.recordFailure` (which would overwrite `untilMs` to 30m-60m).
+        yield* healthTracker
+          .failCanary({
+            identityKey: boundCanary.identityKey,
+            scope: boundCanary.scope,
+            token: boundCanary.token,
+            resetAtMs: input.resetAtMs,
+          })
+          .pipe(Effect.ignore);
+        const updatedMark = yield* healthTracker.getMark(
+          boundCanary.identityKey,
+          boundCanary.scope,
+        );
+        const nowMs = yield* Clock.currentTimeMillis;
+        const probeStartedAtMs = Math.max(nowMs, (updatedMark?.markedAtMs ?? nowMs) + 1);
+        yield* Ref.update(freshProbeRequestedAtRef, (current) => {
+          const next = new Map(current);
+          next.set(input.instanceId, probeStartedAtMs);
+          return next;
+        });
+        yield* providerRegistry
+          .refreshUsageLimits(input.instanceId, { fresh: true })
+          .pipe(Effect.ignore, Effect.forkIn(routerScope));
+        yield* kickRecovery();
+        if (updatedMark !== undefined) {
+          return {
+            mark: updatedMark,
+            shouldFailover: true,
+            requestImmediateProbe: true,
+            driverWideOutage: false,
+          };
+        }
+        return null;
+      }
+      // Non-quota failure on a canary (`auth_broken`, `provider_5xx`, `spawn_crash`, `model_unavailable`):
+      // release the quota canary slot instead of closing the quota scope, then record the real error.
       yield* healthTracker
-        .failCanary({
+        .releaseCanary({
           identityKey: boundCanary.identityKey,
           scope: boundCanary.scope,
           token: boundCanary.token,
-          resetAtMs: input.resetAtMs,
         })
         .pipe(Effect.ignore);
     }
@@ -1755,6 +1804,13 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       model: input.model,
     });
     if (result.requestImmediateProbe) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      const probeStartedAtMs = Math.max(nowMs, result.mark.markedAtMs + 1);
+      yield* Ref.update(freshProbeRequestedAtRef, (current) => {
+        const next = new Map(current);
+        next.set(input.instanceId, probeStartedAtMs);
+        return next;
+      });
       yield* providerRegistry
         .refreshUsageLimits(input.instanceId, { fresh: true })
         .pipe(Effect.ignore, Effect.forkIn(routerScope));
@@ -1800,6 +1856,30 @@ const makeProviderPoolRouter = Effect.gen(function* () {
   )(function* ({ provider, probeStartedAtMs, windows }) {
     const allWindows = windows ?? provider.usageLimits?.windows ?? [];
     if (allWindows.length === 0) return;
+    const checkedMs = provider.usageLimits?.checkedAt
+      ? Date.parse(provider.usageLimits.checkedAt)
+      : NaN;
+    // If an immediate post-failure probe was requested for this instance and this reading landed
+    // within 90s after that request, honor the real post-mark probe start timestamp.
+    const requestedFreshAt = yield* Ref.modify(freshProbeRequestedAtRef, (current) => {
+      const recorded = current.get(provider.instanceId);
+      if (recorded === undefined) return [undefined, current] as const;
+      if (Number.isFinite(checkedMs) && checkedMs >= recorded && checkedMs - recorded <= 90_000) {
+        const next = new Map(current);
+        next.delete(provider.instanceId);
+        return [recorded, next] as const;
+      }
+      if (Number.isFinite(checkedMs) && checkedMs - recorded > 90_000) {
+        const next = new Map(current);
+        next.delete(provider.instanceId);
+        return [undefined, next] as const;
+      }
+      return [undefined, current] as const;
+    });
+    const effectiveProbeStartedAtMs =
+      requestedFreshAt !== undefined
+        ? Math.max(probeStartedAtMs, requestedFreshAt)
+        : probeStartedAtMs;
     const identityKey = providerAccountIdentityKey(provider);
     let anyChanged = false;
     for (const scope of scopesForProvider(provider)) {
@@ -1808,7 +1888,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       const changed = yield* healthTracker.recordUsageObservation({
         identityKey,
         scope,
-        probeStartedAtMs,
+        probeStartedAtMs: effectiveProbeStartedAtMs,
         windows: scoped,
       });
       if (changed) anyChanged = true;

@@ -48,7 +48,11 @@ export function classifyPoolFailureSignal(
     return null;
   }
 
-  if (failure.verificationUrl !== undefined || AUTH_FAILURE_PATTERN.test(combined)) {
+  if (
+    failure.class === "permission_error" ||
+    failure.verificationUrl !== undefined ||
+    AUTH_FAILURE_PATTERN.test(combined)
+  ) {
     return "auth_broken";
   }
 

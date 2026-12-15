@@ -205,9 +205,9 @@ const makeSweep = Effect.gen(function* () {
                   createdRunEvent?.event.type === "run.created"
                     ? createdRunEvent.event.payload?.id
                     : undefined;
-                // Bind reservation to the created run so it stays held until terminal (fixes D2).
+                // Bind reservation to a freshly created run; release on replay/no-op.
                 const bindOrRelease =
-                  createdRunId !== undefined
+                  createdRunId !== undefined && !result.replayed
                     ? poolRouter.bindReservationToRun(target.reservationId, createdRunId)
                     : poolRouter.releaseReservation(target.reservationId);
                 return bindOrRelease.pipe(

@@ -7277,7 +7277,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               visitedInstanceIds.push(ProviderInstanceId.make(chainEntry.provider_instance_id));
             }
             if (chainEntry.failover_of) {
-              hopsSoFar += 1;
+              const parentEntry = runById.get(chainEntry.failover_of);
+              if (
+                parentEntry !== undefined &&
+                parentEntry.provider_instance_id !== chainEntry.provider_instance_id
+              ) {
+                hopsSoFar += 1;
+              }
               cursorId = chainEntry.failover_of;
             } else {
               cursorId = null;

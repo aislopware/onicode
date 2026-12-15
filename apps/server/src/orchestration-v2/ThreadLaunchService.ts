@@ -1905,10 +1905,14 @@ const make = Effect.gen(function* () {
           )("Initial message was accepted without a durable run.");
         }
         if (routedLaunch?.reservationId && Option.isSome(poolRouterOption)) {
-          reservationBound = true;
-          yield* poolRouterOption.value
-            .bindReservationToRun(routedLaunch.reservationId, runId)
-            .pipe(Effect.ignore);
+          if (accepted.replayed === true || messageWasAlreadyAccepted) {
+            yield* releaseLaunchReservationIfUnbound();
+          } else {
+            reservationBound = true;
+            yield* poolRouterOption.value
+              .bindReservationToRun(routedLaunch.reservationId, runId)
+              .pipe(Effect.ignore);
+          }
         }
       } else {
         yield* releaseLaunchReservationIfUnbound();

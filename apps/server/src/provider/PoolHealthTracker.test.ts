@@ -293,6 +293,27 @@ describe("PoolHealthTracker", () => {
     ).toBe("auth_broken");
     expect(
       classifyPoolFailureSignal({
+        class: "permission_error",
+        code: "-32000",
+        message: "Authentication required",
+      }),
+    ).toBe("auth_broken");
+    expect(
+      classifyPoolFailureSignal({
+        class: "permission_error",
+        code: null,
+        message: "Sign in to Antigravity in Settings before you continue.",
+      }),
+    ).toBe("auth_broken");
+    expect(
+      classifyPoolFailureSignal({
+        class: "permission_error",
+        code: "VALIDATION_REQUIRED",
+        message: "Account validation required before continuing.",
+      }),
+    ).toBe("auth_broken");
+    expect(
+      classifyPoolFailureSignal({
         class: "provider_error",
         code: null,
         message: "Account requires verification.",

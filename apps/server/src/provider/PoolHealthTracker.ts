@@ -669,7 +669,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
           const strikes = prev.strikes + 1;
           const expBackoffMs = Math.min(
             CANARY_BACKOFF_MAX_MS,
-            CANARY_BACKOFF_MIN_MS * 2 ** Math.min(4, Math.max(0, strikes - 1)),
+            CANARY_BACKOFF_MIN_MS * 2 ** Math.min(4, Math.max(0, strikes - 2)),
           );
           const nextRecord: PoolHealthMarkRecord = {
             ...prev,

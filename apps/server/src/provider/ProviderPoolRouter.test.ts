@@ -1063,4 +1063,213 @@ describe("ProviderPoolRouter", () => {
         }).pipe(Effect.provide(makeTestLayer({ providers })));
       }),
   );
+
+  it.effect(
+    "gates staying on an unproven current account through the single canary slot even when an open sibling ranks #1",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(TEST_NOW_MS);
+        // agyA has a stale 100% snapshot and is unproven; open sibling agyB has 10% usage so B ranks #1.
+        const agyA = makeProvider({
+          instanceId: "antigravity",
+          driver: "antigravity",
+          email: "unproven-a@gmail.com",
+          authType: "oauth-personal",
+          usedPercent: 100,
+        });
+        const agyB = makeProvider({
+          instanceId: "antigravity-2",
+          driver: "antigravity",
+          email: "open-b@gmail.com",
+          authType: "oauth-personal",
+          usedPercent: 10,
+        });
+        yield* Effect.gen(function* () {
+          const router = yield* ProviderPoolRouter.ProviderPoolRouter;
+          const healthTracker = yield* PoolHealthTrackerModule.PoolHealthTracker;
+          yield* healthTracker.recordFailure({
+            identityKey: providerAccountIdentityKey(agyA),
+            scope: "gemini",
+            driver: ProviderDriverKind.make("antigravity"),
+            kind: "quota_hard",
+            resetAtMs: TEST_NOW_MS + 10_000,
+            nowMs: TEST_NOW_MS,
+          });
+          yield* healthTracker.transitionToUnproven({
+            identityKey: providerAccountIdentityKey(agyA),
+            scope: "gemini",
+            nowMs: TEST_NOW_MS + 20_000,
+          });
+          const t1 = yield* router.selectForNextTurn({
+            threadId: ThreadId.make("thread-unproven-stay-1"),
+            modelSelection: { instanceId: agyA.instanceId, model: "gemini-4-neon" },
+            accountRouting: { mode: "auto", poolId: IMPLICIT_ANTIGRAVITY_POOL_ID },
+            lastTurnCompletedAtMs: TEST_NOW_MS,
+          });
+          expect(t1.switched).toBe(false);
+          expect(t1.canaryToken).toBeDefined();
+          expect(t1.reservationId).toBeDefined();
+
+          // Second idle thread on unproven agyA MUST spill to open sibling agyB instead of stampeding!
+          const t2 = yield* router.selectForNextTurn({
+            threadId: ThreadId.make("thread-unproven-stay-2"),
+            modelSelection: { instanceId: agyA.instanceId, model: "gemini-4-neon" },
+            accountRouting: { mode: "auto", poolId: IMPLICIT_ANTIGRAVITY_POOL_ID },
+            lastTurnCompletedAtMs: TEST_NOW_MS,
+          });
+          expect(t2.switched).toBe(true);
+          expect(t2.modelSelection.instanceId).toBe(agyB.instanceId);
+        }).pipe(Effect.provide(makeTestLayer({ providers: [agyA, agyB] })));
+      }),
+  );
+
+  it.effect(
+    "preserves 1m canary backoff on quota failures, releases canary on non-quota failures, and recovers expired quota_soft throttle threads",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(TEST_NOW_MS);
+        const agyA = makeProvider({
+          instanceId: "antigravity",
+          driver: "antigravity",
+          email: "canary-a@gmail.com",
+          authType: "oauth-personal",
+          usedPercent: 10,
+        });
+        const agyB = makeProvider({
+          instanceId: "antigravity-2",
+          driver: "antigravity",
+          email: "canary-b@gmail.com",
+          authType: "oauth-personal",
+          usedPercent: 40,
+        });
+        yield* Effect.gen(function* () {
+          const router = yield* ProviderPoolRouter.ProviderPoolRouter;
+          const healthTracker = yield* PoolHealthTrackerModule.PoolHealthTracker;
+          const keyA = providerAccountIdentityKey(agyA);
+
+          // 1. Make agyA unproven and bind a canary to run1.
+          yield* healthTracker.recordFailure({
+            identityKey: keyA,
+            scope: "gemini",
+            driver: ProviderDriverKind.make("antigravity"),
+            kind: "quota_hard",
+            resetAtMs: TEST_NOW_MS + 10_000,
+            nowMs: TEST_NOW_MS,
+          });
+          yield* healthTracker.transitionToUnproven({
+            identityKey: keyA,
+            scope: "gemini",
+            nowMs: TEST_NOW_MS + 15_000,
+          });
+          yield* TestClock.adjust("20 seconds");
+          const launch1 = yield* router.selectForNewThread({
+            modelSelection: { instanceId: agyA.instanceId, model: "gemini-4-neon" },
+            willRunImmediately: true,
+          });
+          expect(launch1?.reservationId).toBeDefined();
+          const run1 = RunId.make("run:canary-5xx");
+          yield* router.bindReservationToRun(launch1!.reservationId!, run1);
+
+          // Non-quota 5xx failure on canary MUST release canary (stay unproven) and NOT close quota_hard!
+          yield* router.recordFailure({
+            instanceId: agyA.instanceId,
+            model: "gemini-4-neon",
+            kind: "provider_5xx",
+            runId: run1,
+          });
+          const markAfter5xx = yield* healthTracker.getMark(keyA, "gemini");
+          expect(markAfter5xx?.state).toBe("unproven");
+
+          // Quota failure on next canary MUST preserve 1m backoff (not overwrite with 30m)!
+          const launch2 = yield* router.selectForNewThread({
+            modelSelection: { instanceId: agyA.instanceId, model: "gemini-4-neon" },
+            willRunImmediately: true,
+          });
+          const run2 = RunId.make("run:canary-quota");
+          yield* router.bindReservationToRun(launch2!.reservationId!, run2);
+          yield* router.recordFailure({
+            instanceId: agyA.instanceId,
+            model: "gemini-4-neon",
+            kind: "quota_hard",
+            runId: run2,
+          });
+          const markAfterQuota = yield* healthTracker.getMark(keyA, "gemini");
+          expect(markAfterQuota?.state).toBe("closed");
+          expect((markAfterQuota?.untilMs ?? 0) - (markAfterQuota?.markedAtMs ?? 0)).toBe(60_000);
+
+          // 2. Throttle escalated to quota_soft that later expires to open MUST allow recovery!
+          const keyB = providerAccountIdentityKey(agyB);
+          const throttleBaseMs = TEST_NOW_MS + 20_000;
+          yield* healthTracker.recordFailure({
+            identityKey: keyB,
+            scope: "gemini",
+            driver: ProviderDriverKind.make("antigravity"),
+            kind: "throttle",
+            activeRuns: 1,
+            nowMs: throttleBaseMs,
+          });
+          yield* healthTracker.recordFailure({
+            identityKey: keyB,
+            scope: "gemini",
+            driver: ProviderDriverKind.make("antigravity"),
+            kind: "throttle",
+            activeRuns: 1,
+            nowMs: throttleBaseMs + 5_000,
+          });
+          // Reopen quota_soft via expireMarkToOpen (epoch increments) — selectFailoverTarget MUST
+          // allow same-account recovery on agyB instead of stranding on the throttle guard!
+          yield* healthTracker.expireMarkToOpen({
+            identityKey: keyB,
+            scope: "gemini",
+            nowMs: throttleBaseMs + 20 * 60_000,
+          });
+          const recovered = yield* router.selectFailoverTarget({
+            threadId: ThreadId.make("thread-throttle-expired"),
+            currentSelection: { instanceId: agyB.instanceId, model: "gemini-4-neon" },
+            accountRouting: { mode: "auto", poolId: IMPLICIT_ANTIGRAVITY_POOL_ID },
+            failureKind: "throttle",
+            allowSameInstance: true,
+            failedRunCompletedAtMs: throttleBaseMs + 5_000,
+          });
+          expect(recovered?.targetInstanceId).toBe(agyB.instanceId);
+          expect(recovered?.sameAccountResume).toBe(true);
+
+          // 3. Immediate post-failure probe (landing 2s after Strike 1 throttle) refutes Strike 1
+          // even if a passive caller passes a conservative `checkedAt - 35_000` estimate!
+          yield* router.recordFailure({
+            instanceId: agyB.instanceId,
+            model: "gemini-4-neon",
+            kind: "throttle",
+            activeRuns: 3,
+          });
+          const postProbeMs = DateTime.toEpochMillis(yield* DateTime.now) + 2_000;
+          yield* router.recordUsageObservation({
+            provider: {
+              ...agyB,
+              usageLimits: {
+                checkedAt: DateTime.formatIso(DateTime.makeUnsafe(postProbeMs)),
+                windows: [
+                  {
+                    id: "gemini-5h",
+                    kind: "session",
+                    label: "5-hour",
+                    usedPercent: 35,
+                  },
+                ],
+              },
+            },
+            probeStartedAtMs: postProbeMs - 35_000,
+          });
+          const afterRefute = yield* healthTracker.getMark(keyB, "gemini");
+          expect(afterRefute?.strikes).toBe(0);
+          expect(afterRefute?.state).toBe("open");
+        }).pipe(
+          Effect.provide(
+            makeTestLayer({
+              providers: [agyA, agyB],
+            }),
+          ),
+        );
+      }),
+  );
 });
