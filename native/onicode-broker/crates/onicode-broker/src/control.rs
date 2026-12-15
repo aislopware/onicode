@@ -808,7 +808,7 @@ async fn dispatch(
             );
 
             let uri = format!(
-                "onicode://broker-pair?id={broker_id_hex}&sig={ed_pk_b64}&kem={kem_pk_b64}&challenge={challenge_b64}&mode={}",
+                "onicode://broker-pair?id={broker_id_hex}&sig={ed_pk_b64}&kem={kem_pk_b64}&challenge={challenge_b64}&mode={}&pid={pairing_id}",
                 rt.mode.as_str()
             );
             Ok(json!({
@@ -849,6 +849,12 @@ async fn dispatch(
             let session = pairings.get_mut(pairing_id).ok_or_else(|| {
                 BrokerError::LeaseExpired("pairing session expired or unknown".into())
             })?;
+            if session.submitted.is_some() {
+                return Err(BrokerError::InvalidRequest(
+                    "pairing session already has a submitted registration; start a new pairing session"
+                        .into(),
+                ));
+            }
             let reg = verify_signed_pairing_registration(&broker_id, &session.challenge, &signed)?;
             verify_fresh_timestamp(reg.signed_at, now, "pairing registration")?;
 
@@ -878,6 +884,32 @@ async fn dispatch(
             }))
         }
 
+        "approver.pair_inspect" => {
+            let now = now_unix_secs();
+            let pairing_id = params["pairingId"]
+                .as_str()
+                .ok_or_else(|| BrokerError::InvalidRequest("missing pairingId".into()))?;
+            let mut pairings = rt.pairings.lock().await;
+            pairings.retain(|_, s| s.expires_at > now);
+            let session = pairings.get(pairing_id).ok_or_else(|| {
+                BrokerError::LeaseExpired("pairing session expired or unknown".into())
+            })?;
+            // SECURITY: NEVER return `sas` here either — only non-secret device label & key ID
+            // so an existing paired approver can bind its Touch ID authorization to the submitted key.
+            match &session.submitted {
+                Some(sub) => Ok(json!({
+                    "pairingId": pairing_id,
+                    "hasSubmitted": true,
+                    "apprKeyIdB64": B64URL.encode(&sub.appr_key_id),
+                    "deviceLabel": sub.device_label,
+                })),
+                None => Ok(json!({
+                    "pairingId": pairing_id,
+                    "hasSubmitted": false,
+                })),
+            }
+        }
+
         "approver.pair_confirm" => {
             let now = now_unix_secs();
             let pairing_id = params["pairingId"]
@@ -888,6 +920,23 @@ async fn dispatch(
                 .ok_or_else(|| BrokerError::InvalidRequest("missing sas".into()))?
                 .trim();
             let signed_auth_b64 = params.get("signedAuthB64").and_then(|v| v.as_str());
+
+            // Peek submitted registration metadata first so we fail fast on missing/unsubmitted
+            // sessions without burning an authorizing approver's counter and can bind `authorize_pairing`
+            // cryptographically to `(pairingId, apprKeyIdB64, supplied_sas)`.
+            let expected_appr_key_id_b64 = {
+                let mut pairings = rt.pairings.lock().await;
+                pairings.retain(|_, s| s.expires_at > now);
+                let session = pairings.get(pairing_id).ok_or_else(|| {
+                    BrokerError::LeaseExpired("pairing session expired or unknown".into())
+                })?;
+                let sub = session.submitted.as_ref().ok_or_else(|| {
+                    BrokerError::InvalidRequest(
+                        "approver has not submitted registration yet".into(),
+                    )
+                })?;
+                B64URL.encode(&sub.appr_key_id)
+            };
 
             let active_approvers = {
                 let store = rt.store.lock().await;
@@ -900,8 +949,8 @@ async fn dispatch(
 
             // Authorization gate BEFORE confirming pairing:
             // - Isolated mode (Tier B): ALWAYS requires root (`sudo onicode-broker pair --confirm-pairing-id ... --sas ...`)
-            //   OR (when >= 1 approver already paired) a biometric `SignedAdminAction` (`action = "authorize_pairing"`, `target = pairing_id`)
-            //   from an already-paired approver.
+            //   OR (when >= 1 approver already paired) a biometric `SignedAdminAction` (`action = "authorize_pairing"`,
+            //   `target = "<pairingId>:<apprKeyIdB64>:<sas>"`) from an already-paired approver.
             // - Managed mode (Tier A): first approver pairs out-of-the-box via SAS; adding subsequent approvers
             //   requires root OR a biometric `SignedAdminAction` (`action = "authorize_pairing"`) from an existing approver.
             let mut authorized_by_existing_approver = false;
@@ -933,9 +982,13 @@ async fn dispatch(
                 let verified =
                     verify_signed_admin_action(&sig_vk, &rev_vk, &store.broker_id, &signed)?;
                 verify_fresh_timestamp(verified.signed_at, now, "authorize_pairing")?;
-                if verified.action != "authorize_pairing" || verified.target.trim() != pairing_id {
+                let expected_bound_target =
+                    format!("{pairing_id}:{expected_appr_key_id_b64}:{supplied_sas}");
+                if verified.action != "authorize_pairing"
+                    || verified.target.trim() != expected_bound_target
+                {
                     return Err(BrokerError::Unauthorized(
-                        "signedAuthB64 does not authorize this pairingId".into(),
+                        "signedAuthB64 does not authorize this pairing registration and SAS".into(),
                     ));
                 }
                 store.advance_approver_counter(&verified.appr_key_id, verified.counter)?;
@@ -948,7 +1001,7 @@ async fn dispatch(
                 BrokerMode::Dev => false,
             };
             if needs_elevated_auth && peer_uid != 0 && !authorized_by_existing_approver {
-                return Err(BrokerError::Unauthorized(
+                return Err(BrokerError::AuthorizationRequired(
                     "confirming pairing requires root (`sudo onicode-broker pair --confirm-pairing-id <id> --sas <sas>`) or biometric authorization from an existing paired approver".into(),
                 ));
             }
@@ -973,12 +1026,12 @@ async fn dispatch(
                     session.failed_attempts = session.failed_attempts.saturating_add(1);
                     if session.failed_attempts >= MAX_SAS_ATTEMPTS {
                         pairings.remove(pairing_id);
-                        return Err(BrokerError::Unauthorized(
+                        return Err(BrokerError::SasMismatch(
                             "pairing session cancelled after 3 failed SAS verification attempts"
                                 .into(),
                         ));
                     }
-                    return Err(BrokerError::Unauthorized(
+                    return Err(BrokerError::SasMismatch(
                         "6-digit SAS verification code mismatch".into(),
                     ));
                 }
@@ -1001,7 +1054,7 @@ async fn dispatch(
                     BrokerMode::Dev => false,
                 };
                 if still_needs_elevated && peer_uid != 0 && !authorized_by_existing_approver {
-                    return Err(BrokerError::Unauthorized(
+                    return Err(BrokerError::AuthorizationRequired(
                         "an approver is already enrolled; additional enrollment requires root or biometric authorization from an existing paired approver".into(),
                     ));
                 }
@@ -1378,17 +1431,13 @@ async fn dispatch(
                                 .and_then(|s| s.as_str())
                                 .and_then(uuid_or_hex_to_16_bytes);
                             let vault = if org_id.is_some() { 1 } else { 0 };
-                            let fields: Vec<FieldRef> = if field_names.is_empty() {
-                                vec![FieldRef {
-                                    kind: 3,
-                                    name: item_label.clone(),
-                                }]
-                            } else {
-                                field_names
-                                    .into_iter()
-                                    .map(|name| FieldRef { kind: 3, name })
-                                    .collect()
-                            };
+                            // Preserve empty fields when the caller did not name explicit fields;
+                            // never fabricate a bogus field named after `item_label`, which would
+                            // reject real Bitwarden fields like `password` during approver sealing.
+                            let fields: Vec<FieldRef> = field_names
+                                .into_iter()
+                                .map(|name| FieldRef { kind: 3, name })
+                                .collect();
                             out.push(ItemReq {
                                 vault,
                                 org_id,
@@ -1411,14 +1460,25 @@ async fn dispatch(
                     .as_str()
                     .and_then(uuid_or_hex_to_16_bytes)
                     .unwrap_or_else(|| vec![0u8; 16]);
+                let top_level_fields: Vec<FieldRef> = params
+                    .get("fields")
+                    .and_then(|f| f.as_array())
+                    .map(|fs| {
+                        fs.iter()
+                            .filter_map(|s| {
+                                s.as_str().map(|name| FieldRef {
+                                    kind: 3,
+                                    name: name.to_string(),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 vec![ItemReq {
                     vault: 0,
                     org_id: None,
                     cipher_id,
-                    fields: vec![FieldRef {
-                        kind: 3,
-                        name: item_label.clone(),
-                    }],
+                    fields: top_level_fields,
                 }]
             };
 
@@ -2386,7 +2446,11 @@ async fn dispatch(
                         let store = rt.store.lock().await;
                         store.revoke_standing_grant(target)?
                     };
-                    json!({ "action": "revoke_grant", "revoked": active || standing })
+                    json!({
+                        "action": "revoke_grant",
+                        "grantId": target,
+                        "revoked": active || standing,
+                    })
                 }
                 "revoke_approver" => {
                     let target = verified.target.trim();
@@ -2741,19 +2805,44 @@ mod tests {
             reg_cbor,
             ecdsa_sig: reg_sig.to_vec(),
         };
+        let signed_reg_b64 = B64URL.encode(encode_canonical(&signed_reg).unwrap());
         let sub = dispatch(
             &rt,
             uid,
             "approver.pair_submit",
             json!({
                 "pairingId": pairing_id,
-                "signedRegistrationB64": B64URL.encode(encode_canonical(&signed_reg).unwrap()),
+                "signedRegistrationB64": signed_reg_b64,
             }),
         )
         .await
         .unwrap();
         // SECURITY: `approver.pair_submit` must NEVER leak `sas` back to P_user!
         assert!(sub.get("sas").is_none());
+
+        // Duplicate `pair_submit` for the same session must be rejected (no silent overwrite).
+        assert!(
+            dispatch(
+                &rt,
+                uid,
+                "approver.pair_submit",
+                json!({ "pairingId": pairing_id, "signedRegistrationB64": signed_reg_b64 })
+            )
+            .await
+            .is_err()
+        );
+
+        // `approver.pair_inspect` exposes deviceLabel & apprKeyIdB64 without leaking `sas`.
+        let inspect = dispatch(
+            &rt,
+            uid,
+            "approver.pair_inspect",
+            json!({ "pairingId": pairing_id }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(inspect["hasSubmitted"], true);
+        assert!(inspect.get("sas").is_none());
 
         // Compute the SAS out-of-band on the hardware approver side (just like Approver.app / Mobile).
         let broker_ed_pk: [u8; 32] = B64URL
@@ -2768,30 +2857,28 @@ mod tests {
             .unwrap();
         let sas = compute_pairing_sas(&broker_ed_pk, &broker_kem_pk, &appr_pk_sec1, &challenge);
 
-        // Non-root confirm in Isolated mode MUST fail!
+        // Non-root confirm in Isolated mode MUST fail with `authorization_required`!
         if uid != 0 {
-            assert!(
-                dispatch(
-                    &rt,
-                    uid,
-                    "approver.pair_confirm",
-                    json!({ "pairingId": pairing_id, "sas": sas })
-                )
-                .await
-                .is_err()
-            );
-        }
-        // Wrong SAS as root rejected (up to 3 attempts):
-        assert!(
-            dispatch(
+            let auth_err = dispatch(
                 &rt,
-                0,
+                uid,
                 "approver.pair_confirm",
-                json!({ "pairingId": pairing_id, "sas": "000-000" })
+                json!({ "pairingId": pairing_id, "sas": sas }),
             )
             .await
-            .is_err()
-        );
+            .unwrap_err();
+            assert_eq!(auth_err.code(), "authorization_required");
+        }
+        // Wrong SAS as root rejected with distinct `sas_mismatch` error code:
+        let sas_err = dispatch(
+            &rt,
+            0,
+            "approver.pair_confirm",
+            json!({ "pairingId": pairing_id, "sas": "000-000" }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(sas_err.code(), "sas_mismatch");
         // Correct SAS as root pairs approver:
         let conf = dispatch(
             &rt,

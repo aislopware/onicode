@@ -256,17 +256,33 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
         ["providerKind", "outcome"],
         "categorical_bar",
       ),
+    ],
+  },
+  {
+    title: `${DASHBOARD_TITLE}: Providers, Browser & Storage`,
+    widgets: [
       widget(
         "Vault broker lifecycle",
         FeatureMetrics.vaultBrokerLifecycle,
         ["mode", "event"],
         "categorical_bar",
       ),
-    ],
-  },
-  {
-    title: `${DASHBOARD_TITLE}: Providers, Browser & Storage`,
-    widgets: [
+      widget(
+        "Vault broker operations",
+        FeatureMetrics.vaultBrokerOperations,
+        ["op", "outcome", "mode"],
+        "categorical_bar",
+      ),
+      widget(
+        "Vault broker approvals",
+        FeatureMetrics.vaultBrokerApprovals,
+        ["surface", "verdict", "outcome"],
+        "categorical_bar",
+      ),
+      widget("Vault broker sealed fetch latency", FeatureMetrics.vaultBrokerFetchDuration, [
+        "outcome",
+        "scrubbed",
+      ]),
       widget(
         "Device Farm leases",
         FeatureMetrics.deviceFarmLeases,

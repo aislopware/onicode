@@ -796,6 +796,51 @@ export const vaultBrokerLifecycle = counter(
   },
 );
 
+export const vaultBrokerOperations = counter(
+  "vault_broker.operation",
+  "Zero-exposure broker and local approver RPC outcomes by operation and mode.",
+  {
+    op: [
+      "status",
+      "pair_start",
+      "pair_submit",
+      "pair_confirm",
+      "approver_pair",
+      "approver_sync",
+      "publish_catalog",
+      "list_grants",
+      "revoke_grant",
+      "revoke_all",
+      "overnight_pass",
+      "shred_pass",
+      "admin_action",
+      "fetch_sealed",
+    ],
+    outcome: ["ok", "denied", "unavailable", "failed"],
+    mode: ["isolated", "managed", "dev", "unavailable"],
+  },
+);
+
+export const vaultBrokerApprovals = counter(
+  "vault_broker.approval",
+  "Zero-exposure lease approval decisions by surface, verdict, and outcome.",
+  {
+    surface: ["desktop_touch_id", "mobile_biometric", "deferred"],
+    verdict: ["approve", "decline"],
+    outcome: ["granted", "declined", "cancelled", "failed"],
+  },
+);
+
+export const vaultBrokerFetchDuration = distribution(
+  "vault_broker.fetch.duration",
+  "millisecond",
+  "Latency of zero-exposure broker sealed HTTP requests.",
+  {
+    outcome: ["ok", "denied", "unavailable", "failed"],
+    scrubbed: "boolean",
+  },
+);
+
 export const antigravitySteerNow = counter(
   "antigravity.steer_now",
   "Outcomes of Send now actions on waiting Antigravity steers.",
@@ -1110,6 +1155,9 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   profileSyncCoverage,
   vaultProviderLockedReads,
   vaultBrokerLifecycle,
+  vaultBrokerOperations,
+  vaultBrokerApprovals,
+  vaultBrokerFetchDuration,
   antigravitySteerNow,
   mediaImageRejections,
   providerCorruptedMedia,

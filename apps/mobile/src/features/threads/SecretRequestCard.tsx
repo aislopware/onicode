@@ -373,7 +373,7 @@ function ZeroExposureMobileLeaseCard(props: {
           </Text>
           <Text className="font-sans text-xs text-danger-foreground">
             {previewError ??
-              gt`This device is not paired with the broker that signed this request.`}
+              gt`Pair this device with your broker in Settings → Agents → Secret providers before approving leases.`}
           </Text>
         </View>
       )}
@@ -414,7 +414,7 @@ function ZeroExposureMobileLeaseCard(props: {
             </View>
           ) : (
             <Text className="font-sans text-xs text-foreground-muted">
-              {gt`No synced Bitwarden scope items are available on this device yet.`}
+              {gt`No synced Bitwarden scope items on this device. Sync your vault in Settings → Agents → Secret providers first.`}
             </Text>
           )}
         </View>

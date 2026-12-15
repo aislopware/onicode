@@ -11374,11 +11374,15 @@
   "1343fa5222d5cc68": "Zero-Exposure",
   "dff48450eeb5c241": "Queued for Morning Digest",
   "86217d2c339a91a6": "Agent note (unverified):",
+  "c3b6e611331b71e4": "시크릿 항목",
   "6b101d7f35abe6e9": "Exposure",
   "70d33fdee61af6c5": "Pinned hosts",
   "8ad8e36589d5f16d": "Lifetime",
-  "69afdda3fb168ea3": "Approve with Touch ID via Onicode Approver or Face ID on your paired phone.",
+  "5e903ad8b646ff26": "변경됨",
+  "aa52869d48ea2c15": "이 Mac의 Touch ID 또는 페어링된 휴대폰의 Face ID로 승인하세요.",
+  "d2058c665a540217": "페어링된 휴대폰의 Face ID로 승인하거나 설정 → 시크릿에서 Bitwarden을 동기화하여 Mac Touch ID를 활성화하세요.",
   "d11234c744676a1e": [["label"], " 표시"],
+  "7aa48edaaad00ba2": "이 Bitwarden 항목은 고정된 이후 변경되었습니다. 승인하기 전에 교체된 시크릿이 맞는지 확인하세요.",
   "6711c473686e0a6d": [
     {
       "i": 2,
@@ -11399,6 +11403,7 @@
     },
     "(으)로 전송됩니다"
   ],
+  "10b11c6a42b6f939": "Touch ID로 승인",
   "993dcd04611f9571": "안전하게 저장",
   "37369a29116b293b": "서브에이전트 목록으로 돌아가기",
   "c4e024a0269050de": ["사이드 채팅 \"", ["title"], "\"을(를) 삭제할까요?"],
@@ -22622,40 +22627,111 @@
   "bd08b2a44eec87d0": "Could not revoke grants",
   "603f26c01c08d18e": "8h Overnight Pass created",
   "5fb086d0d8bd4dcb": "Overnight Pass crypto-shredded",
-  "d4584d822ff4277d": "Bitwarden Zero-Exposure Broker",
-  "0849e0cded477b34": "Separate-UID broker holding hardware-approved Bitwarden leases in RAM. Secret values never enter agent or model context.",
-  "c1efd121979da97c": "Running (dev)",
-  "5c02552052d3cc47": "Running (isolated UID)",
-  "a47be7a0c7b9d215": "Install with `sudo onicode-broker install` or start dev mode with `onicode-broker serve --dev`.",
+  "92274c87ce5f86c0": "Mac Touch ID 승인기가 페어링됨",
+  "2fdccc4f5405e14e": ["확인 코드 ", ["sas"]],
+  "dddbe2d7b11211aa": "터미널에서 페어링 확인",
+  "c78cfbcfc58b7d8f": "Touch ID 프롬프트에 표시된 6자리 SAS 코드로 아래 명령어를 실행하세요.",
+  "fe52b0ea0879496c": "Mac 승인기를 페어링할 수 없습니다",
+  "0e18f93cbe3f2c7c": [["device"], " 페어링됨"],
+  "7d5cef08ae708933": "Bitwarden 볼트 동기화에는 localhost, HTTPS, Tailscale 또는 SSH 터널이 필요합니다.",
+  "3953eb83aa71c4df": ["Bitwarden 항목 ", ["count"], "개 동기화됨"],
+  "252359ea798d31b5": "서명된 카탈로그가 브로커에 게시되었습니다.",
+  "fb0250227430cc33": "볼트 범위가 Onicode Approver에 로컬로 동기화되었습니다.",
+  "91c4257d984d6e75": "2단계 인증이 필요합니다. 아래에 2FA 코드를 입력하세요.",
+  "031c5ca0c688fe7c": "Zero-Exposure Bitwarden Broker",
+  "6fca7aec97966725": "하드웨어 승인을 거친 Bitwarden 시크릿 리스는 브로커 RAM에만 보관됩니다. 볼트 키와 평문 시크릿은 에이전트나 모델 컨텍스트에 절대 노출되지 않습니다.",
+  "69b408175d8e00fd": "업그레이드 가능",
+  "dceda3199e5a3a4d": ["범위 항목 ", ["count"], "개"],
+  "e49886f521295c3e": "명령어 복사됨",
+  "9cf4d5aa7762b02f": "철회됨",
+  "c62678df59fc5dff": "페어링됨",
+  "65941298f076b0e0": ["카운터 ", ["count"]],
   "0e646f6fd36d63d1": "Unattended",
   "304b30d8f98d6fe8": "No external hosts",
   "1dbacc7329de245a": [["used"], "/", ["max"], " reqs"],
   "3dea043465d3d105": "(Tier A · individual biometric required)",
   "0cae8c6b08281c9a": "(Tier B)",
   "cd34751954c4050c": "No hosts",
+  "44a28f255ea3ef5d": "브로커 페어링 QR 코드",
+  "e6cef9859ddb441e": "페어링 URI 복사됨",
+  "b71f07e27501d16c": "실행 중 · 격리된 UID",
+  "a5bd5700d4ea0652": "실행 중 · 관리형",
+  "39f8cfd4dd2ef108": "실행 중 · Dev",
+  "f512d4b94030e10c": "인증 앱 (TOTP)",
+  "2141a2e91982916e": "이메일 코드",
+  "e32a96f7f2b2eaf2": "Duo",
+  "6234f27fb4c359e0": "YubiKey OTP",
+  "2d65c467895061bf": ["공급자 ", ["provider"]],
   "d298ff8a0424837b": "Revoke all",
   "1b75828544873679": "Broker daemon",
-  "c2c54891a4aacd51": [
-    "Paired approvers: ",
+  "21e6b8c4077d47a9": [
+    "페어링된 승인기: ",
     {
       "i": 1,
       "v": "v"
     },
-    " · Active grants:",
+    " · 활성 권한:",
     " ",
     {
       "i": 2,
       "v": "v"
     },
-    " · Audit entries: ",
+    " · 감사 항목:",
+    " ",
     {
       "i": 3,
       "v": "v"
     }
   ],
+  "0033c9751df9945f": [
+    "관리형 모드로 바로 실행 중입니다. 별도 UID 기반 OS 격리를 사용하려면",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "을 실행하세요."
+  ],
+  "ea35849a9504e173": [
+    "브로커 데몬이 오프라인입니다. 로그를 확인하거나 격리 모드를 설치하세요:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "d65c30d6ae0e637a": "Shred Overnight Pass",
   "ca1ee59ef2ce30f1": "Create 8h Overnight Pass",
+  "95d2bd894325ad56": "하드웨어 승인기 및 Bitwarden 볼트",
+  "2e7159762b6dec0a": [
+    "로컬 Touch ID 승인기 준비됨",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". 이 Mac 또는 휴대폰을 페어링하여 하드웨어 생체 인증으로 리스를 승인하고 Bitwarden을 동기화하세요."
+  ],
+  "34ebc27b93603f5a": "iOS 또는 Android 기기를 페어링하여 Face ID 또는 생체 인증으로 제로 익스포저 Bitwarden 리스를 승인하세요.",
+  "65fe102cb781a2d4": "이 Mac 페어링",
+  "0a21dfe2172f1a39": "Bitwarden 동기화",
+  "3677f46b6a2bc158": "휴대폰 페어링",
+  "7fca8431944f2891": "터미널에서 브로커 페어링 확인",
+  "860536f38d101662": "자리 표시자를 Touch ID 프롬프트에 표시된 6자리 SAS 코드로 바꾸세요.",
   "f854a6bdf7e17f7d": "Morning Digest",
+  "1a07d69f1bd4ede0": "하드웨어 승인기 페어링",
+  "52565b281799c27a": "이 QR 코드를 스캔하거나 Onicode Mobile에 페어링 URI를 붙여넣은 다음 휴대폰에 표시된 6자리 확인 코드를 입력하세요.",
+  "4b4c412e739e6e7d": "6자리 확인 코드 (SAS)",
+  "b8585a2fa8b6d13a": "페어링 확인",
+  "254efcd762a64e51": "Bitwarden 볼트 동기화",
+  "59977f630da3502c": "자격 증명은 로컬 Onicode Approver를 통해 읽기 전용으로 인증되어 Mac 키체인에 봉인됩니다. 볼트 키와 평문 시크릿은 Onicode Server에 저장되거나 에이전트에 노출되지 않습니다.",
+  "65592ec105e60e87": "Bitwarden 서버 URL",
+  "effdcd633af15789": "이메일",
+  "d6325cbcf878c003": "마스터 비밀번호",
+  "5325c26cf217667c": "API 키",
+  "6487464f6e862a22": "클라이언트 시크릿",
+  "1ef79e9093b542d6": "확인 코드",
+  "24b2048d8c535982": "동기화 및 카탈로그 게시",
   "91cc78b8513ee55c": [["domains"], " 및 ", ["last"]],
   "ef7f1a8e77e6e07d": [
     [

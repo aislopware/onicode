@@ -225,6 +225,9 @@ describe("FeatureMetrics", () => {
         "profile_sync.coverage",
         "vault_provider.locked_reads",
         "vault_broker.lifecycle",
+        "vault_broker.operation",
+        "vault_broker.approval",
+        "vault_broker.fetch.duration",
       ],
     );
 

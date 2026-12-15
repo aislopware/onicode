@@ -3253,6 +3253,7 @@ const make = Effect.gen(function* () {
             "Zero-exposure secret broker is not configured on this server.",
           );
         }
+        yield* brokerClient.value.ensureReady;
         const lifetimeMode =
           input.lifetime === "once"
             ? 0
@@ -3262,20 +3263,42 @@ const make = Effect.gen(function* () {
                 ? 3
                 : 1;
         const safeFields = (input.fields ?? []).filter((f) => validateSecretEnvName(f.name));
+        let boundItemId: string | undefined = input.itemId?.trim() || undefined;
+        let boundOrgId: string | undefined;
+        let catalogHosts: ReadonlyArray<string> | undefined;
+        const catalogSearch = boundItemId ?? input.label;
+        const catalogRes = yield* brokerClient.value.listCatalog(catalogSearch).pipe(Effect.option);
+        if (Option.isSome(catalogRes)) {
+          const exactMatch = catalogRes.value.items.find(
+            (candidate) =>
+              (boundItemId !== undefined &&
+                candidate.itemId.toLowerCase() === boundItemId.toLowerCase()) ||
+              candidate.name.toLowerCase() === input.label.trim().toLowerCase(),
+          );
+          if (exactMatch !== undefined) {
+            boundItemId = exactMatch.itemId;
+            boundOrgId = exactMatch.orgId;
+            catalogHosts = exactMatch.hosts;
+          }
+        }
         const derivedHosts =
           input.targetHosts && input.targetHosts.length > 0
             ? input.targetHosts
-            : deriveAllowedHosts({
-                name: input.label,
-                uris: input.url ? [input.url] : undefined,
-                fields: safeFields.map((f) => ({ name: f.name, secret: f.secret !== false })),
-              });
+            : catalogHosts && catalogHosts.length > 0
+              ? catalogHosts
+              : deriveAllowedHosts({
+                  name: input.label,
+                  uris: input.url ? [input.url] : undefined,
+                  fields: safeFields.map((f) => ({ name: f.name, secret: f.secret !== false })),
+                });
         resolvedTargetHosts = derivedHosts;
         const descriptor = yield* brokerClient.value
           .requestDescriptor({
             threadId,
             runId,
             ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
+            ...(boundItemId === undefined ? {} : { itemId: boundItemId }),
+            ...(boundOrgId === undefined ? {} : { orgId: boundOrgId }),
             itemLabel: input.label,
             reason: input.reason,
             fields: safeFields.map((f) => f.name),

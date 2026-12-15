@@ -23,10 +23,12 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as BrokerClient from "./BrokerClient.ts";
 import * as DeferredSecretRequests from "./DeferredSecretRequests.ts";
 import * as SecretRequests from "./SecretRequests.ts";
@@ -91,6 +93,7 @@ const withService = <A, E>(
     readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
     readonly brokerLayer?: Layer.Layer<BrokerClient.BrokerClient>;
     readonly deferredLayer?: Layer.Layer<DeferredSecretRequests.DeferredSecretRequests>;
+    readonly sqlLayer?: Layer.Layer<never, never, never> | Layer.Layer<any>;
     readonly afterStore?: Effect.Effect<void>;
   } = {},
 ) =>
@@ -215,6 +218,7 @@ const withService = <A, E>(
       baseLayer,
       ...(options.brokerLayer === undefined ? [] : [options.brokerLayer]),
       ...(options.deferredLayer === undefined ? [] : [options.deferredLayer]),
+      ...(options.sqlLayer === undefined ? [] : [options.sqlLayer]),
     );
     return yield* Effect.gen(function* () {
       const service = yield* SecretRequests.SecretRequests;
@@ -880,6 +884,135 @@ it.effect(
             }
           }),
         { delivery: "lease", runStatus: "completed", brokerLayer, deferredLayer },
+      );
+    }),
+);
+
+it.effect(
+  "persists non-secret lease metadata durably in SQLite across restarts while keeping callerToken strictly in RAM and cleaning up on revoke",
+  () =>
+    Effect.gen(function* () {
+      const sqlLayer = SqlitePersistence.layerMemory;
+      const sqlServices = yield* Layer.build(sqlLayer);
+      const sharedSqlLayer = Layer.succeedContext(sqlServices);
+
+      const brokerLayer = Layer.succeed(BrokerClient.BrokerClient, {
+        pushDecision: () =>
+          Effect.succeed({
+            status: "granted" as const,
+            grantId: "g_durable_456",
+            callerToken: "tok_ram_only_xyz",
+            expiresAt: 2_000_000_000,
+            env: { CF_TOKEN: "oni_sec_v1_placeholder" },
+          }),
+        revokeGrant: () => Effect.succeed({ revoked: true }),
+      } as unknown as BrokerClient.BrokerClient["Service"]);
+
+      // Instance 1 saves lease metadata durably and keeps callerToken in RAM.
+      yield* withService(
+        ({ service }) =>
+          Effect.gen(function* () {
+            yield* service.answer({
+              threadId,
+              turnItemId,
+              answer: {
+                type: "sealed_lease",
+                brokerRequestId: "broker-req-1",
+                signedDecisionB64: "c2lnbmVk",
+                itemLabel: "Cloudflare",
+              },
+            });
+            const ramToken = yield* service.callerTokenForGrant({
+              grantId: "g_durable_456",
+              threadId,
+            });
+            assert.strictEqual(Option.getOrUndefined(ramToken), "tok_ram_only_xyz");
+
+            // Wrong thread must not receive another thread's caller token.
+            const wrongThreadToken = yield* service.callerTokenForGrant({
+              grantId: "g_durable_456",
+              threadId: ThreadId.make("thread-other"),
+            });
+            assert.isTrue(Option.isNone(wrongThreadToken));
+          }),
+        { delivery: "lease", brokerLayer, sqlLayer: sharedSqlLayer },
+      );
+
+      // Fresh Instance 2 reloads non-secret lease metadata from SQLite (with ZERO callerToken persisted on disk).
+      yield* withService(
+        ({ service }) =>
+          Effect.gen(function* () {
+            const leaseOpt = yield* service.savedLease({ threadId, turnItemId });
+            assert.isTrue(Option.isSome(leaseOpt));
+            const lease = Option.getOrThrow(leaseOpt);
+            assert.strictEqual(lease.grantId, "g_durable_456");
+            assert.isUndefined(lease.callerToken);
+            assert.deepStrictEqual(lease.env, { CF_TOKEN: "oni_sec_v1_placeholder" });
+
+            // Revocation cleans up durable SQLite lease row.
+            yield* service.forgetGrant("g_durable_456");
+            assert.isTrue(Option.isNone(yield* service.savedLease({ threadId, turnItemId })));
+          }),
+        { delivery: "lease", brokerLayer, sqlLayer: sharedSqlLayer },
+      );
+    }),
+);
+
+it.effect(
+  "rolls back the broker grant and fails with store_failed when durable lease metadata persistence fails",
+  () =>
+    Effect.gen(function* () {
+      const revokedGrants: Array<string> = [];
+      const brokerLayer = Layer.succeed(BrokerClient.BrokerClient, {
+        pushDecision: () =>
+          Effect.succeed({
+            status: "granted" as const,
+            grantId: "g_rollback_789",
+            callerToken: "tok_rollback",
+            expiresAt: 2_000_000_000,
+            env: { CF_TOKEN: "oni_sec_v1_placeholder" },
+          }),
+        revokeGrant: (grantId: string) => {
+          revokedGrants.push(grantId);
+          return Effect.succeed({ revoked: true });
+        },
+      } as unknown as BrokerClient.BrokerClient["Service"]);
+
+      // Provide a SQLite database without the secret_request_leases table to trigger an INSERT error.
+      const brokenSqlLayer = SqlitePersistence.layerMemory;
+      const sqlServices = yield* Layer.build(brokenSqlLayer);
+      const sharedSqlLayer = Layer.succeedContext(sqlServices);
+      // Drop the table so INSERT INTO secret_request_leases fails deterministically.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DROP TABLE secret_request_leases`;
+      }).pipe(Effect.provide(sharedSqlLayer));
+
+      yield* withService(
+        ({ service, dispatched }) =>
+          Effect.gen(function* () {
+            const err = yield* service
+              .answer({
+                threadId,
+                turnItemId,
+                answer: {
+                  type: "sealed_lease",
+                  brokerRequestId: "broker-req-1",
+                  signedDecisionB64: "c2lnbmVk",
+                  itemLabel: "Cloudflare",
+                },
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(err.reason, "store_failed");
+            assert.deepStrictEqual(revokedGrants, ["g_rollback_789"]);
+            assert.strictEqual(dispatched.length, 0);
+            assert.isTrue(
+              Option.isNone(
+                yield* service.callerTokenForGrant({ grantId: "g_rollback_789", threadId }),
+              ),
+            );
+          }),
+        { delivery: "lease", brokerLayer, sqlLayer: sharedSqlLayer },
       );
     }),
 );

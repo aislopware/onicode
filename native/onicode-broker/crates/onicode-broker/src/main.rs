@@ -45,6 +45,10 @@ pub enum BrokerError {
     Crypto(String),
     #[error("unauthorized: {0}")]
     Unauthorized(String),
+    #[error("authorization required: {0}")]
+    AuthorizationRequired(String),
+    #[error("sas mismatch: {0}")]
+    SasMismatch(String),
     #[error("policy denied: {0}")]
     PolicyDenied(String),
     #[error("lease expired: {0}")]
@@ -64,6 +68,8 @@ impl BrokerError {
             BrokerError::Store(_) => "store_error",
             BrokerError::Crypto(_) => "crypto_error",
             BrokerError::Unauthorized(_) => "unauthorized",
+            BrokerError::AuthorizationRequired(_) => "authorization_required",
+            BrokerError::SasMismatch(_) => "sas_mismatch",
             BrokerError::PolicyDenied(_) => "policy_denied",
             BrokerError::LeaseExpired(_) => "lease_expired",
             BrokerError::InvalidRequest(_) => "invalid_request",

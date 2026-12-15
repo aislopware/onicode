@@ -246,13 +246,20 @@ func rustFfiAdminActionsOvernightPassAndCounter() async throws {
     #expect(!revokeEnv.signedCborB64.isEmpty)
     #expect(signer.lastEvaluatedReason == nil)
 
-    // Privileged action (authorize_pairing) MUST NOT allow K_revoke even if requested -> keyRole == 0 + biometric evaluated
+    // Privileged action (authorize_pairing) MUST NOT allow K_revoke even if requested -> keyRole == 0 + biometric evaluated with bound device label & SAS
     let authPairEnv = try await engine.signAdminAction(
-        SignAdminActionInput(brokerIdHex: brokerIdHex, action: "authorize_pairing", targetId: "sess-1", useRevokeKey: true)
+        SignAdminActionInput(
+            brokerIdHex: brokerIdHex,
+            action: "authorize_pairing",
+            targetId: "sess-1:apprKey123:482910",
+            useRevokeKey: true,
+            displayLabel: "iPhone"
+        )
     )
     #expect(authPairEnv.keyRole == 0)
     #expect(authPairEnv.counter == 2)
-    #expect(signer.lastEvaluatedReason?.contains("authorize_pairing") == true)
+    #expect(signer.lastEvaluatedReason?.contains("Approve pairing 'iPhone'") == true)
+    #expect(signer.lastEvaluatedReason?.contains("SAS 482910") == true)
 
     // add_honey_item MUST require K_sig + biometric presence
     let honeyEnv = try await engine.signAdminAction(
