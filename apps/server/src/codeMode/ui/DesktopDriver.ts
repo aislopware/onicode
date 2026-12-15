@@ -124,7 +124,7 @@ export const cuaError = (tool: string, result: McpSchema.CallToolResult): OniErr
   if (HOST_AUTHORIZATION_CODES.has(code) || /(^|_)consent(_|$)/.test(code))
     return oniError("permission_denied", message, { reason: "host_authorization", tool, data });
   if (code === "window_owner_pid_mismatch") return oniError("conflict", message, { tool, data });
-  if (code === "delivery_failed" || code.endsWith("_unavailable"))
+  if (code === "delivery_failed" || code === "user_busy" || code.endsWith("_unavailable"))
     return oniError("unavailable", message, { tool, data });
   if (code.startsWith("invalid_")) return oniError("invalid_arguments", message, { tool, data });
   return oniError("upstream_error", message, {
