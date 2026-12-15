@@ -4188,7 +4188,9 @@ describe("ProfileSyncService", () => {
             resolveDirectOrigins: () =>
               Effect.succeed([
                 { kind: "lan", httpBaseUrl: "http://127.0.0.1:3773/" },
+                { kind: "lan", httpBaseUrl: "http://0.0.0.0:3773/" },
                 { kind: "lan", httpBaseUrl: "http://192.168.1.40:3773/" },
+                { kind: "tailnet", httpBaseUrl: "http://mac-mini.tail123.ts.net:3773/" },
                 { kind: "tailnet", httpBaseUrl: "https://mac-mini.tail123.ts.net:8443/" },
                 { kind: "lan", httpBaseUrl: "https://public.example.com:443/" },
               ]),
@@ -4284,16 +4286,31 @@ describe("ProfileSyncService", () => {
         });
         expect(streamEvents[1]?.deviceOverrides?.fontSizePx?.value).toBe(15);
 
-        // Tier C security denylist is rejected outright.
-        const deniedRes = yield* Effect.result(
-          nodeA.sync.writeClientPrefsV2({
-            entries: [{ key: "remoteDesktopHostEnabled", value: true }],
-          }),
-        );
-        expect(deniedRes._tag).toBe("Failure");
-        if (deniedRes._tag === "Failure") {
-          expect(deniedRes.failure.reason).toBe("invalid_input");
+        // Tier C security denylist (including case-insensitive nested segments) & prototype keys are rejected outright.
+        for (const badKey of [
+          "remoteDesktopHostEnabled",
+          "nested/RemoteDesktopHostEnabled/flag",
+          "__proto__",
+          "foo/constructor",
+          "bar.prototype",
+        ]) {
+          const deniedRes = yield* Effect.result(
+            nodeA.sync.writeClientPrefsV2({
+              entries: [{ key: badKey, value: true }],
+            }),
+          );
+          expect(deniedRes._tag).toBe("Failure");
+          if (deniedRes._tag === "Failure") {
+            expect(deniedRes.failure.reason).toBe("invalid_input");
+          }
         }
+
+        // Deleting a nonexistent key does not author a spam tombstone.
+        const noopDelete = yield* nodeA.sync.writeClientPrefsV2({
+          entries: [{ key: "neverExistedPref", deleted: true }],
+        });
+        expect(noopDelete.writtenKeys).toEqual([]);
+        expect(yield* nodeA.ledger.getEntry("client-pref", "neverExistedPref")).toBeNull();
 
         // Per-value 64 KiB cap is enforced.
         const oversizedRes = yield* Effect.result(
@@ -4311,26 +4328,39 @@ describe("ProfileSyncService", () => {
         expect(afterDelete.entries.appearance?.deleted).toBe(true);
         expect(afterDelete.deviceOverrides.fontSizePx?.value).toBe(15);
 
-        // 3. Member digests are published and readable via listMemberDigests.
+        // 3. Member digests are published, readable via listMemberDigests, and enforce single-writer key=originMemberId.
         const digestsOnA = yield* nodeA.sync.listMemberDigests();
         expect(digestsOnA.digests.length).toBeGreaterThanOrEqual(1);
         const selfDigestA = digestsOnA.digests.find((d) => d.environmentId === "env-w2-a");
         expect(selfDigestA).toBeDefined();
         expect(selfDigestA!.settingsHashes.branchNamePrefix).toBeDefined();
 
-        // 4. Narrow vouched client session: Node A vouches for client on Node B, Node B redeems once, blocks replay, and revokes on removal!
         const statusA = yield* nodeA.sync.status();
         const statusB = yield* nodeB.sync.status();
+        const spoofDigest = yield* Effect.result(
+          nodeA.ledger.authorEntry({
+            ns: "member-digest",
+            key: statusB.memberId!,
+            value: new TextEncoder().encode("{}"),
+            wallNowMs: 1_760_000_000_500,
+            signPrivDer: (yield* nodeA.crypto.loadMemberKeys()).pipe(Option.getOrThrow).signPrivDer,
+          }),
+        );
+        expect(spoofDigest._tag).toBe("Failure");
+
+        // 4. Narrow vouched client session: strips access:* scopes, binds sourceSessionId, blocks replay, and revokes on removal!
         const vouchRes = yield* nodeA.sync.vouchClientSession(
           {
             targetMemberId: statusB.memberId!,
             clientLabel: "Cong's iPhone",
             scopes: [AuthSettingsWriteScope, AuthAccessWriteScope],
           },
-          { scopes: [...AuthStandardClientScopes] },
+          { sessionId: "sess-parent-1", scopes: [...AuthStandardClientScopes] },
         );
         expect(vouchRes.voucher.voucherMemberId).toBe(statusA.memberId);
         expect(vouchRes.voucher.targetMemberId).toBe(statusB.memberId);
+        expect(vouchRes.voucher.sourceSessionId).toBe("sess-parent-1");
+        expect(vouchRes.voucher.scopes).toEqual([AuthSettingsWriteScope]);
 
         const exchanged = yield* nodeB.sync.redeemSessionVoucher({
           voucher: vouchRes.voucher,
@@ -4340,10 +4370,11 @@ describe("ProfileSyncService", () => {
         expect(exchanged.access_token.length).toBeGreaterThan(0);
         const sessionsBeforeRemove = yield* authB.listSessions();
         const vouchedSession = sessionsBeforeRemove.find(
-          (s) => s.subject === `profile-vouch:${statusA.memberId}`,
+          (s) => s.subject === `profile-vouch:${statusA.memberId}:sess-parent-1`,
         );
         expect(vouchedSession).toBeDefined();
         expect(vouchedSession!.client.label).toContain("Cong's iPhone");
+        expect(vouchedSession!.scopes).not.toContain(AuthAccessWriteScope);
 
         // Replay of the exact same nonce MUST be rejected.
         const replayRes = yield* Effect.result(
@@ -4363,7 +4394,9 @@ describe("ProfileSyncService", () => {
         expect(removeRes.revokedSessionCount).toBe(1);
         const sessionsAfterRemove = yield* authB.listSessions();
         expect(
-          sessionsAfterRemove.some((s) => s.subject === `profile-vouch:${statusA.memberId}`),
+          sessionsAfterRemove.some((s) =>
+            s.subject.startsWith(`profile-vouch:${statusA.memberId}`),
+          ),
         ).toBe(false);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -4563,6 +4596,15 @@ describe("ProfileSyncService", () => {
         const liveVal = yield* Deferred.await(receivedLive);
         yield* Fiber.interrupt(subFiber);
         expect(liveVal).toBe("sunset");
+
+        // Removing Node B immediately tears down Node A's active persistent session (connectedPeerCount -> 0).
+        const statusB = yield* nodeB.sync.status();
+        yield* nodeA.sync.removeMember({
+          memberId: statusB.memberId!,
+          keepAdmitted: [],
+          revokeSessions: true,
+        });
+        expect((yield* nodeA.sync.status()).connectedPeerCount).toBe(0);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

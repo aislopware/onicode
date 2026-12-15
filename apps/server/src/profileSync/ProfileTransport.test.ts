@@ -16,6 +16,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -1439,6 +1440,80 @@ describe("ProfileTransport", () => {
         const dialOutcomes = yield* dialer.reconcileNow({ nowMs: T0 + 200 });
         assert.equal(dialOutcomes.length, 1);
         assert.isTrue(dialOutcomes[0]?.ok);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "Wave 2 R1: persistent + oneshot overlap avoids false duplicate_replica and session reconcileDigests fetches live peer digests",
+    () =>
+      Effect.gen(function* () {
+        // 1. Coexistence of persistent and oneshot sessions for the same member/replica must not alarm.
+        const registry = createSessionRegistry();
+        const rPersistent = yield* registry.registerWithChallenge({
+          sessionId: "sess-persist-1",
+          memberId: "mem-peer" as ProfileMemberId,
+          replicaId: "rep-peer" as ProfileReplicaId,
+          connectedAtMs: 1_000,
+          localMemberId: "mem-local" as ProfileMemberId,
+          role: "initiator",
+          mode: "persistent",
+          ping: () => Effect.succeed(true),
+        });
+        assert.isFalse(rPersistent.duplicateReplicaDetected);
+        const rOneshot = yield* registry.registerWithChallenge({
+          sessionId: "sess-oneshot-1",
+          memberId: "mem-peer" as ProfileMemberId,
+          replicaId: "rep-peer" as ProfileReplicaId,
+          connectedAtMs: 1_050,
+          localMemberId: "mem-local" as ProfileMemberId,
+          role: "initiator",
+          mode: "oneshot",
+          ping: () => Effect.succeed(true),
+        });
+        assert.isFalse(rOneshot.duplicateReplicaDetected);
+        assert.isFalse(rOneshot.superseded);
+
+        // 2. Live reconcileDigests on an open persistent session fetches fresh digests (not frozen hello_meta).
+        const [peerA, peerB] = yield* createPairedPeers({ profileId: pid("prof-w2-r1-digests") });
+        const [streamA, streamB] = createMemoryByteStreamPair();
+        const responderFiber = yield* Effect.forkScoped(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const handleB = yield* startPersistentSyncSession(
+                streamB,
+                "responder",
+                peerB.ledger,
+                peerB.keys,
+                { wallNowMs: () => T0 + 50, mode: "persistent" },
+              );
+              yield* handleB.awaitClosed;
+            }),
+          ).pipe(Effect.ignore),
+        );
+        const handleA = yield* startPersistentSyncSession(
+          streamA,
+          "initiator",
+          peerA.ledger,
+          peerA.keys,
+          { wallNowMs: () => T0 + 50, mode: "persistent" },
+        );
+
+        // Author a new entry on peerB AFTER handshake (without nudging peerA).
+        yield* peerB.ledger.authorEntry({
+          ns: "settings",
+          key: "postHandshakeKey",
+          value: ENCODER.encode('"live-digest-synced"'),
+          wallNowMs: T0 + 120,
+          signPrivDer: peerB.keys.signPrivDer,
+        });
+
+        const recRes = yield* handleA.reconcileDigests();
+        assert.equal(recRes.mergedEntries, 1);
+        const fetched = yield* peerA.ledger.getEntry("settings", "postHandshakeKey");
+        assert.equal(DECODER.decode(fetched!.value!), '"live-digest-synced"');
+
+        yield* handleA.close(1000, "done");
+        yield* Fiber.interrupt(responderFiber);
       }).pipe(Effect.scoped),
   );
 });

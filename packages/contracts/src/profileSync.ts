@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 
 import {
   AuthAccessWriteScope,
-  AuthClientMetadata,
+  AuthClientPresentationMetadata,
   AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
@@ -1296,6 +1296,7 @@ export const ProfileSyncSessionVoucher = Schema.Struct({
   targetEnvironmentId: EnvironmentId,
   nonce: TrimmedNonEmptyString,
   clientLabel: TrimmedNonEmptyString,
+  sourceSessionId: Schema.optionalKey(TrimmedNonEmptyString),
   scopes: Schema.Array(AuthEnvironmentScope),
   issuedAtMs: NonNegativeInt,
   expiresAtMs: NonNegativeInt,
@@ -1319,7 +1320,7 @@ export type ProfileSyncVouchClientSessionResult = typeof ProfileSyncVouchClientS
 export const ProfileSyncVouchExchangeInput = Schema.Struct({
   voucher: ProfileSyncSessionVoucher,
   signatureB64: TrimmedNonEmptyString,
-  client: Schema.optionalKey(AuthClientMetadata),
+  client: Schema.optionalKey(AuthClientPresentationMetadata),
 });
 export type ProfileSyncVouchExchangeInput = typeof ProfileSyncVouchExchangeInput.Type;
 

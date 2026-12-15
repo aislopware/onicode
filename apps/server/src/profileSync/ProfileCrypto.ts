@@ -851,6 +851,7 @@ function sessionVoucherPreimageBytes(voucher: ProfileSyncSessionVoucher): Uint8A
     lp(voucher.targetEnvironmentId),
     lp(voucher.nonce),
     lp(voucher.clientLabel),
+    lp(voucher.sourceSessionId ?? ""),
     u32be(sortedScopes.length),
     ...sortedScopes.map((scope) => lp(scope)),
     u64be(voucher.issuedAtMs),

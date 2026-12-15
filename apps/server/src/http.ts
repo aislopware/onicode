@@ -67,7 +67,7 @@ import {
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import { IsPublicRequest } from "./publicAccess/publicRequest.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import { isDirectRouteRequest } from "./auth/utils.ts";
+import { deriveAuthClientMetadata, isDirectRouteRequest } from "./auth/utils.ts";
 import {
   annotateEnvironmentRequest,
   failEnvironmentScopeRequired,
@@ -77,6 +77,7 @@ import {
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
 import {
+  createPreAuthConnectionLimiter,
   isProfileSyncUpgradePath,
   makeProfilePipeRouteLayer,
   makeProfileSyncRouteLayer,
@@ -904,13 +905,20 @@ const resolveProfileSyncContext = Effect.fn("http.resolveProfileSyncContext")(fu
   return yield* profileSync.value.getTransportContext().pipe(Effect.orElseSucceed(() => null));
 });
 
+const sharedProfileSyncPreAuthLimiter = createPreAuthConnectionLimiter();
+
 /** Direct S2S SIGMA-I endpoint (`/profile-sync`); main listener only, never Tailscale Funnel. */
-export const layerProfileSyncRoute = makeProfileSyncRouteLayer(resolveProfileSyncContext);
+export const layerProfileSyncRoute = makeProfileSyncRouteLayer(
+  resolveProfileSyncContext,
+  "oneshot",
+  { preAuthLimiter: sharedProfileSyncPreAuthLimiter },
+);
 
 /** Persistent S2S SIGMA-I endpoint (`/profile-sync/persistent`); main listener only, never Tailscale Funnel. */
 export const layerProfileSyncPersistentRoute = makeProfileSyncRouteLayer(
   resolveProfileSyncContext,
   "persistent",
+  { preAuthLimiter: sharedProfileSyncPreAuthLimiter },
 );
 
 /** Blind SIGMA-I pipe endpoint (`/profile-sync/pipe`); main listener only, never Tailscale Funnel. */
@@ -919,7 +927,11 @@ export const layerProfilePipeRoute = makeProfilePipeRouteLayer(resolveProfileSyn
 const PROFILE_SYNC_VOUCH_EXCHANGE_PATH = "/api/profile-sync/vouch-exchange";
 const VOUCH_EXCHANGE_RATE_WINDOW_MS = 60_000;
 const VOUCH_EXCHANGE_MAX_PER_IP = 20;
-const decodeVouchExchangeInput = Schema.decodeUnknownOption(ProfileSyncVouchExchangeInput);
+const VOUCH_EXCHANGE_MAX_TRACKED_IPS = 4_096;
+const VOUCH_EXCHANGE_MAX_BODY_BYTES = 32 * 1024;
+const decodeVouchExchangeJson = Schema.decodeOption(
+  Schema.fromJsonString(ProfileSyncVouchExchangeInput),
+);
 
 function extractVouchRequestRemoteIp(request: HttpServerRequest.HttpServerRequest): string {
   try {
@@ -931,6 +943,22 @@ function extractVouchRequestRemoteIp(request: HttpServerRequest.HttpServerReques
     // Non-Node test requests fall back to HttpServerRequest.remoteAddress.
   }
   return Option.getOrElse(request.remoteAddress, () => "unknown");
+}
+
+function pruneVouchRateLimiterMap(hitsByIp: Map<string, Array<number>>, nowMs: number): void {
+  for (const [ip, timestamps] of hitsByIp) {
+    const fresh = timestamps.filter((ts) => nowMs - ts < VOUCH_EXCHANGE_RATE_WINDOW_MS);
+    if (fresh.length === 0) {
+      hitsByIp.delete(ip);
+    } else if (fresh.length !== timestamps.length) {
+      hitsByIp.set(ip, fresh);
+    }
+  }
+  while (hitsByIp.size >= VOUCH_EXCHANGE_MAX_TRACKED_IPS) {
+    const oldestKey = hitsByIp.keys().next().value;
+    if (oldestKey === undefined) break;
+    hitsByIp.delete(oldestKey);
+  }
 }
 
 /** Member-vouched client session exchange (`/api/profile-sync/vouch-exchange`); main listener only, never Tailscale Funnel. */
@@ -945,6 +973,9 @@ export const layerProfileSyncVouchExchangeRoute = (() => {
       }
       const request = yield* HttpServerRequest.HttpServerRequest;
       const nowMs = yield* Clock.currentTimeMillis;
+      if (hitsByIp.size >= 512) {
+        pruneVouchRateLimiterMap(hitsByIp, nowMs);
+      }
       const remoteIp = extractVouchRequestRemoteIp(request);
       const recent = (hitsByIp.get(remoteIp) ?? []).filter(
         (ts) => nowMs - ts < VOUCH_EXCHANGE_RATE_WINDOW_MS,
@@ -960,13 +991,35 @@ export const layerProfileSyncVouchExchangeRoute = (() => {
       if (Option.isNone(profileSyncOpt)) {
         return HttpServerResponse.text("Profile sync is not active.", { status: 404 });
       }
-      const body = yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
-      const decoded = decodeVouchExchangeInput(body);
+      const contentLength = Number(request.headers["content-length"] ?? "0");
+      if (!Number.isFinite(contentLength) || contentLength > VOUCH_EXCHANGE_MAX_BODY_BYTES) {
+        return HttpServerResponse.text("Voucher exchange payload is too large.", { status: 413 });
+      }
+      const rawBodyText = yield* request.text.pipe(
+        Effect.provideService(
+          HttpIncomingMessage.MaxBodySize,
+          ByteSize.bytes(VOUCH_EXCHANGE_MAX_BODY_BYTES),
+        ),
+        Effect.option,
+      );
+      if (Option.isNone(rawBodyText)) {
+        return HttpServerResponse.text("Voucher exchange payload is too large or unreadable.", {
+          status: 413,
+        });
+      }
+      if (Buffer.byteLength(rawBodyText.value, "utf8") > VOUCH_EXCHANGE_MAX_BODY_BYTES) {
+        return HttpServerResponse.text("Voucher exchange payload is too large.", { status: 413 });
+      }
+      const decoded = decodeVouchExchangeJson(rawBodyText.value);
       if (Option.isNone(decoded)) {
         return HttpServerResponse.text("Invalid voucher exchange payload.", { status: 400 });
       }
+      const derivedClient = deriveAuthClientMetadata({
+        request,
+        ...(decoded.value.client !== undefined ? { presented: decoded.value.client } : {}),
+      });
       const exchanged = yield* Effect.result(
-        profileSyncOpt.value.redeemSessionVoucher(decoded.value),
+        profileSyncOpt.value.redeemSessionVoucher(decoded.value, { derivedClient }),
       );
       if (exchanged._tag === "Failure") {
         const reason = exchanged.failure.reason;
