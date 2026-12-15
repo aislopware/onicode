@@ -557,6 +557,29 @@ describe("AgentDeviceProcess health backoff and vphone env isolation", () => {
     });
     expect(envWithLocale.TMPDIR).toBe("/var/folders/private/T/");
     expect(envWithLocale.LANG).toBe("C.UTF-8");
+
+    const envEmptyHostLocale = AgentDeviceProcess.buildProxyEnv({
+      config,
+      hostEnv: { HOME: "/Users/farm", USER: "farm", TMPDIR: "", LANG: "" },
+      pathEnv: "/usr/bin",
+      device: { driver: "ios-physical" },
+      pathApi,
+    });
+    expect(envEmptyHostLocale.TMPDIR).toBeUndefined();
+    expect(envEmptyHostLocale.LANG).toBeUndefined();
+
+    const vphoneLocaleOverride = AgentDeviceProcess.buildProxyEnv({
+      config: {
+        ...config,
+        virtual_env: { ...config.virtual_env, TMPDIR: "/vphone/tmp", LANG: "en_US.UTF-8" },
+      },
+      hostEnv: { HOME: "/Users/farm", USER: "farm", TMPDIR: "/host/tmp", LANG: "C" },
+      pathEnv: "/usr/bin",
+      device: { driver: "vphone" },
+      pathApi,
+    });
+    expect(vphoneLocaleOverride.TMPDIR).toBe("/vphone/tmp");
+    expect(vphoneLocaleOverride.LANG).toBe("en_US.UTF-8");
   });
 
   it.effect(

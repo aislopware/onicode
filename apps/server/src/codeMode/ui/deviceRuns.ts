@@ -140,7 +140,12 @@ const COMMAND_CALLS: {
   logs: (client, [args], signal) => client.observability.logs({ action: args.action, signal }),
   network: (client, [args], signal) =>
     client.observability.network({
-      ...defined({ action: args?.action, limit: args?.limit, include: args?.include }),
+      ...defined({
+        // SDK omits action from positionals when undefined, which shifts `limit` into position 0.
+        action: args?.action ?? (args?.limit !== undefined ? "dump" : undefined),
+        limit: args?.limit,
+        include: args?.include,
+      }),
       signal,
     }),
   events: (client, [args], signal) =>
@@ -172,10 +177,11 @@ const COMMAND_CALLS: {
   audio: (client, [args], signal) =>
     client.observability.audio({
       ...defined({
-        action: args.action,
-        probeAction: args.probeAction,
-        durationMs: args.durationMs,
-        bucketMs: args.bucketMs,
+        action: args?.action,
+        probeAction: args?.probeAction,
+        // SDK omits durationMs from positionals when undefined, which shifts `bucketMs` into durationMs.
+        durationMs: args?.durationMs ?? (args?.bucketMs !== undefined ? 10_000 : undefined),
+        bucketMs: args?.bucketMs,
       }),
       signal,
     }),
@@ -843,15 +849,51 @@ export const makeRuns = Effect.gen(function* () {
     }),
   } satisfies OpRuns;
 
+  const isAbsolutePath = (raw: string) => raw.startsWith("/") || /^[A-Za-z]:[\\/]/.test(raw);
+
+  // Resolve client-local output paths against the script's checkout (`ctx.cwd`) rather than the
+  // SDK client's `binding.installDirectory`, while leaving template names and absolute remote
+  // tracePath values intact.
+  const resolveCommandArgs = Effect.fn("deviceRuns.resolveCommandArgs")(function* <
+    K extends CommandName,
+  >(ctx: ExecContext, name: K, list: CommandArgs<K>): Effect.fn.Return<CommandArgs<K>> {
+    if (name === "perf") {
+      const [args, on] = list as CommandArgs<"perf">;
+      const out = args.out === undefined ? undefined : yield* codeModeScriptPath(ctx, args.out);
+      const tracePath =
+        args.tracePath === undefined
+          ? undefined
+          : isAbsolutePath(args.tracePath)
+            ? args.tracePath
+            : yield* codeModeScriptPath(ctx, args.tracePath);
+      if (out === args.out && tracePath === args.tracePath) return list;
+      return [{ ...args, ...defined({ out, tracePath }) }, on] as unknown as CommandArgs<K>;
+    }
+    if (name === "trace") {
+      const [args, on] = list as CommandArgs<"trace">;
+      if (args.path === undefined) return list;
+      const resolved = yield* codeModeScriptPath(ctx, args.path);
+      return [{ ...args, path: resolved }, on] as unknown as CommandArgs<K>;
+    }
+    if (name === "record") {
+      const [args, on] = list as CommandArgs<"record">;
+      if (args.path === undefined) return list;
+      const resolved = yield* codeModeScriptPath(ctx, args.path);
+      return [{ ...args, path: resolved }, on] as unknown as CommandArgs<K>;
+    }
+    return list;
+  });
+
   const commandRuns = Object.fromEntries(
     keysOf(DEVICE_COMMANDS).map((name) => [
       `device.command.${name}`,
       (ctx: ExecContext, args: unknown) =>
         Effect.gen(function* () {
-          const list = (args as { readonly args: CommandArgs<typeof name> }).args;
+          const rawList = (args as { readonly args: CommandArgs<typeof name> }).args;
           const takesArgs = DEVICE_COMMANDS[name].input.fields.args.elements.length > 1;
-          const on = (takesArgs ? list[1] : list[0]) as On | undefined;
+          const on = (takesArgs ? rawList[1] : rawList[0]) as On | undefined;
           const session = yield* pick(ctx, on);
+          const list = yield* resolveCommandArgs(ctx, name, rawList);
           const access = DEVICE_COMMANDS[name].access;
           const call = COMMAND_CALLS[name] as (
             client: AgentDeviceClient,
