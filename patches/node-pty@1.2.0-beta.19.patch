@@ -30,7 +30,16 @@ index 81d885b..6a2d281 100644
  var CONNECTION_TIMEOUT = 5000;
  var defaultWindowsPtyAgentOptions = {
      connectionTimeout: CONNECTION_TIMEOUT,
-@@ -227,15 +229,33 @@ var WindowsPtyAgent = /** @class */ (function () {
+@@ -210,6 +212,8 @@ var WindowsPtyAgent = /** @class */ (function () {
+                 });
+             });
+             this._ptyNative.kill(this._pty, this._useConptyDll);
++            // A cancelled startup has no exit callback to close the input pipe.
++            this._inSocket.destroy();
+             this._conoutSocketWorker.dispose();
+         }
+         else {
+@@ -227,15 +231,33 @@ var WindowsPtyAgent = /** @class */ (function () {
              return Promise.resolve([]);
          }
          return new Promise(function (resolve) {
@@ -68,7 +77,7 @@ index 81d885b..6a2d281 100644
              }, 5000);
          });
      };
-@@ -268,7 +288,18 @@ var WindowsPtyAgent = /** @class */ (function () {
+@@ -268,7 +290,18 @@ var WindowsPtyAgent = /** @class */ (function () {
          if (this._closeTimeout) {
              clearTimeout(this._closeTimeout);
          }
@@ -88,3 +97,13 @@ index 81d885b..6a2d281 100644
      };
      WindowsPtyAgent.prototype._cleanUpProcess = function () {
          if (this._useConptyDll) {
+@@ -277,6 +310,9 @@ var WindowsPtyAgent = /** @class */ (function () {
+         this._inSocket.readable = false;
+         this._outSocket.readable = false;
+         this._outSocket.destroy();
++        // A shell can exit without kill() ever disposing its output worker (microsoft/node-pty#965).
++        this._inSocket.destroy();
++        this._conoutSocketWorker.dispose();
+     };
+     return WindowsPtyAgent;
+ }());
