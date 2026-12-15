@@ -111,6 +111,11 @@ describe("sanitizeWarningMessage", () => {
         "Skipping Git submodule: https://user:pass@other.example/repo.git?token=secret#ref.",
       ),
     ).toBe("Skipping Git submodule: https://other.example/repo.git.");
+    expect(
+      sanitizeWarningMessage(
+        "Skipping Git submodule: https://other.example/repo.git?token=prefix'SECRET_SUFFIX",
+      ),
+    ).toBe("Skipping Git submodule: https://other.example/repo.git");
     expect(sanitizeWarningMessage("Malformed https://[::1:bad?token=secret")).toBe(
       "Malformed <redacted-url>",
     );
