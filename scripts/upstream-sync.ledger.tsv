@@ -9475,3 +9475,4 @@ e6d44cecc2	take	Added searchedFile root guard preserving Onicode parseInlineGrep
 9057fc3ae8	take	Ported WelcomePage Back/Escape omitting removed DesktopSignInStep, keeping Find my projects guard, and adding +1 web i18n key 3ea437f214bc0c1d
 4ab0f3820d	take	fix(desktop): type into same-site cross-origin preview frames (#55475)
 1153631336	take	Ported PullRequestBodyToggle for classic RN dropping newly added mobile-nitro file
+059bbc1497	take	Ported concurrent FETCH_HEAD race fix with refs/onicode/fetch-ref/
