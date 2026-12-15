@@ -9470,3 +9470,4 @@ a73330969c	take	Ported workflow questionClaimed signalled_at/question_at fix pre
 bd85f9db29	take	Moved minimap currentIndex/atEnd into TimelineMinimap via imperative handle while keeping Onicode minimapRequested for gutter/hitStrip and hit-strip wheel listener
 d678d9f2c0	take	fix(web): archived thread search ignores the hidden single-environment name (#55463)
 4e01183095	take	perf(web): arrow keys in the command palette re-render two rows, not all of them (#55465)
+7353c37b3e	take	fix(web): review guide model picker offers only agents that can read the checkout (#55470)
