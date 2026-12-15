@@ -4538,6 +4538,26 @@ export const layerWsRpc = (
             );
           },
         ),
+        [WS_METHODS.providerMutatePool]: Effect.fn("ws.providerMutatePool")(function* (input) {
+          if (Option.isNone(providerPoolRouterOption)) {
+            return yield* new ProviderSetupError({
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              operation: "mutate-provider-pool",
+              detail: "Provider pool router is not available on this server.",
+            });
+          }
+          return yield* providerPoolRouterOption.value.mutatePool(input).pipe(
+            Effect.mapError(
+              (error) =>
+                new ProviderSetupError({
+                  instanceId: ProviderInstanceId.make("claudeAgent"),
+                  operation: "mutate-provider-pool",
+                  detail: error.message,
+                  cause: error,
+                }),
+            ),
+          );
+        }),
         [WS_METHODS.providerAuthStart]: (input) => providerAuth.start(input, currentSessionId),
         [WS_METHODS.providerAuthRespond]: (input) =>
           Effect.annotateCurrentSpan({ instanceId: input.instanceId }).pipe(

@@ -60,6 +60,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.providerAuthStart]: "provider",
   [WS_METHODS.providerConsumeResetCredit]: "provider",
   [WS_METHODS.providerSyncManagedClaudePools]: "provider",
+  [WS_METHODS.providerMutatePool]: "provider",
   [WS_METHODS.providerAuthComplete]: "provider",
   [WS_METHODS.providerMcpSignInStart]: "provider",
   [WS_METHODS.providerMcpSignInComplete]: "provider",

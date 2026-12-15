@@ -22,11 +22,15 @@ export class Scheduler extends Context.Service<
       runDueWork: Effect.Effect<void, E, R>,
       options?: SchedulerRegisterOptions,
     ) => Effect.Effect<void, never, R | Scope.Scope>;
+    /** Triggers an immediate run of one named source (or all sources), respecting per-source single-flight permits. */
+    readonly kick: (name?: string) => Effect.Effect<void>;
   }
 >()("onicode/scheduling/Scheduler") {}
 
 const make = Effect.gen(function* () {
-  const sources = yield* Ref.make(new Map<symbol, Effect.Effect<void>>());
+  const sources = yield* Ref.make(
+    new Map<symbol, { readonly name: string; readonly run: Effect.Effect<void> }>(),
+  );
   const register: Scheduler["Service"]["register"] = Effect.fnUntraced(function* <E, R>(
     name: string,
     runDueWork: Effect.Effect<void, E, R>,
@@ -55,7 +59,7 @@ const make = Effect.gen(function* () {
         : Deferred.isDone(gate).pipe(Effect.flatMap((open) => (open ? runImmediate : Effect.void)));
     const id = Symbol(name);
     yield* Effect.acquireRelease(
-      Ref.update(sources, (current) => new Map(current).set(id, run)),
+      Ref.update(sources, (current) => new Map(current).set(id, { name, run })),
       () =>
         Ref.update(sources, (current) => {
           const next = new Map(current);
@@ -77,10 +81,20 @@ const make = Effect.gen(function* () {
     }
   });
   const tick = Ref.get(sources).pipe(
-    Effect.flatMap((current) => Effect.forEach(current.values(), (run) => run, { discard: true })),
+    Effect.flatMap((current) =>
+      Effect.forEach(current.values(), (entry) => entry.run, { discard: true }),
+    ),
   );
+  const kick: Scheduler["Service"]["kick"] = Effect.fnUntraced(function* (name) {
+    const current = yield* Ref.get(sources);
+    for (const entry of current.values()) {
+      if (name === undefined || entry.name === name) {
+        yield* entry.run;
+      }
+    }
+  });
   yield* forkParked(Effect.sleep("5 seconds").pipe(Effect.andThen(tick), Effect.forever));
-  return Scheduler.of({ register });
+  return Scheduler.of({ register, kick });
 });
 
 export const layer = Layer.effect(Scheduler, make);

@@ -28,6 +28,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
+import { mergeProviderPoolsPreservingV2 } from "./providerPools.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
 import {
@@ -772,7 +773,7 @@ export function applyServerSettingsPatch(
       : {}),
     ...(providerPoolsPatch !== undefined
       ? {
-          providerPools: mergeSettingsEntries(current.providerPools, providerPoolsPatch),
+          providerPools: mergeProviderPoolsPreservingV2(current.providerPools, providerPoolsPatch),
         }
       : {}),
     ...(usageLimitSourcesPatch !== undefined

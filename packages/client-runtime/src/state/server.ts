@@ -2628,6 +2628,11 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => environmentId,
       },
     }),
+    mutateProviderPool: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mutate-provider-pool",
+      tag: WS_METHODS.providerMutatePool,
+      concurrency: configConcurrency,
+    }),
     refreshProviders: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-providers",
       tag: WS_METHODS.serverRefreshProviders,

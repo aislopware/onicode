@@ -6,6 +6,8 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import {
+  ProviderPoolMutationInput,
+  ProviderPoolMutationResult,
   ProviderSyncManagedClaudePoolsInput,
   ProviderSyncManagedClaudePoolsResult,
 } from "./providerPool.ts";
@@ -784,6 +786,7 @@ export const WS_METHODS = {
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   providerSyncManagedClaudePools: "provider.syncManagedClaudePools",
+  providerMutatePool: "provider.mutatePool",
   providerAuthComplete: "provider.auth.complete",
   chatGptReconnectProfile: "provider.chatgpt.reconnect-profile",
   chatGptImportProfile: "provider.chatgpt.import-profile",
@@ -1221,6 +1224,12 @@ const WsProviderConsumeResetCreditRpc = Rpc.make(WS_METHODS.providerConsumeReset
 const WsProviderSyncManagedClaudePoolsRpc = Rpc.make(WS_METHODS.providerSyncManagedClaudePools, {
   payload: ProviderSyncManagedClaudePoolsInput,
   success: ProviderSyncManagedClaudePoolsResult,
+  error: ProviderSetupRpcError,
+});
+
+const WsProviderMutatePoolRpc = Rpc.make(WS_METHODS.providerMutatePool, {
+  payload: ProviderPoolMutationInput,
+  success: ProviderPoolMutationResult,
   error: ProviderSetupRpcError,
 });
 
@@ -3798,6 +3807,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerCancelProviderUpdateRpc,
   WsProviderConsumeResetCreditRpc,
   WsProviderSyncManagedClaudePoolsRpc,
+  WsProviderMutatePoolRpc,
   WsProviderAuthStartRpc,
   WsProviderAuthCompleteRpc,
   WsChatGptReconnectProfileRpc,
