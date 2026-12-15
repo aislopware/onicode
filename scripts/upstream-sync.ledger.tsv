@@ -10023,3 +10023,4 @@ aa04196e0c	take	Ported Pipfile/Tiltfile markdownLinks keeping folder link tests
 79f6d694ee	take	Ported bounded parent history reads on side-chat start with Cold Payloads hydrateAndDecodeTurnItemRows and sideConversationRunIds preservation
 42b7c759a7	take	Ported readable provider account initials omitting mobile-nitro and ModelPickerSidebar while adapting ProviderModelPicker
 a2c72d28c8	skip	Upstream .github/TRIAGE_EXEMPTIONS.td triage list not used on Onicode
+27042197a0	take	fix(client-runtime): Gradle, C++ header, EDN and Mustache files get syntax colours (#56873)
