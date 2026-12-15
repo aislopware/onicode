@@ -635,6 +635,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         file.startsWith("docs/user/") ||
         file.startsWith(".agents/skills/"),
     );
+  const runBrokerTests =
+    platform !== "win32" && files.some((file) => file.startsWith("native/onicode-broker/"));
+  const runApproverTests =
+    platform === "darwin" && files.some((file) => file.startsWith("native/onicode-approver/"));
   const runModelManifestCheck =
     files.includes("apps/server/src/provider/model-manifest.json") &&
     present.includes("apps/server/src/provider/model-manifest.json");
@@ -676,6 +680,22 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           },
         ]
       : []),
+    ...(runBrokerTests
+      ? [
+          command("broker fmt", [
+            "exec",
+            "cargo",
+            "fmt",
+            "--manifest-path",
+            "native/onicode-broker/Cargo.toml",
+            "--all",
+            "--",
+            "--check",
+          ]),
+          command("broker", ["run", "test:broker"]),
+        ]
+      : []),
+    ...(runApproverTests ? [command("approver", ["run", "test:approver"])] : []),
     ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),

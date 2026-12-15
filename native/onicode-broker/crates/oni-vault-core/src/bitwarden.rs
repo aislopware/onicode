@@ -20,9 +20,19 @@ type Aes256CbcEnc = cbc::Encryptor<Aes256>;
 type HmacSha256 = Hmac<Sha256>;
 
 pub const MIN_PBKDF2_ITERATIONS: u32 = 600_000;
+/// Hard reject threshold: legacy Bitwarden Enterprise accounts from 2019-2023 used 100k-500k
+/// PBKDF2 iterations, which emit a weak-KDF warning rather than bricking valid enterprise sign-ins.
+pub const HARD_MIN_PBKDF2_ITERATIONS: u32 = 100_000;
+pub const MAX_PBKDF2_ITERATIONS: u32 = 5_000_000;
 pub const MIN_ARGON2_MEMORY_MIB: u32 = 64;
+pub const HARD_MIN_ARGON2_MEMORY_MIB: u32 = 16;
+pub const MAX_ARGON2_MEMORY_MIB: u32 = 1024;
 pub const MIN_ARGON2_ITERATIONS: u32 = 3;
+pub const HARD_MIN_ARGON2_ITERATIONS: u32 = 2;
+pub const MAX_ARGON2_ITERATIONS: u32 = 32;
 pub const MIN_ARGON2_PARALLELISM: u32 = 4;
+pub const HARD_MIN_ARGON2_PARALLELISM: u32 = 1;
+pub const MAX_ARGON2_PARALLELISM: u32 = 16;
 pub const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024;
 
 /// 64-byte Bitwarden symmetric key: `enc_key[0..32] || mac_key[32..64]`.
@@ -99,7 +109,7 @@ impl KdfConfig {
     }
 }
 
-/// Derive 32-byte Bitwarden Master Key from password + email/salt with KDF floor validation.
+/// Derive 32-byte Bitwarden Master Key with strict recommended KDF floor.
 pub fn derive_master_key(
     password: &str,
     salt: &str,
@@ -107,6 +117,79 @@ pub fn derive_master_key(
 ) -> VaultResult<Zeroizing<[u8; 32]>> {
     kdf.validate_floor()?;
     derive_master_key_unchecked(password, salt, kdf)
+}
+
+/// Derive 32-byte Bitwarden Master Key with Enterprise compatibility: rejects parameters below
+/// hard cryptographic floors (`< 100,000` PBKDF2 or `< 16 MiB` Argon2id), and returns an optional
+/// warning string when below the modern Bitwarden recommended floor (`600k` PBKDF2 / `64 MiB` Argon2id).
+pub fn derive_master_key_with_policy(
+    password: &str,
+    salt: &str,
+    kdf: KdfConfig,
+) -> VaultResult<(Zeroizing<[u8; 32]>, Option<String>)> {
+    let warning = match kdf {
+        KdfConfig::Pbkdf2Sha256 { iterations } => {
+            if iterations < HARD_MIN_PBKDF2_ITERATIONS {
+                return Err(VaultError::KdfDowngrade(format!(
+                    "PBKDF2 iterations {iterations} < hard minimum {HARD_MIN_PBKDF2_ITERATIONS}"
+                )));
+            }
+            if iterations > MAX_PBKDF2_ITERATIONS {
+                return Err(VaultError::KdfDowngrade(format!(
+                    "PBKDF2 iterations {iterations} exceeds safe cap {MAX_PBKDF2_ITERATIONS}"
+                )));
+            }
+            if iterations < MIN_PBKDF2_ITERATIONS {
+                Some(format!(
+                    "Bitwarden account uses legacy PBKDF2 ({iterations} iterations < recommended {MIN_PBKDF2_ITERATIONS}). Upgrade KDF in Bitwarden web vault."
+                ))
+            } else {
+                None
+            }
+        }
+        KdfConfig::Argon2id {
+            iterations,
+            memory_mib,
+            parallelism,
+        } => {
+            if memory_mib < HARD_MIN_ARGON2_MEMORY_MIB
+                || iterations < HARD_MIN_ARGON2_ITERATIONS
+                || parallelism < HARD_MIN_ARGON2_PARALLELISM
+            {
+                return Err(VaultError::KdfDowngrade(format!(
+                    "Argon2id m={memory_mib}MiB t={iterations} p={parallelism} below hard floor"
+                )));
+            }
+            if memory_mib > MAX_ARGON2_MEMORY_MIB
+                || iterations > MAX_ARGON2_ITERATIONS
+                || parallelism > MAX_ARGON2_PARALLELISM
+            {
+                return Err(VaultError::KdfDowngrade(format!(
+                    "Argon2id m={memory_mib}MiB t={iterations} p={parallelism} exceeds safe cap"
+                )));
+            }
+            if memory_mib < MIN_ARGON2_MEMORY_MIB
+                || iterations < MIN_ARGON2_ITERATIONS
+                || parallelism < MIN_ARGON2_PARALLELISM
+            {
+                Some(format!(
+                    "Bitwarden account uses weaker Argon2id (m={memory_mib}MiB t={iterations} p={parallelism})."
+                ))
+            } else {
+                None
+            }
+        }
+    };
+    let mk = derive_master_key_unchecked(password, salt, kdf)?;
+    Ok((mk, warning))
+}
+
+/// Compute Bitwarden's server authentication Master Password Hash:
+/// `Base64(PBKDF2-HMAC-SHA256(key = master_key, salt = password, iterations = 1, dkLen = 32))`.
+pub fn compute_master_password_hash(master_key: &[u8; 32], password: &str) -> Zeroizing<String> {
+    let mut out = Zeroizing::new([0u8; 32]);
+    pbkdf2_hmac::<Sha256>(master_key, password.as_bytes(), 1, &mut *out);
+    Zeroizing::new(B64.encode(out.as_slice()))
 }
 
 /// Internal derivation (also used by test vectors with smaller KDF counts).
@@ -166,7 +249,8 @@ pub fn encrypt_enc_string_type2(
     key: &SymmetricKey64,
     iv: &[u8; 16],
 ) -> VaultResult<String> {
-    let ct = Aes256CbcEnc::new(&key.enc_key.into(), iv.into()).encrypt_padded_vec::<Pkcs7>(plaintext);
+    let ct =
+        Aes256CbcEnc::new(&key.enc_key.into(), iv.into()).encrypt_padded_vec::<Pkcs7>(plaintext);
     let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&key.mac_key)
         .map_err(|_| VaultError::DecryptFailed("hmac init".into()))?;
     mac.update(iv);
@@ -180,10 +264,42 @@ pub fn encrypt_enc_string_type2(
     ))
 }
 
+/// Canonical SHA-256 fingerprint of a Bitwarden `EncString` over decoded `(type, iv, ct, mac)`
+/// bytes so syntactic variants (`02.`, `+2.`, base64 padding/whitespace) cannot evade duplicate
+/// EncString mix-and-match detection.
+pub fn canonical_enc_string_fingerprint(enc_string: &str) -> [u8; 32] {
+    let trimmed = enc_string.trim();
+    if let Some((type_str, rest)) = trimmed.split_once('.')
+        && let Ok(enc_type) = type_str.parse::<u8>()
+    {
+        let mut hasher = Sha256::new();
+        hasher.update(b"oni-enc-fp-v1\0");
+        hasher.update([enc_type]);
+        for part in rest.split('|') {
+            if let Ok(raw) = B64.decode(part.trim()) {
+                hasher.update((raw.len() as u32).to_be_bytes());
+                hasher.update(&raw);
+            } else {
+                let raw = part.trim().as_bytes();
+                hasher.update((raw.len() as u32).to_be_bytes());
+                hasher.update(raw);
+            }
+        }
+        return hasher.finalize().into();
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(b"oni-enc-raw-v1\0");
+    hasher.update(trimmed.as_bytes());
+    hasher.finalize().into()
+}
+
 /// Decrypt a Bitwarden `EncString`.
 /// Strictly enforces Type-2 (`AesCbc256_HmacSha256_B64`) with constant-time MAC check BEFORE decrypt.
 /// Rejects unauthenticated Type-0 (`AesCbc256_B64`) to prevent padding oracle & malleability attacks.
-pub fn decrypt_enc_string(enc_string: &str, key: &SymmetricKey64) -> VaultResult<Zeroizing<Vec<u8>>> {
+pub fn decrypt_enc_string(
+    enc_string: &str,
+    key: &SymmetricKey64,
+) -> VaultResult<Zeroizing<Vec<u8>>> {
     let (type_str, rest) = enc_string
         .split_once('.')
         .ok_or_else(|| VaultError::MalformedCipher("missing type prefix".into()))?;
@@ -223,7 +339,9 @@ pub fn decrypt_enc_string(enc_string: &str, key: &SymmetricKey64) -> VaultResult
                 || ct.is_empty()
                 || !ct.len().is_multiple_of(16)
             {
-                return Err(VaultError::MalformedCipher("invalid iv/ct/mac lengths".into()));
+                return Err(VaultError::MalformedCipher(
+                    "invalid iv/ct/mac lengths".into(),
+                ));
             }
 
             let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&key.mac_key)
@@ -231,7 +349,12 @@ pub fn decrypt_enc_string(enc_string: &str, key: &SymmetricKey64) -> VaultResult
             mac.update(&iv);
             mac.update(&ct);
             let computed = mac.finalize().into_bytes();
-            if computed.as_slice().ct_eq(expected_mac.as_slice()).unwrap_u8() != 1 {
+            if computed
+                .as_slice()
+                .ct_eq(expected_mac.as_slice())
+                .unwrap_u8()
+                != 1
+            {
                 return Err(VaultError::MacMismatch);
             }
 
@@ -245,7 +368,10 @@ pub fn decrypt_enc_string(enc_string: &str, key: &SymmetricKey64) -> VaultResult
     }
 }
 
-pub fn decrypt_enc_string_utf8(enc_string: &str, key: &SymmetricKey64) -> VaultResult<Zeroizing<String>> {
+pub fn decrypt_enc_string_utf8(
+    enc_string: &str,
+    key: &SymmetricKey64,
+) -> VaultResult<Zeroizing<String>> {
     let bytes = decrypt_enc_string(enc_string, key)?;
     let s = std::str::from_utf8(&bytes)
         .map_err(|_| VaultError::DecryptFailed("decrypted field is not valid UTF-8".into()))?
@@ -254,26 +380,72 @@ pub fn decrypt_enc_string_utf8(enc_string: &str, key: &SymmetricKey64) -> VaultR
 }
 
 /// Unwrap an encrypted 64-byte symmetric key (`UserKey`, per-item `cipher.key`, or `attachment.key`).
-pub fn unwrap_symmetric_key(enc_string: &str, wrapping_key: &SymmetricKey64) -> VaultResult<SymmetricKey64> {
+pub fn unwrap_symmetric_key(
+    enc_string: &str,
+    wrapping_key: &SymmetricKey64,
+) -> VaultResult<SymmetricKey64> {
     let raw = decrypt_enc_string(enc_string, wrapping_key)?;
     SymmetricKey64::from_bytes(&raw)
 }
 
 /// Unwrap an Organization Symmetric Key (`profile.organizations[].key`, Type 3 RSA-OAEP-SHA256
-/// or Type 4 RSA-OAEP-SHA1) using the decrypted PKCS#8 DER `profile.privateKey`.
+/// or Type 4 RSA-OAEP-SHA1; legacy Types 5/6 additionally verify HMAC-SHA256 when `mac_key` is provided)
+/// using the decrypted PKCS#8 DER `profile.privateKey`.
 /// Should ONLY be called once at enrollment, then pinned in the Scope Ledger & Keyring!
 pub fn unwrap_org_key_rsa(enc_org_key: &str, pkcs8_der: &[u8]) -> VaultResult<SymmetricKey64> {
+    unwrap_org_key_rsa_verified(enc_org_key, pkcs8_der, None)
+}
+
+pub fn unwrap_org_key_rsa_verified(
+    enc_org_key: &str,
+    pkcs8_der: &[u8],
+    mac_key: Option<&[u8; 32]>,
+) -> VaultResult<SymmetricKey64> {
     let (type_str, rest) = enc_org_key
         .split_once('.')
         .ok_or_else(|| VaultError::MalformedCipher("missing org key type".into()))?;
     let enc_type: u8 = type_str
         .parse()
         .map_err(|_| VaultError::MalformedCipher("invalid org key type".into()))?;
-    // Types 3/4 have no MAC segment; 5/6 legacy have `|<mac>` which we take first segment for.
-    let ct_b64 = rest.split('|').next().unwrap_or("");
+    let mut segs = rest.split('|');
+    let ct_b64 = segs.next().unwrap_or("");
+    let mac_b64 = segs.next();
+    if segs.next().is_some() {
+        return Err(VaultError::MalformedCipher(
+            "extra pipe segments in org key".into(),
+        ));
+    }
     let ct = B64
         .decode(ct_b64)
         .map_err(|_| VaultError::MalformedCipher("bad org key b64".into()))?;
+
+    if matches!(enc_type, 5 | 6) {
+        let Some(m_b64) = mac_b64 else {
+            return Err(VaultError::MalformedCipher(
+                "missing MAC on RSA Type 5/6 org key".into(),
+            ));
+        };
+        if let Some(mk) = mac_key {
+            let expected_mac = B64
+                .decode(m_b64)
+                .map_err(|_| VaultError::MalformedCipher("bad org key mac b64".into()))?;
+            if expected_mac.len() != 32 {
+                return Err(VaultError::MalformedCipher("bad org key mac length".into()));
+            }
+            let mut mac = <HmacSha256 as KeyInit>::new_from_slice(mk)
+                .map_err(|_| VaultError::DecryptFailed("hmac init".into()))?;
+            mac.update(&ct);
+            let computed = mac.finalize().into_bytes();
+            if computed
+                .as_slice()
+                .ct_eq(expected_mac.as_slice())
+                .unwrap_u8()
+                != 1
+            {
+                return Err(VaultError::MacMismatch);
+            }
+        }
+    }
 
     let private_key = RsaPrivateKey::from_pkcs8_der(pkcs8_der)
         .map_err(|e| VaultError::RsaFailed(e.to_string()))?;
@@ -297,19 +469,25 @@ pub fn decrypt_enc_buffer(buf: &[u8], key: &SymmetricKey64) -> VaultResult<Zeroi
         return Err(VaultError::AttachmentTooLarge);
     }
     if buf.is_empty() {
-        return Err(VaultError::MalformedCipher("empty attachment buffer".into()));
+        return Err(VaultError::MalformedCipher(
+            "empty attachment buffer".into(),
+        ));
     }
     match buf[0] {
         0 => Err(VaultError::UnauthenticatedCipherType),
         2 => {
             if buf.len() < 1 + 16 + 32 + 16 {
-                return Err(VaultError::MalformedCipher("truncated Type-2 EncBuffer".into()));
+                return Err(VaultError::MalformedCipher(
+                    "truncated Type-2 EncBuffer".into(),
+                ));
             }
             let iv: [u8; 16] = buf[1..17].try_into().expect("16B iv");
             let expected_mac = &buf[17..49];
             let ct = &buf[49..];
             if !ct.len().is_multiple_of(16) {
-                return Err(VaultError::MalformedCipher("unaligned attachment ct".into()));
+                return Err(VaultError::MalformedCipher(
+                    "unaligned attachment ct".into(),
+                ));
             }
             let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&key.mac_key)
                 .map_err(|_| VaultError::DecryptFailed("hmac init".into()))?;
@@ -340,7 +518,13 @@ mod tests {
     #[test]
     fn kdf_downgrade_rejected() {
         assert!(matches!(
-            derive_master_key("pw", "user@example.com", KdfConfig::Pbkdf2Sha256 { iterations: 100_000 }),
+            derive_master_key(
+                "pw",
+                "user@example.com",
+                KdfConfig::Pbkdf2Sha256 {
+                    iterations: 100_000
+                }
+            ),
             Err(VaultError::KdfDowngrade(_))
         ));
         assert!(matches!(
@@ -566,7 +750,10 @@ mod tests {
             Err(VaultError::RsaFailed(_))
         ));
         assert!(matches!(
-            unwrap_org_key_rsa(&format!("7.{}", B64.encode(&ct_sha256)), pkcs8_der.as_bytes()),
+            unwrap_org_key_rsa(
+                &format!("7.{}", B64.encode(&ct_sha256)),
+                pkcs8_der.as_bytes()
+            ),
             Err(VaultError::UnsupportedCipherType(7))
         ));
     }

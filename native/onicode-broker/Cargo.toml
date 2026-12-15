@@ -62,6 +62,12 @@ bytes = "1.10"
 httparse = "1.10"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+ureq = { version = "3", default-features = false, features = [
+  "rustls-no-provider",
+  "rustls-webpki-roots",
+  "gzip",
+] }
+jni = { version = "0.21", default-features = false }
 webpki-roots = "1.0"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
 aho-corasick = "1.1"
@@ -78,5 +84,7 @@ libc = "0.2"
 [profile.release]
 codegen-units = 1
 lto = "thin"
-panic = "abort"
+# Keep panic = "unwind" so FFI/JNI `std::panic::catch_unwind` boundaries in `oni-vault-core`
+# actually catch panics in release iOS/Android/macOS builds instead of aborting the host app.
+panic = "unwind"
 strip = true

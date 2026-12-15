@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["rlib", "staticlib"]
+crate-type = ["rlib", "staticlib", "cdylib"]
 
 [dependencies]
 aes.workspace = true
@@ -23,14 +23,19 @@ oni-proto = { path = "../oni-proto" }
 pbkdf2.workspace = true
 rand.workspace = true
 rsa.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true
 sha2.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
+ureq.workspace = true
 url.workspace = true
 zeroize.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
 
 [dev-dependencies]
 p256.workspace = true

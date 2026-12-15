@@ -311,6 +311,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     }),
   );
 
+  it.effect.each([
+    { platform: "darwin", enabled: undefined, advertised: undefined },
+    { platform: "darwin", enabled: "1", advertised: true },
+    { platform: "linux", enabled: "1", advertised: true },
+    { platform: "win32", enabled: "1", advertised: undefined },
+  ] as const)(
+    "gates secretBroker and secretLeases by platform and rollout flag ($platform enabled=$enabled)",
+    ({ platform, enabled, advertised }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-server-environment-broker-test-",
+        });
+        const descriptor = yield* Effect.gen(function* () {
+          const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+          return yield* serverEnvironment.getDescriptor;
+        }).pipe(
+          Effect.provide(layerServerEnvironment(baseDir)),
+          Effect.provideService(HostProcess.Platform, platform),
+          Effect.provideService(
+            HostProcess.Environment,
+            enabled ? { ONICODE_SECRET_BROKER_ENABLED: enabled } : {},
+          ),
+        );
+        expect(descriptor.capabilities.secretBroker).toBe(advertised);
+        expect(descriptor.capabilities.secretLeases).toBe(advertised);
+      }),
+  );
+
   it.effect("names itself from settings and falls back to the machine name", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

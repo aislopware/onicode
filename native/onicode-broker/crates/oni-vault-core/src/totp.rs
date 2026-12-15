@@ -89,7 +89,9 @@ pub fn parse_totp(raw: &str) -> VaultResult<TotpSpec> {
 
 fn validate_totp_params(digits: u32, period: u64) -> VaultResult<()> {
     if !(6..=8).contains(&digits) || period == 0 || period > 300 {
-        return Err(VaultError::InvalidTotp("digits must be 6..8, period 1..300".into()));
+        return Err(VaultError::InvalidTotp(
+            "digits must be 6..8, period 1..300".into(),
+        ));
     }
     Ok(())
 }
@@ -172,9 +174,8 @@ mod tests {
         assert_eq!(generate_totp(&spec256, 1234567890).unwrap(), "91819424");
 
         // RFC 6238 Appendix B: 64-byte ASCII "1234567890123456789012345678901234567890123456789012345678901234"
-        let secret_sha512 = BASE32_NOPAD.encode(
-            b"1234567890123456789012345678901234567890123456789012345678901234",
-        );
+        let secret_sha512 = BASE32_NOPAD
+            .encode(b"1234567890123456789012345678901234567890123456789012345678901234");
         let spec512 = parse_totp(&format!(
             "otpauth://totp/Test?secret={secret_sha512}&digits=8&period=30&algorithm=SHA512"
         ))

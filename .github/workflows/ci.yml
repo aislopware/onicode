@@ -709,12 +709,14 @@ jobs:
           for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
             cargo fmt --manifest-path "native/$crate/Cargo.toml" -- --check
           done
+          cargo fmt --manifest-path "native/onicode-broker/Cargo.toml" --all -- --check
 
       - name: Test Rust crates
         run: |
           for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
             cargo test --locked --manifest-path "native/$crate/Cargo.toml"
           done
+          cargo test --locked --workspace --manifest-path "native/onicode-broker/Cargo.toml"
 
   mobile_native_lint:
     name: Mobile Native Lint
@@ -812,6 +814,7 @@ jobs:
           sparse-checkout: |
             /.github/scripts/select-ios-xcode.sh
             /apps/mobile/modules/
+            /native/onicode-approver/
           sparse-checkout-cone-mode: false
 
       - name: Select Xcode 27.1+ for iOS
@@ -820,6 +823,9 @@ jobs:
       # Each compiles a module's real Swift with swiftc and runs it, no simulator.
       - name: Test mobile native iOS modules
         run: for test in apps/mobile/modules/*/tests/run-ios.sh; do bash "$test"; done
+
+      - name: Test macOS Onicode Approver package
+        run: swift test --package-path native/onicode-approver
 
   mobile_native_android:
     name: Mobile Native Android Tests

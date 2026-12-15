@@ -24,7 +24,10 @@ pub enum ProtoError {
     #[error("non-canonical cbor encoding rejected")]
     NonCanonicalCbor,
     #[error("invalid protocol tag: expected {expected}, got {actual}")]
-    InvalidTag { expected: &'static str, actual: String },
+    InvalidTag {
+        expected: &'static str,
+        actual: String,
+    },
     #[error("invalid key or signature length")]
     InvalidKeyOrSigLength,
     #[error("high-S ECDSA signature rejected")]

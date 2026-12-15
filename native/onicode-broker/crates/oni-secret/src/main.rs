@@ -1,60 +1,131 @@
 #![forbid(unsafe_code)]
 
 //! Lightweight, zero-tokio user-side CLI shim (`oni-secret run <grantId> -- <cmd>`).
-//! Talks to `_onicode-broker` over Unix socket (`u32be len || JSON`), fetches ONLY
-//! opaque placeholders + proxy URL + combined CA bundle path, and execs `<cmd>`.
-//! Zero plaintext secrets ever enter this process or the child process's environment!
+//! Talks to `onicode-broker` over Unix socket (`u32be len || JSON`), fetches ONLY
+//! opaque placeholders + proxy URL + combined CA bundle path (+ optional ephemeral SSH_AUTH_SOCK),
+//! and execs `<cmd>`. Zero plaintext secrets ever enter this process or the child environment!
+//!
+//! Security: NEVER silently falls back from production/managed sockets to `$TMPDIR` dev sockets!
 
 use std::env;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
+const UDS_IO_TIMEOUT: Duration = Duration::from_secs(15);
 
 fn current_uid_string() -> String {
-    if let Ok(uid) = env::var("UID")
-        && !uid.trim().is_empty()
-    {
-        return uid.trim().to_string();
-    }
     if let Ok(out) = Command::new("/usr/bin/id").arg("-u").output()
         && out.status.success()
     {
         let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !s.is_empty() {
+        if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) {
             return s;
         }
+    }
+    if let Ok(uid) = env::var("UID")
+        && !uid.trim().is_empty()
+        && uid.trim().chars().all(|c| c.is_ascii_digit())
+    {
+        return uid.trim().to_string();
     }
     "0".to_string()
 }
 
-fn default_socket_path() -> PathBuf {
+fn is_reserved_shim_env(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "HTTP_PROXY"
+            | "HTTPS_PROXY"
+            | "ALL_PROXY"
+            | "NO_PROXY"
+            | "SSL_CERT_FILE"
+            | "SSL_CERT_DIR"
+            | "NODE_EXTRA_CA_CERTS"
+            | "REQUESTS_CA_BUNDLE"
+            | "CURL_CA_BUNDLE"
+            | "GIT_SSL_CAINFO"
+            | "AWS_CA_BUNDLE"
+            | "DENO_CERT"
+            | "CARGO_HTTP_CAINFO"
+            | "NPM_CONFIG_CAFILE"
+            | "ONICODE_REVERSE_PROXY_BASE"
+            | "SSH_AUTH_SOCK"
+            | "PATH"
+            | "HOME"
+            | "SHELL"
+            | "NODE_OPTIONS"
+            | "ELECTRON_RUN_AS_NODE"
+            | "BASH_ENV"
+            | "ENV"
+            | "IFS"
+    ) || upper.starts_with("LD_")
+        || upper.starts_with("DYLD_")
+        || upper.starts_with("GIT_")
+}
+
+fn resolve_socket_path() -> Result<PathBuf, String> {
     if let Ok(sock) = env::var("ONICODE_BROKER_SOCKET")
         && !sock.trim().is_empty()
     {
-        return PathBuf::from(sock);
+        return Ok(PathBuf::from(sock));
     }
+
+    // 1. Prefer Tier B isolated separate-UID production broker socket.
     #[cfg(target_os = "macos")]
-    let prod = PathBuf::from("/var/run/onicode-broker/control.sock");
+    let prod_candidates = [
+        PathBuf::from("/var/db/onicode-broker/run/control.sock"),
+        PathBuf::from("/var/run/onicode-broker/control.sock"),
+    ];
     #[cfg(not(target_os = "macos"))]
-    let prod = PathBuf::from("/run/onicode-broker/control.sock");
-    if prod.exists() {
-        return prod;
+    let prod_candidates = [PathBuf::from("/run/onicode-broker/control.sock")];
+
+    for p in &prod_candidates {
+        if p.exists() {
+            return Ok(p.clone());
+        }
     }
-    let uid = current_uid_string();
-    env::temp_dir()
-        .join(format!("onicode-broker-dev-{uid}"))
-        .join("control.sock")
+
+    // 2. Tier A default-on managed broker in private user app userdata (`0700`).
+    if let Ok(home) = env::var("HOME")
+        && !home.trim().is_empty()
+    {
+        let managed = PathBuf::from(home)
+            .join(".onicode")
+            .join("userdata")
+            .join("broker")
+            .join("control.sock");
+        if managed.exists() {
+            return Ok(managed);
+        }
+    }
+
+    // 3. NEVER fall back silently to `$TMPDIR` unless `ONICODE_BROKER_DEV=1` is explicitly set!
+    if env::var("ONICODE_BROKER_DEV").ok().as_deref() == Some("1") {
+        let uid = current_uid_string();
+        return Ok(env::temp_dir()
+            .join(format!("onicode-broker-dev-{uid}"))
+            .join("control.sock"));
+    }
+
+    Err(format!(
+        "onicode-broker is not running (checked {} and ~/.onicode/userdata/broker/control.sock; set ONICODE_BROKER_SOCKET or start Onicode)",
+        prod_candidates[0].display()
+    ))
 }
 
 fn rpc_call(method: &str, params: Value) -> Result<Value, String> {
-    let sock_path = default_socket_path();
+    let sock_path = resolve_socket_path()?;
     let mut stream = UnixStream::connect(&sock_path)
         .map_err(|e| format!("cannot connect to broker at {}: {e}", sock_path.display()))?;
+    let _ = stream.set_read_timeout(Some(UDS_IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(UDS_IO_TIMEOUT));
     let req = json!({ "v": 1, "id": 1, "method": method, "params": params });
     let bytes = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
     stream
@@ -66,10 +137,14 @@ fn rpc_call(method: &str, params: Value) -> Result<Value, String> {
     stream.read_exact(&mut len_buf).map_err(|e| e.to_string())?;
     let len = u32::from_be_bytes(len_buf) as usize;
     if len == 0 || len > MAX_FRAME_BYTES {
-        return Err(format!("broker frame length {len} exceeds maximum {MAX_FRAME_BYTES}"));
+        return Err(format!(
+            "broker frame length {len} exceeds maximum {MAX_FRAME_BYTES}"
+        ));
     }
     let mut resp_buf = vec![0u8; len];
-    stream.read_exact(&mut resp_buf).map_err(|e| e.to_string())?;
+    stream
+        .read_exact(&mut resp_buf)
+        .map_err(|e| e.to_string())?;
     let resp: Value = serde_json::from_slice(&resp_buf).map_err(|e| e.to_string())?;
     if let Some(err) = resp.get("err") {
         return Err(format!(
@@ -84,7 +159,9 @@ fn rpc_call(method: &str, params: Value) -> Result<Value, String> {
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
-        eprintln!("Usage:\n  oni-secret run <grantId> -- <command> [args...]\n  oni-secret status\n  oni-secret revoke <grantId>");
+        eprintln!(
+            "Usage:\n  oni-secret run <grantId> -- <command> [args...]\n  oni-secret status\n  oni-secret revoke <grantId>"
+        );
         return ExitCode::from(2);
     }
 
@@ -128,7 +205,25 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 }
             };
-            let lease = match rpc_call("lease.env", json!({ "grantId": grant_id })) {
+            let mut env_params = serde_json::Map::new();
+            env_params.insert("grantId".into(), Value::String(grant_id.clone()));
+            if let Ok(tok) = env::var("ONICODE_LEASE_TOKEN")
+                && !tok.trim().is_empty()
+            {
+                env_params.insert("callerToken".into(), Value::String(tok));
+            }
+            if let Ok(tid) = env::var("ONICODE_THREAD_ID")
+                && !tid.trim().is_empty()
+            {
+                env_params.insert("threadId".into(), Value::String(tid));
+            }
+            if let Ok(task_id) = env::var("ONICODE_SCHEDULED_TASK_ID")
+                && !task_id.trim().is_empty()
+            {
+                env_params.insert("scheduledTaskId".into(), Value::String(task_id));
+            }
+
+            let lease = match rpc_call("lease.env", Value::Object(env_params)) {
                 Ok(v) => v,
                 Err(e) => {
                     eprintln!("{e}");
@@ -140,7 +235,9 @@ fn main() -> ExitCode {
             cmd.args(&cmd_args[1..]);
 
             if let Some(proxy_url) = lease["proxyUrl"].as_str() {
-                for k in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+                // Only set HTTPS_PROXY / https_proxy (the broker proxy is HTTPS CONNECT + reverse proxy,
+                // never plaintext HTTP forward proxy).
+                for k in ["HTTPS_PROXY", "https_proxy"] {
                     cmd.env(k, proxy_url);
                 }
                 let no_proxy = "localhost,127.0.0.1,::1,.local";
@@ -165,8 +262,14 @@ fn main() -> ExitCode {
             if let Some(rev_base) = lease["reverseProxyBase"].as_str() {
                 cmd.env("ONICODE_REVERSE_PROXY_BASE", rev_base);
             }
+            if let Some(ssh_sock) = lease["sshAuthSock"].as_str() {
+                cmd.env("SSH_AUTH_SOCK", ssh_sock);
+            }
             if let Some(env_map) = lease["env"].as_object() {
                 for (k, v) in env_map {
+                    if is_reserved_shim_env(k) {
+                        continue;
+                    }
                     if let Some(vs) = v.as_str() {
                         cmd.env(k, vs);
                     }

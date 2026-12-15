@@ -69,6 +69,9 @@ const ENV_NAME_EXACT_DENYLIST: &[&str] = &[
     "BW_CLIENTSECRET",
     "BW_PASSWORD",
     "CARGO_HTTP_CAINFO",
+    "JAVA_TOOL_OPTIONS",
+    "RUSTC_WRAPPER",
+    "PROMPT_COMMAND",
     "EDITOR",
     "VISUAL",
     "PAGER",
@@ -77,6 +80,7 @@ const ENV_NAME_EXACT_DENYLIST: &[&str] = &[
 const ENV_NAME_PREFIX_DENYLIST: &[&str] = &[
     "DYLD_",
     "LD_",
+    "GIT_",
     "PYTHON",
     "RUBY",
     "PERL",
@@ -88,7 +92,8 @@ const ENV_NAME_PREFIX_DENYLIST: &[&str] = &[
     "GLAB_CONFIG_",
 ];
 
-const ENV_NAME_SUFFIX_DENYLIST: &[&str] = &["_PROXY", "_CA_BUNDLE", "_CA_FILE", "_CAINFO", "_CA_CERTS"];
+const ENV_NAME_SUFFIX_DENYLIST: &[&str] =
+    &["_PROXY", "_CA_BUNDLE", "_CA_FILE", "_CAINFO", "_CA_CERTS"];
 
 const PROD_NAME_HEURISTICS: &[&str] = &[
     "prod",
@@ -184,22 +189,24 @@ pub fn verify_key_commitment(pin_key: &[u8; 32], key_bytes: &[u8], expected: &[u
     computed.ct_eq(expected).unwrap_u8() == 1
 }
 
-/// Detect server mix-and-match attacks: verify no `EncString` ciphertext appears across two
-/// distinct ciphers in a sync payload (random 128-bit IVs make accidental collision impossible).
+/// Detect server mix-and-match and ciphertext-to-plaintext decryption oracle attacks: verify no
+/// `EncString` ciphertext appears twice anywhere in a sync payload (neither across distinct
+/// ciphers/folders/collections NOR duplicated within the same cipher, e.g. copying `login.password`
+/// into `cipher.name` or a non-secret `Text` field). Compares canonical decoded `(type, iv, ct, mac)`
+/// digests so `02.` / `+2.` formatting variations cannot evade detection.
 pub fn detect_duplicate_enc_strings<'a, I>(cipher_fields: I) -> VaultResult<()>
 where
     I: IntoIterator<Item = (&'a str, &'a str)>,
 {
-    let mut seen: BTreeMap<&'a str, &'a str> = BTreeMap::new();
-    for (cipher_id, enc_string) in cipher_fields {
-        if enc_string.is_empty() {
+    let mut seen: BTreeMap<[u8; 32], &'a str> = BTreeMap::new();
+    for (owner_id, enc_string) in cipher_fields {
+        if enc_string.trim().is_empty() {
             continue;
         }
-        if let Some(prev_cipher) = seen.insert(enc_string, cipher_id)
-            && prev_cipher != cipher_id
-        {
+        let fp = crate::bitwarden::canonical_enc_string_fingerprint(enc_string);
+        if let Some(prev_owner) = seen.insert(fp, owner_id) {
             return Err(VaultError::ScopeViolation(format!(
-                "duplicate EncString detected across ciphers {prev_cipher} and {cipher_id} (possible mix-and-match attack)"
+                "duplicate EncString detected across {prev_owner} and {owner_id} (possible mix-and-match or decryption oracle attack)"
             )));
         }
     }
@@ -380,10 +387,45 @@ pub fn compute_effective_policy(input: &EffectivePolicyInput<'_>) -> EffectivePo
     }
 }
 
+/// Metadata + ciphertext reference for a single scoped Bitwarden field.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScopeFieldMeta {
+    pub name: String,
+    /// `oni_proto::types::FieldKind`: 0=pw, 1=user, 2=totp, 3=hidden, 4=text, 5=sshPriv, 6=attachment
+    pub kind: u8,
+    pub secret: bool,
+    /// Original Bitwarden Type-2 `EncString` (used when `item_key_64` is present so `ct_hash` is re-verified on decrypt).
+    #[serde(default)]
+    pub enc_string: Option<String>,
+    pub ct_hash_hex: String,
+    #[serde(default)]
+    pub env_name: Option<String>,
+}
+
 /// Entry stored inside the encrypted Scope Keyring (encrypted with `K_scope`, NOT `UserKey`/`OrgKey`).
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ScopeKeyringEntry {
     pub cipher_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub folder_name: Option<String>,
+    #[serde(default)]
+    pub org_id: Option<String>,
+    #[serde(default)]
+    pub org_name: Option<String>,
+    #[serde(default)]
+    pub provenance: u8,
+    #[serde(default)]
+    pub tier: Option<SecretTier>,
+    #[serde(default)]
+    pub host_pins: Vec<String>,
+    #[serde(default)]
+    pub field_meta: Vec<ScopeFieldMeta>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub changed_since_pin: bool,
     /// Per-item 64-byte `cipher.key` when available, otherwise None (uses snapshot values below).
     pub item_key_64: Option<Vec<u8>>,
     /// Approved field snapshots for items without `cipher.key`, keyed by field ref.
@@ -400,6 +442,85 @@ impl Drop for ScopeKeyringEntry {
         for v in self.approved_fields.values_mut() {
             v.zeroize();
         }
+    }
+}
+
+/// Maintenance-only Bitwarden Vault Keyring encrypted under `K_maint` (NEVER loaded on daily
+/// approval path — ONLY loaded during vault enrollment, collection scope changes, or key refresh).
+#[derive(Clone, Serialize, Deserialize)]
+pub struct MaintVaultKeyring {
+    pub server_url: String,
+    pub email: String,
+    pub device_identifier: String,
+    pub kdf_type: u8,
+    pub kdf_iterations: u32,
+    pub kdf_memory_mib: Option<u32>,
+    pub kdf_parallelism: Option<u32>,
+    pub user_key_64: Vec<u8>,
+    pub org_keys: BTreeMap<String, Vec<u8>>,
+    /// `org_id -> hex(HMAC-SHA256(pin_key_32, org_key_64))` pinned at enrollment.
+    pub org_key_pins: BTreeMap<String, String>,
+    pub pin_key_32: [u8; 32],
+    pub access_token: Option<String>,
+    pub refresh_token: Option<String>,
+    pub access_token_expires_at: u64,
+    #[serde(default)]
+    pub collection_pins: BTreeMap<String, CollectionScope>,
+    #[serde(default)]
+    pub item_pins: BTreeMap<String, ItemPin>,
+}
+
+impl Drop for MaintVaultKeyring {
+    fn drop(&mut self) {
+        self.user_key_64.zeroize();
+        for k in self.org_keys.values_mut() {
+            k.zeroize();
+        }
+        self.pin_key_32.zeroize();
+        if let Some(ref mut t) = self.access_token {
+            t.zeroize();
+        }
+        if let Some(ref mut t) = self.refresh_token {
+            t.zeroize();
+        }
+    }
+}
+
+impl MaintVaultKeyring {
+    pub fn seal(&self, k_maint: &[u8; 32]) -> VaultResult<Vec<u8>> {
+        let json = Zeroizing::new(
+            serde_json::to_vec(self).map_err(|e| VaultError::DecryptFailed(e.to_string()))?,
+        );
+        let cipher = <Aes256Gcm as AeadKeyInit>::new_from_slice(k_maint)
+            .map_err(|_| VaultError::DecryptFailed("aes-gcm init".into()))?;
+        let mut nonce_bytes = [0u8; 12];
+        SysRng
+            .try_fill_bytes(&mut nonce_bytes)
+            .map_err(|e| VaultError::DecryptFailed(format!("os rng failed: {e}")))?;
+        let ct = cipher
+            .encrypt(&Nonce::from(nonce_bytes), json.as_slice())
+            .map_err(|_| VaultError::DecryptFailed("maint keyring seal failed".into()))?;
+        let mut out = Vec::with_capacity(12 + ct.len());
+        out.extend_from_slice(&nonce_bytes);
+        out.extend_from_slice(&ct);
+        Ok(out)
+    }
+
+    pub fn open(sealed: &[u8], k_maint: &[u8; 32]) -> VaultResult<Self> {
+        if sealed.len() < 12 + 16 {
+            return Err(VaultError::MalformedCipher(
+                "truncated maint keyring".into(),
+            ));
+        }
+        let cipher = <Aes256Gcm as AeadKeyInit>::new_from_slice(k_maint)
+            .map_err(|_| VaultError::DecryptFailed("aes-gcm init".into()))?;
+        let nonce: [u8; 12] = sealed[..12].try_into().expect("checked >= 28 bytes");
+        let pt = Zeroizing::new(
+            cipher
+                .decrypt(&Nonce::from(nonce), &sealed[12..])
+                .map_err(|_| VaultError::DecryptFailed("maint keyring open failed".into()))?,
+        );
+        serde_json::from_slice(&pt).map_err(|e| VaultError::DecryptFailed(e.to_string()))
     }
 }
 
@@ -436,7 +557,9 @@ impl ScopeKeyring {
 
     pub fn open(sealed: &[u8], k_scope: &[u8; 32]) -> VaultResult<Self> {
         if sealed.len() < 12 + 16 {
-            return Err(VaultError::MalformedCipher("truncated scope keyring".into()));
+            return Err(VaultError::MalformedCipher(
+                "truncated scope keyring".into(),
+            ));
         }
         let cipher = <Aes256Gcm as AeadKeyInit>::new_from_slice(k_scope)
             .map_err(|_| VaultError::DecryptFailed("aes-gcm init".into()))?;
@@ -450,7 +573,11 @@ impl ScopeKeyring {
     }
 
     pub fn extract_item_key(&self, cipher_id: &str) -> VaultResult<Option<SymmetricKey64>> {
-        match self.entries.get(cipher_id).and_then(|e| e.item_key_64.as_ref()) {
+        match self
+            .entries
+            .get(cipher_id)
+            .and_then(|e| e.item_key_64.as_ref())
+        {
             Some(bytes) => Ok(Some(SymmetricKey64::from_bytes(bytes)?)),
             None => Ok(None),
         }
@@ -462,7 +589,21 @@ impl ScopeKeyring {
 pub fn is_allowed_bitwarden_endpoint(method: &str, path: &str) -> bool {
     let m = method.to_ascii_uppercase();
     let p = path.split('?').next().unwrap_or(path);
+    let lower = p.to_ascii_lowercase();
+    if p.contains("..")
+        || lower.contains("%2e")
+        || lower.contains("%2f")
+        || lower.contains("%5c")
+        || lower.contains("%00")
+        || p.contains('\\')
+    {
+        return false;
+    }
     match (m.as_str(), p) {
+        (
+            "POST",
+            "/identity/accounts/prelogin" | "/accounts/prelogin" | "/api/accounts/prelogin",
+        ) => true,
         ("POST", "/identity/connect/token" | "/connect/token") => true,
         ("GET", "/api/config" | "/config") => true,
         ("GET", "/api/sync" | "/sync") => true,
@@ -515,7 +656,10 @@ mod tests {
     #[test]
     fn uri_cleaner_strips_credentials_and_webhook_paths() {
         assert_eq!(
-            extract_clean_hostname("https://user:secret@api.cloudflare.com/client/v4?token=abc", false),
+            extract_clean_hostname(
+                "https://user:secret@api.cloudflare.com/client/v4?token=abc",
+                false
+            ),
             Some("api.cloudflare.com".into())
         );
         assert_eq!(
@@ -622,6 +766,16 @@ mod tests {
             "cipher-1".into(),
             ScopeKeyringEntry {
                 cipher_id: "cipher-1".into(),
+                name: "Test Item".into(),
+                folder_name: None,
+                org_id: None,
+                org_name: None,
+                provenance: 0,
+                tier: Some(SecretTier::TierB),
+                host_pins: vec![],
+                field_meta: vec![],
+                pinned: true,
+                changed_since_pin: false,
                 item_key_64: Some(vec![0x77; 64]),
                 approved_fields: BTreeMap::new(),
                 ct_hashes: BTreeMap::new(),
@@ -653,10 +807,31 @@ mod tests {
 
     #[test]
     fn read_only_bitwarden_endpoint_allowlist() {
-        assert!(is_allowed_bitwarden_endpoint("POST", "/identity/connect/token"));
-        assert!(is_allowed_bitwarden_endpoint("GET", "/api/sync?excludeDomains=true"));
+        assert!(is_allowed_bitwarden_endpoint(
+            "POST",
+            "/identity/connect/token"
+        ));
+        assert!(is_allowed_bitwarden_endpoint(
+            "GET",
+            "/api/sync?excludeDomains=true"
+        ));
         assert!(!is_allowed_bitwarden_endpoint("POST", "/api/ciphers"));
-        assert!(!is_allowed_bitwarden_endpoint("PUT", "/api/organizations/1/users/2/confirm"));
-        assert!(!is_allowed_bitwarden_endpoint("POST", "/api/organizations/1/users/2/reset-password-enrollment"));
+        assert!(!is_allowed_bitwarden_endpoint(
+            "PUT",
+            "/api/organizations/1/users/2/confirm"
+        ));
+        assert!(!is_allowed_bitwarden_endpoint(
+            "POST",
+            "/api/organizations/1/users/2/reset-password-enrollment"
+        ));
+    }
+
+    #[test]
+    fn duplicate_enc_string_blocks_same_cipher_decryption_oracle() {
+        let same_cipher = vec![
+            ("cipher-1", "2.AAAAAAAAAAAAAAAAAAAAAA==|BBBB|CCCC"),
+            ("cipher-1", "02.AAAAAAAAAAAAAAAAAAAAAA==|BBBB|CCCC"),
+        ];
+        assert!(detect_duplicate_enc_strings(same_cipher).is_err());
     }
 }

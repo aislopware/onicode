@@ -37,13 +37,14 @@ const EXTRA_OWNERS = [
   [/^native\/browser-secret\//, ["@onicode/desktop"]],
   [/^native\/kde-snap-shot\//, ["@onicode/desktop"]],
   [/^native\/libghostty-vt\//, ["@onicode/web"]],
+  [/^native\/onicode-approver\//, ["@onicode/desktop"]],
   // Brand icons and tiles consumed via scripts/lib/brand-assets.ts by desktop, mobile, web, and scripts.
   [
     /^assets\/(?:dev|prod)\//,
     ["@onicode/desktop", "@onicode/mobile", "@onicode/web", "@onicode/scripts"],
   ],
 ];
-const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
+const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot|onicode-broker)\//;
 
 // These tests read other packages without declaring dependencies.
 const TEST_ONLY_DEPS = {
@@ -65,7 +66,7 @@ const TEST_ONLY_DEPS = {
 const BUILD_ONLY_DEPS = { onicode: ["@onicode/web"] };
 
 const MOBILE_NATIVE =
-  /^apps\/mobile\/.*\.(swift|kt|kts)$|^native\/apple-speech\/.*\.swift$|^apps\/mobile\/modules\/[^/]+\/tests\/(run-(ios|android)\.sh|ios\/|android\/)|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
+  /^apps\/mobile\/.*\.(swift|kt|kts)$|^native\/apple-speech\/.*\.swift$|^native\/onicode-approver\/|^native\/onicode-broker\/crates\/(oni-vault-core|oni-proto)\/|^apps\/mobile\/modules\/[^/]+\/tests\/(run-(ios|android)\.sh|ios\/|android\/)|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
 
 const OWN_TEST_JOB = new Set(["onicode", "@onicode/web", "@onicode/monorepo"]);
 

@@ -10,18 +10,29 @@ use p256::ecdsa::{
     Signature as P256Signature, SigningKey as P256SigningKey, VerifyingKey as P256VerifyingKey,
 };
 use p256::elliptic_curve::scalar::IsHigh as _;
-use rand::{SeedableRng as _, rngs::{StdRng, SysRng}};
+use rand::{
+    SeedableRng as _,
+    rngs::{StdRng, SysRng},
+};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::{
     ProtoError, ProtoResult,
-    cbor::{decode_canonical, encode_canonical},
+    cbor::{
+        decode_canonical, decode_canonical_with_limit, encode_canonical,
+        encode_canonical_with_limit,
+    },
     types::{
-        Descriptor, NarrowedPolicy, SealedPlaintext, SealedValue, SignedDescriptor,
-        TAG_DESCRIPTOR, TAG_DESCRIPTOR_DEV,
+        AdminActionPayload, CatalogPublishPayload, Descriptor, LedgerEntry, NarrowedPolicy,
+        OvernightPassRequest, PairingRegistration, SealedPlaintext, SealedValue, SignedAdminAction,
+        SignedCatalogPublish, SignedDescriptor, SignedLedgerEntry, SignedOvernightPassRequest,
+        SignedPairingRegistration, TAG_ACTION, TAG_CATALOG, TAG_DESCRIPTOR, TAG_DESCRIPTOR_DEV,
+        TAG_DESCRIPTOR_MANAGED, TAG_LEDGER, TAG_OVERNIGHT_PASS, TAG_PAIR,
     },
 };
+
+pub const MAX_CATALOG_OBJECT_BYTES: usize = 2 * 1024 * 1024; // 2 MiB for metadata-only vault catalogs
 
 pub const HPKE_INFO: &[u8] = b"oni/seal/v1";
 
@@ -58,6 +69,26 @@ pub fn compute_approver_key_id(p256_sec1_pk: &[u8]) -> [u8; 16] {
     id
 }
 
+/// Derive a deterministic 6-digit Short Authentication String (`XXX-XXX`) for out-of-band
+/// verification during hardware approver pairing.
+pub fn compute_pairing_sas(
+    broker_ed_pk: &[u8; 32],
+    broker_kem_pk: &[u8; 32],
+    appr_sig_pk_sec1: &[u8],
+    challenge_nonce: &[u8],
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(TAG_PAIR.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(broker_ed_pk);
+    hasher.update(broker_kem_pk);
+    hasher.update(appr_sig_pk_sec1);
+    hasher.update(challenge_nonce);
+    let digest: [u8; 32] = hasher.finalize().into();
+    let num = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]) % 1_000_000;
+    format!("{:03}-{:03}", num / 1000, num % 1000)
+}
+
 /// Sign a canonical `Descriptor` with the broker's Ed25519 key.
 pub fn sign_descriptor(
     signing_key: &EdSigningKey,
@@ -73,6 +104,7 @@ pub fn sign_descriptor(
 }
 
 /// Verify a `SignedDescriptor` with the pinned broker Ed25519 public key.
+/// Accepts both `TAG_DESCRIPTOR` (Tier B isolated UID) and `TAG_DESCRIPTOR_MANAGED` (Tier A managed).
 /// When `allow_dev_tag` is `false` (production approvers), dev-tagged descriptors are rejected.
 pub fn verify_descriptor(
     verifying_key: &EdVerifyingKey,
@@ -80,7 +112,10 @@ pub fn verify_descriptor(
     allow_dev_tag: bool,
 ) -> ProtoResult<(Descriptor, [u8; 32])> {
     let desc: Descriptor = decode_canonical(&signed.desc_cbor)?;
-    if desc.tag != TAG_DESCRIPTOR && !(allow_dev_tag && desc.tag == TAG_DESCRIPTOR_DEV) {
+    let tag_allowed = desc.tag == TAG_DESCRIPTOR
+        || desc.tag == TAG_DESCRIPTOR_MANAGED
+        || (allow_dev_tag && desc.tag == TAG_DESCRIPTOR_DEV);
+    if !tag_allowed {
         return Err(ProtoError::InvalidTag {
             expected: TAG_DESCRIPTOR,
             actual: desc.tag,
@@ -98,6 +133,180 @@ pub fn verify_descriptor(
         .map_err(|_| ProtoError::SignatureInvalid)?;
     let desc_hash = sha256(&signed.desc_cbor);
     Ok((desc, desc_hash))
+}
+
+/// Verify an approver-signed metadata-only catalog snapshot (`TAG_CATALOG`).
+pub fn verify_signed_catalog_publish(
+    verifying_key: &P256VerifyingKey,
+    expected_broker_id: &[u8; 16],
+    signed: &SignedCatalogPublish,
+) -> ProtoResult<CatalogPublishPayload> {
+    verify_p256_low_s(
+        verifying_key,
+        TAG_CATALOG,
+        &signed.payload_cbor,
+        &signed.ecdsa_sig,
+    )?;
+    let payload: CatalogPublishPayload =
+        decode_canonical_with_limit(&signed.payload_cbor, MAX_CATALOG_OBJECT_BYTES)?;
+    if payload.tag != TAG_CATALOG {
+        return Err(ProtoError::InvalidTag {
+            expected: TAG_CATALOG,
+            actual: payload.tag,
+        });
+    }
+    if payload.broker_id.as_slice() != expected_broker_id.as_slice() {
+        return Err(ProtoError::InvalidField("broker_id mismatch".into()));
+    }
+    Ok(payload)
+}
+
+/// Verify an approver-signed Overnight Pass creation request (`TAG_OVERNIGHT_PASS`).
+pub fn verify_signed_overnight_pass(
+    verifying_key: &P256VerifyingKey,
+    expected_broker_id: &[u8; 16],
+    signed: &SignedOvernightPassRequest,
+) -> ProtoResult<OvernightPassRequest> {
+    verify_p256_low_s(
+        verifying_key,
+        TAG_OVERNIGHT_PASS,
+        &signed.req_cbor,
+        &signed.ecdsa_sig,
+    )?;
+    let req: OvernightPassRequest = decode_canonical(&signed.req_cbor)?;
+    if req.tag != TAG_OVERNIGHT_PASS {
+        return Err(ProtoError::InvalidTag {
+            expected: TAG_OVERNIGHT_PASS,
+            actual: req.tag,
+        });
+    }
+    if req.broker_id.as_slice() != expected_broker_id.as_slice() {
+        return Err(ProtoError::InvalidField("broker_id mismatch".into()));
+    }
+    Ok(req)
+}
+
+/// Verify an approver-signed admin/revocation action (`TAG_ACTION`).
+/// `key_role == 1` (`apprRevoke`, presence-free) is strictly limited to downgrade actions
+/// (`revoke_grant`, `revoke_all`). Privilege/recovery actions require `key_role == 0` (`apprSig`).
+pub fn verify_signed_admin_action(
+    sig_vk: &P256VerifyingKey,
+    revoke_vk: &P256VerifyingKey,
+    expected_broker_id: &[u8; 16],
+    signed: &SignedAdminAction,
+) -> ProtoResult<AdminActionPayload> {
+    let payload: AdminActionPayload = decode_canonical(&signed.action_cbor)?;
+    if payload.tag != TAG_ACTION {
+        return Err(ProtoError::InvalidTag {
+            expected: TAG_ACTION,
+            actual: payload.tag,
+        });
+    }
+    if payload.broker_id.as_slice() != expected_broker_id.as_slice() {
+        return Err(ProtoError::InvalidField("broker_id mismatch".into()));
+    }
+    let vk = match signed.key_role {
+        0 => sig_vk,
+        1 => {
+            if !matches!(
+                payload.action.as_str(),
+                "revoke_grant" | "revoke_all" | "freeze_item"
+            ) {
+                return Err(ProtoError::InvalidField(format!(
+                    "presence-free revoke key not permitted for action '{}'",
+                    payload.action
+                )));
+            }
+            revoke_vk
+        }
+        other => {
+            return Err(ProtoError::InvalidField(format!(
+                "unknown admin key_role {other}"
+            )));
+        }
+    };
+    verify_p256_low_s(vk, TAG_ACTION, &signed.action_cbor, &signed.ecdsa_sig)?;
+    Ok(payload)
+}
+
+/// Verify an approver-signed Scope Ledger entry (`TAG_LEDGER`), bound to `expected_broker_id`.
+/// `key_role == 1` (`apprRevoke`) is ONLY permitted for tightening ops (`Unpin`, `Freeze`, `RevokeAll`).
+pub fn verify_signed_ledger_entry(
+    sig_vk: &P256VerifyingKey,
+    revoke_vk: &P256VerifyingKey,
+    expected_broker_id: &[u8; 16],
+    signed: &SignedLedgerEntry,
+) -> ProtoResult<(LedgerEntry, [u8; 32])> {
+    let entry: LedgerEntry = decode_canonical(&signed.entry_cbor)?;
+    if entry.tag != TAG_LEDGER {
+        return Err(ProtoError::InvalidTag {
+            expected: TAG_LEDGER,
+            actual: entry.tag,
+        });
+    }
+    if entry.broker_id.as_slice() != expected_broker_id.as_slice() {
+        return Err(ProtoError::InvalidField(
+            "ledger entry broker_id mismatch".into(),
+        ));
+    }
+    let vk = match signed.key_role {
+        0 => sig_vk,
+        1 => {
+            if !matches!(entry.op_kind.as_str(), "Unpin" | "Freeze" | "RevokeAll") {
+                return Err(ProtoError::InvalidField(format!(
+                    "presence-free revoke key cannot sign ledger op '{}'",
+                    entry.op_kind
+                )));
+            }
+            revoke_vk
+        }
+        other => {
+            return Err(ProtoError::InvalidField(format!(
+                "unknown ledger key_role {other}"
+            )));
+        }
+    };
+    verify_p256_low_s(vk, TAG_LEDGER, &signed.entry_cbor, &signed.ecdsa_sig)?;
+    let entry_hash = sha256(&signed.entry_cbor);
+    Ok((entry, entry_hash))
+}
+
+/// Verify a self-signed hardware approver pairing registration (`TAG_PAIR`).
+pub fn verify_signed_pairing_registration(
+    expected_broker_id: &[u8; 16],
+    expected_nonce: &[u8],
+    signed: &SignedPairingRegistration,
+) -> ProtoResult<PairingRegistration> {
+    let reg: PairingRegistration = decode_canonical(&signed.reg_cbor)?;
+    if reg.tag != TAG_PAIR {
+        return Err(ProtoError::InvalidTag {
+            expected: TAG_PAIR,
+            actual: reg.tag,
+        });
+    }
+    if reg.broker_id.as_slice() != expected_broker_id.as_slice() {
+        return Err(ProtoError::InvalidField("broker_id mismatch".into()));
+    }
+    if reg.challenge_nonce.as_slice() != expected_nonce {
+        return Err(ProtoError::InvalidField("challenge_nonce mismatch".into()));
+    }
+    let expected_key_id = compute_approver_key_id(&reg.sig_pk_sec1);
+    if reg.appr_key_id.as_slice() != expected_key_id.as_slice() {
+        return Err(ProtoError::InvalidField(
+            "appr_key_id does not match SHA-256(sig_pk_sec1)[..16]".into(),
+        ));
+    }
+    let vk = P256VerifyingKey::from_sec1_bytes(&reg.sig_pk_sec1)
+        .map_err(|_| ProtoError::InvalidKeyOrSigLength)?;
+    // Also validate revoke_pk_sec1 is a valid SEC1 P-256 public key.
+    let _ = P256VerifyingKey::from_sec1_bytes(&reg.revoke_pk_sec1)
+        .map_err(|_| ProtoError::InvalidKeyOrSigLength)?;
+    verify_p256_low_s(&vk, TAG_PAIR, &signed.reg_cbor, &signed.ecdsa_sig)?;
+    Ok(reg)
+}
+
+pub fn encode_catalog_object<T: minicbor::Encode<()>>(value: &T) -> ProtoResult<Vec<u8>> {
+    encode_canonical_with_limit(value, MAX_CATALOG_OBJECT_BYTES)
 }
 
 /// Sign `tag || 0x00 || payload` with a P-256 ECDSA key, producing a low-S normalized 64-byte `r || s`.
@@ -158,14 +367,12 @@ pub fn hpke_seal_value(
         .map_err(|e| ProtoError::Hpke(e.to_string()))?;
     let mut rng = StdRng::try_from_rng(&mut SysRng)
         .map_err(|e| ProtoError::Hpke(format!("os rng failed: {e}")))?;
-    let (enc, mut sender_ctx) =
-        hpke::setup_sender_with_rng::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
-            &OpModeS::Base,
-            &recipient_pk,
-            HPKE_INFO,
-            &mut rng,
-        )
-        .map_err(|e| ProtoError::Hpke(e.to_string()))?;
+    let (enc, mut sender_ctx) = hpke::setup_sender_with_rng::<
+        ChaCha20Poly1305,
+        HkdfSha256,
+        X25519HkdfSha256,
+    >(&OpModeS::Base, &recipient_pk, HPKE_INFO, &mut rng)
+    .map_err(|e| ProtoError::Hpke(e.to_string()))?;
 
     let pt_bytes = Zeroizing::new(encode_canonical(plaintext)?);
     let aad = hpke_aad(desc_hash, field_idx, appr_key_id);
@@ -269,13 +476,19 @@ pub fn verify_narrowing(descriptor: &Descriptor, narrowed: &NarrowedPolicy) -> P
                 && dr.port == nr.port
                 && dr.tier == nr.tier
                 && dr.template == nr.template
+                && (!nr.allow_private_ip || dr.allow_private_ip)
                 && nr.methods.iter().all(|m| dr.methods.contains(m))
                 && !nr.path_globs.is_empty()
-                && nr.path_globs.iter().all(|ng| {
-                    dr.path_globs
-                        .iter()
-                        .any(|dg| dg == ng || dg == "/**")
-                })
+                && nr
+                    .path_globs
+                    .iter()
+                    .all(|ng| dr.path_globs.iter().any(|dg| dg == ng || dg == "/**"))
+                && (dr.ssh_host_key_sha256.is_empty()
+                    || (!nr.ssh_host_key_sha256.is_empty()
+                        && nr
+                            .ssh_host_key_sha256
+                            .iter()
+                            .all(|fp| dr.ssh_host_key_sha256.contains(fp))))
         });
         if matching.is_none() {
             return Err(ProtoError::NarrowingViolation(format!(
@@ -325,6 +538,8 @@ mod tests {
                 path_globs: vec!["/client/v4/zones/*/purge_cache".into()],
                 template: "cloudflare".into(),
                 tier: 1,
+                allow_private_ip: false,
+                ssh_host_key_sha256: vec![],
             }],
             lifetime: LifetimeSpec {
                 mode: 1,
@@ -408,16 +623,14 @@ mod tests {
     #[test]
     fn rfc8032_ed25519_test_vector_1_and_cryptokit_interop() {
         // RFC 8032 §7.1 TEST 1 (empty message)
-        let seed: [u8; 32] = hex::decode(
-            "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
-        )
-        .unwrap()
-        .try_into()
-        .unwrap();
-        let expected_pk = hex::decode(
-            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
-        )
-        .unwrap();
+        let seed: [u8; 32] =
+            hex::decode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+                .unwrap()
+                .try_into()
+                .unwrap();
+        let expected_pk =
+            hex::decode("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+                .unwrap();
         let expected_sig = hex::decode(
             "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155\
              5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
@@ -449,12 +662,11 @@ mod tests {
     #[test]
     fn rfc6979_p256_deterministic_vector_and_sec1_roundtrip() {
         // RFC 6979 Appendix A.2.5 (NIST P-256 + SHA-256)
-        let priv_bytes: [u8; 32] = hex::decode(
-            "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721",
-        )
-        .unwrap()
-        .try_into()
-        .unwrap();
+        let priv_bytes: [u8; 32] =
+            hex::decode("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721")
+                .unwrap()
+                .try_into()
+                .unwrap();
         let sk = P256SigningKey::from_bytes(&priv_bytes.into()).unwrap();
         let sec1 = sk.verifying_key().to_sec1_point(false);
         assert_eq!(sec1.as_bytes().len(), 65);
@@ -489,14 +701,12 @@ mod tests {
     fn rfc9180_hpke_base_cryptokit_interop_vector() {
         // Independently sealed by Apple CryptoKit HPKE.Sender (X25519-HKDF-SHA256 / HKDF-SHA256 / ChaCha20Poly1305)
         // using Onicode's exact HPKE_INFO ("oni/seal/v1").
-        let sk_bytes = hex::decode(
-            "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
-        )
-        .unwrap();
-        let enc_bytes = hex::decode(
-            "47a10aa2dc34b79b3c3ddd2abe94d4535c42efd58395b67e3db6c0c2ce8ec737",
-        )
-        .unwrap();
+        let sk_bytes =
+            hex::decode("0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20")
+                .unwrap();
+        let enc_bytes =
+            hex::decode("47a10aa2dc34b79b3c3ddd2abe94d4535c42efd58395b67e3db6c0c2ce8ec737")
+                .unwrap();
         let ct_bytes = hex::decode(
             "d2f31e83cc16966402ad6097dcce0ad24331b1beabe554a76451457bee889851\
              1da6dc4a934f13f262794b651df827",
