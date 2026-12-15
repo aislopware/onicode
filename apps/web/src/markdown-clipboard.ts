@@ -1095,11 +1095,25 @@ function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
   return node instanceof Element && (node.tagName === "OL" || node.tagName === "UL");
 }
 
+// GitHub alert callouts render as a wrapper div and copy as a quote with their marker.
+const isQuote = (node: Node | null): node is Element =>
+  node instanceof Element && (node.tagName === "BLOCKQUOTE" || node.hasAttribute(ALERT_ATTRIBUTE));
+
 function enclosingWrappers(node: Node): Element[] {
   const ref = (node instanceof Element ? node : node.parentElement)?.closest("[data-footnote-ref]");
   if (ref) return [ref];
-  if (isList(node))
-    return node.parentElement?.hasAttribute("data-footnotes") ? [node, node.parentElement] : [node];
+  if (isList(node) && node.parentElement?.hasAttribute("data-footnotes")) {
+    return [node, node.parentElement];
+  }
+  // Blocks copied within one quote or callout, nested quotes included, keep their `>` markers.
+  if (isList(node) || isQuote(node)) {
+    const wrappers: Element[] = [node];
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      if (parent.tagName !== "LI" && !isList(parent) && !isQuote(parent)) break;
+      if (isQuote(parent)) wrappers.push(parent);
+    }
+    return wrappers;
+  }
   if (!(node instanceof Element) || !TABLE_CONTAINERS.has(node.tagName)) return [];
   const wrappers: Element[] = [];
   for (let current: Element | null = node; current; current = current.parentElement) {
@@ -1182,12 +1196,13 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     container.replaceChildren(copy);
   }
   // The start's ancestors below the cloned top clone as the fragment's first-child chain.
-  const top = wrappers.at(-1)?.parentNode ?? ancestor;
+  const top = wrappers[0]?.parentNode ?? ancestor;
   const chain: Node[] = [];
   for (let node: Node | null = range.startContainer; node && node !== top; node = node.parentNode) {
     chain.unshift(node);
   }
   let clone: Node | null = container;
+  for (let depth = 1; depth < wrappers.length; depth += 1) clone = clone?.firstChild ?? null;
   // A row copied from mid-row lacks its earlier cells; padding waits so the chain walk stays intact.
   const rowPadding: Array<[Element, Element]> = [];
   for (const [depth, source] of chain.entries()) {
