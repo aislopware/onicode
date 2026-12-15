@@ -935,6 +935,17 @@ export const layer = Layer.effect(
     });
     const rebuildMissing = instanceRegistryMutator.rebuildOnHostPathChange(missingInstances);
     const refreshHostPath = readHostPath.pipe(Effect.andThen(rebuildMissing));
+    const isExpectedProviderFailure = (cause: Cause.Cause<unknown>): boolean => {
+      const typedError = Cause.findErrorOption(cause);
+      return (
+        Option.isSome(typedError) &&
+        !Cause.hasDies(cause) &&
+        typeof typedError.value === "object" &&
+        typedError.value !== null &&
+        "_tag" in typedError.value &&
+        typedError.value._tag === "ProviderDriverError"
+      );
+    };
     // A rebuild replaces instances, so a pass probes live ones it has not probed yet.
     const probeUnprobed = Effect.fn("probeUnprobed")(function* (probed: Set<ProviderInstance>) {
       yield* syncLiveSourcesAndContinue;
@@ -942,10 +953,38 @@ export const layer = Layer.effect(
         (instance) => !probed.has(instance),
       );
       for (const instance of unprobed) probed.add(instance);
-      yield* Effect.forEach(unprobed, (instance) => refreshOneSource(instance), {
-        concurrency: "unbounded",
-        discard: true,
-      });
+      let allSucceeded = true;
+      yield* Effect.forEach(
+        unprobed,
+        (instance) =>
+          refreshOneSource(instance).pipe(
+            Effect.catchCause((cause) => {
+              if (Cause.hasInterruptsOnly(cause)) {
+                return Effect.interrupt;
+              }
+              allSucceeded = false;
+              return isExpectedProviderFailure(cause)
+                ? Effect.logWarning("provider instance probe failed; continuing other instances", {
+                    instanceId: instance.instanceId,
+                    driverKind: instance.driverKind,
+                    cause: Cause.pretty(cause),
+                  })
+                : Effect.logError(
+                    "provider instance probe failed unexpectedly; continuing other instances",
+                    {
+                      instanceId: instance.instanceId,
+                      driverKind: instance.driverKind,
+                      cause: Cause.pretty(cause),
+                    },
+                  );
+            }),
+          ),
+        {
+          concurrency: "unbounded",
+          discard: true,
+        },
+      );
+      return allSucceeded;
     });
     const cacheGenerationRef = yield* Ref.make(0);
     const refreshAllInFlightRef = yield* Ref.make<
@@ -1003,12 +1042,14 @@ export const layer = Layer.effect(
             Effect.flatMap(({ updatedAt }) =>
               Effect.gen(function* () {
                 const probed = new Set<ProviderInstance>();
-                yield* probeUnprobed(probed);
+                const pass1Ok = yield* probeUnprobed(probed);
                 // The pass finished the first checks that a rebuild may have left for later.
                 yield* rebuildMissing;
-                yield* probeUnprobed(probed);
+                const pass2Ok = yield* probeUnprobed(probed);
                 const providers = yield* Ref.get(providersRef);
-                yield* Ref.set(probedManifestUpdatedAt, updatedAt);
+                if (pass1Ok && pass2Ok) {
+                  yield* Ref.set(probedManifestUpdatedAt, updatedAt);
+                }
                 return { providers, probed };
               }),
             ),
@@ -1363,9 +1404,14 @@ export const layer = Layer.effect(
       if (Cause.hasInterruptsOnly(cause)) {
         return yield* Effect.interrupt;
       }
-      yield* Effect.logError("provider registry refresh failed; preserving cached providers", {
-        cause: Cause.pretty(cause),
-      });
+      yield* isExpectedProviderFailure(cause)
+        ? Effect.logWarning(
+            "provider registry refresh failed with expected provider error; preserving cached providers",
+            { cause: Cause.pretty(cause) },
+          )
+        : Effect.logError("provider registry refresh failed; preserving cached providers", {
+            cause: Cause.pretty(cause),
+          });
       return yield* Ref.get(providersRef);
     });
 

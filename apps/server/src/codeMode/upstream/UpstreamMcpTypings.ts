@@ -389,6 +389,8 @@ interface ThreadState {
   readonly changes: Set<string>;
   /** The entries of `changes` read for a turn or steer that has not been delivered yet. */
   readonly offered: Set<string>;
+  /** Digests of files already written into this thread's mcp-docs directory. */
+  readonly writtenFiles: Map<string, string>;
   /** The first server set is no change: the turn context's standing entry names the folder. */
   primed: boolean;
   /** True until `index.d.ts` and `tools.json` reflect the current `servers` map on disk. */
@@ -406,12 +408,14 @@ export class UpstreamMcpTypings extends Context.Service<
     readonly note: (threadId: ThreadId) => Effect.Effect<string>;
     /**
      * Replaces the thread's servers: new ones show `(loading)`, dropped ones lose their file, and
-     * those in `reset` (same name, new config) start over as new.
+     * those in `reset` (same name, new config) start over as new. `initialListings` seeds known
+     * listings in the same pass so `index.d.ts` and `tools.json` are written once.
      */
     readonly setServers: (
       threadId: ThreadId,
       servers: ReadonlyArray<string>,
       reset?: ReadonlyArray<string>,
+      initialListings?: ReadonlyMap<string, UpstreamListing>,
     ) => Effect.Effect<void>;
     /** Writes the server's files and the index when its tools changed. */
     readonly listed: (
@@ -454,6 +458,7 @@ const make = Effect.gen(function* () {
       servers: new Map(),
       changes: new Set(),
       offered: new Set(),
+      writtenFiles: new Map(),
       primed: false,
       indexDirty: true,
     };
@@ -467,13 +472,22 @@ const make = Effect.gen(function* () {
     name: string,
     text: string,
   ) {
+    const state = stateOf(threadId);
+    const digest = digestOf(text);
     const target = path.join(dir(threadId), name);
+    if (
+      state.writtenFiles.get(name) === digest &&
+      (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => false)))
+    ) {
+      return;
+    }
     const temporary = `${target}.${NodeCrypto.randomUUID()}.tmp`;
     yield* fs.makeDirectory(dir(threadId), { recursive: true });
     yield* fs.writeFileString(temporary, text, { mode: readOnlyMode });
     yield* fs
       .rename(temporary, target)
       .pipe(Effect.onError(() => fs.remove(temporary, { force: true }).pipe(Effect.ignore)));
+    state.writtenFiles.set(name, digest);
   });
 
   /** The index, and the listed tool names that `Object.keys(mcp.<server>)` reads. */
@@ -548,6 +562,7 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     servers: ReadonlyArray<string>,
     reset: ReadonlyArray<string> = [],
+    initialListings?: ReadonlyMap<string, UpstreamListing>,
   ) {
     yield* lock
       .withLock(
@@ -564,6 +579,7 @@ const make = Effect.gen(function* () {
             if (keep) state.servers.set(server, { kind: "loading" });
             else state.servers.delete(server);
             if (state.primed) state.changes.add(server);
+            state.writtenFiles.delete(serverFileName(server));
             yield* fs.remove(path.join(dir(threadId), serverFileName(server)), { force: true });
             yield* fs.remove(path.join(dir(threadId), serverDirName(server)), {
               recursive: true,
@@ -575,6 +591,35 @@ const make = Effect.gen(function* () {
             state.indexDirty = true;
             state.servers.set(server, { kind: "loading" });
             if (state.primed) state.changes.add(server);
+          }
+          if (initialListings !== undefined) {
+            for (const [server, listing] of initialListings) {
+              const previous = state.servers.get(server);
+              if (previous === undefined) continue;
+              const files = serverTypingFiles(server, listing);
+              const signatures = signatureBlock(server, listing);
+              const digest = digestOf([...Object.entries(files).flat(), signatures].join("\0"));
+              if (previous.kind === "listed" && previous.digest === digest) continue;
+              const split = Object.keys(files).length > 1;
+              state.servers.set(server, { kind: "listed", listing, digest, split, signatures });
+              const wrote = yield* writeServer(threadId, server, files).pipe(
+                Effect.as(true),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Could not write code-mode MCP typings.", {
+                    operation: "setServers.initialListing",
+                    threadId,
+                    server,
+                    cause,
+                  }).pipe(
+                    Effect.andThen(Effect.sync(() => state.servers.set(server, previous))),
+                    Effect.as(false),
+                  ),
+                ),
+              );
+              if (!wrote) continue;
+              state.indexDirty = true;
+              if (previous.kind === "listed") state.changes.add(server);
+            }
           }
           state.primed = true;
           if (state.indexDirty) yield* writeIndex(threadId, state);

@@ -1,5 +1,6 @@
 import * as EffectNodeStream from "@effect/platform-node/NodeStream";
 import type { ClaudeSettings, ServerProviderSkill } from "@onicode/contracts";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -636,6 +637,7 @@ const discoverInlinePluginSkillRoots = Effect.fn("discoverInlinePluginSkillRoots
   cwd: string | undefined,
   enabledPlugins: ReadonlyMap<string, boolean>,
   managedPluginNames: ReadonlySet<string>,
+  watchedPaths: Set<string>,
 ) {
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;
@@ -656,11 +658,16 @@ const discoverInlinePluginSkillRoots = Effect.fn("discoverInlinePluginSkillRoots
       .map((directory) => path.resolve(directory)),
   ];
   for (const directory of directories) {
+    watchedPaths.add(directory);
     const archive = yield* readInlinePluginArchive(directory);
     const installPaths = archive ? [directory] : yield* expandInlinePluginDirectory(directory);
     for (const installPath of installPaths) {
       if (seen.has(installPath)) continue;
       seen.add(installPath);
+      if (!archive) {
+        watchedPaths.add(installPath);
+        watchedPaths.add(path.join(installPath, ".claude-plugin", "plugin.json"));
+      }
       const manifest = archive ? archive.manifest : yield* readPluginManifest(installPath);
       const prefix = manifest?.name ?? path.basename(installPath).replace(/\.zip$/i, "");
       // A `<name>@inline` setting wins; otherwise the manifest's `defaultEnabled` decides.
@@ -687,6 +694,7 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
   enabledPlugins: ReadonlyMap<string, boolean>,
   inlinePluginNames: ReadonlySet<string>,
   environment: NodeJS.ProcessEnv,
+  watchedPaths: Set<string>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -746,17 +754,18 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
   const marketplaces = memoByKey((marketplace) =>
     Effect.gen(function* () {
       const known = Option.getOrUndefined(decodeKnownMarketplace(knownMarketplaces[marketplace]));
-      const manifest =
+      const manifestPath =
         known === undefined
           ? undefined
-          : yield* fileSystem
-              .readFileString(
-                path.join(known.installLocation, ".claude-plugin", "marketplace.json"),
-              )
-              .pipe(
-                Effect.flatMap(Schema.decodeUnknownEffect(MarketplaceManifest)),
-                Effect.orElseSucceed(() => undefined),
-              );
+          : path.join(known.installLocation, ".claude-plugin", "marketplace.json");
+      if (manifestPath !== undefined) watchedPaths.add(manifestPath);
+      const manifest =
+        manifestPath === undefined
+          ? undefined
+          : yield* fileSystem.readFileString(manifestPath).pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(MarketplaceManifest)),
+              Effect.orElseSucceed(() => undefined),
+            );
       return {
         directory: known?.source?.source === "directory" ? known.installLocation : undefined,
         entries: manifest?.plugins ?? [],
@@ -826,6 +835,7 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
           livePath !== undefined &&
           (yield* fileSystem.exists(livePath).pipe(Effect.orElseSucceed(() => false)));
         const installPath = liveExists ? livePath : path.resolve(cwd ?? ".", install.installPath);
+        watchedPaths.add(path.join(installPath, ".claude-plugin", "plugin.json"));
         const manifest = yield* readPluginManifest(installPath);
         const prefix = manifest?.name ?? key.split("@")[0];
         if (!prefix || inlinePluginNames.has(pluginNameKey(prefix))) {
@@ -1071,6 +1081,39 @@ export function deliveredSkillRoots(directory: string | undefined): ReadonlyArra
   return directory === undefined ? [] : [directory];
 }
 
+const CLAUDE_SKILL_DISCOVERY_CACHE_MAX = 128;
+const CLAUDE_SKILL_DISCOVERY_CACHE_TTL_MS = 30_000;
+const CLAUDE_SKILL_DISCOVERY_MTIME_SETTLE_MS = 2_000;
+
+interface CachedSkillDiscovery {
+  readonly at: number;
+  readonly stamps: ReadonlyArray<readonly [path: string, stamp: string]>;
+  readonly skills: ReadonlyArray<ClaudeDiscoveredSkill>;
+}
+
+const discoveryCaches = new WeakMap<FileSystem.FileSystem, Map<string, CachedSkillDiscovery>>();
+
+const stampPathForCache = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  filePath: string,
+  now: number,
+): Effect.fn.Return<{ readonly stamp: string; readonly stable: boolean }> {
+  const info = yield* fileSystem.stat(filePath).pipe(Effect.option);
+  if (Option.isNone(info)) {
+    return { stamp: "missing", stable: true };
+  }
+  const mtimeMs = Option.match(info.value.mtime, {
+    onNone: () => -1,
+    onSome: (date) => date.getTime(),
+  });
+  // Files or directories touched in the last 2s may receive another same-ms edit; bypass cache until settled.
+  const stable = mtimeMs >= 0 && now - mtimeMs >= CLAUDE_SKILL_DISCOVERY_MTIME_SETTLE_MS;
+  return {
+    stamp: `${info.value.type}:${String(info.value.size)}:${mtimeMs}`,
+    stable,
+  };
+});
+
 export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets")(function* (
   config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
   cwd?: string,
@@ -1087,13 +1130,68 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const env = environment ?? process.env;
+  const platform = yield* HostProcess.Platform;
+  const home = yield* HostProcess.HomeDirectory;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, env, cwd);
+  const pluginDirectory = env.CLAUDE_CODE_PLUGIN_CACHE_DIR;
+  const pluginsPath = pluginDirectory
+    ? path.resolve(cwd ?? ".", expandHomePath(pluginDirectory, home))
+    : path.join(configDirPath, "plugins");
+  const now = yield* Clock.currentTimeMillis;
+
+  let fsCache = discoveryCaches.get(fileSystem);
+  if (fsCache === undefined) {
+    fsCache = new Map();
+    discoveryCaches.set(fileSystem, fsCache);
+  }
+  const cacheKey = [
+    configDirPath,
+    pluginsPath,
+    cwd ?? "",
+    config.launchArgs ?? "",
+    env.CLAUDE_CODE_PLUGIN_DIRS ?? "",
+    env.CLAUDE_CODE_PLUGIN_CACHE_DIR ?? "",
+    env.CLAUDE_CONFIG_DIR ?? "",
+    env.XDG_CONFIG_HOME ?? "",
+    env.HOME ?? "",
+    env.USERPROFILE ?? "",
+    env.APPDATA ?? "",
+    windowsEnvironmentValue(env, "ProgramData") ?? "",
+    windowsEnvironmentValue(env, "ProgramFiles") ?? "",
+    home,
+    platform,
+    onicodeDirectories.join("\u0001"),
+    pluginDirectories.join("\u0001"),
+  ].join("\0");
+  const cached = fsCache.get(cacheKey);
+  if (cached !== undefined && now - cached.at < CLAUDE_SKILL_DISCOVERY_CACHE_TTL_MS) {
+    let valid = true;
+    for (const [watchedPath, expectedStamp] of cached.stamps) {
+      const current = yield* stampPathForCache(fileSystem, watchedPath, now);
+      if (!current.stable || current.stamp !== expectedStamp) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) {
+      fsCache.delete(cacheKey);
+      fsCache.set(cacheKey, cached);
+      return cached.skills;
+    }
+  }
+
+  const repositoryRoot = cwd === undefined ? undefined : yield* findRepositoryRoot(cwd);
+  const watchedPaths = new Set<string>([
+    ...claudeSettingsPaths(path, configDirPath, cwd, platform, env, repositoryRoot),
+    path.join(pluginsPath, "installed_plugins.json"),
+    path.join(pluginsPath, "known_marketplaces.json"),
+  ]);
   const { skillOverrides, enabledPlugins, managedPluginNames } = yield* readSkillSettings(
     configDirPath,
     cwd,
     env,
   );
-  const managedDirectory = claudeManagedDirectory(path, yield* HostProcess.Platform, env);
+  const managedDirectory = claudeManagedDirectory(path, platform, env);
   // Claude applies its settings `env` over the inherited environment.
   const inlinePluginDirectories =
     (yield* readClaudeSettingsEnv(config, cwd, env)).CLAUDE_CODE_PLUGIN_DIRS ??
@@ -1104,6 +1202,7 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
     cwd,
     enabledPlugins,
     managedPluginNames,
+    watchedPaths,
   );
 
   const roots: ReadonlyArray<ClaudeSkillRoot> = [
@@ -1129,6 +1228,7 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
       enabledPlugins,
       inlinePlugins.names,
       env,
+      watchedPaths,
     )),
   ];
 
@@ -1160,6 +1260,9 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
               const skillPath = singleSkill
                 ? path.join(root.directory, "SKILL.md")
                 : path.join(root.directory, entry, "SKILL.md");
+              if (!archive) {
+                watchedPaths.add(skillPath);
+              }
               const contents = archive
                 ? archivedSkillFile(archive, ...(singleSkill ? [] : [entry]), "SKILL.md")
                 : yield* fileSystem
@@ -1224,7 +1327,38 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
     }
   }
 
-  return [...skillsByName.values()].sort((left, right) => left.name.localeCompare(right.name));
+  const result = [...skillsByName.values()].sort((left, right) =>
+    left.name.localeCompare(right.name),
+  );
+
+  for (const root of roots) {
+    watchedPaths.add(root.archive ? root.archive.path : root.directory);
+  }
+  for (const skill of result) {
+    if (skill.archive === undefined) watchedPaths.add(skill.path);
+  }
+  const stamps: Array<readonly [string, string]> = [];
+  let allStable = true;
+  for (const watchedPath of watchedPaths) {
+    const stamped = yield* stampPathForCache(fileSystem, watchedPath, now);
+    if (!stamped.stable) {
+      allStable = false;
+      break;
+    }
+    stamps.push([watchedPath, stamped.stamp]);
+  }
+  if (allStable) {
+    fsCache.delete(cacheKey);
+    if (fsCache.size >= CLAUDE_SKILL_DISCOVERY_CACHE_MAX) {
+      const oldest = fsCache.keys().next().value;
+      if (oldest !== undefined) fsCache.delete(oldest);
+    }
+    fsCache.set(cacheKey, { at: now, stamps, skills: result });
+  } else {
+    fsCache.delete(cacheKey);
+  }
+
+  return result;
 });
 
 export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* (

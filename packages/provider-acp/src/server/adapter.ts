@@ -229,21 +229,42 @@ function unsentAcpAppContext(
 }
 
 /**
- * The fenced blocks for `unsentAcpAppContext`'s entries, each whole or as its changed lines. Lines
- * change only against the delivered copy: an offer still in flight may be discarded.
+ * The blocks for `unsentAcpAppContext`'s entries, each whole or as its changed lines. Lines
+ * change only against the delivered copy: an offer still in flight may be discarded. Entries whose
+ * key is listed in `trustedKeys` are Onicode-authored instructions and render verbatim (unwrapped,
+ * unescaped); all other entries are fenced via `renderExternalContextBlocks`.
  */
 function renderAcpAppContext(
   entries: ReadonlyArray<AcpAppContextEntry>,
   seen: ReadonlyMap<string, string> | undefined,
   delivered: ReadonlyMap<string, string> | undefined,
+  trustedKeys?: ReadonlySet<string>,
 ): ReadonlyArray<string> {
-  return renderExternalContextBlocks(
-    entries.map((entry) => {
-      const committed = delivered?.get(entry.key);
-      if (seen?.get(entry.key) !== committed) return entry;
-      return appContextToSend(entry, committed) ?? entry;
-    }),
-  );
+  const resolved = entries.map((entry) => {
+    const committed = delivered?.get(entry.key);
+    if (seen?.get(entry.key) !== committed) return entry;
+    return appContextToSend(entry, committed) ?? entry;
+  });
+  if (trustedKeys === undefined || trustedKeys.size === 0) {
+    return renderExternalContextBlocks(resolved);
+  }
+  const blocks: Array<string> = [];
+  const external: Array<AcpAppContextEntry> = [];
+  const flushExternal = () => {
+    if (external.length === 0) return;
+    blocks.push(...renderExternalContextBlocks(external));
+    external.length = 0;
+  };
+  for (const entry of resolved) {
+    if (trustedKeys.has(entry.key)) {
+      flushExternal();
+      blocks.push(entry.text);
+    } else {
+      external.push(entry);
+    }
+  }
+  flushExternal();
+  return blocks;
 }
 
 // A reloaded session's record keeps digests: a note can be 25 KB, and the record crosses the wire.
@@ -739,6 +760,19 @@ export interface AcpAdapterV2Flavor {
       | { readonly cwd: string; readonly advertisedCommands: ReadonlySet<string> | undefined }
       | undefined,
   ) => boolean;
+  /**
+   * Optional per-turn dynamic app-context enrichment (e.g. capability-dependent UI surface
+   * signatures delivered via turn context so session system prompts stay byte-stable).
+   */
+  readonly dynamicAppContext?: (input: {
+    readonly appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+    readonly capabilities: ReadonlySet<string> | undefined;
+  }) => ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+  /**
+   * Keys produced by `dynamicAppContext` that are Onicode-authored and rendered verbatim without
+   * `<external_...>` fencing or XML escaping.
+   */
+  readonly trustedAppContextKeys?: ReadonlySet<string>;
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
@@ -14868,6 +14902,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           sessionId: string,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          const effectiveAppContext =
+            flavor.dynamicAppContext === undefined
+              ? turnInput.appContext
+              : flavor.dynamicAppContext({
+                  appContext: turnInput.appContext,
+                  capabilities: mcpSession?.capabilities,
+                });
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasOniMcp: mcpSession !== undefined,
@@ -14907,7 +14948,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* seedDeliveryRecord({
             sessionId,
             record: turnInput.providerThread.nativeMetadata?.acpDelivered,
-            appContext: turnInput.appContext,
+            appContext: effectiveAppContext,
             instructionState,
             runtimeInstructions,
           });
@@ -14917,7 +14958,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const compactionMarker = (yield* Ref.get(compactionMarkers)).get(sessionId);
           const deliveredContext = (yield* Ref.get(deliveredAppContext)).get(sessionId);
           const appContextEntries = unsentAcpAppContext(
-            turnInput.appContext,
+            effectiveAppContext,
             deliveredContext,
             isNativeSlashCommand,
           );
@@ -14945,9 +14986,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           if (appContextEntries.length > 0) {
             prompt.unshift(
-              ...renderAcpAppContext(appContextEntries, deliveredContext, deliveredContext).map(
-                (block) => ({ type: "text" as const, text: block }),
-              ),
+              ...renderAcpAppContext(
+                appContextEntries,
+                deliveredContext,
+                deliveredContext,
+                flavor.trustedAppContextKeys,
+              ).map((block) => ({ type: "text" as const, text: block })),
             );
           }
           if (sendRuntimeInstructions) {
@@ -17015,6 +17059,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     if (trackSteer && context.steerBoundary === undefined) {
                       yield* closeTextStreams(context, "interrupted");
                     }
+                    const steerMcpSession =
+                      flavor.dynamicAppContext === undefined
+                        ? undefined
+                        : yield* mcpSessions.read(turnInput.threadId);
+                    const effectiveSteerAppContext =
+                      flavor.dynamicAppContext === undefined
+                        ? turnInput.appContext
+                        : flavor.dynamicAppContext({
+                            appContext: turnInput.appContext,
+                            capabilities: steerMcpSession?.capabilities,
+                          });
                     const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                       context.nativeThreadId,
                     );
@@ -17023,7 +17078,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     );
                     const seenAppContext = context.appContextOffered ?? committedAppContext;
                     const appContextEntries = unsentAcpAppContext(
-                      turnInput.appContext,
+                      effectiveSteerAppContext,
                       seenAppContext,
                       isNativeSlashCommand,
                     );
@@ -17054,6 +17109,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                               appContextEntries,
                               seenAppContext,
                               committedAppContext,
+                              flavor.trustedAppContextKeys,
                             ).map((block) => ({ type: "text" as const, text: block })),
                             { type: "text", text },
                             ...attachmentBlocks,
@@ -18602,6 +18658,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const isNativeSlashCommand = ProviderAdapter.opensWithSlashCommand(
                 turnInput.message.text,
               );
+              const activeSteerMcpSession =
+                flavor.dynamicAppContext === undefined
+                  ? undefined
+                  : yield* mcpSessions.read(turnInput.threadId);
+              const effectiveActiveSteerAppContext =
+                flavor.dynamicAppContext === undefined
+                  ? turnInput.appContext
+                  : flavor.dynamicAppContext({
+                      appContext: turnInput.appContext,
+                      capabilities: activeSteerMcpSession?.capabilities,
+                    });
               const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                 context.nativeThreadId,
               );
@@ -18610,7 +18677,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               );
               const seenAppContext = context.appContextOffered ?? committedAppContext;
               const appContextEntries = unsentAcpAppContext(
-                turnInput.appContext,
+                effectiveActiveSteerAppContext,
                 seenAppContext,
                 isNativeSlashCommand,
               );
@@ -18618,6 +18685,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 appContextEntries,
                 seenAppContext,
                 committedAppContext,
+                flavor.trustedAppContextKeys,
               ).join("\n");
               const baseSteerText =
                 appContextEntries.length === 0

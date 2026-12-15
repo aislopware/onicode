@@ -237,8 +237,13 @@ export const discoverNativePlugins = Effect.fn("NativePlugins.discover")(functio
   // Cursor: marketplace installs in its cache.
   const cursorCache = path.join(home, ".cursor", "plugins", "cache");
   for (const marketplace of (yield* list(cursorCache)).toSorted()) {
-    for (const plugin of (yield* list(path.join(cursorCache, marketplace))).toSorted()) {
-      const dir = path.join(cursorCache, marketplace, plugin);
+    if (marketplace.startsWith(".")) continue;
+    const marketplaceDir = path.join(cursorCache, marketplace);
+    if (!(yield* isDirectory(marketplaceDir))) continue;
+    for (const plugin of (yield* list(marketplaceDir)).toSorted()) {
+      if (plugin.startsWith(".")) continue;
+      const dir = path.join(marketplaceDir, plugin);
+      if (!(yield* isDirectory(dir))) continue;
       const version = activeVersion(yield* versionsIn(dir));
       const root = version === undefined ? dir : path.join(dir, version);
       found.push({

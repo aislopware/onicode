@@ -190,30 +190,121 @@ export const make = Effect.gen(function* () {
   const emptySecretRepair = yield* Semaphore.make(1);
   const isMissingOrNonEmpty = (secret: Option.Option<Uint8Array>) =>
     Option.isNone(secret) || secret.value.byteLength > 0;
+  // Bounded LRU read-through cache (positive + negative None hits) invalidated on every write or
+  // remove so hot paths like McpClientOAuth.readStored avoid repeated disk I/O while remaining
+  // coherent with in-process writers (e.g. ProfileCredentials). Cross-process CLI writers use
+  // fresh per-link secret names that are never pre-read before creation.
+  const MAX_SECRET_CACHE_ENTRIES = 512;
+  const isEphemeralSecretName = (name: string) =>
+    name.startsWith("secret-request-") || name.startsWith("secret-ref-");
+  const cache = new Map<string, Option.Option<Uint8Array>>();
+  let mutationVersion = 0;
+  const inFlightMutations = new Map<string, number>();
+
+  const cacheSet = (name: string, value: Option.Option<Uint8Array>) => {
+    if (Option.isNone(value) && isEphemeralSecretName(name)) {
+      cache.delete(name);
+      return;
+    }
+    cache.delete(name);
+    if (cache.size >= MAX_SECRET_CACHE_ENTRIES) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(name, value);
+  };
+
+  const bumpVersion = (name: string): number => {
+    mutationVersion += 1;
+    cache.delete(name);
+    return mutationVersion;
+  };
+
+  const withTrackedMutation = <A, E>(
+    name: string,
+    run: () => Effect.Effect<A, E>,
+    onSuccessCache: (value: A) => Option.Option<Uint8Array>,
+  ): Effect.Effect<A, E> =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const prevInFlight = inFlightMutations.get(name) ?? 0;
+        inFlightMutations.set(name, prevInFlight + 1);
+        const writeVersion = bumpVersion(name);
+        const exit = yield* restore(run()).pipe(Effect.exit);
+        const remaining = (inFlightMutations.get(name) ?? 1) - 1;
+        if (remaining <= 0) inFlightMutations.delete(name);
+        else inFlightMutations.set(name, remaining);
+        if (exit._tag === "Success") {
+          // Only cache uncontended mutations so concurrent renames never cache a loser over disk.
+          const uncontended =
+            prevInFlight === 0 && remaining <= 0 && mutationVersion === writeVersion;
+          // Bump on completion so reads that started before or during this write never poison cache.
+          mutationVersion += 1;
+          if (uncontended) {
+            cacheSet(name, onSuccessCache(exit.value));
+          }
+          return exit.value;
+        }
+        bumpVersion(name);
+        return yield* exit;
+      }),
+    );
 
   const get: ServerSecretStore["Service"]["get"] = (name) =>
     resolveSecretPath(name).pipe(
       Effect.flatMap((secretPath) =>
-        fileSystem.readFile(secretPath).pipe(
-          Effect.map((bytes) => Option.some(Uint8Array.from(bytes))),
-          Effect.catch((cause) =>
-            cause.reason._tag === "NotFound"
-              ? Effect.succeedNone
-              : Effect.fail(
-                  new SecretStoreReadError({
-                    resource: `secret ${name}`,
-                    cause,
-                  }),
-                ),
-          ),
-        ),
+        Effect.suspend(() => {
+          const cached = cache.get(name);
+          if (cached !== undefined) {
+            cache.delete(name);
+            cache.set(name, cached);
+            return Effect.succeed(Option.map(cached, (bytes) => Uint8Array.from(bytes)));
+          }
+          const startedClean = (inFlightMutations.get(name) ?? 0) === 0;
+          const version = mutationVersion;
+          const cacheIfClean = (value: Option.Option<Uint8Array>) => {
+            if (
+              startedClean &&
+              (inFlightMutations.get(name) ?? 0) === 0 &&
+              mutationVersion === version
+            ) {
+              cacheSet(name, value);
+            }
+          };
+          return fileSystem.readFile(secretPath).pipe(
+            Effect.map((bytes) => {
+              const copy = Uint8Array.from(bytes);
+              cacheIfClean(Option.some(copy));
+              return Option.some(Uint8Array.from(copy));
+            }),
+            Effect.catch((cause) => {
+              if (cause.reason._tag === "NotFound") {
+                cacheIfClean(Option.none());
+                return Effect.succeedNone;
+              }
+              return Effect.fail(
+                new SecretStoreReadError({
+                  resource: `secret ${name}`,
+                  cause,
+                }),
+              );
+            }),
+          );
+        }),
       ),
       Effect.withSpan("ServerSecretStore.get", { attributes: routineSpan }),
     );
 
   const set: ServerSecretStore["Service"]["set"] = (name, value) =>
     resolveSecretPath(name).pipe(
-      Effect.flatMap((secretPath) => setAt(name, secretPath, value)),
+      Effect.flatMap((secretPath) => {
+        const copy = Uint8Array.from(value);
+        return withTrackedMutation(
+          name,
+          () => setAt(name, secretPath, copy),
+          () => Option.some(copy),
+        );
+      }),
       Effect.withSpan("ServerSecretStore.set"),
     );
 
@@ -254,7 +345,16 @@ export const make = Effect.gen(function* () {
   // `link` publishes the fully written temp file under the final name, or fails with
   // AlreadyExists, so a concurrent reader never observes a partially written secret.
   const create: ServerSecretStore["Service"]["create"] = (name, value) =>
-    resolveSecretPath(name).pipe(Effect.flatMap((secretPath) => createAt(name, secretPath, value)));
+    resolveSecretPath(name).pipe(
+      Effect.flatMap((secretPath) => {
+        const copy = Uint8Array.from(value);
+        return withTrackedMutation(
+          name,
+          () => createAt(name, secretPath, copy),
+          () => Option.some(copy),
+        );
+      }),
+    );
 
   const createAt = (name: string, secretPath: string, value: Uint8Array) =>
     crypto.uuidV4().pipe(
@@ -348,17 +448,22 @@ export const make = Effect.gen(function* () {
   const remove: ServerSecretStore["Service"]["remove"] = (name) =>
     resolveSecretPath(name).pipe(
       Effect.flatMap((secretPath) =>
-        fileSystem.remove(secretPath).pipe(
-          Effect.catch((cause) =>
-            cause.reason._tag === "NotFound"
-              ? Effect.void
-              : Effect.fail(
-                  new SecretStoreRemoveError({
-                    resource: `secret ${name}`,
-                    cause,
-                  }),
-                ),
-          ),
+        withTrackedMutation(
+          name,
+          () =>
+            fileSystem.remove(secretPath).pipe(
+              Effect.catch((cause) =>
+                cause.reason._tag === "NotFound"
+                  ? Effect.void
+                  : Effect.fail(
+                      new SecretStoreRemoveError({
+                        resource: `secret ${name}`,
+                        cause,
+                      }),
+                    ),
+              ),
+            ),
+          () => Option.none(),
         ),
       ),
       Effect.withSpan("ServerSecretStore.remove"),

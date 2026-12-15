@@ -4906,10 +4906,17 @@ const make = Effect.gen(function* () {
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
-      // Older linked peers send 50 s wait slices and treat invalid_request as terminal.
-      const timeoutMs =
+      // Older linked peers send 50 s wait slices and treat invalid_request as terminal; all callers
+      // above MAX_WAIT_TIMEOUT_MS are clamped so waits stay within MCP/proxy timeout bounds.
+      const { timeoutMs, clamped } =
         scope.client?.linked === true
-          ? Math.min(MAX_WAIT_TIMEOUT_MS, Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS))
+          ? {
+              timeoutMs: Math.min(
+                MAX_WAIT_TIMEOUT_MS,
+                Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
+              ),
+              clamped: input.timeoutMs !== undefined && input.timeoutMs > MAX_WAIT_TIMEOUT_MS,
+            }
           : yield* validateThreadWaitTimeoutMs(input.timeoutMs);
       const result = yield* threadManagement
         .waitForThread({
@@ -4957,6 +4964,7 @@ const make = Effect.gen(function* () {
         runId: result.run?.id ?? null,
         status,
         timedOut: result.timedOut,
+        ...(clamped ? { clampedTimeoutMs: timeoutMs } : {}),
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined
           ? {}

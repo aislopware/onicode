@@ -12,7 +12,12 @@ export class PluginSkillTarget extends Context.Service<
   {
     readonly registerPluginSkills: (
       plugin: { readonly id: string; readonly name: string },
-      skills: ReadonlyArray<{ readonly name: string; readonly directory: string }>,
+      skills: ReadonlyArray<{
+        readonly name: string;
+        readonly directory: string;
+        readonly isRootSkill?: boolean;
+        readonly pluginContentHash?: string;
+      }>,
     ) => Effect.Effect<void, { readonly message: string; readonly reason?: string }>;
     readonly unregisterPluginSkills: (pluginId: string) => Effect.Effect<void>;
   }

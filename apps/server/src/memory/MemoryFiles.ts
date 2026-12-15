@@ -278,6 +278,8 @@ export const fitIndex = (
   },
 ): string => fitIndexStats(sections, limits).body;
 
+export const TURN_INDEX_PREF_MAX_BYTES = 12 * 1024;
+export const TURN_INDEX_PREF_MAX_LINES = 100;
 export const TURN_INDEX_FACT_MAX_BYTES = 4 * 1024;
 export const TURN_INDEX_FACT_MAX_LINES = 16;
 const GLOBAL_PREFERENCES_FLOOR = 0.25;
@@ -355,6 +357,8 @@ export const priorDayUsageCounts = (
 export interface TurnIndexLimits {
   readonly maxBytes: number;
   readonly maxLines: number;
+  readonly maxPrefBytes?: number;
+  readonly maxPrefLines?: number;
   readonly maxFactBytes?: number;
   readonly maxFactLines?: number;
 }
@@ -407,6 +411,14 @@ export const buildTurnMemoryIndex = <
 ): TurnMemoryIndexResult => {
   const maxBytes = options?.limits?.maxBytes ?? MEMORY_INDEX_MAX_BYTES;
   const maxLines = options?.limits?.maxLines ?? MEMORY_INDEX_MAX_LINES;
+  const maxPrefBytes = Math.min(
+    options?.limits?.maxPrefBytes ?? TURN_INDEX_PREF_MAX_BYTES,
+    maxBytes,
+  );
+  const maxPrefLines = Math.min(
+    options?.limits?.maxPrefLines ?? TURN_INDEX_PREF_MAX_LINES,
+    maxLines,
+  );
   const maxFactBytes = Math.min(
     options?.limits?.maxFactBytes ?? TURN_INDEX_FACT_MAX_BYTES,
     maxBytes,
@@ -500,20 +512,23 @@ export const buildTurnMemoryIndex = <
   };
 
   // Reserve a floor for global preferences so a busy repository or tight budget can never starve them.
+  let prefBytesUsed = 0;
+  let prefLinesUsed = 0;
   let globalPrefIndex = 0;
   if (globalPrefs.length > 0) {
-    const floorBytes = Math.floor(maxBytes * GLOBAL_PREFERENCES_FLOOR);
+    const floorBytes = Math.floor(maxPrefBytes * GLOBAL_PREFERENCES_FLOOR);
     const floorLines = Math.min(
-      maxLines,
-      Math.max(2, Math.floor(maxLines * GLOBAL_PREFERENCES_FLOOR)),
+      maxPrefLines,
+      Math.max(2, Math.floor(maxPrefLines * GLOBAL_PREFERENCES_FLOOR)),
     );
     let usedFloorBytes = 0;
     let usedFloorLines = 0;
     while (globalPrefIndex < globalPrefs.length) {
       const note = globalPrefs[globalPrefIndex]!;
       const line = indexLine(note, changed(note));
+      const entryBytes = utf8Bytes(line) + 1;
       const heading = openingCost(globalSection);
-      const deltaBytes = heading.bytes + utf8Bytes(line) + 1;
+      const deltaBytes = heading.bytes + entryBytes;
       const deltaLines = heading.lines + 1;
       if (usedFloorBytes + deltaBytes > floorBytes || usedFloorLines + deltaLines > floorLines) {
         break;
@@ -521,29 +536,52 @@ export const buildTurnMemoryIndex = <
       if (!commitNewLine(globalSection, globalSection.prefs, line)) break;
       usedFloorBytes += deltaBytes;
       usedFloorLines += deltaLines;
+      prefBytesUsed += entryBytes;
+      prefLinesUsed += 1;
       globalPrefIndex += 1;
     }
   }
 
-  // Priority 1: Repo user/feedback preferences (full lines up to hard cap).
+  // Priority 1: Repo user/feedback preferences (full lines up to preference cap and hard cap).
   let prefsCapped = false;
+  let hardCapReached = false;
   for (const note of repoPrefs) {
-    if (!commitNewLine(repoSection, repoSection.prefs, indexLine(note, changed(note)))) {
+    const line = indexLine(note, changed(note));
+    const entryBytes = utf8Bytes(line) + 1;
+    if (prefBytesUsed + entryBytes > maxPrefBytes || prefLinesUsed + 1 > maxPrefLines) {
       anyOmitted = true;
       prefsCapped = true;
       break;
     }
+    if (!commitNewLine(repoSection, repoSection.prefs, line)) {
+      anyOmitted = true;
+      prefsCapped = true;
+      hardCapReached = true;
+      break;
+    }
+    prefBytesUsed += entryBytes;
+    prefLinesUsed += 1;
   }
 
-  // Priority 2: Remaining global user/feedback preferences (full lines up to hard cap).
+  // Priority 2: Remaining global user/feedback preferences (full lines up to preference cap and hard cap).
   if (!prefsCapped) {
     while (globalPrefIndex < globalPrefs.length) {
       const note = globalPrefs[globalPrefIndex]!;
-      if (!commitNewLine(globalSection, globalSection.prefs, indexLine(note, changed(note)))) {
+      const line = indexLine(note, changed(note));
+      const entryBytes = utf8Bytes(line) + 1;
+      if (prefBytesUsed + entryBytes > maxPrefBytes || prefLinesUsed + 1 > maxPrefLines) {
         anyOmitted = true;
         prefsCapped = true;
         break;
       }
+      if (!commitNewLine(globalSection, globalSection.prefs, line)) {
+        anyOmitted = true;
+        prefsCapped = true;
+        hardCapReached = true;
+        break;
+      }
+      prefBytesUsed += entryBytes;
+      prefLinesUsed += 1;
       globalPrefIndex += 1;
     }
   }
@@ -552,7 +590,7 @@ export const buildTurnMemoryIndex = <
   let factBytesUsed = 0;
   let factLinesUsed = 0;
   const fillFacts = (section: SectionState, facts: ReadonlyArray<T>): ReadonlyArray<T> => {
-    if (prefsCapped) return facts;
+    if (hardCapReached) return facts;
     let index = 0;
     while (index < facts.length) {
       const note = facts[index]!;
@@ -581,7 +619,7 @@ export const buildTurnMemoryIndex = <
 
   // Remaining facts become compact name-only tails under the hard cap (repo first, then global).
   const fillTail = (section: SectionState, overflow: ReadonlyArray<T>) => {
-    if (prefsCapped) return;
+    if (hardCapReached) return;
     for (const note of overflow) {
       const token = changed(note) ? `${note.name} (changed)` : note.name;
       if (section.tailLines.length > 0) {

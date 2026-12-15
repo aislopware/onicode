@@ -93,6 +93,7 @@ export const takesHint = (op: Pick<CodeModeRegistry.OpSpec, "op" | "inputSchema"
         string,
         unknown
       >,
+      { expandDepth: 1 },
     );
     shapes.set(op.inputSchema, shape);
   }
@@ -403,7 +404,7 @@ const make = Effect.gen(function* () {
     return yield* toReply(ctx, call, value, op.sensitive === true);
   });
 
-  const gate = Effect.fn("CodeMode.gate")(function* (ctx: ExecContext, call: GateMessage) {
+  const gateTraced = Effect.fn("CodeMode.gate")(function* (ctx: ExecContext, call: GateMessage) {
     const state = stateOf(ctx);
     const started = yield* Clock.currentTimeMillis;
     state.inFlight += 1;
@@ -438,16 +439,17 @@ const make = Effect.gen(function* () {
         state.recordedBytes += bytes.byteLength;
       }
     }
+    const outcome =
+      exit._tag === "Success"
+        ? ("ok" as const)
+        : Option.match(Cause.findErrorOption(exit.cause), {
+            onNone: () => "internal" as const,
+            onSome: (error) => error.code,
+          });
     state.calls.push({
       seq: call.seq,
       op: call.op,
-      status:
-        exit._tag === "Success"
-          ? "ok"
-          : Option.match(Cause.findErrorOption(exit.cause), {
-              onNone: () => "internal",
-              onSome: (error) => error.code,
-            }),
+      status: outcome,
       result,
       startedAt: started,
       completedAt: ended,
@@ -459,15 +461,23 @@ const make = Effect.gen(function* () {
     record(state, {
       seq: call.seq,
       op: call.op,
-      outcome:
-        exit._tag === "Success"
-          ? "ok"
-          : Option.match(Cause.findErrorOption(exit.cause), {
-              onNone: () => "internal" as const,
-              onSome: (error) => error.code,
-            }),
+      outcome,
       ms: Math.max(0, ended - started),
     });
+    yield* Effect.annotateCurrentSpan({
+      "code_mode.op": call.op,
+      "code_mode.outcome": outcome,
+    });
+    // Expected script errors (invalid_arguments, not_found, permission_denied, etc.) still fail
+    // for the script caller outside the span without inflating error-span telemetry.
+    if (exit._tag === "Failure" && outcome === "internal") {
+      return yield* Effect.failCause(exit.cause);
+    }
+    return exit;
+  });
+
+  const gate = Effect.fnUntraced(function* (ctx: ExecContext, call: GateMessage) {
+    const exit = yield* gateTraced(ctx, call);
     return yield* exit;
   });
 

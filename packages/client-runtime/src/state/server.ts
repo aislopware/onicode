@@ -55,6 +55,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
   createAtomCommandScheduler,
+  createEnvironmentGuardedRpcQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentQueryAtomFamily,
   createEnvironmentRpcQueryAtomFamily,
@@ -1988,6 +1989,15 @@ export function createServerEnvironmentAtoms<R, E>(
   );
   const bumpMcpGateway = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => bumpMcpGatewayRevision(registry, environmentId));
+  const secretBrokerGrantsRevision = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(0).pipe(
+      Atom.withLabel(`environment-data:server:secret-broker:grants-revision:${environmentId}`),
+    ),
+  );
+  const bumpSecretBrokerGrants = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+  ) => Effect.sync(() => registry.update(secretBrokerGrantsRevision(environmentId), (n) => n + 1));
   const lifecycleStateFamily = Atom.family((environmentId: EnvironmentId) =>
     runtime
       .atom(serverLifecycleStateChanges(environmentId), {
@@ -2245,6 +2255,7 @@ export function createServerEnvironmentAtoms<R, E>(
     mcpServerIcons: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:mcp-server-icons",
       tag: WS_METHODS.mcpServerIcons,
+      staleTimeMs: 30 * 60_000,
       refreshTrigger: ({ environmentId }) => mcpServerIconInputs(environmentId),
     }),
     /** Servers the environment's agents load from their own configs. */
@@ -2934,10 +2945,17 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.threadId, input.turnItemId]),
       },
+      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
     }),
     secretBrokerStatus: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secret-broker:status",
       tag: WS_METHODS.secretBrokerStatus,
+    }),
+    secretBrokerGrants: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:secret-broker:grants",
+      tag: WS_METHODS.secretBrokerListGrants,
+      staleTimeMs: 60_000,
+      refreshTrigger: ({ environmentId }) => secretBrokerGrantsRevision(environmentId),
     }),
     secretBrokerListGrants: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secret-broker:list-grants",
@@ -2946,18 +2964,22 @@ export function createServerEnvironmentAtoms<R, E>(
     secretBrokerRevokeGrant: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secret-broker:revoke-grant",
       tag: WS_METHODS.secretBrokerRevokeGrant,
+      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
     }),
     secretBrokerRevokeAll: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secret-broker:revoke-all",
       tag: WS_METHODS.secretBrokerRevokeAll,
+      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
     }),
     secretBrokerCreateOvernightPass: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secret-broker:create-overnight-pass",
       tag: WS_METHODS.secretBrokerCreateOvernightPass,
+      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
     }),
     secretBrokerShredOvernightPass: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secret-broker:shred-overnight-pass",
       tag: WS_METHODS.secretBrokerShredOvernightPass,
+      onSuccess: ({ environmentId }, registry) => bumpSecretBrokerGrants(registry, environmentId),
     }),
     secretBrokerListDeferred: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:secret-broker:list-deferred",

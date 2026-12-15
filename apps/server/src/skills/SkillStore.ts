@@ -231,7 +231,12 @@ export class SkillStore extends Context.Service<
      */
     readonly registerPluginSkills: (
       plugin: { readonly id: string; readonly name: string },
-      skills: ReadonlyArray<{ readonly name: string; readonly directory: string }>,
+      skills: ReadonlyArray<{
+        readonly name: string;
+        readonly directory: string;
+        readonly isRootSkill?: boolean;
+        readonly pluginContentHash?: string;
+      }>,
     ) => Effect.Effect<void, SkillsError>;
     readonly unregisterPluginSkills: (pluginId: string) => Effect.Effect<void>;
     /** Replaces the skills linked read-only from providers' own folders, which the registry finds. */
@@ -937,24 +942,60 @@ const make = Effect.gen(function* () {
 
   const registerPluginSkills = Effect.fn("SkillStore.registerPluginSkills")(function* (
     plugin: { readonly id: string; readonly name: string },
-    skills: ReadonlyArray<{ readonly name: string; readonly directory: string }>,
+    skills: ReadonlyArray<{
+      readonly name: string;
+      readonly directory: string;
+      readonly isRootSkill?: boolean;
+      readonly pluginContentHash?: string;
+    }>,
   ) {
     const now = yield* nowIso;
     const previous = (yield* Ref.get(plugins)).get(plugin.id) ?? [];
     const slugs = new Set<string>();
     const stored = yield* Effect.forEach(skills, (skill) =>
       Effect.gen(function* () {
-        // Plugin skills stay in place; skip dependency/cache dirs so hashing doesn't blow the cap.
-        const files = yield* readTree(skill.directory, { skipDependencyDirs: true });
-        const skillFile = files.find((file) => isSkillEntry(file.path));
-        const front =
-          skillFile === undefined
-            ? {}
-            : parseSkillFrontmatter(new TextDecoder().decode(skillFile.bytes));
+        let front: ReturnType<typeof parseSkillFrontmatter>;
+        let contentHash: string;
+        if (skill.isRootSkill === true) {
+          // A root-level plugin skill lives alongside the entire plugin tree (including node_modules
+          // or prebuilds). Read only SKILL.md and combine with the plugin's contentHash so large
+          // plugins never trip readTree's file/size caps.
+          const skillMdBytes = yield* fs.readFile(path.join(skill.directory, "SKILL.md")).pipe(
+            Effect.map((bytes) => Uint8Array.from(bytes)),
+            Effect.catch((cause) =>
+              cause.reason._tag === "NotFound"
+                ? Effect.succeed<Uint8Array | undefined>(undefined)
+                : Effect.fail(
+                    new SkillsError({
+                      reason: "io",
+                      message: `Couldn't read ${skill.name}'s SKILL.md.`,
+                      cause,
+                    }),
+                  ),
+            ),
+          );
+          front =
+            skillMdBytes === undefined
+              ? {}
+              : parseSkillFrontmatter(new TextDecoder().decode(skillMdBytes));
+          const suffix = new TextEncoder().encode(`\0${skill.pluginContentHash ?? ""}`);
+          const hashInput = new Uint8Array((skillMdBytes?.byteLength ?? 0) + suffix.byteLength);
+          if (skillMdBytes !== undefined) hashInput.set(skillMdBytes, 0);
+          hashInput.set(suffix, skillMdBytes?.byteLength ?? 0);
+          contentHash = sha256HexBytes(hashInput);
+        } else {
+          // Plugin skills stay in place; skip dependency/cache dirs so hashing doesn't blow the cap.
+          const files = yield* readTree(skill.directory, { skipDependencyDirs: true });
+          const skillFile = files.find((file) => isSkillEntry(file.path));
+          front =
+            skillFile === undefined
+              ? {}
+              : parseSkillFrontmatter(new TextDecoder().decode(skillFile.bytes));
+          contentHash = skillTreeHash(files);
+        }
         // Two of one plugin's skills may share a slug, and views link each folder by its slug.
         const slug = uniqueSlug(skillSlugFor(skill.name), slugs);
         const directory = path.resolve(skill.directory);
-        const contentHash = skillTreeHash(files);
         const earlier = previous.find((entry) => entry.directory === directory);
         return {
           slug,

@@ -144,7 +144,7 @@ describe("buildRunCodeResult", () => {
         [
           "[error · 0.04 s · exec-result]",
           "fetching",
-          "OniError rate_limited (upstream_rate_limited): Too many requests.",
+          "OniError rate_limited (upstream_rate_limited) [oni.ci.logs]: Too many requests.",
           "hint: Wait, then call again.",
           'data: {"retryAfterMs":2000}',
           "    at <anonymous> (script.ts:2:7)",
@@ -572,5 +572,12 @@ describe("cutText", () => {
     assert.isTrue(cutText(text, 71, 1_000, "/full.txt").text.isWellFormed());
     const log = cutLog({ head: text, tail: text, total: 200, lines: 0, budget: 71, path: "/l" });
     assert.isTrue(log.text.isWellFormed());
+  });
+
+  it("terminates immediately when marker overhead exceeds maxBytes", () => {
+    const text = "x".repeat(5_000);
+    const longPath = `/very/long/${"nested/".repeat(20)}output.txt`;
+    const cut = cutText(text, 400, 100, longPath, undefined, `${longPath}.value.json`);
+    assert.include(cut.text, longPath);
   });
 });

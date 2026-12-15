@@ -202,9 +202,26 @@ const locateJsonError = (s) => {
     else state = stack[stack.length - 1] === "{" ? "obj_sep" : "arr_sep";
   };
 
+  const TRUNCATION_MARKER_RE = /^(?:\[Cut at [\d,]+ of [\d,]+|…\s*[\d,]+\s+characters?\s+(?:\([\d,]+\s+lines?\)\s+)?cut\b)/i;
+
+  const checkTruncationMarker = () => {
+    const rest = s.slice(i, i + 96);
+    if (TRUNCATION_MARKER_RE.test(rest)) {
+      return fail(
+        i,
+        "input contains a truncation marker; read the full output file or resource instead of parsing the truncated preview",
+        "truncated_marker",
+        stack,
+      );
+    }
+    return null;
+  };
+
   const unexpectedValue = (afterArrayComma) => {
     const cm = checkComment();
     if (cm) return cm;
+    const tm = checkTruncationMarker();
+    if (tm) return tm;
     const c = s.charCodeAt(i);
     if (c === 39) return fail(i, "JSON strings require double quotes, not single quotes", "single_quote", stack);
     if (afterArrayComma && c === 93) return fail(i, "trailing comma before ']'", "trailing_comma", stack);
@@ -217,7 +234,12 @@ const locateJsonError = (s) => {
     if (word === "NaN" || word === "Infinity" || word === "undefined") {
       return fail(i, "non-JSON JavaScript literal '" + word + "'", "other", stack);
     }
-    if (word.length > 0) return fail(i, "unexpected token '" + word + "'", "other", stack);
+    if (word.length > 0) {
+      if (stack.length === 0) {
+        return fail(i, "plain text starting with '" + word + "' (not JSON)", "plain_text", stack);
+      }
+      return fail(i, "unexpected token '" + word + "'", "other", stack);
+    }
     return fail(i, "unexpected character '" + escapeVisible(s[i]) + "'", "other", stack);
   };
 
@@ -233,6 +255,8 @@ const locateJsonError = (s) => {
     }
     const cm = checkComment();
     if (cm) return cm;
+    const tm = checkTruncationMarker();
+    if (tm) return tm;
     const c = s.charCodeAt(i);
 
     if (state === "key_or_end") {
@@ -305,6 +329,8 @@ const locateJsonError = (s) => {
   if (i < len) {
     const cm = checkComment();
     if (cm) return cm;
+    const tm = checkTruncationMarker();
+    if (tm) return tm;
     const hasNewline = s.indexOf("\n", endOfRoot) !== -1 && s.indexOf("\n", endOfRoot) < i;
     const nextChar = s.charCodeAt(i);
     if (hasNewline && (nextChar === 123 || nextChar === 91)) {
@@ -334,7 +360,7 @@ const formatJsonWindow = (s, offset) => {
 const diagnoseJsonParseFailure = (input, context) => {
   const prefix = context ? context + ": " : "";
   if (input === undefined) {
-    return { message: "JSON Parse error: " + prefix + "input is undefined (expected a JSON string)", diagnosis: "other" };
+    return { message: "JSON Parse error: " + prefix + "input is undefined (expected a JSON string)", diagnosis: "undefined_input" };
   }
   if (input !== null && typeof input === "object") {
     if (ArrayBuffer.isView(input) || input instanceof ArrayBuffer) {

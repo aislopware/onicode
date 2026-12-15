@@ -427,4 +427,50 @@ it.layer(NodeServices.layer)("SkillStore", (it) => {
         );
       }),
   );
+
+  it.effect(
+    "registers a root-level plugin skill via SKILL.md + pluginContentHash without walking large plugin trees",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const pluginRoot = yield* fs.makeTempDirectoryScoped({ prefix: "oni-root-plugin-skill-" });
+        yield* writeSkill(pluginRoot, "big-plugin", "Root plugin skill.");
+        // Exceed MAX_SKILL_FILES (200) in the plugin root to verify readTree is bypassed.
+        const assetsDir = path.join(pluginRoot, "assets");
+        yield* fs.makeDirectory(assetsDir, { recursive: true });
+        for (let i = 0; i < 210; i += 1) {
+          yield* fs.writeFileString(path.join(assetsDir, `f-${i}.txt`), "x");
+        }
+        yield* withStore((store) =>
+          Effect.gen(function* () {
+            yield* store.registerPluginSkills({ id: "big-plugin", name: "Big Plugin" }, [
+              {
+                name: "big-plugin",
+                directory: pluginRoot,
+                isRootSkill: true,
+                pluginContentHash: "hash-v1",
+              },
+            ]);
+            const listed = yield* store.list;
+            const entry = listed.find((s) => s.slug === "big-plugin");
+            assert.isDefined(entry);
+            assert.strictEqual(entry?.description, "big-plugin helps.");
+            const hashV1 = entry?.contentHash;
+
+            // Changing pluginContentHash bumps the registered skill's contentHash.
+            yield* store.registerPluginSkills({ id: "big-plugin", name: "Big Plugin" }, [
+              {
+                name: "big-plugin",
+                directory: pluginRoot,
+                isRootSkill: true,
+                pluginContentHash: "hash-v2",
+              },
+            ]);
+            const updated = (yield* store.list).find((s) => s.slug === "big-plugin");
+            assert.notStrictEqual(updated?.contentHash, hashV1);
+          }),
+        );
+      }),
+  );
 });
