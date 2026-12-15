@@ -68,8 +68,9 @@ import {
   readClaudeManagedStatus,
 } from "./Drivers/ClaudeManaged.ts";
 
-// Safety TTL for reservations bound to active runs (released deterministically on terminal run).
-const RESERVATION_TTL_MS = 5 * 60_000;
+// Short pre-commit TTL for in-flight launch/dispatch reservations (released immediately once
+// `run.created` commits to SQLite via `bindReservationToRun` so runs are never double-counted).
+const RESERVATION_TTL_MS = 30_000;
 const FAILOVER_HOP_WINDOW_MS = 15 * 60_000;
 const MAX_MULTI_HOP_FAILOVERS = 4;
 
@@ -77,6 +78,12 @@ interface RecordedFailoverHop {
   readonly fromInstanceId: ProviderInstanceId;
   readonly toInstanceId: ProviderInstanceId;
   readonly atMs: number;
+}
+
+interface BoundCanaryClaim {
+  readonly identityKey: string;
+  readonly scope: string;
+  readonly token: string;
 }
 
 const CURATED_MANAGED_POOL_COLORS = [
@@ -94,7 +101,7 @@ interface ActiveReservation {
   readonly id: string;
   readonly instanceId: ProviderInstanceId;
   readonly expiresAtMs: number;
-  readonly runId?: RunId | undefined;
+  readonly canary?: BoundCanaryClaim | undefined;
 }
 
 export interface NewThreadPoolSelection {
@@ -184,6 +191,8 @@ export interface ProviderPoolRouterShape {
     readonly projectId?: ProjectId | null | undefined;
     readonly threadId?: ThreadId | undefined;
     readonly activeRunsByInstance?: ReadonlyMap<ProviderInstanceId, number> | undefined;
+    /** False when creating an empty draft without an initial turn (never steal a canary or slot). */
+    readonly willRunImmediately?: boolean | undefined;
   }) => Effect.Effect<NewThreadPoolSelection>;
 
   /** Pre-flight routing + Cold-Cache & Epoch-guarded lazy Snap-Back for existing idle Auto threads. */
@@ -220,6 +229,7 @@ export interface ProviderPoolRouterShape {
     readonly modelSelection: ModelSelection;
     readonly projectId?: ProjectId | null | undefined;
     readonly activeRunsByInstance?: ReadonlyMap<ProviderInstanceId, number> | undefined;
+    readonly allowCanary?: boolean | undefined;
   }) => Effect.Effect<UtilityPoolSelection | null>;
 
   readonly bindReservationToRun: (reservationId: string, runId: RunId) => Effect.Effect<void>;
@@ -238,6 +248,8 @@ export interface ProviderPoolRouterShape {
     readonly visitedIdentityKeys?: ReadonlySet<string> | undefined;
     readonly hopsSoFar?: number | undefined;
     readonly allowSameInstance?: boolean | undefined;
+    /** Epoch ms when the failed run completed (gates genuine same-account recovery). */
+    readonly failedRunCompletedAtMs?: number | undefined;
     readonly activeRunsByInstance?: ReadonlyMap<ProviderInstanceId, number> | undefined;
   }) => Effect.Effect<FailoverTargetSelection | null>;
 
@@ -253,6 +265,7 @@ export interface ProviderPoolRouterShape {
   readonly recordFailure: (input: {
     readonly instanceId: ProviderInstanceId;
     readonly model?: string | undefined;
+    readonly runId?: RunId | undefined;
     readonly kind: PoolFailureSignalKind;
     readonly resetAtMs?: number | null | undefined;
     readonly activeRuns?: number | undefined;
@@ -261,6 +274,8 @@ export interface ProviderPoolRouterShape {
   readonly recordFirstOutput: (input: {
     readonly instanceId: ProviderInstanceId;
     readonly model?: string | undefined;
+    readonly runId?: RunId | undefined;
+    readonly runStartedAtMs?: number | undefined;
     readonly canaryToken?: string | undefined;
   }) => Effect.Effect<boolean>;
 
@@ -268,6 +283,12 @@ export interface ProviderPoolRouterShape {
     readonly provider: ServerProvider;
     readonly probeStartedAtMs: number;
     readonly windows?: ReadonlyArray<ServerProviderUsageWindow> | undefined;
+  }) => Effect.Effect<void>;
+
+  readonly releaseCanary: (input: {
+    readonly identityKey: string;
+    readonly scope: string;
+    readonly token: string;
   }) => Effect.Effect<void>;
 
   readonly failCanary: (input: {
@@ -507,11 +528,22 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     : yield* Effect.provide(PoolHealthTracker, PoolHealthTrackerModule.layer);
 
   const reservationsRef = yield* Ref.make<ReadonlyMap<string, ActiveReservation>>(new Map());
+  const canaryByRunIdRef = yield* Ref.make<ReadonlyMap<RunId, BoundCanaryClaim>>(new Map());
   const failoverHopsRef = yield* Ref.make<
     ReadonlyMap<ThreadId, ReadonlyArray<RecordedFailoverHop>>
   >(new Map());
   const reservationSeqRef = yield* Ref.make(0);
   const syncMutex = yield* Semaphore.make(1);
+  const routerScope = yield* Effect.scope;
+
+  const attachCanaryToReservation = (reservationId: string, canary: BoundCanaryClaim) =>
+    Ref.update(reservationsRef, (current) => {
+      const existing = current.get(reservationId);
+      if (existing === undefined) return current;
+      const next = new Map(current);
+      next.set(reservationId, { ...existing, canary });
+      return next;
+    });
 
   const kickRecovery = () =>
     Option.isSome(schedulerOption)
@@ -552,12 +584,11 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     return counts;
   };
 
-  const reserveSlot = Effect.fnUntraced(function* (
+  const reserveSlot = Effect.fnUntraced(function* <
+    T extends { readonly instanceId: ProviderInstanceId },
+  >(
     prefix: string,
-    pick: (
-      activeRuns: ReadonlyMap<ProviderInstanceId, number>,
-      nowMs: number,
-    ) => { readonly instanceId: ProviderInstanceId } | null,
+    pick: (activeRuns: ReadonlyMap<ProviderInstanceId, number>, nowMs: number) => T | null,
     externalActiveRuns?: ReadonlyMap<ProviderInstanceId, number>,
   ) {
     const nowMs = yield* Clock.currentTimeMillis;
@@ -751,17 +782,30 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       }
 
       const candidate = pickedCandidate as ReturnType<typeof rankPoolMembers>[number];
-      const canaryToken = yield* claimCanaryIfNeeded({
-        identityKey: candidate.member.identityKey,
-        scope,
-        isCanary: candidate.isCanary,
-        nowMs: reserved.nowMs,
-      });
+      const willRunImmediately = input.willRunImmediately !== false;
+      const canaryToken = willRunImmediately
+        ? yield* claimCanaryIfNeeded({
+            identityKey: candidate.member.identityKey,
+            scope,
+            isCanary: candidate.isCanary,
+            nowMs: reserved.nowMs,
+          })
+        : undefined;
       if (canaryToken === null) {
         // Another concurrent caller just claimed the single canary slot; retry excluding it.
         yield* releaseReservation(reserved.reservationId);
         excludedUnclaimedCanaries.add(candidate.member.identityKey);
         continue;
+      }
+      if (!willRunImmediately) {
+        // Empty draft creation does not execute a turn immediately; release slot cleanly.
+        yield* releaseReservation(reserved.reservationId);
+      } else if (canaryToken !== undefined) {
+        yield* attachCanaryToReservation(reserved.reservationId, {
+          identityKey: candidate.member.identityKey,
+          scope,
+          token: canaryToken,
+        });
       }
 
       const switched = candidate.member.instanceId !== input.modelSelection.instanceId;
@@ -778,7 +822,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
         accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
         switched,
         reasonCode: candidate.reasonCode,
-        reservationId: reserved.reservationId,
+        ...(willRunImmediately ? { reservationId: reserved.reservationId } : {}),
         ...(canaryToken !== undefined
           ? {
               canaryToken,
@@ -911,7 +955,94 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       alreadyMovedInEpoch,
     });
 
+    const fitsLiveCap = (
+      candidate: (typeof ranked)[number],
+      counts: ReadonlyMap<ProviderInstanceId, number>,
+    ): boolean => {
+      const configCap = candidate.member.maxConcurrentRuns;
+      const aimdCap = healthByIdentity.get(
+        candidate.member.identityKey,
+      )?.effectiveMaxConcurrentRuns;
+      const cap =
+        configCap !== undefined && aimdCap !== undefined
+          ? Math.min(configCap, aimdCap)
+          : (configCap ?? aimdCap);
+      return cap === undefined || (counts.get(candidate.member.instanceId) ?? 0) < cap;
+    };
+
+    const reserveFirstNonCanary = (excludeInstanceId?: ProviderInstanceId) =>
+      reserveSlot(
+        "pool-next",
+        (counts) => {
+          const picked = ranked.find(
+            (candidate) =>
+              !candidate.isCanary &&
+              candidate.member.instanceId !== excludeInstanceId &&
+              fitsLiveCap(candidate, counts),
+          );
+          return picked === undefined
+            ? null
+            : { instanceId: picked.member.instanceId, candidate: picked };
+        },
+        input.activeRunsByInstance,
+      );
+
     if (!decision.shouldMove) {
+      // Even when staying on the current account, if it is `unproven` we MUST still gate through
+      // the single canary slot so multiple idle threads on the same account cannot stampede!
+      if (best.member.instanceId === input.modelSelection.instanceId && best.isCanary) {
+        const stayCanaryToken = yield* claimCanaryIfNeeded({
+          identityKey: best.member.identityKey,
+          scope,
+          isCanary: true,
+          nowMs,
+        });
+        if (stayCanaryToken !== null && stayCanaryToken !== undefined) {
+          const stayReserved = yield* reserveSlot(
+            "pool-next",
+            (counts) => (fitsLiveCap(best, counts) ? { instanceId: best.member.instanceId } : null),
+            input.activeRunsByInstance,
+          );
+          if (stayReserved !== null) {
+            yield* attachCanaryToReservation(stayReserved.reservationId, {
+              identityKey: best.member.identityKey,
+              scope,
+              token: stayCanaryToken,
+            });
+            return {
+              modelSelection: input.modelSelection,
+              accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
+              switched: false,
+              reasonCode: decision.reasonCode,
+              suggestSnapBackBanner: decision.suggestBanner,
+              reservationId: stayReserved.reservationId,
+              canaryToken: stayCanaryToken,
+              canaryScope: scope,
+              canaryIdentityKey: best.member.identityKey,
+            };
+          }
+          yield* healthTracker.releaseCanary({
+            identityKey: best.member.identityKey,
+            scope,
+            token: stayCanaryToken,
+          });
+        }
+        // Canary slot is already held or target hit live cap: spill to the best non-canary sibling.
+        const reservedSibling = yield* reserveFirstNonCanary(input.modelSelection.instanceId);
+        if (reservedSibling !== null) {
+          return {
+            modelSelection: revalidateSelectionForTarget(
+              input.modelSelection,
+              reservedSibling.chosen.candidate.member.provider,
+            ),
+            accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
+            switched: true,
+            reasonCode: reservedSibling.chosen.candidate.reasonCode,
+            suggestSnapBackBanner: false,
+            reservationId: reservedSibling.reservationId,
+          };
+        }
+      }
       return {
         modelSelection: input.modelSelection,
         accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
@@ -938,8 +1069,8 @@ const makeProviderPoolRouter = Effect.gen(function* () {
           suggestSnapBackBanner: false,
         };
       }
-      const fallback = ranked.find((candidate) => !candidate.isCanary);
-      if (fallback === undefined) {
+      const reservedFallback = yield* reserveFirstNonCanary();
+      if (reservedFallback === null) {
         return {
           modelSelection: input.modelSelection,
           accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
@@ -948,33 +1079,76 @@ const makeProviderPoolRouter = Effect.gen(function* () {
           suggestSnapBackBanner: false,
         };
       }
-      const reservedFallback = yield* reserveSlot(
-        "pool-next",
-        () => ({ instanceId: fallback.member.instanceId }),
-        input.activeRunsByInstance,
-      );
       return {
         modelSelection: revalidateSelectionForTarget(
           input.modelSelection,
-          fallback.member.provider,
+          reservedFallback.chosen.candidate.member.provider,
         ),
         accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
         switched: true,
-        reasonCode: fallback.reasonCode,
+        reasonCode: reservedFallback.chosen.candidate.reasonCode,
         suggestSnapBackBanner: false,
-        ...(reservedFallback ? { reservationId: reservedFallback.reservationId } : {}),
+        reservationId: reservedFallback.reservationId,
+      };
+    }
+
+    // Revalidate the target's concurrency cap atomically against live reservations inside Ref.modify
+    // BEFORE recording a voluntary move or returning switched: true.
+    const reserved = yield* reserveSlot(
+      "pool-next",
+      (counts) => (fitsLiveCap(best, counts) ? { instanceId: best.member.instanceId } : null),
+      input.activeRunsByInstance,
+    );
+    if (reserved === null) {
+      if (canaryToken !== undefined) {
+        yield* healthTracker.releaseCanary({
+          identityKey: best.member.identityKey,
+          scope,
+          token: canaryToken,
+        });
+      }
+      if (!currentUnusable) {
+        return {
+          modelSelection: input.modelSelection,
+          accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
+          switched: false,
+          reasonCode: "warm_cache_kept",
+          suggestSnapBackBanner: false,
+        };
+      }
+      const reservedFallback = yield* reserveFirstNonCanary(best.member.instanceId);
+      if (reservedFallback === null) {
+        return {
+          modelSelection: input.modelSelection,
+          accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
+          switched: false,
+          reasonCode: "exhausted",
+          suggestSnapBackBanner: false,
+        };
+      }
+      return {
+        modelSelection: revalidateSelectionForTarget(
+          input.modelSelection,
+          reservedFallback.chosen.candidate.member.provider,
+        ),
+        accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
+        switched: true,
+        reasonCode: reservedFallback.chosen.candidate.reasonCode,
+        suggestSnapBackBanner: false,
+        reservationId: reservedFallback.reservationId,
       };
     }
 
     if (!currentUnusable) {
       yield* healthTracker.recordThreadVoluntaryMove(input.threadId, epochKey, nowMs);
     }
-
-    const reserved = yield* reserveSlot(
-      "pool-next",
-      () => ({ instanceId: best.member.instanceId }),
-      input.activeRunsByInstance,
-    );
+    if (canaryToken !== undefined) {
+      yield* attachCanaryToReservation(reserved.reservationId, {
+        identityKey: best.member.identityKey,
+        scope,
+        token: canaryToken,
+      });
+    }
 
     yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
       action:
@@ -991,7 +1165,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       switched: true,
       reasonCode: decision.reasonCode,
       suggestSnapBackBanner: false,
-      ...(reserved ? { reservationId: reserved.reservationId } : {}),
+      reservationId: reserved.reservationId,
       ...(canaryToken !== undefined
         ? {
             canaryToken,
@@ -1098,6 +1272,13 @@ const makeProviderPoolRouter = Effect.gen(function* () {
         excludedCanaries.add(candidate.member.identityKey);
         continue;
       }
+      if (canaryToken !== undefined) {
+        yield* attachCanaryToReservation(reserved.reservationId, {
+          identityKey: candidate.member.identityKey,
+          scope,
+          token: canaryToken,
+        });
+      }
 
       yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
         action: "route_delegate",
@@ -1160,13 +1341,20 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       healthByIdentity,
     });
 
-    // Prefer an Unproven account as a zero-latency background canary if one is open for probing,
+    // Prefer an Unproven account as a zero-latency background canary if allowed and open for probing,
     // otherwise take the highest-ranked Burn First / expiring Balanced / healthy Balanced candidate.
-    const unprovenCandidate = ranked.find((candidate) => candidate.isCanary);
+    const allowCanary = input.allowCanary !== false;
+    const eligibleRanked = allowCanary ? ranked : ranked.filter((candidate) => !candidate.isCanary);
+    const unprovenCandidate = allowCanary
+      ? eligibleRanked.find((candidate) => candidate.isCanary)
+      : undefined;
     const ordered =
       unprovenCandidate !== undefined
-        ? [unprovenCandidate, ...ranked.filter((candidate) => candidate !== unprovenCandidate)]
-        : ranked;
+        ? [
+            unprovenCandidate,
+            ...eligibleRanked.filter((candidate) => candidate !== unprovenCandidate),
+          ]
+        : eligibleRanked;
 
     for (const candidate of ordered) {
       const canaryToken = yield* claimCanaryIfNeeded({
@@ -1200,40 +1388,53 @@ const makeProviderPoolRouter = Effect.gen(function* () {
   const bindReservationToRun: ProviderPoolRouterShape["bindReservationToRun"] = Effect.fn(
     "ProviderPoolRouter.bindReservationToRun",
   )(function* (reservationId, runId) {
-    yield* Ref.update(reservationsRef, (current) => {
+    // Once `run.created` commits to SQLite, SQLite already counts the active run: delete the
+    // pre-commit reservation immediately (eliminates double-counting) and transfer any claimed
+    // canary ownership to `runId` until first output or terminal completion.
+    const transferredCanary = yield* Ref.modify(reservationsRef, (current) => {
       const existing = current.get(reservationId);
-      if (existing === undefined) return current;
+      if (existing === undefined) return [undefined, current] as const;
       const next = new Map(current);
-      next.set(reservationId, { ...existing, runId });
-      return next;
+      next.delete(reservationId);
+      return [existing.canary, next] as const;
     });
+    if (transferredCanary !== undefined) {
+      yield* Ref.update(canaryByRunIdRef, (current) => {
+        const next = new Map(current);
+        next.set(runId, transferredCanary);
+        return next;
+      });
+    }
   });
 
   const releaseReservation: ProviderPoolRouterShape["releaseReservation"] = Effect.fn(
     "ProviderPoolRouter.releaseReservation",
   )(function* (reservationId) {
-    yield* Ref.update(reservationsRef, (current) => {
-      if (!current.has(reservationId)) return current;
+    const releasedCanary = yield* Ref.modify(reservationsRef, (current) => {
+      const existing = current.get(reservationId);
+      if (existing === undefined) return [undefined, current] as const;
       const next = new Map(current);
       next.delete(reservationId);
-      return next;
+      return [existing.canary, next] as const;
     });
+    if (releasedCanary !== undefined) {
+      yield* healthTracker.releaseCanary(releasedCanary).pipe(Effect.ignore);
+    }
   });
 
   const releaseReservationsForRun: ProviderPoolRouterShape["releaseReservationsForRun"] = Effect.fn(
     "ProviderPoolRouter.releaseReservationsForRun",
   )(function* (runId) {
-    yield* Ref.update(reservationsRef, (current) => {
-      let changed = false;
+    const unreleasedCanary = yield* Ref.modify(canaryByRunIdRef, (current) => {
+      const existing = current.get(runId);
+      if (existing === undefined) return [undefined, current] as const;
       const next = new Map(current);
-      for (const [id, entry] of current) {
-        if (entry.runId === runId) {
-          next.delete(id);
-          changed = true;
-        }
-      }
-      return changed ? next : current;
+      next.delete(runId);
+      return [existing, next] as const;
     });
+    if (unreleasedCanary !== undefined) {
+      yield* healthTracker.releaseCanary(unreleasedCanary).pipe(Effect.ignore);
+    }
   });
 
   const selectFailoverTarget: ProviderPoolRouterShape["selectFailoverTarget"] = Effect.fn(
@@ -1277,6 +1478,19 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       nowMs,
     });
 
+    // Driver-wide 5xx outage: do NOT churn threads across siblings while the upstream driver is down.
+    if (
+      effectiveFailureKind === "provider_5xx" &&
+      (yield* healthTracker.isDriverWideOutage(pool.driver, nowMs))
+    ) {
+      yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
+        action: "failover",
+        provider: providerMetricKind(pool.driver),
+        outcome: "blocked_guard",
+      });
+      return null;
+    }
+
     // Unconfirmed throttle/unknown 429s only fail over once PoolHealthTracker escalated to `quota_soft` / `closed`.
     if (effectiveFailureKind === "throttle" || effectiveFailureKind === "unknown_limit") {
       const currentIdentity = currentProvider
@@ -1298,7 +1512,55 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       pool.members.filter((m) => m.tier !== "paused").map((m) => m.identityKey),
     ).size;
     const maxHops = Math.min(Math.max(1, distinctMembers - 1), MAX_MULTI_HOP_FAILOVERS);
-    if (effectiveHopsSoFar >= maxHops && !input.allowSameInstance) {
+    const crossAccountHopsExhausted = effectiveHopsSoFar >= maxHops;
+
+    const excludedInstances = new Set<ProviderInstanceId>(input.visitedInstanceIds ?? []);
+    const excludedIdentityKeys = new Set<string>(input.visitedIdentityKeys ?? []);
+    for (const hop of recentHops) {
+      excludedInstances.add(hop.fromInstanceId);
+      excludedInstances.add(hop.toInstanceId);
+    }
+
+    // Determine whether genuine same-account recovery is allowed:
+    // ONLY for quota/limit failures whose account progressed to `unproven` or recovered to `open`
+    // AFTER the failed run completed — never for unclosed 5xx/spawn_crash strikes or stale state!
+    const isQuotaLikeFailure =
+      effectiveFailureKind === "quota_hard" ||
+      effectiveFailureKind === "throttle" ||
+      effectiveFailureKind === "unknown_limit";
+    let sameInstanceEligible = false;
+    if (input.allowSameInstance && isQuotaLikeFailure && currentProvider !== undefined) {
+      const currentIdentity = providerAccountIdentityKey(currentProvider);
+      const currentHealth = healthByIdentity.get(currentIdentity);
+      const currentMark = yield* healthTracker.getMark(currentIdentity, scope);
+      const currentHeadroom = providerHeadroom(
+        currentProvider,
+        nowMs,
+        input.currentSelection.model,
+      );
+      const isUnprovenReady =
+        currentHealth?.state === "unproven" && currentHealth.canaryInFlight !== true;
+      const recoveredMarkSinceFailure =
+        currentHealth?.state === "open" &&
+        currentMark !== undefined &&
+        currentMark.epoch > 0 &&
+        (input.failedRunCompletedAtMs === undefined ||
+          currentMark.updatedAtMs > input.failedRunCompletedAtMs);
+      const freshOpenSnapshotSinceFailure =
+        currentHealth === undefined &&
+        !currentHeadroom.exhausted &&
+        (input.failedRunCompletedAtMs === undefined ||
+          (currentHeadroom.checkedAtMs != null &&
+            currentHeadroom.checkedAtMs > input.failedRunCompletedAtMs + 5_000));
+      sameInstanceEligible =
+        !currentHealth?.authBroken &&
+        !currentHealth?.circuitOpen &&
+        (isUnprovenReady ||
+          (!currentHeadroom.exhausted &&
+            (recoveredMarkSinceFailure || freshOpenSnapshotSinceFailure)));
+    }
+
+    if (crossAccountHopsExhausted && !sameInstanceEligible) {
       yield* FeatureMetrics.count(FeatureMetrics.providerPoolActions, {
         action: "failover",
         provider: providerMetricKind(pool.driver),
@@ -1307,35 +1569,22 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       return null;
     }
 
-    const excludedInstances = new Set<ProviderInstanceId>(input.visitedInstanceIds ?? []);
-    const excludedIdentityKeys = new Set<string>(input.visitedIdentityKeys ?? []);
-    for (const hop of recentHops) {
-      excludedInstances.add(hop.fromInstanceId);
-      excludedInstances.add(hop.toInstanceId);
-    }
-    if (!input.allowSameInstance) {
+    if (sameInstanceEligible && currentProvider !== undefined) {
+      const currentIdentity = providerAccountIdentityKey(currentProvider);
+      excludedInstances.delete(input.currentSelection.instanceId);
+      excludedIdentityKeys.delete(currentIdentity);
+      if (crossAccountHopsExhausted) {
+        // Cross-account hop budget is spent; restrict selection strictly to same-account recovery.
+        for (const member of pool.members) {
+          if (member.instanceId !== input.currentSelection.instanceId) {
+            excludedInstances.add(member.instanceId);
+          }
+        }
+      }
+    } else {
       excludedInstances.add(input.currentSelection.instanceId);
       if (currentProvider !== undefined) {
         excludedIdentityKeys.add(providerAccountIdentityKey(currentProvider));
-      }
-    } else if (currentProvider !== undefined) {
-      // Allow same-account resume ONLY when the failed account itself is now Open or Unproven!
-      const currentIdentity = providerAccountIdentityKey(currentProvider);
-      const currentHealth = healthByIdentity.get(currentIdentity);
-      const currentHeadroom = providerHeadroom(
-        currentProvider,
-        nowMs,
-        input.currentSelection.model,
-      );
-      if (
-        currentHealth?.state === "closed" ||
-        (currentHeadroom.exhausted && currentHealth?.state !== "unproven")
-      ) {
-        excludedInstances.add(input.currentSelection.instanceId);
-        excludedIdentityKeys.add(currentIdentity);
-      } else {
-        excludedInstances.delete(input.currentSelection.instanceId);
-        excludedIdentityKeys.delete(currentIdentity);
       }
     }
 
@@ -1369,7 +1618,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
             excludedInstanceIds: excludedInstances,
             excludedIdentityKeys,
             healthByIdentity,
-            allowSameInstance: input.allowSameInstance,
+            allowSameInstance: sameInstanceEligible,
           });
           pickedCandidate = ranked[0] ?? null;
           return pickedCandidate === null
@@ -1399,6 +1648,13 @@ const makeProviderPoolRouter = Effect.gen(function* () {
         yield* releaseReservation(reserved.reservationId);
         excludedIdentityKeys.add(candidate.member.identityKey);
         continue;
+      }
+      if (canaryToken !== undefined) {
+        yield* attachCanaryToReservation(reserved.reservationId, {
+          identityKey: candidate.member.identityKey,
+          scope,
+          token: canaryToken,
+        });
       }
 
       const sameAccountResume = candidate.member.instanceId === input.currentSelection.instanceId;
@@ -1442,10 +1698,13 @@ const makeProviderPoolRouter = Effect.gen(function* () {
   )(function* (input) {
     const nowMs = yield* Clock.currentTimeMillis;
     yield* Ref.update(failoverHopsRef, (current) => {
-      const next = new Map(current);
-      const existing = (current.get(input.threadId) ?? []).filter(
-        (hop) => nowMs - hop.atMs <= FAILOVER_HOP_WINDOW_MS,
-      );
+      // Prune expired hops across ALL threads so failoverHopsRef stays bounded.
+      const next = new Map<ThreadId, ReadonlyArray<RecordedFailoverHop>>();
+      for (const [tid, hops] of current) {
+        const fresh = hops.filter((hop) => nowMs - hop.atMs <= FAILOVER_HOP_WINDOW_MS);
+        if (fresh.length > 0) next.set(tid, fresh);
+      }
+      const existing = next.get(input.threadId) ?? [];
       next.set(input.threadId, [
         ...existing,
         {
@@ -1461,6 +1720,26 @@ const makeProviderPoolRouter = Effect.gen(function* () {
   const recordFailure: ProviderPoolRouterShape["recordFailure"] = Effect.fn(
     "ProviderPoolRouter.recordFailure",
   )(function* (input) {
+    const boundCanary =
+      input.runId !== undefined
+        ? yield* Ref.modify(canaryByRunIdRef, (current) => {
+            const existing = current.get(input.runId!);
+            if (existing === undefined) return [undefined, current] as const;
+            const next = new Map(current);
+            next.delete(input.runId!);
+            return [existing, next] as const;
+          })
+        : undefined;
+    if (boundCanary !== undefined) {
+      yield* healthTracker
+        .failCanary({
+          identityKey: boundCanary.identityKey,
+          scope: boundCanary.scope,
+          token: boundCanary.token,
+          resetAtMs: input.resetAtMs,
+        })
+        .pipe(Effect.ignore);
+    }
     const providers = yield* providerRegistry.getProviders;
     const provider = providers.find((candidate) => candidate.instanceId === input.instanceId);
     if (provider === undefined) return null;
@@ -1478,7 +1757,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     if (result.requestImmediateProbe) {
       yield* providerRegistry
         .refreshUsageLimits(input.instanceId, { fresh: true })
-        .pipe(Effect.ignore, Effect.forkDetach);
+        .pipe(Effect.ignore, Effect.forkIn(routerScope));
     }
     if (result.shouldFailover) {
       yield* kickRecovery();
@@ -1489,6 +1768,16 @@ const makeProviderPoolRouter = Effect.gen(function* () {
   const recordFirstOutput: ProviderPoolRouterShape["recordFirstOutput"] = Effect.fn(
     "ProviderPoolRouter.recordFirstOutput",
   )(function* (input) {
+    const boundCanary =
+      input.runId !== undefined
+        ? yield* Ref.modify(canaryByRunIdRef, (current) => {
+            const existing = current.get(input.runId!);
+            if (existing === undefined) return [undefined, current] as const;
+            const next = new Map(current);
+            next.delete(input.runId!);
+            return [existing, next] as const;
+          })
+        : undefined;
     const providers = yield* providerRegistry.getProviders;
     const provider = providers.find((candidate) => candidate.instanceId === input.instanceId);
     if (provider === undefined) return false;
@@ -1497,7 +1786,8 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     const opened = yield* healthTracker.recordFirstOutput({
       identityKey,
       scope,
-      token: input.canaryToken,
+      token: input.canaryToken ?? boundCanary?.token,
+      runStartedAtMs: input.runStartedAtMs,
     });
     if (opened) {
       yield* kickRecovery();
@@ -1527,6 +1817,9 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       yield* kickRecovery();
     }
   });
+
+  const releaseCanary: ProviderPoolRouterShape["releaseCanary"] = (input) =>
+    healthTracker.releaseCanary(input);
 
   const failCanary: ProviderPoolRouterShape["failCanary"] = (input) =>
     healthTracker.failCanary(input);
@@ -1572,6 +1865,9 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       pool,
       nowMs,
       ...(input.model === undefined ? {} : { model: input.model }),
+      ...(currentProvider?.managedPool?.egressZone === undefined
+        ? {}
+        : { preferredEgressZone: currentProvider.managedPool.egressZone }),
       healthByIdentity,
     });
     if (earliest === null) return null;
@@ -1915,6 +2211,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     recordFailure,
     recordFirstOutput,
     recordUsageObservation,
+    releaseCanary,
     failCanary,
     clearAuthBroken,
     getPoolHealthSummaries,

@@ -146,20 +146,16 @@ export const make = Effect.gen(function* () {
       ((selected.status === "ready" && !isProviderTextGenerationCapable(selected)) ||
         selected.models.find((model) => model.slug === selection.model)?.supportsTextGeneration ===
           false);
-    // Only a failed probe counts: a pending one is also not installed yet.
-    const unusable =
-      cannotInvestigate ||
-      off ||
-      cannotGenerateText ||
-      (selected !== undefined && !isProviderTextGenerationCapable(selected)) ||
-      (selected !== undefined &&
-        selected.status === "error" &&
-        (!selected.installed || selected.auth.status === "unauthenticated"));
     // Pool-first utility routing (v2.2): try same pool & model first (Burn First -> expiring
     // Balanced -> healthy Balanced; never Reserve; doubles as zero-latency Unproven canary) before
     // falling back to another driver.
     let utilityCanary:
-      | { readonly identityKey: string; readonly scope: string; readonly token: string }
+      | {
+          readonly instanceId: ProviderInstanceId;
+          readonly identityKey: string;
+          readonly scope: string;
+          readonly token: string;
+        }
       | undefined;
     if (Option.isSome(poolRouterOption) && !cannotInvestigate && !off && !cannotGenerateText) {
       const utilityPick = yield* poolRouterOption.value
@@ -186,18 +182,68 @@ export const make = Effect.gen(function* () {
             utilityPick.canaryIdentityKey !== undefined
           ) {
             utilityCanary = {
+              instanceId: utilityPick.modelSelection.instanceId,
               identityKey: utilityPick.canaryIdentityKey,
               scope: utilityPick.canaryScope,
               token: utilityPick.canaryToken,
             };
           }
+        } else if (
+          utilityPick.canaryToken !== undefined &&
+          utilityPick.canaryScope !== undefined &&
+          utilityPick.canaryIdentityKey !== undefined
+        ) {
+          // Picked account cannot run this utility operation: immediately release its canary slot!
+          yield* poolRouterOption.value
+            .releaseCanary({
+              identityKey: utilityPick.canaryIdentityKey,
+              scope: utilityPick.canaryScope,
+              token: utilityPick.canaryToken,
+            })
+            .pipe(Effect.ignore);
         }
       }
     }
     const selectedAfterPool = snapshots.find(
       (provider) => provider.instanceId === selection.instanceId,
     );
-    if (unusable || exhaustedUsageWindow(selectedAfterPool, now, selection.model)) {
+    const offAfterPool =
+      selectedAfterPool !== undefined &&
+      (!selectedAfterPool.enabled ||
+        !resolveProjectProviderInstanceEnabled(
+          settings,
+          projectId ?? null,
+          selectedAfterPool.instanceId,
+        ));
+    const cannotGenerateAfterPool =
+      selectedAfterPool !== undefined &&
+      ((selectedAfterPool.status === "ready" &&
+        !isProviderTextGenerationCapable(selectedAfterPool)) ||
+        selectedAfterPool.models.find((model) => model.slug === selection.model)
+          ?.supportsTextGeneration === false);
+    const unusableAfterPool =
+      cannotInvestigate ||
+      offAfterPool ||
+      cannotGenerateAfterPool ||
+      (selectedAfterPool !== undefined && !isProviderTextGenerationCapable(selectedAfterPool)) ||
+      (selectedAfterPool !== undefined &&
+        selectedAfterPool.status === "error" &&
+        (!selectedAfterPool.installed || selectedAfterPool.auth.status === "unauthenticated"));
+    // Unproven canary picks intentionally carry an old 100% snapshot until probed — do NOT
+    // override them with the cross-driver fallback!
+    const snapshotExhausted =
+      utilityCanary === undefined && exhaustedUsageWindow(selectedAfterPool, now, selection.model);
+    if (unusableAfterPool || snapshotExhausted) {
+      if (utilityCanary !== undefined && Option.isSome(poolRouterOption)) {
+        yield* poolRouterOption.value
+          .releaseCanary({
+            identityKey: utilityCanary.identityKey,
+            scope: utilityCanary.scope,
+            token: utilityCanary.token,
+          })
+          .pipe(Effect.ignore);
+        utilityCanary = undefined;
+      }
       const rejected = selection;
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
@@ -254,45 +300,70 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((service) => invoke(service, targetSelection)),
         ),
       );
-    if (utilityCanary === undefined || Option.isNone(poolRouterOption)) {
+    if (
+      utilityCanary === undefined ||
+      utilityCanary.instanceId !== selection.instanceId ||
+      Option.isNone(poolRouterOption)
+    ) {
       return yield* runOnSelection(selection);
     }
     const poolRouter = poolRouterOption.value;
     const activeCanary = utilityCanary;
+    const isQuotaOrAuthError = (error: unknown): boolean => {
+      const text = String(error instanceof Error ? error.message : error);
+      return /\b(?:429|rate[_ ]?limit|quota|usage[_ ]?limit|limit[_ ]?reached|exhausted|401|unauthenticated|unauthorized)\b/iu.test(
+        text,
+      );
+    };
     return yield* runOnSelection(selection).pipe(
+      Effect.onInterrupt(() =>
+        poolRouter
+          .releaseCanary({
+            identityKey: activeCanary.identityKey,
+            scope: activeCanary.scope,
+            token: activeCanary.token,
+          })
+          .pipe(Effect.ignore),
+      ),
       Effect.tap(() =>
         poolRouter
           .recordFirstOutput({
-            instanceId: selection.instanceId,
+            instanceId: activeCanary.instanceId,
             model: selection.model,
             canaryToken: activeCanary.token,
           })
           .pipe(Effect.ignore),
       ),
-      Effect.catch((error) =>
-        poolRouter
-          .failCanary({
-            identityKey: activeCanary.identityKey,
-            scope: activeCanary.scope,
-            token: activeCanary.token,
-          })
-          .pipe(
-            Effect.ignore,
-            Effect.andThen(
-              poolRouter
-                .selectForUtility({
-                  modelSelection: selection,
-                  projectId: projectId ?? null,
-                })
-                .pipe(Effect.orElseSucceed(() => null)),
-            ),
-            Effect.flatMap((retryPick) =>
-              retryPick !== null && retryPick.modelSelection.instanceId !== selection.instanceId
-                ? runOnSelection(retryPick.modelSelection)
-                : Effect.fail(error),
-            ),
+      Effect.catch((error) => {
+        const settleCanary = isQuotaOrAuthError(error)
+          ? poolRouter.failCanary({
+              identityKey: activeCanary.identityKey,
+              scope: activeCanary.scope,
+              token: activeCanary.token,
+            })
+          : poolRouter.releaseCanary({
+              identityKey: activeCanary.identityKey,
+              scope: activeCanary.scope,
+              token: activeCanary.token,
+            });
+        return settleCanary.pipe(
+          Effect.ignore,
+          Effect.andThen(
+            poolRouter
+              .selectForUtility({
+                modelSelection: selection,
+                projectId: projectId ?? null,
+                allowCanary: false,
+              })
+              .pipe(Effect.orElseSucceed(() => null)),
           ),
-      ),
+          Effect.flatMap((retryPick) =>
+            retryPick !== null && retryPick.modelSelection.instanceId !== selection.instanceId
+              ? runOnSelection(retryPick.modelSelection)
+              : Effect.fail(error),
+          ),
+        );
+      }),
     );
   });
   return TextGeneration.of({

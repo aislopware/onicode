@@ -49,6 +49,25 @@ export function exhaustedUsageWindow(
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
   );
+  // Apply driver-level plan-vs-credit window filtering even when `model` is omitted
+  // (e.g. cross-driver delegation targeting a driver without naming a specific model).
+  if (provider?.driver === "claudeAgent") {
+    const hasPlanWindows = windows.some(
+      (window) =>
+        window.id === "five_hour" ||
+        window.id === "seven_day" ||
+        window.id.startsWith("seven_day_") ||
+        window.kind === "session" ||
+        window.kind === "weekly",
+    );
+    return exhausted.find((window) => window.id !== "monthly_spend" || !hasPlanWindows);
+  }
+  if (provider?.driver === "codex") {
+    const hasPlanWindows = windows.some(
+      (window) => window.id === "primary" || window.id === "secondary",
+    );
+    return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
+  }
   if (model === undefined) return exhausted[0];
   switch (provider?.driver) {
     case "cursor": {
@@ -69,25 +88,6 @@ export function exhaustedUsageWindow(
           (pool === "gemini") === (family === "gemini")
         );
       });
-    }
-    case "claudeAgent": {
-      // Extra-usage monthly spend caps have no reset and must not block active plan windows.
-      const hasPlanWindows = windows.some(
-        (window) =>
-          window.id === "five_hour" ||
-          window.id === "seven_day" ||
-          window.id.startsWith("seven_day_") ||
-          window.kind === "session" ||
-          window.kind === "weekly",
-      );
-      return exhausted.find((window) => window.id !== "monthly_spend" || !hasPlanWindows);
-    }
-    case "codex": {
-      // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
-      const hasPlanWindows = windows.some(
-        (window) => window.id === "primary" || window.id === "secondary",
-      );
-      return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
     }
     case "opencode":
       return exhausted.find(

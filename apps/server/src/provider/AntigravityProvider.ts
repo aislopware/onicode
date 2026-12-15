@@ -465,9 +465,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           if (canApplyDirectly) {
             return SubscriptionRef.get(metadata).pipe(
               Effect.flatMap((latest) => {
+                // Re-check lastExhaustedAtMs so an in-flight read started before a refusal
+                // can never overwrite `onQuotaExhausted` inside the forked publish fiber.
                 if (
                   latest.authRevision !== published.authRevision ||
-                  latest.draft.usageLimits?.needsUsageAccess
+                  latest.draft.usageLimits?.needsUsageAccess ||
+                  (lastExhaustedAtMs !== undefined && probeStartedAtMs <= lastExhaustedAtMs)
                 ) {
                   return Effect.void;
                 }
@@ -951,10 +954,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         const applies =
           poolPrefix === undefined || windowPool === undefined || windowPool === poolPrefix;
         if (!applies) return window;
-        // Mark weekly window too when resetAt exceeds a 5h block or weekly is already nearly full
-        // so a 5h rollover never falsely unlocks a weekly-exhausted account.
+        // Mark weekly window ONLY when resetAt exceeds a 5h block (weekly exhaustion) or when no
+        // resetAt was reported while weekly is already nearly full (>=98%). Never overwrite a weekly
+        // window's real future resetsAt with a <=6h session reset!
         const markWeekly =
-          window.kind === "weekly" && (indicatesWeeklyExhaustion || window.usedPercent >= 98);
+          window.kind === "weekly" &&
+          (indicatesWeeklyExhaustion ||
+            (normalizedResetAt === undefined && window.usedPercent >= 98));
         if (window.kind !== "session" && !markWeekly) return window;
         matched = true;
         const { resetsAt: existingResetsAt, ...windowRest } = window;
@@ -964,7 +970,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           Date.parse(existingResetsAt) > nowMs
             ? existingResetsAt
             : undefined;
-        const resetsAt = normalizedResetAt ?? validExistingResetsAt;
+        const resetsAt =
+          window.kind === "weekly"
+            ? indicatesWeeklyExhaustion
+              ? normalizedResetAt
+              : validExistingResetsAt
+            : (normalizedResetAt ?? validExistingResetsAt);
         return {
           ...windowRest,
           usedPercent: 100,

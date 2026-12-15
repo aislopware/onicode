@@ -143,7 +143,10 @@ const makeSweep = Effect.gen(function* () {
             ? { visitedInstanceIds: new Set(candidate.visitedInstanceIds) }
             : {}),
           ...(candidate.hopsSoFar !== undefined ? { hopsSoFar: candidate.hopsSoFar } : {}),
-          allowSameInstance: true,
+          allowSameInstance: preferences.autoResumeLimitedThreads,
+          failedRunCompletedAtMs: DateTime.toEpochMillis(
+            candidate.latestRunCompletedAt ?? candidate.updatedAt,
+          ),
           activeRunsByInstance,
         });
 
@@ -228,7 +231,7 @@ const makeSweep = Effect.gen(function* () {
           if (outcome.createdRun) {
             acted = true;
             failedOverThreadIds.add(candidate.id);
-            if (!outcome.replayed) {
+            if (!outcome.replayed && !target.sameAccountResume) {
               yield* poolRouter.recordFailoverHop({
                 threadId: candidate.id,
                 fromInstanceId: candidate.modelSelection.instanceId,

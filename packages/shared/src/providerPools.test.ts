@@ -719,8 +719,9 @@ describe("providerPools", () => {
     expect(reboundPool?.members[0]?.instanceId).toBe("antigravity-1");
     expect(reboundPool?.members[0]?.tier).toBe("burn_first");
 
-    // If family account is absent on MacBook and only mismatched `antigravity-3` exists, downgrade to balanced.
-    const [downgradedPool] = resolveEffectiveProviderPools({
+    // If family account is absent on MacBook and `antigravity-3` holds a DIFFERENT verified account,
+    // NEVER admit that unrelated local account into `familyHash`'s membership slot!
+    const mismatchResolved = resolveEffectiveProviderPools({
       settings: {
         providerPools: {
           [ProviderPoolId.make("antigravity-accounts")]: {
@@ -740,6 +741,36 @@ describe("providerPools", () => {
         projectSettingsOverrides: {},
       },
       providers: [personalOnMacBook],
+    });
+    expect(mismatchResolved).toHaveLength(0);
+
+    // If local `antigravity-3` has not resolved its account identity yet (cold boot before email
+    // probe), allow temporary fallback but downgrade `burn_first` safely to `balanced`.
+    const unresolvedOnBoot = makeProvider({
+      instanceId: "antigravity-3",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal" },
+    });
+    const [downgradedPool] = resolveEffectiveProviderPools({
+      settings: {
+        providerPools: {
+          [ProviderPoolId.make("antigravity-accounts")]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            mode: "priority_drain",
+            autoFailover: true,
+            members: [
+              {
+                instanceId: ProviderInstanceId.make("antigravity-3"),
+                role: "primary",
+                tier: "burn_first",
+                identityHash: familyHash,
+              },
+            ],
+          },
+        },
+        projectSettingsOverrides: {},
+      },
+      providers: [unresolvedOnBoot],
     });
     expect(downgradedPool?.members[0]?.tier).toBe("balanced");
     expect(downgradedPool?.members[0]?.identityMismatch).toBe(true);
@@ -1076,11 +1107,131 @@ describe("providerPools", () => {
     const windowMs = 7 * 24 * 60 * 60_000;
     let previous = Infinity;
     for (let hoursLeft = 168; hoursLeft >= 0; hoursLeft -= 1) {
-      const reserve = dynamicWeeklyReservePercent(hoursLeft * 60 * 60_000, windowMs);
+      const reserve = dynamicWeeklyReservePercent(NOW + hoursLeft * 60 * 60_000, NOW, windowMs);
       expect(reserve).toBeLessThanOrEqual(previous);
       expect(reserve).toBeGreaterThanOrEqual(3);
       expect(reserve).toBeLessThanOrEqual(15);
       previous = reserve;
     }
+    expect(dynamicWeeklyReservePercent(NOW + windowMs, NOW, windowMs)).toBe(15);
+    expect(dynamicWeeklyReservePercent(NOW, NOW, windowMs)).toBe(3);
+  });
+
+  it("enforces hard egress-zone isolation across automatic purposes and exact identityHash precedence across machines", () => {
+    const nowIso = "2026-12-12T10:00:00.000Z";
+    const claudeMain = makeProvider({
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+      managedPool: { pool: "main", egressZone: "default", serverUrl: "https://scc.example" },
+      usageLimits: {
+        checkedAt: nowIso,
+        windows: [{ id: "five_hour", kind: "session", label: "5h", usedPercent: 100 }],
+      },
+    });
+    const claudeAu = makeProvider({
+      instanceId: "claude-au",
+      driver: "claudeAgent",
+      managedPool: { pool: "au", egressZone: "au", serverUrl: "https://scc.example" },
+      usageLimits: {
+        checkedAt: nowIso,
+        windows: [{ id: "five_hour", kind: "session", label: "5h", usedPercent: 5 }],
+      },
+    });
+    const [managedPool] = resolveEffectiveProviderPools({
+      settings: { providerPools: {}, projectSettingsOverrides: {} },
+      providers: [claudeMain, claudeAu],
+    });
+    expect(managedPool?.allowCrossZoneSpillover).toBe(false);
+    const ranked = rankPoolMembers({
+      pool: managedPool!,
+      nowMs: NOW,
+      purpose: "next_turn",
+      preferredEgressZone: "default",
+    });
+    const auCandidate = ranked.find((c) => c.member.provider.instanceId === "claude-au");
+    expect(auCandidate).toBeUndefined();
+
+    // Cross-machine identityHash collision: exact identityHash match MUST beat stale instanceId fallback
+    // so a paused account is never accidentally reactivated by another member's slot id.
+    const localAgy2 = makeProvider({
+      instanceId: "antigravity-2",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "paused@gmail.com" },
+    });
+    const pausedHash = computeProviderIdentityHash(providerAccountIdentityKey(localAgy2));
+    const otherHash = computeProviderIdentityHash(
+      providerAccountIdentityKey(
+        makeProvider({
+          instanceId: "antigravity-9",
+          driver: "antigravity",
+          auth: {
+            status: "authenticated",
+            type: "oauth-personal",
+            email: "other-machine@gmail.com",
+          },
+        }),
+      ),
+    );
+    const [resolvedCrossMachine] = resolveEffectiveProviderPools({
+      settings: {
+        providerPools: {
+          [IMPLICIT_ANTIGRAVITY_POOL_ID]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            mode: "priority_drain",
+            autoFailover: true,
+            members: [
+              // Stale slot id "antigravity-2" belonging to OTHER account on another machine!
+              {
+                instanceId: ProviderInstanceId.make("antigravity-2"),
+                identityHash: otherHash,
+                role: "primary",
+                tier: "burn_first",
+              },
+              // Exact identityHash match for local "antigravity-2" which IS paused!
+              {
+                instanceId: ProviderInstanceId.make("antigravity-7"),
+                identityHash: pausedHash,
+                role: "manual_only",
+                tier: "paused",
+              },
+            ],
+          },
+        },
+        projectSettingsOverrides: {},
+      },
+      providers: [localAgy2],
+    });
+    expect(resolvedCrossMachine?.members).toHaveLength(1);
+    expect(resolvedCrossMachine?.members[0]?.provider.instanceId).toBe("antigravity-2");
+    expect(resolvedCrossMachine?.members[0]?.tier).toBe("paused");
+    expect(resolvedCrossMachine?.members[0]?.role).toBe("manual_only");
+
+    // createPool with an explicit poolId that already exists never silently overwrites it.
+    const existingPools = applyProviderPoolMutation({
+      providerPools: {},
+      providers: [localAgy2],
+      mutation: {
+        op: "createPool",
+        poolId: IMPLICIT_ANTIGRAVITY_POOL_ID,
+        driver: ProviderDriverKind.make("antigravity"),
+        label: TrimmedNonEmptyString.make("Original Pool"),
+        members: [{ instanceId: localAgy2.instanceId }],
+      },
+    }).providerPools;
+    const collisionResult = applyProviderPoolMutation({
+      providerPools: existingPools,
+      providers: [localAgy2],
+      mutation: {
+        op: "createPool",
+        poolId: IMPLICIT_ANTIGRAVITY_POOL_ID,
+        driver: ProviderDriverKind.make("antigravity"),
+        label: TrimmedNonEmptyString.make("Duplicate Pool"),
+        members: [{ instanceId: localAgy2.instanceId }],
+      },
+    });
+    expect(collisionResult.poolId).toBe(IMPLICIT_ANTIGRAVITY_POOL_ID);
+    expect(collisionResult.providerPools[IMPLICIT_ANTIGRAVITY_POOL_ID]?.label).toBe(
+      "Original Pool",
+    );
   });
 });

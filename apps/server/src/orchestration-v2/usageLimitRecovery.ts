@@ -3,6 +3,30 @@ import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+const MAX_LIMIT_RECOVERY_CLOCK_SKEW_MS = 15 * 60_000;
+const CLOCK_SKEW_BACKOFF_MS = 60_000;
+
+/**
+ * Shared clock-skew normalization for usage-limit recovery across `ProjectionStore`,
+ * `usageLimitRecovery`, and `Orchestrator`: when a freshly failed provider reports `resetAt`
+ * slightly behind local wall clock (<=15m), arm a bounded 60s retry instead of stranding forever.
+ */
+export function normalizeLimitRecoveryReset(
+  resetAtIso: string | null | undefined,
+  completedAtMs: number,
+): { readonly resetMs: number; readonly resetIso: string } | null {
+  if (!resetAtIso) return null;
+  const parsedResetMs = Date.parse(resetAtIso);
+  if (!Number.isFinite(parsedResetMs)) return null;
+  if (parsedResetMs > completedAtMs) {
+    return { resetMs: parsedResetMs, resetIso: resetAtIso };
+  }
+  if (completedAtMs - parsedResetMs > MAX_LIMIT_RECOVERY_CLOCK_SKEW_MS) {
+    return null;
+  }
+  const resetMs = completedAtMs + CLOCK_SKEW_BACKOFF_MS;
+  return { resetMs, resetIso: DateTime.formatIso(DateTime.makeUnsafe(resetMs)) };
+}
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
@@ -20,21 +44,10 @@ export function limitRecoveryCommand(
     thread.pendingRuntimeRequest !== null
   )
     return null;
-  const parsedResetMs = Date.parse(thread.usageLimitResetAt);
   const completedAtMs = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
-  if (!Number.isFinite(parsedResetMs)) return null;
-  // Handle modest clock skew where a freshly failed provider reports a reset timestamp slightly
-  // behind our local wall clock (<=15m): schedule a bounded 60s retry instead of stranding forever.
-  // Reject genuinely stale resets (>15m older than the failure) to avoid retry loops.
-  const MAX_CLOCK_SKEW_MS = 15 * 60_000;
-  const CLOCK_SKEW_BACKOFF_MS = 60_000;
-  let resetMs = parsedResetMs;
-  let effectiveResetIso = thread.usageLimitResetAt;
-  if (parsedResetMs <= completedAtMs) {
-    if (completedAtMs - parsedResetMs > MAX_CLOCK_SKEW_MS) return null;
-    resetMs = completedAtMs + CLOCK_SKEW_BACKOFF_MS;
-    effectiveResetIso = DateTime.formatIso(DateTime.makeUnsafe(resetMs));
-  }
+  const normalized = normalizeLimitRecoveryReset(thread.usageLimitResetAt, completedAtMs);
+  if (normalized === null) return null;
+  const { resetMs, resetIso: effectiveResetIso } = normalized;
   const identity = `${thread.id}:${thread.latestRunId}:${resetMs}`;
   const recovery = thread.limitRecovery;
   if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== effectiveResetIso) {

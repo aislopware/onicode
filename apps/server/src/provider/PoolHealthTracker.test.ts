@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { classifyPoolFailureSignal, TOOL_PERMISSION_DENIED_CODE } from "./poolFailureClassifier.ts";
 import * as PoolHealthTrackerModule from "./PoolHealthTracker.ts";
 import { PoolHealthTracker } from "./PoolHealthTracker.ts";
 
@@ -93,7 +94,7 @@ describe("PoolHealthTracker", () => {
         });
         expect(viewBackoff.get("account:antigravity:family@gmail.com")?.state).toBe("closed");
         const backoffUntil = viewBackoff.get("account:antigravity:family@gmail.com")?.untilMs ?? 0;
-        expect(backoffUntil - (resetAtMs + 15_000)).toBe(2 * 60_000);
+        expect(backoffUntil - (resetAtMs + 15_000)).toBe(1 * 60_000);
 
         // 5. Next unproven canary produces first output -> immediately flips to Open & increments epoch!
         yield* tracker.transitionToUnproven({
@@ -266,5 +267,176 @@ describe("PoolHealthTracker", () => {
           }).pipe(Effect.provide(PoolHealthTrackerModule.layer));
         }).pipe(Effect.provide(sqliteLayer));
       }),
+  );
+
+  it("never classifies denied tool permissions as auth_broken, while classifying real auth errors", () => {
+    expect(
+      classifyPoolFailureSignal({
+        class: "permission_error",
+        code: TOOL_PERMISSION_DENIED_CODE,
+        message: "Tool permission denied by user.",
+      }),
+    ).toBeNull();
+    expect(
+      classifyPoolFailureSignal({
+        class: "permission_error",
+        code: null,
+        message: "Approval denied by user for bash tool.",
+      }),
+    ).toBeNull();
+    expect(
+      classifyPoolFailureSignal({
+        class: "permission_error",
+        code: null,
+        message: "HTTP 401 Unauthorized: OAuth token expired, sign in again.",
+      }),
+    ).toBe("auth_broken");
+    expect(
+      classifyPoolFailureSignal({
+        class: "provider_error",
+        code: null,
+        message: "Account requires verification.",
+        verificationUrl: "https://example.com/verify",
+      }),
+    ).toBe("auth_broken");
+  });
+
+  it.effect(
+    "guards closed quota_hard against concurrent run output, uses earliest reset across 5h+7d windows, expires stale canary TTLs, and isolates global failure scopes",
+    () =>
+      Effect.gen(function* () {
+        const tracker = yield* PoolHealthTracker;
+        const t0 = Date.parse("2026-12-15T14:00:00.000Z");
+        const id = "account:antigravity:guarded@gmail.com";
+
+        // 1. Close on 5h quota_hard resetting at t0 + 30m.
+        yield* tracker.recordFailure({
+          identityKey: id,
+          scope: "gemini",
+          driver: AGY,
+          kind: "quota_hard",
+          resetAtMs: t0 + 30 * 60_000,
+          nowMs: t0,
+        });
+
+        // A concurrent earlier run producing output MUST NOT reopen closed quota_hard!
+        const concurrentOpen = yield* tracker.recordFirstOutput({
+          identityKey: id,
+          scope: "gemini",
+          runStartedAtMs: t0 - 5_000,
+          nowMs: t0 + 1_000,
+        });
+        expect(concurrentOpen).toBe(false);
+        const stillClosed = yield* tracker.getHealthViewForScope({
+          scope: "gemini",
+          driver: AGY,
+          nowMs: t0 + 2_000,
+        });
+        expect(stillClosed.get(id)?.state).toBe("closed");
+
+        // A usage probe with BOTH 5h (resets t0+30m, 100%) and 7d (resets t0+5d, 20%) must NOT
+        // let 7d's far-future resetsAt clear the 5h quota_hard mark!
+        const falseCleared = yield* tracker.recordUsageObservation({
+          identityKey: id,
+          scope: "gemini",
+          probeStartedAtMs: t0 + 5_000,
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "5h",
+              usedPercent: 100,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(t0 + 30 * 60_000)),
+            },
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 20,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(t0 + 5 * 24 * 60 * 60_000)),
+            },
+          ],
+          nowMs: t0 + 6_000,
+        });
+        expect(falseCleared).toBe(false);
+
+        // 2. Expired canary TTL (> 3m) frees the unproven slot so unproven never deadlocks!
+        yield* tracker.transitionToUnproven({
+          identityKey: id,
+          scope: "gemini",
+          nowMs: t0 + 31 * 60_000,
+        });
+        expect(
+          yield* tracker.tryClaimCanary({
+            identityKey: id,
+            scope: "gemini",
+            token: "stuck-canary",
+            nowMs: t0 + 31 * 60_000,
+          }),
+        ).toBe(true);
+        const viewBusy = yield* tracker.getHealthViewForScope({
+          scope: "gemini",
+          driver: AGY,
+          nowMs: t0 + 32 * 60_000,
+        });
+        expect(viewBusy.get(id)?.canaryInFlight).toBe(true);
+        const viewAfterTtl = yield* tracker.getHealthViewForScope({
+          scope: "gemini",
+          driver: AGY,
+          nowMs: t0 + 35 * 60_000,
+        });
+        expect(Boolean(viewAfterTtl.get(id)?.canaryInFlight)).toBe(false);
+        expect(
+          yield* tracker.tryClaimCanary({
+            identityKey: id,
+            scope: "gemini",
+            token: "fresh-canary",
+            nowMs: t0 + 35 * 60_000,
+          }),
+        ).toBe(true);
+        // Releasing a canary leaves the account unproven and immediately frees the slot.
+        yield* tracker.releaseCanary({
+          identityKey: id,
+          scope: "gemini",
+          token: "fresh-canary",
+        });
+        const viewReleased = yield* tracker.getHealthViewForScope({
+          scope: "gemini",
+          driver: AGY,
+          nowMs: t0 + 35 * 60_000 + 500,
+        });
+        expect(viewReleased.get(id)?.state).toBe("unproven");
+        expect(Boolean(viewReleased.get(id)?.canaryInFlight)).toBe(false);
+
+        // 3. Global failure scopes (*:auth vs *:circuit) never clobber each other, and
+        // transitionToUnproven never creates ghost unproven rows for non-quota marks.
+        yield* tracker.recordFailure({
+          identityKey: id,
+          scope: "gemini",
+          driver: AGY,
+          kind: "auth_broken",
+          nowMs: t0 + 36 * 60_000,
+        });
+        yield* tracker.recordFailure({
+          identityKey: id,
+          scope: "gemini",
+          driver: AGY,
+          kind: "provider_5xx",
+          nowMs: t0 + 36 * 60_000 + 1_000,
+        });
+        const viewBoth = yield* tracker.getHealthViewForScope({
+          scope: "gemini",
+          driver: AGY,
+          nowMs: t0 + 36 * 60_000 + 2_000,
+        });
+        expect(viewBoth.get(id)?.authBroken).toBe(true);
+        expect(
+          yield* tracker.transitionToUnproven({
+            identityKey: id,
+            scope: "*:auth",
+            nowMs: t0 + 60 * 60_000,
+          }),
+        ).toBe(false);
+      }).pipe(Effect.provide(PoolHealthTrackerModule.layer)),
   );
 });

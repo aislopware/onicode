@@ -8,6 +8,10 @@ import {
 } from "@onicode/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { CodeModeLiveProgress } from "../codeMode/CodeModeLiveProgress.ts";
+import {
+  classifyPoolFailureSignal,
+  TOOL_PERMISSION_DENIED_CODE,
+} from "../provider/poolFailureClassifier.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
@@ -7014,16 +7018,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND ${payloadField("t.payload_json", "$.settledOverride")} IS NOT 'settled'
             AND ${payloadField("item.payload_json", "$.failure.class")} = 'usage_limit'
             AND ${payloadField("item.payload_json", "$.failure.resetAt")} IS NOT NULL
-            AND julianday(${payloadField("item.payload_json", "$.failure.resetAt")}) > julianday(COALESCE(r.completed_at, t.updated_at))
+            AND julianday(${payloadField("item.payload_json", "$.failure.resetAt")}) > julianday(COALESCE(r.completed_at, t.updated_at)) - (15.0 / 1440.0)
             AND (
               (
                 ${payloadField("t.payload_json", "$.limitRecovery.runId")} IS r.run_id
-                AND ${payloadField("t.payload_json", "$.limitRecovery.resetAt")} IS ${payloadField("item.payload_json", "$.failure.resetAt")}
                 AND ${payloadField("t.payload_json", "$.limitRecovery.autoResume")} = 1
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
                   OR (
-                    julianday(${payloadField("item.payload_json", "$.failure.resetAt")}) <= julianday(${DateTime.formatIso(options.now)})
+                    julianday(${payloadField("t.payload_json", "$.limitRecovery.resetAt")}) <= julianday(${DateTime.formatIso(options.now)})
                     AND (
                       ${payloadField("t.payload_json", "$.snoozedUntil")} IS NULL
                       OR julianday(${payloadField("t.payload_json", "$.snoozedUntil")}) <= julianday(${DateTime.formatIso(options.now)})
@@ -7034,7 +7037,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               OR (
                 (
                   ${payloadField("t.payload_json", "$.limitRecovery.runId")} IS NOT r.run_id
-                  OR ${payloadField("t.payload_json", "$.limitRecovery.resetAt")} IS NOT ${payloadField("item.payload_json", "$.failure.resetAt")}
+                  OR (
+                    julianday(${payloadField("item.payload_json", "$.failure.resetAt")}) > julianday(COALESCE(r.completed_at, t.updated_at))
+                    AND ${payloadField("t.payload_json", "$.limitRecovery.resetAt")} IS NOT ${payloadField("item.payload_json", "$.failure.resetAt")}
+                  )
                 )
                 AND (
                   ${booleanInt(options.autoResume)}
@@ -7154,12 +7160,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND t.archived_at IS NULL
             AND ${payloadField("t.payload_json", "$.settledOverride")} IS NOT 'settled'
             AND ${payloadField("t.payload_json", "$.accountRouting.mode")} = 'auto'
+            -- Partial-index semi-join (169_ProviderPoolHealth) so sweeps never scan every Auto thread.
+            AND t.thread_id IN (
+              SELECT failure.thread_id FROM orchestration_v2_projection_turn_items failure
+              WHERE failure.type = 'error' AND failure.status = 'failed'
+                AND CASE WHEN json_valid(failure.payload_json) THEN
+                  json_extract(failure.payload_json, '$.failure.class') IN (
+                    'usage_limit',
+                    'permission_error',
+                    'provider_error',
+                    'transport_error'
+                  )
+                ELSE 0 END
+            )
             AND ${payloadField("item.payload_json", "$.failure.class")} IN (
               'usage_limit',
               'permission_error',
               'provider_error',
               'transport_error'
             )
+            AND COALESCE(${payloadField("item.payload_json", "$.failure.code")}, '') <> ${TOOL_PERMISSION_DENIED_CODE}
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
               WHERE request.thread_id = t.thread_id AND request.status = 'pending'
@@ -7228,10 +7248,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (
             item.type !== "error" ||
             item.failure === undefined ||
-            (item.failure.class !== "usage_limit" &&
-              item.failure.class !== "permission_error" &&
-              item.failure.class !== "provider_error" &&
-              item.failure.class !== "transport_error")
+            classifyPoolFailureSignal(item.failure) === null
           ) {
             continue;
           }
@@ -7320,7 +7337,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly provider_instance_id: string;
           readonly active_count: number;
         }>`
-          SELECT provider_instance_id, COUNT(*) AS active_count
+          SELECT provider_instance_id, COUNT(DISTINCT thread_id) AS active_count
           FROM orchestration_v2_projection_runs
           WHERE provider_instance_id IS NOT NULL
             AND (

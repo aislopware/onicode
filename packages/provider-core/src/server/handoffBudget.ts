@@ -209,7 +209,8 @@ function isNonTerminalItemStatus(status: string): boolean {
     status === "in_progress" ||
     status === "running" ||
     status === "waiting" ||
-    status === "streaming"
+    status === "streaming" ||
+    status === "interrupted"
   );
 }
 
@@ -373,10 +374,16 @@ export function buildFailoverContinuationPrompt(input: {
     );
   }
   if (input.latestTodoList && input.latestTodoList.steps.length > 0) {
+    const MAX_FAILOVER_TODO_STEPS = 25;
+    const shownSteps = input.latestTodoList.steps
+      .slice(0, MAX_FAILOVER_TODO_STEPS)
+      .map((step) => `- [${step.status}] ${compactLedgerLabel(step.text, 160)}`);
+    const omittedSteps = input.latestTodoList.steps.length - shownSteps.length;
     lines.push(
       "",
       "Latest plan/checklist:",
-      ...input.latestTodoList.steps.map((step) => `- [${step.status}] ${step.text}`),
+      ...shownSteps,
+      ...(omittedSteps > 0 ? [`- ... (${omittedSteps} more steps omitted)`] : []),
     );
   }
   if (latestPartial) {

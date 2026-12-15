@@ -590,16 +590,21 @@ export function resolveEffectiveProviderPools(input: {
       }
     }
 
-    // 2. Fallback to `instanceId`, checking for cross-machine identity mismatch.
+    // 2. Fallback to `instanceId` only when `identityHash` is unset (legacy) or unresolved;
+    // never admit a different verified account into another account's synced slot.
     const byInstance = byId.get(memberConfig.instanceId);
     if (byInstance === undefined || byInstance.driver !== driver) return undefined;
     if (!projectAllows(byInstance.instanceId)) return undefined;
     const meta = providerIdentityMeta.get(byInstance.instanceId);
-    const mismatch =
-      Boolean(memberConfig.identityHash) &&
-      meta?.resolved === true &&
-      meta.identityHash !== memberConfig.identityHash;
-    return { provider: byInstance, identityMismatch: mismatch };
+    if (memberConfig.identityHash) {
+      if (meta?.resolved === true && meta.identityHash !== memberConfig.identityHash) {
+        return undefined;
+      }
+      // Local identity is not yet resolved: allow temporary fallback but mark `identityMismatch`
+      // so `burn_first` safely downgrades to `balanced` until the account identity is verified.
+      return { provider: byInstance, identityMismatch: meta?.resolved !== true };
+    }
+    return { provider: byInstance, identityMismatch: false };
   };
 
   for (const [rawPoolId, config] of Object.entries(explicit) as Array<
@@ -618,10 +623,21 @@ export function resolveEffectiveProviderPools(input: {
     }
 
     const isManaged = matchedEntries.some((entry) => entry.provider.managedPool !== undefined);
+    // Exact identityHash matches take precedence over mismatched instanceId fallbacks so a
+    // synced member from another machine can never hijack an exact match (e.g. reactivating a paused account).
+    const exactMatchIdentities = new Set<string>();
+    for (const entry of matchedEntries) {
+      if (!entry.identityMismatch) {
+        exactMatchIdentities.add(providerAccountIdentityKey(entry.provider));
+      }
+    }
     const seenIdentities = new Set<string>();
     const members: Array<ResolvedProviderPoolMember> = [];
     for (const entry of matchedEntries) {
       const identityKey = providerAccountIdentityKey(entry.provider);
+      if (entry.identityMismatch && exactMatchIdentities.has(identityKey)) {
+        continue;
+      }
       if (!isProviderEligibleForAutoPool(entry.provider) && eligibleIdentities.has(identityKey)) {
         continue;
       }
@@ -824,12 +840,13 @@ function evaluateBalancedBarrier(input: {
   readonly activeRuns: number;
   readonly nowMs: number;
   readonly workload: ProviderPoolRoutingWorkload;
+  readonly softReservePercent: number;
 }): {
   readonly aboveBarrier: boolean;
   readonly expiringWeeklyMs: number | null;
   readonly cost: number;
 } {
-  const { member, headroom, activeRuns, nowMs, workload } = input;
+  const { member, headroom, activeRuns, nowMs, workload, softReservePercent } = input;
   const ageMs =
     headroom.checkedAtMs != null && Number.isFinite(headroom.checkedAtMs)
       ? Math.max(0, nowMs - headroom.checkedAtMs)
@@ -842,7 +859,10 @@ function evaluateBalancedBarrier(input: {
   const projectedSessionLoad = (activeRuns * perRunSessionPct) / capacityWeight;
   const projectedWeeklyLoad = (activeRuns * perRunWeeklyPct) / capacityWeight;
 
-  const sessionReserve = sessionReservePercentForWorkload(workload);
+  const sessionReserve =
+    workload === "interactive" && softReservePercent !== DEFAULT_SOFT_RESERVE_PERCENT
+      ? Math.max(1, Math.min(50, 100 - softReservePercent))
+      : sessionReservePercentForWorkload(workload);
   const weeklyReserve = dynamicWeeklyReservePercent(
     headroom.weeklyResetsAtMs,
     nowMs,
@@ -947,15 +967,15 @@ export function rankPoolMembers(input: {
         .map((member) => member.provider.managedPool?.egressZone)
         .filter((zone): zone is string => Boolean(zone)),
     ).size >= 2;
-  // Automatic routing (`failover` / `next_turn`) never crosses Managed Claude egress zones unless
-  // explicitly opted in; manual 1-click `recovery` suggestions may still offer cross-zone fallback
-  // (flagged with `crossesZone: true` and `startsFreshSession: true`).
+  // Automatic routing (`new_thread` / `next_turn` / `delegate` / `utility` / `failover`) never
+  // crosses Managed Claude egress zones unless explicitly opted in; manual 1-click `recovery`
+  // suggestions may still offer cross-zone fallback (flagged with `crossesZone: true`).
   const enforceHardZoneFilter =
     multiZoneManaged &&
     !pool.allowCrossZoneSpillover &&
     input.preferredEgressZone !== undefined &&
     input.preferredEgressZone.length > 0 &&
-    (purpose === "failover" || purpose === "next_turn");
+    purpose !== "recovery";
   const preferSameZoneWithinClass =
     pool.preferSameEgressZone &&
     input.preferredEgressZone !== undefined &&
@@ -1053,6 +1073,7 @@ export function rankPoolMembers(input: {
         activeRuns,
         nowMs,
         workload,
+        softReservePercent: pool.softReservePercent,
       });
       aboveBarrier = evalResult.aboveBarrier;
       expiringWeeklyMs = evalResult.expiringWeeklyMs;
@@ -1096,6 +1117,16 @@ export function rankPoolMembers(input: {
         score: displayScore,
       },
     });
+  }
+
+  // Compute minimum cost per tierClass upfront so shortlist partitioning is a strict total preorder
+  // (avoids intransitive epsilon comparisons inside Array.prototype.sort).
+  const minCostByTier = new Map<number, number>();
+  for (const entry of ranked) {
+    const prev = minCostByTier.get(entry.candidate.tierClass);
+    if (prev === undefined || entry.cost < prev) {
+      minCostByTier.set(entry.candidate.tierClass, entry.cost);
+    }
   }
 
   ranked.sort((left, right) => {
@@ -1148,8 +1179,15 @@ export function rankPoolMembers(input: {
       }
     }
 
-    // Compare shadow/barrier cost; within shortlist epsilon break ties deterministically.
-    if (Math.abs(left.cost - right.cost) > SHORTLIST_SCORE_EPSILON) {
+    // Total-preorder shortlist: accounts within SHORTLIST_SCORE_EPSILON of tierClass minCost
+    // tie-break by activeRuns -> deterministic hash -> cost -> member order.
+    const tierMin = minCostByTier.get(a.tierClass) ?? 0;
+    const leftShortlisted = left.cost <= tierMin + SHORTLIST_SCORE_EPSILON;
+    const rightShortlisted = right.cost <= tierMin + SHORTLIST_SCORE_EPSILON;
+    if (leftShortlisted !== rightShortlisted) {
+      return leftShortlisted ? -1 : 1;
+    }
+    if (!leftShortlisted && left.cost !== right.cost) {
       return left.cost - right.cost;
     }
     if (a.activeRuns !== b.activeRuns) {
@@ -1157,6 +1195,9 @@ export function rankPoolMembers(input: {
     }
     if (input.tieBreakSeed !== undefined && left.tieHash !== right.tieHash) {
       return left.tieHash - right.tieHash;
+    }
+    if (left.cost !== right.cost) {
+      return left.cost - right.cost;
     }
     return left.order - right.order;
   });
@@ -1238,8 +1279,13 @@ export function evaluateVoluntaryThreadMove(input: {
     };
   }
 
-  // Strictly higher Burn First member (#1 recovered while on #2): follow same cold-cache/native rules.
-  if (targetIsBurnFirst && currentIsBurnFirst && !input.alreadyMovedInEpoch) {
+  // Strictly higher Burn First member (#1 recovered while on #2): honor snapBackMode and cold-cache rules.
+  if (
+    targetIsBurnFirst &&
+    currentIsBurnFirst &&
+    input.snapBackMode === "next_turn" &&
+    !input.alreadyMovedInEpoch
+  ) {
     if (input.sameContinuationKey || input.targetHasNativeThread) {
       return {
         shouldMove: true,
@@ -1288,8 +1334,21 @@ export function earliestPoolResetAt(input: {
   readonly pool: ResolvedProviderPool;
   readonly model?: string | undefined;
   readonly nowMs: number;
+  readonly preferredEgressZone?: string | undefined;
   readonly healthByIdentity?: ReadonlyMap<string, PoolHealthMemberView> | undefined;
 }): { readonly resetsAt: string; readonly instanceId: ProviderInstanceId } | null {
+  const multiZoneManaged =
+    input.pool.members.some((member) => member.provider.managedPool !== undefined) &&
+    new Set(
+      input.pool.members
+        .map((member) => member.provider.managedPool?.egressZone)
+        .filter((zone): zone is string => Boolean(zone)),
+    ).size >= 2;
+  const enforceZoneFilter =
+    multiZoneManaged &&
+    !input.pool.allowCrossZoneSpillover &&
+    input.preferredEgressZone !== undefined &&
+    input.preferredEgressZone.length > 0;
   let earliest: {
     readonly resetsAt: string;
     readonly resetMs: number;
@@ -1299,11 +1358,17 @@ export function earliestPoolResetAt(input: {
     if (member.tier === "paused") continue;
     if (!isProviderEligibleForAutoPool(member.provider)) continue;
     if (!providerSupportsModel(member.provider, input.model)) continue;
+    const memberZone = member.provider.managedPool?.egressZone;
+    if (enforceZoneFilter && memberZone !== undefined && memberZone !== input.preferredEgressZone) {
+      continue;
+    }
     const health = input.healthByIdentity?.get(member.identityKey);
     if (health?.authBroken) continue;
     const headroom = providerHeadroom(member.provider, input.nowMs, input.model);
     const candidates: Array<number> = [];
-    const resetIso = headroom.unblocksAt ?? headroom.resetsAt;
+    // Only include snapshot reset timestamps when the snapshot itself shows an exhausted window;
+    // otherwise a non-exhausted 7d reset would inflate a 15m health backoff to 5 days.
+    const resetIso = headroom.exhausted ? (headroom.unblocksAt ?? headroom.resetsAt) : undefined;
     if (resetIso) {
       const parsed = Date.parse(resetIso);
       if (Number.isFinite(parsed) && parsed > input.nowMs) candidates.push(parsed);
@@ -1431,7 +1496,7 @@ export function mergeProviderPoolsPreservingV2(
       delete next[poolId];
       continue;
     }
-    const existing = current[poolId as ProviderPoolId];
+    const existing = Object.hasOwn(current, poolId) ? current[poolId as ProviderPoolId] : undefined;
     if (existing === undefined) {
       next[poolId] = {
         ...incoming,
@@ -1486,7 +1551,9 @@ function slugifyCustomPoolId(
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/gu, "-")
-    .replace(/^-+|-+$/gu, "");
+    .split("-")
+    .filter((segment) => segment.length > 0)
+    .join("-");
   const base = /^[a-z]/u.test(slug)
     ? slug.slice(0, 56)
     : `${driver}-${slug || "pool"}`.slice(0, 56);
@@ -1526,7 +1593,7 @@ export function applyProviderPoolMutation(input: {
   const mutation = input.mutation;
 
   const ensureExplicitPool = (poolId: ProviderPoolId): ProviderPoolConfig | undefined => {
-    const existing = nextPools[poolId];
+    const existing = Object.hasOwn(nextPools, poolId) ? nextPools[poolId] : undefined;
     if (existing !== undefined) return existing;
     if (input.providers === undefined) return undefined;
     const implicit = resolveEffectiveProviderPools({
@@ -1568,6 +1635,15 @@ export function applyProviderPoolMutation(input: {
   if (mutation.op === "createPool") {
     const taken = new Set(Object.keys(nextPools));
     const poolId = mutation.poolId ?? slugifyCustomPoolId(mutation.label, taken, mutation.driver);
+    // Never silently overwrite an existing explicit pool when a duplicate explicit `poolId` is sent.
+    const alreadyExists = Object.hasOwn(nextPools, poolId) ? nextPools[poolId] : undefined;
+    if (alreadyExists !== undefined) {
+      return {
+        poolId,
+        pool: alreadyExists,
+        providerPools: nextPools as ServerSettings["providerPools"],
+      };
+    }
     const members: Array<ProviderPoolMemberConfig> = (mutation.members ?? []).map((entry) => {
       const provider = providerById.get(entry.instanceId);
       const isManaged = provider?.managedPool !== undefined;
@@ -1782,7 +1858,25 @@ export function applyProviderPoolMutation(input: {
 
   // removeMember
   const remaining = base.members.filter((member) => member.instanceId !== mutation.instanceId);
+  const isImplicitPoolId =
+    mutation.poolId === IMPLICIT_ANTIGRAVITY_POOL_ID ||
+    mutation.poolId === IMPLICIT_CLAUDE_MANAGED_POOL_ID ||
+    mutation.poolId === IMPLICIT_CLAUDE_PERSONAL_POOL_ID;
   if (remaining.length === 0) {
+    if (isImplicitPoolId) {
+      // Retain an empty explicit override so removing the last member of an implicit pool does
+      // not cause implicit pool synthesis to immediately restore all members.
+      const emptyPool: ProviderPoolConfig = {
+        ...base,
+        members: [],
+      };
+      nextPools[mutation.poolId] = emptyPool;
+      return {
+        poolId: mutation.poolId,
+        pool: emptyPool,
+        providerPools: nextPools as ServerSettings["providerPools"],
+      };
+    }
     delete nextPools[mutation.poolId];
     return {
       poolId: mutation.poolId,

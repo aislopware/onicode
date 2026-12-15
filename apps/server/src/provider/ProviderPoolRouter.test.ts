@@ -11,6 +11,7 @@ import {
   type ServerProvider,
   type ServerSettings,
   type ServerSettingsPatch,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "@onicode/contracts";
@@ -379,7 +380,8 @@ describe("ProviderPoolRouter", () => {
     },
   );
 
-  it.effect("returns earliestResetForPool across all exhausted members", () => {
+  it.effect("returns earliestResetForPool respecting egress-zone isolation", () => {
+    const t0 = "2026-07-01T09:15:00.000Z";
     const t1 = "2026-07-01T09:30:00.000Z";
     const t2 = "2026-07-01T10:30:00.000Z";
     const providers = [
@@ -391,10 +393,17 @@ describe("ProviderPoolRouter", () => {
         managedPool: { pool: "main", egressZone: "default" },
       }),
       makeProvider({
-        instanceId: "claude-au",
+        instanceId: "claude-team",
         driver: "claudeAgent",
         usedPercent: 100,
         resetsAt: t1,
+        managedPool: { pool: "team", egressZone: "default" },
+      }),
+      makeProvider({
+        instanceId: "claude-au",
+        driver: "claudeAgent",
+        usedPercent: 100,
+        resetsAt: t0,
         managedPool: { pool: "au", egressZone: "au" },
       }),
     ];
@@ -402,13 +411,42 @@ describe("ProviderPoolRouter", () => {
     return Effect.gen(function* () {
       yield* TestClock.setTime(TEST_NOW_MS);
       const router = yield* ProviderPoolRouter.ProviderPoolRouter;
-      const earliest = yield* router.earliestResetForPool({
+      // Default hard zone isolation excludes claude-au ("au") and picks same-zone claude-team ("default").
+      const sameZoneEarliest = yield* router.earliestResetForPool({
         currentInstanceId: ProviderInstanceId.make("claudeAgent"),
         model: "claude-opus-5-5",
       });
-      expect(earliest).toEqual({
+      expect(sameZoneEarliest).toEqual({
         poolId: IMPLICIT_CLAUDE_MANAGED_POOL_ID,
         resetsAt: t1,
+        instanceId: ProviderInstanceId.make("claude-team"),
+      });
+
+      // Explicit allowCrossZoneSpillover includes claude-au ("au") at t0.
+      const settingsService = yield* ServerSettingsService;
+      yield* settingsService.updateSettings({
+        providerPools: {
+          [IMPLICIT_CLAUDE_MANAGED_POOL_ID]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            mode: "priority_drain",
+            autoFailover: true,
+            preferSameEgressZone: true,
+            allowCrossZoneSpillover: true,
+            members: [
+              { instanceId: ProviderInstanceId.make("claudeAgent"), role: "primary" },
+              { instanceId: ProviderInstanceId.make("claude-team"), role: "primary" },
+              { instanceId: ProviderInstanceId.make("claude-au"), role: "spillover" },
+            ],
+          },
+        },
+      });
+      const crossZoneEarliest = yield* router.earliestResetForPool({
+        currentInstanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-5-5",
+      });
+      expect(crossZoneEarliest).toEqual({
+        poolId: IMPLICIT_CLAUDE_MANAGED_POOL_ID,
+        resetsAt: t0,
         instanceId: ProviderInstanceId.make("claude-au"),
       });
     }).pipe(Effect.provide(makeTestLayer({ providers })));
@@ -924,6 +962,105 @@ describe("ProviderPoolRouter", () => {
           expect(sameResume?.sameAccountResume).toBe(true);
           expect(sameResume?.reasonCode).toBe("same_account_resume");
         }).pipe(Effect.provide(makeTestLayer({ providers: [], providersRef })));
+      }),
+  );
+
+  it.effect(
+    "protects canary slots on empty drafts, releases bound canaries on abort, and blocks 5xx failover during driver-wide outages",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(TEST_NOW_MS);
+        const agyA = makeProvider({
+          instanceId: "antigravity",
+          driver: "antigravity",
+          email: "a@gmail.com",
+          authType: "oauth-personal",
+          usedPercent: 10,
+        });
+        const agyB = makeProvider({
+          instanceId: "antigravity-2",
+          driver: "antigravity",
+          email: "b@gmail.com",
+          authType: "oauth-personal",
+          usedPercent: 15,
+        });
+        const providers = [agyA, agyB];
+
+        yield* Effect.gen(function* () {
+          const router = yield* ProviderPoolRouter.ProviderPoolRouter;
+          const healthTracker = yield* PoolHealthTrackerModule.PoolHealthTracker;
+          const agyPoolId = IMPLICIT_ANTIGRAVITY_POOL_ID;
+
+          // Make agyA unproven after a quota refusal.
+          yield* healthTracker.recordFailure({
+            identityKey: providerAccountIdentityKey(agyA),
+            scope: "gemini",
+            driver: ProviderDriverKind.make("antigravity"),
+            kind: "quota_hard",
+            resetAtMs: TEST_NOW_MS + 10_000,
+            nowMs: TEST_NOW_MS,
+          });
+          yield* healthTracker.transitionToUnproven({
+            identityKey: providerAccountIdentityKey(agyA),
+            scope: "gemini",
+            nowMs: TEST_NOW_MS + 20_000,
+          });
+
+          // 1. Empty draft (willRunImmediately: false) MUST NOT claim the sole canary slot!
+          const draft = yield* router.selectForNewThread({
+            modelSelection: { instanceId: agyA.instanceId, model: "gemini-4-neon" },
+            willRunImmediately: false,
+          });
+          expect(draft?.reservationId).toBeUndefined();
+          const healthAfterDraft = yield* healthTracker.getHealthViewForScope({
+            scope: "gemini",
+            driver: ProviderDriverKind.make("antigravity"),
+            nowMs: TEST_NOW_MS + 21_000,
+          });
+          expect(
+            Boolean(healthAfterDraft.get(providerAccountIdentityKey(agyA))?.canaryInFlight),
+          ).toBe(false);
+
+          // 2. Real launch claims canary, binds to runId, and cancelling releases canary cleanly.
+          const realLaunch = yield* router.selectForNewThread({
+            modelSelection: { instanceId: agyA.instanceId, model: "gemini-4-neon" },
+            willRunImmediately: true,
+          });
+          expect(realLaunch?.reservationId).toBeDefined();
+          if (realLaunch?.reservationId) {
+            const cancelledRunId = RunId.make("run:canary-cancelled");
+            yield* router.bindReservationToRun(realLaunch.reservationId, cancelledRunId);
+            yield* router.releaseReservationsForRun(cancelledRunId);
+          }
+          const healthAfterCancel = yield* healthTracker.getHealthViewForScope({
+            scope: "gemini",
+            driver: ProviderDriverKind.make("antigravity"),
+            nowMs: TEST_NOW_MS + 22_000,
+          });
+          expect(
+            Boolean(healthAfterCancel.get(providerAccountIdentityKey(agyA))?.canaryInFlight),
+          ).toBe(false);
+
+          // 3. Driver-wide 5xx outage blocks failover so healthy siblings aren't stampeded!
+          yield* router.recordFailure({
+            instanceId: agyA.instanceId,
+            model: "gemini-4-neon",
+            kind: "provider_5xx",
+          });
+          yield* router.recordFailure({
+            instanceId: agyB.instanceId,
+            model: "gemini-4-neon",
+            kind: "provider_5xx",
+          });
+          const blocked5xx = yield* router.selectFailoverTarget({
+            threadId: ThreadId.make("thread-5xx-outage"),
+            currentSelection: { instanceId: agyA.instanceId, model: "gemini-4-neon" },
+            accountRouting: { mode: "auto", poolId: agyPoolId },
+            failureKind: "provider_5xx",
+            allowSameInstance: true,
+          });
+          expect(blocked5xx).toBeNull();
+        }).pipe(Effect.provide(makeTestLayer({ providers })));
       }),
   );
 });

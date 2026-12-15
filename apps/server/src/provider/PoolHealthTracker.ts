@@ -30,10 +30,14 @@ const CIRCUIT_STRIKE_THRESHOLD = 3;
 const DRIVER_OUTAGE_WINDOW_MS = 60_000;
 const SPAWN_CRASH_OPEN_MS = 5 * MINUTE_MS;
 const SPAWN_CRASH_THRESHOLD = 2;
+const CANARY_TTL_MS = 3 * MINUTE_MS;
 const CANARY_BACKOFF_MIN_MS = MINUTE_MS;
 const CANARY_BACKOFF_MAX_MS = 15 * MINUTE_MS;
 const REFUTATION_CLEAN_USED_PCT = 90;
 const REFUTATION_EXHAUSTED_USED_PCT = 98;
+const SCOPE_AUTH = "*:auth";
+const SCOPE_CIRCUIT = "*:circuit";
+const SCOPE_CRASH = "*:crash";
 
 export type PoolFailureSignalKind =
   | "quota_hard"
@@ -120,8 +124,15 @@ export interface PoolHealthTrackerShape {
     readonly nowMs?: number | undefined;
   }) => Effect.Effect<boolean>;
 
-  /** Transitions a `closed` mark to `unproven` (1-canary gate) when reset+jitter arrives. */
+  /** Transitions a `closed` `quota_hard` mark to `unproven` (1-canary gate) when reset+jitter arrives. */
   readonly transitionToUnproven: (input: {
+    readonly identityKey: string;
+    readonly scope: string;
+    readonly nowMs?: number | undefined;
+  }) => Effect.Effect<boolean>;
+
+  /** Expires a time-bounded non-`quota_hard` closed mark (`circuit_open`, `spawn_crash`, `quota_soft`) back to `open`. */
+  readonly expireMarkToOpen: (input: {
     readonly identityKey: string;
     readonly scope: string;
     readonly nowMs?: number | undefined;
@@ -135,14 +146,23 @@ export interface PoolHealthTrackerShape {
     readonly nowMs?: number | undefined;
   }) => Effect.Effect<boolean>;
 
+  /** Releases an in-flight canary slot WITHOUT closing the account (pre-run abort / cancel / interrupt). */
+  readonly releaseCanary: (input: {
+    readonly identityKey: string;
+    readonly scope: string;
+    readonly token: string;
+  }) => Effect.Effect<void>;
+
   /**
    * Releases the canary slot on FIRST model output (not end of run!), flipping `unproven -> open`
    * and incrementing the persisted `epoch` so all traffic immediately reclaims the account.
+   * Never reopens a `closed` `quota_hard` mark from a concurrent earlier run.
    */
   readonly recordFirstOutput: (input: {
     readonly identityKey: string;
     readonly scope: string;
     readonly token?: string | undefined;
+    readonly runStartedAtMs?: number | undefined;
     readonly nowMs?: number | undefined;
   }) => Effect.Effect<boolean>;
 
@@ -166,6 +186,18 @@ export interface PoolHealthTrackerShape {
     epochKey: string,
     nowMs?: number,
   ) => Effect.Effect<void>;
+
+  /** Returns the current health mark for `(identityKey, scope)` if any. */
+  readonly getMark: (
+    identityKey: string,
+    scope: string,
+  ) => Effect.Effect<PoolHealthMarkRecord | undefined>;
+
+  /** Returns whether `driver` is experiencing a driver-wide 5xx outage across >=2 identities. */
+  readonly isDriverWideOutage: (
+    driver: ProviderDriverKind,
+    nowMs?: number,
+  ) => Effect.Effect<boolean>;
 
   /** Returns all currently closed/unproven marks (used by the Reset-Boundary Sniper). */
   readonly listActiveMarks: () => Effect.Effect<ReadonlyArray<PoolHealthMarkRecord>>;
@@ -318,12 +350,24 @@ const makePoolHealthTracker = Effect.gen(function* () {
     const view = new Map<string, PoolHealthMemberView>();
     for (const identityKey of identities) {
       const scoped = marks.get(markKey(identityKey, scope));
-      const globalMark = marks.get(markKey(identityKey, "*"));
-      const authBroken = globalMark?.kind === "auth_broken" && globalMark.state === "closed";
-      const circuitOpen =
-        (globalMark?.kind === "circuit_open" || globalMark?.kind === "spawn_crash") &&
-        globalMark.state === "closed" &&
-        (globalMark.untilMs === null || globalMark.untilMs > nowMs);
+      const authMark =
+        marks.get(markKey(identityKey, SCOPE_AUTH)) ??
+        (marks.get(markKey(identityKey, "*"))?.kind === "auth_broken"
+          ? marks.get(markKey(identityKey, "*"))
+          : undefined);
+      const circuitMark = marks.get(markKey(identityKey, SCOPE_CIRCUIT));
+      const crashMark = marks.get(markKey(identityKey, SCOPE_CRASH));
+      const authBroken = authMark?.kind === "auth_broken" && authMark.state === "closed";
+      const activeCircuit =
+        circuitMark?.state === "closed" &&
+        (circuitMark.untilMs === null || circuitMark.untilMs > nowMs)
+          ? circuitMark
+          : undefined;
+      const activeCrash =
+        crashMark?.state === "closed" && (crashMark.untilMs === null || crashMark.untilMs > nowMs)
+          ? crashMark
+          : undefined;
+      const circuitOpen = activeCircuit !== undefined || activeCrash !== undefined;
 
       let effectiveState: ProviderPoolMemberHealthState = "open";
       let kind: ProviderPoolHealthMarkKind | undefined = scoped?.kind;
@@ -349,12 +393,14 @@ const makePoolHealthTracker = Effect.gen(function* () {
         kind = "auth_broken";
         untilMs = null;
       } else if (circuitOpen) {
+        const dominant = activeCrash ?? activeCircuit!;
         effectiveState = "closed";
-        kind = globalMark.kind;
-        untilMs = globalMark.untilMs;
+        kind = dominant.kind;
+        untilMs = dominant.untilMs;
       }
 
-      const canary = canaries.get(markKey(identityKey, scope));
+      const rawCanary = canaries.get(markKey(identityKey, scope));
+      const canaryActive = rawCanary !== undefined && nowMs - rawCanary.startedAtMs < CANARY_TTL_MS;
       const aimdEntry = aimd.get(markKey(identityKey, scope));
       const effectiveMaxConcurrentRuns =
         aimdEntry !== undefined && aimdEntry.untilMs > nowMs
@@ -367,7 +413,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
         ...(kind === undefined ? {} : { kind }),
         ...(untilMs === undefined ? {} : { untilMs }),
         epoch,
-        ...(canary !== undefined ? { canaryInFlight: true } : {}),
+        ...(canaryActive ? { canaryInFlight: true } : {}),
         ...(effectiveMaxConcurrentRuns === undefined ? {} : { effectiveMaxConcurrentRuns }),
         ...(authBroken ? { authBroken: true } : {}),
         ...(circuitOpen ? { circuitOpen: true } : {}),
@@ -396,7 +442,9 @@ const makePoolHealthTracker = Effect.gen(function* () {
       ) {
         continue;
       }
-      const canaryInFlight = canaries.has(markKey(record.identityKey, record.scope));
+      const rawCanary = canaries.get(markKey(record.identityKey, record.scope));
+      const canaryInFlight =
+        rawCanary !== undefined && nowMs - rawCanary.startedAtMs < CANARY_TTL_MS;
       summaries.push({
         scope: TrimmedNonEmptyString.make(record.scope),
         state: record.state,
@@ -452,12 +500,12 @@ const makePoolHealthTracker = Effect.gen(function* () {
     }
 
     if (input.kind === "auth_broken") {
-      const key = markKey(input.identityKey, "*");
+      const key = markKey(input.identityKey, SCOPE_AUTH);
       const mark = yield* Ref.modify(marksRef, (current) => {
         const prev = current.get(key);
         const nextRecord: PoolHealthMarkRecord = {
           identityKey: input.identityKey,
-          scope: "*",
+          scope: SCOPE_AUTH,
           state: "closed",
           kind: "auth_broken",
           markedAtMs: nowMs,
@@ -495,7 +543,8 @@ const makePoolHealthTracker = Effect.gen(function* () {
         });
       }
 
-      const key = markKey(input.identityKey, "*");
+      const globalScope = input.kind === "spawn_crash" ? SCOPE_CRASH : SCOPE_CIRCUIT;
+      const key = markKey(input.identityKey, globalScope);
       const threshold =
         input.kind === "spawn_crash" ? SPAWN_CRASH_THRESHOLD : CIRCUIT_STRIKE_THRESHOLD;
       const openMs = input.kind === "spawn_crash" ? SPAWN_CRASH_OPEN_MS : CIRCUIT_OPEN_MS;
@@ -516,7 +565,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
         const openCircuit = !driverWideOutage && strikes >= threshold;
         const nextRecord: PoolHealthMarkRecord = {
           identityKey: input.identityKey,
-          scope: "*",
+          scope: globalScope,
           state: openCircuit ? "closed" : "open",
           kind: markKind,
           markedAtMs: inWindow ? prev.markedAtMs : nowMs,
@@ -597,39 +646,90 @@ const makePoolHealthTracker = Effect.gen(function* () {
       };
     }
 
-    // Unconfirmed 429 (`throttle` or `unknown_limit`):
-    // Strike 1 -> AIMD concurrency cap `max(1, active - 1)` for 2m + immediate probe.
-    // Strike 2 within 10m while active <= 1 -> escalate to `quota_soft` (15m) and allow failover!
+    // Unconfirmed 429 (`throttle`/`unknown_limit`): preserve closed `quota_hard`, bounce
+    // `unproven` back to `closed`, else Strike 1 -> AIMD cap + probe, Strike 2 -> `quota_soft`.
     const activeRuns = Math.max(1, input.activeRuns ?? 1);
-    const { mark, escalated } = yield* Ref.modify(marksRef, (current) => {
-      const prev = current.get(key);
-      const burstCoalesced =
-        prev !== undefined &&
-        (prev.kind === "throttle" || prev.kind === "quota_soft") &&
-        nowMs - prev.updatedAtMs <= BURST_COALESCE_MS;
-      const inWindow =
-        prev !== undefined &&
-        (prev.kind === "throttle" || prev.kind === "quota_soft") &&
-        nowMs - prev.markedAtMs <= THROTTLE_STRIKE_WINDOW_MS;
-      const strikes = burstCoalesced ? prev.strikes : inWindow ? prev.strikes + 1 : 1;
-      const shouldEscalate = strikes >= 2 && activeRuns <= 1;
-      const nextRecord: PoolHealthMarkRecord = {
-        identityKey: input.identityKey,
-        scope: input.scope,
-        state: shouldEscalate ? "closed" : "open",
-        kind: shouldEscalate ? "quota_soft" : "throttle",
-        markedAtMs: inWindow ? prev.markedAtMs : nowMs,
-        untilMs: shouldEscalate ? nowMs + QUOTA_SOFT_DURATION_MS : nowMs + AIMD_BACKOFF_MS,
-        strikes,
-        epoch: prev?.epoch ?? 0,
-        lastProbeStartedAtMs: prev?.lastProbeStartedAtMs ?? null,
-        updatedAtMs: nowMs,
-      };
-      const next = new Map(current);
-      next.set(key, nextRecord);
-      return [{ mark: nextRecord, escalated: shouldEscalate }, next] as const;
-    });
+    const { mark, escalated, preservedExisting } = yield* Ref.modify(
+      marksRef,
+      (
+        current,
+      ): readonly [
+        {
+          readonly mark: PoolHealthMarkRecord;
+          readonly escalated: boolean;
+          readonly preservedExisting: boolean;
+        },
+        ReadonlyMap<string, PoolHealthMarkRecord>,
+      ] => {
+        const prev = current.get(key);
+        if (prev !== undefined && prev.kind === "quota_hard" && prev.state === "closed") {
+          return [{ mark: prev, escalated: true, preservedExisting: true }, current] as const;
+        }
+        if (prev !== undefined && prev.state === "unproven") {
+          const strikes = prev.strikes + 1;
+          const expBackoffMs = Math.min(
+            CANARY_BACKOFF_MAX_MS,
+            CANARY_BACKOFF_MIN_MS * 2 ** Math.min(4, Math.max(0, strikes - 1)),
+          );
+          const nextRecord: PoolHealthMarkRecord = {
+            ...prev,
+            state: "closed",
+            markedAtMs: nowMs,
+            untilMs: nowMs + expBackoffMs,
+            strikes,
+            updatedAtMs: nowMs,
+          };
+          const next = new Map(current);
+          next.set(key, nextRecord);
+          return [{ mark: nextRecord, escalated: true, preservedExisting: false }, next] as const;
+        }
+        const burstCoalesced =
+          prev !== undefined &&
+          (prev.kind === "throttle" || prev.kind === "quota_soft") &&
+          nowMs - prev.updatedAtMs <= BURST_COALESCE_MS;
+        const inWindow =
+          prev !== undefined &&
+          (prev.kind === "throttle" || prev.kind === "quota_soft") &&
+          nowMs - prev.markedAtMs <= THROTTLE_STRIKE_WINDOW_MS;
+        const strikes = burstCoalesced ? prev.strikes : inWindow ? prev.strikes + 1 : 1;
+        const shouldEscalate = strikes >= 2 && activeRuns <= 1;
+        const nextRecord: PoolHealthMarkRecord = {
+          identityKey: input.identityKey,
+          scope: input.scope,
+          state: shouldEscalate ? "closed" : "open",
+          kind: shouldEscalate ? "quota_soft" : "throttle",
+          markedAtMs: inWindow ? prev.markedAtMs : nowMs,
+          untilMs: shouldEscalate ? nowMs + QUOTA_SOFT_DURATION_MS : nowMs + AIMD_BACKOFF_MS,
+          strikes,
+          epoch: prev?.epoch ?? 0,
+          lastProbeStartedAtMs: prev?.lastProbeStartedAtMs ?? null,
+          updatedAtMs: nowMs,
+        };
+        const next = new Map(current);
+        next.set(key, nextRecord);
+        return [
+          { mark: nextRecord, escalated: shouldEscalate, preservedExisting: false },
+          next,
+        ] as const;
+      },
+    );
 
+    if (preservedExisting) {
+      return {
+        mark,
+        driverWideOutage: false,
+        shouldFailover: true,
+        requestImmediateProbe: false,
+      };
+    }
+    if (mark.state === "closed") {
+      yield* Ref.update(canariesRef, (current) => {
+        if (!current.has(key)) return current;
+        const next = new Map(current);
+        next.delete(key);
+        return next;
+      });
+    }
     if (!escalated) {
       yield* Ref.update(aimdRef, (current) => {
         const next = new Map(current);
@@ -656,11 +756,12 @@ const makePoolHealthTracker = Effect.gen(function* () {
     const nowMs = providedNow ?? (yield* Clock.currentTimeMillis);
     const key = markKey(identityKey, scope);
 
-    // Compute binding used% and future resets from the fresh reading.
+    // Compute binding used% and shortest-horizon active reset from the fresh reading.
+    // Using the MINIMUM active reset prevents a 7-day resetsAt from falsely rolling over a 5h block!
     let maxUsed = 0;
     let allClearBelow90 = windows.length > 0;
     let anyAtOrAbove98 = false;
-    let latestResetMs: number | null = null;
+    let earliestActiveResetMs: number | null = null;
     for (const window of windows) {
       const resetMs = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
       const expired = Number.isFinite(resetMs) && resetMs <= nowMs;
@@ -669,9 +770,41 @@ const makePoolHealthTracker = Effect.gen(function* () {
       if (used > REFUTATION_CLEAN_USED_PCT) allClearBelow90 = false;
       if (used >= REFUTATION_EXHAUSTED_USED_PCT) anyAtOrAbove98 = true;
       if (!expired && Number.isFinite(resetMs)) {
-        if (latestResetMs === null || resetMs > latestResetMs) {
-          latestResetMs = resetMs;
+        if (earliestActiveResetMs === null || resetMs < earliestActiveResetMs) {
+          earliestActiveResetMs = resetMs;
         }
+      }
+    }
+
+    // A fresh authenticated usage reading strictly newer than an `auth_broken` mark proves
+    // credentials recovered (even after silent OAuth refresh or offline re-auth).
+    if (windows.length > 0) {
+      const authKey = markKey(identityKey, SCOPE_AUTH);
+      const clearedAuth = yield* Ref.modify(marksRef, (current) => {
+        const authMark = current.get(authKey);
+        if (
+          authMark?.kind !== "auth_broken" ||
+          authMark.state === "open" ||
+          probeStartedAtMs <= authMark.markedAtMs
+        ) {
+          return [null, current] as const;
+        }
+        const nextRecord: PoolHealthMarkRecord = {
+          ...authMark,
+          state: "open",
+          untilMs: null,
+          strikes: 0,
+          epoch: authMark.epoch + 1,
+          lastProbeStartedAtMs: probeStartedAtMs,
+          updatedAtMs: nowMs,
+        };
+        const next = new Map(current);
+        next.set(authKey, nextRecord);
+        return [nextRecord, next] as const;
+      });
+      if (clearedAuth !== null) {
+        yield* persistMark(clearedAuth);
+        yield* notifyChange();
       }
     }
 
@@ -687,14 +820,15 @@ const makePoolHealthTracker = Effect.gen(function* () {
       }
 
       if (prev.kind === "quota_hard") {
-        // Confirmed quota refusal is cleared ONLY when a fresher probe proves the window rolled over
-        // (resetsAt moved past prev.untilMs) and all windows are below 100%, OR when state is unproven
-        // and the fresher reading shows headroom < 100%.
+        // Confirmed quota refusal is cleared ONLY when:
+        // - state is `unproven` and a fresher probe shows all windows < 100%, OR
+        // - a fresher probe proves the shortest active window rolled past `prev.untilMs` (or
+        //   `nowMs >= prev.untilMs`) AND all windows are < 100% (never letting a 7d reset clear a 5h block!).
         const rolledOver =
-          latestResetMs !== null &&
           prev.untilMs !== null &&
-          latestResetMs > prev.untilMs + 1_000 &&
-          maxUsed < 100;
+          maxUsed < 100 &&
+          (nowMs >= prev.untilMs ||
+            (earliestActiveResetMs !== null && earliestActiveResetMs > prev.untilMs + 1_000));
         const unprovenConfirmedOpen = prev.state === "unproven" && maxUsed < 100;
         if (!rolledOver && !unprovenConfirmedOpen) {
           return [null, current] as const;
@@ -733,7 +867,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
             ...prev,
             state: "closed",
             kind: "quota_hard",
-            untilMs: latestResetMs ?? nowMs + QUOTA_SOFT_DURATION_MS,
+            untilMs: earliestActiveResetMs ?? nowMs + QUOTA_SOFT_DURATION_MS,
             lastProbeStartedAtMs: probeStartedAtMs,
             updatedAtMs: nowMs,
           };
@@ -773,10 +907,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
     const key = markKey(identityKey, scope);
     const updated = yield* Ref.modify(marksRef, (current) => {
       const prev = current.get(key);
-      if (prev === undefined || prev.state !== "closed") {
-        return [null, current] as const;
-      }
-      if (prev.kind === "auth_broken") {
+      if (prev === undefined || prev.state !== "closed" || prev.kind !== "quota_hard") {
         return [null, current] as const;
       }
       const nextRecord: PoolHealthMarkRecord = {
@@ -800,46 +931,21 @@ const makePoolHealthTracker = Effect.gen(function* () {
     return true;
   });
 
-  const tryClaimCanary: PoolHealthTrackerShape["tryClaimCanary"] = Effect.fn(
-    "PoolHealthTracker.tryClaimCanary",
-  )(function* ({ identityKey, scope, token, nowMs: providedNow }) {
+  const expireMarkToOpen: PoolHealthTrackerShape["expireMarkToOpen"] = Effect.fn(
+    "PoolHealthTracker.expireMarkToOpen",
+  )(function* ({ identityKey, scope, nowMs: providedNow }) {
     const nowMs = providedNow ?? (yield* Clock.currentTimeMillis);
     const key = markKey(identityKey, scope);
-    const marks = yield* Ref.get(marksRef);
-    const record = marks.get(key);
-    if (record?.state !== "unproven") return false;
-    return yield* Ref.modify(canariesRef, (current) => {
-      const existing = current.get(key);
-      // Stale canary safety TTL (3 minutes) prevents deadlock if a worker dies before output.
-      if (existing !== undefined && nowMs - existing.startedAtMs < 3 * MINUTE_MS) {
-        return [false, current] as const;
-      }
-      const next = new Map(current);
-      next.set(key, { token, startedAtMs: nowMs });
-      return [true, next] as const;
-    });
-  });
-
-  const recordFirstOutput: PoolHealthTrackerShape["recordFirstOutput"] = Effect.fn(
-    "PoolHealthTracker.recordFirstOutput",
-  )(function* ({ identityKey, scope, token, nowMs: providedNow }) {
-    const nowMs = providedNow ?? (yield* Clock.currentTimeMillis);
-    const key = markKey(identityKey, scope);
-    yield* Ref.update(canariesRef, (current) => {
-      const existing = current.get(key);
-      if (existing === undefined) return current;
-      if (token !== undefined && existing.token !== token) return current;
-      const next = new Map(current);
-      next.delete(key);
-      return next;
-    });
-
     const updated = yield* Ref.modify(marksRef, (current) => {
       const prev = current.get(key);
-      if (prev === undefined || prev.state === "open") {
-        return [null, current] as const;
-      }
-      if (prev.kind === "auth_broken") {
+      if (
+        prev === undefined ||
+        prev.state !== "closed" ||
+        prev.kind === "quota_hard" ||
+        prev.kind === "auth_broken" ||
+        prev.untilMs === null ||
+        prev.untilMs > nowMs
+      ) {
         return [null, current] as const;
       }
       const nextRecord: PoolHealthMarkRecord = {
@@ -860,25 +966,145 @@ const makePoolHealthTracker = Effect.gen(function* () {
     return true;
   });
 
+  const tryClaimCanary: PoolHealthTrackerShape["tryClaimCanary"] = Effect.fn(
+    "PoolHealthTracker.tryClaimCanary",
+  )(function* ({ identityKey, scope, token, nowMs: providedNow }) {
+    const nowMs = providedNow ?? (yield* Clock.currentTimeMillis);
+    const key = markKey(identityKey, scope);
+    const marks = yield* Ref.get(marksRef);
+    const record = marks.get(key);
+    if (record?.state !== "unproven") return false;
+    return yield* Ref.modify(canariesRef, (current) => {
+      const existing = current.get(key);
+      // Stale canary safety TTL (3 minutes) prevents deadlock if a worker dies before output.
+      if (existing !== undefined && nowMs - existing.startedAtMs < CANARY_TTL_MS) {
+        return [false, current] as const;
+      }
+      const next = new Map(current);
+      next.set(key, { token, startedAtMs: nowMs });
+      return [true, next] as const;
+    });
+  });
+
+  const releaseCanary: PoolHealthTrackerShape["releaseCanary"] = Effect.fn(
+    "PoolHealthTracker.releaseCanary",
+  )(function* ({ identityKey, scope, token }) {
+    const key = markKey(identityKey, scope);
+    const released = yield* Ref.modify(canariesRef, (current) => {
+      const existing = current.get(key);
+      if (existing === undefined || existing.token !== token) return [false, current] as const;
+      const next = new Map(current);
+      next.delete(key);
+      return [true, next] as const;
+    });
+    if (released) {
+      yield* notifyChange();
+    }
+  });
+
+  const recordFirstOutput: PoolHealthTrackerShape["recordFirstOutput"] = Effect.fn(
+    "PoolHealthTracker.recordFirstOutput",
+  )(function* ({ identityKey, scope, token, runStartedAtMs, nowMs: providedNow }) {
+    const nowMs = providedNow ?? (yield* Clock.currentTimeMillis);
+    const key = markKey(identityKey, scope);
+
+    // Clear `auth_broken` if a run started AFTER the auth failure actually produced output.
+    if (runStartedAtMs !== undefined) {
+      const authKey = markKey(identityKey, SCOPE_AUTH);
+      const clearedAuth = yield* Ref.modify(marksRef, (current) => {
+        const authMark = current.get(authKey);
+        if (
+          authMark?.kind !== "auth_broken" ||
+          authMark.state === "open" ||
+          runStartedAtMs < authMark.markedAtMs
+        ) {
+          return [null, current] as const;
+        }
+        const nextRecord: PoolHealthMarkRecord = {
+          ...authMark,
+          state: "open",
+          untilMs: null,
+          strikes: 0,
+          epoch: authMark.epoch + 1,
+          updatedAtMs: nowMs,
+        };
+        const next = new Map(current);
+        next.set(authKey, nextRecord);
+        return [nextRecord, next] as const;
+      });
+      if (clearedAuth !== null) {
+        yield* persistMark(clearedAuth);
+        yield* notifyChange();
+      }
+    }
+
+    const activeCanary = (yield* Ref.get(canariesRef)).get(key);
+    const activeCanaryValid =
+      activeCanary !== undefined && nowMs - activeCanary.startedAtMs < CANARY_TTL_MS;
+    if (token !== undefined && activeCanaryValid && activeCanary.token !== token) {
+      return false;
+    }
+
+    const updated = yield* Ref.modify(marksRef, (current) => {
+      const prev = current.get(key);
+      // ONLY transition `unproven -> open`! A concurrent earlier run finishing on a `closed`
+      // `quota_hard` account must NEVER wipe the quota block and reopen the account.
+      if (prev === undefined || prev.state !== "unproven") {
+        return [null, current] as const;
+      }
+      if (token === undefined && runStartedAtMs !== undefined && runStartedAtMs < prev.markedAtMs) {
+        return [null, current] as const;
+      }
+      const nextRecord: PoolHealthMarkRecord = {
+        ...prev,
+        state: "open",
+        untilMs: null,
+        strikes: 0,
+        epoch: prev.epoch + 1,
+        updatedAtMs: nowMs,
+      };
+      const next = new Map(current);
+      next.set(key, nextRecord);
+      return [nextRecord, next] as const;
+    });
+    if (updated === null) return false;
+    yield* Ref.update(canariesRef, (current) => {
+      const existing = current.get(key);
+      if (existing === undefined) return current;
+      if (token !== undefined && existing.token !== token) return current;
+      const next = new Map(current);
+      next.delete(key);
+      return next;
+    });
+    yield* persistMark(updated);
+    yield* notifyChange();
+    return true;
+  });
+
   const failCanary: PoolHealthTrackerShape["failCanary"] = Effect.fn(
     "PoolHealthTracker.failCanary",
   )(function* ({ identityKey, scope, token, resetAtMs, nowMs: providedNow }) {
     const nowMs = providedNow ?? (yield* Clock.currentTimeMillis);
     const key = markKey(identityKey, scope);
-    yield* Ref.update(canariesRef, (current) => {
+    const ownedToken = yield* Ref.modify(canariesRef, (current) => {
       const existing = current.get(key);
-      if (existing === undefined || existing.token !== token) return current;
+      if (existing === undefined) return [true, current] as const;
+      if (existing.token !== token) return [false, current] as const;
       const next = new Map(current);
       next.delete(key);
-      return next;
+      return [true, next] as const;
     });
+    if (!ownedToken) return;
     const updated = yield* Ref.modify(marksRef, (current) => {
       const prev = current.get(key);
-      if (prev === undefined) return [null, current] as const;
+      // Only re-close if still `unproven`; never clobber an account already confirmed `open`.
+      if (prev === undefined || prev.state !== "unproven") return [null, current] as const;
       const strikes = prev.strikes + 1;
+      // First refusal sets strikes=1; first canary failure bumps to 2 -> start at 1m (2^0 * 1m),
+      // then 2m, 4m, 8m, capped at 15m.
       const expBackoffMs = Math.min(
         CANARY_BACKOFF_MAX_MS,
-        CANARY_BACKOFF_MIN_MS * 2 ** Math.min(4, Math.max(0, strikes - 1)),
+        CANARY_BACKOFF_MIN_MS * 2 ** Math.min(4, Math.max(0, strikes - 2)),
       );
       const validResetMs =
         resetAtMs != null && Number.isFinite(resetAtMs) && resetAtMs > nowMs ? resetAtMs : null;
@@ -903,27 +1129,32 @@ const makePoolHealthTracker = Effect.gen(function* () {
   const clearAuthBroken: PoolHealthTrackerShape["clearAuthBroken"] = Effect.fn(
     "PoolHealthTracker.clearAuthBroken",
   )(function* (identityKey) {
-    const key = markKey(identityKey, "*");
     const nowMs = yield* Clock.currentTimeMillis;
-    const updated = yield* Ref.modify(marksRef, (current) => {
-      const prev = current.get(key);
-      if (prev?.kind !== "auth_broken" || prev.state === "open") {
-        return [null, current] as const;
+    const keysToClear = [markKey(identityKey, SCOPE_AUTH), markKey(identityKey, "*")];
+    const updatedRecords: Array<PoolHealthMarkRecord> = [];
+    yield* Ref.update(marksRef, (current) => {
+      let next: Map<string, PoolHealthMarkRecord> | null = null;
+      for (const key of keysToClear) {
+        const prev = current.get(key);
+        if (prev?.kind !== "auth_broken" || prev.state === "open") continue;
+        next ??= new Map(current);
+        const nextRecord: PoolHealthMarkRecord = {
+          ...prev,
+          state: "open",
+          untilMs: null,
+          strikes: 0,
+          epoch: prev.epoch + 1,
+          updatedAtMs: nowMs,
+        };
+        next.set(key, nextRecord);
+        updatedRecords.push(nextRecord);
       }
-      const nextRecord: PoolHealthMarkRecord = {
-        ...prev,
-        state: "open",
-        untilMs: null,
-        strikes: 0,
-        epoch: prev.epoch + 1,
-        updatedAtMs: nowMs,
-      };
-      const next = new Map(current);
-      next.set(key, nextRecord);
-      return [nextRecord, next] as const;
+      return next ?? current;
     });
-    if (updated !== null) {
-      yield* persistMark(updated);
+    for (const record of updatedRecords) {
+      yield* persistMark(record);
+    }
+    if (updatedRecords.length > 0) {
       yield* notifyChange();
     }
   });
@@ -961,6 +1192,17 @@ const makePoolHealthTracker = Effect.gen(function* () {
     }
   });
 
+  const getMark: PoolHealthTrackerShape["getMark"] = (identityKey, scope) =>
+    Ref.get(marksRef).pipe(Effect.map((marks) => marks.get(markKey(identityKey, scope))));
+
+  const checkDriverWideOutage: PoolHealthTrackerShape["isDriverWideOutage"] = Effect.fn(
+    "PoolHealthTracker.isDriverWideOutage",
+  )(function* (driver, providedNow) {
+    const nowMs = providedNow ?? (yield* Clock.currentTimeMillis);
+    const events = (yield* Ref.get(driver5xxRef)).get(driver) ?? [];
+    return isDriverWideOutage(events, nowMs);
+  });
+
   const listActiveMarks: PoolHealthTrackerShape["listActiveMarks"] = () =>
     Ref.get(marksRef).pipe(
       Effect.map((marks) => Array.from(marks.values()).filter((record) => record.state !== "open")),
@@ -970,10 +1212,14 @@ const makePoolHealthTracker = Effect.gen(function* () {
     getHealthViewForScope,
     getSummariesForIdentity,
     getEpoch,
+    getMark,
+    isDriverWideOutage: checkDriverWideOutage,
     recordFailure,
     recordUsageObservation,
     transitionToUnproven,
+    expireMarkToOpen,
     tryClaimCanary,
+    releaseCanary,
     recordFirstOutput,
     failCanary,
     clearAuthBroken,

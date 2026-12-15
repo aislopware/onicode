@@ -27,4 +27,20 @@ export default Effect.gen(function* () {
       updated_at_ms INTEGER NOT NULL
     )
   `;
+
+  // Partial index so getFailoverCandidates avoids scanning every Auto thread on every sweep/kick.
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS idx_ov2_turn_items_pool_failover_candidates
+    ON orchestration_v2_projection_turn_items (thread_id)
+    WHERE type = 'error'
+      AND status = 'failed'
+      AND CASE WHEN json_valid(payload_json) THEN
+        json_extract(payload_json, '$.failure.class') IN (
+          'usage_limit',
+          'permission_error',
+          'provider_error',
+          'transport_error'
+        )
+      ELSE 0 END
+  `;
 });

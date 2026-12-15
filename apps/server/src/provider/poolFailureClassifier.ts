@@ -1,8 +1,13 @@
 import type { OrchestrationV2ProviderFailure } from "@onicode/contracts";
 import type { PoolFailureSignalKind } from "./PoolHealthTracker.ts";
 
+/** ACP emits `permission_error` with this code when the user denies a tool — NEVER an auth failure. */
+export const TOOL_PERMISSION_DENIED_CODE = "PERMISSION_DENIED_TURN_ABORT";
+
+const TOOL_PERMISSION_DENIAL_PATTERN =
+  /\b(?:permission_denied_turn_abort|tool\s+permission\s+denied|user\s+denied|approval\s+denied|denied\s+by\s+user)\b/iu;
 const AUTH_FAILURE_PATTERN =
-  /\b(?:401|unauthenticated|unauthorized|authentication_error|invalid_api_key|oauth|token expired|sign in again|login required|credentials?\s+(?:expired|revoked|invalid))\b/iu;
+  /\b(?:401|unauthenticated|unauthorized|authentication_error|invalid_api_key|oauth|token expired|sign in again|login required|session expired|credentials?\s+(?:expired|revoked|invalid))\b/iu;
 const MODEL_404_PATTERN =
   /\b(?:404|model_not_found|model\s+(?:not\s+found|is\s+not\s+available|unavailable|unsupported))\b/iu;
 const SERVER_5XX_PATTERN =
@@ -12,7 +17,8 @@ const SPAWN_CRASH_PATTERN =
 
 /**
  * Classifies an OrchestrationV2 root provider failure into a `PoolHealthTracker` signal.
- * Returns `null` for validation/user errors that should never trigger account failover.
+ * Returns `null` for validation/user errors and denied tool approvals so they never bench an
+ * account or replay a denied action on another account.
  */
 export function classifyPoolFailureSignal(
   failure:
@@ -33,11 +39,16 @@ export function classifyPoolFailureSignal(
   }
 
   const combined = `${failure.code ?? ""} ${failure.message ?? ""}`;
+
+  // User-denied tool permission aborts MUST NEVER be treated as broken login credentials.
   if (
-    failure.class === "permission_error" ||
-    failure.verificationUrl !== undefined ||
-    AUTH_FAILURE_PATTERN.test(combined)
+    failure.code === TOOL_PERMISSION_DENIED_CODE ||
+    TOOL_PERMISSION_DENIAL_PATTERN.test(combined)
   ) {
+    return null;
+  }
+
+  if (failure.verificationUrl !== undefined || AUTH_FAILURE_PATTERN.test(combined)) {
     return "auth_broken";
   }
 

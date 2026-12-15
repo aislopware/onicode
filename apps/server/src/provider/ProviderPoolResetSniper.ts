@@ -79,6 +79,11 @@ export const layer = Layer.effectDiscard(
     const wakeSignalRef = yield* Ref.make(yield* Deferred.make<void>());
     const lastAuthStatusRef = yield* Ref.make<ReadonlyMap<ProviderInstanceId, string>>(new Map());
     const lastCheckedAtRef = yield* Ref.make<ReadonlyMap<ProviderInstanceId, string>>(new Map());
+    // Track instances already observed authenticated so explicit `removeMember` is never undone.
+    const seenAuthenticatedRef = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
+    // Track raw snapshot reset deadlines already probed so Section 2 fires once per reset.
+    const probedSnapshotDeadlinesRef = yield* Ref.make<ReadonlySet<string>>(new Set());
+    const scope = yield* Effect.scope;
 
     const wakeSniper = Effect.gen(function* () {
       const next = yield* Deferred.make<void>();
@@ -86,11 +91,13 @@ export const layer = Layer.effectDiscard(
       yield* Deferred.succeed(prev, undefined).pipe(Effect.ignore);
     });
 
-    // Server-side autoJoin: when a newly authenticated subscription account appears and an explicit
-    // pool for its driver already exists, enroll it once as `balanced` (non-blocking, deduplicated).
+    // Server-side autoJoin: ONLY enroll newly authenticated subscription accounts into canonical
+    // explicit pools (never re-enrolling a member explicitly removed via `removeMember`).
     const maybeAutoJoin = Effect.fn("ProviderPoolResetSniper.maybeAutoJoin")(function* (
       providers: ReadonlyArray<ServerProvider>,
+      newlyAuthenticatedIds: ReadonlySet<ProviderInstanceId>,
     ) {
+      if (newlyAuthenticatedIds.size === 0) return;
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.orElseSucceed(() => undefined),
       );
@@ -121,6 +128,7 @@ export const layer = Layer.effectDiscard(
           pool.members.map((m) => m.identityHash).filter((h): h is string => Boolean(h)),
         );
         for (const provider of providers) {
+          if (!newlyAuthenticatedIds.has(provider.instanceId)) continue;
           if (provider.driver !== spec.driver) continue;
           if ((provider.managedPool !== undefined) !== spec.managed) continue;
           if (!isProviderEligibleForAutoPool(provider)) continue;
@@ -146,19 +154,27 @@ export const layer = Layer.effectDiscard(
       function* (providers: ReadonlyArray<ServerProvider>) {
         const prevAuth = yield* Ref.get(lastAuthStatusRef);
         const prevChecked = yield* Ref.get(lastCheckedAtRef);
+        const prevSeenAuth = yield* Ref.get(seenAuthenticatedRef);
+        const isInitialBootSnapshot = prevAuth.size === 0 && prevSeenAuth.size === 0;
         const nextAuth = new Map(prevAuth);
         const nextChecked = new Map(prevChecked);
+        const nextSeenAuth = new Set(prevSeenAuth);
+        const newlyAuthenticatedIds = new Set<ProviderInstanceId>();
 
         for (const provider of providers) {
           const authSig = `${provider.auth.status}:${provider.auth.email ?? ""}:${provider.auth.type ?? ""}`;
           const oldAuthSig = prevAuth.get(provider.instanceId);
           nextAuth.set(provider.instanceId, authSig);
-          if (
-            oldAuthSig !== undefined &&
-            oldAuthSig !== authSig &&
-            provider.auth.status === "authenticated"
-          ) {
-            yield* poolRouter.clearAuthBroken(provider.instanceId).pipe(Effect.ignore);
+          if (provider.auth.status === "authenticated") {
+            if (!isInitialBootSnapshot && !prevSeenAuth.has(provider.instanceId)) {
+              newlyAuthenticatedIds.add(provider.instanceId);
+            }
+            nextSeenAuth.add(provider.instanceId);
+            if (oldAuthSig !== undefined && oldAuthSig !== authSig) {
+              yield* poolRouter.clearAuthBroken(provider.instanceId).pipe(Effect.ignore);
+            }
+          } else {
+            nextSeenAuth.delete(provider.instanceId);
           }
 
           const checkedAt = provider.usageLimits?.checkedAt;
@@ -166,10 +182,13 @@ export const layer = Layer.effectDiscard(
             nextChecked.set(provider.instanceId, checkedAt);
             const parsedChecked = Date.parse(checkedAt);
             if (Number.isFinite(parsedChecked)) {
+              // Conservative probe start estimate (checkedAt is completion time; subtract max 35s
+              // probe latency so an in-flight pre-refusal probe can never look newer than a refusal).
+              const conservativeProbeStartedAtMs = parsedChecked - 35_000;
               yield* poolRouter
                 .recordUsageObservation({
                   provider,
-                  probeStartedAtMs: parsedChecked,
+                  probeStartedAtMs: conservativeProbeStartedAtMs,
                   windows: provider.usageLimits?.windows,
                 })
                 .pipe(Effect.ignore);
@@ -179,7 +198,8 @@ export const layer = Layer.effectDiscard(
 
         yield* Ref.set(lastAuthStatusRef, nextAuth);
         yield* Ref.set(lastCheckedAtRef, nextChecked);
-        yield* maybeAutoJoin(providers).pipe(Effect.ignore);
+        yield* Ref.set(seenAuthenticatedRef, nextSeenAuth);
+        yield* maybeAutoJoin(providers, newlyAuthenticatedIds).pipe(Effect.ignore);
         yield* wakeSniper;
       },
     );
@@ -199,25 +219,27 @@ export const layer = Layer.effectDiscard(
         : Effect.void;
 
     const runSniperProbeLadder = Effect.fn("ProviderPoolResetSniper.runSniperProbeLadder")(
-      function* (instanceId: ProviderInstanceId, identityKey: string, scope: string) {
+      function* (instanceId: ProviderInstanceId, identityKey: string, scopeKey: string) {
         for (const delayMs of PROBE_RETRY_LADDER_MS) {
           yield* providerRegistry
             .refreshUsageLimits(instanceId, { fresh: true })
             .pipe(Effect.ignore);
           const marks = yield* healthTracker.listActiveMarks();
           const stillActive = marks.some(
-            (m) => m.identityKey === identityKey && m.scope === scope && m.state !== "open",
+            (m) => m.identityKey === identityKey && m.scope === scopeKey && m.state !== "open",
           );
           if (!stillActive) return;
           yield* Effect.sleep(Duration.millis(delayMs));
         }
       },
-      (effect) => effect.pipe(Effect.ignore, Effect.forkDetach),
+      (effect) => effect.pipe(Effect.ignore, Effect.forkIn(scope)),
     );
 
     // Main deadline-heap sniper loop.
     const sniperLoop = Effect.gen(function* () {
       while (true) {
+        // Capture wakeSignal BEFORE reading state so a wake arriving mid-iteration is never lost!
+        const wakeDeferred = yield* Ref.get(wakeSignalRef);
         const nowMs = yield* Clock.currentTimeMillis;
         const [marks, providers, settings] = yield* Effect.all([
           healthTracker.listActiveMarks(),
@@ -237,6 +259,24 @@ export const layer = Layer.effectDiscard(
         for (const mark of marks) {
           if (mark.state !== "closed" || mark.kind === "auth_broken") continue;
           const provider = providerByIdentity.get(mark.identityKey);
+          if (mark.kind !== "quota_hard") {
+            // Non-quota time-bounded marks (`circuit_open`, `spawn_crash`, `quota_soft`) expire
+            // cleanly back to `open` without creating ghost `unproven` rows or probe ladders.
+            const untilMs = mark.untilMs;
+            if (untilMs === null || untilMs <= 0) continue;
+            if (nowMs >= untilMs) {
+              const reopened = yield* healthTracker.expireMarkToOpen({
+                identityKey: mark.identityKey,
+                scope: mark.scope,
+                nowMs,
+              });
+              if (reopened) wokeAny = true;
+            } else if (untilMs < nextDeadlineMs) {
+              nextDeadlineMs = untilMs;
+            }
+            continue;
+          }
+
           const modelHint = provider ? modelHintForScope(provider.driver, mark.scope) : undefined;
           const headroom = provider ? providerHeadroom(provider, nowMs, modelHint) : undefined;
 
@@ -271,31 +311,50 @@ export const layer = Layer.effectDiscard(
           }
         }
 
-        // 2. Also watch exhausted Burn First / Balanced pool members whose snapshot shows 100%
-        //    with a future `unblocksAt` even if no live refusal mark was recorded yet.
+        // 2. Also watch raw exhausted snapshot windows on Burn First / Balanced pool members even
+        //    if no live refusal mark was recorded yet: inspect raw `usedPercent >= 100` windows so
+        //    we still fire after `resetMs + jitter` (when `providerHeadroom` has flipped `exhausted`).
         const pools = resolveEffectiveProviderPools({ settings, providers });
+        const probedKeys = yield* Ref.get(probedSnapshotDeadlinesRef);
         for (const pool of pools) {
           for (const member of pool.members) {
             if (member.tier === "paused") continue;
-            const scopes = member.provider.driver === "antigravity" ? ["gemini", "3p"] : ["claude"];
-            for (const scope of scopes) {
-              const headroom = providerHeadroom(
-                member.provider,
-                nowMs,
-                modelHintForScope(member.provider.driver, scope),
-              );
-              if (!headroom.exhausted || !headroom.unblocksAt) continue;
-              const resetMs = Date.parse(headroom.unblocksAt);
-              if (!Number.isFinite(resetMs)) continue;
-              const fireAtMs = resetMs + sniperJitterMs(member.provider.driver, member.identityKey);
-              if (nowMs >= fireAtMs) {
+            const limits = member.provider.usageLimits;
+            if (limits === undefined || limits.windows.length === 0) continue;
+            const checkedMs = Date.parse(limits.checkedAt);
+            const exhaustedWindows = limits.windows.filter(
+              (w) =>
+                w.usedPercent >= 100 &&
+                w.id !== "monthly_spend" &&
+                w.resetsAt !== undefined &&
+                Number.isFinite(Date.parse(w.resetsAt)) &&
+                (!Number.isFinite(checkedMs) || Date.parse(w.resetsAt) > checkedMs),
+            );
+            if (exhaustedWindows.length === 0) continue;
+            const blockingResetMs = Math.max(
+              ...exhaustedWindows.map((w) => Date.parse(w.resetsAt!)),
+            );
+            const fireAtMs =
+              blockingResetMs + sniperJitterMs(member.provider.driver, member.identityKey);
+            const probeKey = `${member.instanceId}:${limits.checkedAt}:${blockingResetMs}`;
+            if (nowMs >= fireAtMs) {
+              if (!probedKeys.has(probeKey)) {
+                yield* Ref.update(probedSnapshotDeadlinesRef, (current) => {
+                  const next = new Set(current);
+                  if (next.size > 256) {
+                    const oldest = next.values().next().value;
+                    if (oldest !== undefined) next.delete(oldest);
+                  }
+                  next.add(probeKey);
+                  return next;
+                });
                 yield* providerRegistry
                   .refreshUsageLimits(member.instanceId, { fresh: true })
-                  .pipe(Effect.ignore, Effect.forkDetach);
+                  .pipe(Effect.ignore, Effect.forkIn(scope));
                 wokeAny = true;
-              } else if (fireAtMs < nextDeadlineMs) {
-                nextDeadlineMs = fireAtMs;
               }
+            } else if (fireAtMs < nextDeadlineMs) {
+              nextDeadlineMs = fireAtMs;
             }
           }
         }
@@ -307,7 +366,6 @@ export const layer = Layer.effectDiscard(
         const sleepMs = Number.isFinite(nextDeadlineMs)
           ? Math.max(1_000, Math.min(MAX_SNIPER_SLEEP_MS, nextDeadlineMs - nowMs))
           : MAX_SNIPER_SLEEP_MS;
-        const wakeDeferred = yield* Ref.get(wakeSignalRef);
         yield* Effect.raceFirst(
           Effect.sleep(Duration.millis(sleepMs)),
           Deferred.await(wakeDeferred),
