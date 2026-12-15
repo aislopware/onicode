@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 
 import { mcpServerHoldsSecret } from "../mcpServerSecrets.ts";
+import { sanitizeLegacySettingsJson } from "../secrets/legacySecretMigration.ts";
 import { mapSettingsSecrets } from "../settingsSecrets.ts";
 
 const encodeSettings = Schema.encodeSync(ServerSettings);
@@ -31,6 +32,9 @@ const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   // Retired setting kept on ServerSettings only for lagging clients; managed via limits.linkedEnvironments.
   "linkedEnvironmentsEnabled",
 ]);
+
+/** Retired top-level settings ignored with a warning rather than blocking server startup. */
+const RETIRED_IGNORED_KEYS: ReadonlySet<string> = new Set(["secretProviders"]);
 
 /**
  * Startup resolves OTLP endpoints from the settings file and desktop bootstrap input before the policy
@@ -324,15 +328,26 @@ export function makeManagedSettings(
   settings: Readonly<Record<string, ManagedPolicySetting>>,
   maxRuntimeMode?: RuntimeMode,
 ):
-  | { readonly _tag: "Valid"; readonly settings: ManagedSettings }
+  | {
+      readonly _tag: "Valid";
+      readonly settings: ManagedSettings;
+      readonly retiredIgnoredPaths: ReadonlyArray<string>;
+      readonly legacyClearedPaths: ReadonlyArray<string>;
+    }
   | { readonly _tag: "Invalid"; readonly reason: string } {
   const defaults: Entry[] = [];
   const locks: Entry[] = [];
+  const retiredIgnoredPaths: Array<string> = [];
+  const legacyClearedPaths: Array<string> = [];
   for (const [path, setting] of Object.entries(settings)) {
     const segments = path.split(".");
     const [head] = segments;
     if (head === undefined || segments.some((segment) => segment.length === 0)) {
       return { _tag: "Invalid", reason: `"${path}" is not a settings path` };
+    }
+    if (RETIRED_IGNORED_KEYS.has(head)) {
+      retiredIgnoredPaths.push(path);
+      continue;
     }
     if (!(head in ServerSettings.fields) || UNMANAGEABLE_KEYS.has(head)) {
       return { _tag: "Invalid", reason: `"${path}" is not a setting this version can manage` };
@@ -350,7 +365,16 @@ export function makeManagedSettings(
         reason: `"${head}" follows "${source}"; manage "${source}" instead`,
       };
     }
-    (setting.locked ? locks : defaults).push({ path, segments, value: setting.value });
+    const sanitizedProbe = sanitizeLegacySettingsJson(setPath({}, segments, setting.value));
+    let sanitizedValue = setting.value;
+    if (sanitizedProbe.modified) {
+      legacyClearedPaths.push(...sanitizedProbe.clearedPaths);
+      sanitizedValue = getPath(sanitizedProbe.sanitized, segments);
+      if (sanitizedValue === undefined) {
+        continue;
+      }
+    }
+    (setting.locked ? locks : defaults).push({ path, segments, value: sanitizedValue });
   }
 
   for (const lock of locks) {
@@ -620,6 +644,8 @@ export function makeManagedSettings(
 
   return {
     _tag: "Valid",
+    retiredIgnoredPaths,
+    legacyClearedPaths,
     settings: {
       keepStored,
       withDefaults: (persisted) => fillMissing(persisted, withoutLegacyChoices(persisted)),

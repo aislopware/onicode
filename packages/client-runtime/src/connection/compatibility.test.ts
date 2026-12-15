@@ -30,7 +30,7 @@ describe("orchestration protocol compatibility", () => {
       String(ORCHESTRATION_PROTOCOL_VERSION),
     );
     expect(socketUrl.searchParams.get("clientCapabilities")).toBe(
-      "settingsSecretReferences,httpUsageLimitSources,mcpSecretReferences,pluginSecretReferences,issueTrackerSecretReferences,profileSync",
+      "httpUsageLimitSources,profileSync",
     );
     expect(socketUrl.searchParams.get("wsTicket")).toBe("secret");
   });

@@ -12,7 +12,6 @@ import {
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
   type ServerConfigStreamEvent,
-  type ServerFeatureFlags,
   type ServerLifecycleLegacyThreadMigrationPayload,
   type ServerLifecycleReadyPayload,
   type ServerLifecycleWelcomePayload,
@@ -1070,14 +1069,6 @@ function mapLifecycleResult<A, E>(
   });
 }
 
-/** Whether an environment's server turned on a feature flag; unset flags and unloaded configs are off. */
-export function hasFeatureFlag(
-  config: Pick<ServerConfig, "featureFlags"> | null | undefined,
-  flag: keyof ServerFeatureFlags,
-): boolean {
-  return config?.featureFlags?.[flag] === true;
-}
-
 export function resolveServerConfigValue(
   projection: ServerConfigProjection | null,
   initialConfig: ServerConfig | null,
@@ -1969,7 +1960,6 @@ export function createServerEnvironmentAtoms<R, E>(
       return {
         enabled: settings?.mcpGatewayEnabled ?? false,
         mcpServers: settings?.mcpServers ?? null,
-        secretProviders: settings?.secretProviders ?? null,
         revision: get(mcpGatewayRevision(environmentId)),
       };
     }).pipe(Atom.withEquality(sameData)),
@@ -3070,10 +3060,6 @@ export function createServerEnvironmentAtoms<R, E>(
     checkOtlpEndpoint: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,
-    }),
-    checkSecretSource: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:check-secret-source",
-      tag: WS_METHODS.serverCheckSecretSource,
     }),
     listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:list-text-generator-models",

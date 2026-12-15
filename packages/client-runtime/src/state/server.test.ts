@@ -2146,7 +2146,6 @@ describe("derived server query triggers", () => {
             mcpServers: {},
             projectSettingsOverrides: {},
             mcpGatewayEnabled: false,
-            secretProviders: [],
           },
         } as unknown as ServerConfig;
         const configAtom = Atom.make<ServerConfig | null>(baseConfig).pipe(Atom.keepAlive);

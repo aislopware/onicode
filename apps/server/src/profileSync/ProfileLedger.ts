@@ -92,7 +92,6 @@ export const KNOWN_MAX_SCHEMA_VER = {
   schedule: 1,
   "text-generator": 1,
   "usage-source": 1,
-  "secret-provider": 1,
   "source-control-exec": 1,
   "device-host": 1,
   "issue-tracker-account": 1,
@@ -873,6 +872,16 @@ function initDatabase(dbPath: string): NodeSqlite.DatabaseSync {
         SELECT origin_member_id, origin_replica_id, origin_seq, entry_id FROM entries;
       `);
     }
+    // Clean up local derived rows for the retired "secret-provider" namespace.
+    // Replicated tables (`entries`, `future_fallback_entries`, `withdrawals`, `origin_seq_seen`)
+    // remain intact so digest convergence with historical ledgers stays stable.
+    db.exec(`
+      DELETE FROM approvals WHERE ns = 'secret-provider';
+      DELETE FROM attention WHERE ns = 'secret-provider';
+      DELETE FROM applied_projection_hashes WHERE ns = 'secret-provider';
+      DELETE FROM machine_override_keys WHERE ns = 'secret-provider';
+      DELETE FROM settings_restore_log WHERE ns = 'secret-provider';
+    `);
     if (dbPath !== ":memory:" && HostProcess.Platform.defaultValue() !== "win32") {
       for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
         try {

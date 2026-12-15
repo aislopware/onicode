@@ -525,7 +525,6 @@ const PROFILE_SYNC_CLASS_B_NAMESPACES: ReadonlySet<string> = new Set([
   "workflow",
   "text-generator",
   "usage-source",
-  "secret-provider",
   "source-control-exec",
   "device-host",
   "theme-css",
@@ -632,12 +631,6 @@ export const profileSyncMassDeleteNamespace = (ns: string): ProfileSyncMassDelet
   Object.hasOwn(PROFILE_SYNC_MASS_DELETE_NAMESPACE_MAP, ns)
     ? (PROFILE_SYNC_MASS_DELETE_NAMESPACE_MAP[ns] ?? "other")
     : "other";
-
-const VAULT_PROVIDER_KINDS = ["bitwarden", "one_pass", "other"] as const;
-export type VaultProviderKind = (typeof VAULT_PROVIDER_KINDS)[number];
-
-export const vaultProviderKind = (kind: string | undefined): VaultProviderKind =>
-  kind === "bitwarden" ? "bitwarden" : kind === "one_password" ? "one_pass" : "other";
 
 export const profileSyncSessions = counter(
   "profile_sync.session",
@@ -778,12 +771,11 @@ export const profileSyncCoverage = distribution(
   },
 );
 
-export const vaultProviderLockedReads = counter(
-  "vault_provider.locked_reads",
-  "Vault provider reads that failed because the provider was locked, signed out, or errored.",
+export const vaultLegacyReferencesCleared = counter(
+  "vault_broker.legacy_references_cleared",
+  "Retired legacy vault references sanitized during settings or managed policy load.",
   {
-    providerKind: VAULT_PROVIDER_KINDS,
-    outcome: ["locked", "signed_out", "failed"],
+    surface: ["settings", "policy"],
   },
 );
 
@@ -1153,7 +1145,7 @@ export const FEATURE_METRICS: ReadonlyArray<AnyFeatureMetric> = [
   profileSyncRepoBind,
   profileSyncBackfill,
   profileSyncCoverage,
-  vaultProviderLockedReads,
+  vaultLegacyReferencesCleared,
   vaultBrokerLifecycle,
   vaultBrokerOperations,
   vaultBrokerApprovals,

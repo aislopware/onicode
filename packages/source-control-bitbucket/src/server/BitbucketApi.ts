@@ -11,12 +11,9 @@ import * as Semaphore from "effect/Semaphore";
 import {
   GitRefName,
   NonNegativeInt,
-  requireSettingsSecretLiteral,
-  SettingsSecretUnresolvedError,
   SourceControlProviderKind,
   TrimmedNonEmptyString,
   trimAsciiWhitespace,
-  type ServerSettings,
   type SourceControlProviderAuth,
   type SourceControlProviderInfo,
   type SourceControlRepositoryCloneUrls,
@@ -283,7 +280,6 @@ export const BitbucketApiError = Schema.Union([
   BitbucketPullRequestBodyReadError,
   BitbucketCheckoutError,
   SourceControlRateLimit.SourceControlRateLimitPausedError,
-  SettingsSecretUnresolvedError,
 ]);
 export type BitbucketApiError = typeof BitbucketApiError.Type;
 const isBitbucketApiError = Schema.is(BitbucketApiError);
@@ -570,15 +566,12 @@ function credentialFrom(input: {
   return null;
 }
 
-const resolveCredential = Effect.fn("BitbucketApi.resolveCredential")(function* (
+function resolveCredential(
   settings: BitbucketClient.BitbucketSettings,
-  secretProviders: ServerSettings["secretProviders"],
   env: Config.Success<typeof BitbucketApiEnvConfig>,
-) {
-  const accessToken = yield* requireSettingsSecretLiteral(settings.accessToken, secretProviders);
-  const apiToken = HEADER_SAFE.test(accessToken)
-    ? ""
-    : yield* requireSettingsSecretLiteral(settings.apiToken, secretProviders);
+): BitbucketCredential | null {
+  const accessToken = settings.accessToken ?? "";
+  const apiToken = HEADER_SAFE.test(accessToken) ? "" : (settings.apiToken ?? "");
   return (
     credentialFrom({ accessToken, email: settings.email, apiToken }) ??
     credentialFrom({
@@ -587,7 +580,7 @@ const resolveCredential = Effect.fn("BitbucketApi.resolveCredential")(function* 
       apiToken: Option.getOrElse(Option.map(env.apiToken, Redacted.value), () => ""),
     })
   );
-});
+}
 
 function authFromCredential(credential: BitbucketCredential | null): SourceControlProviderAuth {
   if (credential?.kind === "access-token") {
@@ -676,28 +669,20 @@ export const make = Effect.gen(function* () {
 
   const apiUrl = (path: string) => `${config.baseUrl.replace(/\/+$/u, "")}${path}`;
 
-  const currentCredential = host.settings.getWithSecrets(BitbucketClient.definition.kind).pipe(
-    Effect.map((settings) => ({
-      bitbucket: readSourceControlHostSettings(
+  const currentCredential = host.settings.get.pipe(
+    Effect.map((settings) =>
+      readSourceControlHostSettings(
         BitbucketClient.settings,
         settings.sourceControlHosts[BitbucketClient.definition.kind],
       ),
-      secretProviders: settings.secretProviders,
-    })),
+    ),
     Effect.catch((error) =>
       // No cause: a settings decode error can quote a hand-edited token.
       Effect.logWarning("failed to read Bitbucket credentials from settings", {
         operation: error.operation,
-      }).pipe(
-        Effect.as({
-          bitbucket: readSourceControlHostSettings(BitbucketClient.settings, {}),
-          secretProviders: {},
-        }),
-      ),
+      }).pipe(Effect.as(readSourceControlHostSettings(BitbucketClient.settings, {}))),
     ),
-    Effect.flatMap(({ bitbucket, secretProviders }) =>
-      resolveCredential(bitbucket, secretProviders, config),
-    ),
+    Effect.map((bitbucket) => resolveCredential(bitbucket, config)),
   );
 
   const withAuth = (request: HttpClientRequest.HttpClientRequest) =>
@@ -1066,15 +1051,6 @@ export const make = Effect.gen(function* () {
               Effect.catch(() => currentCredential.pipe(Effect.map(authFromCredential))),
             ),
       ),
-      Effect.catchTags({
-        SettingsSecretUnresolvedError: (error) =>
-          Effect.succeed<SourceControlProviderAuth>({
-            status: "unauthenticated",
-            account: Option.none(),
-            host: Option.some("bitbucket.org"),
-            detail: Option.some(error.message),
-          }),
-      }),
     ),
     listPullRequests: Effect.fn("BitbucketApi.listPullRequests")(function (input) {
       return resolveRepository(input).pipe(

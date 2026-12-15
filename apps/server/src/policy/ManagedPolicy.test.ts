@@ -512,4 +512,34 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         }
       }),
   );
+
+  it.effect(
+    "ignores retired secretProviders policy entries and strips legacy secret references instead of refusing startup",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: {
+              secretProviders: {
+                value: {
+                  corp: { kind: "bitwarden", label: "Corp" },
+                },
+                locked: true,
+              },
+              "cloudSpeechCredentials.openai": {
+                value: { provider: "corp", reference: "bw://1111/password" },
+                locked: true,
+              },
+              responseStreamingMode: {
+                value: "turn",
+                locked: true,
+              },
+            },
+          }),
+        );
+        assert.deepEqual(policy.summary?.lockedSettings, ["responseStreamingMode"]);
+      }),
+  );
 });

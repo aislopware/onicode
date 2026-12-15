@@ -111,7 +111,6 @@ export const makeDiscovery = Effect.gen(function* () {
     installHint: cliDiscovery.installHint,
     probe: (cwd: string) =>
       credentials.cliEnv(AUTH_HOST).pipe(
-        Effect.result,
         Effect.flatMap((env) =>
           probeSourceControlProvider({
             cwd,
@@ -120,23 +119,10 @@ export const makeDiscovery = Effect.gen(function* () {
               run: (input) =>
                 process.run({
                   ...input,
-                  env: { ...input.env, ...(Result.isSuccess(env) ? env.success : {}) },
+                  env: { ...input.env, ...env },
                 }),
             },
-          }).pipe(
-            Effect.map((item) =>
-              Result.isSuccess(env)
-                ? item
-                : {
-                    ...item,
-                    auth: providerAuth({
-                      status: "unauthenticated",
-                      host: AUTH_HOST,
-                      detail: env.failure.message,
-                    }),
-                  },
-            ),
-          ),
+          }),
         ),
       ),
     refineUnknownRemote: () => Effect.succeed(null),

@@ -184,6 +184,7 @@ import Migration0165 from "./Migrations/165_RestoreScheduledSessionRuns.ts";
 import Migration0166 from "./Migrations/166_CodeModeCallsThreadBlobsIndex.ts";
 import Migration0167 from "./Migrations/167_EffectClaimIndex.ts";
 import Migration0168 from "./Migrations/168_SecretRequestLeases.ts";
+import Migration0169 from "./Migrations/169_DropLegacyPluginSecretReferences.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -355,6 +356,7 @@ const migrationEntries = [
   [166, "CodeModeCallsThreadBlobsIndex", Migration0166],
   [167, "EffectClaimIndex", Migration0167],
   [168, "SecretRequestLeases", Migration0168],
+  [169, "DropLegacyPluginSecretReferences", Migration0169],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

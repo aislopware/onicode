@@ -47,7 +47,6 @@ import {
   profileSyncStatusesAtom,
 } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
-import { offersSecretProviderLifecycle } from "../../state/secretProviders";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -775,7 +774,8 @@ function EnvironmentSyncSection(props: {
       .filter((project) => project.environmentId === environmentId)
       .map((project) => [project.id, project]),
   );
-  const offersVaults = offersSecretProviderLifecycle(environment.serverConfig);
+  const offersSecretBroker =
+    environment.serverConfig?.environment.capabilities.secretBroker === true;
 
   return (
     <View className="gap-5">
@@ -978,12 +978,12 @@ function EnvironmentSyncSection(props: {
             onPress={() => navigation.navigate("SettingsSyncAttention", { environmentId })}
           />
         </View>
-        {offersVaults ? (
+        {offersSecretBroker ? (
           <View className="border-t border-border-subtle">
             <ListRow
               icon={{ ios: "lock", android: "lock" }}
-              label={gt`Secret providers`}
-              description={gt`Unlock Bitwarden or inspect vault status on ${{ machine: environment.label }}.`}
+              label={gt`Secrets`}
+              description={gt`Manage Bitwarden broker and active leases on ${{ machine: environment.label }}.`}
               onPress={() => navigation.navigate("SettingsSecretProviders", { environmentId })}
             />
           </View>

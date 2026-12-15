@@ -1,4 +1,3 @@
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
@@ -230,7 +229,6 @@ import * as TriageService from "./triage/TriageService.ts";
 import * as TextGenerators from "./textGeneration/TextGenerators.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
-import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as ServerConfigModule from "./config.ts";
 import * as Keybindings from "./keybindings.ts";
 import { USAGE_LIMITS_COMMAND } from "@onicode/shared/usageLimits";
@@ -1680,7 +1678,6 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
     alertsOnInput: Effect.succeed(false),
   }),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
-  Layer.mock(SecretCheck.SecretCheck)({}),
   Layer.mock(WorkspacePaths.WorkspacePaths)({}),
   Layer.mock(TraceDiagnostics.TraceDiagnostics)({}),
   Layer.mock(TriageService.TriageService)({}),
@@ -1758,7 +1755,6 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Workflows.layerDisabled,
   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
-  Layer.mock(SecretResolver.SecretResolver)({}),
   Layer.mock(ServerLifecycleEvents.ServerLifecycleEvents)({}),
   Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({}),
   Layer.mock(ServerSelfUpdate.ServerSelfUpdate)({}),
@@ -2070,7 +2066,7 @@ it.effect.each([
             },
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
-            { secretReferences: true },
+            {},
           ).pipe(Layer.provide(configRpcServices)),
         ),
       );
@@ -2123,7 +2119,7 @@ it.effect.each([
         command: "terminal.split",
       });
       const expectedSettings = [duringDiscovery, latestSettings].map((value) =>
-        ServerSettings.redactServerSettingsForClient(value, { secretReferences: true }),
+        ServerSettings.redactServerSettingsForClient(value),
       );
       const expectedKeybindings = omitKeybindings
         ? []
@@ -2154,7 +2150,7 @@ it.effect.each([
         assert.deepEqual(resolved.config.remoteOpenTargets, targets);
         assert.deepEqual(
           resolved.config.settings,
-          ServerSettings.redactServerSettingsForClient(latestSettings, { secretReferences: true }),
+          ServerSettings.redactServerSettingsForClient(latestSettings),
         );
         assert.deepEqual(resolved.config.keybindings, latestKeybindings.keybindings);
         yield* acknowledge;
@@ -2169,9 +2165,7 @@ it.effect.each([
           assert.deepEqual(resolved.config.directEndpoints, endpoints);
           assert.deepEqual(
             resolved.config.settings,
-            ServerSettings.redactServerSettingsForClient(latestSettings, {
-              secretReferences: true,
-            }),
+            ServerSettings.redactServerSettingsForClient(latestSettings),
           );
           assert.deepEqual(resolved.config.keybindings, latestKeybindings.keybindings);
           yield* acknowledge;
@@ -2290,7 +2284,7 @@ it.effect(
             },
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
-            { secretReferences: true },
+            {},
           ).pipe(Layer.provide(configRpcServices)),
         ),
       );
@@ -2425,7 +2419,7 @@ it.effect("a scratch folder whose Git check recovers after the snapshot reaches 
           },
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
-          { secretReferences: true },
+          {},
         ).pipe(Layer.provide(configRpcServices)),
       ),
     );
@@ -2496,7 +2490,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
           },
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
-          { secretReferences: true },
+          {},
         ).pipe(
           Layer.merge(RpcAuthorization.layer([AuthAccessReadScope])),
           Layer.provide(
@@ -2696,7 +2690,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
           },
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
-          { secretReferences: true },
+          {},
         ).pipe(Layer.provide(configRpcServices)),
       ),
     );
@@ -3068,7 +3062,7 @@ it.effect("a watch started from a client is seeded from a fresh CI read, not the
           },
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
-          { secretReferences: true },
+          {},
         ).pipe(
           Layer.provide(services),
           Layer.merge(RpcAuthorization.layer([AuthOrchestrationOperateScope])),
@@ -3276,7 +3270,7 @@ it.effect(
             },
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
-            { secretReferences: true },
+            {},
           ).pipe(Layer.provide(configRpcServices)),
         ),
       );
@@ -3473,7 +3467,7 @@ it.effect(
               },
               browser,
               () => Effect.void,
-              { secretReferences: true },
+              {},
             ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
           ),
         );
@@ -3562,7 +3556,7 @@ it.effect(
               },
               browser,
               () => Effect.void,
-              { secretReferences: true },
+              {},
             ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
           ),
         );
@@ -3645,7 +3639,7 @@ it.effect("a git action that fails partway still refreshes the repository status
           },
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
-          { secretReferences: true },
+          {},
         ).pipe(
           Layer.provide(services),
           Layer.merge(RpcAuthorization.layer([AuthSourceControlWriteScope])),
@@ -3717,7 +3711,7 @@ it.effect(
             },
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
-            { secretReferences: true },
+            {},
           ).pipe(
             Layer.provide(services),
             Layer.merge(RpcAuthorization.layer([AuthSourceControlWriteScope])),
@@ -4950,7 +4944,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
           },
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
-          { secretReferences: true },
+          {},
         ).pipe(
           Layer.provide(services),
           Layer.merge(
@@ -5131,7 +5125,7 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
         },
         yield* ServerBrowser.ServerBrowser,
         () => Effect.void,
-        { secretReferences: true },
+        {},
       ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
     ),
   );
@@ -5198,7 +5192,7 @@ const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* 
         },
         yield* ServerBrowser.ServerBrowser,
         () => Effect.void,
-        { secretReferences: true },
+        {},
       ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
     ),
   );
@@ -5429,7 +5423,7 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
         },
         yield* ServerBrowser.ServerBrowser,
         () => Effect.void,
-        { secretReferences: true },
+        {},
       ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
     ),
     Effect.provideService(RpcServer.Protocol, protocol),
@@ -5894,7 +5888,7 @@ it.effect(
             },
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
-            { secretReferences: true },
+            {},
           ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
         ),
       );
@@ -6263,7 +6257,7 @@ it.effect(
             },
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
-            { secretReferences: true },
+            {},
           ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
         ),
       );
@@ -6769,7 +6763,7 @@ it.effect(
             },
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
-            { secretReferences: true },
+            {},
           ).pipe(
             Layer.provide(services),
             Layer.merge(RpcAuthorization.layer([AuthOrchestrationReadScope])),
@@ -7098,7 +7092,7 @@ it.effect(
             },
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
-            { secretReferences: true },
+            {},
           ).pipe(
             Layer.provide(services),
             Layer.merge(RpcAuthorization.layer([AuthOrchestrationReadScope])),
@@ -7216,7 +7210,7 @@ it.effect("vcs.refreshStatus omits the full status payload when omitResult is tr
           },
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
-          { secretReferences: true },
+          {},
         ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
       ),
     );

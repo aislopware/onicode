@@ -1,7 +1,3 @@
-import {
-  requireSettingsSecretLiteral,
-  type SettingsSecretUnresolvedError,
-} from "@onicode/contracts";
 import { normalizeHost } from "@onicode/source-control-core/server/pullRequestUtils";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -68,8 +64,7 @@ export type GitCafeCredentialUnavailableError =
   | GitCafeCliMissingError
   | GitCafeNotSignedInError
   | GitCafeCliFailedError
-  | GitCafeCliTimeoutError
-  | SettingsSecretUnresolvedError;
+  | GitCafeCliTimeoutError;
 
 export class GitCafeCredentials extends Context.Service<
   GitCafeCredentials,
@@ -78,9 +73,7 @@ export class GitCafeCredentials extends Context.Service<
       host: string,
     ) => Effect.Effect<GitCafeCredential, GitCafeCredentialUnavailableError>;
     readonly invalidate: (host: string) => Effect.Effect<void>;
-    readonly cliEnv: (
-      host: string,
-    ) => Effect.Effect<Readonly<Record<string, string>>, SettingsSecretUnresolvedError>;
+    readonly cliEnv: (host: string) => Effect.Effect<Readonly<Record<string, string>>>;
   }
 >()("@onicode/source-control-gitcafe/server/GitCafeCredentials") {}
 
@@ -147,19 +140,16 @@ export const make = Effect.gen(function* () {
   const fromSettings = (host: string) =>
     normalizeHost(host) !== DEFAULT_HOST
       ? Effect.succeed(null)
-      : sourceControlHost.settings.getWithSecrets(GitCafeClient.definition.kind).pipe(
-          Effect.map((settings) => ({
-            token: readSourceControlHostSettings(
-              GitCafeClient.settings,
-              settings.sourceControlHosts[GitCafeClient.definition.kind],
-            ).token,
-            secretProviders: settings.secretProviders,
-          })),
-          Effect.orElseSucceed(() => ({ token: undefined, secretProviders: {} })),
-          Effect.flatMap(({ token, secretProviders }) =>
-            requireSettingsSecretLiteral(token, secretProviders),
+      : sourceControlHost.settings.get.pipe(
+          Effect.map(
+            (settings) =>
+              readSourceControlHostSettings(
+                GitCafeClient.settings,
+                settings.sourceControlHosts[GitCafeClient.definition.kind],
+              ).token,
           ),
-          Effect.map((token) => token || null),
+          Effect.orElseSucceed(() => undefined),
+          Effect.map((token) => token?.trim() || null),
         );
 
   const lookup = Effect.fn("GitCafeCredentials.lookup")(function* (

@@ -12,15 +12,12 @@ import {
   CloudSpeechModel,
   CloudSpeechModelId,
   SettingsSecretValue,
-  isSecretReference,
-  type SecretReference,
   type ServerSettingsError,
   type CloudSpeechKeys,
   type CloudSpeechProvider,
   EnvironmentSpeechTranscriptionResult,
   type SpeechTranscriptionOptions,
 } from "@onicode/contracts";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import { splitReadAloudSpans } from "@onicode/shared/read-aloud";
 import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@onicode/shared/speech";
 import * as Context from "effect/Context";
@@ -36,7 +33,6 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import { isEncodableFormat, MAX_SYNTHESIS_BYTES, streamingMp3Encoder } from "./synthesisAudio.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
@@ -324,7 +320,7 @@ export class CloudSpeech extends Context.Service<
     readonly models: Effect.Effect<ReadonlyArray<CloudSpeechModel>, CloudSpeechError>;
     readonly setKey: (
       provider: CloudSpeechProvider,
-      key: Redacted.Redacted<string> | SecretReference | null,
+      key: Redacted.Redacted<string> | null,
     ) => Effect.Effect<void, ServerSettingsError>;
     readonly transcribe: (
       provider: CloudSpeechProvider,
@@ -339,7 +335,6 @@ export const layer = Layer.effect(
   CloudSpeech,
   Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
-    const resolver = yield* SecretResolver.SecretResolver;
     const http = yield* HttpClient.HttpClient;
     const credentials = settings.getSettings.pipe(
       Effect.map((value) => value.cloudSpeechCredentials),
@@ -349,12 +344,8 @@ export const layer = Layer.effect(
       failure: (reason: "missing-key" | "unreadable-key", cause?: unknown) => E,
     ) {
       if (!source) return yield* Effect.fail(failure("missing-key"));
-      if (isSecretReference(source)) yield* resolver.invalidate([source]);
-      const key = yield* requireSettingsSecret(resolver, source).pipe(
-        Effect.mapError((cause) => failure("unreadable-key", cause)),
-      );
-      if (!isApiKey(key)) return yield* Effect.fail(failure("unreadable-key"));
-      return key;
+      if (!isApiKey(source)) return yield* Effect.fail(failure("unreadable-key"));
+      return source;
     });
     const configured = credentials.pipe(
       Effect.map(({ openai, xai, openrouter, elevenlabs }) => ({
@@ -804,11 +795,11 @@ export const layer = Layer.effect(
       });
     const setKey = Effect.fn("CloudSpeech.setKey")(function* (
       provider: CloudSpeechProvider,
-      key: Redacted.Redacted<string> | SecretReference | null,
+      key: Redacted.Redacted<string> | null,
     ) {
       yield* settings.updateSettings({
         cloudSpeechCredentials: {
-          [provider]: Redacted.isRedacted(key) ? Redacted.value(key) : (key ?? ""),
+          [provider]: key === null ? "" : Redacted.value(key),
         },
       });
     });

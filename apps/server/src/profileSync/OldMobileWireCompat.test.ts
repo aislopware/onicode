@@ -7,8 +7,6 @@ import {
   EnvironmentId,
   EnvironmentThemeId,
   IsoDateTime,
-  IssueTrackerAccountId,
-  IssueTrackerKind,
   McpServerName,
   NonNegativeInt,
   PluginFormat,
@@ -22,21 +20,13 @@ import {
   ProfileSyncClockState,
   ProfileSyncStatus,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RepoBindingBindInput,
   RepoBindingVia,
   type RepositoryIdentity,
-  SecretProviderId,
-  ServerFeatureFlags,
   ServerSettings,
   TrimmedNonEmptyString,
   type EnvironmentTheme,
-  type PluginList,
-  type SecretReference,
 } from "@onicode/contracts";
-import * as BitwardenDriver from "@onicode/secret-provider-bitwarden/server/driver";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -51,26 +41,14 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { themesForClient } from "../environmentTheme.ts";
 import * as InstructionsService from "../instructions/InstructionsService.ts";
-import {
-  redactIssueTrackerConnectionForClient,
-  redactIssueTrackerConnectionListForClient,
-  type IssueTrackerConnectionListWithSecrets,
-  type IssueTrackerConnectionWithSecret,
-} from "../issue/IssueTrackerConnections.ts";
-import { resolveEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
 import { preserveLocalMcpSecretsOnSync } from "../mcpServerSecrets.ts";
 import * as MemoryStore from "../memory/MemoryStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as AgentInstructions from "../persistence/AgentInstructions.ts";
 import * as RepoBindings from "../persistence/RepoBindings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import {
-  redactPluginListForClient,
-  redactPluginSummaryForClient,
-} from "../plugins/PluginService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { redactServerSettingsForClient } from "../serverSettings.ts";
-import { withEchoedSecretReferences } from "../settingsSecrets.ts";
+import { isSecureBrokerSyncTransport } from "../secrets/brokerTransport.ts";
 import { readWsUnlockTransportContext } from "../ws.ts";
 import { generateMemberKeys, type MemberKeyPair, ProfileCrypto } from "./ProfileCrypto.ts";
 import { openProfileLedger, ProfileLedger } from "./ProfileLedger.ts";
@@ -138,41 +116,6 @@ const LegacyPluginSummary = Schema.Struct({
   updatedAt: Schema.String,
 });
 
-const LegacyProviderEnvVariable = Schema.Struct({
-  name: TrimmedNonEmptyString,
-  value: Schema.String,
-  sensitive: Schema.Boolean,
-  valueRedacted: Schema.optionalKey(Schema.Boolean),
-});
-
-const LegacyMcpServerVariable = Schema.Struct({
-  name: TrimmedNonEmptyString,
-  value: Schema.String,
-  sensitive: Schema.Boolean,
-  valueRedacted: Schema.optionalKey(Schema.Boolean),
-});
-
-const LegacyIssueTrackerConnection = Schema.Struct({
-  tracker: IssueTrackerKind,
-  displayName: TrimmedNonEmptyString,
-  host: TrimmedNonEmptyString,
-  scopeNoun: TrimmedNonEmptyString,
-  credential: Schema.Struct({
-    label: TrimmedNonEmptyString,
-    helpUrl: Schema.NullOr(TrimmedNonEmptyString),
-  }),
-  accountId: Schema.optional(IssueTrackerAccountId),
-  connected: Schema.Boolean,
-  account: Schema.NullOr(TrimmedNonEmptyString),
-  detail: Schema.NullOr(TrimmedNonEmptyString),
-  scopes: Schema.Array(
-    Schema.Struct({
-      key: TrimmedNonEmptyString,
-      name: TrimmedNonEmptyString,
-    }),
-  ),
-});
-
 const LegacyMemoryRevisionOp = Schema.Literals([
   "save",
   "update",
@@ -188,10 +131,6 @@ const LegacyMemoryRevision = Schema.Struct({
   at: IsoDateTime,
   title: Schema.String,
   description: Schema.String,
-});
-
-const LegacyServerFeatureFlags = Schema.Struct({
-  secretProviders: Schema.optionalKey(Schema.Boolean),
 });
 
 // Clients on desktop/mobile <= 0.15.0 reject themes with CSS over 20,000 characters.
@@ -237,15 +176,8 @@ const LegacyProfileSyncStatus = Schema.Struct({
 });
 
 const FIXED_ISO = "2026-12-09T00:00:00.000Z";
-const personalVault = SecretProviderId.make("personal");
-const claudeId = ProviderInstanceId.make("claudeAgent");
 const linearMcp = McpServerName.make("linear");
 const sampleProjectId = ProjectId.make("project:wire-compat");
-
-const makeSecretRef = (reference: string): SecretReference => ({
-  provider: personalVault,
-  reference,
-});
 
 const settingsWith = (partial: Partial<ServerSettings>): ServerSettings => ({
   ...DEFAULT_SERVER_SETTINGS,
@@ -329,24 +261,9 @@ const decodeLegacyInstructionsReadResult = Schema.decodeUnknownSync(LegacyInstru
 const decodePluginSourceOption = Schema.decodeUnknownOption(PluginSource);
 const decodeCurrentPluginSummary = Schema.decodeUnknownSync(PluginSummary);
 const decodeLegacyPluginSummary = Schema.decodeUnknownSync(LegacyPluginSummary);
-const decodeLegacyProviderEnvStrict = Schema.decodeUnknownSync(LegacyProviderEnvVariable, {
-  onExcessProperty: "error",
-});
-const decodeLegacyMcpVarStrict = Schema.decodeUnknownSync(LegacyMcpServerVariable, {
-  onExcessProperty: "error",
-});
-const decodeLegacyPluginUserConfigValueStrict = Schema.decodeUnknownSync(
-  LegacyPluginUserConfigValue,
-  { onExcessProperty: "error" },
-);
-const decodeLegacyIssueTrackerStrict = Schema.decodeUnknownSync(LegacyIssueTrackerConnection, {
-  onExcessProperty: "error",
-});
 const decodeLegacyMemoryRevisionStrict = Schema.decodeUnknownSync(LegacyMemoryRevision, {
   onExcessProperty: "error",
 });
-const decodeServerFeatureFlags = Schema.decodeUnknownSync(ServerFeatureFlags);
-const decodeLegacyServerFeatureFlags = Schema.decodeUnknownSync(LegacyServerFeatureFlags);
 const decodeLegacyEnvironmentTheme = Schema.decodeUnknownSync(LegacyEnvironmentTheme);
 const decodeLegacyRepoBindingVia = Schema.decodeEffect(LegacyRepoBindingVia);
 const encodeProfileSyncStatus = Schema.encodeEffect(ProfileSyncStatus);
@@ -478,91 +395,7 @@ describe("Old-Mobile Wire-Compatibility Matrix (8 frozen shapes)", () => {
     assert.notProperty(legacyDecoded, "shareWithMachines");
   });
 
-  it("3. redacts providerInstances[].environment SecretReferences for legacy clients and preserves them on echo", () => {
-    const tokenRef = makeSecretRef("bw://11111111-1111-4111-8111-111111111111/password");
-    const saved = settingsWith({
-      providerInstances: {
-        [claudeId]: {
-          driver: ProviderDriverKind.make("claudeAgent"),
-          environment: [
-            { name: "ANTHROPIC_API_KEY", value: tokenRef, sensitive: true },
-            { name: "ANTHROPIC_BASE_URL", value: "https://api.anthropic.com", sensitive: false },
-          ],
-        },
-      },
-    });
-
-    const forLegacy = redactServerSettingsForClient(saved, {
-      secretReferences: false,
-      mcpSecretReferences: false,
-    });
-    const envList = forLegacy.providerInstances[claudeId]?.environment ?? [];
-    assert.strictEqual(envList.length, 2);
-    for (const variable of envList) {
-      const decoded = decodeLegacyProviderEnvStrict(variable);
-      assert.isString(decoded.value);
-    }
-    assert.deepStrictEqual(envList[0], {
-      name: "ANTHROPIC_API_KEY",
-      value: "",
-      sensitive: true,
-      valueRedacted: true,
-    });
-
-    // Legacy client echoes the redacted form back on an unrelated save: SecretReference stays intact.
-    const afterEcho = withEchoedSecretReferences(saved, forLegacy);
-    assert.deepStrictEqual(afterEcho.providerInstances[claudeId]?.environment, [
-      { name: "ANTHROPIC_API_KEY", value: tokenRef, sensitive: true },
-      { name: "ANTHROPIC_BASE_URL", value: "https://api.anthropic.com", sensitive: false },
-    ]);
-  });
-
-  it("4. gates MCP SecretReferences on mcpSecretReferences and preserves receiver local secrets on sync", () => {
-    const mcpRef = makeSecretRef("op://Work/Linear/api-key");
-    const savedWithRef = settingsWith({
-      mcpServers: {
-        [linearMcp]: {
-          enabled: true,
-          transport: {
-            type: "http",
-            url: "https://mcp.acme.test/sse",
-            headers: [
-              { name: "Authorization", value: "", sensitive: true, secret: mcpRef },
-              { name: "X-Workspace", value: "acme", sensitive: false },
-            ],
-          },
-        },
-      },
-    });
-
-    const forLegacy = redactServerSettingsForClient(savedWithRef, {
-      secretReferences: true,
-      mcpSecretReferences: false,
-    });
-    const legacyTransport = forLegacy.mcpServers[linearMcp]?.transport;
-    assert.strictEqual(legacyTransport?.type, "http");
-    if (legacyTransport?.type === "http") {
-      for (const header of legacyTransport.headers) {
-        decodeLegacyMcpVarStrict(header);
-      }
-      assert.deepStrictEqual(legacyTransport.headers[0], {
-        name: "Authorization",
-        value: "",
-        sensitive: true,
-        valueRedacted: true,
-      });
-    }
-
-    const forCapable = redactServerSettingsForClient(savedWithRef, {
-      secretReferences: true,
-      mcpSecretReferences: true,
-    });
-    const capableTransport = forCapable.mcpServers[linearMcp]?.transport;
-    assert.strictEqual(capableTransport?.type, "http");
-    if (capableTransport?.type === "http") {
-      assert.deepStrictEqual(capableTransport.headers[0]?.secret, mcpRef);
-    }
-
+  it("3. preserves receiver local MCP secrets on sync only when destination URL matches", () => {
     // Receiver with a local stored secret keeps it when synced empty sensitive slot hits same endpoint.
     const receiverCurrent = settingsWith({
       mcpServers: {
@@ -613,104 +446,8 @@ describe("Old-Mobile Wire-Compatibility Matrix (8 frozen shapes)", () => {
     }
   });
 
-  it("5. gates plugin userConfig SecretReferences on pluginSecretReferences", () => {
-    const apiSecret = makeSecretRef("op://Work/AcmePlugin/token");
-    const summary: PluginSummary = {
-      id: PluginId.make("acme-plugin"),
-      name: "Acme Plugin",
-      format: "claude",
-      source: { type: "local", path: "/home/user/.onicode/userdata/plugins/installed/acme/1" },
-      enabled: true,
-      surfaces: {
-        skills: [],
-        commands: [],
-        agents: [],
-        hooks: null,
-        mcpServers: [],
-        rules: [],
-        lspServers: [],
-        outputStyles: [],
-        monitors: [],
-        bin: [],
-      },
-      mcpServerNames: [],
-      executables: [],
-      userConfigFields: [
-        {
-          key: "apiToken",
-          title: "API Token",
-          type: "string",
-          sensitive: true,
-          required: true,
-        },
-      ],
-      userConfig: {
-        apiToken: { stored: true, secret: apiSecret },
-        region: "eu-west",
-      },
-      missingConfig: [],
-      warnings: [],
-      installedAt: FIXED_ISO,
-      updatedAt: FIXED_ISO,
-    };
-    const list: PluginList = { plugins: [summary] };
-
-    const legacyList = redactPluginListForClient(list, false);
-    const legacySummary = redactPluginSummaryForClient(summary, false);
-    assert.deepStrictEqual(legacySummary.userConfig.apiToken, { stored: true });
-    assert.deepStrictEqual(legacyList.plugins[0]?.userConfig.apiToken, { stored: true });
-    // Strict decode on the nested value guarantees no `secret` field leaks to old mobile.
-    decodeLegacyPluginUserConfigValueStrict(legacySummary.userConfig.apiToken);
-    decodeLegacyPluginSummary(legacySummary);
-
-    const capableSummary = redactPluginSummaryForClient(summary, true);
-    assert.deepStrictEqual(capableSummary.userConfig.apiToken, { stored: true, secret: apiSecret });
-  });
-
-  it("6. gates Issue Tracker SecretReferences on issueTrackerSecretReferences", () => {
-    const trackerSecret = makeSecretRef("bw://22222222-2222-4222-8222-222222222222/password");
-    const connection: IssueTrackerConnectionWithSecret = {
-      tracker: IssueTrackerKind.make("linear"),
-      displayName: "Linear",
-      host: "linear.app",
-      scopeNoun: "team",
-      credential: {
-        label: "Personal API key",
-        helpUrl: "https://linear.app/settings/api",
-      },
-      accountId: IssueTrackerAccountId.make("acme-team"),
-      connected: true,
-      account: "user@acme.test",
-      detail: null,
-      scopes: [{ key: "ENG", name: "Engineering" }],
-      secret: trackerSecret,
-    };
-    const list: IssueTrackerConnectionListWithSecrets = {
-      trackers: [connection],
-      accounts: [connection],
-      bindings: {},
-    };
-
-    const legacyConnection = redactIssueTrackerConnectionForClient(connection, {
-      issueTrackerSecretReferences: false,
-    });
-    assert.notProperty(legacyConnection, "secret");
-    decodeLegacyIssueTrackerStrict(legacyConnection);
-
-    const legacyList = redactIssueTrackerConnectionListForClient(list, {
-      issueTrackerSecretReferences: false,
-    });
-    assert.notProperty(legacyList.trackers[0], "secret");
-    assert.notProperty(legacyList.accounts?.[0], "secret");
-
-    const capableConnection = redactIssueTrackerConnectionForClient(connection, {
-      issueTrackerSecretReferences: true,
-    });
-    assert.deepStrictEqual(capableConnection.secret, trackerSecret);
-  });
-
   it.effect(
-    "7. keeps MemoryStore loser revisions at op='update', featureFlags.secretProviders=true, and legacy theme CSS <= 20 KB",
+    "4. keeps MemoryStore loser revisions at op='update' and legacy theme CSS <= 20 KB",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -754,14 +491,6 @@ describe("Old-Mobile Wire-Compatibility Matrix (8 frozen shapes)", () => {
         assert.strictEqual(revisions.length, 1);
         const decodedRev = decodeLegacyMemoryRevisionStrict(revisions[0]);
         assert.strictEqual(decodedRev.op, "update");
-
-        // Server config featureFlags always keeps secretProviders: true for older clients.
-        const currentFlags = decodeServerFeatureFlags({
-          secretProviders: true,
-          tanstackSource: false,
-        });
-        const legacyFlags = decodeLegacyServerFeatureFlags(currentFlags);
-        assert.strictEqual(legacyFlags.secretProviders, true);
 
         // Theme CSS over 20 KB is stripped for legacy clients (<= 0.15.0) while short CSS stays.
         const shortTheme: EnvironmentTheme = {
@@ -860,67 +589,36 @@ describe("Old-Mobile Wire-Compatibility Matrix (8 frozen shapes)", () => {
       }),
   );
 
-  it.effect(
-    "9. refuses plaintext LAN Bitwarden authenticate/unlock and resolves MCP SecretReferences at runtime",
-    () =>
-      Effect.gen(function* () {
-        const authErr = yield* BitwardenDriver.assertSecureBitwardenUnlockTransport({
-          isLoopback: false,
-          isTls: false,
-          isTailscale: false,
-          providerId: "bw-1",
-          operation: "authenticate",
-        }).pipe(Effect.flip);
-        assert.strictEqual(authErr.reason, "insecure_transport");
-        assert.strictEqual(authErr.operation, "authenticate");
-
-        const unlockErr = yield* BitwardenDriver.assertSecureBitwardenUnlockTransport({
-          isLoopback: false,
-          isTls: false,
-          isTailscale: false,
-          providerId: "bw-1",
-          operation: "unlock",
-        }).pipe(Effect.flip);
-        assert.strictEqual(unlockErr.reason, "insecure_transport");
-        assert.strictEqual(unlockErr.operation, "unlock");
-
-        const provider = SecretProviderId.make("bw_work");
-        const resolver = SecretResolver.SecretResolver.of({
-          read: (refs) =>
-            Effect.succeed(
-              refs.map((r) => (r.reference === "bw://item/api" ? "secret-token-123" : undefined)),
-            ),
-          invalidate: () => Effect.void,
-          label: () => Effect.succeed("Bitwarden"),
-        });
-        const resolved = yield* resolveEnvironmentReferences(
-          [
-            {
-              name: "linear",
-              transport: {
-                type: "http",
-                url: "https://mcp.linear.app/mcp",
-                headers: [
-                  {
-                    name: "Authorization",
-                    value: "",
-                    sensitive: true,
-                    secret: { provider, reference: "bw://item/api" },
-                  },
-                ],
-              },
-            },
-          ],
-          Option.none(),
-        ).pipe(Effect.provideService(SecretResolver.SecretResolver, resolver));
-        assert.deepStrictEqual(resolved.leftOut, []);
-        const transport = resolved.servers[0]?.transport;
-        assert.strictEqual(transport?.type, "http");
-        if (transport?.type === "http") {
-          assert.strictEqual(transport.headers[0]?.value, "secret-token-123");
-        }
+  it("9. refuses plaintext LAN broker approver sync transport", () => {
+    assert.isFalse(
+      isSecureBrokerSyncTransport({
+        isLoopback: false,
+        isTls: false,
+        isTailscale: false,
       }),
-  );
+    );
+    assert.isTrue(
+      isSecureBrokerSyncTransport({
+        isLoopback: true,
+        isTls: false,
+        isTailscale: false,
+      }),
+    );
+    assert.isTrue(
+      isSecureBrokerSyncTransport({
+        isLoopback: false,
+        isTls: true,
+        isTailscale: false,
+      }),
+    );
+    assert.isTrue(
+      isSecureBrokerSyncTransport({
+        isLoopback: false,
+        isTls: false,
+        isTailscale: true,
+      }),
+    );
+  });
 
   it.effect(
     "10. verifies Tailscale IPv4 CGNAT peers via whois for Bitwarden unlock while blocking unverified CGNAT and LAN",
@@ -969,11 +667,7 @@ describe("Old-Mobile Wire-Compatibility Matrix (8 frozen shapes)", () => {
         );
         assert.strictEqual(whoisQueried, "100.64.1.2:54321");
         assert.isTrue(verifiedCtx.isTailscale);
-        yield* BitwardenDriver.assertSecureBitwardenUnlockTransport({
-          ...verifiedCtx,
-          providerId: "bw-1",
-          operation: "unlock",
-        });
+        assert.isTrue(isSecureBrokerSyncTransport(verifiedCtx));
 
         // Unverified CGNAT peer (whois returns false) -> stays blocked.
         const unverifiedCgnatCtx = yield* readWsUnlockTransportContext(
@@ -988,12 +682,7 @@ describe("Old-Mobile Wire-Compatibility Matrix (8 frozen shapes)", () => {
           { verifyTailnetPeer: () => Effect.succeed(false) },
         );
         assert.isFalse(unverifiedCgnatCtx.isTailscale);
-        const cgnatErr = yield* BitwardenDriver.assertSecureBitwardenUnlockTransport({
-          ...unverifiedCgnatCtx,
-          providerId: "bw-1",
-          operation: "unlock",
-        }).pipe(Effect.flip);
-        assert.strictEqual(cgnatErr.reason, "insecure_transport");
+        assert.isFalse(isSecureBrokerSyncTransport(unverifiedCgnatCtx));
 
         // Plain LAN peer -> stays blocked (never queries whois).
         let lanQueried = false;

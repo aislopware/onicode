@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { SecretProviderId, type EnvironmentId } from "@onicode/contracts";
+import type { EnvironmentId } from "@onicode/contracts";
 
 import { newFarmDeviceHost, planFarmDeviceHostSave } from "./farmDeviceHostsSettings.logic";
 
@@ -43,16 +43,6 @@ describe("Device Farm host settings", () => {
         { environmentId: mbp, hosts: [{ ...expected, token: "<redacted>" }] },
         { environmentId: mini, hosts: [{ ...expected, token: "farm-token" }] },
       ],
-    });
-    const reference = { provider: SecretProviderId.make("homelab"), reference: "farm#token" };
-    expect(
-      planFarmDeviceHostSave(
-        environments,
-        draft,
-        new Map([[mini, { kind: "new", value: reference }]]),
-      ),
-    ).toMatchObject({
-      patches: [{}, { environmentId: mini, hosts: [{ ...expected, token: reference }] }],
     });
   });
 });

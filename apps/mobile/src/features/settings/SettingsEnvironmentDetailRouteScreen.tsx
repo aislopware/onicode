@@ -39,7 +39,6 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
-import { offersSecretProviderLifecycle } from "../../state/secretProviders";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -134,7 +133,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const checkedRelease = release?.fromVersion === version ? release : null;
   const capabilities = config?.environment.capabilities;
   const offersSync = connected && offersProfileSync(config);
-  const offersVaultLifecycle = connected && offersSecretProviderLifecycle(config);
+  const offersSecretBroker = connected && capabilities?.secretBroker === true;
   const syncStatus = useEnvironmentQuery(
     offersSync ? profileSyncEnvironment.status({ environmentId, input: {} }) : null,
   );
@@ -464,7 +463,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     </SettingsSection>
                   </>
                 ) : null}
-                {offersSync || offersVaultLifecycle ? (
+                {offersSync || offersSecretBroker ? (
                   <SettingsSection title={gt`Sync & secrets`}>
                     {offersSync ? (
                       <SettingsActionRow
@@ -496,11 +495,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                         }
                       />
                     ) : null}
-                    {offersVaultLifecycle ? (
+                    {offersSecretBroker ? (
                       <SettingsActionRow
                         icon={{ ios: "lock", android: "lock" }}
-                        label={gt`Secret providers`}
-                        description={gt`Unlock Bitwarden or inspect configured secret vaults.`}
+                        label={gt`Secrets`}
+                        description={gt`Manage Bitwarden zero-exposure broker, leases, and pairing.`}
                         onPress={() =>
                           navigation.navigate("SettingsSecretProviders", { environmentId })
                         }
@@ -567,7 +566,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                           return;
                         const result = await refreshProviders({
                           environmentId,
-                          input: { refreshModels: true, reloadSecrets: true },
+                          input: { refreshModels: true },
                         });
                         if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
                         setNotice(gt`Provider status refreshed.`);

@@ -409,8 +409,8 @@ export function CommandPalette(props: {
       {
         key: "secretProviders",
         kind: "action",
-        title: gt`Secret providers`,
-        searchTerms: ["bitwarden", "1password", "vault", "unlock", "secrets"],
+        title: gt`Secrets`,
+        searchTerms: ["bitwarden", "broker", "vault", "lease", "secrets"],
         run: () => openSettings(navigation, "SettingsSecretProviders"),
       },
       {

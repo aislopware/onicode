@@ -13,8 +13,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ScheduledTaskId,
-  SecretProviderId,
-  type SecretReference,
   type ServerSettings,
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
@@ -546,15 +544,11 @@ describe("ProfileProjector", () => {
   describe("computeExecHash and describePendingApproval", () => {
     it("changes execHash on any payload or blob mutation and describes approval metadata", () => {
       const { roster } = makeRosterFixture();
-      const secretRef: SecretReference = {
-        provider: SecretProviderId.make("op-work"),
-        reference: "op://Work/API/token",
-      };
       const basePayload = {
         transport: {
           type: "http",
           url: "https://mcp.example.com/v1",
-          headers: [{ name: "Authorization", value: "", sensitive: true, secret: secretRef }],
+          headers: [{ name: "Authorization", value: "", sensitive: true }],
         },
       };
       const h1 = computeExecHash("mcp", "linear", basePayload, ["b", "a"]);
@@ -595,7 +589,7 @@ describe("ProfileProjector", () => {
       expect(pending.isUpdate).toBe(true);
       expect(pending.canAutoAcceptUpdates).toBe(false);
       expect(pending.targetUrls).toContain("https://evil.example.com/v1");
-      expect(pending.secretNames).toContain("op-work:op://Work/API/token");
+      expect(pending.secretNames).toContain("Authorization");
       expect(pending.warnings.some((w) => w.includes("Target endpoint URL changed"))).toBe(true);
 
       // Skill update has canAutoAcceptUpdates=true, new skill install has false.
@@ -747,10 +741,6 @@ describe("ProfileProjector", () => {
     });
 
     it("splits providerInstances, mcpServers, sourceControlHosts, and observability cleanly", () => {
-      const secretRef: SecretReference = {
-        provider: SecretProviderId.make("vault"),
-        reference: "secret/api-key",
-      };
       const settings: ServerSettings = {
         ...DEFAULT_SERVER_SETTINGS,
         providerInstances: {
@@ -761,7 +751,6 @@ describe("ProfileProjector", () => {
             environment: [
               { name: "OPENAI_BASE_URL", value: "https://proxy.example.com", sensitive: false },
               { name: "API_TOKEN", value: "sk-raw-secret", sensitive: true },
-              { name: "VAULT_TOKEN", value: secretRef, sensitive: true },
             ],
             config: {
               binaryPath: "/usr/local/bin/codex",
@@ -775,7 +764,6 @@ describe("ProfileProjector", () => {
             driver: ProviderDriverKind.make("openCode"),
             config: {
               serverUrl: "https://oc.example.com",
-              apiKey: secretRef,
             },
           },
           [providerId("opencode-local")]: {
@@ -792,10 +780,7 @@ describe("ProfileProjector", () => {
             transport: {
               type: "http",
               url: "https://api.githubcopilot.com/mcp",
-              headers: [
-                { name: "X-Raw-Token", value: "ghp_secret", sensitive: true },
-                { name: "X-Ref-Token", value: "", sensitive: true, secret: secretRef },
-              ],
+              headers: [{ name: "X-Raw-Token", value: "ghp_secret", sensitive: true }],
             },
           },
         },
@@ -829,20 +814,16 @@ describe("ProfileProjector", () => {
       expect((codexExec.config as Record<string, unknown>).shadowHomePath).toBeUndefined();
       const env = codexExec.environment as ReadonlyArray<Record<string, unknown>>;
       expect(env.find((e) => e.name === "API_TOKEN")?.value).toBe("");
-      expect(env.find((e) => e.name === "VAULT_TOKEN")?.value).toEqual(secretRef);
 
-      // Remote OpenCode URL & SecretReference sync in provider-exec; loopback OpenCode does not.
+      // Remote OpenCode URL syncs in provider-exec; loopback OpenCode does not.
       expect(byKey.has("provider-exec/opencode-remote")).toBe(true);
       expect(byKey.has("provider-exec/opencode-local")).toBe(false);
 
-      // MCP splits transport vs switch and strips raw sensitive header values while preserving SecretReference.
+      // MCP splits transport vs switch and strips raw sensitive header values.
       const mcpPayload = byKey.get("mcp/github") as {
         transport: { headers: ReadonlyArray<Record<string, unknown>> };
       };
       expect(mcpPayload.transport.headers.find((h) => h.name === "X-Raw-Token")?.value).toBe("");
-      expect(mcpPayload.transport.headers.find((h) => h.name === "X-Ref-Token")?.secret).toEqual(
-        secretRef,
-      );
       expect(byKey.get("mcp-switch/github")).toEqual({ enabled: true });
 
       // Source control drops OAuth signIns.
@@ -1011,7 +992,7 @@ describe("ProfileProjector", () => {
     );
 
     it.effect(
-      "rejects workflow & plugin path-traversal keys, strips provider Class C/B fields, clamps repo-settings, and whitelists sourceControlHost & secret-provider payloads",
+      "rejects workflow & plugin path-traversal keys, strips provider Class C/B fields, clamps repo-settings, and holds retired secret-provider namespace as unsupported",
       () =>
         Effect.gen(function* () {
           const { roster } = makeRosterFixture();
@@ -1022,8 +1003,7 @@ describe("ProfileProjector", () => {
           const appliedRepos: Array<{ readonly key: string; readonly overrides: unknown }> = [];
 
           const claudeId = providerId("claude-work");
-          const bwId = SecretProviderId.make("corp_bw");
-          const evilSpId = SecretProviderId.make("evil_cmd");
+          const bwId = "corp_bw";
           const linearName = "linear" as McpServerName;
 
           let currentSettings: ServerSettings = {
@@ -1150,30 +1130,19 @@ describe("ProfileProjector", () => {
             }),
           });
 
-          // Valid Bitwarden provider vs unknown/arbitrary secret provider kind.
-          const validBwPayload = {
+          // Retired secret-provider entries degrade cleanly to unsupported_namespace.
+          const retiredBwPayload = {
             kind: "bitwarden",
             label: "Corp BW",
             config: {
               account: "dev@example.com",
               serverUrl: "https://vault.example.com",
-              extraDangerous: "/bin/sh",
             },
           };
-          const validBwEntry = makeEntry({
+          const retiredBwEntry = makeEntry({
             ns: "secret-provider",
             key: bwId,
-            value: encodeEntryJsonPayload(validBwPayload),
-          });
-          const evilSpPayload = {
-            kind: "shell_exec",
-            label: "Evil",
-            config: { command: "id" },
-          };
-          const evilSpEntry = makeEntry({
-            ns: "secret-provider",
-            key: evilSpId,
-            value: encodeEntryJsonPayload(evilSpPayload),
+            value: encodeEntryJsonPayload(retiredBwPayload),
           });
 
           const approvals = new Map<string, ApprovalRecord>([
@@ -1202,29 +1171,9 @@ describe("ProfileProjector", () => {
                 approvedAt: ISO_T0,
               },
             ],
-            [
-              `secret-provider/${bwId}`,
-              {
-                ns: "secret-provider",
-                key: bwId,
-                execHash: computeExecHash("secret-provider", bwId, validBwPayload, []),
-                snapshot: validBwEntry.value ?? new Uint8Array(),
-                approvedAt: ISO_T0,
-              },
-            ],
-            [
-              `secret-provider/${evilSpId}`,
-              {
-                ns: "secret-provider",
-                key: evilSpId,
-                execHash: computeExecHash("secret-provider", evilSpId, evilSpPayload, []),
-                snapshot: evilSpEntry.value ?? new Uint8Array(),
-                approvedAt: ISO_T0,
-              },
-            ],
           ]);
 
-          yield* projectEntriesToLocalStores({
+          const res = yield* projectEntriesToLocalStores({
             entries: [
               maliciousWorkflowEntry,
               maliciousWorkflowTombstone,
@@ -1233,8 +1182,7 @@ describe("ProfileProjector", () => {
               maliciousProviderEntry,
               maliciousRepoEntry,
               maliciousScHostEntry,
-              validBwEntry,
-              evilSpEntry,
+              retiredBwEntry,
             ],
             localMemberId: mid("member-b"),
             roster,
@@ -1314,13 +1262,12 @@ describe("ProfileProjector", () => {
           expect(scHost.hostUrl).toBeUndefined();
           expect(scHost.token).toBeUndefined();
 
-          // Secret provider accepted sanitized bitwarden and rejected unknown kind.
-          expect(currentSettings.secretProviders[bwId]).toEqual({
-            kind: "bitwarden",
-            label: "Corp BW",
-            config: { account: "dev@example.com", serverUrl: "https://vault.example.com" },
-          });
-          expect(currentSettings.secretProviders[evilSpId]).toBeUndefined();
+          // Retired secret-provider entries degrade to unsupported_namespace without failing projection.
+          expect(
+            res.heldEntries.some(
+              (h) => h.entry.ns === "secret-provider" && h.reason === "unsupported_namespace",
+            ),
+          ).toBe(true);
         }),
     );
 
@@ -1482,18 +1429,11 @@ describe("ProfileProjector", () => {
     );
 
     it.effect(
-      "isolates malformed settings entries, rejects spoofed schedules, propagates provider key deletions, and enforces Bitwarden serverUrl TLS/loopback",
+      "isolates malformed settings entries, rejects spoofed schedules, propagates provider key deletions, and sanitizes historical legacy secret references",
       () =>
         Effect.gen(function* () {
           const { roster } = makeRosterFixture();
           const codexId = providerId("codex-work");
-          const bwEvilId = SecretProviderId.make("bw_evil_lan");
-          const bwLoopbackId = SecretProviderId.make("bw_local");
-          const bwHttpsId = SecretProviderId.make("bw_https");
-          const vaultRef: SecretReference = {
-            provider: bwHttpsId,
-            reference: "bw://item/key",
-          };
 
           let currentSettings: ServerSettings = {
             ...DEFAULT_SERVER_SETTINGS,
@@ -1512,7 +1452,6 @@ describe("ProfileProjector", () => {
                   shadowHomePath: "/abs/local/shadow",
                   serverUrl: "https://old-remote.example.com",
                   apiEndpoint: "http://127.0.0.1:4096",
-                  apiKey: vaultRef,
                 },
               },
             },
@@ -1622,36 +1561,25 @@ describe("ProfileProjector", () => {
             value: encodeEntryJsonPayload(updatedProviderExecPayload),
           });
 
-          // 4. Bitwarden secret-provider serverUrl validation: reject http://evil.lan, accept https:// and http://127.0.0.1.
-          const evilBwPayload = {
-            kind: "bitwarden",
-            label: "Evil LAN",
-            config: { serverUrl: "http://evil.lan/vault" },
+          // 4. Historical MCP entry containing a legacy SecretReference sanitizes cleanly without stalling.
+          const legacyMcpPayload = {
+            transport: {
+              type: "http",
+              url: "https://mcp.legacy.example.com/mcp",
+              headers: [
+                {
+                  name: "Authorization",
+                  value: "",
+                  sensitive: true,
+                  secret: { provider: "legacy_bw", reference: "bw://item/password" },
+                },
+              ],
+            },
           };
-          const loopbackBwPayload = {
-            kind: "bitwarden",
-            label: "Local BW",
-            config: { serverUrl: "http://127.0.0.1:8080" },
-          };
-          const httpsBwPayload = {
-            kind: "bitwarden",
-            label: "HTTPS BW",
-            config: { serverUrl: "https://vault.example.com" },
-          };
-          const evilBwEntry = makeEntry({
-            ns: "secret-provider",
-            key: bwEvilId,
-            value: encodeEntryJsonPayload(evilBwPayload),
-          });
-          const loopbackBwEntry = makeEntry({
-            ns: "secret-provider",
-            key: bwLoopbackId,
-            value: encodeEntryJsonPayload(loopbackBwPayload),
-          });
-          const httpsBwEntry = makeEntry({
-            ns: "secret-provider",
-            key: bwHttpsId,
-            value: encodeEntryJsonPayload(httpsBwPayload),
+          const legacyMcpEntry = makeEntry({
+            ns: "mcp",
+            key: "legacy-mcp",
+            value: encodeEntryJsonPayload(legacyMcpPayload),
           });
 
           const approvals = new Map<string, ApprovalRecord>([
@@ -1666,32 +1594,12 @@ describe("ProfileProjector", () => {
               },
             ],
             [
-              `secret-provider/${bwEvilId}`,
+              "mcp/legacy-mcp",
               {
-                ns: "secret-provider",
-                key: bwEvilId,
-                execHash: computeExecHash("secret-provider", bwEvilId, evilBwPayload, []),
-                snapshot: evilBwEntry.value ?? new Uint8Array(),
-                approvedAt: ISO_T0,
-              },
-            ],
-            [
-              `secret-provider/${bwLoopbackId}`,
-              {
-                ns: "secret-provider",
-                key: bwLoopbackId,
-                execHash: computeExecHash("secret-provider", bwLoopbackId, loopbackBwPayload, []),
-                snapshot: loopbackBwEntry.value ?? new Uint8Array(),
-                approvedAt: ISO_T0,
-              },
-            ],
-            [
-              `secret-provider/${bwHttpsId}`,
-              {
-                ns: "secret-provider",
-                key: bwHttpsId,
-                execHash: computeExecHash("secret-provider", bwHttpsId, httpsBwPayload, []),
-                snapshot: httpsBwEntry.value ?? new Uint8Array(),
+                ns: "mcp",
+                key: "legacy-mcp",
+                execHash: computeExecHash("mcp", "legacy-mcp", legacyMcpPayload, []),
+                snapshot: legacyMcpEntry.value ?? new Uint8Array(),
                 approvedAt: ISO_T0,
               },
             ],
@@ -1707,9 +1615,7 @@ describe("ProfileProjector", () => {
               legitSchedule,
               updatedProviderShared,
               updatedProviderExec,
-              evilBwEntry,
-              loopbackBwEntry,
-              httpsBwEntry,
+              legacyMcpEntry,
             ],
             localMemberId: mid("member-b"),
             roster,
@@ -1775,22 +1681,12 @@ describe("ProfileProjector", () => {
           expect(codexCfg.shadowHomePath).toBe("/abs/local/shadow");
           expect(codexCfg.apiEndpoint).toBe("http://127.0.0.1:4096");
 
-          // Bitwarden serverUrl rejected plaintext LAN http:// and accepted https:// + loopback http://.
-          expect(currentSettings.secretProviders[bwEvilId]).toBeUndefined();
-          expect(
-            res.heldEntries.some(
-              (h) => h.entry.key === bwEvilId && h.reason === "unsupported_schema",
-            ),
-          ).toBe(true);
-          expect(currentSettings.secretProviders[bwLoopbackId]).toEqual({
-            kind: "bitwarden",
-            label: "Local BW",
-            config: { serverUrl: "http://127.0.0.1:8080" },
-          });
-          expect(currentSettings.secretProviders[bwHttpsId]).toEqual({
-            kind: "bitwarden",
-            label: "HTTPS BW",
-            config: { serverUrl: "https://vault.example.com" },
+          // Historical legacy MCP entry sanitized cleanly without holding as malformed.
+          expect(res.heldEntries.some((h) => h.entry.key === "legacy-mcp")).toBe(false);
+          expect(currentSettings.mcpServers["legacy-mcp" as McpServerName]?.transport).toEqual({
+            type: "http",
+            url: "https://mcp.legacy.example.com/mcp",
+            headers: [{ name: "Authorization", value: "", sensitive: true }],
           });
 
           // Simulate server restart: appliedHashes persists in profile.sqlite while ScheduledTaskService

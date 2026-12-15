@@ -6,7 +6,6 @@ import {
   RepositoryMcpServerError,
   SecretBrokerRpcError,
   type SecretBrokerStatusResult,
-  type SecretProviderId,
 } from "@onicode/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -43,8 +42,6 @@ import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import { InstructionsService } from "./instructions/InstructionsService.ts";
 
-import * as BitwardenDriver from "@onicode/secret-provider-bitwarden/server/driver";
-import type { SecretProviderOperationError } from "@onicode/secret-provider-core/server/driver";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -104,16 +101,10 @@ import {
   CLIENT_CAPABILITIES_QUERY_PARAM,
   CLIENT_SETTINGS_SYNC,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
-  ISSUE_TRACKER_SECRET_REFERENCES_CAPABILITY,
-  MCP_SECRET_REFERENCES_CAPABILITY,
-  PLUGIN_SECRET_REFERENCES_CAPABILITY,
   PROFILE_SYNC_CAPABILITY,
   ProfileSyncError,
   type ProfileSyncClientPrefEntry,
   RepoBindingError,
-  SecretProviderLifecycleError,
-  type SecretProviderLifecycleOperation,
-  SETTINGS_SECRET_REFERENCES_CAPABILITY,
   ORCHESTRATION_PROTOCOL_VERSION,
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   OrchestrationV2DispatchCommandError,
@@ -209,6 +200,10 @@ import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
 import { resolveBindRepoScopeKey } from "./profileSync/RepoBindingPolicy.ts";
 import * as ApproverClient from "./secrets/ApproverClient.ts";
 import * as BrokerClient from "./secrets/BrokerClient.ts";
+import {
+  isSecureBrokerSyncTransport,
+  type BrokerSyncTransportContext,
+} from "./secrets/brokerTransport.ts";
 import * as DeferredSecretRequests from "./secrets/DeferredSecretRequests.ts";
 import * as Metrics from "./observability/Metrics.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -273,7 +268,6 @@ import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import { ProviderPoolRouter } from "./provider/ProviderPoolRouter.ts";
-import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AcpRegistrySupport from "@onicode/provider-acp-registry/server/AcpRegistrySupport";
@@ -285,10 +279,8 @@ import * as ServerSelfUpdate from "./service/selfUpdate.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
-import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
@@ -1273,7 +1265,6 @@ const SPLIT_WS_RPC_PREFIXES = [
 const SYNC_WS_RPC_PREFIXES = [
   "profileSync",
   "repoBindings",
-  "secretProviders",
   "instructions",
   "workflows",
   "scheduledTasks",
@@ -1348,12 +1339,10 @@ function hasCompatibleOrchestrationProtocol(url: URL): boolean {
 }
 
 export interface WsClientCapabilities extends ServerSettings.SettingsClient {
-  readonly pluginSecretReferences?: boolean;
-  readonly issueTrackerSecretReferences?: boolean;
   readonly profileSync?: boolean;
 }
 
-const DEFAULT_WS_UNLOCK_TRANSPORT: BitwardenDriver.BitwardenUnlockTransportContext = {
+const DEFAULT_WS_UNLOCK_TRANSPORT: BrokerSyncTransportContext = {
   isLoopback: true,
   isTls: false,
   isTailscale: false,
@@ -1362,11 +1351,7 @@ const DEFAULT_WS_UNLOCK_TRANSPORT: BitwardenDriver.BitwardenUnlockTransportConte
 function readSettingsClient(url: URL): WsClientCapabilities {
   const capabilities = url.searchParams.get(CLIENT_CAPABILITIES_QUERY_PARAM)?.split(",") ?? [];
   return {
-    secretReferences: capabilities.includes(SETTINGS_SECRET_REFERENCES_CAPABILITY),
     httpUsageLimitSources: capabilities.includes(HTTP_USAGE_LIMIT_SOURCES_CAPABILITY),
-    mcpSecretReferences: capabilities.includes(MCP_SECRET_REFERENCES_CAPABILITY),
-    pluginSecretReferences: capabilities.includes(PLUGIN_SECRET_REFERENCES_CAPABILITY),
-    issueTrackerSecretReferences: capabilities.includes(ISSUE_TRACKER_SECRET_REFERENCES_CAPABILITY),
     profileSync: capabilities.includes(PROFILE_SYNC_CAPABILITY),
   };
 }
@@ -1451,7 +1436,7 @@ const resolveWsUnlockTransportSnapshot = Effect.fn("ws.resolveWsUnlockTransportS
         isLoopback: true,
         isTls: false,
         isTailscale: false,
-      } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
+      } satisfies BrokerSyncTransportContext;
     }
 
     const peerIsLoopback = snapshot.peerIp.length > 0 && isLocalLoopbackHost(snapshot.peerIp);
@@ -1461,14 +1446,14 @@ const resolveWsUnlockTransportSnapshot = Effect.fn("ws.resolveWsUnlockTransportS
           isLoopback: true,
           isTls: snapshot.directTls,
           isTailscale: snapshot.sessionIsTailnet,
-        } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
+        } satisfies BrokerSyncTransportContext;
       }
       const serveTailnet = snapshot.tailscaleServeEnabled && isTailnetHost(snapshot.hostname);
       return {
         isLoopback: false,
         isTls: snapshot.directTls,
         isTailscale: snapshot.sessionIsTailnet || serveTailnet || isTailnetHost(snapshot.forwarded),
-      } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
+      } satisfies BrokerSyncTransportContext;
     }
 
     let isTailscale =
@@ -1511,7 +1496,7 @@ const resolveWsUnlockTransportSnapshot = Effect.fn("ws.resolveWsUnlockTransportS
       isLoopback: false,
       isTls: snapshot.directTls,
       isTailscale,
-    } satisfies BitwardenDriver.BitwardenUnlockTransportContext;
+    } satisfies BrokerSyncTransportContext;
   },
 );
 
@@ -2286,8 +2271,8 @@ export const layerWsRpc = (
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: WsClientCapabilities,
   unlockTransport:
-    | BitwardenDriver.BitwardenUnlockTransportContext
-    | Effect.Effect<BitwardenDriver.BitwardenUnlockTransportContext> = DEFAULT_WS_UNLOCK_TRANSPORT,
+    | BrokerSyncTransportContext
+    | Effect.Effect<BrokerSyncTransportContext> = DEFAULT_WS_UNLOCK_TRANSPORT,
   /** Set for a socket from this machine or over Tailscale: its uploads may pass the usual cap. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
 ) =>
@@ -2490,7 +2475,6 @@ export const layerWsRpc = (
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const skillStore = yield* SkillStore;
       const skillFetcher = yield* SkillFetcher;
-      const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
       const tailnet = yield* TailnetAccess.TailnetAccess;
@@ -2521,27 +2505,6 @@ export const layerWsRpc = (
         }
         return repoBindingsOpt.value;
       });
-      const toSecretProviderLifecycleError = (error: SecretProviderOperationError) =>
-        new SecretProviderLifecycleError({
-          providerId: error.providerId,
-          operation: error.operation,
-          reason: error.reason,
-          detail: error.detail,
-        });
-      const unsupportedSecretProviderError = (
-        providerId: string,
-        operation: SecretProviderLifecycleOperation,
-      ) =>
-        new SecretProviderLifecycleError({
-          providerId,
-          operation,
-          reason: "unsupported",
-          detail: `This secret provider does not support ${operation}.`,
-        });
-      const supportsPluginSecretRefs = settingsClient.pluginSecretReferences === true;
-      const issueTrackerClient = {
-        issueTrackerSecretReferences: settingsClient.issueTrackerSecretReferences === true,
-      };
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const directorySearch = yield* DirectorySearch.DirectorySearch;
@@ -2692,9 +2655,9 @@ export const layerWsRpc = (
         ...(state.closureDir !== undefined ? { closureDir: state.closureDir } : {}),
         ...(quarantined ? { quarantined: true } : {}),
       });
-      const cachedUnlockTransportRef = yield* Ref.make<
-        Option.Option<BitwardenDriver.BitwardenUnlockTransportContext>
-      >(Effect.isEffect(unlockTransport) ? Option.none() : Option.some(unlockTransport));
+      const cachedUnlockTransportRef = yield* Ref.make<Option.Option<BrokerSyncTransportContext>>(
+        Effect.isEffect(unlockTransport) ? Option.none() : Option.some(unlockTransport),
+      );
       const unlockTransportLock = yield* Semaphore.make(1);
       const resolveUnlockTransport = Effect.isEffect(unlockTransport)
         ? unlockTransportLock.withPermits(1)(
@@ -2707,25 +2670,6 @@ export const layerWsRpc = (
             }),
           )
         : Effect.succeed(unlockTransport);
-      const assertSecureBitwardenRpcTransport = Effect.fnUntraced(function* (
-        providerId: SecretProviderId,
-        operation: "unlock" | "authenticate",
-      ) {
-        const settingsResult = yield* Effect.result(serverSettings.getSettings);
-        const configured =
-          settingsResult._tag === "Success"
-            ? settingsResult.success.secretProviders[providerId]
-            : undefined;
-        // Fail closed when settings cannot be read or whenever the provider is Bitwarden.
-        if (settingsResult._tag === "Failure" || configured?.kind === "bitwarden") {
-          const resolvedUnlockTransport = yield* resolveUnlockTransport;
-          yield* BitwardenDriver.assertSecureBitwardenUnlockTransport({
-            ...resolvedUnlockTransport,
-            providerId,
-            operation,
-          }).pipe(Effect.mapError(toSecretProviderLifecycleError));
-        }
-      });
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
       yield* Effect.addFinalizer(() =>
@@ -2744,7 +2688,6 @@ export const layerWsRpc = (
       );
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
-      const secretCheck = yield* SecretCheck.SecretCheck;
       const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
       const textGenerators = yield* TextGenerators.TextGenerators;
       const sourceControlRepositories =
@@ -3143,14 +3086,10 @@ export const layerWsRpc = (
           threadFindProgressive: true,
           ...((yield* directorySearch.isAvailable) ? { findDirectories: true } : {}),
           threadFindServerSkills: true,
-          secretProviderSettings: true,
-          secretReferences: true,
-          secretRequestReferences: true,
           ...((yield* pushNotifications.alertsOnInput.pipe(Effect.orElseSucceed(() => false)))
             ? { phoneAlertedOnInput: true }
             : {}),
           featureFlags: {
-            secretProviders: true,
             tanstackSource: featureFlags.tanstackSource,
           },
           ...Option.match(scratchWorkspaceRoot, {
@@ -3274,26 +3213,8 @@ export const layerWsRpc = (
         [WS_METHODS.issuesUpdate]: (input) => issues.update(input),
         [WS_METHODS.issuesSetState]: (input) => issues.setState(input),
         [WS_METHODS.issuesReact]: (input) => issues.react(input),
-        [WS_METHODS.issueTrackersList]: () =>
-          issueTrackers.list.pipe(
-            Effect.map((list) =>
-              IssueTrackerConnections.redactIssueTrackerConnectionListForClient(
-                list,
-                issueTrackerClient,
-              ),
-            ),
-          ),
-        [WS_METHODS.issueTrackersConnect]: (input) =>
-          issueTrackers
-            .connect(input)
-            .pipe(
-              Effect.map((connection) =>
-                IssueTrackerConnections.redactIssueTrackerConnectionForClient(
-                  connection,
-                  issueTrackerClient,
-                ),
-              ),
-            ),
+        [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
+        [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) => {
           const dispatchClientCommand = (client: OrchestrationV2Command) =>
@@ -4170,7 +4091,7 @@ export const layerWsRpc = (
           requireSecretApprover.pipe(Effect.flatMap((approver) => approver.pair(input))),
         [WS_METHODS.secretBrokerApproverSync]: Effect.fnUntraced(function* (input) {
           const resolvedUnlockTransport = yield* resolveUnlockTransport;
-          if (!BitwardenDriver.isSecureBitwardenUnlockTransport(resolvedUnlockTransport)) {
+          if (!isSecureBrokerSyncTransport(resolvedUnlockTransport)) {
             return yield* new SecretBrokerRpcError({
               code: "insecure_transport",
               detail:
@@ -4354,9 +4275,6 @@ export const layerWsRpc = (
                 fresh: input.fresh,
               });
             }
-            if (input.reloadSecrets === true && input.instanceId === undefined) {
-              yield* invalidateSettingsSecrets(secretResolver, serverSettings.getSettings);
-            }
             // Await refresh; RPC scope closure would interrupt a fork before the hub answered.
             if (input.instanceId === undefined) {
               yield* usageLimitSources.refresh;
@@ -4368,11 +4286,9 @@ export const layerWsRpc = (
                   scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
                   fresh: input.fresh === true,
                 })
-              : input.reloadSecrets === true
-                ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
-                : input.instanceId !== undefined
-                  ? providerRegistry.refreshInstance(input.instanceId)
-                  : providerRegistry.refresh();
+              : input.instanceId !== undefined
+                ? providerRegistry.refreshInstance(input.instanceId)
+                : providerRegistry.refresh();
             if (input.refreshModels) {
               const instances = yield* providerInstances.listInstances;
               for (const instance of instances) {
@@ -4504,62 +4420,18 @@ export const layerWsRpc = (
                   : Effect.void,
               ),
             ),
-        [WS_METHODS.pluginsSubscribe]: () =>
-          plugins.changes.pipe(
-            Stream.map((list) =>
-              PluginService.redactPluginListForClient(list, supportsPluginSecretRefs),
-            ),
-          ),
+        [WS_METHODS.pluginsSubscribe]: () => plugins.changes,
         [WS_METHODS.pluginsInspect]: (input) => plugins.inspect(input.source),
-        [WS_METHODS.pluginsInstall]: (input) =>
-          plugins
-            .install(input)
-            .pipe(
-              Effect.map((summary) =>
-                PluginService.redactPluginSummaryForClient(summary, supportsPluginSecretRefs),
-              ),
-            ),
+        [WS_METHODS.pluginsInstall]: (input) => plugins.install(input),
         [WS_METHODS.pluginsCheckUpdate]: (input) => plugins.checkUpdate(input.id),
-        [WS_METHODS.pluginsApplyUpdate]: (input) =>
-          plugins
-            .applyUpdate(input)
-            .pipe(
-              Effect.map((summary) =>
-                PluginService.redactPluginSummaryForClient(summary, supportsPluginSecretRefs),
-              ),
-            ),
-        [WS_METHODS.pluginsSetEnabled]: (input) =>
-          plugins
-            .setEnabled(input)
-            .pipe(
-              Effect.map((summary) =>
-                PluginService.redactPluginSummaryForClient(summary, supportsPluginSecretRefs),
-              ),
-            ),
-        [WS_METHODS.pluginsSetConfig]: (input) =>
-          plugins
-            .setConfig(input)
-            .pipe(
-              Effect.map((summary) =>
-                PluginService.redactPluginSummaryForClient(summary, supportsPluginSecretRefs),
-              ),
-            ),
+        [WS_METHODS.pluginsApplyUpdate]: (input) => plugins.applyUpdate(input),
+        [WS_METHODS.pluginsSetEnabled]: (input) => plugins.setEnabled(input),
+        [WS_METHODS.pluginsSetConfig]: (input) => plugins.setConfig(input),
         [WS_METHODS.pluginsUninstall]: (input) => plugins.uninstall(input.id),
         [WS_METHODS.pluginsDiscardStaging]: (input) => plugins.discardStaging(input.stagingId),
         [WS_METHODS.pluginsImportNative]: (input) =>
-          plugins
-            .importNative(input.nativeId, input.provider)
-            .pipe(
-              Effect.map((summary) =>
-                PluginService.redactPluginSummaryForClient(summary, supportsPluginSecretRefs),
-              ),
-            ),
-        [WS_METHODS.pluginsRescanNative]: () =>
-          plugins.rescanNative.pipe(
-            Effect.map((list) =>
-              PluginService.redactPluginListForClient(list, supportsPluginSecretRefs),
-            ),
-          ),
+          plugins.importNative(input.nativeId, input.provider),
+        [WS_METHODS.pluginsRescanNative]: () => plugins.rescanNative,
         [WS_METHODS.providerUploadFeedback]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(
@@ -5203,52 +5075,6 @@ export const layerWsRpc = (
                   ),
                 ),
               ),
-        [WS_METHODS.secretProvidersStatus]: (input) =>
-          secretResolver.status !== undefined
-            ? secretResolver
-                .status(input.providerId)
-                .pipe(Effect.mapError(toSecretProviderLifecycleError))
-            : Effect.fail(unsupportedSecretProviderError(input.providerId, "status")),
-        [WS_METHODS.secretProvidersAuthenticate]:
-          /* Request instrumentation already owns the span; keep this helper in that context. */
-          Effect.fnUntraced(function* (input) {
-            yield* assertSecureBitwardenRpcTransport(input.providerId, "authenticate");
-            if (secretResolver.authenticate === undefined) {
-              return yield* unsupportedSecretProviderError(input.providerId, "authenticate");
-            }
-            yield* secretResolver
-              .authenticate(input.providerId, {
-                ...(input.clientId !== undefined ? { clientId: input.clientId } : {}),
-                ...(input.clientSecret !== undefined ? { clientSecret: input.clientSecret } : {}),
-              })
-              .pipe(Effect.mapError(toSecretProviderLifecycleError));
-          }),
-        [WS_METHODS.secretProvidersUnlock]:
-          /* Request instrumentation already owns the span; keep this helper in that context. */
-          Effect.fnUntraced(function* (input) {
-            yield* assertSecureBitwardenRpcTransport(input.providerId, "unlock");
-            if (secretResolver.unlock === undefined) {
-              return yield* unsupportedSecretProviderError(input.providerId, "unlock");
-            }
-            yield* secretResolver
-              .unlock(input.providerId, input.masterPassword)
-              .pipe(Effect.mapError(toSecretProviderLifecycleError));
-          }),
-        [WS_METHODS.secretProvidersLock]: (input) =>
-          secretResolver.lock !== undefined
-            ? secretResolver
-                .lock(input.providerId)
-                .pipe(Effect.mapError(toSecretProviderLifecycleError))
-            : Effect.fail(unsupportedSecretProviderError(input.providerId, "lock")),
-        [WS_METHODS.secretProvidersSearchItems]: (input) =>
-          secretResolver.searchItems !== undefined
-            ? secretResolver.searchItems(input.providerId, input.query).pipe(
-                Effect.map((items) => ({
-                  items: items.map((item) => ({ ...item, fields: [...item.fields] })),
-                })),
-                Effect.mapError(toSecretProviderLifecycleError),
-              )
-            : Effect.fail(unsupportedSecretProviderError(input.providerId, "searchItems")),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* ({
@@ -5280,7 +5106,6 @@ export const layerWsRpc = (
               : redacted;
           }),
         [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
-        [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
         [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
           TraceDiagnostics.readTraceDiagnostics({
             traceFilePath: config.serverTracePath,

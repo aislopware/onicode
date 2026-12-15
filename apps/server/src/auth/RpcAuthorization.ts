@@ -3,7 +3,6 @@ import {
   CLIENT_GUARDED_RPC_SCOPES,
   type DeviceListInput,
   clientRpcRequiredScopes,
-  containsSecretReference,
   authScopeRequiredResponse,
   AssetCreateUrlInput,
   AuthAccessReadScope,
@@ -15,7 +14,6 @@ import {
   requiredScopesForServerSettingsUpdate,
   requiredScopesForProjectMutation,
   ProjectMutation,
-  SecretRequestAnswerInput,
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
   AuthEnvironmentMaintainScope,
@@ -353,7 +351,6 @@ const decodeSettingsUpdate = Schema.decodeUnknownSync(Schema.toType(SettingsUpda
 
 const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
 const decodeAssetCreateUrlInput = Schema.decodeUnknownSync(AssetCreateUrlInput);
-const decodeSecretRequestAnswer = Schema.decodeUnknownSync(SecretRequestAnswerInput);
 const decodeProfileSyncApproveInput = Schema.decodeUnknownSync(ProfileSyncApproveInput);
 const decodeProfileSyncRejectApprovalInput = Schema.decodeUnknownSync(
   Schema.Struct({ ns: Schema.String, key: Schema.String }),
@@ -408,23 +405,6 @@ const requiredScopesForRpcCall = (
   }
   if (method === WS_METHODS.serverUpdateSettings) {
     return requiredScopesForServerSettingsUpdate(decodeSettingsUpdate(payload));
-  }
-  // These send the credential they are given to a URL the caller names, as a saved setting would.
-  if (
-    (method === WS_METHODS.deviceFarmIdentity ||
-      method === WS_METHODS.deviceEasAccount ||
-      method === WS_METHODS.serverListTextGeneratorModels) &&
-    containsSecretReference(payload)
-  ) {
-    return [AuthSettingsWriteScope, AuthProvidersManageScope];
-  }
-  // A reference answer has the server read a secret the caller names, as a saved reference does.
-  // Typed values can use any field names, so the answer's type decides, not its shape.
-  if (
-    method === WS_METHODS.secretsAnswerRequest &&
-    decodeSecretRequestAnswer(payload).answer.type === "reference"
-  ) {
-    return [AuthOrchestrationOperateScope, AuthProvidersManageScope];
   }
   if (method === WS_METHODS.projectsMutate) {
     return requiredScopesForProjectMutation(decodeProjectMutation(payload));

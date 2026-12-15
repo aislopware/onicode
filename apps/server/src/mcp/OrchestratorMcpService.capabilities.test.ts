@@ -13,7 +13,6 @@ import {
 import type { ProviderInstance } from "@onicode/provider-core/server/driver";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@onicode/provider-core/server/maintenanceResolver";
 import * as ProviderLatestVersions from "@onicode/provider-core/server/ProviderLatestVersions";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -66,9 +65,7 @@ const layerUnusedMutator = Layer.succeed(
   ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
   {
     reconcile: unused("reconcile"),
-    reloadSecrets: unused("reloadSecrets"),
     rebuildOnHostPathChange: () => Effect.void,
-    applySecret: unused("applySecret"),
   },
 );
 
@@ -258,10 +255,7 @@ describe("OrchestratorMcpService.capabilities refresh", () => {
           ProviderLatestVersions.layer,
           layerTestHttpClient,
         ).pipe(Layer.provideMerge(layerPlatform));
-        const layerSecretBase = SecretResolver.layer({
-          drivers: [],
-          secretProviders: Effect.succeed({}),
-        }).pipe(Layer.provideMerge(ServerSecretStore.layer), Layer.provide(layerInfra));
+        const layerSecretBase = ServerSecretStore.layer.pipe(Layer.provide(layerInfra));
         const layerVcsProcess = VcsProcess.layer.pipe(Layer.provide(layerInfra));
         const layerGit = GitVcsDriver.layer.pipe(
           Layer.provideMerge(layerVcsProcess),

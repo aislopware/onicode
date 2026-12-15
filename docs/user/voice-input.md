@@ -34,9 +34,7 @@ filler-word removal are not available; the dictionary applies only when transcri
 cleanup is on.
 
 For cloud dictation, choose **OpenAI**, **Grok Voice Transcribe**, **OpenRouter**, or **ElevenLabs** via the environment
-you want to use. If it needs a key, enter one and choose **Save and enable**.
-You can also choose a [secret provider](secrets.md) instead of **Value** and enter a
-reference. Unlock the vault on that environment before dictating. Anyone with
+you want to use. If it needs a key, enter one and choose **Save and enable**. Anyone with
 dictation access to the environment can use the key, but only this device opts in.
 If a key is already saved, just confirm the provider. After
 you stop, the environment forwards your recording and any vocabulary hints to

@@ -4,8 +4,6 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  SecretProviderId,
-  SecretProviderKind,
   ServerSettings,
   ServerSettingsPatch,
   type ServerProvider,
@@ -520,28 +518,6 @@ describe("serverSettings helpers", () => {
         projectSettingsOverrides: { [projectId]: null },
       }).projectSettingsOverrides[projectId],
     ).toBeUndefined();
-  });
-
-  it("upserts and removes secretProviders per entry so concurrent edits cannot clobber", () => {
-    const personal = SecretProviderId.make("personal");
-    const work = SecretProviderId.make("work");
-    const onePassword = (label: string, account: string) => ({
-      kind: SecretProviderKind.make("one_password"),
-      label,
-      config: { account },
-    });
-    const current = {
-      ...DEFAULT_SERVER_SETTINGS,
-      secretProviders: { [personal]: onePassword("Personal", "my.1password.com") },
-    };
-
-    const added = applyServerSettingsPatch(current, {
-      secretProviders: { [work]: onePassword("Work", "team.1password.com") },
-    });
-    expect(Object.keys(added.secretProviders)).toEqual([personal, work]);
-
-    const removed = applyServerSettingsPatch(added, { secretProviders: { [personal]: null } });
-    expect(Object.keys(removed.secretProviders)).toEqual([work]);
   });
 
   it("applies a text generator update only while the generator exists", () => {

@@ -1,8 +1,6 @@
 import {
   type EnvironmentId,
-  isSecretReference,
   type ProviderInstanceId,
-  type SecretReference,
   type ServerProvider,
   TextGeneratorConfig,
   type TextGeneratorModel,
@@ -65,7 +63,7 @@ import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
-import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
+import { SecretInput } from "./SecretInput";
 import { clearSearchOnEscape } from "./searchFieldEscape";
 import { useSearchableSetting } from "./settingsSearch";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -315,11 +313,7 @@ function TextGeneratorWizard({
   const [preset, setPreset] = useState(TEXT_GENERATOR_PRESETS[0]!);
   const [baseUrl, setBaseUrl] = useState(existing?.baseUrl ?? preset.baseUrl);
   const [label, setLabel] = useState(existing?.label ?? "");
-  const secretSources = useSecretSources(environmentId);
-  const [keyDraft, setKeyDraft] = useState<string | SecretReference>(
-    isSecretReference(existing?.apiKey) ? existing.apiKey : "",
-  );
-  const [keyValid, setKeyValid] = useState(true);
+  const [keyDraft, setKeyDraft] = useState("");
   const [checking, setChecking] = useState(false);
   const [checkFailure, setCheckError] = useState<Cause.Cause<unknown> | null>(null);
   const checkError = checkFailure && formatEnvironmentQueryError(checkFailure, messages);
@@ -337,8 +331,8 @@ function TextGeneratorWizard({
   }
 
   // A saved literal key arrives redacted; sending the marker back keeps it.
-  const storedKey = typeof existing?.apiKey === "string" ? existing.apiKey : "";
-  const apiKey = typeof keyDraft === "string" ? keyDraft.trim() || storedKey : keyDraft;
+  const storedKey = existing?.apiKey ?? "";
+  const apiKey = keyDraft.trim() || storedKey;
   const kind = existing?.kind ?? preset.kind;
   const config = decodeTextGenerator({
     kind,
@@ -353,7 +347,7 @@ function TextGeneratorWizard({
     existing === null
       ? preset.id === "custom"
       : !["openai", "anthropic", "openrouter"].includes(textGeneratorBrand(existing));
-  const canConnect = keyValid && Option.isSome(config) && (!keyRequired || apiKey !== "");
+  const canConnect = Option.isSome(config) && (!keyRequired || apiKey !== "");
   const name = Option.isSome(config)
     ? textGeneratorDisplayName(config.value, messages)
     : messages(preset.label);
@@ -498,19 +492,16 @@ function TextGeneratorWizard({
                   <Label htmlFor="text-generator-key">
                     {keyRequired ? gt`API key` : gt`API key (optional)`}
                   </Label>
-                  <SecretSourceInput
+                  <SecretInput
                     id="text-generator-key"
                     aria-label={gt`API key`}
                     value={keyDraft}
                     configured={storedKey !== ""}
-                    sources={secretSources}
                     onChange={(event) => {
                       setKeyDraft(event.target.value);
                       setCheckError(null);
                     }}
-                    onSecretChange={(secret) => setKeyDraft(secret ?? "")}
                     autoFocus={existing === null && preset.id !== "custom"}
-                    onValidityChange={setKeyValid}
                   />
                 </div>
                 <div className="grid gap-1.5">

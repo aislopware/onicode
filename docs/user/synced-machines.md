@@ -5,7 +5,7 @@ laptop, a desktop workstation, and an always-on server) without any Onicode clou
 is optional: machines that do not join a profile keep working standalone.
 
 Your phone does not run its own sync replica, but the mobile app lets you manage synced machines,
-approve incoming items, sign providers in on a remote host, unlock Bitwarden, and revoke a lost
+approve incoming items, sign providers in on a remote host, approve Bitwarden secret leases, and revoke a lost
 laptop from anywhere.
 
 ## What syncs, what asks first, and what stays local
@@ -37,8 +37,8 @@ Synced machines separates safe configuration from anything that can run code or 
   Incoming items stay inactive and appear under **Needs attention** on each receiving machine until
   you review and approve them locally. When an approved item changes, the previously approved
   version keeps running until you approve the update.
-- **Stays on one machine:** Claude CLI OS Keychain sign-ins, secret vault master passwords (such as
-  Bitwarden unlock sessions), whether each provider is enabled on that machine, **Default permission
+- **Stays on one machine:** Claude CLI OS Keychain sign-ins, Zero-Exposure Bitwarden Broker keys,
+  paired approvers, and leases, whether each provider is enabled on that machine, **Default permission
   mode**, host capability switches (browser, device, and computer access), local paths and worktree
   directories, local instructions (**This machine** and **This checkout**), repository `.mcp.json`
   trust approvals, and mobile app preferences.
@@ -126,8 +126,9 @@ any remaining machine or from your phone and remove it from the profile:
 - Removing a machine signs out its sessions and peer links across your connected servers and
   rotates relay encryption keys so future updates cannot be read by it.
 - If you use an Encrypted Relay, also rotate the S3 credentials (or revoke the lost device's access
-  to the shared folder) so the lost device cannot delete or disrupt stored relay objects. Rotate
-  any Bitwarden API key and provider sign-ins that were active on the lost machine as well.
+  to the shared folder) so the lost device cannot delete or disrupt stored relay objects. Revoke any
+  Bitwarden broker approvers/leases and rotate provider sign-ins that were active on the lost machine
+  as well.
 
 To stop syncing a healthy machine without removing it from the fleet's history or wiping its setup,
 use **Leave profile**. That machine keeps its effective settings as a standalone setup and stops

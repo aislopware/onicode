@@ -6,7 +6,7 @@ import {
   type ProviderConsumeResetCreditResult,
   type ProviderDriverKind,
   type ServerSettings,
-  UsageLimitSourceConfig,
+  type UsageLimitSourceConfig,
   settingsSecretLiteral,
   type UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
@@ -27,9 +27,6 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
-import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
-import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
 import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
@@ -149,22 +146,10 @@ function samePlainValue(left: unknown, right: unknown): boolean {
   return true;
 }
 
-function watchedUsageLimitSettings(
-  settings: Pick<ServerSettings, "usageLimitSources" | "secretProviders">,
-) {
-  const hasEnabledSecretSource = Object.values(settings.usageLimitSources).some(
-    (config) => config.enabled && typeof config.managementKey !== "string",
-  );
+function watchedUsageLimitSettings(settings: Pick<ServerSettings, "usageLimitSources">) {
   return {
     usageLimitSources: settings.usageLimitSources,
-    ...(hasEnabledSecretSource ? { secretProviders: settings.secretProviders } : {}),
   };
-}
-
-function missingManagementKey(config: UsageLimitSourceConfig): string {
-  return typeof config.managementKey === "string"
-    ? "No management key configured."
-    : "Could not read the management key from its secret provider.";
 }
 
 /** @public */
@@ -172,14 +157,7 @@ export const make = Effect.gen(function* () {
   const api = yield* makeCliproxyApi;
   const http = yield* HttpClient.HttpClient;
   const settingsService = yield* Settings.ServerSettingsService;
-  const secrets = yield* SecretResolver.SecretResolver;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
-  const readManagementKey = Effect.fn("UsageLimitSources.readManagementKey")(function* (
-    config: UsageLimitSourceConfig,
-  ) {
-    const resolved = yield* resolveSettingsSecrets(secrets, UsageLimitSourceConfig, config);
-    return settingsSecretLiteral(resolved.managementKey);
-  });
   const stateRef = yield* Ref.make<ReadonlyArray<UsageLimitSourceSnapshot>>([]);
   const changes = yield* Effect.acquireRelease(
     PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>(),
@@ -213,13 +191,10 @@ export const make = Effect.gen(function* () {
         : {}),
       checkedAt,
     } as const;
-    const managementKey = yield* readManagementKey(config);
+    const managementKey = settingsSecretLiteral(config.managementKey);
     if (config.kind === "http") {
       if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) {
         return { ...base, accounts: [], error: "Invalid HTTP quota source URL." };
-      }
-      if (typeof config.managementKey !== "string" && !managementKey) {
-        return { ...base, accounts: [], error: "Could not resolve the quota source token." };
       }
       const request = HttpClientRequest.get(url).pipe(
         HttpClientRequest.setHeader("Accept", "application/json"),
@@ -242,7 +217,7 @@ export const make = Effect.gen(function* () {
         : { ...base, accounts: [], error: "Could not read the HTTP quota source." };
     }
     if (managementKey.length === 0) {
-      return { ...base, accounts: [], error: missingManagementKey(config) };
+      return { ...base, accounts: [], error: "No management key configured." };
     }
     const accounts = yield* api
       .readAccounts({ url: config.url, managementKey })
@@ -300,9 +275,9 @@ export const make = Effect.gen(function* () {
         detail: "The usage limit source is missing or disabled.",
       });
     }
-    const managementKey = yield* readManagementKey(config);
+    const managementKey = settingsSecretLiteral(config.managementKey);
     if (managementKey.length === 0) {
-      return yield* new UsageLimitSourceError({ detail: missingManagementKey(config) });
+      return yield* new UsageLimitSourceError({ detail: "No management key configured." });
     }
     const result = yield* api.consume(
       { url: config.url, managementKey },
@@ -375,9 +350,7 @@ export const make = Effect.gen(function* () {
   } satisfies UsageLimitSources["Service"];
 });
 
-export const layer = Layer.effect(UsageLimitSources, make).pipe(
-  Layer.provide(SecretResolverLayer.layer),
-);
+export const layer = Layer.effect(UsageLimitSources, make);
 
 /** A hub returns a usage limit only when every account it routes the model to is spent. */
 export function hubPoolResetAt(

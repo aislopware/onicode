@@ -119,8 +119,8 @@ export function SyncRemoveMemberSheet({ route }: StaticScreenProps<SyncRemoveMem
     }> = [
       {
         id: "bitwarden",
-        title: gt`Rotate secret vault credentials`,
-        detail: gt`Rotate your Bitwarden API key and master password, or revoke 1Password access on the lost device.`,
+        title: gt`Revoke Bitwarden broker access`,
+        detail: gt`Revoke active secret leases and remove any paired approver keys belonging to the lost device.`,
       },
       {
         id: "providers",
