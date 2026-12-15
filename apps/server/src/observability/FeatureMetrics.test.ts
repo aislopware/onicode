@@ -223,6 +223,8 @@ describe("FeatureMetrics", () => {
         "profile_sync.repo_bind",
         "profile_sync.backfill",
         "profile_sync.coverage",
+        "profile_sync.drift_repaired",
+        "profile_sync.grant_refresh_guard",
         "vault_provider.locked_reads",
         "vault_broker.lifecycle",
         "vault_broker.operation",

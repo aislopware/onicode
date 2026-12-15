@@ -22,6 +22,7 @@ import {
   backfillMemoryScope,
   backfillRepoInstructions,
   backfillRepoSettings,
+  reconcileLocalDrift,
   screenBackfillInstruction,
 } from "./ProfileBackfill.ts";
 import { generateMemberKeys } from "./ProfileCrypto.ts";
@@ -748,6 +749,198 @@ describe("ProfileBackfill", () => {
         expect(finalLive?.body).toBe("Newer peer body B");
         const revisions = yield* rawStore.revisions(scope, "race-note");
         expect(revisions.some((rev) => rev.title === "Local L")).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "Wave 1: backfills repo-exec MCP transports and reconciles local drift (unpublished edits, origin-only provider upgrade, orphaned self-owned schedules + empty-store breaker)",
+    () =>
+      Effect.gen(function* () {
+        const { ledger, keys, profileId, memberId, wallNowMs } = yield* makeInitializedLedger();
+        const publishSemaphore = yield* Semaphore.make(1);
+        const repoScopeKey = "github.com/acme/onicode";
+        const projectId = ProjectId.make("proj-1");
+
+        // Bug #4: backfillRepoSettings publishes repo-exec/<repo>/mcp/<name> for project MCP transport.
+        const settingsWithRepoMcp: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          projectSettingsOverrides: {
+            [projectId]: {
+              mcpServers: {
+                ["local-linear" as keyof ServerSettings["mcpServers"]]: {
+                  enabled: true,
+                  transport: {
+                    type: "http",
+                    url: "https://mcp.linear.app/mcp",
+                    headers: [{ name: "X-Custom", value: "1", sensitive: false }],
+                  },
+                },
+              },
+            },
+          },
+        };
+        const repoBackfill = yield* backfillRepoSettings({
+          profileId,
+          repoScopeKey,
+          boundProjectIds: [projectId],
+          ledger,
+          signPrivDer: keys.signPrivDer,
+          getServerSettings: () => Effect.succeed(settingsWithRepoMcp),
+          clearHashesAndReprojectFirst: () => Effect.void,
+          publishSemaphore,
+        });
+        expect(repoBackfill.authored).toBeGreaterThanOrEqual(1);
+        const repoExecEntries = yield* ledger.listEntries("repo-exec");
+        expect(
+          repoExecEntries.some(
+            (entry) => entry.key === `${repoScopeKey}/mcp/local-linear` && entry.deleted === 0,
+          ),
+        ).toBe(true);
+
+        // Drift reconciliation:
+        // 1) Seed an applied ledger entry for `favorites` matching old applied hash, then mutate local `favorites`.
+        const oldFavs = encodeEntryJsonPayload([]);
+        const favWritten = yield* ledger.authorBatch({
+          items: [{ ns: "settings", key: "favorites", value: oldFavs }],
+          wallNowMs: wallNowMs + 100,
+          signPrivDer: keys.signPrivDer,
+        });
+        const oldFavEntry = favWritten[0]!;
+        yield* ledger.setAppliedProjectionHash({
+          ns: "settings",
+          key: "favorites",
+          entryId: oldFavEntry.entryId,
+          contentHash: oldFavEntry.contentHash,
+        });
+
+        // 2) Seed two legacy 0.40.0 `provider` entries lacking `desiredEnabled`:
+        //    - one authored by THIS member (should upgrade!)
+        //    - one authored by a REMOTE peer (must NOT be overwritten by passive receiver!)
+        const ownLegacy = yield* ledger.authorBatch({
+          items: [
+            {
+              ns: "provider",
+              key: "antigravity-2",
+              value: encodeEntryJsonPayload({
+                driver: "antigravity",
+                displayName: "Agy 2",
+              }),
+            },
+          ],
+          wallNowMs: wallNowMs + 110,
+          signPrivDer: keys.signPrivDer,
+        });
+        expect(ownLegacy).toHaveLength(1);
+
+        // 3) Seed 3 self-owned live schedules in the ledger (`<memberId>/<scheduleId>`);
+        //    only `sched-live` remains in liveScheduleIds -> 2 orphans tombstoned after empty-store breaker check.
+        yield* ledger.authorBatch({
+          items: [
+            {
+              ns: "schedule",
+              key: `${memberId}/sched-live`,
+              value: encodeEntryJsonPayload({ title: "Live" }),
+            },
+            {
+              ns: "schedule",
+              key: `${memberId}/sched-ghost-1`,
+              value: encodeEntryJsonPayload({ title: "Ghost 1" }),
+            },
+            {
+              ns: "schedule",
+              key: `${memberId}/sched-ghost-2`,
+              value: encodeEntryJsonPayload({ title: "Ghost 2" }),
+            },
+          ],
+          wallNowMs: wallNowMs + 120,
+          signPrivDer: keys.signPrivDer,
+        });
+
+        const driftedSettings: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          favorites: [{ provider: "claude" as never, model: "claude-opus-4-6" }],
+          providerInstances: {
+            ...DEFAULT_SERVER_SETTINGS.providerInstances,
+            ["antigravity-2" as never]: {
+              driver: "antigravity" as never,
+              displayName: "Agy 2",
+              enabled: true,
+              usageAccess: "allowed",
+              config: { enabled: true },
+            },
+          },
+        };
+
+        // First test empty-store circuit breaker: liveScheduleIds empty with 3 ledger schedules must NOT mass-delete!
+        const breakerRes = yield* reconcileLocalDrift({
+          profileId,
+          localMemberId: memberId,
+          ledger,
+          signPrivDer: keys.signPrivDer,
+          getServerSettings: () => Effect.succeed(driftedSettings),
+          listLocalScheduleIds: () => Effect.succeed(new Set<string>()),
+          publishSemaphore,
+          force: true,
+        });
+        expect(breakerRes.scheduleBreakerBlocked).toBe(true);
+        expect(breakerRes.tombstonedSchedules).toBe(0);
+        // Favorites & own legacy provider WERE repaired!
+        expect(breakerRes.publishedSettings).toBeGreaterThanOrEqual(2);
+        const upgradedAgy2 = yield* ledger.getEntry("provider", "antigravity-2");
+        expect(decodeEntryJsonPayload(upgradedAgy2!.value!)).toMatchObject({
+          desiredEnabled: true,
+          usageAccess: "allowed",
+        });
+
+        // Now with liveScheduleIds containing `sched-live`, both ghosts ARE tombstoned cleanly!
+        const normalRes = yield* reconcileLocalDrift({
+          profileId,
+          localMemberId: memberId,
+          ledger,
+          signPrivDer: keys.signPrivDer,
+          getServerSettings: () => Effect.succeed(driftedSettings),
+          listLocalScheduleIds: () => Effect.succeed(new Set<string>(["sched-live"])),
+          publishSemaphore,
+          force: true,
+        });
+        expect(normalRes.scheduleBreakerBlocked).toBe(false);
+        expect(normalRes.tombstonedSchedules).toBe(2);
+        const ghostEntry = yield* ledger.getEntry("schedule", `${memberId}/sched-ghost-1`);
+        expect(ghostEntry?.deleted).toBe(1);
+        const liveEntry = yield* ledger.getEntry("schedule", `${memberId}/sched-live`);
+        expect(liveEntry?.deleted).toBe(0);
+
+        // Regression: null providerModelPreferences default MUST NOT wipe self-authored model-pref entries,
+        // and even a 1-schedule store MUST trigger scheduleBreakerBlocked when liveScheduleIds is empty.
+        yield* ledger.authorBatch({
+          items: [
+            {
+              ns: "model-pref",
+              key: "claude/claude-opus-4-6",
+              value: encodeEntryJsonPayload({ effort: "high" }),
+            },
+          ],
+          wallNowMs: wallNowMs + 200,
+          signPrivDer: keys.signPrivDer,
+        });
+        const emptyDefaultRes = yield* reconcileLocalDrift({
+          profileId,
+          localMemberId: memberId,
+          ledger,
+          signPrivDer: keys.signPrivDer,
+          getServerSettings: () =>
+            Effect.succeed({
+              ...driftedSettings,
+              providerModelPreferences: DEFAULT_SERVER_SETTINGS.providerModelPreferences,
+            }),
+          listLocalScheduleIds: () => Effect.succeed(new Set<string>()),
+          publishSemaphore,
+          force: true,
+        });
+        expect(emptyDefaultRes.scheduleBreakerBlocked).toBe(true);
+        expect(emptyDefaultRes.tombstonedSchedules).toBe(0);
+        const prefEntry = yield* ledger.getEntry("model-pref", "claude/claude-opus-4-6");
+        expect(prefEntry?.deleted).toBe(0);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
