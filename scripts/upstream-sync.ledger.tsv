@@ -9402,3 +9402,4 @@ cfa7993974	take	fix(clients): keep one-time task suggestions in the future when 
 2276a5d257	take	Adapted Windows no-desktop reveal check using windowsSystem32Path and Onicode branding
 b7e267074a	take	fix(mobile): show the archived threads title until search opens on Android (#55237)
 39666ad48b	take	Dropped mobile-nitro files; kept withHttpsScheme in pullRequestReferences.ts and classic RN PullRequestMarkdown.tsx
+14bd0d33e4	take	fix(web): side chat browser tabs float over the chat that hosts them (#55300)
