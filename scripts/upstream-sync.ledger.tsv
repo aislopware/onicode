@@ -9741,3 +9741,4 @@ df8cda9094	take	fix(web): refocus terminal find input when the find shortcut is 
 419f4c8070	take	Resolve scheduled worktree strategy in plain folders holding repositories preserving ProfileSync schedule state
 e957cbaef3	skip	Removed T3 Connect Relay infra/relay PlanetScale config
 cd289b9f50	take	fix(web): join Windows file paths with a single separator at the drive root (#56043)
+d3589e5bec	take	perf(web): stop counting notebook source lines at the preview height cap (#56044)
