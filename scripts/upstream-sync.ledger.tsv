@@ -9829,3 +9829,4 @@ d5c2b4a066	take	fix(server): discard late answers to closed workflow questions (
 3896b36e4f	take	Ported Claude background compaction opt-out and docs preserving PR #1173
 246857f089	skip	Already localized on origin/main:LegacyThreadMigrationToast.ts (f3027bd84d2)
 0feb45eb25	take	Ported preview typing focus guard keeping optional pageAnswer outcome param
+275b73d05b	take	Ported CLI fixed-choice answer preserving runId return, --wait tests, and oni_pending_request
