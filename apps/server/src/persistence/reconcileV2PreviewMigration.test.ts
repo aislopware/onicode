@@ -150,6 +150,7 @@ describe("V2 preview upgrade", () => {
         [169, "LimitRecoveryWakeIndex"],
         [170, "PendingHandoffIndex"],
         [171, "ThreadWorktreeLookupIndex"],
+        [172, "IssueThreadIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

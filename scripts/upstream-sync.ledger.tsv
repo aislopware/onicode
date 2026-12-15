@@ -9575,3 +9575,4 @@ e3c46dd671	take	Ported Antigravity parked swarm workers extending AcpOutlivingSu
 658610d428	take	Ported wordsHast looseness perf check preserving expanded reference definition test table
 f5985417e2	take	Ported lazy code-fence check in composerContextReferences preserving bang offset calculation
 c3228aee02	take	fix(web): file picker highlights all-caps Greek file names across final and medial sigma (#55652)
+3e5e2f72f8	take	Ported IssueThreadIndex as Migration 172 preserving lower() and sameWorkspace filtering in linkedThreads.ts
