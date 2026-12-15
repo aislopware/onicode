@@ -9573,3 +9573,4 @@ fdc395d273	take	Ported checkpointing test cleanup onto real SQLite/Git/Story, up
 4e318bdb83	take	perf(server): scan orchestration_events once per stream in CodexUsageHistory.resolve (#55649)
 e3c46dd671	take	Ported Antigravity parked swarm workers extending AcpOutlivingSubagentState while preserving PR #1155 streaming/inheritedStoppedAt/systemHalts/failed/settledClean and payloadField
 658610d428	take	Ported wordsHast looseness perf check preserving expanded reference definition test table
+f5985417e2	take	Ported lazy code-fence check in composerContextReferences preserving bang offset calculation
