@@ -138,8 +138,8 @@ const repositoryKey = (key: string) =>
   sourceControlClients.canonicalRepositoryKey(key.toLowerCase());
 
 /**
- * The repository's projects, open copies first, otherwise in the order given. Callers pass
- * projects most recently active first and open the first, so the user lands where they last worked.
+ * The repository's open projects, in the order given. Callers pass projects most recently active
+ * first and open the first, so the user lands where they last worked.
  */
 export function findPromptLinkProjects<
   P extends {
@@ -149,15 +149,12 @@ export function findPromptLinkProjects<
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
   const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
-  const matches = projects.filter(
+  return projects.filter(
     (project) =>
+      project.archivedAt == null &&
       project.repositoryIdentity != null &&
       keys.has(repositoryKey(repositoryGroupingKeyOf(project.repositoryIdentity))),
   );
-  return [
-    ...matches.filter((project) => project.archivedAt == null),
-    ...matches.filter((project) => project.archivedAt != null),
-  ];
 }
 
 /**
