@@ -9466,3 +9466,4 @@ a981d8f97f	take	fix(shared): mark "exited with code N" command output as failed 
 92a3de5ac9	take	Omitted 22 T3 Connect/Clerk/splash files; extracted only HomeScreen awaitsColumnInsets and WorkspaceRootScreen onLayout launch-splash hold
 dfe224efe0	take	fix(editors): finding Cursor under WSL no longer starts a Cursor Server download (#55459)
 a73330969c	take	Ported workflow questionClaimed signalled_at/question_at fix preserving PubSub.publish
+38c45a64aa	skip	Duplicate of Onicode 132_ActiveShellIndexDelegatedFrom + 162_ThreadTouchIndexes (porting upstream 138 would regress 118 and 162)
