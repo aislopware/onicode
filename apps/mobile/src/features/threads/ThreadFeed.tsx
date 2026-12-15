@@ -5511,9 +5511,13 @@ function ThreadFeedGapControl(props: {
       ? loading
         ? gt`Loading earlier steps…`
         : hiddenCount !== undefined && hiddenCount > 0
-          ? hiddenCount === 1
-            ? gt`Load 1 earlier step in this turn`
-            : gt`Load ${hiddenCount} earlier steps in this turn`
+          ? gt`${plural(
+              { count: hiddenCount },
+              {
+                one: part`Load ${{ count: hiddenCount }} earlier step in this turn`,
+                other: part`Load ${{ count: hiddenCount }} earlier steps in this turn`,
+              },
+            )}`
           : gt`Load earlier steps in this turn`
       : loading
         ? gt`Loading skipped activity…`

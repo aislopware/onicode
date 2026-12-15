@@ -13,6 +13,7 @@
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread auf ", ["machine"]],
   "921d084f1108785b": "Rechner",
+  "d168aa43f84324d6": "Projekt und Basisbranch prüfen",
   "246f4ced8ab2303e": "Basis-Branch fetchen",
   "3086508951da85a5": "Dateien auschecken",
   "fcf990eb937638a9": "Submodule initialisieren",
@@ -7199,6 +7200,8 @@
   "f1a5c9265c6696b0": "Befehl abgelehnt",
   "0e2fac3a29f00795": "Befehl gestoppt",
   "88a050751d858e0e": "Befehl ausgeführt",
+  "dc3f19f67899c72c": "Pull Request geschlossen",
+  "489e57926f7289af": "Pull Request wieder geöffnet",
   "7a9c5b35707022e9": [
     [
       "status",
@@ -7978,7 +7981,8 @@
   "804788512db53b4b": [["target"], " verknüpfen"],
   "3731506899160dae": "Tool-Aufruf",
   "16f96e4020f1904a": "Vorgeschlagener Plan",
-  "91fd96002f12aebc": "Plan aktualisiert",
+  "9d13b8d79d337e93": ["Aufgaben ", ["done"], "/", ["total"], " · ", ["current"]],
+  "3eea9d71e49b0c3f": ["Aufgaben ", ["done"], "/", ["total"]],
   "dcd6d2153897f9d9": "Benutzernachricht",
   "f43267cdde770d6a": "Assistentennachricht",
   "9e04b82c3fc2dbe5": [
@@ -7991,7 +7995,6 @@
       }
     ]
   ],
-  "1b8bff3c6b607a41": [["completed"], "/", ["total"], " abgeschlossen"],
   "765df8cc0e8f9ddd": "Dateiänderung",
   "91c3bfc16eff1f65": "Dateisuche",
   "eb3d2650a8b6632a": "Websuche",
@@ -8040,6 +8043,7 @@
   "a480b18658a30b68": "Link öffnen",
   "3e8600bbd366d3b6": "Link kopieren",
   "fac006738a9bb6b1": "Link teilen",
+  "9fe5d463353fda2c": "Gedanken kopieren",
   "a4551afb9f8ca5db": "Zitieren",
   "a64fc1719e73c34e": "Ab hier vorlesen",
   "121f65863c7ba81c": "Kopieren",
@@ -13175,6 +13179,13 @@
   "982f001ae8ae0e6c": "Dynamische Workflows zur mobilen App hinzufügen",
   "13bd2f6aaa42b18b": "Studio-Mac",
   "21a55baa48b25330": "Workstation",
+  "768276567a03861e": "Erledigen",
+  "a0e3354bdf2fe7d5": "Anheften",
+  "646a8bc95b317f8c": "Thread kopieren",
+  "9d28d58651b90271": "Als ungelesen markieren",
+  "ac0e7f48d9a9bd7e": "Zurückstellen",
+  "a6a0b3a2fd82fcfe": "Ganz wischen",
+  "53e02d9eaab60f5a": "Zweite Taste",
   "a13bc493a12e15a3": "Vorschau",
   "a5a2854d7f3271de": "Zufällig",
   "5ad5aa4104cfe16f": "Mehrere Umgebungen",
@@ -13186,6 +13197,9 @@
   "51b6768e2444e508": "An jeden Thread anpassen",
   "6229a06c98d4204f": "Gleiche Höhe",
   "1ae0f59f32d82ff4": "Auf Standard zurücksetzen",
+  "d3ce7a072d357cf3": "Wischaktionen",
+  "86542df2932ed704": "Ganzes Wischen löst die erste Taste aus. Bei „Zurückstellen“ wählst du eine Uhrzeit.",
+  "a244ed9424fae977": "Wischaktionen zurücksetzen",
   "195f45e34fcbb18e": "Nur Symbol",
   "410063bc7b926619": "Symbol und Name",
   "7d87cf28496f22d7": "Eine Zeile",
@@ -13363,6 +13377,14 @@
   "1c86fec6cd534e04": [["item"], " nach hinten verschieben"],
   "7a9aecbb0df4bf6b": [["item"], " nach ", ["line"], " verschieben"],
   "2c1b72057929c0eb": [["item"], " entfernen"],
+  "dea49c81fa97b424": "Labs-Funktionen sind nicht stabil",
+  "73620f3c287e81a6": "Noch in Arbeit",
+  "0c4be7438a3bdded": "Die Funktionen hier können sich mit jedem Update ändern oder verschwinden.",
+  "7d2f836f6eff012a": "Es kann etwas kaputtgehen",
+  "a5c40a364c408a84": "Manche wirken sich auf deine Threads und Rechner aus, also rechne mit Ecken und Kanten.",
+  "d0a912f64f4ba86f": "Du behältst die Kontrolle",
+  "1e238b283c385d38": "Schalte nur ein, was du ausprobieren möchtest. Du kannst alles hier später wieder ausschalten.",
+  "2d4a87c5a5983b82": "Verstanden",
   "6274c9c302ffafc6": "Seitenleiste",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
@@ -13403,6 +13425,28 @@
   "75aebd806f505fd2": "Das Modell konnte nicht heruntergeladen werden",
   "2a1064967909956d": "Das Modell konnte nicht ausgewählt werden",
   "d3d4ee48c1a1c271": "Der Download konnte nicht abgebrochen werden",
+  "52326d7a70b668ee": [["model"], " löschen?"],
+  "601c3677eaed3bf5": [
+    "Das Modell wird aus ",
+    ["environment"],
+    " entfernt. Ist es verknüpft, bleibt die Originaldatei auf dem Datenträger."
+  ],
+  "2d3af88fb4399ee0": [
+    ["environment"],
+    " verwendet ",
+    ["path"],
+    " nicht mehr. Die Datei bleibt auf der Festplatte."
+  ],
+  "17fa7b92208c0ff6": [
+    "Auf ",
+    ["environment"],
+    " werden ",
+    ["size"],
+    " frei. Um das Modell wieder zu verwenden, muss es erneut heruntergeladen werden."
+  ],
+  "bb69bfede12c1c8b": "Löschen",
+  "61dcc4eb4e4ea337": "Das Modell konnte nicht gelöscht werden",
+  "3a77f85dc1edd82f": [["model"], " löschen"],
   "43585b71a2f6edd2": "Download wird verifiziert…",
   "97e8846a95676d83": [["percent"], " % heruntergeladen · Zum Abbrechen tippen"],
   "ad4b2266be8e33a7": ["Downloadfortschritt von ", ["model"]],
@@ -14548,22 +14592,16 @@
       "v": "v"
     }
   ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " läuft"],
-        "other": [["count"], " laufen"]
-      }
-    ]
-  ],
+  "9f6da3c4955bdd3a": "Nicht begonnen",
+  "9770b9ce883cb4ac": "Übersprungen",
+  "476178b7a6d8f03b": "Fehlgeschlagen",
   "721cb639ea5ceb9c": "Vom Anbieter verwalteter Agent. Seine Arbeit erscheint im Transkript.",
   "80c7d5ba3fa1bc47": "Öffnet den Thread dieses Agenten",
   "1d6d80b2f96bbc4e": [
     "Öffnet eine schreibgeschützte Ansicht des Threads dieses Agenten auf ",
     ["label"]
   ],
+  "108c174a1f6cdac6": "Agenten konnten nicht geladen werden",
   "2a61b633ec5035a5": "Noch keine Agenten",
   "f633934087f0e639": "Angeheftet",
   "ea787f86d6102a07": "Aktiv",
@@ -14752,6 +14790,18 @@
   "e068ab7312d3a55a": "Kontextübergabe ausstehend",
   "6852a074969dc277": "Noch keine Unterhaltung",
   "6b6c65f2ed1d5b86": "Bitte den Agenten, das Repository zu untersuchen, einen Befehl auszuführen oder den aktiven Thread fortzusetzen.",
+  "5ffc4fbf82221159": "Frühere Schritte werden geladen…",
+  "8f0ba2a9006752d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " früheren Schritt in dieser Runde laden"],
+        "other": ["", ["count"], " frühere Schritte in dieser Runde laden"]
+      }
+    ]
+  ],
+  "faf4bed70a8798c5": "Frühere Schritte in dieser Runde laden",
   "0eacc25529bfcee6": "Übersprungene Aktivität wird geladen…",
   "b305d7ec9afe74c5": "Übersprungene Aktivität laden",
   "c00fece8b9e39d92": "Frühere Aktivität wird geladen…",
@@ -14867,6 +14917,8 @@
   "f174b5d3c91658f9": "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
   "a87c05459518cd4a": "Auf diesem Gerät wartet noch eine Nachricht auf den Versand. Sende oder verwirf sie zuerst.",
   "7fa8a4d836b4d075": "Dieser Rechner hat keine verknüpften Rechner. Verknüpfe einen in den Einstellungen der Desktop- oder Web-App.",
+  "3420576fad8b8416": "Agenten schließen",
+  "6f85c9695b17c08a": "Agenten öffnen",
   "195408eb265c7db4": "Dateien schließen",
   "5f0a36b3db7db055": "Dateien öffnen",
   "e24e37b097fc521a": ["In ", ["editor"], " öffnen"],
@@ -14889,22 +14941,18 @@
   "9b51a3499fc09585": "Benutzerdefiniert…",
   "feb74aaaa671c005": "Dieser Zeitpunkt ist bereits vorbei. Wähle einen anderen.",
   "4155b76a259950e4": ["Erledigen (", ["count"], ")"],
-  "768276567a03861e": "Erledigen",
   "6b3182e820b112bf": ["Erledigt aufheben (", ["count"], ")"],
   "9880288bddc83b5a": ["Archivieren (", ["count"], ")"],
   "d49a2e7210b8429e": "Archivieren",
   "09c559484f1464e3": ["Zurückstellen (", ["count"], ")"],
-  "ac0e7f48d9a9bd7e": "Zurückstellen",
   "28fac855eaafbc19": ["Aufwecken (", ["count"], ")"],
   "9a51a5f0242574c1": "Aufwecken",
   "cf2eb95127c7b368": ["Anheften (", ["count"], ")"],
-  "a0e3354bdf2fe7d5": "Anheften",
   "b94750dcbef2bb4d": ["Loslösen (", ["count"], ")"],
   "08a29ac62ed7b44d": "Loslösen",
   "d5c00487eb087c4c": ["Titel neu erzeugen (", ["count"], ")"],
   "d16419640330f989": "Titel neu erzeugen",
   "0dd9c50df357f591": ["Als ungelesen markieren (", ["count"], ")"],
-  "9d28d58651b90271": "Als ungelesen markieren",
   "fc5b2a4b55f5fcc0": ["Löschen (", ["count"], ")"],
   "52bae2226f9ab016": "Löschen",
   "8738fbeb3a1cf5db": [
@@ -15031,7 +15079,6 @@
   "3ed6c4abd72e6b31": ["Nebenchat ", ["title"], " öffnen, Eingabe erforderlich"],
   "45c215da3febd92d": "Nebenchat löschen",
   "0393de22f4c75ab3": "Nebenchats",
-  "915c92ecde05b381": "Ausstehend",
   "89ff0ce41685e2e8": ["Aufgaben einklappen, ", ["done"], " von ", ["total"], " erledigt"],
   "fded5ecafb4a8e2c": ["Aufgaben ausklappen, ", ["done"], " von ", ["total"], " erledigt"],
   "923f23c203c37117": "Aufgaben",
@@ -15316,7 +15363,6 @@
   "56b266bf0bdd0a1c": "Zu Gruppe hinzufügen",
   "675a7f43fe2f3eea": "Umbenennen",
   "be9c6f9e4e9bd781": "In Projekt umwandeln",
-  "646a8bc95b317f8c": "Thread kopieren",
   "90b4f7b247511d54": "Thread-ID kopieren",
   "76381aba1fa60acd": "Versuch erneut, diesen Thread zu kopieren.",
   "b824dc7196e552ef": [["title"], " archivieren"],
@@ -15332,7 +15378,9 @@
   "612d4933262f05d8": "Öffnet den Thread. Nach links wischen zum Erledigen.",
   "b24786c2d168ef2b": "Öffnet den Thread. Nach links wischen für Erledigen und Zurückstellen.",
   "b457763e63509c34": ["Wählen, wann ", ["title"], " zurückgestellt wird"],
+  "21b356f469c39669": "Ungelesen",
   "898d04352debc06e": "Öffnet den Thread",
+  "2e7e31ce49484ffa": ["Öffnet den Thread. Nach links wischen für ", ["actions"], "."],
   "aee6ee218f9a6d73": "Hebt die Auswahl dieses Threads auf.",
   "7e2ae05570ad9a39": "Wählt diesen Thread aus.",
   "79e1c2414afe8ab5": "Wird bei Verbindung gesendet",
@@ -16585,44 +16633,5 @@
   "729aee320c60dae6": "Alle ausblenden",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool-Aufrufe im Chat",
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "dea49c81fa97b424": "Labs-Funktionen sind nicht stabil",
-  "1e238b283c385d38": "Schalte nur ein, was du ausprobieren möchtest. Du kannst alles hier später wieder ausschalten.",
-  "2d4a87c5a5983b82": "Verstanden",
-  "73620f3c287e81a6": "Noch in Arbeit",
-  "0c4be7438a3bdded": "Die Funktionen hier können sich mit jedem Update ändern oder verschwinden.",
-  "7d2f836f6eff012a": "Es kann etwas kaputtgehen",
-  "a5c40a364c408a84": "Manche wirken sich auf deine Threads und Rechner aus, also rechne mit Ecken und Kanten.",
-  "d0a912f64f4ba86f": "Du behältst die Kontrolle",
-  "d168aa43f84324d6": "Projekt und Basisbranch prüfen",
-  "bb69bfede12c1c8b": "Löschen",
-  "52326d7a70b668ee": [["model"], " löschen?"],
-  "601c3677eaed3bf5": [
-    "Das Modell wird aus ",
-    ["environment"],
-    " entfernt. Ist es verknüpft, bleibt die Originaldatei auf dem Datenträger."
-  ],
-  "2d3af88fb4399ee0": [
-    ["environment"],
-    " verwendet ",
-    ["path"],
-    " nicht mehr. Die Datei bleibt auf der Festplatte."
-  ],
-  "17fa7b92208c0ff6": [
-    "Auf ",
-    ["environment"],
-    " werden ",
-    ["size"],
-    " frei. Um das Modell wieder zu verwenden, muss es erneut heruntergeladen werden."
-  ],
-  "3a77f85dc1edd82f": [["model"], " löschen"],
-  "61dcc4eb4e4ea337": "Das Modell konnte nicht gelöscht werden",
-  "9fe5d463353fda2c": "Gedanken kopieren",
-  "a6a0b3a2fd82fcfe": "Ganz wischen",
-  "53e02d9eaab60f5a": "Zweite Taste",
-  "d3ce7a072d357cf3": "Wischaktionen",
-  "86542df2932ed704": "Ganzes Wischen löst die erste Taste aus. Bei „Zurückstellen“ wählst du eine Uhrzeit.",
-  "a244ed9424fae977": "Wischaktionen zurücksetzen",
-  "2e7e31ce49484ffa": ["Öffnet den Thread. Nach links wischen für ", ["actions"], "."],
-  "21b356f469c39669": "Ungelesen"
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
 }

@@ -2,7 +2,7 @@ import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
 import { toastReadAloudError } from "./ReadAloudButton";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import type { SideThreadOpenIntent } from "@onicode/client-runtime/side-thread";
 import {
   historyGapSeamsByRow,
@@ -2012,9 +2012,13 @@ function TimelineHistoryGap({
       ? loading
         ? gt`Loading earlier steps…`
         : hiddenCount !== undefined && hiddenCount > 0
-          ? hiddenCount === 1
-            ? gt`Load 1 earlier step in this turn`
-            : gt`Load ${hiddenCount} earlier steps in this turn`
+          ? gt`${plural(
+              { count: hiddenCount },
+              {
+                one: part`Load ${{ count: hiddenCount }} earlier step in this turn`,
+                other: part`Load ${{ count: hiddenCount }} earlier steps in this turn`,
+              },
+            )}`
           : gt`Load earlier steps in this turn`
       : loading
         ? gt`Loading skipped turns…`

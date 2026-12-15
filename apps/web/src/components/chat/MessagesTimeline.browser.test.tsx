@@ -3173,7 +3173,7 @@ it("copies the full fetched reasoning text when a settled thought has textOmitte
   const toggleButton = await vi.waitFor(() => {
     const btn = Array.from(
       screen.container.querySelectorAll<HTMLElement>('button, [role="button"]'),
-    ).find((el) => el.textContent?.includes("Full fetched trace"));
+    ).find((el) => el.textContent?.includes("Thought for 13s"));
     expect(btn).toBeDefined();
     return btn!;
   });
