@@ -368,13 +368,22 @@ describe("Regressions: Provider turn startup", () => {
       Story.runs(thread, ["completed", "failed"]),
 
       Story.when(Thread.send(thread, "Text only follow-up")),
-      Story.projection(thread, ({ providerThreads }) => {
-        assert.equal(
-          providerThreads[0]?.status,
-          "error",
-          "the follow-up must leave the native thread that holds the rejected input",
+      Story.call(Provider.startTurn, { threadId: thread, text: /Context handoff/ }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.projection(thread, ({ providerThreads, contextHandoffs }) => {
+        assert.include(
+          providerThreads[0]?.nativeThreadRef?.nativeId ?? "",
+          ":fresh:",
+          "the follow-up must leave the native thread that holds the rejected input for a fresh native session",
+        );
+        assert.isAtLeast(
+          contextHandoffs.length,
+          1,
+          "recovering from a rejected native input must create a recovery context handoff",
         );
       }),
+      Story.emit(Provider.turnCompleted(thread)),
     );
   });
 });
