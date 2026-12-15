@@ -43368,5 +43368,8 @@
   "f98a3eced4876b0c": "Loisirs et vie",
   "99787fcc8906b220": "Emoji",
   "9f218771174cc38d": "Monogramme",
-  "414c9ade40857df8": "Numéro"
+  "414c9ade40857df8": "Numéro",
+  "a0a40e4f3b7652dd": ["Entrées du ",["label"]],
+  "6bfbb7478e35f0f6": "dictionnaire",
+  "08af79b31299d04c": [{"i":1,"v":"v"},{"t":"span","i":2,"c":[" via ",{"i":3,"v":"v"}]}]
 }
