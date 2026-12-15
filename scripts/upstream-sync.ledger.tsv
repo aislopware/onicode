@@ -9775,3 +9775,4 @@ aa63ac3d70	take	Consolidated server integration tests preserving PR #966 taskSta
 7908b84ef9	take	fix(web): keybindings search finds commands with no shortcut (#56164)
 93b0187137	take	Preserved Onicode $ lookahead on </?br and block tags in markdownDocument.ts
 eab2c642e1	take	test(web): keybindings search test resolves messages with mSource (#56196)
+95eb69cd04	take	Renumbered WorkflowStepThreadIndex to migration 179 (next_free=180 after origin/main 171-178 merge)
