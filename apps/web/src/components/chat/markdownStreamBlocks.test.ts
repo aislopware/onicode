@@ -114,6 +114,7 @@ describe("splitMarkdownBlocks", () => {
     "a ` b\nUse `<details>` x\n\nbody</details>",
     "## `foo`\n\ntext\n\n## **foo**\n\n[back](#foo-1)",
     '## `foo`\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
+    'See <a id="foo">x</a>\n\n## `foo`\n\n[foo](#foo)',
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
@@ -186,6 +187,15 @@ describe("splitMarkdownBlocks", () => {
     expect(
       splitMarkdownBlocks("Use \\`foo\\` in prose\nand `<details>` here.\n\nNext paragraph."),
     ).toEqual(["Use \\`foo\\` in prose\nand `<details>` here.\n\n", "Next paragraph."]);
+  });
+
+  it("keeps splitting when a later chunk resumes from the last finished block", () => {
+    splitMarkdownBlocks("# One\n\n## Two\n\n");
+    expect(splitMarkdownBlocks("# One\n\n## Two\n\nPara")).toEqual([
+      "# One\n\n",
+      "## Two\n\n",
+      "Para",
+    ]);
   });
 
   it.each([
