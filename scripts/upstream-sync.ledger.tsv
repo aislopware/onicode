@@ -9439,3 +9439,4 @@ ffc7dcabec	take	perf(web): typing no longer re-renders the composer's file, skil
 28218e1b04	take	Ported voice audio recordings dropping 23 mobile-nitro files, preserving ACP corruptedNotes, web browserCanPlayAudio/SpeechSetupStore, Hugeicons AudioWaveformIcon, desktop-only voice-input.md, and 11-locale i18n incl. 2d65ecab1d4b2e9e
 d8639f16f9	skip	Removed mobile-nitro only; classic RN apps/mobile/src/lib/composerContext.ts already implements preserveTrailingFrom
 7ef836ecc9	take	Ported PR watch head-SHA wake revalidation preserving QueuedRunOrder steerWhenReadyRunId guard and restore mask in Orchestrator
+a04b3b470a	take	Ported delegate file return-to-split preserving Onicode returnToThreadAction non-stacking fallback and omitting duplicate useReturnToThread
