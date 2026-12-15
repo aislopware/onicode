@@ -797,9 +797,10 @@ function ThreadDetailBody(
     }
     setGoalCommandPending(false);
   };
+  const onCloseBackground = props.onCloseBackground;
   const tasks = props.selectedThread.pendingBackgroundTasks;
   const pendingBackgroundWork =
-    props.onCloseBackground || backgroundWorkNeedsUserAction(tasks)
+    onCloseBackground || backgroundWorkNeedsUserAction(tasks)
       ? presentPendingBackgroundWork(tasks, messages)
       : null;
   const extensionStatus = props.extensionStatuses?.length
@@ -851,7 +852,7 @@ function ThreadDetailBody(
         .join(", ")}`,
       onOpen: () => {
         Keyboard.dismiss();
-        props.onCloseBackground?.();
+        onCloseBackground?.();
         navigation.navigate("ThreadBackgroundWork", {
           environmentId: props.environmentId,
           threadId: props.selectedThread.id,

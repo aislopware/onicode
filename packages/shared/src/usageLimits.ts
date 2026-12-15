@@ -777,8 +777,21 @@ function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "
 } {
   // Older servers separate the family with a dot. The primary family now omits its name.
   const label = window.label.trim().toLowerCase();
-  const labelGroup = label.match(/^(.+?)(?: · .+| session| weekly)$/)?.[1]?.trim();
-  const idPrefix = window.id.match(/^(.+)-[^-]+$/)?.[1]?.toLowerCase();
+  const dotIndex = label.indexOf(" · ");
+  const labelGroup = (
+    dotIndex > 0 && dotIndex + 3 < label.length
+      ? label.slice(0, dotIndex)
+      : label.endsWith(" session") && label.length > " session".length
+        ? label.slice(0, -" session".length)
+        : label.endsWith(" weekly") && label.length > " weekly".length
+          ? label.slice(0, -" weekly".length)
+          : undefined
+  )?.trim();
+  const lastDash = window.id.lastIndexOf("-");
+  const idPrefix =
+    lastDash > 0 && lastDash < window.id.length - 1
+      ? window.id.slice(0, lastDash).toLowerCase()
+      : undefined;
   const key =
     idPrefix ?? (labelGroup !== "antigravity" ? labelGroup : null) ?? window.id.toLowerCase();
   if (

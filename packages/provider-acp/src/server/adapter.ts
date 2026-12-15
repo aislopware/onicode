@@ -1049,11 +1049,6 @@ export interface AcpAdapterV2Flavor {
     readonly isContinuationTurn: boolean;
   }) => Effect.Effect<AcpPromptSteerDeliveryWatcher>;
   /**
-   * Decline prompt-steers while a permission or user-input request is open so orchestration queues
-   * them cleanly instead of failing the active turn.
-   */
-  readonly declinesSteerWhileWaitingForUser?: boolean;
-  /**
    * Matches an ACP error returned when a prompt-steer raced a permission/question request so the
    * adapter can wait for the request to resolve and retry without failing the turn.
    */
@@ -16996,10 +16991,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
                 if (
                   trackSteer &&
-                  (agentRequests.size > 0 ||
-                    [...(yield* Ref.get(pendingRuntimeRequests)).values()].some(
-                      (pending) => pending.sessionId === context.nativeThreadId,
-                    ))
+                  (agentRequests.size > 0 || (yield* Ref.get(pendingRuntimeRequests)).size > 0)
                 ) {
                   return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                     driver,
@@ -17049,10 +17041,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     }
                     if (
                       trackSteer &&
-                      (agentRequests.size > 0 ||
-                        [...(yield* Ref.get(pendingRuntimeRequests)).values()].some(
-                          (pending) => pending.sessionId === context.nativeThreadId,
-                        ))
+                      (agentRequests.size > 0 || (yield* Ref.get(pendingRuntimeRequests)).size > 0)
                     ) {
                       return { _tag: "Declined" as const };
                     }

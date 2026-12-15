@@ -151,6 +151,7 @@ import {
   ComposerDictationButton,
   ComposerDictationCancelAction,
   ComposerDictationError,
+  ComposerDictationLevelPill,
   VoiceWaveform,
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
@@ -1045,6 +1046,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               error={composerMenu.error}
               onSelect={composerMenu.onSelect}
             />
+          </ComposerPopoverAnchor>
+        ) : showDictationLevel && voiceInput.draftHadText ? (
+          <ComposerPopoverAnchor passthrough>
+            <ComposerDictationLevelPill audioLevels={voiceInput.audioLevels} />
           </ComposerPopoverAnchor>
         ) : null}
 
