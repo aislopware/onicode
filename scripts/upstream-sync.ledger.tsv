@@ -9968,3 +9968,4 @@ f8bf4c2dd4	take	fix(web): Tcl file frames open at the line that follows the quot
 a9da604b28	take	Ported MSVC/F#/VB terminal link line numbers
 d98714e78b	take	fix(web): Babel syntax errors open their file at the line from terminal links (#56707)
 f06b937801	skip	Adopt-vs-Keep: Onicode PR #1135 (75f9f0331de) already replaced flat JSON usage cache with incremental per-file SQLite persistence (usage-cache.sqlite + dirtyFilePaths + PersistedSummaryCacheV2)
+7643b39a2d	take	Ported grep and ripgrep context line terminal links
