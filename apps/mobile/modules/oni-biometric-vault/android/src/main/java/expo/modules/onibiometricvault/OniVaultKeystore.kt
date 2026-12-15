@@ -56,6 +56,7 @@ internal class OniVaultKeystore(
     private const val BLOB_AAD_PREFIX = "oni-approver-blob/v1:"
     private const val GCM_IV_LEN = 12
     private const val GCM_TAG_BITS = 128
+    private const val ANDROID_15_API_LEVEL = 35
   }
 
   private data class HardwareSignContext(
@@ -121,10 +122,14 @@ internal class OniVaultKeystore(
     val bm = BiometricManager.from(context)
     val status = bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
     val available = status == BiometricManager.BIOMETRIC_SUCCESS
+    val permanentlyUnavailable =
+      status == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ||
+        status == BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE
     return BiometryCapability(
       available = available,
       biometryType = if (available) "biometric_strong" else "unavailable",
-      secureEnclave = hasStrongBoxFeature()
+      secureEnclave = hasStrongBoxFeature(),
+      permanentlyUnavailable = permanentlyUnavailable
     )
   }
 
@@ -472,7 +477,9 @@ internal class OniVaultKeystore(
         .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
         .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
         .setKeySize(256)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+    // Android 12–14 have an AOSP bug where removing the lock screen deletes
+    // `setUnlockedDeviceRequired(true)` keys, breaking floor recovery after re-enrollment.
+    if (Build.VERSION.SDK_INT >= ANDROID_15_API_LEVEL) {
       builder.setUnlockedDeviceRequired(true)
     }
     val strongBoxKey =

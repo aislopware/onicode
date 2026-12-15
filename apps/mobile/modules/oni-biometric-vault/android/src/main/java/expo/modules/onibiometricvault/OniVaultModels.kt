@@ -37,8 +37,90 @@ internal enum class AndroidKeyProtectionLevel(val wireValue: String) {
 internal data class BiometryCapability(
   val available: Boolean,
   val biometryType: String,
-  val secureEnclave: Boolean
+  val secureEnclave: Boolean,
+  val permanentlyUnavailable: Boolean = false
 )
+
+internal object OniVaultPinValidator {
+  private val VALID_COLLECTION_SCOPES = setOf("Excluded", "TierA", "TierB")
+  private val VALID_ITEM_TIERS = setOf("TierA", "TierB")
+
+  fun validateCollectionPins(pins: Map<String, String>?): Map<String, String>? {
+    if (pins == null) return null
+    for ((id, scope) in pins) {
+      require(id.isNotBlank()) { "collectionPins key must not be empty" }
+      require(VALID_COLLECTION_SCOPES.contains(scope)) {
+        "Invalid collection scope '$scope' for '$id' (expected Excluded, TierA, or TierB)"
+      }
+    }
+    return pins
+  }
+
+  fun validateItemPins(pins: Map<String, JSONObject>?): Map<String, JSONObject>? {
+    if (pins == null) return null
+    for ((id, item) in pins) {
+      require(id.isNotBlank()) { "itemPins key must not be empty" }
+      validateSingleItemPin(id, item)
+    }
+    return pins
+  }
+
+  private fun validateSingleItemPin(id: String, item: JSONObject) {
+    val cipherId = item.opt("cipher_id") as? String
+    require(!cipherId.isNullOrBlank()) { "itemPins['$id'] is missing required cipher_id" }
+    val orgId = item.opt("org_id")
+    require(orgId == null || orgId == JSONObject.NULL || (orgId is String && orgId.isNotBlank())) {
+      "itemPins['$id'].org_id must be a non-empty string or null"
+    }
+    val tier = item.opt("pinned_tier") as? String ?: ""
+    require(VALID_ITEM_TIERS.contains(tier)) {
+      "Invalid item pinned_tier '$tier' for '$id' (expected TierA or TierB)"
+    }
+    val fieldPins = item.opt("field_pins") as? JSONArray
+    require(fieldPins != null) { "itemPins['$id'] is missing required field_pins array" }
+    validateFieldPins(id, fieldPins)
+    val itemKeyCommit = item.opt("item_key_commit_hex")
+    require(itemKeyCommit == null || itemKeyCommit == JSONObject.NULL || itemKeyCommit is String) {
+      "itemPins['$id'].item_key_commit_hex must be a string or null"
+    }
+    val hostPins = item.opt("host_pins") as? JSONArray
+    require(hostPins != null) { "itemPins['$id'] is missing required host_pins array" }
+    for (i in 0 until hostPins.length()) {
+      val host = hostPins.opt(i) as? String
+      require(!host.isNullOrBlank()) { "itemPins['$id'].host_pins[$i] must be a non-empty string" }
+    }
+    val authTemplate = item.opt("auth_template")
+    require(authTemplate == null || authTemplate == JSONObject.NULL || authTemplate is String) {
+      "itemPins['$id'].auth_template must be a string or null"
+    }
+    val flags = item.opt("flags_seen") as? JSONObject
+    require(flags != null) { "itemPins['$id'] is missing required flags_seen object" }
+    for (flagKey in listOf("reprompt", "hide_passwords", "deleted", "frozen")) {
+      require(flags.opt(flagKey) is Boolean) {
+        "itemPins['$id'].flags_seen.$flagKey must be a boolean"
+      }
+    }
+  }
+
+  private fun validateFieldPins(id: String, fieldPins: JSONArray) {
+    for (i in 0 until fieldPins.length()) {
+      val fp = fieldPins.opt(i) as? JSONObject
+      require(fp != null) { "itemPins['$id'].field_pins[$i] must be an object" }
+      val fieldRef = fp.opt("field_ref") as? String
+      require(!fieldRef.isNullOrBlank()) {
+        "itemPins['$id'].field_pins[$i].field_ref must be a non-empty string"
+      }
+      val ctHash = fp.opt("ct_hash_hex") as? String
+      require(!ctHash.isNullOrBlank()) {
+        "itemPins['$id'].field_pins[$i].ct_hash_hex must be a non-empty string"
+      }
+      val envName = fp.opt("env_name")
+      require(envName == null || envName == JSONObject.NULL || envName is String) {
+        "itemPins['$id'].field_pins[$i].env_name must be a string or null"
+      }
+    }
+  }
+}
 
 internal data class ApproverPublicKeys(
   val approverKeyId: ByteArray,

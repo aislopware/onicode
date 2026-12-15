@@ -37,13 +37,14 @@ class OniBiometricVaultEngineTest {
     var keyCreated = false
     var resetCount = 0
     var protectionLevel = AndroidKeyProtectionLevel.STRONGBOX
+    var biometryCapability = BiometryCapability(true, "biometric_strong", true)
 
     private fun generateEcP256() =
       KeyPairGenerator.getInstance("EC")
         .apply { initialize(ECGenParameterSpec("secp256r1")) }
         .generateKeyPair()
 
-    override fun probeBiometry() = BiometryCapability(true, "biometric_strong", true)
+    override fun probeBiometry() = biometryCapability
 
     override fun probeKeyProtection(): AndroidKeyProtectionLevel? =
       if (keyCreated) protectionLevel else null
@@ -585,6 +586,25 @@ class OniBiometricVaultEngineTest {
     assertEquals("INVALID_ARGUMENT", unpinErr)
 
     var resetResult: Map<String, Any?>? = null
+    // Transient biometry failure MUST fail closed without wiping identity.
+    signer.biometryCapability =
+      BiometryCapability(
+        available = false,
+        biometryType = "unavailable",
+        secureEnclave = true,
+        permanentlyUnavailable = false
+      )
+    var transientErr: String? = null
+    engine.resetApproverIdentity(
+      onSuccess = { fail("expected BIOMETRY_UNAVAILABLE on transient failure") },
+      onError = { c, _ -> transientErr = c }
+    )
+    assertEquals("BIOMETRY_UNAVAILABLE", transientErr)
+    assertEquals(0, signer.resetCount)
+    assertFalse(engine.store.loadState().pinnedBrokers.isEmpty())
+
+    // Restoring available biometry allows presence-gated reset.
+    signer.biometryCapability = BiometryCapability(true, "biometric_strong", true)
     engine.resetApproverIdentity(
       onSuccess = { resetResult = it },
       onError = { c, m -> fail("reset failed: $c $m") }
@@ -594,5 +614,29 @@ class OniBiometricVaultEngineTest {
     assertTrue(engine.store.loadState().pinnedBrokers.isEmpty())
     assertEquals(1L, engine.store.loadState().counter)
     assertEquals(AndroidKeyProtectionLevel.TEE, engine.store.loadState().initializedKeyProtection)
+
+    // Pin validator rejects incomplete ItemScopePin missing field_pins/host_pins/flags_seen.
+    val incomplete = mapOf("x" to JSONObject().put("cipher_id", "x").put("pinned_tier", "TierA"))
+    try {
+      OniVaultPinValidator.validateItemPins(incomplete)
+      fail("expected IllegalArgumentException for incomplete ItemScopePin")
+    } catch (_: IllegalArgumentException) {
+      // expected
+    }
+    val validPin =
+      JSONObject()
+        .put("cipher_id", "x")
+        .put("pinned_tier", "TierA")
+        .put("field_pins", JSONArray())
+        .put("host_pins", JSONArray().put("api.example.com"))
+        .put(
+          "flags_seen",
+          JSONObject()
+            .put("reprompt", false)
+            .put("hide_passwords", false)
+            .put("deleted", false)
+            .put("frozen", false)
+        )
+    OniVaultPinValidator.validateItemPins(mapOf("x" to validPin))
   }
 }

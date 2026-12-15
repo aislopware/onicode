@@ -15,11 +15,6 @@ import java.util.concurrent.Executors
  * - All Bitwarden crypto, UserKey/OrgKey unwrapping, and HPKE sealing run inside `liboni_vault_core.so`.
  */
 class OniBiometricVaultModule : Module() {
-  companion object {
-    private val VALID_COLLECTION_SCOPES = setOf("Excluded", "TierA", "TierB")
-    private val VALID_ITEM_TIERS = setOf("TierA", "TierB")
-  }
-
   private val workerExecutor: ExecutorService = Executors.newSingleThreadExecutor()
   private val syncExecutor: ExecutorService = Executors.newSingleThreadExecutor()
   private var cachedEngine: OniBiometricVaultEngine? = null
@@ -70,31 +65,11 @@ class OniBiometricVaultModule : Module() {
   private fun runAsync(promise: Promise, block: (OniBiometricVaultEngine) -> Unit) =
     runOnExecutor(workerExecutor, promise, block)
 
-  private fun validateCollectionPins(pins: Map<String, String>?): Map<String, String>? {
-    if (pins == null) return null
-    for ((id, scope) in pins) {
-      require(id.isNotBlank()) { "collectionPins key must not be empty" }
-      require(VALID_COLLECTION_SCOPES.contains(scope)) {
-        "Invalid collection scope '$scope' for '$id' (expected Excluded, TierA, or TierB)"
-      }
-    }
-    return pins
-  }
+  private fun validateCollectionPins(pins: Map<String, String>?): Map<String, String>? =
+    OniVaultPinValidator.validateCollectionPins(pins)
 
-  private fun validateItemPins(pins: Map<String, JSONObject>?): Map<String, JSONObject>? {
-    if (pins == null) return null
-    for ((id, item) in pins) {
-      require(id.isNotBlank()) { "itemPins key must not be empty" }
-      val tier = item.optString("pinned_tier", "")
-      require(VALID_ITEM_TIERS.contains(tier)) {
-        "Invalid item pinned_tier '$tier' for '$id' (expected TierA or TierB)"
-      }
-      require(item.optString("cipher_id", "").isNotBlank()) {
-        "itemPins['$id'] is missing required cipher_id"
-      }
-    }
-    return pins
-  }
+  private fun validateItemPins(pins: Map<String, JSONObject>?): Map<String, JSONObject>? =
+    OniVaultPinValidator.validateItemPins(pins)
 
   private fun parseSyncRequest(requestJson: String): AndroidSyncVaultRequest {
     val obj = JSONObject(requestJson)

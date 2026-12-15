@@ -389,11 +389,15 @@ public final class OniVaultStateStore: @unchecked Sendable {
     return state
   }
 
-  private func persistMutatedStateLocked(_ state: inout PersistedMobileVaultState) throws {
+  private func persistMutatedStateLocked(
+    _ state: inout PersistedMobileVaultState,
+    onStatePointerCommitted: () -> Void = {}
+  ) throws {
     let revFloor = try hooks.stateRevFloorProvider?() ?? 0
     state.stateRevision = max(state.stateRevision, revFloor) &+ 1
     let encoded = try encodeStateFile(state)
     try atomicWriteLocked(data: encoded, to: stateFileURL)
+    onStatePointerCommitted()
     try hooks.stateRevFloorUpdater?(state.stateRevision)
   }
 
@@ -512,14 +516,19 @@ public final class OniVaultStateStore: @unchecked Sendable {
       let nextMaintURL = sealedMaintURL(generation: nextGen)
       let nextScopeURL = sealedScopeURL(generation: nextGen)
       try mutate(&state)
-      try atomicWriteLocked(data: Data(sealedMaintB64.utf8), to: nextMaintURL)
+      var statePointerInstalled = false
       do {
+        try atomicWriteLocked(data: Data(sealedMaintB64.utf8), to: nextMaintURL)
         try atomicWriteLocked(data: Data(sealedScopeB64.utf8), to: nextScopeURL)
         state.activeSyncGeneration = nextGen
-        try persistMutatedStateLocked(&state)
+        try persistMutatedStateLocked(&state) {
+          statePointerInstalled = true
+        }
       } catch {
-        try? FileManager.default.removeItem(at: nextMaintURL)
-        try? FileManager.default.removeItem(at: nextScopeURL)
+        if !statePointerInstalled {
+          try? FileManager.default.removeItem(at: nextMaintURL)
+          try? FileManager.default.removeItem(at: nextScopeURL)
+        }
         throw error
       }
       if prevGen > 0 && prevGen != nextGen {

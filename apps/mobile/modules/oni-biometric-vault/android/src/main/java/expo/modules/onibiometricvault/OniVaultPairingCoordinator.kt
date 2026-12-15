@@ -120,29 +120,34 @@ internal class OniVaultPairingCoordinator(
     onSuccess: (Map<String, Any?>) -> Unit,
     onError: (String, String) -> Unit
   ) {
-    val biometryAvailable = signer.probeBiometry().available
+    val cap = signer.probeBiometry()
     val performReset = {
       signer.resetSigningIdentity()
       store.resetStatePreservingCounterFloor()
-      if (biometryAvailable) {
+      if (cap.available) {
         val keys = signer.publicKeys()
         store.verifyOrRecordKeyProtection(keys.keyProtection)
       }
-      onSuccess(probeAfterReset(biometryAvailable))
+      onSuccess(probeAfterReset(cap.available))
     }
-    if (biometryAvailable) {
-      signer.runWithBiometricPresence(
-        prompt =
-          BiometricPromptCopy(
-            title = "Reset Approver Identity",
-            subtitle = "Confirm identity reset",
-            description = "Rotate signing keys and clear all pinned Onicode Brokers"
-          ),
-        onApproved = performReset,
-        onError = onError
-      )
-    } else {
-      performReset()
+    when {
+      cap.available ->
+        signer.runWithBiometricPresence(
+          prompt =
+            BiometricPromptCopy(
+              title = "Reset Approver Identity",
+              subtitle = "Confirm identity reset",
+              description = "Rotate signing keys and clear all pinned Onicode Brokers"
+            ),
+          onApproved = performReset,
+          onError = onError
+        )
+      cap.permanentlyUnavailable -> performReset()
+      else ->
+        onError(
+          "BIOMETRY_UNAVAILABLE",
+          "Biometric hardware is temporarily unavailable; cannot reset identity without user presence."
+        )
     }
   }
 

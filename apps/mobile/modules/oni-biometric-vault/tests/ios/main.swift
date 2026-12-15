@@ -337,6 +337,36 @@ private func runAllTests() async throws {
     // expected
   }
 
+  // Explicit empty selectedFieldNames rejected before biometrics
+  do {
+    _ = try await engine.approveDescriptor(
+      MobileApproveDescriptorInput(
+        brokerIdHex: brokerIdHex,
+        signedDescriptorB64: signedDescB64,
+        verdict: 1,
+        selectedFieldNames: []
+      )
+    )
+    fail("Expected invalidFieldSelection")
+  } catch MobileVaultEngineError.invalidFieldSelection {
+    // expected
+  }
+
+  // Case-mismatched explicit selectedFieldNames rejected before biometrics (matches Rust exact name)
+  do {
+    _ = try await engine.approveDescriptor(
+      MobileApproveDescriptorInput(
+        brokerIdHex: brokerIdHex,
+        signedDescriptorB64: signedDescB64,
+        verdict: 1,
+        selectedFieldNames: ["Password"]
+      )
+    )
+    fail("Expected boundFieldMismatch on case mismatch")
+  } catch MobileVaultEngineError.boundFieldMismatch {
+    // expected
+  }
+
   // Conflicting selectedFieldNames rejected
   do {
     _ = try await engine.approveDescriptor(

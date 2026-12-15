@@ -139,7 +139,7 @@ export interface SyncVaultResult {
   readonly organizations: ReadonlyArray<VaultOrgSummary>;
   readonly warnings: ReadonlyArray<string>;
   readonly signedCatalogPublishB64: string | null;
-  readonly publishStatus: "published" | "cancelled" | "skipped" | string;
+  readonly publishStatus: "published" | "cancelled" | "failed" | "skipped" | string;
 }
 
 export interface VerifiedDescriptorSummary {

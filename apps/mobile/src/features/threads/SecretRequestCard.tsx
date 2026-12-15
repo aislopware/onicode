@@ -281,6 +281,7 @@ function ZeroExposureMobileLeaseCard(props: {
       inFlight.current = false;
       setSubmitting(false);
     };
+    let usedSignedDecline = false;
     let reply: SecretRequestReply = { type: "decline" };
     if (
       verifiedPreview !== null &&
@@ -295,6 +296,7 @@ function ZeroExposureMobileLeaseCard(props: {
         ...(selectedCipherId ? { selectedCipherId } : {}),
       }).catch(() => null);
       if (signedDecline !== null) {
+        usedSignedDecline = true;
         reply = {
           type: "sealed_lease",
           brokerRequestId: item.brokerRequestId,
@@ -308,7 +310,16 @@ function ZeroExposureMobileLeaseCard(props: {
       finish();
       return;
     }
-    const result = await answer({ environmentId: props.environmentId, input }).finally(finish);
+    let result = await answer({ environmentId: props.environmentId, input });
+    // If the broker is offline or rejected the signed decline, fall back to a plain decline
+    // so the user is never stuck with an undismissable pending lease card.
+    if (usedSignedDecline && result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
+      const plainInput = secretRequestAnswerInput(item, { type: "decline" });
+      if (plainInput !== null) {
+        result = await answer({ environmentId: props.environmentId, input: plainInput });
+      }
+    }
+    finish();
     if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
       setError(secretRequestFailureMessage(squashAtomCommandFailure(result), m));
     }
@@ -360,7 +371,7 @@ function ZeroExposureMobileLeaseCard(props: {
           </Text>
           <Text className="font-sans text-xs text-danger-foreground">
             {previewError ??
-              gt`Pair this device with your Onicode Broker in Settings before approving zero-exposure leases.`}
+              gt`This device is not paired with the broker that signed this request.`}
           </Text>
         </View>
       )}
@@ -372,27 +383,36 @@ function ZeroExposureMobileLeaseCard(props: {
           </Text>
           {scopeItems.length > 0 ? (
             <View className="flex-row flex-wrap gap-2">
-              {scopeItems.map((candidate) => (
-                <Chip
-                  key={candidate.itemId}
-                  label={
-                    candidate.changedSincePin
-                      ? `${candidate.name} (${gt`changed`})`
-                      : candidate.name
-                  }
-                  size="small"
-                  selected={candidate.itemId === selectedCipherId}
-                  disabled={submitting}
-                  onPress={() => {
-                    setSelectedCipherId(candidate.itemId);
-                    setError(null);
-                  }}
-                />
-              ))}
+              {scopeItems.map((candidate) => {
+                const hasDuplicateName =
+                  scopeItems.filter((other) => other.name === candidate.name).length > 1;
+                const disambiguator = hasDuplicateName
+                  ? candidate.folderName ||
+                    candidate.orgName ||
+                    candidate.hosts[0] ||
+                    candidate.itemId.slice(0, 8)
+                  : null;
+                const baseLabel = disambiguator
+                  ? `${candidate.name} · ${disambiguator}`
+                  : candidate.name;
+                return (
+                  <Chip
+                    key={candidate.itemId}
+                    label={candidate.changedSincePin ? `${baseLabel} (${gt`changed`})` : baseLabel}
+                    size="small"
+                    selected={candidate.itemId === selectedCipherId}
+                    disabled={submitting}
+                    onPress={() => {
+                      setSelectedCipherId(candidate.itemId);
+                      setError(null);
+                    }}
+                  />
+                );
+              })}
             </View>
           ) : (
             <Text className="font-sans text-xs text-foreground-muted">
-              {gt`No synced Bitwarden scope items on this device. Sync your vault in Settings first.`}
+              {gt`No synced Bitwarden scope items are available on this device yet.`}
             </Text>
           )}
         </View>

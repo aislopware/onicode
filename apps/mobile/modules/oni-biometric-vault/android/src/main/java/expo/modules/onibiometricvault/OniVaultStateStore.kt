@@ -173,12 +173,14 @@ internal class OniVaultStateStore(
   }
 
   private fun persistMutatedStateLocked(
-    state: PersistedMobileVaultState
+    state: PersistedMobileVaultState,
+    onStatePointerCommitted: () -> Unit = {}
   ): PersistedMobileVaultState {
     val revFloor = hooks.stateRevFloorProvider()
     val nextRev = maxOf(state.stateRevision, revFloor) + 1L
     val updated = state.copy(stateRevision = nextRev)
     atomicWriteLocked(encodeStateFile(updated), stateFile)
+    onStatePointerCommitted()
     hooks.stateRevFloorUpdater(nextRev)
     return updated
   }
@@ -287,17 +289,22 @@ internal class OniVaultStateStore(
       val updated = mutate(current).copy(activeSyncGeneration = nextGen)
       val nextMaint = sealedMaintFile(nextGen)
       val nextScope = sealedScopeFile(nextGen)
+      var statePointerInstalled = false
       try {
         atomicWriteLocked(sealedMaintB64.toByteArray(StandardCharsets.UTF_8), nextMaint)
         atomicWriteLocked(sealedScopeB64.toByteArray(StandardCharsets.UTF_8), nextScope)
-        persistMutatedStateLocked(updated)
+        persistMutatedStateLocked(updated) { statePointerInstalled = true }
       } catch (e: MobileVaultEngineException) {
-        nextMaint.delete()
-        nextScope.delete()
+        if (!statePointerInstalled) {
+          nextMaint.delete()
+          nextScope.delete()
+        }
         throw e
       } catch (e: IOException) {
-        nextMaint.delete()
-        nextScope.delete()
+        if (!statePointerInstalled) {
+          nextMaint.delete()
+          nextScope.delete()
+        }
         throw e
       }
       if (prevGen > 0L && prevGen != nextGen) {

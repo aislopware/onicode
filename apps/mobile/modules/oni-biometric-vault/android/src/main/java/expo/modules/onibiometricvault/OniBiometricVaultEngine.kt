@@ -267,16 +267,61 @@ internal class OniBiometricVaultEngine(
     syncCoordinator.syncVault(req, onSuccess, onError)
   }
 
+  private data class ScopeSnapshot(
+    val sealedScope: String?,
+    val kScope: ByteArray?,
+    val items: List<CatalogItemSummary>
+  )
+
+  private fun loadScopeSnapshot(throwOnDecryptError: Boolean): ScopeSnapshot {
+    val sealedScope = store.loadSealedScopeB64()
+    if (sealedScope.isNullOrEmpty()) {
+      return ScopeSnapshot(null, null, emptyList())
+    }
+    return if (throwOnDecryptError) {
+      val kScope = signer.loadOrCreateScopeKey()
+      val items = client.listScopeItems(OniVaultCrypto.base64UrlEncode(kScope), sealedScope)
+      ScopeSnapshot(sealedScope, kScope, items)
+    } else {
+      val kScope = runCatching { signer.loadOrCreateScopeKey() }.getOrNull()
+      val items =
+        if (kScope != null) {
+          runCatching {
+            client.listScopeItems(OniVaultCrypto.base64UrlEncode(kScope), sealedScope)
+          }.getOrDefault(emptyList())
+        } else {
+          emptyList()
+        }
+      ScopeSnapshot(sealedScope, kScope, items)
+    }
+  }
+
   fun previewDescriptor(
     brokerIdHex: String?,
     signedDescriptorB64: String,
     selectedCipherId: String?,
     allowDevTag: Boolean = false
   ): AndroidResolvedApprovalPreview {
+    val snapshot = loadScopeSnapshot(throwOnDecryptError = false)
+    return previewDescriptorWithScope(
+      brokerIdHex = brokerIdHex,
+      signedDescriptorB64 = signedDescriptorB64,
+      selectedCipherId = selectedCipherId,
+      allowDevTag = allowDevTag,
+      scopeItems = snapshot.items
+    )
+  }
+
+  private fun previewDescriptorWithScope(
+    brokerIdHex: String?,
+    signedDescriptorB64: String,
+    selectedCipherId: String?,
+    allowDevTag: Boolean,
+    scopeItems: List<CatalogItemSummary>
+  ): AndroidResolvedApprovalPreview {
     val (broker, initial) =
       pairingCoordinator.resolveBrokerForDescriptor(brokerIdHex, signedDescriptorB64, allowDevTag)
 
-    val scopeItems = runCatching { listScopeItems() }.getOrDefault(emptyList())
     val resolvedItems = resolveBoundItems(initial.descriptor.items, scopeItems, selectedCipherId)
 
     val resolved =
@@ -389,14 +434,27 @@ internal class OniBiometricVaultEngine(
     val keys = signer.publicKeys()
     store.verifyOrRecordKeyProtection(keys.keyProtection)
     val normalizedFields =
-      req.selectedFieldNames?.map { it.trim() }?.filter { it.isNotEmpty() }?.ifEmpty { null }
+      req.selectedFieldNames?.let { raw ->
+        val cleaned = raw.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleaned.isEmpty()) {
+          throw MobileVaultEngineException(
+            "INVALID_FIELD_SELECTION",
+            "selectedFieldNames must name at least one field, or be omitted."
+          )
+        }
+        cleaned
+      }
     val trimmedCipherId = req.selectedCipherId?.trim()?.ifEmpty { null }
+    // Load ONE atomic scope snapshot so preview, WYSIWYS prompt, membership checks, field checks,
+    // and Rust sealing all describe the exact same scope generation.
+    val snapshot = loadScopeSnapshot(throwOnDecryptError = req.verdict == 1)
     val preview =
-      previewDescriptor(
+      previewDescriptorWithScope(
         brokerIdHex = req.brokerIdHex,
         signedDescriptorB64 = req.signedDescriptorB64,
         selectedCipherId = trimmedCipherId,
-        allowDevTag = req.allowDevTag
+        allowDevTag = req.allowDevTag,
+        scopeItems = snapshot.items
       )
     if (req.verdict == 1 &&
       preview.verified.expiresAt > 0L &&
@@ -407,9 +465,9 @@ internal class OniBiometricVaultEngine(
         "This secret approval request has expired. Ask the agent to request a fresh lease."
       )
     }
-    validateBoundFields(req.verdict, preview, normalizedFields)
+    val (sealedScope, kScope) =
+      validateApprovalScope(req, preview, trimmedCipherId, normalizedFields, snapshot)
     val hasUnboundItems = preview.verified.descriptor.items.any { it.boundCipherUuid == null }
-    val (sealedScope, kScope) = loadScopeMaterialForVerdict(req, preview, trimmedCipherId)
     return ApprovalContext(
       req = req,
       preview = preview,
@@ -500,113 +558,90 @@ internal class OniBiometricVaultEngine(
     }
   }
 
-  private fun validateBoundFields(
-    verdict: Int,
-    preview: AndroidResolvedApprovalPreview,
-    selectedFieldNames: List<String>?
-  ): List<String> {
-    val descriptorFields =
-      preview.verified.descriptor.items
-        .flatMap { it.fields.map { f -> f.name } }
-        .filter { it.isNotEmpty() }
-    if (verdict != 1 || selectedFieldNames.isNullOrEmpty()) {
-      return descriptorFields
-    }
-    val selectedLower = selectedFieldNames.map { it.lowercase() }.toSet()
-    val hasOpenFieldItem =
-      preview.verified.descriptor.items.any { item ->
-        item.fields.none { it.name.isNotEmpty() }
-      }
-    if (!hasOpenFieldItem) {
-      val unionBoundLower = descriptorFields.map { it.lowercase() }.toSet()
-      val disallowed = selectedFieldNames.filter { !unionBoundLower.contains(it.lowercase()) }
-      if (disallowed.isNotEmpty()) {
-        throw MobileVaultEngineException(
-          "BOUND_FIELD_MISMATCH",
-          "Selected fields $selectedFieldNames conflict with bound fields $descriptorFields."
-        )
-      }
-    }
-    for (itemReq in preview.verified.descriptor.items) {
-      val itemFields = itemReq.fields.map { it.name }.filter { it.isNotEmpty() }
-      if (itemFields.isEmpty()) continue
-      val itemLower = itemFields.map { it.lowercase() }.toSet()
-      if (selectedLower.none { itemLower.contains(it) }) {
-        throw MobileVaultEngineException(
-          "BOUND_FIELD_MISMATCH",
-          "Selected fields $selectedFieldNames conflict with bound fields $itemFields."
-        )
-      }
-    }
-    return descriptorFields
-  }
-
-  private fun loadScopeMaterialForVerdict(
+  private fun validateApprovalScope(
     req: AndroidApproveDescriptorRequest,
     preview: AndroidResolvedApprovalPreview,
-    trimmedCipherId: String?
+    trimmedCipherId: String?,
+    selectedFieldNames: List<String>?,
+    snapshot: ScopeSnapshot
   ): Pair<String, ByteArray> {
     if (req.verdict == 0) return "" to ByteArray(32)
-    val scope = store.loadSealedScopeB64()
-    if (scope.isNullOrEmpty()) {
-      throw MobileVaultEngineException(
-        "MISSING_VAULT_SCOPE",
-        "No synced Bitwarden vault scope found on this device. Sync Bitwarden first."
-      )
-    }
-    verifyScopeItemsPresent(preview, trimmedCipherId)
+    val scope =
+      snapshot.sealedScope?.takeIf { it.isNotEmpty() }
+        ?: throw MobileVaultEngineException(
+          "MISSING_VAULT_SCOPE",
+          "No synced Bitwarden vault scope found on this device. Sync Bitwarden first."
+        )
+    val kScope = snapshot.kScope ?: signer.loadOrCreateScopeKey()
+    val resolvedScopeItems = resolveTargetScopeItems(preview, snapshot.items, trimmedCipherId)
+    validateExactFieldSelection(preview, resolvedScopeItems, selectedFieldNames)
     if (preview.anyBoundItemChanged && !req.acknowledgeChanged) {
       throw MobileVaultEngineException(
         "CHANGED_ITEM_ACK_REQUIRED",
         "Selected Bitwarden item changed since pinning; confirm the change before approving."
       )
     }
-    return scope to signer.loadOrCreateScopeKey()
+    return scope to kScope
   }
 
-  private fun verifyScopeItemsPresent(
+  private fun resolveTargetScopeItems(
     preview: AndroidResolvedApprovalPreview,
-    trimmedCipherId: String?
-  ) {
-    val scopeItems = runCatching { listScopeItems() }.getOrDefault(emptyList())
-    for (itemReq in preview.verified.descriptor.items) {
-      val boundUuid = itemReq.boundCipherUuid
-      if (boundUuid != null) {
-        verifyBoundItemPresent(preview, boundUuid)
-      } else {
-        verifyUnboundItemPresent(scopeItems, trimmedCipherId)
-      }
-    }
-  }
-
-  private fun verifyBoundItemPresent(
-    preview: AndroidResolvedApprovalPreview,
-    boundUuid: String
-  ) {
-    val present = preview.boundItems.any { it.itemId.equals(boundUuid, ignoreCase = true) }
-    if (!present) {
-      throw MobileVaultEngineException(
-        "BOUND_ITEM_NOT_IN_SCOPE",
-        "Descriptor-bound Bitwarden item '$boundUuid' is not present in the local scope."
-      )
-    }
-  }
-
-  private fun verifyUnboundItemPresent(
     scopeItems: List<CatalogItemSummary>,
     trimmedCipherId: String?
-  ) {
-    if (trimmedCipherId.isNullOrEmpty()) {
-      throw MobileVaultEngineException(
-        "UNBOUND_SELECTION_REQUIRED",
-        "Descriptor has an unbound item; select a scoped Bitwarden item before approving."
-      )
+  ): List<CatalogItemSummary> =
+    preview.verified.descriptor.items.map { itemReq ->
+      val boundUuid = itemReq.boundCipherUuid
+      if (boundUuid != null) {
+        scopeItems.firstOrNull { it.itemId.equals(boundUuid, ignoreCase = true) }
+          ?: throw MobileVaultEngineException(
+            "BOUND_ITEM_NOT_IN_SCOPE",
+            "Descriptor-bound Bitwarden item '$boundUuid' is not present in the local scope."
+          )
+      } else {
+        if (trimmedCipherId.isNullOrEmpty()) {
+          throw MobileVaultEngineException(
+            "UNBOUND_SELECTION_REQUIRED",
+            "Descriptor has an unbound item; select a scoped Bitwarden item before approving."
+          )
+        }
+        scopeItems.firstOrNull { it.itemId.equals(trimmedCipherId, ignoreCase = true) }
+          ?: throw MobileVaultEngineException(
+            "BOUND_ITEM_NOT_IN_SCOPE",
+            "Selected Bitwarden item '$trimmedCipherId' is not present in the local scope."
+          )
+      }
     }
-    val present = scopeItems.any { it.itemId.equals(trimmedCipherId, ignoreCase = true) }
-    if (!present) {
+
+  private fun validateExactFieldSelection(
+    preview: AndroidResolvedApprovalPreview,
+    targetItems: List<CatalogItemSummary>,
+    selectedFieldNames: List<String>?
+  ) {
+    if (selectedFieldNames.isNullOrEmpty()) return
+    val allowedAcrossItems = mutableSetOf<String>()
+    preview.verified.descriptor.items.zip(targetItems).forEach { (itemReq, scopeItem) ->
+      val reqFields = itemReq.fields.map { it.name }.filter { it.isNotEmpty() }
+      val permittedForItem =
+        scopeItem.fields
+          .map { it.name }
+          .filter { scopeName ->
+            reqFields.isEmpty() || reqFields.any { f -> f.equals(scopeName, ignoreCase = true) }
+          }
+          .toSet()
+      val matched = selectedFieldNames.filter { permittedForItem.contains(it) }
+      if (matched.isEmpty()) {
+        throw MobileVaultEngineException(
+          "BOUND_FIELD_MISMATCH",
+          "Selected fields $selectedFieldNames conflict with permitted fields ${permittedForItem.toList()}."
+        )
+      }
+      allowedAcrossItems.addAll(permittedForItem)
+    }
+    val disallowed = selectedFieldNames.filter { !allowedAcrossItems.contains(it) }
+    if (disallowed.isNotEmpty()) {
       throw MobileVaultEngineException(
-        "BOUND_ITEM_NOT_IN_SCOPE",
-        "Selected Bitwarden item '$trimmedCipherId' is not present in the local scope."
+        "BOUND_FIELD_MISMATCH",
+        "Selected fields $selectedFieldNames include fields not permitted in scope: $disallowed."
       )
     }
   }
