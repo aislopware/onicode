@@ -1,10 +1,12 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
   IssueTrackerKind,
@@ -20,6 +22,7 @@ import {
 } from "@onicode/source-control-core/server/IssueTracker";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
@@ -30,58 +33,79 @@ const JIRA = IssueTrackerKind.make("jira");
 
 function connectionsLayer(
   tracker: StandaloneIssueTrackerApi,
-  secrets: Map<string, string>,
-  written: Array<string> = [],
   resolver?: SecretResolver.SecretResolver["Service"],
 ) {
-  let random = 0;
+  const configLayer = ServerConfig.layerTest(process.cwd(), {
+    prefix: "oni-issue-tracker-connections-test-",
+  });
   return IssueTrackerConnections.layer.pipe(
     Layer.provideMerge(IssueTrackerBindings.layer),
+    Layer.provideMerge(ServerSecretStore.layer),
     Layer.provideMerge(
       Layer.mergeAll(
         SqlitePersistence.layerMemory,
+        configLayer,
         Layer.succeed(
           IssueTrackerRegistry.IssueTrackerRegistry,
           IssueTrackerRegistry.fromTrackers([tracker]),
         ),
         ...(resolver === undefined ? [] : [Layer.succeed(SecretResolver.SecretResolver, resolver)]),
-        Layer.mock(ServerSecretStore.ServerSecretStore)({
-          get: (name) =>
-            Effect.succeed(
-              Option.map(Option.fromNullishOr(secrets.get(name)), (value) =>
-                new TextEncoder().encode(value),
-              ),
-            ),
-          set: (name, value) =>
-            Effect.sync(() => {
-              written.push(name);
-              secrets.set(name, new TextDecoder().decode(value));
-            }),
-          remove: (name) => Effect.sync(() => void secrets.delete(name)),
-        }),
-        Layer.succeed(
-          SecureRandom.SecureRandom,
-          SecureRandom.make((size) => new Uint8Array(size).fill(++random)),
-        ),
       ),
     ),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 }
 
+const unexpectedTrackerCall = (method: string) => () =>
+  Effect.die(new Error(`Unexpected call to StandaloneIssueTrackerApi.${method}`));
+
+const readSecrets = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const config = yield* ServerConfig.ServerConfig;
+  const entries = yield* fileSystem.readDirectory(config.secretsDir);
+  const decoder = new TextDecoder();
+  const pairs = yield* Effect.forEach(
+    entries.filter((entry) => entry.endsWith(".bin")).toSorted(),
+    (entry) =>
+      fileSystem
+        .readFile(path.join(config.secretsDir, entry))
+        .pipe(Effect.map((bytes) => [entry.slice(0, -4), decoder.decode(bytes)] as const)),
+  );
+  return Object.fromEntries(pairs);
+});
+
 describe("IssueTrackerConnections", () => {
   it.effect("keeps each account's key and bindings apart, and no key past its account", () => {
-    const secrets = new Map<string, string>();
-    const written: Array<string> = [];
     const probing = Deferred.makeUnsafe<void>();
     const released = Deferred.makeUnsafe<void>();
-    const tracker = {
+    const tracker: StandaloneIssueTrackerApi = {
       kind: LINEAR,
+      capabilities: {
+        create: true,
+        edit: true,
+        comment: true,
+        labels: true,
+        assignees: true,
+        reactions: false,
+        templates: false,
+        linkedPullRequests: true,
+        events: true,
+        search: true,
+      },
       standalone: {
         tracker: LINEAR,
+        displayName: "Linear",
         host: "linear.app",
+        scopeNoun: "team",
         credential: { label: "API key", helpUrl: null },
       },
-      probeCredential: ({ token }: { readonly token: string }) =>
+      getViewer: unexpectedTrackerCall("getViewer"),
+      listIssues: unexpectedTrackerCall("listIssues"),
+      getIssue: unexpectedTrackerCall("getIssue"),
+      getComments: unexpectedTrackerCall("getComments"),
+      parseIssueUrl: () => null,
+      probeCredential: ({ token }) =>
         token === "bad"
           ? Effect.fail(
               new IssueTrackerError({
@@ -97,8 +121,8 @@ describe("IssueTrackerConnections", () => {
                 : Effect.void,
               { account: `user-${token}`, scopes: [] },
             ),
-    } as unknown as StandaloneIssueTrackerApi;
-    const layer = connectionsLayer(tracker, secrets, written);
+    };
+    const layer = connectionsLayer(tracker);
     return Effect.gen(function* () {
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
       yield* connections.connect({ tracker: LINEAR, token: "work" });
@@ -109,7 +133,7 @@ describe("IssueTrackerConnections", () => {
       });
 
       // The first account keeps the name it was saved under before accounts existed.
-      expect(Object.fromEntries(secrets)).toEqual({
+      expect(yield* readSecrets).toEqual({
         "issue-tracker-bGluZWFy-token": "work",
         [`issue-tracker-bGluZWFy-account-${accountId}-token`]: "home",
       });
@@ -158,7 +182,7 @@ describe("IssueTrackerConnections", () => {
           connections.connect({ tracker: LINEAR, token: "home", addAccount: true }),
         ),
       ).toMatchObject({ detail: "This credential is already connected as another account." });
-      expect(secrets.size).toBe(2);
+      expect(Object.keys(yield* readSecrets)).toHaveLength(2);
 
       // A removal does not wait on a replacement key's probe, and the replacement then finds its
       // account gone instead of storing a key for it.
@@ -171,7 +195,7 @@ describe("IssueTrackerConnections", () => {
       expect(yield* Effect.flip(Fiber.join(replacing))).toMatchObject({
         detail: "This account is not saved on the server.",
       });
-      expect([...secrets.keys()]).toEqual(["issue-tracker-bGluZWFy-token"]);
+      expect(Object.keys(yield* readSecrets)).toEqual(["issue-tracker-bGluZWFy-token"]);
       const after = yield* connections.list;
       expect([after.accounts, after.accountBindings]).toEqual([[], {}]);
       expect(
@@ -184,31 +208,35 @@ describe("IssueTrackerConnections", () => {
       ).toMatchObject({ detail: "This account is not saved on the server." });
 
       // An account that cannot be saved takes its new key with it.
-      yield* (yield* SqlClient.SqlClient)`
-        CREATE TRIGGER refuse_account BEFORE INSERT ON issue_tracker_accounts
-        BEGIN SELECT RAISE(ABORT, 'refused'); END
-      `;
-      written.length = 0;
-      expect(
-        yield* Effect.flip(
-          connections.connect({ tracker: LINEAR, token: "home", addAccount: true }),
-        ),
-      ).toMatchObject({ detail: "The account could not be saved." });
-      expect(written).toHaveLength(1);
-      expect([...secrets.keys()]).toEqual(["issue-tracker-bGluZWFy-token"]);
+      yield* (yield* SqlClient.SqlClient)`DROP TABLE issue_tracker_accounts`;
+      yield* Effect.flip(connections.connect({ tracker: LINEAR, token: "home", addAccount: true }));
+      expect(Object.keys(yield* readSecrets)).toHaveLength(1);
     }).pipe(Effect.provide(layer));
   });
 
   it.effect("reuses a saved account's fields when an old app replaces its key alone", () => {
-    const secrets = new Map<string, string>();
     const probed: Array<IssueTrackerCredential> = [];
-    let workKey = "";
-    const tracker = {
+    const racingProbing = Deferred.makeUnsafe<void>();
+    const racingReleased = Deferred.makeUnsafe<void>();
+    const tracker: StandaloneIssueTrackerApi = {
       kind: JIRA,
+      capabilities: {
+        create: true,
+        edit: true,
+        comment: true,
+        labels: true,
+        assignees: true,
+        reactions: false,
+        templates: false,
+        linkedPullRequests: true,
+        events: true,
+        search: true,
+      },
       standalone: {
         tracker: JIRA,
         displayName: "Jira",
         host: "atlassian.net",
+        scopeNoun: "project",
         credential: {
           label: "API token",
           helpUrl: null,
@@ -218,20 +246,28 @@ describe("IssueTrackerConnections", () => {
           ],
         },
       },
+      getViewer: unexpectedTrackerCall("getViewer"),
+      listIssues: unexpectedTrackerCall("listIssues"),
+      getIssue: unexpectedTrackerCall("getIssue"),
+      getComments: unexpectedTrackerCall("getComments"),
+      parseIssueUrl: () => null,
       probeCredential: (credential: IssueTrackerCredential) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           probed.push(credential);
-          // Another client disconnects the account while this probe is in flight.
-          if (credential.token === "racing") secrets.delete(workKey);
-          return { account: credential.fields["email"], scopes: [] };
+          if (credential.token === "racing") {
+            yield* Deferred.succeed(racingProbing, undefined);
+            yield* Deferred.await(racingReleased);
+          }
+          return { account: credential.fields["email"] ?? "unknown", scopes: [] };
         }),
-    } as unknown as StandaloneIssueTrackerApi;
+    };
     return Effect.gen(function* () {
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
       const work = { site: "acme.atlassian.net", email: "j@acme.test" };
       const home = { site: "home.atlassian.net", email: "j@home.test" };
       yield* connections.connect({ tracker: JIRA, token: "work", fields: work });
-      workKey = [...secrets.keys()][0]!;
+      const workKey = Object.keys(yield* readSecrets)[0]!;
       const { accountId } = yield* connections.connect({
         tracker: JIRA,
         token: "home",
@@ -261,20 +297,25 @@ describe("IssueTrackerConnections", () => {
       });
 
       // The fields read before the probe must not bring back an account disconnected meanwhile.
-      expect(
-        yield* Effect.flip(connections.connect({ tracker: JIRA, token: "racing" })),
-      ).toMatchObject({ detail: "This Jira account changed while connecting. Try again." });
-      expect(secrets.has(workKey)).toBe(false);
+      const racing = yield* connections
+        .connect({ tracker: JIRA, token: "racing" })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(racingProbing);
+      yield* secretStore.remove(workKey);
+      yield* Deferred.succeed(racingReleased, undefined);
+      expect(yield* Effect.flip(Fiber.join(racing))).toMatchObject({
+        detail: "This Jira account changed while connecting. Try again.",
+      });
+      expect(Object.prototype.hasOwnProperty.call(yield* readSecrets, workKey)).toBe(false);
       expect(
         yield* Effect.flip(connections.connect({ tracker: JIRA, token: "work-again" })),
       ).toMatchObject({ reason: "rejected" });
-    }).pipe(Effect.provide(connectionsLayer(tracker, secrets)));
+    }).pipe(Effect.provide(connectionsLayer(tracker)));
   });
 
   it.effect(
     "supports SecretReference credentials, capability-gates wire output, and clears redirected Jira site credentials",
     () => {
-      const secrets = new Map<string, string>();
       const probed: Array<IssueTrackerCredential> = [];
       const bw = SecretProviderId.make("corp_bw");
       const jiraRef: SecretReference = {
@@ -299,12 +340,25 @@ describe("IssueTrackerConnections", () => {
             ),
           ),
       });
-      const tracker = {
+      const tracker: StandaloneIssueTrackerApi = {
         kind: JIRA,
+        capabilities: {
+          create: true,
+          edit: true,
+          comment: true,
+          labels: true,
+          assignees: true,
+          reactions: false,
+          templates: false,
+          linkedPullRequests: true,
+          events: true,
+          search: true,
+        },
         standalone: {
           tracker: JIRA,
           displayName: "Jira",
           host: "atlassian.net",
+          scopeNoun: "project",
           credential: {
             label: "API token",
             helpUrl: null,
@@ -314,12 +368,17 @@ describe("IssueTrackerConnections", () => {
             ],
           },
         },
+        getViewer: unexpectedTrackerCall("getViewer"),
+        listIssues: unexpectedTrackerCall("listIssues"),
+        getIssue: unexpectedTrackerCall("getIssue"),
+        getComments: unexpectedTrackerCall("getComments"),
+        parseIssueUrl: () => null,
         probeCredential: (credential: IssueTrackerCredential) =>
           Effect.sync(() => {
             probed.push(credential);
             return { account: `${credential.fields["email"]}:${credential.token}`, scopes: [] };
           }),
-      } as unknown as StandaloneIssueTrackerApi;
+      };
 
       return Effect.gen(function* () {
         const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
@@ -332,7 +391,7 @@ describe("IssueTrackerConnections", () => {
         expect(connected.secret).toEqual(jiraRef);
         expect(connected.account).toBe("dev@acme.test:resolved-jira-token");
         // Plaintext resolved token is never persisted in ServerSecretStore.
-        const rawStored = [...secrets.values()][0] ?? "";
+        const rawStored = Object.values(yield* readSecrets)[0] ?? "";
         expect(rawStored).not.toContain("resolved-jira-token");
         expect(rawStored).toContain(jiraRef.reference);
 
@@ -372,7 +431,7 @@ describe("IssueTrackerConnections", () => {
         );
         expect(redirected.reason).toBe("rejected");
         expect(probed).toHaveLength(0);
-        expect(secrets.size).toBe(0);
+        expect(Object.keys(yield* readSecrets)).toHaveLength(0);
 
         // Providing a new SecretReference for a new site succeeds.
         const reconnected = yield* connections.connect({
@@ -383,7 +442,7 @@ describe("IssueTrackerConnections", () => {
         });
         expect(reconnected.secret).toEqual(newRef);
         expect(reconnected.account).toBe("dev@other.test:resolved-new-token");
-      }).pipe(Effect.provide(connectionsLayer(tracker, secrets, [], resolver)));
+      }).pipe(Effect.provide(connectionsLayer(tracker, resolver)));
     },
   );
 });

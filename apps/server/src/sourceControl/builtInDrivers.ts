@@ -43,7 +43,7 @@ export function fromInstances(
   };
 }
 
-type DriverImport = () => Promise<{ readonly driver: SourceControlDriver }>;
+type DriverImport = () => Promise<{ readonly driver: Pick<SourceControlDriver, "make"> }>;
 
 // Each driver is a large module graph, and most servers only ever talk to one host.
 const DRIVERS: Readonly<Record<string, DriverImport>> = {
@@ -58,7 +58,14 @@ const DRIVERS: Readonly<Record<string, DriverImport>> = {
 };
 
 /** @public */
+export const DriverLoaders = Context.Reference<Readonly<Record<string, DriverImport>>>(
+  "onicode/sourceControl/builtInDrivers/DriverLoaders",
+  { defaultValue: () => DRIVERS },
+);
+
+/** @public */
 export const make = Effect.gen(function* () {
+  const driverLoaders = yield* DriverLoaders;
   const serverScope = yield* Effect.scope;
   const loaded = new Map<SourceControlProviderKind, SourceControlDriverInstance>();
 
@@ -88,7 +95,7 @@ export const make = Effect.gen(function* () {
 
   const drivers = new Map(
     sourceControlDefinitions.definitions.flatMap(({ kind }) => {
-      const load = DRIVERS[kind];
+      const load = driverLoaders[kind];
       return load === undefined ? [] : [[kind, { kind, load }] as const];
     }),
   );

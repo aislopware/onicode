@@ -1,6 +1,7 @@
-import { ProjectId, ThreadId } from "@onicode/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProjectId, ThreadId } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,7 +10,9 @@ import * as Path from "effect/Path";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as SharedCheckoutGuard from "./sharedCheckoutGuard.ts";
 
@@ -65,52 +68,92 @@ const guardLayer = (input: {
   readonly taskFolders?: Readonly<Record<string, { readonly projectPath: string } | null>>;
   readonly failThreadLookup?: boolean;
   readonly platform?: Layer.Layer<FileSystem.FileSystem | Path.Path>;
-}) =>
-  SharedCheckoutGuard.layer.pipe(
+}) => {
+  const sqlite = Layer.fresh(SqlitePersistence.layerMemory);
+  return SharedCheckoutGuard.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          listThreadsWithActiveRun: () =>
-            input.failThreadLookup
-              ? Effect.fail("thread lookup failed" as never)
-              : Effect.succeed(input.threads),
-        }),
-        Layer.mock(ProjectStore.ProjectStoreV2)({
-          list: (options) =>
-            Effect.succeed(
-              Object.entries(input.projects ?? posixProjects)
-                .filter(([id]) => options?.projectIds?.includes(ProjectId.make(id)) ?? true)
-                .map(([id, project]) =>
-                  typeof project === "string"
-                    ? { projectId: id, workspaceRoot: project, trackedFolders: [] }
-                    : {
-                        projectId: id,
-                        workspaceRoot: project.workspaceRoot,
-                        trackedFolders: project.trackedFolders ?? [],
-                      },
-                ) as never,
-            ),
-        }),
-        Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-          detect: ({ cwd }) => {
-            const rootPath = input.repositoryRoots?.[cwd];
-            if (rootPath === undefined) return Effect.die(`unexpected repository lookup: ${cwd}`);
-            if (rootPath === "fail") return Effect.fail("unreadable repository" as never);
-            return Effect.succeed(
-              rootPath === null
-                ? null
-                : ({ kind: "git", repository: { rootPath } } as VcsDriverRegistry.VcsDriverHandle),
-            );
-          },
-        }),
-        Layer.mock(TaskFolderStore.TaskFolderStore)({
-          findContaining: (target) => {
-            const folder = input.taskFolders?.[target] ?? null;
-            return Effect.succeed(
-              folder === null ? null : ({ root: target, projectPath: folder.projectPath } as never),
-            );
-          },
-        }),
+        Layer.effect(
+          ProjectionStore.ProjectionStoreV2,
+          Effect.map(ProjectionStore.ProjectionStoreV2, (store) =>
+            ProjectionStore.ProjectionStoreV2.of({
+              ...store,
+              listThreadsWithActiveRun: () =>
+                input.failThreadLookup
+                  ? Effect.fail("thread lookup failed" as never)
+                  : Effect.succeed(input.threads),
+            }),
+          ),
+        ).pipe(
+          Layer.provide(ProjectionStore.layer),
+          Layer.provide(sqlite),
+          Layer.provide(NodeCrypto.layer),
+        ),
+        Layer.effect(
+          ProjectStore.ProjectStoreV2,
+          Effect.map(ProjectStore.ProjectStoreV2, (store) =>
+            ProjectStore.ProjectStoreV2.of({
+              ...store,
+              list: (options) =>
+                Effect.succeed(
+                  Object.entries(input.projects ?? posixProjects)
+                    .filter(([id]) => options?.projectIds?.includes(ProjectId.make(id)) ?? true)
+                    .map(([id, project]) =>
+                      typeof project === "string"
+                        ? { projectId: id, workspaceRoot: project, trackedFolders: [] }
+                        : {
+                            projectId: id,
+                            workspaceRoot: project.workspaceRoot,
+                            trackedFolders: project.trackedFolders ?? [],
+                          },
+                    ) as never,
+                ),
+            }),
+          ),
+        ).pipe(Layer.provide(ProjectStore.layer), Layer.provide(sqlite)),
+        Layer.effect(
+          VcsDriverRegistry.VcsDriverRegistry,
+          Effect.map(VcsDriverRegistry.VcsDriverRegistry, (registry) =>
+            VcsDriverRegistry.VcsDriverRegistry.of({
+              ...registry,
+              detect: ({ cwd }) => {
+                const rootPath = input.repositoryRoots?.[cwd];
+                if (rootPath === undefined) {
+                  return Effect.die(`unexpected repository lookup: ${cwd}`);
+                }
+                if (rootPath === "fail") return Effect.fail("unreadable repository" as never);
+                return Effect.succeed(
+                  rootPath === null
+                    ? null
+                    : ({
+                        kind: "git",
+                        repository: { rootPath },
+                      } as VcsDriverRegistry.VcsDriverHandle),
+                );
+              },
+            }),
+          ),
+        ).pipe(
+          Layer.provide(VcsDriverRegistry.layer),
+          Layer.provide(VcsProcess.layer),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+        Layer.effect(
+          TaskFolderStore.TaskFolderStore,
+          Effect.map(TaskFolderStore.TaskFolderStore, (store) =>
+            TaskFolderStore.TaskFolderStore.of({
+              ...store,
+              findContaining: (target) => {
+                const folder = input.taskFolders?.[target] ?? null;
+                return Effect.succeed(
+                  folder === null
+                    ? null
+                    : ({ root: target, projectPath: folder.projectPath } as never),
+                );
+              },
+            }),
+          ),
+        ).pipe(Layer.provide(TaskFolderStore.layer), Layer.provide(sqlite)),
       ),
     ),
     Layer.provide(
@@ -124,6 +167,7 @@ const guardLayer = (input: {
         ),
     ),
   );
+};
 
 const assertIdle = (root: string, cwd = root) =>
   Effect.gen(function* () {

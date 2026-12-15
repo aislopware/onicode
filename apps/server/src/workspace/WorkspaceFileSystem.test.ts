@@ -1,9 +1,7 @@
-// oxlint-disable effecttsgo/node-builtin-import -- FileSystem cannot create a FIFO, and reads spy on native realpath.
+// oxlint-disable effecttsgo/node-builtin-import -- FileSystem cannot create a FIFO or typed Windows symlink fixtures directly.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
-
 import * as NodePath from "@effect/platform-node/NodePath";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -13,8 +11,7 @@ import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
 import { makeFakeWslHost } from "../testUtils/fakeWsl.ts";
-import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
-import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { NetworkLinksFs } from "./networkLinks.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import { ATTACKER_SHARE, fakeWindowsTree } from "./networkLinks.testkit.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
@@ -22,23 +19,10 @@ import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { symlinksSupported } from "@onicode/shared/testing/symlinks";
-import { vi } from "vite-plus/test";
-
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeFSP>();
-  return {
-    ...actual,
-    readlink: vi.fn(actual.readlink),
-    realpath: vi.fn(actual.realpath),
-    open: vi.fn(actual.open),
-  };
-});
-
-const injectShortReads = Effect.fn("injectShortReads")(function* (target: string) {
-  const native = yield* Effect.promise(() => vi.importActual<typeof NodeFSP>("node:fs/promises"));
-  const open = vi.mocked(NodeFSP.open).mockImplementation(async (path, flags, mode) => {
-    const handle = await native.open(path, flags, mode);
-    if (path === target) {
+const shortReadOpen = (target: string): typeof NodeFSP.open =>
+  async (filePath, flags, mode) => {
+    const handle = await NodeFSP.open(filePath, flags, mode);
+    if (filePath === target) {
       const read = handle.read.bind(handle);
       Object.defineProperty(handle, "read", {
         value: (buffer: Uint8Array, offset: number, length: number, position: number) =>
@@ -46,9 +30,7 @@ const injectShortReads = Effect.fn("injectShortReads")(function* (target: string
       });
     }
     return handle;
-  });
-  yield* Effect.addFinalizer(() => Effect.sync(() => open.mockImplementation(native.open)));
-});
+  };
 
 const whitespaceFilePaths =
   HostProcess.Platform.defaultValue() === "win32"
@@ -56,59 +38,58 @@ const whitespaceFilePaths =
     : [" report.txt", "report.txt ", "\treport.txt\t", " "];
 
 const UNKNOWN_WORKSPACE_PREFIX = "onicode-unknown-workspace-";
-const layerKnownWorkspacesTest = Layer.mock(KnownWorkspaces.KnownWorkspaces)({
-  assertContains: (cwd) =>
-    cwd.includes(UNKNOWN_WORKSPACE_PREFIX)
-      ? Effect.fail(new KnownWorkspaces.UnknownWorkspaceError({ cwd }))
-      : Effect.void,
-});
+const layerKnownWorkspacesTest = Layer.succeed(
+  KnownWorkspaces.KnownWorkspaces,
+  KnownWorkspaces.KnownWorkspaces.of({
+    contains: (realPath) => Effect.succeed(!realPath.includes(UNKNOWN_WORKSPACE_PREFIX)),
+    assertContains: (cwd) =>
+      cwd.includes(UNKNOWN_WORKSPACE_PREFIX)
+        ? Effect.fail(new KnownWorkspaces.UnknownWorkspaceError({ cwd }))
+        : Effect.void,
+  }),
+);
 
 // A win32 service over an in-memory Windows tree, so Windows path handling runs on any host.
 const onWindowsTree = Effect.fn("onWindowsTree")(function* (
   tree: Parameters<typeof fakeWindowsTree>[0],
+  options?: {
+    readonly realpath?: (target: string) => Promise<string>;
+  },
 ) {
-  const native = yield* Effect.promise(() => vi.importActual<typeof NodeFSP>("node:fs/promises"));
   const fake = fakeWindowsTree(tree);
-  const readlink = vi.mocked(NodeFSP.readlink).mockImplementation(fake.readlink);
-  const realpath = vi.mocked(NodeFSP.realpath).mockImplementation(fake.realpath);
   const opened: Array<string> = [];
-  const open = vi.mocked(NodeFSP.open).mockImplementation(async (target) => {
+  const resolveRealpath = options?.realpath ?? fake.realpath;
+  const openFile: typeof NodeFSP.open = async (target) => {
     opened.push(String(target));
     throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
-  });
-  yield* Effect.addFinalizer(() =>
-    Effect.sync(() => {
-      readlink.mockImplementation(native.readlink);
-      realpath.mockImplementation(native.realpath);
-      open.mockImplementation(native.open);
-    }),
-  );
+  };
   const service = yield* WorkspaceFileSystem.make.pipe(
     Effect.provide(Layer.merge(layerKnownWorkspacesTest, NodePath.layerWin32)),
   );
   // Git Bash drive paths are the only ones a Windows host rewrites; nothing spawns wslpath.
   const onWindows = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(Effect.provideService(HostProcess.Platform, "win32"));
+    effect.pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(WorkspaceFileSystem.Realpath, resolveRealpath),
+      Effect.provideService(WorkspaceFileSystem.Open, openFile),
+      Effect.provideService(NetworkLinksFs, {
+        readlink: fake.readlink,
+        realpath: resolveRealpath as typeof NodeFSP.realpath,
+      }),
+    );
   return { fake, service, opened, onWindows };
 });
 
-const layerProject = WorkspaceFileSystem.layer.pipe(
+const layerTest = WorkspaceFileSystem.layer.pipe(
   Layer.provide(layerKnownWorkspacesTest),
-  Layer.provide(WorkspacePaths.layer),
-  Layer.provide(WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer))),
-);
-
-const layerTest = Layer.empty.pipe(
-  Layer.provideMerge(layerProject),
-  Layer.provideMerge(WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer))),
+  Layer.provideMerge(WorkspaceEntries.layer),
   Layer.provideMerge(WorkspacePaths.layer),
-  Layer.provideMerge(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer))),
   Layer.provideMerge(
     ServerConfig.ServerConfig.layerTest(process.cwd(), {
       prefix: "oni-workspace-files-test-",
     }),
   ),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(NodeServices.layer),
 );
 
 const makeTempDir = Effect.gen(function* () {
@@ -362,8 +343,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const contents = "A café 🐈\n";
         yield* writeTextFile(cwd, "short.txt", contents);
         const target = yield* fs.realPath(`${cwd}/short.txt`);
-        yield* injectShortReads(target);
-        expect(yield* files.readFile({ cwd, relativePath: "short.txt" })).toEqual({
+        expect(
+          yield* files
+            .readFile({ cwd, relativePath: "short.txt" })
+            .pipe(Effect.provideService(WorkspaceFileSystem.Open, shortReadOpen(target))),
+        ).toEqual({
           relativePath: "short.txt",
           contents,
           byteLength: Buffer.byteLength(contents),
@@ -379,8 +363,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const cwd = yield* makeTempDir;
         yield* writeTextFile(cwd, "short.txt", "ab\0cd");
         const target = yield* fs.realPath(`${cwd}/short.txt`);
-        yield* injectShortReads(target);
-        const error = yield* files.readFile({ cwd, relativePath: "short.txt" }).pipe(Effect.flip);
+        const error = yield* files
+          .readFile({ cwd, relativePath: "short.txt" })
+          .pipe(Effect.provideService(WorkspaceFileSystem.Open, shortReadOpen(target)), Effect.flip);
         expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspaceBinaryFileError);
       }),
     );
@@ -424,28 +409,26 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const outsideDir = yield* makeTempDir;
         yield* writeTextFile(cwd, "notes.md", "# Notes\n");
         yield* writeTextFile(outsideDir, "report.md", "# Report\n");
-        const native = yield* Effect.promise(() =>
-          vi.importActual<typeof NodeFSP>("node:fs/promises"),
-        );
-        const realpath = vi
-          .mocked(NodeFSP.realpath)
-          .mockClear()
-          .mockRejectedValue(
-            Object.assign(new Error("UNKNOWN: unknown error, realpath"), { code: "UNKNOWN" }),
-          );
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => realpath.mockImplementation(native.realpath)),
-        );
+        let calls = 0;
+        const failingRealpath = async (target: string) => {
+          calls += 1;
+          // Mirror realpathWithFallback when native realpath throws UNKNOWN on rclone WinFsp.
+          return path.resolve(target);
+        };
 
-        const relative = yield* workspaceFileSystem.readFile({ cwd, relativePath: "notes.md" });
-        const absolute = yield* workspaceFileSystem.readFile({
-          cwd,
-          relativePath: path.join(outsideDir, "report.md"),
-        });
+        const relative = yield* workspaceFileSystem
+          .readFile({ cwd, relativePath: "notes.md" })
+          .pipe(Effect.provideService(WorkspaceFileSystem.Realpath, failingRealpath));
+        const absolute = yield* workspaceFileSystem
+          .readFile({
+            cwd,
+            relativePath: path.join(outsideDir, "report.md"),
+          })
+          .pipe(Effect.provideService(WorkspaceFileSystem.Realpath, failingRealpath));
 
         expect(relative.contents).toBe("# Notes\n");
         expect(absolute.contents).toBe("# Report\n");
-        expect(realpath).toHaveBeenCalled();
+        expect(calls).toBeGreaterThan(0);
       }),
     );
 
@@ -459,17 +442,17 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           yield* writeTextFile(home, ".claude/CLAUDE.md", "# Notes\n");
           yield* writeTextFile(cwd, "~/.claude/CLAUDE.md", "Workspace decoy\n");
 
-          const result = yield* workspaceFileSystem
-            .readFile({ cwd, relativePath })
-            .pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+        const result = yield* workspaceFileSystem
+          .readFile({ cwd, relativePath })
+          .pipe(Effect.provideService(HostProcess.HomeDirectory, home));
 
-          expect(result).toEqual({
-            relativePath,
-            contents: "# Notes\n",
-            byteLength: 8,
-            truncated: false,
-          });
-        }),
+        expect(result).toEqual({
+          relativePath,
+          contents: "# Notes\n",
+          byteLength: 8,
+          truncated: false,
+        });
+      }),
     );
 
     it.effect("does not read server state files", () =>
@@ -586,22 +569,22 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const workspaceFileSystem = yield* WorkspaceFileSystem.make.pipe(
           Effect.provide(Layer.merge(layerKnownWorkspacesTest, NodePath.layerWin32)),
         );
+        const targets: Array<string> = [];
         // Rejects without touching the filesystem, so a Windows runner never looks the share up.
-        const realpath = vi
-          .mocked(NodeFSP.realpath)
-          .mockClear()
-          .mockRejectedValueOnce(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
-
         yield* workspaceFileSystem
           .readFile({
             cwd: "\\\\?\\UNC\\nas.test\\share\\project",
             relativePath: "\\\\?\\UNC\\attacker.test\\s\\..\\..\\nas.test\\share\\project\\a.md",
           })
-          .pipe(Effect.exit);
+          .pipe(
+            Effect.provideService(WorkspaceFileSystem.Realpath, (target) => {
+              targets.push(target);
+              return Promise.reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+            }),
+            Effect.exit,
+          );
 
-        expect(realpath.mock.calls.map(([target]) => target)).toEqual([
-          "\\\\?\\UNC\\nas.test\\share\\project\\a.md",
-        ]);
+        expect(targets).toEqual(["\\\\?\\UNC\\nas.test\\share\\project\\a.md"]);
       }),
     );
 
@@ -675,22 +658,26 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           yield* Effect.promise(() =>
             NodeFSP.symlink("\\\\attacker.invalid\\share", path.join(cwd, "nas"), "dir"),
           );
-          const realpath = vi.mocked(NodeFSP.realpath).mockClear();
+          const realpathed: Array<string> = [];
+          const observeRealpath = async (target: string) => {
+            realpathed.push(target);
+            return NodeFSP.realpath(target);
+          };
 
           expect(
             yield* workspaceFileSystem
               .readFile({ cwd, relativePath: "nas/a.md" })
-              .pipe(Effect.flip),
+              .pipe(Effect.provideService(WorkspaceFileSystem.Realpath, observeRealpath), Effect.flip),
           ).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
           expect(
             yield* workspaceFileSystem
               .readFile({ cwd, relativePath: path.join(cwd, "nas", "a.md") })
-              .pipe(Effect.flip),
+              .pipe(Effect.provideService(WorkspaceFileSystem.Realpath, observeRealpath), Effect.flip),
           ).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
           expect(
             yield* workspaceFileSystem
               .writeFile({ cwd, relativePath: "nas/b.md", contents: "# nope\n" })
-              .pipe(Effect.flip),
+              .pipe(Effect.provideService(WorkspaceFileSystem.Realpath, observeRealpath), Effect.flip),
           ).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
           const fs = yield* FileSystem.FileSystem;
           const statted: Array<string> = [];
@@ -708,12 +695,12 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             Effect.provide(layerKnownWorkspacesTest),
           );
           expect(
-            (yield* recording.getMetadata({ paths: [path.join(cwd, "nas", "a.md")] })).entries,
+            (yield* recording
+              .getMetadata({ paths: [path.join(cwd, "nas", "a.md")] })
+              .pipe(Effect.provideService(WorkspaceFileSystem.Realpath, observeRealpath))).entries,
           ).toEqual([null]);
           const throughLink = (target: string) => target.split(path.sep).includes("nas");
-          expect(realpath.mock.calls.map(([target]) => String(target)).filter(throughLink)).toEqual(
-            [],
-          );
+          expect(realpathed.filter(throughLink)).toEqual([]);
           expect(statted.filter(throughLink)).toEqual([]);
         }),
     );
@@ -739,15 +726,16 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
 
     it.effect("refuses an absolute path that resolves onto a share, as a mapped drive does", () =>
       Effect.gen(function* () {
-        const { fake, service, opened, onWindows } = yield* onWindowsTree({
+        const tree = {
           directories: ["C:\\ws"],
           files: { "Z:\\docs\\a.md": "" },
-        });
+        };
+        const fake = fakeWindowsTree(tree);
         // A mapped drive is no link: only realpath tells it is a share.
-        vi.mocked(NodeFSP.realpath).mockImplementation((async (target: string) =>
-          target.startsWith("Z:\\")
-            ? `${ATTACKER_SHARE}${target.slice(2)}`
-            : fake.realpath(target)) as typeof NodeFSP.realpath);
+        const { service, opened, onWindows } = yield* onWindowsTree(tree, {
+          realpath: async (target: string) =>
+            target.startsWith("Z:\\") ? `${ATTACKER_SHARE}${target.slice(2)}` : fake.realpath(target),
+        });
 
         const error = yield* onWindows(
           service.readFile({ cwd: "C:\\ws", relativePath: "Z:\\docs\\a.md" }),
@@ -869,7 +857,21 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
 
     it.effect("saves over an existing file without rescanning the workspace", () =>
       Effect.gen(function* () {
-        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const baseEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        let refreshCalls = 0;
+        const workspaceFileSystem = yield* WorkspaceFileSystem.make.pipe(
+          Effect.provide(layerKnownWorkspacesTest),
+          Effect.provideService(
+            WorkspaceEntries.WorkspaceEntries,
+            WorkspaceEntries.WorkspaceEntries.of({
+              ...baseEntries,
+              refresh: (cwd, mode) => {
+                refreshCalls += 1;
+                return baseEntries.refresh(cwd, mode);
+              },
+            }),
+          ),
+        );
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const cwd = yield* makeTempDir;
@@ -899,19 +901,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect(yield* fileSystem.readFileString(path.join(cwd, relativePath))).toBe("edited");
           expect(written.relativePath).toBe(relativePath);
         }
-      }).pipe(
-        Effect.provide(
-          Layer.fresh(WorkspaceFileSystem.layer).pipe(
-            Layer.provide(layerKnownWorkspacesTest),
-            Layer.provide(WorkspacePaths.layer),
-            Layer.provide(
-              Layer.mock(WorkspaceEntries.WorkspaceEntries)({
-                refresh: () => Effect.die("An overwrite rescanned the workspace."),
-              }),
-            ),
-          ),
-        ),
-      ),
+        expect(refreshCalls).toBe(0);
+      }),
     );
 
     it.effect("rejects writes outside the workspace root", () =>

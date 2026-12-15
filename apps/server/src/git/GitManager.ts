@@ -108,7 +108,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { GitManagerServiceError } from "@onicode/contracts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
-import { networkPathReachedBy } from "../workspace/networkLinks.ts";
+import { NetworkPathReachedBy } from "../workspace/networkLinks.ts";
 import * as SourceControlProvider from "@onicode/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@onicode/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -1232,8 +1232,9 @@ export const make = Effect.gen(function* () {
     function* (cwd: string, fileName: string) {
       const root = yield* fileSystem.realPath(cwd);
       // realpath through a link onto a share would sign in to it first.
+      const checkNetworkPath = yield* NetworkPathReachedBy;
       const reached = yield* Effect.promise(() =>
-        networkPathReachedBy(path, fileName, { from: root, allowedRoot: root }),
+        checkNetworkPath(path, fileName, { from: root, allowedRoot: root }),
       );
       if (reached !== null) return "";
       const instructionPath = yield* fileSystem.realPath(path.join(root, fileName));

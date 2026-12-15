@@ -28,7 +28,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import { MAX_PENDING_LINK_TARGET_PROBES, probeFolder, resolveLinkTarget } from "./linkTargets.ts";
-import { networkPathReachedBy } from "./networkLinks.ts";
+import { NetworkLinksFs, networkPathReachedBy } from "./networkLinks.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 
 /** A tracked folder a thread works in, besides its own cwd. */
@@ -172,10 +172,12 @@ export const parseGitmodulesPaths = (text: string): ReadonlyArray<string> => {
 // A repository can link `.git`, `.gitmodules` or a folder onto a share, and Windows signs in to
 // one as soon as stat or open reaches it. Anything leading to a share outside `root` is missing.
 const reachesShare = (path: Path.Path, target: string, root: string) =>
-  Effect.promise(() =>
-    networkPathReachedBy(path, target, { allowedRoot: root }).then(
-      (reached) => reached !== null,
-      () => true,
+  Effect.flatMap(NetworkLinksFs, (fs) =>
+    Effect.promise(() =>
+      networkPathReachedBy(path, target, { allowedRoot: root, fs }).then(
+        (reached) => reached !== null,
+        () => true,
+      ),
     ),
   );
 

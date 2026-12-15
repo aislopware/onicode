@@ -5,7 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, type ProjectTrackedFolder } from "@onicode/contracts";
+import { EventId, ProjectId, type ProjectTrackedFolder } from "@onicode/contracts";
 import * as Deferred from "effect/Deferred";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -21,53 +21,50 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { resolveLinkTarget } from "./linkTargets.ts";
+import { LinkTargetFs, resolveLinkTarget } from "./linkTargets.ts";
+import { NetworkLinksFs } from "./networkLinks.ts";
 import { ATTACKER_SHARE, fakeWindowsTree } from "./networkLinks.testkit.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import * as WorkspaceFolders from "./WorkspaceFolders.ts";
-
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return {
-    ...actual,
-    readlink: vi.fn(actual.readlink),
-    realpath: vi.fn(actual.realpath),
-    stat: vi.fn(actual.stat),
-  };
-});
 
 const projectId = ProjectId.make("project:workspace-folders");
 
 const layerFor = (project?: {
   readonly workspaceRoot: string;
   readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
-}) =>
-  WorkspaceFolders.layer.pipe(
-    Layer.provide(
-      Layer.mock(ProjectStore.ProjectStoreV2)({
-        get: () =>
-          project === undefined
-            ? Effect.succeedNone
-            : Effect.succeedSome({
-                projectId,
-                title: "Project",
-                hasCustomTitle: false,
-                defaultModelSelection: null,
-                defaultThreadEnvMode: null,
-                autoPull: false,
-                faviconPath: null,
-                projectIcon: null,
-                scripts: [],
-                pinnedAt: null,
-                archivedAt: null,
-                createdAt: "2026-06-21T00:00:00.000Z",
-                updatedAt: "2026-06-21T00:00:00.000Z",
-                deletedAt: null,
-                ...project,
-              }),
-      }),
-    ),
-    Layer.provideMerge(TaskFolderStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
+}) => {
+  const sqlite = SqlitePersistence.layerMemory;
+  const projectStore = Layer.effectDiscard(
+    Effect.gen(function* () {
+      if (project === undefined) return;
+      const projects = yield* ProjectStore.ProjectStoreV2;
+      yield* projects.apply({
+        aggregateKind: "project",
+        aggregateId: projectId,
+        sequence: 1,
+        eventId: EventId.make("event-workspace-folders-project"),
+        type: "project.created",
+        occurredAt: "2026-06-21T00:00:00.000Z",
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        payload: {
+          projectId,
+          title: "Project",
+          workspaceRoot: project.workspaceRoot,
+          defaultModelSelection: null,
+          scripts: [],
+          trackedFolders: project.trackedFolders,
+          createdAt: "2026-06-21T00:00:00.000Z",
+          updatedAt: "2026-06-21T00:00:00.000Z",
+        },
+      });
+    }),
+  ).pipe(Layer.provideMerge(ProjectStore.layer), Layer.provide(sqlite));
+  return WorkspaceFolders.layer.pipe(
+    Layer.provide(projectStore),
+    Layer.provideMerge(TaskFolderStore.layer.pipe(Layer.provide(sqlite))),
     Layer.provideMerge(
       GitVcsDriver.layer.pipe(
         Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "oni-workspace-folders-" })),
@@ -75,16 +72,16 @@ const layerFor = (project?: {
       ),
     ),
   );
+};
 
-/** A real repository at `folder`, with one commit unless `unborn`. */
-const gitRepository = Effect.fnUntraced(function* (folder: string, unborn = false) {
+/** A real repository at `folder` with one initial commit. */
+const gitRepository = Effect.fnUntraced(function* (folder: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const run = (...args: ReadonlyArray<string>) =>
     git.execute({ operation: "workspace-folders-test", cwd: folder, args });
   yield* fileSystem.makeDirectory(folder, { recursive: true });
   yield* run("init", "-b", "main");
-  if (unborn) return;
   yield* run(
     "-c",
     "user.name=Workspace folders",
@@ -449,17 +446,18 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       // Probes of links into one share are one probe of its target.
       const stalled = yield* Deferred.make<void>();
       const releases: Array<() => void> = [];
-      const stat = vi.mocked(NodeFSP.stat);
-      const realStat = stat.getMockImplementation()!;
-      stat.mockImplementation(((target: string) => {
-        if (!hanging.includes(target)) return realStat(target);
-        Deferred.doneUnsafe(stalled, Effect.void);
-        return new Promise((resolve) => releases.push(() => resolve(realStat(target))));
-      }) as typeof NodeFSP.stat);
+      const stalledFs = {
+        readlink: NodeFSP.readlink,
+        realpath: NodeFSP.realpath,
+        stat: ((target: string) => {
+          if (!hanging.includes(target)) return NodeFSP.stat(target);
+          Deferred.doneUnsafe(stalled, Effect.void);
+          return new Promise((resolve) => releases.push(() => resolve(NodeFSP.stat(target))));
+        }) as typeof NodeFSP.stat,
+      };
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           for (const release of releases) release();
-          stat.mockImplementation(realStat);
         }),
       );
       // Anything else that reaches the mount fails the test instead of hanging it.
@@ -483,6 +481,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
 
       const discovery = yield* WorkspaceFolders.discoverFolders(workspaceRoot).pipe(
         Effect.provideService(FileSystem.FileSystem, guarded),
+        Effect.provideService(LinkTargetFs, stalledFs),
         Effect.forkChild,
       );
       yield* Deferred.await(stalled);
@@ -549,29 +548,18 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             ? Effect.succeed(fake.children(target))
             : missing.readDirectoryEntries(target),
       });
-      const readlink = vi.mocked(NodeFSP.readlink);
-      const realpath = vi.mocked(NodeFSP.realpath);
-      const stat = vi.mocked(NodeFSP.stat);
-      const [realReadlink, realRealpath, realStat] = [
-        readlink.getMockImplementation()!,
-        realpath.getMockImplementation()!,
-        stat.getMockImplementation()!,
-      ];
-      readlink.mockImplementation(fake.readlink);
-      realpath.mockImplementation(fake.realpath);
-      stat.mockImplementation(fake.stat);
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          readlink.mockImplementation(realReadlink);
-          realpath.mockImplementation(realRealpath);
-          stat.mockImplementation(realStat);
-        }),
-      );
       const path = yield* Effect.service(Path.Path).pipe(Effect.provide(NodePath.layerWin32));
+      const fakeFs = {
+        readlink: fake.readlink,
+        realpath: fake.realpath,
+        stat: fake.stat,
+      };
       const onWindows = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         effect.pipe(
           Effect.provideService(FileSystem.FileSystem, windowsFileSystem),
           Effect.provideService(Path.Path, path),
+          Effect.provideService(LinkTargetFs, fakeFs),
+          Effect.provideService(NetworkLinksFs, fakeFs),
         );
 
       assert.deepEqual(yield* onWindows(WorkspaceFolders.discoverFolders(root)), [
@@ -695,19 +683,20 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const stalledStarted = yield* Deferred.make<void>();
       const stalledCalls: string[] = [];
       const releases: Array<() => void> = [];
-      const stat = vi.mocked(NodeFSP.stat);
-      const realStat = stat.getMockImplementation()!;
-      stat.mockImplementation(((target: string) => {
-        if (!hanging.includes(target)) return realStat(target);
-        stalledCalls.push(target);
-        if (stalledCalls.length === hanging.length)
-          Deferred.doneUnsafe(stalledStarted, Effect.void);
-        return new Promise((resolve) => releases.push(() => resolve(realStat(target))));
-      }) as typeof NodeFSP.stat);
+      const stalledFs = {
+        readlink: NodeFSP.readlink,
+        realpath: NodeFSP.realpath,
+        stat: ((target: string) => {
+          if (!hanging.includes(target)) return NodeFSP.stat(target);
+          stalledCalls.push(target);
+          if (stalledCalls.length === hanging.length)
+            Deferred.doneUnsafe(stalledStarted, Effect.void);
+          return new Promise((resolve) => releases.push(() => resolve(NodeFSP.stat(target))));
+        }) as typeof NodeFSP.stat,
+      };
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           for (const release of releases) release();
-          stat.mockImplementation(realStat);
         }),
       );
       const onMount = (target: string) =>
@@ -804,6 +793,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       }).pipe(
         Effect.provide(layerFor({ workspaceRoot, trackedFolders: [stalled, stalledLink] })),
         Effect.provideService(FileSystem.FileSystem, guarded),
+        Effect.provideService(LinkTargetFs, stalledFs),
       );
     }).pipe(Effect.provide(TestClock.layer())),
   );
@@ -823,24 +813,25 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const releaseAll = () => {
         for (const release of releases.splice(0)) release();
       };
-      const stat = vi.mocked(NodeFSP.stat);
-      const realStat = stat.getMockImplementation()!;
-      stat.mockImplementation(((target: string) => {
-        if (!busy.includes(target)) return realStat(target);
-        return new Promise((resolve) => {
-          releases.push(() => resolve(realStat(target)));
-          if (releases.length === busy.length) Deferred.doneUnsafe(busyStarted, Effect.void);
-        });
-      }) as typeof NodeFSP.stat);
+      const busyFs = {
+        readlink: NodeFSP.readlink,
+        realpath: NodeFSP.realpath,
+        stat: ((target: string) => {
+          if (!busy.includes(target)) return NodeFSP.stat(target);
+          return new Promise((resolve) => {
+            releases.push(() => resolve(NodeFSP.stat(target)));
+            if (releases.length === busy.length) Deferred.doneUnsafe(busyStarted, Effect.void);
+          });
+        }) as typeof NodeFSP.stat,
+      };
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           releaseAll();
-          stat.mockImplementation(realStat);
         }),
       );
       // Probes hold every slot: one outlived its caller's timeout, the others' callers moved on.
       const [timedOut, ...movedOn] = yield* Effect.forEach(busy, (folder) =>
-        Effect.forkChild(resolveLinkTarget(folder)),
+        Effect.forkChild(resolveLinkTarget(folder).pipe(Effect.provideService(LinkTargetFs, busyFs))),
       );
       yield* Deferred.await(busyStarted);
       yield* Fiber.interruptAll(movedOn);
@@ -875,7 +866,10 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         assert.deepEqual(yield* Fiber.join(listing), {
           folders: [{ ...healthy, state: "git" }],
         });
-      }).pipe(Effect.provide(layerFor({ workspaceRoot, trackedFolders: [healthy] })));
+      }).pipe(
+        Effect.provide(layerFor({ workspaceRoot, trackedFolders: [healthy] })),
+        Effect.provideService(LinkTargetFs, busyFs),
+      );
     }).pipe(Effect.provide(TestClock.layer())),
   );
 

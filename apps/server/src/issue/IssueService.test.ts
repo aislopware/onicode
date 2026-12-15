@@ -1,4 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -22,8 +24,10 @@ import {
 } from "@onicode/source-control-core/server/IssueTracker";
 import { IssueTrackerAccount } from "@onicode/source-control-core/server/IssueTrackerHost";
 
-import { PersistenceSqlError } from "../persistence/Errors.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
+import IssueTrackerBindingsMigration from "../persistence/Migrations/102_IssueTrackerBindings.ts";
+import IssueTrackerAdditionalScopesMigration from "../persistence/Migrations/108_IssueTrackerAdditionalScopes.ts";
+import IssueTrackerAccountsMigration from "../persistence/Migrations/113_IssueTrackerAccounts.ts";
 import { normalizeGitRemoteUrl } from "@onicode/shared/git";
 
 import * as ProjectService from "../project/ProjectService.ts";
@@ -171,56 +175,92 @@ function fakeTracker(overrides: Partial<IssueTrackerApi> = {}): IssueTrackerApi 
   };
 }
 
+const unexpected = (name: string) => () => Effect.die(new Error(`Unexpected call to ${name}`));
+
+function projectServiceLayer(projects: ReadonlyArray<OrchestrationProjectShell>) {
+  return Layer.succeed(
+    ProjectService.ProjectService,
+    ProjectService.ProjectService.of({
+      create: unexpected("ProjectService.create"),
+      bootstrap: unexpected("ProjectService.bootstrap"),
+      update: unexpected("ProjectService.update"),
+      finishClone: unexpected("ProjectService.finishClone"),
+      delete: unexpected("ProjectService.delete"),
+      getById: unexpected("ProjectService.getById"),
+      getByWorkspaceRoot: unexpected("ProjectService.getByWorkspaceRoot"),
+      workspaceScanDirectory: unexpected("ProjectService.workspaceScanDirectory"),
+      snapshot: Effect.die(new Error("Unexpected call to ProjectService.snapshot")),
+      listPage: unexpected("ProjectService.listPage"),
+      getShell: (projectId) =>
+        Effect.succeed(Option.fromNullishOr(projects.find((p) => p.id === projectId))),
+      listShells: () => Effect.succeed(projects),
+      topologyRevision: Effect.die(new Error("Unexpected call to ProjectService.topologyRevision")),
+    }),
+  );
+}
+
 function makeService(input: {
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
   readonly bindings?: Record<string, IssueTrackerProjectBinding>;
-  readonly readBindings?: ReturnType<
-    IssueTrackerBindings.IssueTrackerBindingsRepository["Service"]["list"]
-  >;
+  readonly unreadableBindings?: boolean;
   /** Accounts added beside each tracker's first. */
   readonly accounts?: ReadonlyArray<{
     readonly tracker: IssueTrackerKind;
     readonly accountId: IssueTrackerAccountId;
   }>;
 }) {
-  return IssueService.IssueService.pipe(
-    Effect.provide(
-      IssueService.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
-              list: () =>
-                input.readBindings ??
-                Effect.succeed(
-                  new Map(
-                    Object.entries(input.bindings ?? {}).map(([id, binding]) => [
-                      id as ProjectId,
-                      binding,
-                    ]),
-                  ),
-                ),
-              listAccounts: Effect.succeed(input.accounts ?? []),
-            }),
-            Layer.succeed(
-              IssueTrackerRegistry.IssueTrackerRegistry,
-              IssueTrackerRegistry.fromTrackers(input.trackers),
-            ),
-            Layer.mock(ProjectService.ProjectService)({
-              listShells: () => Effect.succeed(input.projects),
-              getShell: (projectId) =>
-                Effect.succeed(
-                  Option.fromNullishOr(input.projects.find((p) => p.id === projectId)),
-                ),
-            }),
-            Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+  return Effect.gen(function* () {
+    const bindingsLayer = Layer.effect(
+      IssueTrackerBindings.IssueTrackerBindingsRepository,
+      Effect.gen(function* () {
+        if (!input.unreadableBindings) {
+          yield* IssueTrackerBindingsMigration;
+          yield* IssueTrackerAdditionalScopesMigration;
+          yield* IssueTrackerAccountsMigration;
+        }
+        const repo = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+        for (const account of input.accounts ?? []) {
+          yield* repo.addAccount({
+            tracker: account.tracker,
+            accountId: account.accountId,
+            createdAt: "2026-07-01T00:00:00Z",
+          });
+        }
+        for (const [id, binding] of Object.entries(input.bindings ?? {})) {
+          yield* repo.set({
+            projectId: id as ProjectId,
+            binding,
+            updatedAt: "2026-07-01T00:00:00Z",
+          });
+        }
+        return repo;
+      }),
+    ).pipe(
+      Layer.provide(IssueTrackerBindings.layer),
+      Layer.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
+    );
+    const serviceLayer = IssueService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          bindingsLayer,
+          Layer.succeed(
+            IssueTrackerRegistry.IssueTrackerRegistry,
+            IssueTrackerRegistry.fromTrackers(input.trackers),
+          ),
+          projectServiceLayer(input.projects),
+          Layer.succeed(
+            RepositoryIdentityResolver.RepositoryIdentityResolver,
+            RepositoryIdentityResolver.RepositoryIdentityResolver.of({
               resolve: () => Effect.succeed(null),
             }),
           ),
         ),
       ),
-    ),
-  );
+    );
+    const services = yield* Layer.build(serviceLayer);
+    return Context.get(services, IssueService.IssueService);
+  });
 }
 
 describe("IssueService", () => {
@@ -365,7 +405,7 @@ describe("IssueService", () => {
         _tag: "IssueUnavailableError",
         reason: "tracker-unsupported",
       });
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect(
@@ -448,7 +488,7 @@ describe("IssueService", () => {
       // `web` only lends its tracker; the MCP link tool refuses to store the link under it.
       expect(resolved).toMatchObject({ projectId: "web", scope: "acme/api", writable: false });
       expect(yield* service.detail(resolved)).toMatchObject({ key: "5", writable: false });
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>
@@ -502,7 +542,7 @@ describe("IssueService", () => {
       yield* service.summary(ref);
       expect(reads).toBe(5);
       expect(summaryReads).toBe(3);
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("deduplicates and pages repositories despite partial failures", () =>
@@ -622,7 +662,7 @@ describe("IssueService", () => {
       });
       expect(listed).toEqual(["acme/web"]);
       expect(through.entries.map((entry) => entry.key)).toEqual(["4"]);
-    }),
+    }).pipe(Effect.scoped),
   );
 });
 
@@ -863,7 +903,7 @@ describe("IssueService with a standalone tracker", () => {
           "ops" as ProjectId,
         ),
       ).toMatchObject({ projectId: "eng", writable: true });
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("lists a bound project's standalone scopes beside its git host and serves them", () =>
@@ -1050,18 +1090,13 @@ describe("IssueService with a standalone tracker", () => {
       const unreadable = yield* makeService({
         projects,
         trackers,
-        readBindings: Effect.fail(
-          new PersistenceSqlError({
-            operation: "IssueTrackerBindingsRepository.list",
-            detail: "disk I/O error",
-          }),
-        ),
+        unreadableBindings: true,
       });
       expect(yield* Effect.flip(unreadable.list({ state: "open" }))).toMatchObject({
         _tag: "IssueOperationError",
         operation: "listProjects",
       });
-    }),
+    }).pipe(Effect.scoped),
   );
 
   it.effect("batches tracker summaries when supported and rejects unsupported trackers", () =>
