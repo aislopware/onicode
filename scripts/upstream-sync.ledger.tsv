@@ -9534,3 +9534,4 @@ a568185547	take	fix(speech): filler removal preserves names written with decompo
 0fa3c08405	take	fix(server): Claude CLIs that ignore TERM no longer outlive a hung PATH entry (#54589)
 4ca31b3cf3	take	Preserved mathTokenPrefix options parameter alongside mayNeedNativeAutolinks fast path
 9ed1e8abe2	take	perf(web): notebook scrolling no longer measures every earlier cell (#55594)
+86597a9170	take	Preserved Onicode slow/hung process-table tests alongside new Windows FFI tests
