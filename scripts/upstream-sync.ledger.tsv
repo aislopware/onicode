@@ -10511,3 +10511,4 @@ f6531e4484	take	deleted MusicPlayback.ts and minimapAudioSync.ts, removed 3 i18n
 3eb080f2a8	take	omitted removed apps/mobile-nitro; adapted retryAttempt onto Onicode Relay-free diagnosis and tests
 61ca4789cd	take	fix(web): screen readers hear why a custom model edit was not saved (#57778)
 1923285339	take	omitted removed resolveFleetTargetVersion import (single-channel update) while importing per-machine provider update helpers
+1f89f403b3	take	kept Onicode ReDoS-safe detectComposerPathTrigger and extended ComposerSlashCommand union

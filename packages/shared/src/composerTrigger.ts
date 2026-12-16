@@ -73,7 +73,7 @@ function isWhitespace(char: string): boolean {
 }
 
 /** A second slash or backslash makes the whole word a path, even when the caret precedes it. */
-export function isPathWord(
+function isPathWord(
   text: string,
   wordStart: number,
   cursor: number,
@@ -120,7 +120,7 @@ function isLineReferenceQuery(query: string): boolean {
   );
 }
 
-export function detectComposerPullRequestTrigger(token: string, cursor: number) {
+function detectComposerPullRequestTrigger(token: string, cursor: number) {
   if (/^[@\p{Sc}]/u.test(token)) return null;
   const match = /(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$/u.exec(token);
   if (!match) return null;
@@ -143,7 +143,7 @@ const SKILL_TRIGGER_PATTERN = new RegExp(
 const COLON_SKILL_TRIGGER_PATTERN = /^:(?=[\p{L}\p{N}_-]|$)(\S*)$/u;
 
 /** The skill trigger in a word, `null` for a money amount, or `undefined` when the word has none. */
-export function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: number) {
+function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: number) {
   const colonMatch = COLON_SKILL_TRIGGER_PATTERN.exec(token);
   const match = colonMatch ?? SKILL_TRIGGER_PATTERN.exec(token);
   if (!match) return undefined;
@@ -160,7 +160,7 @@ export function detectComposerSkillTrigger(token: string, tokenStart: number, cu
 // File chips also start right after full-width punctuation, as in `请看，@src`.
 const SCRIPT_PUNCTUATION_END = new RegExp(String.raw`${SCRIPT_PUNCTUATION.source}$`, "u");
 
-export function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
+function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
   let searchFrom = token.length - 1;
   let checkedEnd = token.length;
   while (searchFrom >= 0) {
@@ -186,6 +186,8 @@ export function detectComposerPathTrigger(token: string, tokenStart: number, cur
   return null;
 }
 
+const WHITESPACE_SCAN_CHUNK = 1024;
+
 export function detectComposerTrigger(
   text: string,
   cursorInput: number,
@@ -194,6 +196,15 @@ export function detectComposerTrigger(
   const cursor = clampCursor(text, cursorInput);
   const wsCheck = isWhitespaceChar ?? isWhitespace;
   let tokenIdx = cursor - 1;
+  // Pasted blobs can be one huge word; skip whole whitespace-free chunks before the per-character scan.
+  if (!isWhitespaceChar) {
+    while (
+      tokenIdx >= WHITESPACE_SCAN_CHUNK - 1 &&
+      !/\s/.test(text.slice(tokenIdx - WHITESPACE_SCAN_CHUNK + 1, tokenIdx + 1))
+    ) {
+      tokenIdx -= WHITESPACE_SCAN_CHUNK;
+    }
+  }
   while (tokenIdx >= 0 && !wsCheck(text[tokenIdx] ?? "")) {
     tokenIdx -= 1;
   }

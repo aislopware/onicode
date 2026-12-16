@@ -9,12 +9,7 @@ import {
   serializeAssistantCitation,
   withAssistantCitationComment,
 } from "@onicode/shared/assistantCitations";
-import {
-  detectComposerPullRequestTrigger,
-  detectComposerPathTrigger,
-  detectComposerSkillTrigger,
-  isPathWord,
-} from "@onicode/shared/composerTrigger";
+import { detectComposerTrigger, type ComposerTrigger } from "@onicode/shared/composerTrigger";
 import {
   splitPromptIntoComposerSegments,
   type ComposerPromptSegment,
@@ -28,7 +23,11 @@ import {
 import type { ProviderSessionView } from "@onicode/client-runtime/provider-session-views";
 import { isImeKeyDown } from "./lib/imeKeyDown";
 
-export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
+export {
+  detectComposerTrigger,
+  type ComposerTrigger,
+  type ComposerTriggerKind,
+} from "@onicode/shared/composerTrigger";
 export type ComposerSlashCommand =
   | "model"
   | "side"
@@ -37,13 +36,6 @@ export type ComposerSlashCommand =
   | "instructions"
   | ProviderSessionView;
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
-
-export interface ComposerTrigger {
-  kind: ComposerTriggerKind;
-  query: string;
-  rangeStart: number;
-  rangeEnd: number;
-}
 
 export function isPathSuggestionCurrent(
   searchTarget: ComposerPathSearchTarget,
@@ -142,18 +134,6 @@ export function composerSubmissionIntentForKey(input: {
 function clampCursor(text: string, cursor: number): number {
   if (!Number.isFinite(cursor)) return text.length;
   return Math.max(0, Math.min(text.length, Math.floor(cursor)));
-}
-
-function isWhitespace(char: string): boolean {
-  return /\s/.test(char);
-}
-
-function tokenStartForCursor(text: string, cursor: number): number {
-  let index = cursor - 1;
-  while (index >= 0 && !isWhitespace(text[index] ?? "")) {
-    index -= 1;
-  }
-  return index + 1;
 }
 
 export function expandCollapsedComposerCursor(
@@ -293,26 +273,6 @@ export function collapseExpandedComposerCursor(
   }
 
   return collapsedCursor;
-}
-
-export function detectComposerTrigger(text: string, cursorInput: number): ComposerTrigger | null {
-  const cursor = clampCursor(text, cursorInput);
-  const tokenStart = tokenStartForCursor(text, cursor);
-  const token = text.slice(tokenStart, cursor);
-  if (token.startsWith("/")) {
-    if (isPathWord(text, tokenStart, cursor, isWhitespace)) return null;
-    return {
-      kind: "slash-command",
-      query: token.slice(1),
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
-  }
-  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
-  if (pullRequestTrigger) return pullRequestTrigger;
-  const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
-  if (skillTrigger !== undefined) return skillTrigger;
-  return detectComposerPathTrigger(token, tokenStart, cursor);
 }
 
 export function pastedPathQueryLength(
