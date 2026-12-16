@@ -54,6 +54,11 @@ export const CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL =
   "Claude provider query ended before the turn could start.";
 export const CLAUDE_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CLAUDE_PROVIDER);
 
+export const claudeViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.never) => ({
+  timeoutMs: 10 * 60 * 1000,
+  invalidated,
+});
+
 export const ClaudeProviderCapabilities = {
   sessions: {
     supportsMultipleProviderThreadsPerSession: false,

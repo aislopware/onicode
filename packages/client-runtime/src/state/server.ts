@@ -112,7 +112,6 @@ function mapLifecycleResult<A, E>(
   });
 }
 
-/** Whether an environment's server turned on a feature flag; unset flags and unloaded configs are off. */
 export function diagnosticsHistorySinceTimestamp(
   previous: Option.Option<{
     readonly windowMs: number;

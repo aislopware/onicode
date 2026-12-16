@@ -357,6 +357,7 @@ import {
   ClaudeAgentSdkQueryRunnerError,
   ClaudeProviderCapabilities,
   ClaudeSettingsLaunchArgError,
+  claudeViewedIdlePolicy,
   layerQueryRunner,
   readClaudeLaunchArgSettings,
   type ClaudeAdapterDriverEnv,
@@ -385,6 +386,7 @@ export {
   ClaudeAgentSdkQueryRunnerError,
   ClaudeProviderCapabilities,
   ClaudeSettingsLaunchArgError,
+  claudeViewedIdlePolicy,
   layerQueryRunner,
   readClaudeLaunchArgSettings,
   type ClaudeAdapterDriverEnv,
@@ -7093,11 +7095,6 @@ function claudeProposedPlan(input: unknown): string | null {
   const plan = typeof value === "object" && value !== null ? Reflect.get(value, "plan") : undefined;
   return typeof plan === "string" && plan.trim().length > 0 ? plan.trim() : null;
 }
-
-export const claudeViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.never) => ({
-  timeoutMs: 10 * 60 * 1000,
-  invalidated,
-});
 
 export interface ClaudeAdapterOptions {
   readonly viewedIdlePolicy?: () => ProviderAdapter.ViewedIdlePolicy;

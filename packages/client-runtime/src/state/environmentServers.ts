@@ -491,9 +491,8 @@ export interface FetchedWorkspaceSnapshot {
 const MAX_FETCHED_WORKSPACE_SNAPSHOTS = 32;
 
 /**
- * Servers with `providerWorkspaceSnapshotsOnDemand` leave per-cwd snapshots out of the config,
- * so the ones this client fetched are merged back in. Older servers send every snapshot and
- * their drops, so their config is used as is.
+ * Servers leave per-cwd snapshots out of the config, so the ones this client fetched
+ * on demand are merged back in.
  */
 export function withFetchedWorkspaceSnapshots(
   config: ServerConfig,

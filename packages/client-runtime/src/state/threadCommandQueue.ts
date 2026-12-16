@@ -34,7 +34,7 @@ import {
   applyQueuedTriages,
   type CANCELLED_ON_DEVICE,
   makeThreadTriageOutbox,
-  type ThreadRowSequenceLookup,
+  type ThreadSnapshotSource,
 } from "./threadTriageOutbox.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 
@@ -132,7 +132,7 @@ export class ThreadCommandQueue extends Context.Service<
       send: Effect.Effect<A, E, R>,
       sourceSnapshot?: OrchestrationV2ShellSnapshot | null,
     ) => Effect.Effect<A | { readonly sequence: number }, E | ThreadTriageOutboxStorageError, R>;
-    readonly registerRowSequence: (lookup: ThreadRowSequenceLookup | undefined) => void;
+    readonly registerSnapshotSource: (source: ThreadSnapshotSource | undefined) => void;
     /** Undoes a settle or snooze; one still on the device is dropped without asking the server. */
     readonly cancelQueued: <A extends { readonly sequence: number }, E, R>(
       thread: ScopedThreadRef,
@@ -285,11 +285,11 @@ const make = Effect.gen(function* () {
     );
   });
 
-  let currentRowSequence: ThreadRowSequenceLookup | undefined;
+  let currentSnapshotSource: ThreadSnapshotSource | undefined;
   const outbox = yield* makeThreadTriageOutbox({
     shells,
     runInLane: serial,
-    rowSequence: () => currentRowSequence,
+    snapshotSource: () => currentSnapshotSource,
     send: ({ environmentId, threadId, commandId, action }) => {
       const thread = { environmentId, threadId };
       const [update, operation] =
@@ -325,8 +325,8 @@ const make = Effect.gen(function* () {
     serial,
     optimistic,
     queueWhenOffline: outbox.queueWhenOffline,
-    registerRowSequence: (lookup) => {
-      currentRowSequence = lookup;
+    registerSnapshotSource: (source) => {
+      currentSnapshotSource = source;
     },
     cancelQueued: outbox.cancelQueued,
     queued: outbox.queued,

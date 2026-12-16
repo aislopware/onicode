@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import { Argument, Flag } from "effect/cli";
 
 import type { RuntimeMode } from "../config.ts";
@@ -7,10 +8,18 @@ import type { RuntimeMode } from "../config.ts";
 const PortFlagSchema = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }));
 const STRICT_SEMVER_PATTERN =
   /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-const SemverVersionFlagSchema = Schema.String.check(
-  Schema.makeFilter((value: string) => STRICT_SEMVER_PATTERN.test(value.trim()), {
-    expected: "a semantic version string (for example 0.40.0)",
-  }),
+const SemverVersionFlagSchema = Schema.String.pipe(
+  Schema.decodeTo(
+    Schema.String.check(
+      Schema.makeFilter((value: string) => STRICT_SEMVER_PATTERN.test(value), {
+        expected: "a semantic version string (for example 0.40.0)",
+      }),
+    ),
+    SchemaTransformation.transform({
+      decode: (value: string) => value.trim(),
+      encode: (value: string) => value.trim(),
+    }),
+  ),
 );
 
 const modeFlag = Flag.Literals("mode", [

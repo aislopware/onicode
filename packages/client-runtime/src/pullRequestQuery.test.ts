@@ -160,10 +160,15 @@ describe("colon-namespaced labels typed as a search", () => {
 
   it("keeps Windows drive paths as search text unless explicitly named as labels", () => {
     const path = "C:\\Users\\test\\report.md";
-    expect(parsePullRequestQuery(path)).toEqual({ text: path, filters: {} });
+    expect(parsePullRequestQuery(path)).toEqual({
+      text: path,
+      filters: {},
+      ignoredQualifiers: [],
+    });
     expect(parsePullRequestQuery(`size:S ${path} label:${path}`)).toEqual({
       text: path,
       filters: { labels: [["size:S"], [path]] },
+      ignoredQualifiers: [],
     });
   });
 

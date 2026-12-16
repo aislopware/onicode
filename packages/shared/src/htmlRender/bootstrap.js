@@ -1,5 +1,5 @@
 import { listenForImages } from "./openImage.js";
-import { containedScrollIntoView } from "./scrollIntoView.js";
+import { installContainedScroll } from "./scrollIntoView.js";
 import { listenForShortcuts } from "./shortcuts.js";
 import {
   CONTAIN_SCROLL_FRAGMENT_KEY,
@@ -127,7 +127,7 @@ if (sheet) {
     true,
   );
   if (window.parent !== window) {
-    if (containScroll) Element.prototype.scrollIntoView = containedScrollIntoView;
+    if (containScroll) installContainedScroll();
     reportHeight();
     listenForImages((message) => window.parent.postMessage(message, "*"));
     listenForShortcuts();

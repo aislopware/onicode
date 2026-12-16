@@ -1525,7 +1525,8 @@ interface ThreadTerminalDrawerProps {
 
 function FloatingTerminalToolbar({ children }: { children: ReactNode }) {
   return (
-    <div className="pointer-events-none absolute right-2 top-2 z-20">
+    // Hidden until the pointer is over the terminal, so the buttons never sit on its output.
+    <div className="pointer-events-none absolute right-2 top-2 z-20 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/terminal-drawer:opacity-100 any-pointer-coarse:opacity-100">
       <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md bg-background shadow-raised">
         {children}
       </div>

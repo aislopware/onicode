@@ -552,10 +552,11 @@ const blankNonMarkup = (html: string) => {
   return parts.join("");
 };
 
-// Every bootstrap since the first (t3-theme before the rebrand) has this shape, after the same optional metas;
-// none contains `</script>`.
+// Every bootstrap since the first (t3-theme before the rebrand) has either the legacy single-style
+// IIFE shape or the bundled two-style `"use strict"` shape, after the same optional metas; none
+// contains `</script>`.
 const STORED_BOOTSTRAP =
-  /((?:<meta charset="utf-8">)?(?:<meta name="viewport" content="width=device-width, initial-scale=1">)?)(<style id="(?:oni|t3)-theme">[^<]*<\/style><script>\(function\(\)\{var s=document\.getElementById\("(?:oni|t3)-theme"\)[\s\S]*?<\/script>)/y;
+  /((?:<meta charset="utf-8">)?(?:<meta name="viewport" content="width=device-width, initial-scale=1">)?)(<style id="(?:oni|t3)-theme">[^<]*<\/style>(?:<script>\(function\(\)\{var s=document\.getElementById\("(?:oni|t3)-theme"\)|<style>[^<]*<\/style><script>"use strict";)[\s\S]*?<\/script>)/y;
 
 /**
  * Finds an outdated bootstrap where the publisher wrote it, after the first head tag of the render's

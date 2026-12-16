@@ -6,7 +6,7 @@ import type {
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import type {
   PendingThreadTriage,
@@ -24,8 +24,9 @@ import {
 } from "./threadCommandQueue.ts";
 import {
   applyQueuedTriages,
-  queuedThreadIds,
+  pendingSyncThreadIds,
   type ThreadRowSequenceLookup,
+  type ThreadSnapshotSource,
 } from "./threadTriageOutbox.ts";
 
 type Target<Input> = { readonly environmentId: EnvironmentId; readonly input: Input };
@@ -44,22 +45,30 @@ export function createOptimisticThreadLifecycle<R, E>(
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
   rowSequence?: ThreadRowSequenceLookup,
 ) {
+  const sourceForRegistry = (registry: AtomRegistry.AtomRegistry): ThreadSnapshotSource => ({
+    get: (environmentId) => registry.get(sourceSnapshotAtom(environmentId)),
+    changes: (environmentId) => AtomRegistry.toStream(registry, sourceSnapshotAtom(environmentId)),
+    ...(rowSequence !== undefined ? { rowSequence } : {}),
+  });
+  let currentSource: ThreadSnapshotSource | undefined;
   const streamAtom = <A>(
     stream: (queue: ThreadCommandQueue["Service"]) => Stream.Stream<A>,
     empty: A,
-  ) =>
-    Atom.map(
-      runtime.atom(
-        Stream.unwrap(
-          Effect.map(ThreadCommandQueue, (queue) => {
-            if (rowSequence !== undefined) queue.registerRowSequence(rowSequence);
-            return stream(queue);
-          }),
-        ),
-        { initialValue: empty },
+  ) => {
+    const base = runtime.atom(
+      Stream.unwrap(
+        Effect.map(ThreadCommandQueue, (queue) => {
+          if (currentSource !== undefined) queue.registerSnapshotSource(currentSource);
+          return stream(queue);
+        }),
       ),
-      (result) => AsyncResult.getOrElse(result, () => empty),
+      { initialValue: empty },
     );
+    return Atom.make((get) => {
+      currentSource = sourceForRegistry(get.registry);
+      return AsyncResult.getOrElse(get(base), () => empty);
+    });
+  };
   const pendingAtom = Atom.family((environmentId: EnvironmentId) =>
     streamAtom((queue) => queue.pending(environmentId), EMPTY_PENDING),
   );
@@ -105,7 +114,9 @@ export function createOptimisticThreadLifecycle<R, E>(
 
   /** Threads with a change kept on the device until the environment is reachable. */
   const pendingSyncAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => queuedThreadIds(get(queuedAtom(environmentId)))),
+    Atom.make((get) =>
+      pendingSyncThreadIds(get(sourceSnapshotAtom(environmentId)), get(queuedAtom(environmentId))),
+    ),
   );
 
   const through = <Input extends { readonly threadId: ThreadId }, A, CE, B, BE>(
@@ -120,7 +131,8 @@ export function createOptimisticThreadLifecycle<R, E>(
     label: command.label,
     run: (registry, target) =>
       ThreadCommandQueue.use((queue) => {
-        if (rowSequence !== undefined) queue.registerRowSequence(rowSequence);
+        currentSource = sourceForRegistry(registry);
+        queue.registerSnapshotSource(currentSource);
         return run(queue, target, command.run(registry, target), registry);
       }).pipe(provideAtomRuntime(registry, runtime)),
   });

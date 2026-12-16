@@ -25,7 +25,11 @@ import {
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
-import { EMPTY_SHELL_STATE, type EnvironmentShells } from "./environmentShells.ts";
+import {
+  EMPTY_SHELL_STATE,
+  type EnvironmentShellState,
+  type EnvironmentShells,
+} from "./environmentShells.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 
 const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
@@ -85,6 +89,18 @@ export type ThreadRowSequenceLookup = (
   threadId: ThreadId,
 ) => number | undefined;
 
+/**
+ * Snapshot source used when queued triage replay and waiting-target wakeups must see merged
+ * family rows and their `rowSequence` WeakMap identities rather than only raw `EnvironmentShells`.
+ */
+export interface ThreadSnapshotSource {
+  readonly get: (environmentId: EnvironmentId) => OrchestrationV2ShellSnapshot | null;
+  readonly changes: (
+    environmentId: EnvironmentId,
+  ) => Stream.Stream<OrchestrationV2ShellSnapshot | null>;
+  readonly rowSequence?: ThreadRowSequenceLookup;
+}
+
 /** The snapshot with the environment's queued changes; the snapshot itself when there are none. */
 export function applyQueuedTriages(
   snapshot: OrchestrationV2ShellSnapshot,
@@ -125,8 +141,8 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
   readonly readFamily: (
     thread: ScopedThreadRef,
   ) => Effect.Effect<OrchestrationV2ThreadFamily, ReadError>;
-  /** Snapshot sequence of a row merged from a family read, when higher/separate from the shell. */
-  readonly rowSequence?: () => ThreadRowSequenceLookup | undefined;
+  /** Merged snapshot source (including mounted families and rowSequence), when registered. */
+  readonly snapshotSource?: () => ThreadSnapshotSource | undefined;
 }) {
   const store = yield* ThreadTriageOutboxStore;
   const random = yield* SecureRandom.SecureRandom;
@@ -177,7 +193,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
   const lookupRowSequence = (
     snapshot: OrchestrationV2ShellSnapshot,
     threadId: ThreadId,
-  ): number | undefined => input.rowSequence?.()?.(snapshot, threadId);
+  ): number | undefined => input.snapshotSource?.()?.rowSequence?.(snapshot, threadId);
   const snapshotSequenceForThread = (
     snapshot: OrchestrationV2ShellSnapshot | null,
     threadId: ThreadId,
@@ -217,8 +233,15 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     >();
     const find = (rows: OrchestrationV2ThreadFamily | null | undefined) => (threadId: ThreadId) =>
       rows?.threads.find((candidate) => candidate.id === threadId);
-    const shell = () =>
-      shellState(environmentId).pipe(Effect.map((state) => Option.getOrNull(state.snapshot)));
+    const shell = () => {
+      const source = input.snapshotSource?.();
+      if (source !== undefined) {
+        return Effect.sync(() => source.get(environmentId));
+      }
+      return shellState(environmentId).pipe(
+        Effect.map((state) => Option.getOrNull(state.snapshot)),
+      );
+    };
     yield* Effect.gen(function* () {
       while (true) {
         let retrySamePass = false;
@@ -392,25 +415,41 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
           replayed.delete(environmentId);
         }),
       );
+      const wakeWaiting = Effect.fn("ThreadTriageOutbox.wakeWaiting")(function* (
+        snapshot: OrchestrationV2ShellSnapshot | null,
+        status?: EnvironmentShellState["status"],
+      ) {
+        const waiting = waitingTargetsByEnvironment.get(environmentId);
+        if (waiting === undefined || !waitingTargetsReady(snapshot, waiting)) {
+          return;
+        }
+        const resolvedStatus = status ?? (yield* shellState(environmentId)).status;
+        if (resolvedStatus !== "live") {
+          return;
+        }
+        waitingTargetsByEnvironment.delete(environmentId);
+        if (activeReplays.has(environmentId)) {
+          rerunNeeded.add(environmentId);
+          return;
+        }
+        yield* SubscriptionRef.update(restarts, (count) => count + 1);
+      });
       yield* input.shells.changes(environmentId).pipe(
-        Stream.runForEach((state) => {
-          const waiting = waitingTargetsByEnvironment.get(environmentId);
-          if (
-            waiting === undefined ||
-            state.status !== "live" ||
-            !waitingTargetsReady(Option.getOrNull(state.snapshot), waiting)
-          ) {
-            return Effect.void;
-          }
-          waitingTargetsByEnvironment.delete(environmentId);
-          if (activeReplays.has(environmentId)) {
-            rerunNeeded.add(environmentId);
-            return Effect.void;
-          }
-          return SubscriptionRef.update(restarts, (count) => count + 1);
-        }),
+        Stream.runForEach((state) =>
+          wakeWaiting(
+            input.snapshotSource?.()?.get(environmentId) ?? Option.getOrNull(state.snapshot),
+            state.status,
+          ),
+        ),
         Effect.forkScoped,
       );
+      const source = input.snapshotSource?.();
+      if (source !== undefined) {
+        yield* source.changes(environmentId).pipe(
+          Stream.runForEach((snapshot) => wakeWaiting(snapshot)),
+          Effect.forkScoped,
+        );
+      }
       return yield* input.shells.changes(environmentId).pipe(
         Stream.map((state) => state.status),
         Stream.changesWith((a, b) => a === b),
@@ -600,6 +639,22 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
   return { queueWhenOffline, cancelQueued, queued };
 });
 
-/** Thread ids with a change queued on the device. */
-export const queuedThreadIds = (entries: PendingThreadTriages): ReadonlySet<ThreadId> =>
-  new Set(entries.map((entry) => entry.threadId));
+/**
+ * Thread ids with a change queued on the device that still applies to `snapshot`
+ * (matching `applyQueuedTriages` so stale entries do not show as pending sync).
+ */
+export const pendingSyncThreadIds = (
+  snapshot: OrchestrationV2ShellSnapshot | null,
+  entries: PendingThreadTriages,
+): ReadonlySet<ThreadId> => {
+  const byId =
+    snapshot === null ? undefined : new Map(snapshot.threads.map((thread) => [thread.id, thread]));
+  return new Set(
+    entries
+      .filter((entry) => {
+        const thread = byId?.get(entry.threadId);
+        return thread === undefined || matchesSeenState(thread, entry);
+      })
+      .map((entry) => entry.threadId),
+  );
+};

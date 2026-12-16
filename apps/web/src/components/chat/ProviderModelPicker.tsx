@@ -411,6 +411,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                       acpRegistryAgentId={activeEntry.acpRegistryAgentId}
                       acpRegistryIconUrl={activeEntry.acpRegistryIconUrl}
                       showBadge={showInstanceBadge}
+                      badgeText={instanceBadgeText}
                       className="h-3.5"
                       size="compact"
                       iconClassName="size-3.5"

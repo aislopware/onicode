@@ -32,6 +32,7 @@ import { turnScopedSelectionTransition } from "@onicode/provider-core/server/sel
 import {
   ClaudeAgentSdkQueryRunnerError,
   ClaudeProviderCapabilities,
+  claudeViewedIdlePolicy,
   type ClaudeAdapterDriverEnv,
 } from "../../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { ProviderDriverError } from "../Errors.ts";
@@ -327,6 +328,7 @@ export const ClaudeDriver: ProviderDriver<
       instanceId,
       driver: DRIVER_KIND,
       hasNeedsOwnTurn: true,
+      viewedIdlePolicy: claudeViewedIdlePolicy,
       getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("../../orchestration-v2/Adapters/ClaudeAdapter.ts"),

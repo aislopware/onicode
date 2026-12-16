@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({
   assetAtom: {},
   mint: vi.fn(),
   assetQuery: vi.fn(),
+  faviconRefresh: { label: "favicon.refresh" },
+  runCommand: vi.fn(),
   executeQuery: vi.fn(),
   preparedConnectionAtom: null as unknown,
 }));
@@ -50,10 +52,13 @@ vi.mock("../connection/catalog", () => ({
 vi.mock("@onicode/client-runtime/state/assets", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@onicode/client-runtime/state/assets")>()),
   createAssetEnvironmentAtoms: () => ({ createUrl: state.assetQuery }),
+  createProjectFaviconUrlAtomFamily: () =>
+    Object.assign(vi.fn(), { refresh: state.faviconRefresh }),
 }));
 vi.mock("@onicode/client-runtime/state/runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@onicode/client-runtime/state/runtime")>()),
   executeAtomQuery: state.executeQuery,
+  runAtomCommand: state.runCommand,
 }));
 vi.mock("./use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.mint }));
 vi.mock("gt-react-native", async (importOriginal) => {
@@ -72,6 +77,7 @@ beforeEach(() => {
   state.session = null;
   state.phase = "connected";
   state.assetQuery.mockReset().mockReturnValue(state.assetAtom);
+  state.runCommand.mockReset().mockResolvedValue(undefined);
   state.mint
     .mockReset()
     .mockResolvedValue(AsyncResult.success({ relativeUrl: "/api/assets/image.png", expiresAt: 1 }));
@@ -107,15 +113,9 @@ it("hides host assets with a denied grant while preserving attachments", () => {
 });
 
 it("refreshes the project favicon url query for the target resource", () => {
-  const refresh = vi.spyOn(appAtomRegistry, "refresh").mockImplementation(() => undefined);
-  try {
-    refreshProjectFaviconUrl({ environmentId, cwd: "/repo", faviconPath: "icon.svg" });
-    expect(state.assetQuery).toHaveBeenCalledWith({
-      environmentId,
-      input: { resource: { _tag: "project-favicon", cwd: "/repo", path: "icon.svg" } },
-    });
-    expect(refresh).toHaveBeenCalledWith(state.assetAtom);
-  } finally {
-    refresh.mockRestore();
-  }
+  const target = { environmentId, cwd: "/repo", faviconPath: "icon.svg" };
+  refreshProjectFaviconUrl(target);
+  expect(state.runCommand).toHaveBeenCalledWith(appAtomRegistry, state.faviconRefresh, target, {
+    reportFailure: false,
+  });
 });

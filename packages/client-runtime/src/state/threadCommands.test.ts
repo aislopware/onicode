@@ -187,6 +187,9 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<OrchestrationV2ShellSnapshot | null>(SNAPSHOT),
   );
+  const rawShellSnapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make<OrchestrationV2ShellSnapshot | null | undefined>(undefined),
+  );
   const statusAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<EnvironmentShellStatus>(options?.connected === false ? "cached" : "live"),
   );
@@ -199,15 +202,20 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   const shellChanges = (environmentId: EnvironmentId) =>
     AtomRegistry.toStream(
       registry,
-      Atom.make((get) => ({
-        ...EnvironmentShells.EMPTY_SHELL_STATE,
-        snapshot: Option.fromNullishOr(get(snapshotAtom(environmentId))),
-        status: get(statusAtom(environmentId)),
-        ...Option.match(Option.fromUndefinedOr(get(history(environmentId))), {
-          onNone: () => ({}),
-          onSome: (commandHistory) => ({ commandHistory }),
-        }),
-      })),
+      Atom.make((get) => {
+        const rawOverride = get(rawShellSnapshotAtom(environmentId));
+        const shellSnapshot =
+          rawOverride === undefined ? get(snapshotAtom(environmentId)) : rawOverride;
+        return {
+          ...EnvironmentShells.EMPTY_SHELL_STATE,
+          snapshot: Option.fromNullishOr(shellSnapshot),
+          status: get(statusAtom(environmentId)),
+          ...Option.match(Option.fromUndefinedOr(get(history(environmentId))), {
+            onNone: () => ({}),
+            onSome: (commandHistory) => ({ commandHistory }),
+          }),
+        };
+      }),
     );
   const shells = EnvironmentShells.EnvironmentShells.of({
     changes: shellChanges,
@@ -260,6 +268,16 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   registry.mount(visibleAtom);
   const pendingSyncAtom = commands.pendingSyncAtom(ENVIRONMENT_ID);
   registry.mount(pendingSyncAtom);
+  const queuedEntriesAtom = Atom.map(
+    runtime.atom(
+      Stream.unwrap(
+        Effect.map(ThreadCommandQueue.ThreadCommandQueue, (queue) => queue.queued(ENVIRONMENT_ID)),
+      ),
+      { initialValue: [] },
+    ),
+    (result) => AsyncResult.getOrElse(result, () => []),
+  );
+  registry.mount(queuedEntriesAtom);
   const reconnect = (status: EnvironmentShellStatus = "live") =>
     SubscriptionRef.set(session, liveSession).pipe(
       Effect.andThen(Effect.sync(() => registry.set(statusAtom(ENVIRONMENT_ID), status))),
@@ -269,10 +287,12 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     runtime,
     commands,
     snapshotAtom,
+    rawShellSnapshotAtom,
     statusAtom,
     history,
     visibleAtom,
     pendingSyncAtom,
+    queuedEntriesAtom,
     reconnect,
     store,
     requests,
@@ -738,7 +758,10 @@ describe("settle and snooze while the environment is offline", () => {
   };
   const queued = (h: Harness) => h.store.update((stored) => stored);
   const nothingPending = (h: Harness) =>
-    waitFor(h.registry, h.pendingSyncAtom, (threads) => threads.size === 0);
+    Effect.all([
+      waitFor(h.registry, h.pendingSyncAtom, (threads) => threads.size === 0),
+      waitFor(h.registry, h.queuedEntriesAtom, (entries) => entries.length === 0),
+    ]);
   /** Commands on one thread go out in order, so this one arrives first only if no other was sent. */
   const expectNothingSent = Effect.fn("expectNothingSent")(function* (h: Harness) {
     const pin = yield* Effect.forkChild(
@@ -1656,4 +1679,95 @@ describe("settle and snooze while the environment is offline", () => {
   );
 
   // regression: a reconnect shell that trims older settled threads leaves the snoozed row out
+
+  it.effect(
+    "replays mounted-family triages and excludes stale entries from pendingSyncAtom when raw shells differ from merged snapshots",
+    () =>
+      Effect.gen(function* () {
+        const storage = { value: null as string | null };
+        const mountedRow = {
+          ...SNAPSHOT.threads[0]!,
+          pinnedAt: null,
+          settledOverride: null,
+        };
+        const rawShellWithoutMountedRow: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 12,
+          threads: [],
+        };
+        const mergedSeq7: OrchestrationV2ShellSnapshot = {
+          ...rawShellWithoutMountedRow,
+          threads: [mountedRow],
+        };
+        const mergedSeq10: OrchestrationV2ShellSnapshot = {
+          ...rawShellWithoutMountedRow,
+          threads: [mountedRow],
+        };
+        const mergedPinned: OrchestrationV2ShellSnapshot = {
+          ...rawShellWithoutMountedRow,
+          threads: [{ ...mountedRow, pinnedAt: NOW }],
+        };
+        const offlineAt10: OrchestrationV2ShellSnapshot = {
+          ...SNAPSHOT,
+          snapshotSequence: 10,
+          threads: [mountedRow],
+        };
+
+        // 1. pendingSyncAtom drops queued entries whose seen state no longer matches sourceSnapshotAtom.
+        const offline = yield* makeHarness({ connected: false, storage });
+        offline.registry.set(offline.snapshotAtom(ENVIRONMENT_ID), offlineAt10);
+        yield* Effect.exit(
+          offline.commands.settle.run(offline.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: { threadId: THREAD_ID },
+          }),
+        );
+        expect(
+          offline.registry.get(offline.commands.pendingSyncAtom(ENVIRONMENT_ID)).has(THREAD_ID),
+        ).toBe(true);
+        offline.registry.set(offline.snapshotAtom(ENVIRONMENT_ID), mergedPinned);
+        expect(
+          offline.registry.get(offline.commands.pendingSyncAtom(ENVIRONMENT_ID)).has(THREAD_ID),
+        ).toBe(false);
+
+        // 2. When raw EnvironmentShells omits the mounted family row and stays static, replay reads
+        //    the merged snapshot + rowSequence and wakes when the merged family advances to seq 10.
+        const changes = yield* Queue.unbounded<void>();
+        const pulls = yield* Queue.unbounded<void>();
+        const live = yield* makeHarness({
+          storage,
+          changes: Stream.fromEffectRepeat(
+            Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(changes))),
+          ),
+          rowSequence: (snapshot, threadId) =>
+            threadId !== THREAD_ID
+              ? undefined
+              : snapshot === mergedSeq7
+                ? 7
+                : snapshot === mergedSeq10
+                  ? 10
+                  : undefined,
+          family: () =>
+            Effect.fail(new OrchestrationV2GetShellSnapshotError({ message: "refresh failed" })),
+        });
+        live.registry.set(live.rawShellSnapshotAtom(ENVIRONMENT_ID), rawShellWithoutMountedRow);
+        live.registry.set(live.snapshotAtom(ENVIRONMENT_ID), mergedSeq7);
+        const changed = Queue.offer(changes, undefined).pipe(Effect.andThen(Queue.take(pulls)));
+        yield* Queue.take(pulls);
+
+        // Trigger replay with the queued entry still stored; raw shell has seq 12 and no row,
+        // while merged snapshot has the mounted row at rowSequence 7 (< seenSequence 10).
+        yield* changed;
+        yield* expectNothingSent(live);
+        expect(yield* queued(live)).toHaveLength(1);
+
+        // Advance only the merged family snapshot (raw EnvironmentShells does not change).
+        live.registry.set(live.snapshotAtom(ENVIRONMENT_ID), mergedSeq10);
+        const req = yield* Queue.take(live.requests);
+        expect(req.command).toMatchObject({ type: "thread.settle", threadId: THREAD_ID });
+        yield* Deferred.succeed(req.reply, { sequence: 13 });
+        yield* nothingPending(live);
+        expect(yield* queued(live)).toEqual([]);
+      }),
+  );
 });

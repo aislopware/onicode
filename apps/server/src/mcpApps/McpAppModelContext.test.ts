@@ -13,6 +13,7 @@ import * as NodeSqliteClient from "@onicode/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import { ISOLATED_NOTE, PANEL_NOTE } from "../browserUse/BrowserUseService.ts";
 import { makeCells } from "../codeMode/CodeModeContext.ts";
@@ -115,6 +116,7 @@ layer("McpAppModelContext", (it) => {
         tool: "list_todos",
         text: "stale pre-clear note",
       });
+      yield* TestClock.adjust("1 millis");
       yield* store.set({
         threadId: clearedThread,
         itemId: TurnItemId.make("item-after-clear"),

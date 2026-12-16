@@ -1924,8 +1924,9 @@ function ThreadDetailBody(
                     agents={agentsSegment}
                     onOpenAgents={() => {
                       Keyboard.dismiss();
-                      if (props.onOpenAgentsInspector) {
-                        props.onOpenAgentsInspector();
+                      const openAgentsInspector = props.onOpenAgentsInspector;
+                      if (openAgentsInspector) {
+                        openAgentsInspector();
                         return;
                       }
                       navigation.navigate("ThreadAgents", {
