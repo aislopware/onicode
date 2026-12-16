@@ -10278,3 +10278,4 @@ fe80ae4e53	take	fix(web): keep HTML checkboxes from toggling Markdown tasks (#57
 88cc565aed	take	adapted: preserved useStepThread beat.model + threadFamilies fallback via useStepThreadModel with fine-grained useQuietThreadShellSelector
 a45382b280	take	adapted: kept onicode.minimapSystemAudio, Onicode plist usage strings, placed docs under Motion
 2542c82f2b	skip	removed mobile-nitro; classic RN PullRequestRouteScreen/Presentation and reviewModel.ts already have both fixes
+1bfae320d4	skip	removed mobile-nitro; classic RN threadGroupActions.ts already has group explanation and placeholder
