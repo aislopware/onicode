@@ -10328,3 +10328,4 @@ cc551753f2	take	fix(web): Enter keeps the checkbox on a task item with extra spa
 56b9adb151	take	adapted: wired getNodeErrorItems into Onicode's rejected/corruptedMedia check in ProviderTurnStartService.ts
 cf4e7236d4	take	fix(web): a C# code block no longer shows C# twice in the language picker (#57316)
 ae5fa3049f	take	fix(shared): find thread titles with decomposed kana in the command palette (#57309)
+2290b3755a	take	fix(web): keep the first duplicate HTML attribute in Markdown links (#57336)
