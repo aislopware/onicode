@@ -477,6 +477,7 @@ function ProjectScriptEditorForm({
                           <button
                             key={entry.id}
                             type="button"
+                            aria-pressed={isSelected}
                             className={`relative flex flex-col items-center gap-2 rounded-md border px-2 py-2 text-xs outline-none focus-visible:outline-ring-inset ${
                               isSelected
                                 ? "border-primary bg-accent"
