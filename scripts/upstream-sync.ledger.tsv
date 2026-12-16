@@ -10552,3 +10552,4 @@ df6c25e53b	take	perf(client-runtime): avoid allocating identity offsets for top-
 4646807d33	take	fix(codex): files Codex creates or deletes show as added or deleted in their diff (#57812)
 ab6027340c	take	fix(shared): command output keeps the lines below an inserted line (#57828)
 52c7ceeb36	take	fix(web): terminal links open the script in a psql error line (#57844)
+2496ede300	take	fix(server): pull request watch sweeps read the project list once (#57754)
