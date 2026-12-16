@@ -10357,3 +10357,4 @@ b8a813f744	take	preserved inlineContextLength arg
 96c629090b	take	fix(server): Edit from here stales every discarded checkpoint and stops re-warning about restored repositories (#57404)
 8ecb9ffb9c	take	adapted startedFreshRun + McpAppModelContext + contextBoundary tests
 6b4c71ff24	take	preserved readRejectedHistoryState
+cbed0b8913	take	fix(server): preserve the source of Codex turns (#56899)
