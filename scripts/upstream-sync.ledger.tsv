@@ -10371,3 +10371,4 @@ cf467214c5	take	fix(shared): saved notebook output shifts text right on characte
 bc7d0937b2	skip	kept Onicode McpSignIn.signedIn: already clears project-scoped startup failures on gatewaySignInComplete (McpSignIn.ts:160-167, McpSignIn.test.ts:1097-1135) plus Code Mode sibling thread scope recovery
 c13587e6e3	take	omitted 2 removed mobile-nitro files
 92101d6402	skip	kept Onicode threadSubagents activeSubtreeThreadIds ID walk (already marks unloaded parents while guarding isHidden/subagent/sideChat) + omitted removed mobile-nitro ThreadScreen.tsx
+61c3e16652	take	fix(server): a thread launched by an older subagent starts ungrouped (#57430)
