@@ -1,4 +1,5 @@
 import type * as DateTime from "effect/DateTime";
+import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { delegatedChildIsWorking } from "@onicode/client-runtime/state/models";
 import { useAtomValue } from "@effect/atom-react";
@@ -25,6 +26,7 @@ import {
   allowsPreviewTunnel,
   type ScopedProjectRef,
   type ScopedThreadRef,
+  type ThreadIssueLink,
 } from "@onicode/contracts";
 import type {
   EnvironmentId,
@@ -227,6 +229,22 @@ export function useThreadWorkspace(ref: ScopedThreadRef | null) {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_WORKSPACE_ATOM : environmentThreadShells.threadWorkspaceAtom(ref),
   );
+}
+
+const EMPTY_THREAD_ISSUES: ReadonlyArray<ThreadIssueLink> = Object.freeze([]);
+
+// Shell rebuilds can hand back an equal `issues` in a new array, so compare structurally.
+const threadIssueLinksAtom = Atom.family((key: string) =>
+  Atom.make(
+    (get) =>
+      get(environmentThreadShells.quietThreadShellAtom(parseThreadKey(key)))?.issues ??
+      EMPTY_THREAD_ISSUES,
+  ).pipe(Atom.withEquality(Equal.equals), Atom.withLabel(`web-thread-issue-links:${key}`)),
+);
+
+/** The thread's linked issues, holding through shell changes that leave them alone. */
+export function useThreadIssueLinks(ref: ScopedThreadRef): ReadonlyArray<ThreadIssueLink> {
+  return useAtomValue(threadIssueLinksAtom(threadKey(ref)));
 }
 
 /** Every thread shell, held through streaming ticks and recorded opens unless `live` is set. */
