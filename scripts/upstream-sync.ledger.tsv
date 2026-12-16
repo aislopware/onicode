@@ -10341,3 +10341,4 @@ d6088dcbcc	take	perf(web): ChatView no longer re-renders on unrelated parent or 
 d07f940dcc	take	TestArchive (fflate)
 dbb52db1be	take	adapted ClaudeExecutable.test.ts FileSystem + shell.test.ts
 1d09fca790	take	omitted absent Nitro-only threadListLayout.ts
+2cdb5a6a76	take	fix(web): a linked PR comment no longer takes focus from typing in a popped-out thread (#57320)
