@@ -10435,3 +10435,4 @@ ec9a8a2a79	take	perf(web): compute each changed directory depth once per diff (#
 41c1cd5b6f	take	kept displayedPlanMarkdown while adopting bounded split(21)
 69b1ace7bd	take	perf(shared): skip sorting message hits when each search word occurs once (#57597)
 0d1c864c15	take	perf(web): stop searching project icons after the first 60 matches (#57598)
+c552dabc40	take	fix(test): desktop frontend test no longer flakes when the server closes mid bundle-state read (#57623)
