@@ -10043,3 +10043,4 @@ c306ab6367	take	fix(client-runtime,web,mobile): resolve relative file chips in d
 02b7a756a3	take	fix(shared): link bare TanStack Router optional param route file names (#56927)
 e55d33109e	take	test(web): inline confirm tests no longer disarm during a slow click (#56968)
 562c3e8ce3	take	Ported MiddleTruncate copy without line break preserving graphemeFloor
+54595428c8	take	Ported .apng image preview keeping all existing image test extensions

@@ -107,7 +107,15 @@ describe("workspace file previews", () => {
   });
   // regression: #10311 previews classify by the literal filename, not URL-like suffixes
 
-  it.each(["picture.bmp", "photo.heic", "photo.heif", "photo.jfif", "scan.tif", "scan.TIFF"])(
+  it.each([
+    "picture.bmp",
+    "photo.heic",
+    "photo.heif",
+    "photo.jfif",
+    "scan.tif",
+    "scan.TIFF",
+    "spinner.apng",
+  ])(
     "recognizes image preview path %s",
     (path) => {
       expect(isWorkspaceImagePreviewPath(path)).toBe(true);
