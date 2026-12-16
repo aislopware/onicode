@@ -21,19 +21,33 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
     },
   );
 
-  it("closes a code block the preview cuts through, so the ellipsis stays outside it", () => {
-    const plan = [
-      "- Step",
-      "  ```ts",
-      "  const a = 1;",
-      "  const b = 2;",
-      "  ```",
-      "",
-      "Done.",
-    ].join("\n");
-    expect(preview(plan, 3)).toBe(
-      ["- Step", "  ```ts", "  const a = 1;", "  ```", "", "..."].join("\n"),
-    );
+  it.each([
+    {
+      name: "closes an indented code block it cuts through",
+      plan: ["- Step", "  ```ts", "  const a = 1;", "  const b = 2;", "  ```", "", "Done."],
+      maxLines: 3,
+      expectedPreview: ["- Step", "  ```ts", "  const a = 1;", "  ```"],
+    },
+    {
+      name: "closes a code block opened on a list marker line at the item's indent",
+      plan: ["10. ```sh", "    npm i", "    npm test", "    ```", "11. Next"],
+      maxLines: 2,
+      expectedPreview: ["10. ```sh", "    npm i", "    ```"],
+    },
+    {
+      name: "adds no fence after a closed code block opened on a list marker line",
+      plan: ["- ```sh", "  npm i", "  ```", "- Next", "- More"],
+      maxLines: 4,
+      expectedPreview: ["- ```sh", "  npm i", "  ```", "- Next"],
+    },
+    {
+      name: "adds no fence after an unclosed code block that ended with its list item",
+      plan: ["- ~~~sh", "  npm i", "- Next", "", "Step 1", "Step 2"],
+      maxLines: 4,
+      expectedPreview: ["- ~~~sh", "  npm i", "- Next", "", "Step 1"],
+    },
+  ])("$name, so the ellipsis stays outside it", ({ plan, maxLines, expectedPreview }) => {
+    expect(preview(plan.join("\n"), maxLines)).toBe([...expectedPreview, "", "..."].join("\n"));
   });
 
   it("falls back to the title as authored, since the preview renders Markdown", () => {

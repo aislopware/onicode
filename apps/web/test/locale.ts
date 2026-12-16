@@ -1,11 +1,12 @@
 import type { ClientSettings } from "@onicode/contracts";
+import { setLocale } from "gt-react";
 import { vi } from "vite-plus/test";
 
 import {
   __resetClientSettingsPersistenceForTests,
   updateClientSettings,
 } from "../src/hooks/useSettings";
-import { initializeI18n } from "../src/i18n/initializeI18n";
+import { DEFAULT_LOCALE } from "../src/i18n/locales";
 import { __resetI18nForTests, startI18n, whenLocaleReady } from "../src/i18n/runtime";
 import { ensureLocalApi } from "../src/localApi";
 import { act, disposeWithTest } from "./render";
@@ -36,8 +37,7 @@ export async function testLocale(language: string): Promise<TestLocale> {
   stack.defer(() => {
     __resetClientSettingsPersistenceForTests();
     __resetI18nForTests();
-    // GTProvider leaves its locale in a cookie; this sets it back to English with an empty cache.
-    initializeI18n();
+    void setLocale(DEFAULT_LOCALE);
     if (lang === null) document.documentElement.removeAttribute("lang");
     else document.documentElement.setAttribute("lang", lang);
   });

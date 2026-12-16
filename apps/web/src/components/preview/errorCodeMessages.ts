@@ -1,6 +1,6 @@
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { PREVIEW_ERROR_CODE_MESSAGES, PREVIEW_TUNNEL_FAILURE_MESSAGE } from "./previewConstants";
 
 // The desktop's tunnel proxy refuses a CONNECT with 502, and closes a plain http request unanswered.
@@ -12,7 +12,7 @@ const TUNNEL_FAILURE_CODES: ReadonlySet<string> = new Set([
 /** Components pass `useMessages()` so the message follows a language switch. */
 export function describePreviewError(
   description: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   tunnelled = false,
 ): string {
   if (tunnelled && TUNNEL_FAILURE_CODES.has(description)) {

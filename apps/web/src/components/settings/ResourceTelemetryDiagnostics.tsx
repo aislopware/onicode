@@ -37,9 +37,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part, mSource } from "gt-react";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { type MessageResolver } from "../../i18n/messages";
 
 import {
   useResourceTelemetry,
@@ -92,7 +92,7 @@ function formatProcessName(process: Pick<ResourceTelemetryProcess, "command" | "
 
 function categoryLabel(
   category: ResourceTelemetryProcessCategory,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (category) {
     case "server":
@@ -127,7 +127,7 @@ function categoryDotClass(category: ResourceTelemetryProcessCategory): string {
 
 function ioSemanticsLabel(
   semantics: ResourceTelemetryIoSemantics,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (semantics) {
     case "storage":
@@ -144,7 +144,7 @@ function ioSemanticsLabel(
 function booleanStateLabel(
   value: BackgroundBooleanState,
   labels: { readonly true: string; readonly false: string },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (value === "true") return labels.true;
   if (value === "false") return labels.false;
@@ -978,7 +978,7 @@ function ResourceTelemetryDiagnosticsBody({
           title: gt`Could not confirm signal`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, messages) ?? error.message)
               : gt`Failed to send ${{ signal }}.`,
         });
         return;
@@ -1021,7 +1021,7 @@ function ResourceTelemetryDiagnosticsBody({
           title: gt`Could not send ${{ signal }}`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, messages) ?? error.message)
               : gt`Failed to send ${{ signal }}.`,
         });
       })
@@ -1056,7 +1056,7 @@ function ResourceTelemetryDiagnosticsBody({
           title: gt`Could not restart resource monitor`,
           description:
             error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
+              ? (thrownErrorMessage(error, messages) ?? error.message)
               : gt`The resource monitor retry failed.`,
         });
       })

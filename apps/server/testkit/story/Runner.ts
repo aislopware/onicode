@@ -52,7 +52,10 @@ const QUIET_TURNS = 16;
 
 export interface StoryOptions extends Pick<
   ProviderReplayHarness.ProviderReplayLayerOptions,
-  "threadGroupsEnabled" | "continueThreadsAfterServerUpdate" | "responseStreamingMode"
+  | "threadGroupsEnabled"
+  | "continueThreadsAfterServerUpdate"
+  | "responseStreamingMode"
+  | "wrapProjectionStore"
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
@@ -91,7 +94,7 @@ const run = Effect.fn("Story.run")(function* (
   const quiescence = Quiescence.makeController();
   const activeConsumersBySession = new Map<ProviderSessionId, number>();
   const pendingEventAcks = new Map<
-    ProviderAdapter.ProviderAdapterV2Event,
+    ProviderAdapter.ProviderAdapterEvent,
     { readonly sessionId: ProviderSessionId; readonly done: Deferred.Deferred<void> }
   >();
   const eventObserver: RunExecutionService.ProviderEventObserverShape = {

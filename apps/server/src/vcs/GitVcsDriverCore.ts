@@ -3994,7 +3994,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         divergenceUnknown = true;
       }
     }
-    if (!upstreamRef && branch) {
+    if (!upstreamRef && branch && (includeAheadOfDefault || requireDivergence)) {
+      // Pushing without an upstream still needs this count to tell whether there is anything to push.
       aheadCount = yield* computeAheadCountAgainstBase(cwd, branch, branchHead).pipe(
         Effect.orElseSucceed(() => 0),
       );
@@ -4863,6 +4864,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       hasOriginRemote: hasPrimaryRemote,
       isDefaultBranch,
       branch: refName,
+      ...(headOid ? { headSha: headOid } : {}),
       upstreamRef,
       hasWorkingTreeChanges,
       workingTree: {
@@ -5550,7 +5552,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }
           // Staging can take a while, and another client may switch the checkout meanwhile.
           yield* requireExpectedBranch();
-          const args = [...(selection ? ["-c", "core.abbrev=no"] : []), "commit", "-m", subject];
+          // Git labels the UTF-8 bytes passed to -m with i18n.commitEncoding without converting them.
+          const args = [
+            ...(selection ? ["-c", "core.abbrev=no"] : []),
+            "-c",
+            "i18n.commitEncoding=UTF-8",
+            "commit",
+            "-m",
+            subject,
+          ];
           const trimmedBody = body.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
           if (trimmedBody.length > 0) {
             args.push("-m", trimmedBody);
@@ -6250,6 +6260,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "--no-color",
             "--no-decorate",
             "--no-show-signature",
+            "--encoding=UTF-8",
             "--end-of-options",
             commitRange,
           ],
@@ -6818,7 +6829,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const result = yield* executeGit(
       "GitVcsDriver.readReviewCommitMessage",
       cwd,
-      ["show", "-s", "--no-notes", "--no-show-signature", "--format=%s", sha],
+      ["show", "-s", "--no-notes", "--no-show-signature", "--encoding=UTF-8", "--format=%s", sha],
       { maxOutputBytes: 8_192, appendTruncationMarker: true },
     );
     const endOfSubject = result.stdout.indexOf("\n");
@@ -6860,6 +6871,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "-z",
         "--no-notes",
         "--no-show-signature",
+        "--encoding=UTF-8",
         "--format=%H%x00%s%x00%cI",
         `--max-count=${REVIEW_BRANCH_COMMIT_LIMIT + 1}`,
         `${mergeBase}..HEAD`,

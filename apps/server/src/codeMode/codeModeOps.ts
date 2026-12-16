@@ -447,6 +447,8 @@ export const CODE_MODE_OP_ROW_METAS: ReadonlyArray<OpMeta> = CODE_MODE_OP_ROWS.m
 export const CODE_MODE_NOT_IN_CODE_MODE: Readonly<Record<string, string>> = {
   run_code: "never runs itself",
   oni_workflow: "hidden from thread sessions",
+  oni_thread_force_stop: "hidden from thread sessions",
+  oni_thread_group: "feature-gated direct tool; hidden while thread groups are off",
   oni_thread_import: "only a linked environment calls it",
   oni_instructions_peer: "only a linked environment calls it",
   oni_plugin_peer: "only a linked environment calls it",

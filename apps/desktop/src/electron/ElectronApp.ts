@@ -7,6 +7,8 @@ import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
 
+import desktopPackageJson from "../../package.json" with { type: "json" };
+
 export interface ElectronAppMetadata {
   readonly appVersion: string;
   readonly appPath: string;
@@ -113,7 +115,7 @@ export function toSystemLocaleTag(identifier: string, hourCycle?: "h12" | "h23")
 /** @public */
 export const make = ElectronApp.of({
   metadata: Effect.gen(function* () {
-    const appVersion = yield* Effect.try({
+    const rawAppVersion = yield* Effect.try({
       try: () => Electron.app.getVersion(),
       catch: (cause) =>
         new ElectronAppMetadataReadError({
@@ -121,6 +123,9 @@ export const make = ElectronApp.of({
           cause,
         }),
     });
+    // Unpackaged dev launches pass `dist-electron/main.cjs` directly, so Electron has no
+    // package.json at appPath and reports `"0.0"` or Electron's own version instead of ours.
+    const appVersion = Electron.app.isPackaged ? rawAppVersion : desktopPackageJson.version;
     const appPath = yield* Effect.try({
       try: () => Electron.app.getAppPath(),
       catch: (cause) =>

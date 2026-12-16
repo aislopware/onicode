@@ -6,7 +6,7 @@ import * as Predicate from "effect/Predicate";
 
 import type { ProviderReplayTranscript } from "@onicode/contracts";
 import { materializeReplayTranscriptWorkspace } from "@onicode/provider-testing/replayTranscript";
-import { CodexOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/CodexAdapterV2.testkit.ts";
+import { CodexOrchestratorReplayHarness } from "../src/orchestration-v2/Adapters/CodexAdapter.testkit.ts";
 import {
   findReplayFixture,
   itRunsReplayFixtures,

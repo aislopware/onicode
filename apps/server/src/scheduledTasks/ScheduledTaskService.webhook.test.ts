@@ -1,14 +1,13 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no createHmac.
 import * as NodeCrypto from "node:crypto";
 
-import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   type ManagedPolicyDocument,
   ScheduledTaskUpsertInput,
   SecretRequestError,
+  ThreadId,
 } from "@onicode/contracts";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,13 +19,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as SecretRequests from "../secrets/SecretRequests.ts";
-import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as Scheduler from "../scheduling/Scheduler.ts";
+import type * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import {
+  makeScheduledTaskServiceLayer,
+  makeStubLaunchResult,
+} from "../../testkit/ScheduledTaskHarness.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
@@ -163,12 +160,6 @@ const withService = <A, E>(
     readonly secretsByRef: Map<string, string>;
   }) => Effect.Effect<A, E, never>,
   options: {
-    readonly onFrame?: () => void;
-    readonly frameGate?: {
-      readonly started: Deferred.Deferred<void>;
-      readonly release: Deferred.Deferred<void>;
-    };
-    readonly completedLaunches?: Set<string>;
     readonly failLaunches?: { remaining: number };
     readonly gate?: Deferred.Deferred<void>;
     readonly gateForTask?: (input: LaunchInput) => Deferred.Deferred<void> | undefined;
@@ -181,68 +172,46 @@ const withService = <A, E>(
   Effect.gen(function* () {
     const launches = yield* Queue.unbounded<LaunchInput>();
     const secretsByRef = new Map<string, string>();
-    const layerDependencies = Layer.mergeAll(
-      NodePlatformCrypto.layerDigest,
-      NodePlatformCrypto.layerMac,
-      options.frameGate === undefined && options.onFrame === undefined
-        ? NodePlatformCrypto.layer
-        : Layer.effect(
-            SecureRandom.SecureRandom,
-            Effect.gen(function* () {
-              const crypto = yield* SecureRandom.SecureRandom;
-              return {
-                ...crypto,
-                randomBytes: (size: number) =>
-                  Effect.suspend(() => {
-                    if (size === 6) options.onFrame?.();
-                    return size === 6 && options.frameGate !== undefined
-                      ? Deferred.succeed(options.frameGate.started, undefined).pipe(
-                          Effect.andThen(Deferred.await(options.frameGate.release)),
-                          Effect.andThen(crypto.randomBytes(size)),
-                        )
-                      : crypto.randomBytes(size);
-                  }),
-              };
-            }),
-          ).pipe(Layer.provide(NodePlatformCrypto.layer)),
-      options.workers === undefined
-        ? Scheduler.layer
-        : Layer.succeed(Scheduler.Scheduler, {
-            register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
-              Effect.gen(function* () {
-                const context = yield* Effect.context<R>();
-                options.workers!.set(name, work.pipe(Effect.provideContext(context), Effect.orDie));
-              }),
-            kick: () => Effect.void,
+
+    const serviceLayer = makeScheduledTaskServiceLayer({
+      ...(options.sql === undefined ? {} : { sql: options.sql }),
+      ...(options.policy === undefined ? {} : { policy: options.policy }),
+      ...(options.workers === undefined
+        ? {}
+        : {
+            scheduler: {
+              register: <E, R>(name: string, work: Effect.Effect<void, E, R>) =>
+                Effect.gen(function* () {
+                  const context = yield* Effect.context<R>();
+                  options.workers!.set(
+                    name,
+                    work.pipe(Effect.provideContext(context), Effect.orDie),
+                  );
+                }),
+              kick: () => Effect.void,
+            },
           }),
-      Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+      decorateLaunch: (real) => ({
+        ...real,
+        isNonGitProject: () => Effect.succeed(false),
         launch: (input) =>
           Effect.suspend(() => {
-            if (options.completedLaunches?.has(input.commandId))
-              return Effect.succeed({ threadId: "thread-1", resumed: false } as never);
-            options.completedLaunches?.add(input.commandId);
+            const threadId = ThreadId.make("thread-1");
+            const taskGate = options.gateForTask?.(input) ?? options.gate;
             return Queue.offer(launches, input).pipe(
-              Effect.andThen(
-                (options.gateForTask?.(input) ?? options.gate)
-                  ? Deferred.await((options.gateForTask?.(input) ?? options.gate)!)
-                  : Effect.void,
-              ),
+              Effect.andThen(taskGate ? Deferred.await(taskGate) : Effect.void),
               Effect.andThen(
                 Effect.sync(() => {
                   if (options.failLaunches && options.failLaunches.remaining-- > 0)
                     throw new Error("injected start failure");
                 }),
               ),
-              Effect.as({ threadId: "thread-1", resumed: false } as never),
+              Effect.as(makeStubLaunchResult(threadId, input, false)),
             );
           }),
       }),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-        namedProjectsRoot: "/projects",
-        isScratchProject: () => Effect.succeed(false),
-      }),
-      Layer.mock(ThreadManagementService.ThreadManagementService)({}),
-      Layer.mock(SecretRequests.SecretRequests)({
+      decorateSecretRequests: (real) => ({
+        ...real,
         consume: ({ ref }) => {
           const value = secretsByRef.get(ref);
           secretsByRef.delete(ref);
@@ -251,6 +220,8 @@ const withService = <A, E>(
             : Effect.succeed(value);
         },
       }),
+    });
+    const originLayer =
       typeof options.publicOrigin === "object"
         ? Layer.mergeAll(
             Layer.succeed(
@@ -267,25 +238,14 @@ const withService = <A, E>(
         : Layer.succeed(
             ScheduledTaskService.ScheduledTaskWebhookOrigin,
             Effect.succeed({ publicOrigin: options.publicOrigin ?? null }),
-          ),
-      ManagedPolicy.layerTest(options.policy),
-    );
+          );
+    const fullServiceLayer = serviceLayer.pipe(Layer.provide(originLayer));
     return yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const sql = yield* SqlClient.SqlClient;
       return yield* body({ service, launches, sql, secretsByRef });
-    }).pipe(
-      Effect.provide(
-        Layer.fresh(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))),
-      ),
-    );
-  }).pipe(
-    Effect.provide(
-      options.sql === undefined
-        ? SqlitePersistence.layerMemory
-        : Layer.succeed(SqlClient.SqlClient, options.sql),
-    ),
-  );
+    }).pipe(Effect.provide(Layer.fresh(fullServiceLayer)));
+  });
 
 it.effect("dispatches exactly the rendered prompt and logs the delivery", () =>
   withService(({ service, launches }) =>

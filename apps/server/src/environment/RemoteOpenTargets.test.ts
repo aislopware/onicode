@@ -125,7 +125,7 @@ const resolveTargets = (input: {
     Effect.provideService(HostProcess.Hostname, input.hostname),
     Effect.provideService(
       HostProcess.NetworkInterfaces,
-      Effect.succeed(input.interfaces ?? DEFAULT_INTERFACES),
+      () => input.interfaces ?? DEFAULT_INTERFACES,
     ),
     Effect.provide(
       RemoteOpenTargets.layer.pipe(

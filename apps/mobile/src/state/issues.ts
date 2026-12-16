@@ -19,16 +19,17 @@ export const issueEnvironment = createIssueEnvironmentAtoms(
   composerPullRequests.linkChanges,
 );
 
-// The atoms keep the failure; hooks word it at render so it follows a language switch.
-const mergedIssueLists = createMergedIssueListAtoms(issueEnvironment, (cause) => cause);
+const mergedIssueLists = createMergedIssueListAtoms(issueEnvironment);
 
 /** One listing read across every environment asked. */
 export function useIssueList(targets: ReadonlyArray<IssueListTarget>) {
-  const view = useAtomValue(mergedIssueLists.atom(targets));
-  const messages = useMessages();
+  const list = mergedIssueLists.atom(targets);
+  const { failure, ...view } = useAtomValue(list);
+  const m = useMessages();
   return {
     ...view,
-    error: view.error === null ? null : formatEnvironmentQueryError(view.error, messages),
+    error: failure === null ? null : formatEnvironmentQueryError(failure, m),
+    readAnswers: () => appAtomRegistry.get(list).answers,
     refresh: () => mergedIssueLists.refresh(appAtomRegistry, targets, "manual"),
   };
 }
@@ -38,19 +39,13 @@ export function refreshIssueLists(environmentId: EnvironmentId) {
   mergedIssueLists.refreshEnvironment(appAtomRegistry, environmentId);
 }
 
-const mergedIssueCandidates = createMergedIssueCandidatesAtoms(
-  issueEnvironment.candidates,
-  (cause) => cause,
-);
+const mergedIssueCandidates = createMergedIssueCandidatesAtoms(issueEnvironment.candidates);
 
 /** The labels and people of every scope a list filter covers; no targets reads nothing. */
 export function useIssueFilterCandidates(targets: ReadonlyArray<IssueCandidatesTarget>) {
-  const view = useAtomValue(mergedIssueCandidates.atom(targets));
-  const messages = useMessages();
-  return {
-    ...view,
-    error: view.error === null ? null : formatEnvironmentQueryError(view.error, messages),
-  };
+  const { failure, ...view } = useAtomValue(mergedIssueCandidates.atom(targets));
+  const m = useMessages();
+  return { ...view, error: failure === null ? null : formatEnvironmentQueryError(failure, m) };
 }
 
 /** Asks again only the scopes that failed; the ones that answered keep their answer. */

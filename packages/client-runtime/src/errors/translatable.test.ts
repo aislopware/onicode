@@ -1,7 +1,7 @@
 import { GitCommandError } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { squashAtomCommandFailure } from "../state/runtime.ts";
@@ -16,7 +16,7 @@ const decodeDefect = Schema.decodeUnknownSync(Schema.Defect());
 
 describe("error display messages", () => {
   it("show a Git failure in the active language, without the operation and cwd", () => {
-    const resolve = ((message, options) => `[fr] ${mFallback(message, options)}`) as M;
+    const resolve = ((message, options) => `[fr] ${mSource(message, options)}`) as M;
     const failure = (reason?: "branch_already_exists") =>
       new GitCommandError({
         operation: "GitVcsDriver.createRef",
@@ -53,7 +53,7 @@ describe("error display messages", () => {
   });
 
   it("resolve a kept-marked string, including a msg() that had no options", () => {
-    const resolve = ((message, options) => `[fr] ${mFallback(message, options)}`) as M;
+    const resolve = ((message, options) => `[fr] ${mSource(message, options)}`) as M;
 
     expect(resolveMarkedString(msg("Device stream failed."), resolve)).toBe(
       "[fr] Device stream failed.",

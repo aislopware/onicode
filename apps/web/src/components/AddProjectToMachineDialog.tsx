@@ -1,4 +1,3 @@
-import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { useParams } from "@tanstack/react-router";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
@@ -105,6 +104,7 @@ export function AddProjectToMachineDialogHost() {
 }
 
 function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRequest }) {
+  const m = useMessages();
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();

@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 
 import {
   formatHostForUrl,
+  isBenchmarkingAddressHost,
   isLinkLocalIpv6Address,
   isMachineLocalInterface,
   isPrivateNetworkHost,
@@ -182,12 +183,18 @@ const resolveHeadlessConnectionHost = (
           : [{ entry, machineLocal, lastResort }];
       });
     });
-  const ipv4 = entries.filter(
+  const eligibleIpv4 = entries.filter(
     ({ entry }) =>
       isIpv4Family(entry.family) &&
       (!privateNetworkOnly || isPrivateNetworkAddress(entry.address)) &&
       (!tailnetOnly || isSharedAddressSpaceHost(entry.address)),
   );
+  // Proxy TUN adapters use 198.18.0.0/15 for fake-IP routing; use one only when nothing else is
+  // external, since falling back to loopback would point the scanning device at itself.
+  const routableIpv4 = eligibleIpv4.filter(
+    ({ entry }) => !isBenchmarkingAddressHost(entry.address),
+  );
+  const ipv4 = routableIpv4.length > 0 ? routableIpv4 : eligibleIpv4;
   if (privateNetworkOnly || tailnetOnly) {
     // A tailnet or other CGNAT address reaches fewer devices than the LAN one.
     const preferred =

@@ -1,6 +1,6 @@
-import { T, msg, useGT } from "gt-react";
+import { mSource, useMessages, T, msg, useGT } from "gt-react";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import {
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2LimitRecoveryUpdate,
@@ -86,8 +86,10 @@ function limitRecoveryScheduleState(
 
 export function useUsageLimitRecoveryBannerItem(
   props: RecoveryProps | null,
-  resolve: MessageResolver = m,
+  providedResolve?: MessageResolver,
 ): ComposerBannerStackItem | null {
+  const currentMessages = useMessages();
+  const resolve = providedResolve ?? currentMessages;
   const displayAt = props === null ? null : limitRecoveryScheduleState(props).displayAt;
   const resetPassed = useDeadlinePassed(props === null ? null : parseEpochMs(props.resetAt));
   const displayPassed = useDeadlinePassed(parseEpochMs(displayAt));
@@ -97,7 +99,7 @@ export function useUsageLimitRecoveryBannerItem(
 
 function usageLimitRecoveryBannerItem(
   props: RecoveryProps,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   const { runId, errorCode, resetAt, timestampFormat } = props;
   const { canSchedule, resumes, displayAt } = limitRecoveryScheduleState(props);
@@ -184,6 +186,7 @@ function RecoveryActions({
   canSwitch,
   onChange,
 }: RecoveryProps & { readonly canSchedule: boolean; readonly canSwitch: boolean }) {
+  const m = useMessages();
   const gt = useGT();
   const [pending, setPending] = useState(false);
   const [switching, setSwitching] = useState(false);

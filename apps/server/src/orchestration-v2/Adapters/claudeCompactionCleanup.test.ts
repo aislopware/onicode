@@ -37,7 +37,7 @@ import * as BackgroundCompactionService from "../BackgroundCompactionService.ts"
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
-import { CLAUDE_PROVIDER, ClaudeProviderCapabilitiesV2 } from "./ClaudeAdapterV2.ts";
+import { CLAUDE_PROVIDER, ClaudeProviderCapabilities } from "./ClaudeAdapter.ts";
 import {
   collectClaudeCompactionProjectDirs,
   makeClaudeCompactionCleanup,
@@ -1356,12 +1356,12 @@ describe("claudeCompactionCleanup", () => {
               Effect.succeed({
                 instanceId,
                 driver: CLAUDE_PROVIDER,
-                getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+                getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
                 planSelectionTransition: () =>
                   Effect.succeed({ type: "apply_on_next_turn" as const }),
                 openSession: (openInput) =>
                   Effect.gen(function* () {
-                    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+                    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
                     let latestThread: OrchestrationV2ProviderThread | undefined;
                     return {
                       instanceId,
@@ -1374,7 +1374,7 @@ describe("claudeCompactionCleanup", () => {
                         status: "ready",
                         cwd: openInput.runtimePolicy.cwd ?? homeDir,
                         model: modelSelection.model,
-                        capabilities: ClaudeProviderCapabilitiesV2,
+                        capabilities: ClaudeProviderCapabilities,
                         createdAt: DateTime.makeUnsafe(NOW_MS),
                         updatedAt: DateTime.makeUnsafe(NOW_MS),
                         lastError: null,
@@ -1489,7 +1489,7 @@ describe("claudeCompactionCleanup", () => {
                           yield* Deferred.succeed(committedDone, undefined);
                         }).pipe(Effect.orDie),
                       discardPreparedCompaction: () => fs.remove(copyPath).pipe(Effect.ignore),
-                    } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+                    } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
                   }),
               }),
           }),
@@ -1685,12 +1685,12 @@ describe("claudeCompactionCleanup", () => {
               Effect.succeed({
                 instanceId,
                 driver: CLAUDE_PROVIDER,
-                getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+                getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
                 planSelectionTransition: () =>
                   Effect.succeed({ type: "apply_on_next_turn" as const }),
                 openSession: (openInput) =>
                   Effect.gen(function* () {
-                    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+                    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
                     return {
                       instanceId,
                       driver: CLAUDE_PROVIDER,
@@ -1702,7 +1702,7 @@ describe("claudeCompactionCleanup", () => {
                         status: "ready",
                         cwd: openInput.runtimePolicy.cwd ?? homeDir,
                         model: modelSelection.model,
-                        capabilities: ClaudeProviderCapabilitiesV2,
+                        capabilities: ClaudeProviderCapabilities,
                         createdAt: DateTime.makeUnsafe(NOW_MS),
                         updatedAt: DateTime.makeUnsafe(NOW_MS),
                         lastError: null,
@@ -1809,7 +1809,7 @@ describe("claudeCompactionCleanup", () => {
                           yield* fs.remove(copyPath).pipe(Effect.ignore);
                           yield* Deferred.succeed(discardedDone, heldDuringDiscard);
                         }),
-                    } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+                    } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
                   }),
               }),
           }),

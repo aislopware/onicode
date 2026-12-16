@@ -23,7 +23,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
@@ -59,18 +59,18 @@ const runDelegation = (input: {
     const cwd = yield* checkpointWorkspace(input.name);
     let armed = false;
     const turns: Array<{
-      readonly turn: ProviderAdapter.ProviderAdapterV2TurnInput;
-      readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+      readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
+      readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
     }> = [];
-    const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+    const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
       instanceId,
       driver,
-      getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: (session) =>
         Effect.gen(function* () {
           const now = yield* DateTime.now;
-          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           return {
             instanceId,
             driver,
@@ -82,7 +82,7 @@ const runDelegation = (input: {
               status: "ready",
               cwd,
               model: modelSelection.model,
-              capabilities: ClaudeProviderCapabilitiesV2,
+              capabilities: ClaudeProviderCapabilities,
               createdAt: now,
               updatedAt: now,
               lastError: null,
@@ -322,8 +322,8 @@ const delegatedChildHarness = Effect.fn("delegatedChildHarness")(function* (
 ) {
   const cwd = yield* checkpointWorkspace(name);
   const turns: Array<{
-    readonly turn: ProviderAdapter.ProviderAdapterV2TurnInput;
-    readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+    readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
+    readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>;
   }> = [];
   const terminal = (entry: (typeof turns)[number], status: "completed" | "interrupted") =>
     Effect.gen(function* () {
@@ -355,15 +355,15 @@ const delegatedChildHarness = Effect.fn("delegatedChildHarness")(function* (
         threadDisposition: "reusable",
       });
     });
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (session) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
-        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         return {
           instanceId,
           driver,
@@ -375,7 +375,7 @@ const delegatedChildHarness = Effect.fn("delegatedChildHarness")(function* (
             status: "ready",
             cwd,
             model: modelSelection.model,
-            capabilities: ClaudeProviderCapabilitiesV2,
+            capabilities: ClaudeProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,

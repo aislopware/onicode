@@ -14310,7 +14310,7 @@
   "4a23617c29ecbe77": "Cofnij automatyczne akceptowanie",
   "af3b4e84f72a4aa4": "Nie dołączono jeszcze do profilu synchronizacji.",
   "4aa0de9665ef4c3d": "Wszystko jest aktualne.",
-  "457b4471cec8cdf5": [
+  "d42a7d0c5b1c4412": [
     "Aktywuje się o ",
     {
       "i": 1,
@@ -14318,8 +14318,8 @@
     },
     " (",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     },
     ")"
   ],
@@ -14498,35 +14498,35 @@
   "a743f85130edd983": "Wczytywanie stanu synchronizacji…",
   "c0cc373effe52208": "Synchronizacja wyłączona przez politykę",
   "acb97b92bf18b75a": "Żaden inny połączony komputer nie należy jeszcze do profilu synchronizacji. Utwórz go powyżej lub połącz już zsynchronizowany komputer.",
-  "776cd419f04b4e14": [
+  "04927aa3f1bac276": [
     "Ostatnia synchronizacja ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "0767804d4d298a90": "Jeszcze nie uzgodniono",
-  "4d6837c042cf9fd8": [
+  "423b06c27c80dc99": [
     "Ostatnio widziano ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "2ad6112356ca5163": "Bieżący host",
   "1f1e039fb20e2faa": "Nigdy nie synchronizowano bezpośrednio",
-  "3b21fecb0abcb384": [
+  "d463df8214577560": [
     "Ostatnia synchronizacja przekaźnika ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
-  "a73705f5f66aa4a2": [
+  "174fc0be5b71bbfe": [
     "Następne ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "982f001ae8ae0e6c": "Dodaj dynamiczne przepływy pracy do aplikacji mobilnej",
@@ -14668,7 +14668,7 @@
     ". Możesz to w dowolnej chwili cofnąć lub wycofać."
   ],
   "67cfa7877cd088c2": ["Automatycznie akceptuj przyszłe aktualizacje z ", ["origin"]],
-  "ad79f8be645e3b12": [
+  "05afc406d3c0da1e": [
     "Z ",
     {
       "i": 1,
@@ -14676,8 +14676,8 @@
     },
     " · ",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     }
   ],
   "957abce073351d18": "Nie udało się usunąć i unieważnić tego komputera.",
@@ -18156,5 +18156,11 @@
   "9aea90dd2673afd1": "Zmień wysokość danych wyjściowych polecenia",
   "a97a2bca7216d622": "Otwórz zatwierdzenie",
   "820ab9da43259b4a": "Otwórz pytanie",
-  "5ca008b1629ffacb": ["Pull requesty: ", ["count"]]
+  "5ca008b1629ffacb": ["Pull requesty: ", ["count"]],
+  "f18e7c514079a1a3": "Stuknij, aby zrobić zdjęcie, lub przytrzymaj, aby nagrać film z dźwiękiem",
+  "48a6fa34da982072": "Aby nagrywać filmy z dźwiękiem, zezwól na dostęp do mikrofonu w ustawieniach.",
+  "d6515e16e908a762": "Zrób zdjęcie lub nagraj film",
+  "140118abcfb24271": "Nagrywanie wideo",
+  "551ac50634a4b00e": "Nagraj wideo",
+  "3191668c53a48a74": "Zatrzymaj nagrywanie wideo"
 }

@@ -4,7 +4,7 @@ import {
   ScheduledTaskId,
   type MemoryScopeSummary,
 } from "@onicode/contracts";
-import { mFallback, type M } from "gt-i18n";
+import { mSource, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -217,7 +217,7 @@ describe("partitionMemoryScopes and searchMemoryScopes", () => {
       searchMemoryScopes(scopes, "everywhere vietnamese").notes.map((hit) => hit.note.name),
     ).toEqual(["prefs"]);
     const resolveGerman = ((entry: Parameters<M>[0]) => {
-      const text = mFallback(entry);
+      const text = mSource(entry);
       if (text === "Everywhere") return "Überall";
       if (text === "All projects") return "Alle Projekte";
       return text;

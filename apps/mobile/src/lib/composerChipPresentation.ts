@@ -1,9 +1,9 @@
 import { formatAttachmentSize } from "@onicode/client-runtime/state/attachments";
 import { imageMimeType } from "@onicode/shared/image";
 import { videoMimeType } from "@onicode/shared/video";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import { type MessageResolver } from "../i18n/messages";
 
 import type { CONTEXT_CHIP_ICON_SOURCES } from "./contextChipIcons.generated";
 import { resolveMarkdownFileIcon, type MarkdownFileIcon } from "./markdownLinks";
@@ -97,7 +97,7 @@ export const UNAVAILABLE_CONTEXT_CHIP_PRESENTATION: ContextChipPresentation = {
 export function contextChipLabel(
   label: string,
   available: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return available
     ? label
@@ -111,7 +111,7 @@ export function contextChipLabel(
 export function composerChipSizeSuffix(
   record: { readonly kind?: string; readonly sizeBytes?: number } | undefined,
   locale: string | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (record?.kind !== "file" && record?.kind !== "image") return "";
   return typeof record.sizeBytes === "number"

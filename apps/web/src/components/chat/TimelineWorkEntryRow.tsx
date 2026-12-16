@@ -398,13 +398,14 @@ function ReasoningTraceCopyButton({
   readonly resolvedStore: ResolvedTextStore;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const copyableText = useSyncExternalStore(resolvedStore.subscribe, () =>
     computeCopyableReasoningText(entries, resolvedStore),
   );
   const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
     target: THOUGHT_CLIPBOARD_TARGET,
-    onError: (error: Error) => showAnchoredCopyErrorToast(buttonRef, error),
+    onError: (error: Error) => showAnchoredCopyErrorToast(buttonRef, error, m),
   });
 
   if (!copyableText) return null;
@@ -755,7 +756,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     showFailedIndicator &&
     (workEntrySignalsSevereFailure(workEntry) || !workLogEntryIsToolLike(workEntry));
   const entryIconName =
-    showWarningIndicator || showDestructiveRowStyle ? "circle-alert" : workEntryIconName(workEntry);
+    showWarningIndicator || showDestructiveRowStyle
+      ? "circle-alert"
+      : workEntryIconName(workEntry, m);
   const entryToolIcon =
     showWarningIndicator || showDestructiveRowStyle
       ? undefined

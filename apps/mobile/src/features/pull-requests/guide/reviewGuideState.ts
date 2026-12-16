@@ -1,7 +1,7 @@
 import type { PullRequestReviewGuideResult } from "@onicode/contracts";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../../i18n/messages";
+import type { MessageResolver } from "../../../i18n/messages";
 
 export function reviewGuideState(data: PullRequestReviewGuideResult | null) {
   const guide = data?.guide ?? null;
@@ -24,7 +24,7 @@ export function guideNoticeState(
     readonly startError: string | null;
     readonly error: string | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const { guide, stale, failure } = reviewGuideState(state.data);
   if (state.running && !state.error) {

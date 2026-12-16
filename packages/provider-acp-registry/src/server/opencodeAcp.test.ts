@@ -1,9 +1,9 @@
-import type { AcpAdapterV2Flavor } from "@onicode/provider-acp/server/adapter";
+import type { AcpAdapterFlavor } from "@onicode/provider-acp/server/adapter";
 import { describe, expect, it } from "vite-plus/test";
 
 import { extractOpenCodeElicitationForm, openCodeCommandOutlivesPrompt } from "./opencodeAcp.ts";
 
-type ElicitationRequest = Parameters<NonNullable<AcpAdapterV2Flavor["extractElicitationForm"]>>[0];
+type ElicitationRequest = Parameters<NonNullable<AcpAdapterFlavor["extractElicitationForm"]>>[0];
 
 const request = (properties: Record<string, unknown>): ElicitationRequest =>
   ({

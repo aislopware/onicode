@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ManagedUpdatesPolicy } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -14,8 +15,6 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { afterEach, vi } from "vite-plus/test";
-
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../service/bootService.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "../service/serviceProtocol.ts";
@@ -50,7 +49,28 @@ const unrelatedLsof = ProcessRunner.ProcessRunner.of({
     }),
 });
 
-afterEach(() => vi.restoreAllMocks());
+const makeBootServiceLayer = (
+  status: Effect.Effect<BootService.BootServiceStatus> = Effect.die(
+    "unexpected boot service status",
+  ),
+) =>
+  Layer.succeed(
+    BootService.BootService,
+    BootService.BootService.of({
+      status,
+      withStopped: (operation) => operation,
+      restart: Effect.die("unexpected boot service restart"),
+      install: () => Effect.die("unexpected boot service install"),
+      uninstall: Effect.die("unexpected boot service uninstall"),
+    }),
+  );
+
+const unusedProcessRunnerLayer = Layer.succeed(
+  ProcessRunner.ProcessRunner,
+  ProcessRunner.ProcessRunner.of({
+    run: () => Effect.die("unexpected process run"),
+  }),
+);
 
 it.effect("authenticates each release page until a release is found", () =>
   Effect.gen(function* () {
@@ -62,7 +82,7 @@ it.effect("authenticates each release page until a release is found", () =>
       assert.equal(request.headers.accept, "application/vnd.github+json");
       assert.equal(request.headers.authorization, "Bearer gh-token");
       const page = url.searchParams.get("page") ?? "";
-      pages.push(page);
+      pages.push(`${page}/${url.searchParams.get("per_page")}`);
       const tag_name = page === "1" ? "v1.2.4-beta.1" : "v1.2.3";
       return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([{ tag_name }])));
     });
@@ -71,7 +91,7 @@ it.effect("authenticates each release page until a release is found", () =>
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
     assert.equal(version, "1.2.3");
-    assert.deepStrictEqual(pages, ["1", "2"]);
+    assert.deepStrictEqual(pages, ["1/20", "1/100", "2/100"]);
   }),
 );
 
@@ -136,8 +156,8 @@ it.layer(NodeServices.layer)("onicode update under a managed policy", (it) => {
             limits: { updates },
           }),
           // Refusals happen before the update touches the network, the service, or a process.
-          Layer.mock(BootService.BootService, {}),
-          Layer.mock(ProcessRunner.ProcessRunner, {}),
+          makeBootServiceLayer(),
+          unusedProcessRunnerLayer,
           Layer.succeed(HttpClient.HttpClient, httpClient),
         ),
       ),
@@ -717,23 +737,53 @@ it.layer(NodeServices.layer)("onicode update with a background service", (it) =>
       const unitPath = path.join(baseDir, "onicode.service");
       const logPath = path.join(baseDir, "boot-service.log");
       // An earlier `onicode update` pointed the service at this version without restarting it.
-      const service = Layer.mock(BootService.BootService, {
-        status: Effect.succeed<BootService.BootServiceStatus>({
-          supported: true,
-          installed: true,
-          current: false,
-          installedVersion: version,
-          installedBaseDir: baseDir,
-          problems: ["restart-pending"],
-          unitPath,
-          logPath,
+      const service = Layer.succeed(
+        BootService.BootService,
+        BootService.BootService.of({
+          status: Effect.succeed<BootService.BootServiceStatus>({
+            supported: true,
+            installed: true,
+            current: false,
+            installedVersion: version,
+            installedBaseDir: baseDir,
+            problems: ["restart-pending"],
+            unitPath,
+            logPath,
+          }),
+          withStopped: (operation) => operation,
+          restart: Effect.die("unexpected boot service restart"),
+          install: () =>
+            Effect.succeed({ program: [runtime.entryPath], baseDir, unitPath, logPath }),
+          uninstall: Effect.die("unexpected boot service uninstall"),
         }),
-        install: () => Effect.succeed({ program: [runtime.entryPath], baseDir, unitPath, logPath }),
-      });
-      vi.spyOn(BootService, "layer").mockReturnValue(service);
+      );
       const runner = ProcessRunner.ProcessRunner.of({
-        run: (input) =>
-          input.args?.includes("__service-preflight") === true
+        run: (input) => {
+          if (input.command === "loginctl") {
+            return Effect.succeed({
+              stdout: "yes\n",
+              stderr: "",
+              code: ChildProcessSpawner.ExitCode(0),
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            });
+          }
+          if (input.command === "systemctl") {
+            return Effect.succeed({
+              stdout: "",
+              stderr: "",
+              code: ChildProcessSpawner.ExitCode(0),
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            });
+          }
+          return input.args?.includes("__service-preflight") === true
             ? unrelatedLsof.run(input).pipe(
                 Effect.map((result) => ({
                   ...result,
@@ -744,7 +794,8 @@ it.layer(NodeServices.layer)("onicode update with a background service", (it) =>
                   }),
                 })),
               )
-            : unrelatedLsof.run(input),
+            : unrelatedLsof.run(input);
+        },
       });
 
       const output = yield* runUpdate({
@@ -758,8 +809,14 @@ it.layer(NodeServices.layer)("onicode update with a background service", (it) =>
       }).pipe(
         Effect.andThen(TestConsole.logLines),
         Effect.map((lines) => lines.join("\n")),
+        Effect.provideService(HostProcess.Environment, { PATH: "", XDG_CONFIG_HOME: baseDir }),
         Effect.provide(
           Layer.mergeAll(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: { HOME: baseDir, PATH: "", XDG_CONFIG_HOME: baseDir },
+              }),
+            ),
             service,
             Layer.succeed(ProcessRunner.ProcessRunner, runner),
             ManagedPolicy.layerTest(),
@@ -803,8 +860,8 @@ it.layer(NodeServices.layer)("onicode update with a service whose home it cannot
         yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
         const unitPath = path.join(baseDir, "onicode.service");
         // A unit that names no home Onicode can read, such as one set only through a drop-in.
-        const service = Layer.mock(BootService.BootService, {
-          status: Effect.succeed<BootService.BootServiceStatus>({
+        const service = makeBootServiceLayer(
+          Effect.succeed<BootService.BootServiceStatus>({
             supported: true,
             installed: true,
             current: false,
@@ -812,7 +869,7 @@ it.layer(NodeServices.layer)("onicode update with a service whose home it cannot
             unitPath,
             logPath: path.join(baseDir, "boot-service.log"),
           }),
-        });
+        );
         const runner = ProcessRunner.ProcessRunner.of({
           run: (input) =>
             input.args?.includes("__service-preflight") === true
@@ -944,15 +1001,15 @@ it.layer(NodeServices.layer)("onicode update checks the database before switchin
       yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
       yield* fs.writeFileString(runtime.entryPath, "");
       yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
-      const service = Layer.mock(BootService.BootService, {
-        status: Effect.succeed<BootService.BootServiceStatus>({
+      const service = makeBootServiceLayer(
+        Effect.succeed<BootService.BootServiceStatus>({
           supported: true,
           installed: false,
           current: false,
           unitPath: path.join(baseDir, "onicode.service"),
           logPath: path.join(baseDir, "boot-service.log"),
         }),
-      });
+      );
       const preflightArgs: Array<ReadonlyArray<string>> = [];
       const runner = ProcessRunner.ProcessRunner.of({
         run: (input) => {
@@ -977,8 +1034,14 @@ it.layer(NodeServices.layer)("onicode update checks the database before switchin
         assumeYes: true,
       }).pipe(
         Effect.exit,
+        Effect.provideService(HostProcess.Environment, { PATH: "", XDG_CONFIG_HOME: baseDir }),
         Effect.provide(
           Layer.mergeAll(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: { HOME: baseDir, PATH: "", XDG_CONFIG_HOME: baseDir },
+              }),
+            ),
             service,
             Layer.succeed(ProcessRunner.ProcessRunner, runner),
             ManagedPolicy.layerTest(),
@@ -1006,6 +1069,64 @@ it.layer(NodeServices.layer)("onicode update checks the database before switchin
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Environment, { PATH: "" }),
+    ),
+  );
+  it.effect("does not blame GH_TOKEN when a custom release base URL answers 401", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-update-mirror-401-" });
+      const service = makeBootServiceLayer(
+        Effect.succeed<BootService.BootServiceStatus>({
+          supported: true,
+          installed: false,
+          current: false,
+          unitPath: path.join(baseDir, "onicode.service"),
+          logPath: path.join(baseDir, "boot-service.log"),
+        }),
+      );
+
+      const error = yield* runUpdate({
+        baseDir,
+        logsDir: baseDir,
+        databasePath: path.join(baseDir, "userdata", "statev2.sqlite"),
+        serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
+        requestedVersion: "99.0.0",
+        allowDowngrade: false,
+        assumeYes: true,
+      }).pipe(
+        Effect.flip,
+        Effect.provide(
+          Layer.mergeAll(
+            service,
+            Layer.succeed(ProcessRunner.ProcessRunner, unrelatedLsof),
+            ManagedPolicy.layerTest(),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) => {
+                assert.isUndefined(request.headers.authorization);
+                return Effect.succeed(
+                  HttpClientResponse.fromWeb(
+                    request,
+                    new Response("Unauthorized", { status: 401 }),
+                  ),
+                );
+              }),
+            ),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+      );
+
+      assert.notInclude(error.message, "GitHub rejected");
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Architecture, "x64"),
+      Effect.provideService(HostProcess.Environment, {
+        PATH: "",
+        GH_TOKEN: "gh-secret",
+        ONICODE_RELEASE_BASE_URL: "https://mirror.example.com/onicode",
+      }),
     ),
   );
 });

@@ -10,12 +10,11 @@ import {
   wasBootstrapThreadDeleted,
   wasBootstrapThreadNotCreated,
 } from "@onicode/client-runtime/errors";
-import { msg, plural, part } from "gt-react";
+import { msg, plural, part, type M, getMessages } from "gt-react";
 import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@onicode/client-runtime/state/runtime";
-import { m } from "../../i18n/messages";
 import { readLocalApi } from "../../localApi";
 import {
   getUploadedAttachments,
@@ -93,6 +92,7 @@ export async function startFanoutThread(input: {
   readonly start: (threadId: ThreadId) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly openThread: (threadId: ThreadId) => void;
 }): Promise<boolean> {
+  const m = await getMessages();
   const { retryKey, uncertainSubmissions } = input;
   const uncertainThreadId = uncertainSubmissions.get(retryKey);
   const targetThreadId = uncertainThreadId ?? newThreadId();
@@ -202,6 +202,7 @@ export async function rewindToMessage(input: {
   | { readonly error: string; readonly prompt?: never }
   | { readonly error: null; readonly prompt: string }
 > {
+  const m = await getMessages();
   const { message, environmentId, draftTarget } = input;
   try {
     if (input.composerHasPendingAttachments) {
@@ -404,11 +405,14 @@ export interface MultipleModelTarget {
  * The thread each selected model starts for a multiple-model send, in
  * selection order, or why that model cannot take the message.
  */
-export function resolveMultipleModelTargets(input: {
-  readonly selections: ReadonlyArray<ModelSelection>;
-  readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
-  readonly messageText: string;
-}): Array<MultipleModelTarget | { readonly error: string }> {
+export function resolveMultipleModelTargets(
+  input: {
+    readonly selections: ReadonlyArray<ModelSelection>;
+    readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
+    readonly messageText: string;
+  },
+  m: M,
+): Array<MultipleModelTarget | { readonly error: string }> {
   const { messageText } = input;
   return input.selections.map((selection) => {
     const provider = input.providerInstanceEntries.find(
@@ -417,7 +421,11 @@ export function resolveMultipleModelTargets(input: {
     if (!provider?.enabled || !provider.isAvailable || provider.status !== "ready") {
       return { error: m(msg`Provider for ${{ model: selection.model }} is unavailable.`) };
     }
-    const providerBlockReason = getAntigravitySendBlockReason(provider.snapshot, selection.model);
+    const providerBlockReason = getAntigravitySendBlockReason(
+      provider.snapshot,
+      selection.model,
+      m,
+    );
     if (providerBlockReason) return { error: providerBlockReason };
     const providerState = getComposerProviderState({
       provider: provider.driverKind,
@@ -456,6 +464,7 @@ export function prepareTurnAttachments(input: {
   const { environmentId, usesAttachmentUploads, draftTarget } = input;
   return Promise.all(
     input.attachments.map(async (attachment) => {
+      const m = await getMessages();
       if (usesAttachmentUploads) {
         await refreshExpiredAttachmentUploads({
           environmentId,

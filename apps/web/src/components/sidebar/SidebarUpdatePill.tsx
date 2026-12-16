@@ -3,14 +3,13 @@ import { managedUpdatesDenial } from "@onicode/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState, EnvironmentId } from "@onicode/contracts";
 import { desktopDownloadPage } from "@onicode/shared/cliRelease";
 import { CircleArrowUpIcon, TriangleAlertIcon } from "~/icons";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { type ComponentProps, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
-import { m } from "../../i18n/messages";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
@@ -49,7 +48,6 @@ import {
   resolveClientRequiredVersionMismatch,
   resolveDesktopUpdateButtonAction,
   shouldShowArm64IntelBuildWarning,
-  shouldToastDesktopUpdateActionResult,
 } from "../desktopUpdate.logic";
 import { showDesktopUpdatePrompt } from "../desktopUpdate.toast";
 import { providerUpdateCheckFailedAtom, useCheckProviderUpdates } from "../ProviderUpdatesAction";
@@ -192,27 +190,27 @@ const PromptSnooze = Schema.NullOr(Schema.Struct({ version: Schema.String, until
 export async function downloadLocalUpdate(
   bridge: DesktopBridge,
   reportError: ReportLocalUpdateError = toastUpdateError,
-): Promise<boolean> {
+): Promise<string | null> {
   try {
     const result = await bridge.downloadUpdate();
-    const actionError = shouldToastDesktopUpdateActionResult(result)
-      ? getDesktopUpdateActionError(result)
-      : null;
+    const m = await getMessages();
+    const actionError = getDesktopUpdateActionError(result, undefined, m);
     if (actionError) reportError(m(msg("Could not download update")), actionError);
-    return result.completed;
+    return result.completed ? getDesktopUpdateDownloadedVersion(result.state) : null;
   } catch (error) {
+    const m = await getMessages();
     reportError(
       m(msg("Could not start update download")),
       thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
     );
-    return false;
+    return null;
   }
 }
 
 async function installLocalUpdate(
   bridge: DesktopBridge,
-  reportError: ReportLocalUpdateError = toastUpdateError,
   expectedVersion?: string,
+  reportError: ReportLocalUpdateError = toastUpdateError,
 ): Promise<boolean> {
   try {
     // The app quits on success; mark it restarting once the desktop accepts the install.
@@ -220,15 +218,16 @@ async function installLocalUpdate(
       markDesktopUpdateRestarting(accepted.state.downloadedVersion),
     );
     if (!result.accepted) {
+      const m = await getMessages();
+      const actionError = getDesktopUpdateActionError(result, expectedVersion, m);
       reportError(
         m(msg("Could not install update")),
-        m(msg("Onicode is busy with another update step. Try again in a moment.")),
+        actionError ?? m(msg("Onicode is busy with another update step. Try again in a moment.")),
       );
       return false;
     }
-    const actionError = shouldToastDesktopUpdateActionResult(result)
-      ? getDesktopUpdateActionError(result)
-      : null;
+    const m = await getMessages();
+    const actionError = getDesktopUpdateActionError(result, expectedVersion, m);
     if (!actionError) {
       markDesktopUpdateRestarting(result.state.downloadedVersion);
       return true;
@@ -237,6 +236,8 @@ async function installLocalUpdate(
     reportError(m(msg("Could not install update")), actionError);
     return false;
   } catch (error) {
+    markDesktopUpdateRestarting(null);
+    const m = await getMessages();
     reportError(
       m(msg("Could not install update")),
       thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
@@ -257,7 +258,7 @@ export async function installLocalUpdateWithNotice(
     failures: [],
     restarting: [],
   });
-  const installed = await installLocalUpdate(bridge);
+  const installed = await installLocalUpdate(bridge, version ?? undefined);
   if (!installed) clearSavedUpdateEverythingResult();
   return installed;
 }
@@ -445,7 +446,7 @@ function SidebarUpdateControl() {
       try {
         if (!confirmed) {
           confirmed = await ensureLocalApi().dialogs.confirm(
-            getDesktopUpdateInstallConfirmationMessage(state, continuesThreads),
+            getDesktopUpdateInstallConfirmationMessage(state, continuesThreads, messages),
             { initialFocus: "confirm" },
           );
         }
@@ -455,7 +456,7 @@ function SidebarUpdateControl() {
           stackedThreadToast({
             type: "error",
             title: gt`Could not confirm update`,
-            description: thrownErrorMessage(error, m) ?? gt`Update confirmation failed.`,
+            description: thrownErrorMessage(error, messages) ?? gt`Update confirmation failed.`,
           }),
         );
         return;
@@ -494,7 +495,7 @@ function SidebarUpdateControl() {
           stackedThreadToast({
             type: "error",
             title: gt`Could not check for updates`,
-            description: thrownErrorMessage(error, m) ?? gt`Update check failed.`,
+            description: thrownErrorMessage(error, messages) ?? gt`Update check failed.`,
           }),
         );
       });
@@ -516,7 +517,10 @@ function SidebarUpdateControl() {
             }
           : {}),
         ...(bridge && action !== "none"
-          ? { installLocal: (reportError) => installLocalUpdate(bridge, reportError) }
+          ? {
+              installLocal: (reportError, version) =>
+                installLocalUpdate(bridge, version, reportError),
+            }
           : {}),
       }),
     );
@@ -526,7 +530,7 @@ function SidebarUpdateControl() {
         stackedThreadToast({
           type: "error",
           title: gt`Could not update everything`,
-          description: thrownErrorMessage(error, m) ?? gt`An unexpected error occurred.`,
+          description: thrownErrorMessage(error, messages) ?? gt`An unexpected error occurred.`,
         }),
       );
     }
@@ -559,8 +563,9 @@ function SidebarUpdateControl() {
       actionLabel: promptActionLabel,
       onAction: runPromptAction,
       onDismiss: () => snoozePrompt(promptVersion),
+      m: messages,
     });
-  }, [promptVersion, promptTitle, promptNote, promptActionLabel]);
+  }, [promptVersion, promptTitle, promptNote, promptActionLabel, messages]);
   const snoozedUntil = promptSnooze?.until ?? null;
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- only a timer knows when the snooze runs out and the prompt is due again
   useEffect(() => {
@@ -636,7 +641,7 @@ function SidebarUpdateControl() {
         .catch((error: unknown) =>
           toastUpdateError(
             gt`Could not check for updates`,
-            thrownErrorMessage(error, m) ?? gt`Update check failed.`,
+            thrownErrorMessage(error, messages) ?? gt`Update check failed.`,
           ),
         );
     }
@@ -734,7 +739,10 @@ function SidebarUpdateControl() {
             run={run}
             current={everything.machines}
             local={local}
-            {...(run.localVersion === null && action === "install" && window.desktopBridge
+            {...(run.localVersion === null &&
+            action === "install" &&
+            localUpdateVersion !== null &&
+            window.desktopBridge
               ? {
                   onRestart: async () => {
                     await installLocalUpdateWithNotice(window.desktopBridge!, localUpdateVersion);

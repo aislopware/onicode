@@ -129,6 +129,8 @@ if (
     }
   } else if (process.argv[2] === "acp-mcp-bridge") {
     // ACP agents keep one per session for hours; the CLI graph would multiply its memory.
+    const { enableCliCompileCache } = await import("./cliCompileCache.ts");
+    enableCliCompileCache();
     const { runAcpMcpBridgeCli } = await import("./mcp/acpMcpBridgeFast.ts");
     await runAcpMcpBridgeCli();
   } else if (process.argv[2] === "__process-launcher") {

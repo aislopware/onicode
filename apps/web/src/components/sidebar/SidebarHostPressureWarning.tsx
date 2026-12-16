@@ -33,7 +33,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { formatBytes } from "@onicode/client-runtime/byteSize";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { useServerConfigs, useThreadShell } from "../../state/entities";
+import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { hostPressuresAtom } from "../../state/presentation";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
@@ -351,7 +351,7 @@ function HostPressureAgentRow(props: {
   const navigate = useNavigate();
   const threadId = props.agent.threadId;
   const threadRef = threadId === null ? null : scopeThreadRef(props.environmentId, threadId);
-  const thread = useThreadShell(threadRef);
+  const thread = useQuietThreadShell(threadRef);
   const forceStop = useForceStopThread(props.environmentId);
   const name =
     thread?.title ??

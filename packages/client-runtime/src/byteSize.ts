@@ -1,4 +1,4 @@
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 const UNITS = [
   (size: string) => msg`${{ size }} B`,
@@ -55,7 +55,7 @@ function formatScaled(
 export function formatBytes(
   bytes: number,
   locale: string | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return formatScaled(bytes, locale, resolve, false);
 }
@@ -64,7 +64,7 @@ export function formatBytes(
 export function formatCapacity(
   bytes: number,
   locale: string | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return formatScaled(bytes, locale, resolve, true);
 }

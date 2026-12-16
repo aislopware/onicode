@@ -1,7 +1,7 @@
 import type { EnvironmentId, SshDeviceHostConfig } from "@onicode/contracts";
 import { msg } from "gt-react";
 
-import { m } from "../../i18n/messages";
+import { translatableError } from "@onicode/client-runtime/errors";
 
 export interface DeviceHostEnvironment {
   readonly environmentId: EnvironmentId;
@@ -87,12 +87,8 @@ export function updateDeviceHosts(
   const findDestination = (destination: SshDeviceHostConfig) => {
     const matches = hosts.filter((candidate) => sameDestination(candidate, destination));
     if (matches.length > 1) {
-      throw new Error(
-        m(
-          msg(
-            "Multiple hosts match this SSH destination. Select the environment to edit its hosts.",
-          ),
-        ),
+      throw translatableError(
+        msg("Multiple hosts match this SSH destination. Select the environment to edit its hosts."),
       );
     }
     return matches[0];
@@ -101,7 +97,7 @@ export function updateDeviceHosts(
   const byOriginalDestination = byId ? undefined : findDestination(original);
   // An edited host found only by destination under another name was replaced, not renamed.
   if (edited && byOriginalDestination && byOriginalDestination.label !== original.label) {
-    throw new Error(m(msg("This device host no longer exists.")));
+    throw translatableError(msg("This device host no longer exists."));
   }
   // Retrying a grouped edit after another machine already saved it under its own id is a no-op,
   // while never matching an unrelated host that happens to share the new destination.

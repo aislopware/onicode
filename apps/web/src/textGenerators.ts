@@ -16,7 +16,7 @@ import {
 } from "@onicode/contracts";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import { msg, useMessages } from "gt-react";
+import { getMessages, mSource, msg, useMessages } from "gt-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import {
@@ -24,7 +24,7 @@ import {
   type ProviderInstanceEntry,
   providerInstanceEntriesFor,
 } from "./providerInstances";
-import { m, type MessageResolver } from "./i18n/messages";
+import type { MessageResolver } from "./i18n/messages";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { formatEnvironmentQueryError } from "./state/query";
 import { serverEnvironment } from "./state/server";
@@ -61,7 +61,7 @@ export const TEXT_GENERATOR_PRESETS: ReadonlyArray<TextGeneratorPreset> = [
 
 export function textGeneratorDisplayName(
   config: TextGeneratorConfig,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (config.label) return config.label;
   const preset = TEXT_GENERATOR_PRESETS.find(
@@ -173,7 +173,7 @@ export async function refreshTextGeneratorModels(
   rereadTextGeneratorModels(environmentId, id);
   return result._tag === "Success"
     ? { count: result.value.models.length }
-    : { error: formatEnvironmentQueryError(result.cause) };
+    : { error: formatEnvironmentQueryError(result.cause, await getMessages()) };
 }
 
 /** Lists the models unsaved settings reach, to check them before saving. */

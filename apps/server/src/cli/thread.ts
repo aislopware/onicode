@@ -20,6 +20,7 @@ import {
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { graphemeFloor } from "@onicode/shared/String";
 import * as Console from "effect/Console";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -234,6 +235,13 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
 };
 export type ThreadTools = ReturnType<typeof makeThreadTools>;
 
+export const ThreadToolSessionConnector = Context.Reference<typeof mcpToolSession>(
+  "@onicode/server/cli/thread/ThreadToolSessionConnector",
+  {
+    defaultValue: () => mcpToolSession,
+  },
+);
+
 /**
  * Signs in as a short-lived MCP client of the running server and revokes that
  * session when the command ends.
@@ -269,7 +277,8 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
       (session) =>
         environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
     );
-    const session = yield* mcpToolSession({
+    const connectSession = yield* ThreadToolSessionConnector;
+    const session = yield* connectSession({
       endpoint: new URL("/mcp", origin).href,
       authorization: `Bearer ${issued.token}`,
       clientName: "oni-thread-cli",
@@ -1140,12 +1149,50 @@ const threadStartCommand = Command.make("start", {
 const PendingRequestList = Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) });
 const PendingQuestions = Schema.Struct({
   requestId: RuntimeRequestId,
-  questions: Schema.Array(Schema.Struct({ id: Schema.String })),
+  questions: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      options: Schema.Array(
+        Schema.Struct({ label: Schema.String, value: Schema.optional(Schema.String) }),
+      ),
+      multiSelect: Schema.optional(Schema.Boolean),
+      minSelections: Schema.optional(Schema.Number),
+      allowCustomAnswer: Schema.optional(Schema.Boolean),
+    }),
+  ),
 });
 const PendingRequestAnswered = Schema.Struct({
   sequence: NonNegativeInt,
   runId: Schema.optionalKey(RunId),
 });
+
+/**
+ * The message as the question's answer, or null when it is not one. A question that takes typed
+ * text gets the message as sent; a fixed choice gets the one option the message names.
+ */
+function messageAnswer(
+  question: (typeof PendingQuestions.Type)["questions"][number],
+  message: string,
+) {
+  if (question.allowCustomAnswer !== false) return message;
+  const options = question.options.map(({ label, value }) => ({ label, value: value ?? label }));
+  // Provider values are exact: two options can differ only in whitespace.
+  const exact = options.some(({ value }) => value === message);
+  const text = message.trim();
+  const named = exact
+    ? [message]
+    : [
+        ...new Set(
+          options
+            .filter(({ label, value }) => label.trim() === text || value.trim() === text)
+            .map(({ value }) => value),
+        ),
+      ];
+  const [value, ...others] = named;
+  if (value === undefined || others.length > 0) return null;
+  if (question.multiSelect !== true) return value;
+  return (question.minSelections ?? 1) > 1 ? null : [value];
+}
 
 /**
  * A run waiting on a question never reaches a message queued behind it, so the
@@ -1188,14 +1235,15 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
           : `Thread ${threadId} has a pending question that cannot be answered from the CLI. Answer it in Onicode.`,
     });
   }
+  const answers = questions.map((entry) => [entry.id, messageAnswer(entry, message)]);
+  if (answers.some(([, answer]) => answer === null)) {
+    return yield* new ThreadUsageError({
+      detail: `Thread ${threadId} is waiting on a question this message does not answer. Answer it in Onicode.`,
+    });
+  }
   const answered = yield* tools.call(
     "oni_pending_request",
-    {
-      action: "respond",
-      threadId,
-      requestId,
-      answers: { [question.id]: message },
-    },
+    { action: "respond", threadId, requestId, answers: Object.fromEntries(answers) },
     PendingRequestAnswered,
   );
   return { requestId, runId: answered.runId };

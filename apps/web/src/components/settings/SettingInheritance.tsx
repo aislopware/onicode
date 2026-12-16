@@ -20,10 +20,10 @@ import {
 import { CheckIcon, ChevronRightIcon, LayersIcon, TriangleAlertIcon } from "~/icons";
 import * as Equal from "effect/Equal";
 import { AsyncResult } from "effect/reactivity";
-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { useState } from "react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { useEnvironmentProviders, type EnvironmentPresentation } from "../../state/environments";
 import {
@@ -111,7 +111,7 @@ export function resolveUnavailableModelNotice(input: {
   if (!MODEL_SELECTION_SETTING_KEYS.has(input.key) || !isModelSelectionValue(input.value)) {
     return null;
   }
-  const resolve = input.resolve ?? m;
+  const resolve = input.resolve ?? mSource;
   const instanceId = input.value.instanceId ?? input.value.provider;
   if (!instanceId) return null;
   const instanceKey = ProviderInstanceId.make(instanceId);
@@ -154,7 +154,7 @@ const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<string, string | Msg> = {
 function formatValue(
   key: keyof ServerSettings,
   value: unknown,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (value === null || value === undefined) {
     return key === "pullRequestMergeMethod"
@@ -298,7 +298,7 @@ export function settingInheritanceLayers(
   target: ScopedSettingsTarget,
   environmentSettings: ServerSettings,
   key: keyof ServerSettings,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   syncContext?: SettingInheritanceSyncContext,
   field?: SettingField,
 ): readonly InheritanceLayer[] {

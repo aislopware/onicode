@@ -3,10 +3,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { recordVisitForThread } from "~/browserHistoryStore";
-import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 import { previewEnvironment } from "~/state/preview";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -82,7 +81,7 @@ async function openAtDirectAddress(environmentId: EnvironmentId, url: string): P
   const externalUrl = resolveExternalLinkUrl(environmentId, url);
   if (externalUrl === null) throw new LoopbackUnreachableError({ message: url });
   const api = readLocalApi();
-  if (!api) throw new Error(m(msg("Link opening is unavailable.")));
+  if (!api) throw new Error((await getMessages())(msg("Link opening is unavailable.")));
   await api.shell.openExternal(externalUrl);
 }
 

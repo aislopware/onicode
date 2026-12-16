@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@onicode/contracts";
 import type { TimestampFormat } from "@onicode/contracts/settings";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import {
   pickSnoozePreset as pickSharedSnoozePreset,
   resolveSnoozePresets as resolveSharedSnoozePresets,
@@ -8,7 +8,8 @@ import {
   type SnoozePreset,
 } from "@onicode/client-runtime/state/thread-settled";
 
-import { getFormattingLocale, m, type MessageResolver } from "../i18n/messages";
+import { getFormattingLocale } from "../i18n/runtime";
+import { type MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
 import { formatShortTimestamp } from "../timestampFormat";
@@ -21,7 +22,7 @@ export function resolveSnoozePresets(
   now: Date,
   timestampFormat: TimestampFormat,
   environmentId: EnvironmentId,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<SnoozePreset> {
   return resolveSharedSnoozePresets(now, snoozeOptions(timestampFormat, environmentId), resolve);
 }
@@ -32,7 +33,7 @@ export function pickSnoozePreset(
   id: string,
   timestampFormat: TimestampFormat,
   environmentId: EnvironmentId,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): SnoozePreset | undefined {
   const picked = pickSharedSnoozePreset({
     shown,

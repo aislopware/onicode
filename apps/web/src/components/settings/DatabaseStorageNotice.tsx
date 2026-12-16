@@ -1,7 +1,6 @@
 import { formatDecimal } from "@onicode/client-runtime/byteSize";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -13,7 +12,7 @@ import {
   type EnvironmentId,
 } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, Var } from "gt-react";
+import { useMessages, msg, T, useGT, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -147,6 +146,7 @@ function ReclaimRow({
   readonly status: DatabaseStorageStatus;
   readonly dismiss: ReactNode;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const locale = useFormattingLocale();
   const reclaim = useAtomCommand(serverEnvironment.reclaimDatabaseSpace);

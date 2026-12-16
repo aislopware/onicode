@@ -2,11 +2,31 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as Path from "effect/Path";
 
 import { networkPathReachedBy } from "./networkLinks.ts";
+
+export interface LinkTargetFs {
+  readonly stat: typeof NodeFSP.stat;
+  readonly realpath: typeof NodeFSP.realpath;
+  readonly readlink: typeof NodeFSP.readlink;
+}
+
+const defaultLinkTargetFs: LinkTargetFs = {
+  stat: NodeFSP.stat,
+  realpath: NodeFSP.realpath,
+  readlink: NodeFSP.readlink,
+};
+
+export const LinkTargetFs = Context.Reference<LinkTargetFs>(
+  "onicode/workspace/linkTargets/LinkTargetFs",
+  {
+    defaultValue: () => defaultLinkTargetFs,
+  },
+);
 
 // A link to an unresponsive network share must not hold up the local entries beside it.
 const LINK_TARGET_TIMEOUT = Duration.seconds(1);
@@ -168,33 +188,51 @@ interface LinkTargetOptions {
   readonly within?: { readonly path: Path.Path; readonly root: string };
 }
 
+interface ProbeOptions {
+  readonly within?: LinkTargetOptions["within"];
+  readonly fs: LinkTargetFs;
+}
+
 // One pool for the process: browsing, the Files list and every search index share libuv's workers.
 // The link walk runs in it too, since its readlinks hang on a dead share like a stat does.
 const probeLinkTarget = makeLinkTargetProbe(
-  async (fullPath, within: LinkTargetOptions["within"]): Promise<LinkTarget | null> => {
+  async (fullPath, options: ProbeOptions | undefined): Promise<LinkTarget | null> => {
+    const fs = options?.fs ?? defaultLinkTargetFs;
+    const within = options?.within;
     if (within !== undefined) {
       const reached = await networkPathReachedBy(within.path, fullPath, {
         allowedRoot: within.root,
+        fs,
       }).catch(() => fullPath);
       if (reached !== null) return null;
     }
-    const stats = await NodeFSP.stat(fullPath).catch(() => undefined);
+    const stats = await fs.stat(fullPath).catch(() => undefined);
     const kind = stats?.isDirectory() ? "directory" : stats?.isFile() ? "file" : undefined;
     if (kind === undefined) return null;
-    return { realPath: await NodeFSP.realpath(fullPath).catch(() => undefined), kind };
+    return { realPath: await fs.realpath(fullPath).catch(() => undefined), kind };
   },
   MAX_PENDING_LINK_TARGET_PROBES,
-  // The walk refuses by root.
-  (left, right) => left === right || (left?.root === right?.root && left?.path === right?.path),
+  // The walk refuses by root, and custom test filesystems must not coalesce across tests.
+  (left, right) =>
+    left === right ||
+    (left?.fs === right?.fs &&
+      (left?.within === right?.within ||
+        (left?.within?.root === right?.within?.root &&
+          left?.within?.path === right?.within?.path))),
 );
 
 // Links into one share key to the same target. Reading a link in a folder already read does not
 // touch where it leads; any other path is its own key, since reading it may reach a stalled mount.
-const firstHopTarget = (fullPath: string, link: boolean, signal: AbortSignal) =>
+const firstHopTarget = (
+  fullPath: string,
+  link: boolean,
+  signal: AbortSignal,
+  readlink: typeof NodeFSP.readlink,
+) =>
   link
     ? new Promise<string | undefined>((resolve) => {
         signal.addEventListener("abort", () => resolve(undefined), { once: true });
-        void NodeFSP.readlink(fullPath).then(
+        void readlink(fullPath).then(
           (target) => resolve(NodePath.resolve(NodePath.dirname(fullPath), target)),
           () => resolve(NodePath.resolve(fullPath)),
         );
@@ -205,16 +243,23 @@ const firstHopTarget = (fullPath: string, link: boolean, signal: AbortSignal) =>
  * Like `resolveLinkTarget`, but a caller whose time ran out while it only waited behind probes
  * still expected to answer gets `LINK_PROBE_CROWDED`: its target was never asked.
  */
-export const resolveLinkTargetOrCrowded = (fullPath: string, options?: LinkTargetOptions) =>
-  Effect.suspend(() => {
+export const resolveLinkTargetOrCrowded = Effect.fn("workspace.resolveLinkTargetOrCrowded")(
+  function* (fullPath: string, options?: LinkTargetOptions) {
+    const fs = yield* LinkTargetFs;
+    // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- explicit timeout aborts the inner promise so the timeout branch can await its settled result.
     const caller = new AbortController();
     // Every wait inside settles once the caller aborts, so the timeout can read the answer.
-    const answer = firstHopTarget(fullPath, options?.link === true, caller.signal).then((target) =>
+    const answer = firstHopTarget(
+      fullPath,
+      options?.link === true,
+      caller.signal,
+      fs.readlink,
+    ).then((target) =>
       target === undefined || caller.signal.aborted
         ? undefined
-        : probeLinkTarget(fullPath, caller.signal, target, options?.within),
+        : probeLinkTarget(fullPath, caller.signal, target, { within: options?.within, fs }),
     );
-    return Effect.promise(() => answer).pipe(
+    return yield* Effect.promise(() => answer).pipe(
       Effect.timeoutOrElse({
         duration: LINK_TARGET_TIMEOUT,
         orElse: () =>
@@ -225,7 +270,8 @@ export const resolveLinkTargetOrCrowded = (fullPath: string, options?: LinkTarge
       }),
       Effect.onInterrupt(() => Effect.sync(() => caller.abort())),
     );
-  });
+  },
+);
 
 /**
  * What `fullPath` resolves to through any links: `null` when it is missing or neither a file nor

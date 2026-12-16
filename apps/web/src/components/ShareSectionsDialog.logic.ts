@@ -3,9 +3,9 @@ import {
   splitInstructionsBySelection,
   type ParsedInstructionSection,
 } from "@onicode/client-runtime/instructions/share-sections";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 export type { ParsedInstructionSection };
 export { splitInstructionsBySelection };
@@ -16,9 +16,10 @@ export { splitInstructionsBySelection };
  */
 export function parseInstructionSections(
   markdown: string,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ParsedInstructionSection> {
   return parseSharedInstructionSections(markdown, {
-    introduction: m(msg("Introduction")),
-    untitled: m(msg("Untitled section")),
+    introduction: resolve(msg("Introduction")),
+    untitled: resolve(msg("Untitled section")),
   });
 }

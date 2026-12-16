@@ -3,12 +3,11 @@ import {
   type DesktopCaptureConfigPreview,
   type DesktopSnapShotState,
 } from "@onicode/contracts";
-import { getTranslationsSnapshot, GTProvider } from "gt-react";
+import { setLocale } from "gt-react";
 import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
-import { initializeI18n } from "../../i18n/initializeI18n";
 
 const bridge = vi.hoisted(() => ({
   previewSnapShotConfig: vi.fn(),
@@ -118,18 +117,11 @@ it.each(["niri", "hyprland"] as const)(
 
 it("words a failed save in the language the app switches to", async () => {
   using _env = setup();
-  const [english, german] = await Promise.all([
-    getTranslationsSnapshot("en"),
-    getTranslationsSnapshot("de"),
-  ]);
-  // GTProvider leaves its locale in a cookie; this sets it back to English.
-  using _locale = { [Symbol.dispose]: () => initializeI18n() };
-  const config = (locale: string, translations: typeof english) => (
-    <GTProvider locale={locale} translations={translations}>
-      <CaptureShortcutConfig state={configState("niri")} onComplete={complete} />
-    </GTProvider>
+  await setLocale("en");
+  await using _locale = { [Symbol.asyncDispose]: () => setLocale("en") };
+  await using screen = await render(
+    <CaptureShortcutConfig state={configState("niri")} onComplete={complete} />,
   );
-  await using screen = await render(config("en", english), { locale: false });
   const click = async (label: string) => {
     const target = [...screen.container.querySelectorAll("button")].find(
       (element) => element.textContent === label,
@@ -140,7 +132,7 @@ it("words a failed save in the language the app switches to", async () => {
   bridge.applySnapShotConfig.mockRejectedValue(new Error("Config changed."));
   await click("Save shortcut");
 
-  await screen.rerender(config("de", german));
+  await act(() => setLocale("de"));
   expect(screen.container.querySelector('[role="alert"]')?.textContent).toBe(
     "Dein Tastenkürzel konnte nicht gespeichert werden. Prüfe die Änderungen und versuche es erneut.",
   );

@@ -14,7 +14,7 @@ import {
   type PluginUserConfigInput,
   type PluginUserConfigValue,
 } from "@onicode/contracts";
-import { mFallback, msg, part, plural } from "gt-i18n";
+import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 /** The provider columns an install review shows, in order. */
@@ -228,7 +228,7 @@ const NATIVE_PROVIDER_NAMES: Readonly<Record<PluginNativeProvider, string>> = {
 /** How the provider install a plugin was copied from changed since; null when it did not. */
 export function pluginNativeChangeNote(
   plugin: Pick<PluginSummary, "source" | "nativeChange">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   if (plugin.source.type !== "native" || plugin.nativeChange === undefined) return null;
   const provider = NATIVE_PROVIDER_NAMES[plugin.source.provider];
@@ -242,7 +242,7 @@ export function pluginNativeChangeNote(
 }
 
 /** What a plugin brings, counted: "2 skills, 1 command, hooks"; empty when it brings nothing. */
-export function pluginSurfaceSummary(surfaces: PluginSurfaces, resolve: M = mFallback): string {
+export function pluginSurfaceSummary(surfaces: PluginSurfaces, resolve: M = mSource): string {
   const counted = (total: number, message: (count: number) => Parameters<M>[0]): string | null =>
     total > 0 ? (resolve(message(total)) ?? null) : null;
   return [

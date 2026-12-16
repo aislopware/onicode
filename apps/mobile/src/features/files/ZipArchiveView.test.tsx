@@ -101,7 +101,7 @@ vi.mock("gt-react-native", async (importOriginal) => {
   return {
     ...gt,
     useMessages: () =>
-      ((message, options) => `[${gt.mFallback(message, options)}]`) as ReturnType<
+      ((message, options) => `[${gt.mSource(message, options)}]`) as ReturnType<
         typeof gt.useMessages
       >,
   };

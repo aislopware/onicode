@@ -3,7 +3,7 @@ import { threadKey } from "@onicode/client-runtime/state/entities";
 import type { KeybindingCommand, ScopedThreadRef } from "@onicode/contracts";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
 import { T } from "gt-react";
-import { type CSSProperties, useEffect, useLayoutEffect, useState } from "react";
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
@@ -31,6 +31,7 @@ import {
   useThreadPopoutStore,
   type ThreadPopout,
 } from "../threadPopoutStore";
+import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { registerOpenFavoriteEditorCommand } from "./chat/OpenInPickerShortcut";
 import { Button } from "./ui/button";
@@ -143,6 +144,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- installs the pop-out window's key scopes and area focus before child useEffect capture listeners (such as useChatShortcuts), and stops them when it closes
   useLayoutEffect(() => startPopoutWindow(popout.window), [popout.window]);
   const panelAnimations = usePanelAnimationSettings();
+  const composerRef = useRef<ChatComposerHandle | null>(null);
 
   if (gone) return null;
   return createPortal(
@@ -158,7 +160,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
           <PortalContainerContext value={popout.popups}>
             <ConfirmDialogHost />
             <SharedTooltipProvider>
-              <ComposerHandleContext value={null}>
+              <ComposerHandleContext value={composerRef}>
                 <ChatView
                   environmentId={threadRef.environmentId}
                   threadId={threadRef.threadId}

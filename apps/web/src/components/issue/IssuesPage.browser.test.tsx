@@ -76,14 +76,18 @@ vi.mock(import("~/state/issues"), async (original) => {
         return actual.issueEnvironment.detail(target);
       }) as never,
     },
-    useIssueList: () => ({
-      answers: useAtomValue(answers),
-      isPending: false,
-      error: null,
-      refresh: () => {},
-      reload: () => {},
-      retry: () => {},
-    }),
+    useIssueList: () => {
+      const currentAnswers = useAtomValue(answers);
+      return {
+        answers: currentAnswers,
+        readAnswers: () => currentAnswers,
+        isPending: false,
+        error: null,
+        refresh: () => {},
+        reload: () => {},
+        retry: () => {},
+      };
+    },
     useIssueFilterCandidates: () => ({
       labels: [
         { name: "bug", color: "d73a4a", description: null },

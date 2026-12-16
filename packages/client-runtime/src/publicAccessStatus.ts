@@ -4,7 +4,7 @@ import {
   type PublicAccessFailure,
   type PublicAccessStatus,
 } from "@onicode/contracts";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 import { managedCapabilityDenial } from "./contractLabels.ts";
 
@@ -29,7 +29,7 @@ const FAILURE_MESSAGES: Record<PublicAccessFailure, string> = {
 /** What Funnel is doing for an environment's public access, or null while it is off. */
 export function publicAccessStatusText(
   status: PublicAccessStatus,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   switch (status._tag) {
     case "off":
@@ -55,7 +55,7 @@ export function publicAccessSwitchDenial(
   policy: ManagedPolicySummary | undefined,
   setting: "publicWebhooksEnabled" | "publicAgentsEnabled",
   on: boolean,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | undefined {
   if (policy !== undefined && isManagedSettingPath(policy, setting)) {
     return resolve(msg`Managed by ${{ organization: policy.organization }}.`);

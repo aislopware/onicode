@@ -1,38 +1,24 @@
-import * as NodePath from "@effect/platform-node/NodePath";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import * as NodeOS from "node:os";
 
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
 import * as Tracer from "effect/Tracer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
-import { DEFAULT_SIGNAL_EXPORT } from "@onicode/shared/observability";
-import * as OtelEnvironment from "@onicode/shared/otelEnvironment";
-
 import * as ServerConfig from "./config.ts";
 import * as ServerLogger from "./serverLogger.ts";
 
-interface ExportedRequest {
-  readonly url: string;
-  readonly headers: Readonly<Record<string, string>>;
-  readonly body: string;
-}
-
-const layerCollector = (requests: Array<ExportedRequest>) =>
+const layerCollector = (bodies: Array<string>) =>
   Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) =>
       Effect.sync(() => {
-        requests.push({
-          url: request.url,
-          headers: request.headers,
-          body:
-            request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "",
-        });
+        bodies.push(
+          request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "",
+        );
         return HttpClientResponse.fromWeb(request, new Response(null, { status: 200 }));
       }),
     ),
@@ -41,55 +27,35 @@ const layerCollector = (requests: Array<ExportedRequest>) =>
 const layerConfig = (overrides: Partial<ServerConfig.ServerConfig["Service"]>) =>
   Layer.effect(
     ServerConfig.ServerConfig,
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const baseDir = path.join(NodeOS.tmpdir(), "oni-server-logger-test");
-      const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, false);
-      return ServerConfig.make({
+    Effect.map(ServerConfig.ServerConfig, (config) =>
+      ServerConfig.make({
+        ...config,
         logLevel: "Info",
-        traceMinLevel: "Info",
         traceTimingEnabled: false,
-        traceBatchWindowMs: 200,
         traceMaxBytes: 1024,
         traceMaxFiles: 1,
-        otlpTracesUrl: undefined,
-        otlpMetricsUrl: undefined,
-        otlpLogsUrl: undefined,
-        otlpTracesExport: DEFAULT_SIGNAL_EXPORT,
-        otlpMetricsExport: DEFAULT_SIGNAL_EXPORT,
-        otlpLogsExport: DEFAULT_SIGNAL_EXPORT,
-        otelEnvironment: OtelEnvironment.none,
-        cwd: baseDir,
-        baseDir,
-        ...derivedPaths,
-        mode: "standalone",
-        autoBootstrapProjectFromCwd: false,
-        logWebSocketEvents: false,
-        tailscaleServeEnabled: false,
-        tailscaleServePort: 443,
-        port: 0,
-        host: undefined,
-        desktopBootstrapToken: undefined,
-        desktopTelemetryFd: undefined,
-        desktopTelemetryControlFd: undefined,
-        resourceMonitorPath: undefined,
-        dev: false,
         ...overrides,
-      });
-    }),
-  ).pipe(Layer.provide(NodePath.layer));
+      }),
+    ),
+  ).pipe(
+    Layer.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "oni-server-logger-test-" }).pipe(
+        Layer.provide(NodeServices.layer),
+        Layer.orDie,
+      ),
+    ),
+  );
 
 /**
- * Runs `program` (one log line by default) inside a span so the tracer logger
- * has somewhere to attach an event, then reports both what the collector
- * received and what landed on the span.
+ * Runs `program` inside a span so the tracer logger has somewhere to attach an
+ * event, then reports both what the collector received and what landed on the span.
  */
 const logInSpanThrough = (
   overrides: Partial<ServerConfig.ServerConfig["Service"]>,
-  program: Effect.Effect<void> = Effect.log("server logger under test"),
+  program: Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
-    const requests: Array<ExportedRequest> = [];
+    const bodies: Array<string> = [];
     const spans: Array<Tracer.NativeSpan> = [];
     const layerTracer = Layer.succeed(
       Tracer.Tracer,
@@ -107,19 +73,19 @@ const logInSpanThrough = (
         Layer.mergeAll(
           ServerLogger.layer.pipe(
             Layer.provide(layerConfig(overrides)),
-            Layer.provide(layerCollector(requests)),
+            Layer.provide(layerCollector(bodies)),
           ),
           layerTracer,
         ),
       ),
     );
-    return { requests, spans };
+    return { bodies, spans };
   });
 
 describe("ServerLoggerLive", () => {
   it.effect("exports logged request failures without their connection tickets", () =>
     Effect.gen(function* () {
-      const { requests } = yield* logInSpanThrough(
+      const { bodies } = yield* logInSpanThrough(
         { otlpLogsUrl: "https://collector.example.com/v1/logs" },
         Effect.logError(
           Cause.die(
@@ -128,7 +94,7 @@ describe("ServerLoggerLive", () => {
         ),
       );
 
-      const body = requests.map((request) => request.body).join("\n");
+      const body = bodies.join("\n");
       assert.include(body, "wsTicket=<redacted>&dpop=<redacted>");
       assert.notInclude(body, "ticket-secret");
       assert.notInclude(body, "proof-secret");

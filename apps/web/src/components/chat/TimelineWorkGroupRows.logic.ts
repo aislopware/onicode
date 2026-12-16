@@ -3,13 +3,17 @@ import { liveThoughtLine, liveThoughtSteps } from "@onicode/client-runtime/work-
 import type { EnvironmentId } from "@onicode/contracts";
 import { formatDuration } from "@onicode/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import { mSource, msg, type M } from "gt-react";
+import { type MessageResolver } from "~/i18n/messages";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import { liveWorkEntryLabel } from "./MessagesTimeline.logic";
 import type { TimelineWorkEntry } from "./timelineRowContext";
 
-export function formatWorkingTimerNow(startIso: string, environmentId: EnvironmentId): string {
+export function formatWorkingTimerNow(
+  startIso: string,
+  environmentId: EnvironmentId,
+  m: M,
+): string {
   const startedAtMs = Date.parse(startIso);
   if (!Number.isFinite(startedAtMs)) {
     return m(msg`${{ seconds: 0 }}s`);
@@ -152,7 +156,7 @@ export function computeReasoningDurationMs(
 
 export function formatThoughtDurationLabel(
   durationMs: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const duration = formatDuration(durationMs, resolve);
   return resolve(msg`Thought for ${{ duration }}`);

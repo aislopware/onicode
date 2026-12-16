@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { FileFinder } from "@ff-labs/fff-node";
-import { it, afterEach, describe, expect } from "@effect/vitest";
+import { it, describe, expect } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -18,29 +18,18 @@ import {
   ProjectListEntriesInput,
   ProjectListEntriesResult,
 } from "@onicode/contracts";
-import { vi } from "vite-plus/test";
 
-import * as ServerConfig from "../config.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { symlinksSupported } from "@onicode/shared/testing/symlinks";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
+import { LinkTargetFs } from "./linkTargets.ts";
 
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, readdir: vi.fn(actual.readdir), stat: vi.fn(actual.stat) };
-});
-
-const layerTest = Layer.empty.pipe(
-  Layer.provideMerge(WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer))),
+const layerTest = WorkspaceEntries.layer.pipe(
   Layer.provideMerge(WorkspacePaths.layer),
   Layer.provideMerge(VcsProcess.layer),
-  Layer.provide(
-    ServerConfig.ServerConfig.layerTest(process.cwd(), {
-      prefix: "oni-workspace-entries-test-",
-    }),
-  ),
   Layer.provideMerge(NodeServices.layer),
 );
 
@@ -73,7 +62,7 @@ function writeTextFile(
   });
 }
 
-const git = (cwd: string, args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) =>
+const git = (cwd: string, args: ReadonlyArray<string>, env?: Readonly<Record<string, string>>) =>
   Effect.gen(function* () {
     const process = yield* VcsProcess.VcsProcess;
     const result = yield* process.run({
@@ -81,8 +70,8 @@ const git = (cwd: string, args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) 
       command: "git",
       cwd,
       args,
-      ...(env ? { env } : {}),
       timeoutMs: 10_000,
+      ...(env ? { env } : {}),
     });
     return result.stdout.trim();
   });
@@ -106,10 +95,6 @@ const appendSeparator = (input: string) =>
   );
 
 it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
   describe("list", () => {
     it.effect("lists immediate children including ignored and empty directories", () =>
       Effect.gen(function* () {
@@ -219,21 +204,44 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           yield* Effect.promise(() =>
             NodeFSP.symlink("\\\\attacker.invalid\\share", path.join(cwd, "nas"), "dir"),
           );
-          const stat = vi.mocked(NodeFSP.stat).mockClear();
-          const realpath = vi.spyOn(NodeFSP, "realpath");
+          const statted: Array<unknown> = [];
+          const realpathed: Array<unknown> = [];
+          const observedFs = {
+            readlink: NodeFSP.readlink,
+            stat: ((target: Parameters<typeof NodeFSP.stat>[0], ...rest: Array<unknown>) => {
+              statted.push(target);
+              return (NodeFSP.stat as (...args: Array<unknown>) => ReturnType<typeof NodeFSP.stat>)(
+                target,
+                ...rest,
+              );
+            }) as typeof NodeFSP.stat,
+            realpath: ((
+              target: Parameters<typeof NodeFSP.realpath>[0],
+              ...rest: Array<unknown>
+            ) => {
+              realpathed.push(target);
+              return (
+                NodeFSP.realpath as (...args: Array<unknown>) => ReturnType<typeof NodeFSP.realpath>
+              )(target, ...rest);
+            }) as typeof NodeFSP.realpath,
+          };
           const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
 
-          const root = yield* workspaceEntries.list({ cwd, directoryPath: "" });
+          const root = yield* workspaceEntries
+            .list({ cwd, directoryPath: "" })
+            .pipe(Effect.provideService(LinkTargetFs, observedFs));
           expect(root.entries.map((entry) => entry.path)).toEqual(["real.txt"]);
           const error = yield* workspaceEntries
             .list({ cwd, directoryPath: "nas" })
-            .pipe(Effect.flip);
+            .pipe(Effect.provideService(LinkTargetFs, observedFs), Effect.flip);
           expect(error._tag).toBe("WorkspaceEntriesReadDirectoryError");
-          const browsed = yield* workspaceEntries.browse({ partialPath: `${cwd}${path.sep}` });
+          const browsed = yield* workspaceEntries
+            .browse({ partialPath: `${cwd}${path.sep}` })
+            .pipe(Effect.provideService(LinkTargetFs, observedFs));
           expect(browsed.entries.map((entry) => entry.name)).not.toContain("nas");
           const throughLink = (target: unknown) => String(target).split(path.sep).includes("nas");
-          expect(stat.mock.calls.map(([target]) => target).filter(throughLink)).toEqual([]);
-          expect(realpath.mock.calls.map(([target]) => target).filter(throughLink)).toEqual([]);
+          expect(statted.filter(throughLink)).toEqual([]);
+          expect(realpathed.filter(throughLink)).toEqual([]);
         }),
     );
 
@@ -287,20 +295,23 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
             }),
           { concurrency: 32, discard: true },
         );
-        const realpath = NodeFSP.realpath;
         let inFlight = 0;
         let maxInFlight = 0;
-        vi.spyOn(NodeFSP, "realpath").mockImplementation((async (target: string) => {
-          maxInFlight = Math.max(maxInFlight, ++inFlight);
-          try {
-            return await realpath(target);
-          } finally {
-            inFlight--;
-          }
-        }) as typeof NodeFSP.realpath);
-
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
-        const { entries } = yield* workspaceEntries.list({ cwd, directoryPath });
+        const { entries } = yield* workspaceEntries.list({ cwd, directoryPath }).pipe(
+          Effect.provideService(LinkTargetFs, {
+            stat: NodeFSP.stat,
+            readlink: NodeFSP.readlink,
+            realpath: (async (target: string) => {
+              maxInFlight = Math.max(maxInFlight, ++inFlight);
+              try {
+                return await NodeFSP.realpath(target);
+              } finally {
+                inFlight--;
+              }
+            }) as typeof NodeFSP.realpath,
+          }),
+        );
         expect(entries.map((entry) => entry.path).toSorted()).toEqual(
           [
             `${directoryPath}/.pnpm`,
@@ -328,35 +339,31 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         const stalledPaths = new Set([path.join(realCwd, "stalled"), path.join(realCwd, "share")]);
         const stalledStarted = yield* Deferred.make<void>();
         const releases: Array<() => void> = [];
-        const stat = vi.mocked(NodeFSP.stat);
-        const realStat = stat.getMockImplementation()!;
-        stat.mockImplementation(((target: string) => {
-          if (!stalledPaths.has(target)) return realStat(target);
-          Deferred.doneUnsafe(stalledStarted, Effect.void);
-          return new Promise((resolve) => releases.push(() => resolve(realStat(target))));
-        }) as typeof NodeFSP.stat);
         // The healthy link resolves with real I/O; the clock moves only after it answered.
         const linkResolved = yield* Deferred.make<void>();
-        const realpath = NodeFSP.realpath;
-        const realpathSpy = vi.spyOn(NodeFSP, "realpath").mockImplementation((async (
-          target: string,
-        ) => {
-          const resolved = await realpath(target);
-          if (target === path.join(realCwd, "link.txt")) {
-            Deferred.doneUnsafe(linkResolved, Effect.void);
-          }
-          return resolved;
-        }) as typeof NodeFSP.realpath);
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             for (const release of releases) release();
-            stat.mockImplementation(realStat);
-            realpathSpy.mockRestore();
           }),
         );
-        const listing = yield* workspaceEntries
-          .list({ cwd, directoryPath: "" })
-          .pipe(Effect.forkChild);
+        const listing = yield* workspaceEntries.list({ cwd, directoryPath: "" }).pipe(
+          Effect.provideService(LinkTargetFs, {
+            readlink: NodeFSP.readlink,
+            stat: ((target: string) => {
+              if (!stalledPaths.has(target)) return NodeFSP.stat(target);
+              Deferred.doneUnsafe(stalledStarted, Effect.void);
+              return new Promise((resolve) => releases.push(() => resolve(NodeFSP.stat(target))));
+            }) as typeof NodeFSP.stat,
+            realpath: (async (target: string) => {
+              const resolved = await NodeFSP.realpath(target);
+              if (target === path.join(realCwd, "link.txt")) {
+                Deferred.doneUnsafe(linkResolved, Effect.void);
+              }
+              return resolved;
+            }) as typeof NodeFSP.realpath,
+          }),
+          Effect.forkChild,
+        );
         yield* Deferred.await(stalledStarted);
         yield* Deferred.await(linkResolved);
         yield* TestClock.adjust("1 second");
@@ -796,21 +803,34 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
     it.effect("retries the worktree listing without -z only on a Git usage error", () =>
       Effect.gen(function* () {
         const vcsProcess = yield* VcsProcess.VcsProcess;
-        const run = vcsProcess.run;
         const listings: Array<ReadonlyArray<string>> = [];
-        vi.spyOn(vcsProcess, "run").mockImplementation((input) => {
-          if (input.operation !== "WorkspaceEntries.listWorktrees") return run(input);
-          listings.push(input.args);
-          return input.args.includes("-z")
-            ? Effect.succeed({
-                exitCode: ChildProcessSpawner.ExitCode(129),
-                stdout: "",
-                stderr: "",
-                stdoutTruncated: false,
-                stderrTruncated: false,
-              })
-            : run(input);
-        });
+        const wrappedVcsProcess = Layer.succeed(
+          VcsProcess.VcsProcess,
+          VcsProcess.VcsProcess.of({
+            run: (input) => {
+              if (input.operation !== "WorkspaceEntries.listWorktrees") {
+                return vcsProcess.run(input);
+              }
+              listings.push(input.args);
+              return input.args.includes("-z")
+                ? Effect.succeed({
+                    exitCode: ChildProcessSpawner.ExitCode(129),
+                    stdout: "",
+                    stderr: "",
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                  })
+                : vcsProcess.run(input);
+            },
+          }),
+        );
+        const workspaceEntriesLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(wrappedVcsProcess),
+        );
 
         const cwd = yield* makeTempDir({ prefix: "onicode-workspace-nested-wt-", git: true });
         yield* writeTextFile(cwd, ".gitignore", ".worktrees/\n");
@@ -819,7 +839,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* git(cwd, ["worktree", "add", ".worktrees/x"]);
         yield* writeTextFile(cwd, ".worktrees/x/src/only.ts");
 
-        const result = yield* searchWorkspaceEntries({ cwd, query: "src/only.ts", limit: 10 });
+        const result = yield* searchWorkspaceEntries({ cwd, query: "src/only.ts", limit: 10 }).pipe(
+          Effect.provide(workspaceEntriesLayer),
+        );
 
         expect(result.entries).toContainEqual({ path: ".worktrees/x/src/only.ts", kind: "file" });
         expect(listings).toEqual([
@@ -832,14 +854,31 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
     it.effect("lists worktrees once outside a Git repository", () =>
       Effect.gen(function* () {
         const vcsProcess = yield* VcsProcess.VcsProcess;
-        const run = vi.spyOn(vcsProcess, "run");
+        const listings: Array<VcsProcess.VcsProcessInput> = [];
+        const wrappedVcsProcess = Layer.succeed(
+          VcsProcess.VcsProcess,
+          VcsProcess.VcsProcess.of({
+            run: (input) => {
+              if (input.operation === "WorkspaceEntries.listWorktrees") {
+                listings.push(input);
+              }
+              return vcsProcess.run(input);
+            },
+          }),
+        );
+        const workspaceEntriesLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(wrappedVcsProcess),
+        );
         const cwd = yield* makeTempDir({ prefix: "onicode-workspace-no-repo-" });
 
-        yield* searchWorkspaceEntries({ cwd, query: "src/only.ts", limit: 10 });
-
-        const listings = run.mock.calls.filter(
-          ([input]) => input.operation === "WorkspaceEntries.listWorktrees",
+        yield* searchWorkspaceEntries({ cwd, query: "src/only.ts", limit: 10 }).pipe(
+          Effect.provide(workspaceEntriesLayer),
         );
+
         expect(listings).toHaveLength(1);
       }),
     );
@@ -1027,35 +1066,40 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* writeTextFile(cwd, "src/index.ts");
         let rescans = 0;
         let destroyed = 0;
-        const createFinder = FileFinder.create.bind(FileFinder);
-        vi.spyOn(FileFinder, "create").mockImplementation((options) => {
-          const created = createFinder(options);
-          if (created.ok) {
-            const finder = created.value;
-            const scanFilesAsync = finder.scanFilesAsync.bind(finder);
-            finder.scanFilesAsync = () => {
-              rescans += 1;
-              return scanFilesAsync();
-            };
-            const destroy = finder.destroy.bind(finder);
-            finder.destroy = () => {
-              destroyed += 1;
-              destroy();
-            };
+        const layer = Layer.effect(WorkspaceEntries.WorkspaceEntries, WorkspaceEntries.make).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(
+            Layer.succeed(WorkspaceSearchIndex.FileFinderCreate, (options) => {
+              const created = FileFinder.create(options);
+              if (created.ok) {
+                const finder = created.value;
+                const scanFilesAsync = finder.scanFilesAsync.bind(finder);
+                finder.scanFilesAsync = () => {
+                  rescans += 1;
+                  return scanFilesAsync();
+                };
+                const destroy = finder.destroy.bind(finder);
+                finder.destroy = () => {
+                  destroyed += 1;
+                  destroy();
+                };
+              }
+              return created;
+            }),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+          yield* TestClock.adjust("1 hour");
+          yield* searchWorkspaceEntries({ cwd, query: "index", limit: 10 });
+
+          for (let run = 0; run < 3; run++) {
+            yield* TestClock.adjust("6 minutes");
+            yield* workspaceEntries.refresh(cwd);
           }
-          return created;
-        });
-        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
-        yield* TestClock.adjust("1 hour");
-        yield* searchWorkspaceEntries({ cwd, query: "index", limit: 10 });
 
-        for (let run = 0; run < 3; run++) {
-          yield* TestClock.adjust("6 minutes");
-          yield* workspaceEntries.refresh(cwd, "passive");
-          yield* workspaceEntries.refresh(cwd, "passive");
-        }
-
-        expect({ rescans, destroyed }).toEqual({ rescans: 2, destroyed: 1 });
+          expect({ rescans, destroyed }).toEqual({ rescans: 2, destroyed: 1 });
+        }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(TestClock.layer())),
     );
 
@@ -1399,72 +1443,78 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         const finishWait = Promise.withResolvers<void>();
         let finders = 0;
         let rescans = 0;
-        const createFinder = FileFinder.create.bind(FileFinder);
-        vi.spyOn(FileFinder, "create").mockImplementation((options) => {
-          const created = createFinder(options);
-          if (created.ok) {
-            const finder = created.value;
-            finders += 1;
-            // The synchronous rescan and grep wait on fff's picker lock on the event loop.
-            finder.scanFiles = () => {
-              throw new Error("refresh must not rescan on the JS thread");
-            };
-            finder.grep = () => {
-              throw new Error("search must not grep on the JS thread");
-            };
-            const scanFilesAsync = finder.scanFilesAsync.bind(finder);
-            finder.scanFilesAsync = () => {
-              rescans += 1;
-              return scanFilesAsync();
-            };
-            const waitForIndexReady = finder.waitForIndexReady.bind(finder);
-            finder.waitForIndexReady = async (timeoutMs) => {
-              if (!scansOutlastWait) return waitForIndexReady(timeoutMs);
-              waiting.resolve();
-              await finishWait.promise;
-              return { ok: true, value: false };
-            };
-            const getScanProgressAsync = finder.getScanProgressAsync.bind(finder);
-            finder.getScanProgressAsync = () =>
-              scansOutlastWait
-                ? Promise.resolve({
-                    ok: true,
-                    value: {
-                      isScanning: true,
-                      scannedFilesCount: 0,
-                      isWatcherReady: false,
-                      isWarmupComplete: false,
-                    },
-                  })
-                : getScanProgressAsync();
-          }
-          return created;
-        });
-        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
-        const searchNeedle = workspaceEntries.searchContents({
-          cwd,
-          query: "needle",
-          limit: 100,
-          caseSensitive: true,
-          wholeWord: false,
-          useRegex: false,
-        });
-        yield* searchNeedle;
+        const layer = Layer.effect(WorkspaceEntries.WorkspaceEntries, WorkspaceEntries.make).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(
+            Layer.succeed(WorkspaceSearchIndex.FileFinderCreate, (options) => {
+              const created = FileFinder.create(options);
+              if (created.ok) {
+                const finder = created.value;
+                finders += 1;
+                // The synchronous rescan and grep wait on fff's picker lock on the event loop.
+                finder.scanFiles = () => {
+                  throw new Error("refresh must not rescan on the JS thread");
+                };
+                finder.grep = () => {
+                  throw new Error("search must not grep on the JS thread");
+                };
+                const scanFilesAsync = finder.scanFilesAsync.bind(finder);
+                finder.scanFilesAsync = () => {
+                  rescans += 1;
+                  return scanFilesAsync();
+                };
+                const waitForIndexReady = finder.waitForIndexReady.bind(finder);
+                finder.waitForIndexReady = async (timeoutMs) => {
+                  if (!scansOutlastWait) return waitForIndexReady(timeoutMs);
+                  waiting.resolve();
+                  await finishWait.promise;
+                  return { ok: true, value: false };
+                };
+                const getScanProgressAsync = finder.getScanProgressAsync.bind(finder);
+                finder.getScanProgressAsync = () =>
+                  scansOutlastWait
+                    ? Promise.resolve({
+                        ok: true,
+                        value: {
+                          isScanning: true,
+                          scannedFilesCount: 0,
+                          isWatcherReady: false,
+                          isWarmupComplete: false,
+                        },
+                      })
+                    : getScanProgressAsync();
+              }
+              return created;
+            }),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+          const searchNeedle = workspaceEntries.searchContents({
+            cwd,
+            query: "needle",
+            limit: 100,
+            caseSensitive: true,
+            wholeWord: false,
+            useRegex: false,
+          });
+          yield* searchNeedle;
 
-        scansOutlastWait = true;
-        const refresh = yield* workspaceEntries.refresh(cwd).pipe(Effect.forkChild);
-        yield* Effect.promise(() => waiting.promise);
-        yield* workspaceEntries.refresh(cwd, "passive");
-        finishWait.resolve();
-        yield* Fiber.join(refresh);
-        yield* TestClock.adjust("2 minutes");
-        yield* workspaceEntries.refresh(cwd, "passive");
-        scansOutlastWait = false;
-        const result = yield* searchNeedle;
+          scansOutlastWait = true;
+          const refresh = yield* workspaceEntries.refresh(cwd).pipe(Effect.forkChild);
+          yield* Effect.promise(() => waiting.promise);
+          yield* workspaceEntries.refresh(cwd, "passive");
+          finishWait.resolve();
+          yield* Fiber.join(refresh);
+          yield* TestClock.adjust("65 seconds");
+          yield* workspaceEntries.refresh(cwd, "passive");
+          scansOutlastWait = false;
+          const result = yield* searchNeedle;
 
-        expect(result.matches.map((match) => match.path)).toEqual(["src/notes.ts"]);
-        // The second search ran on the rescanned live finder, not a rebuild.
-        expect({ finders, rescans }).toEqual({ finders: 1, rescans: 1 });
+          expect(result.matches.map((match) => match.path)).toEqual(["src/notes.ts"]);
+          // The second search ran on the rescanned live finder, not a rebuild.
+          expect({ finders, rescans }).toEqual({ finders: 1, rescans: 1 });
+        }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(TestClock.layer())),
     );
 
@@ -1476,51 +1526,64 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         let scanning = true;
         let finders = 0;
         let settle = (): Promise<unknown> => Promise.resolve();
-        const createFinder = FileFinder.create.bind(FileFinder);
-        vi.spyOn(FileFinder, "create").mockImplementation((options) => {
-          const created = createFinder(options);
-          if (!created.ok) return created;
-          const finder = created.value;
-          finders += 1;
-          const waitForIndexReady = finder.waitForIndexReady.bind(finder);
-          settle = () => waitForIndexReady(15_000);
-          finder.waitForIndexReady = (timeoutMs) =>
-            scanning ? Promise.resolve({ ok: true, value: false }) : waitForIndexReady(timeoutMs);
-          const getScanProgress = finder.getScanProgressAsync.bind(finder);
-          finder.getScanProgressAsync = async () => {
-            const progress = await getScanProgress();
-            return scanning && progress.ok
-              ? {
-                  ok: true,
-                  value: { ...progress.value, isScanning: true, isWarmupComplete: false },
-                }
-              : progress;
-          };
-          return created;
-        });
-        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
-        const searchNeedle = workspaceEntries
-          .searchContents({
-            cwd,
-            query: "needle",
-            limit: 100,
-            caseSensitive: true,
-            wholeWord: false,
-            useRegex: false,
-          })
-          .pipe(
-            Effect.map((result): unknown => result.matches.map((match) => match.path)),
-            Effect.catchTags({
-              WorkspaceSearchIndexScanTimedOut: (error) => Effect.succeed<unknown>(error._tag),
+        const workspaceEntriesLayer = Layer.effect(
+          WorkspaceEntries.WorkspaceEntries,
+          WorkspaceEntries.make,
+        ).pipe(
+          Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+          Layer.provide(
+            Layer.succeed(WorkspaceSearchIndex.FileFinderCreate, (options) => {
+              const created = FileFinder.create(options);
+              if (!created.ok) return created;
+              const finder = created.value;
+              finders += 1;
+              const waitForIndexReady = finder.waitForIndexReady.bind(finder);
+              settle = () => waitForIndexReady(15_000);
+              finder.waitForIndexReady = (timeoutMs) =>
+                scanning
+                  ? Promise.resolve({ ok: true, value: false })
+                  : waitForIndexReady(timeoutMs);
+              const getScanProgress = finder.getScanProgressAsync.bind(finder);
+              finder.getScanProgressAsync = async () => {
+                const progress = await getScanProgress();
+                return scanning && progress.ok
+                  ? {
+                      ok: true,
+                      value: { ...progress.value, isScanning: true, isWarmupComplete: false },
+                    }
+                  : progress;
+              };
+              return created;
             }),
-          );
+          ),
+        );
 
-        const whileScanning = yield* Effect.all([searchNeedle, searchNeedle], {
-          concurrency: "unbounded",
-        });
-        scanning = false;
-        yield* Effect.promise(() => settle());
-        const afterScan = yield* searchNeedle;
+        const { whileScanning, afterScan } = yield* Effect.gen(function* () {
+          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+          const searchNeedle = workspaceEntries
+            .searchContents({
+              cwd,
+              query: "needle",
+              limit: 100,
+              caseSensitive: true,
+              wholeWord: false,
+              useRegex: false,
+            })
+            .pipe(
+              Effect.map((result): unknown => result.matches.map((match) => match.path)),
+              Effect.catchTags({
+                WorkspaceSearchIndexScanTimedOut: (error) => Effect.succeed<unknown>(error._tag),
+              }),
+            );
+
+          const whileScanning = yield* Effect.all([searchNeedle, searchNeedle], {
+            concurrency: "unbounded",
+          });
+          scanning = false;
+          yield* Effect.promise(() => settle());
+          const afterScan = yield* searchNeedle;
+          return { whileScanning, afterScan };
+        }).pipe(Effect.provide(workspaceEntriesLayer));
 
         expect({ whileScanning, afterScan, finders }).toEqual({
           whileScanning: ["WorkspaceSearchIndexScanTimedOut", "WorkspaceSearchIndexScanTimedOut"],
@@ -1528,6 +1591,99 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           finders: 1,
         });
       }),
+    );
+
+    it.effect(
+      "retires inactive search variants on passive refresh while keeping active ones live",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTempDir({ prefix: "onicode-workspace-passive-retire-" });
+          yield* writeTextFile(cwd, "src/notes.ts", "const needle = 1;\n");
+          const rescans = { paths: 0, content: 0 };
+          const destroyed = { paths: 0, content: 0 };
+          const workspaceEntriesLayer = Layer.effect(
+            WorkspaceEntries.WorkspaceEntries,
+            WorkspaceEntries.make,
+          ).pipe(
+            Layer.provide(Layer.fresh(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer)),
+            Layer.provide(
+              Layer.succeed(WorkspaceSearchIndex.FileFinderCreate, (options) => {
+                const created = FileFinder.create(options);
+                if (!created.ok) return created;
+                const variant = options.disableContentIndexing ? "paths" : "content";
+                const finder = created.value;
+                const scanFilesAsync = finder.scanFilesAsync.bind(finder);
+                finder.scanFilesAsync = () => {
+                  rescans[variant] += 1;
+                  return scanFilesAsync();
+                };
+                const destroy = finder.destroy.bind(finder);
+                finder.destroy = () => {
+                  destroyed[variant] += 1;
+                  destroy();
+                };
+                return created;
+              }),
+            ),
+          );
+
+          const observed = yield* Effect.gen(function* () {
+            const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+            yield* TestClock.adjust("1 hour");
+            yield* workspaceEntries.search({ cwd, query: "notes", limit: 10 });
+            yield* workspaceEntries.searchContents({
+              cwd,
+              query: "needle",
+              limit: 10,
+              caseSensitive: true,
+              wholeWord: false,
+              useRegex: false,
+            });
+
+            // Both variants stay live inside the active window.
+            yield* TestClock.adjust("65 seconds");
+            yield* workspaceEntries.refresh(cwd, "passive");
+
+            // Keep `paths` active while `content` goes past the 2-minute passive window.
+            yield* workspaceEntries.search({ cwd, query: "notes", limit: 10 });
+            yield* TestClock.adjust("65 seconds");
+            yield* workspaceEntries.refresh(cwd, "passive");
+
+            // Explicit refresh still refreshes a live index past the 2-minute passive window.
+            yield* TestClock.adjust("3 minutes");
+            yield* workspaceEntries.refresh(cwd);
+
+            // A subsequent passive refresh retires `paths` once inactive, and later passive refreshes no-op.
+            yield* workspaceEntries.refresh(cwd, "passive");
+            yield* TestClock.adjust("65 seconds");
+            yield* workspaceEntries.refresh(cwd, "passive");
+            const beforeRebuild = {
+              rescans: { ...rescans },
+              destroyed: { ...destroyed },
+            };
+
+            // A retired variant rebuilds cleanly on the next search.
+            yield* writeTextFile(cwd, "src/later.ts", "const needle = 2;\n");
+            const rebuilt = yield* workspaceEntries.searchContents({
+              cwd,
+              query: "needle",
+              limit: 10,
+              caseSensitive: true,
+              wholeWord: false,
+              useRegex: false,
+            });
+            return {
+              ...beforeRebuild,
+              afterRebuild: rebuilt.matches.map((match) => match.path).toSorted(),
+            };
+          }).pipe(Effect.provide(Layer.provideMerge(workspaceEntriesLayer, TestClock.layer())));
+
+          expect(observed).toEqual({
+            rescans: { paths: 3, content: 1 },
+            destroyed: { paths: 1, content: 1 },
+            afterRebuild: ["src/later.ts", "src/notes.ts"],
+          });
+        }),
     );
   });
 
@@ -1651,18 +1807,20 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* fileSystem.symlink(path.join(cwd, "plain.txt"), path.join(cwd, "file-link"));
         yield* fileSystem.symlink(path.join(cwd, "does-not-exist"), path.join(cwd, "broken-link"));
         // Some network volumes answer stat but not realpath; browse needs only the kind.
-        const realpath = NodeFSP.realpath;
-        const realpathSpy = vi.spyOn(NodeFSP, "realpath").mockImplementation((async (
-          target: string,
-        ) => {
-          if (target.endsWith(`${path.sep}personal`)) throw new Error("EIO");
-          return realpath(target);
-        }) as typeof NodeFSP.realpath);
-        yield* Effect.addFinalizer(() => Effect.sync(() => realpathSpy.mockRestore()));
-
-        const result = yield* workspaceEntries.browse({
-          partialPath: yield* appendSeparator(cwd),
-        });
+        const result = yield* workspaceEntries
+          .browse({
+            partialPath: yield* appendSeparator(cwd),
+          })
+          .pipe(
+            Effect.provideService(LinkTargetFs, {
+              stat: NodeFSP.stat,
+              readlink: NodeFSP.readlink,
+              realpath: (async (target: string) => {
+                if (target.endsWith(`${path.sep}personal`)) throw new Error("EIO");
+                return NodeFSP.realpath(target);
+              }) as typeof NodeFSP.realpath,
+            }),
+          );
 
         expect(result.entries).toEqual([
           { name: "personal", fullPath: path.join(cwd, "personal") },
@@ -1689,30 +1847,33 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         const stalledCalls: string[] = [];
         const bothStalled = yield* Deferred.make<void>();
         const releases: Array<() => void> = [];
-        const stat = vi.mocked(NodeFSP.stat);
-        const realStat = stat.getMockImplementation()!;
-        stat.mockImplementation(((target: string) => {
-          if (!stalledPaths.has(target)) return realStat(target);
-          stalledCalls.push(target);
-          if (stalledCalls.length === 2) Deferred.doneUnsafe(bothStalled, Effect.void);
-          return new Promise((resolve) => releases.push(() => resolve(realStat(target))));
-        }) as typeof NodeFSP.stat);
+        const stalledFs = {
+          readlink: NodeFSP.readlink,
+          realpath: NodeFSP.realpath,
+          stat: ((target: string) => {
+            if (!stalledPaths.has(target)) return NodeFSP.stat(target);
+            stalledCalls.push(target);
+            if (stalledCalls.length === 2) Deferred.doneUnsafe(bothStalled, Effect.void);
+            return new Promise((resolve) => releases.push(() => resolve(NodeFSP.stat(target))));
+          }) as typeof NodeFSP.stat,
+        };
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             for (const release of releases) release();
-            stat.mockImplementation(realStat);
           }),
         );
         const stalled = yield* workspaceEntries
           .browse({ partialPath: `${path.join(cwd, "stalled")}${path.sep}` })
-          .pipe(Effect.forkChild);
+          .pipe(Effect.provideService(LinkTargetFs, stalledFs), Effect.forkChild);
         yield* Deferred.await(bothStalled);
         yield* TestClock.adjust("1 second");
         expect((yield* Fiber.join(stalled)).entries).toEqual([]);
 
-        const healthy = yield* workspaceEntries.browse({
-          partialPath: `${path.join(cwd, "local")}${path.sep}`,
-        });
+        const healthy = yield* workspaceEntries
+          .browse({
+            partialPath: `${path.join(cwd, "local")}${path.sep}`,
+          })
+          .pipe(Effect.provideService(LinkTargetFs, stalledFs));
         expect(healthy.entries).toEqual([
           { name: "link", fullPath: path.join(cwd, "local/link") },
           { name: "real", fullPath: path.join(cwd, "local/real") },

@@ -1,6 +1,6 @@
-import { msg, useGT } from "gt-react";
+import { useMessages, msg, useGT } from "gt-react";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import { useScratchProject } from "../../hooks/useScratchProject";
@@ -31,10 +31,11 @@ import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
 import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
 import { currentClientMetadata } from "../../connection/platform";
 import { readProject, readProjects, subscribeProjects, useProjects } from "../../state/entities";
+import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { DraftSessionState } from "../../composerDraftStore";
-import { loadBalancingSendWarning } from "./composerSend.logic";
+import { environmentsReadingEveryThread, loadBalancingSendWarning } from "./composerSend.logic";
 import { carryFanoutSelections } from "./draftFanoutSelections";
 import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -86,6 +87,7 @@ function changesProject(draft: DraftSessionState, projectRef: ScopedProjectRef) 
  * target machine prepares one, and the playbook link follows.
  */
 export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) {
+  const m = useMessages();
   const gt = useGT();
   const {
     draftId,
@@ -123,16 +125,13 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       (!composerHasAttachments &&
         !draftThread?.promotedTo &&
         environmentById.get(balancedId)?.connection.phase !== "connected"));
-  const loadBalancingCandidates = automaticEnvironment
+  const eligibleEnvironmentIds = automaticEnvironment
     ? logicalProjectEnvironments
         .filter((candidate) => {
           const environment = environmentById.get(candidate.environmentId);
           return (
             environment?.connection.phase === "connected" &&
             (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
-            referencedThreadContexts.every(
-              (record) => record.environmentId === candidate.environmentId,
-            ) &&
             providersByEnvironment
               .get(candidate.environmentId)
               ?.some(
@@ -160,6 +159,14 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         })
         .map((candidate) => candidate.environmentId)
     : [];
+  const draftEnvironmentId = automaticEnvironment ? (draftThread?.environmentId ?? null) : null;
+  const linkedEnvironments = useLinkedEnvironments(draftEnvironmentId);
+  const loadBalancingCandidates = environmentsReadingEveryThread({
+    threadContexts: referencedThreadContexts,
+    candidateEnvironmentIds: eligibleEnvironmentIds,
+    draftEnvironmentId,
+    linkedEnvironments,
+  });
   const loadBalancing = useLoadBalancedEnvironment(
     needsLoadBalancing ? loadBalancingCandidates : [],
     loadBalancingSettings.loadBalancingWeights,
@@ -268,11 +275,16 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       if (!target?.projectId) {
         toastManager.add({
           type: "warning",
-          ...loadBalancingSendWarning({
-            pending: false,
-            threadContexts: referencedThreadContexts,
-            candidateEnvironmentIds: loadBalancingCandidates,
-          }),
+          ...loadBalancingSendWarning(
+            {
+              pending: false,
+              threadContexts: referencedThreadContexts,
+              candidateEnvironmentIds: loadBalancingCandidates,
+              draftEnvironmentId,
+              linkedEnvironments,
+            },
+            m,
+          ),
         });
         return false;
       }
@@ -294,11 +306,16 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
             }
             toastManager.add({
               type: "warning",
-              ...loadBalancingSendWarning({
-                pending: false,
-                threadContexts: referencedThreadContexts,
-                candidateEnvironmentIds: [],
-              }),
+              ...loadBalancingSendWarning(
+                {
+                  pending: false,
+                  threadContexts: referencedThreadContexts,
+                  candidateEnvironmentIds: [],
+                  draftEnvironmentId,
+                  linkedEnvironments,
+                },
+                m,
+              ),
             });
             return false;
           }

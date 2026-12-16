@@ -69,6 +69,7 @@ const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
+const ODF_LOEXT_NS = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0";
 const ODF_PRESENTATION_NS = "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0";
 const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const ODF_TABLE_NS = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
@@ -160,6 +161,8 @@ interface XmlNode {
   odfStyleHidden?: boolean;
   odfSpanHidden?: boolean;
   odfSheetHidden?: boolean;
+  odfSlideName?: string;
+  odfSlideNameField?: boolean;
 }
 
 // ODF 1.3 Part 3 §6.1.2: paragraph character data turns TAB, CR and LF into spaces, collapses
@@ -445,6 +448,8 @@ function xml(
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
+    if (extension === ".odp" && name === "page")
+      node.odfSlideName = odfAttribute(tag.attributes, "name", stack, ODF_DRAW_NS)?.trim() ?? "";
     if (
       xlsx &&
       ["worksheet", "cols", "col", "AlternateContent", "Choice", "Fallback"].includes(node.name)
@@ -723,6 +728,14 @@ function xml(
         (child) => typeof child !== "string" || /[^\t\n\r ]/u.test(child),
       );
     if (node.odfInlineParagraphs) dropOdfBlockWhitespace(node);
+    if (
+      extension === ".odp" &&
+      node.name === "page-name" &&
+      node.children.join("") === "<slide-name>"
+    ) {
+      const namespace = namespaceOf(tag.name, [...stack, node]);
+      node.odfSlideNameField = namespace === ODF_TEXT_NS || namespace === ODF_LOEXT_NS;
+    }
     if (odf && (node.name === "p" || node.name === "h")) collapseOdfWhitespace(node);
     // Keep compatibility fallbacks suppressed when a hidden drawing is omitted from a branch.
     if (node.docxHidden) parent.docxHiddenContent = true;
@@ -2331,9 +2344,14 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             yield* table(part);
             continue;
           }
-          // Impress saves a slide number field in a slide shape as the placeholder "<number>".
-          for (const field of all(part, "page-number"))
-            if (field.children.join("") === "<number>") field.children = [String(index)];
+          // Impress saves slide fields as placeholders and names an untitled slide "pageN".
+          const name = part.odfSlideName;
+          for (const field of all(part, ["page-number", "page-name"])) {
+            if (field.name === "page-number" && field.children.join("") === "<number>")
+              field.children = [String(index)];
+            if (field.odfSlideNameField)
+              field.children = [name && name !== `page${index}` ? name : `Slide ${index}`];
+          }
           const notes = children(part).find((child) => child.name === "notes");
           yield* paragraphs({
             ...part,

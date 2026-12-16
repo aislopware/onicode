@@ -1,11 +1,11 @@
 import { CommandId, ProviderInstanceId, ThreadId } from "@onicode/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { HttpClient, HttpClientRequest } from "effect/http";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
 import { ScenarioError } from "./shell.ts";
-import { makeState, rpcClient, runPromise, test, WEB } from "./onicode.ts";
+import { makeState, rpcClient, runPromise, ScenarioHttpClientLayer, test, WEB } from "./onicode.ts";
 
 const readOverMcp = Effect.fn("scenario.readOverMcp")(function* (
   baseUrl: string,
@@ -58,7 +58,7 @@ const readOverMcp = Effect.fn("scenario.readOverMcp")(function* (
     method: "tools/call",
     params: { name: "oni_thread_read", arguments: { threadId } },
   });
-}, Effect.provide(FetchHttpClient.layer));
+}, Effect.provide(ScenarioHttpClientLayer));
 
 test("MCP reads a delegated thread copied with raw colons", WEB, async ({ onicode, app }) => {
   const project = await onicode.project("delegated-read");

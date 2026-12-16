@@ -19,7 +19,6 @@ import * as GitWorkflowService from "./GitWorkflowService.ts";
 import * as SharedCheckoutGuard from "./sharedCheckoutGuard.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
-import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 import {
   withCheckoutSwitchReservation,
   withCheckoutSwitchReservationOrElse,
@@ -68,28 +67,60 @@ const makeCheckoutHarness = (): CheckoutHarness => ({
 });
 
 /** A workflow over /repo on branch main whose guard refuses while `harness.working`. */
-const layerCheckoutWorkflow = (harness: CheckoutHarness) =>
-  GitWorkflowService.layer.pipe(
+const layerCheckoutWorkflow = (harness: CheckoutHarness) => {
+  const unsupportedManager = (operation: string) =>
+    Effect.die(`unexpected GitManager.${operation}`);
+  const baseVcsLayer = VcsDriverRegistry.layer.pipe(
+    Layer.provideMerge(GitVcsDriver.layer),
+    Layer.provideMerge(VcsProcess.layer),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  return GitWorkflowService.layer.pipe(
     Layer.provide(Layer.succeed(FileSystem.FileSystem, syncFileSystem)),
     Layer.provide(
-      Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-        resolve: () =>
-          Effect.succeed({
-            kind: "git",
-            repository: { rootPath: "/repo" },
-          } as VcsDriverRegistry.VcsDriverHandle),
-        detect: () =>
-          Effect.succeed({
-            kind: "git",
-            repository: { rootPath: "/repo" },
-          } as VcsDriverRegistry.VcsDriverHandle),
-      }),
+      Layer.effect(
+        VcsDriverRegistry.VcsDriverRegistry,
+        Effect.map(VcsDriverRegistry.VcsDriverRegistry, (registry) =>
+          VcsDriverRegistry.VcsDriverRegistry.of({
+            ...registry,
+            resolve: () =>
+              Effect.succeed({
+                kind: "git",
+                repository: { rootPath: "/repo" },
+              } as VcsDriverRegistry.VcsDriverHandle),
+            detect: () =>
+              Effect.succeed({
+                kind: "git",
+                repository: { rootPath: "/repo" },
+              } as VcsDriverRegistry.VcsDriverHandle),
+          }),
+        ),
+      ).pipe(Layer.provide(baseVcsLayer)),
     ),
     Layer.provide(
-      Layer.unwrap(
+      Layer.effect(
+        GitManager.GitManager,
         Effect.gen(function* () {
           const path = yield* Path.Path;
-          return Layer.mock(GitManager.GitManager)({
+          return GitManager.GitManager.of({
+            createWorktree: () => unsupportedManager("createWorktree"),
+            updateWorktreeSubmodules: () => unsupportedManager("updateWorktreeSubmodules"),
+            status: () => unsupportedManager("status"),
+            localStatus: () => unsupportedManager("localStatus"),
+            remoteStatus: () => unsupportedManager("remoteStatus"),
+            branchPullRequest: () => unsupportedManager("branchPullRequest"),
+            commitPullRequest: () => unsupportedManager("commitPullRequest"),
+            checkedOutPullRequest: () => unsupportedManager("checkedOutPullRequest"),
+            pullRequestDetail: () => unsupportedManager("pullRequestDetail"),
+            pullRequestRead: () => unsupportedManager("pullRequestRead"),
+            invalidateLocalStatus: () => Effect.void,
+            invalidateRemoteStatus: () => Effect.void,
+            invalidateStatus: () => Effect.void,
+            resolvePullRequest: () => unsupportedManager("resolvePullRequest"),
+            createPullRequest: () => unsupportedManager("createPullRequest"),
+            subscribePullRequestStateChanges: unsupportedManager(
+              "subscribePullRequestStateChanges",
+            ),
             runStackedAction: (input, options) =>
               Effect.gen(function* () {
                 if (!input.featureBranch) {
@@ -124,42 +155,52 @@ const layerCheckoutWorkflow = (harness: CheckoutHarness) =>
       ),
     ),
     Layer.provide(
-      Layer.mock(GitVcsDriver.GitVcsDriver)({
-        execute: () =>
-          Effect.succeed({
-            exitCode: ChildProcessSpawner.ExitCode(0),
-            stdout: "refs/heads/main\n",
-            stderr: "",
-            stdoutTruncated: false,
-            stderrTruncated: false,
+      Layer.effect(
+        GitVcsDriver.GitVcsDriver,
+        Effect.map(GitVcsDriver.GitVcsDriver, (driver) =>
+          GitVcsDriver.GitVcsDriver.of({
+            ...driver,
+            execute: () =>
+              Effect.succeed({
+                exitCode: ChildProcessSpawner.ExitCode(0),
+                stdout: "refs/heads/main\n",
+                stderr: "",
+                stdoutTruncated: false,
+                stderrTruncated: false,
+              }),
+            switchRef: (input) =>
+              Effect.sync(() => harness.events.push(`switch-${input.refName}`)).pipe(
+                Effect.as({ refName: input.refName }),
+              ),
+            createRef: (input) =>
+              Effect.sync(() => harness.events.push(`create-${input.switchRef === true}`)).pipe(
+                Effect.as({ refName: input.refName }),
+              ),
+            pullCurrentBranch: () =>
+              Effect.sync(() => harness.events.push("pull")).pipe(
+                Effect.as({
+                  status: "pulled" as const,
+                  refName: "main",
+                  upstreamRef: "origin/main",
+                }),
+              ),
+            statusDetailsLocal: () =>
+              Effect.sync(
+                () =>
+                  ({
+                    isRepo: true,
+                    isDefaultBranch: true,
+                    branch: "main",
+                    hasUpstream: true,
+                    hasWorkingTreeChanges: false,
+                    aheadCount: 0,
+                    behindCount: 1,
+                    ...harness.local,
+                  }) as GitVcsDriver.GitStatusDetails,
+              ),
           }),
-        switchRef: (input) =>
-          Effect.sync(() => harness.events.push(`switch-${input.refName}`)).pipe(
-            Effect.as({ refName: input.refName }),
-          ),
-        createRef: (input) =>
-          Effect.sync(() => harness.events.push(`create-${input.switchRef === true}`)).pipe(
-            Effect.as({ refName: input.refName }),
-          ),
-        pullCurrentBranch: () =>
-          Effect.sync(() => harness.events.push("pull")).pipe(
-            Effect.as({ status: "pulled" as const, refName: "main", upstreamRef: "origin/main" }),
-          ),
-        statusDetailsLocal: () =>
-          Effect.sync(
-            () =>
-              ({
-                isRepo: true,
-                isDefaultBranch: true,
-                branch: "main",
-                hasUpstream: true,
-                hasWorkingTreeChanges: false,
-                aheadCount: 0,
-                behindCount: 1,
-                ...harness.local,
-              }) as GitVcsDriver.GitStatusDetails,
-          ),
-      }),
+        ),
+      ).pipe(Layer.provide(baseVcsLayer)),
     ),
     Layer.provide(
       Layer.effect(
@@ -201,7 +242,14 @@ const layerCheckoutWorkflow = (harness: CheckoutHarness) =>
         }),
       ),
     ),
+    Layer.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "oni-git-workflow-" }).pipe(
+        Layer.provide(NodeServices.layer),
+      ),
+    ),
+    Layer.provide(NodeServices.layer),
   );
+};
 
 const checkoutWorkflow = (harness: CheckoutHarness) =>
   Effect.service(GitWorkflowService.GitWorkflowService).pipe(
@@ -236,22 +284,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        GitWorkflowService.layer.pipe(
-          Layer.provide(Layer.mock(GitManager.GitManager)({})),
-          Layer.provide(Layer.mock(SharedCheckoutGuard.SharedCheckoutGuard)({})),
-          Layer.provide(
-            Layer.effect(VcsDriverRegistry.VcsDriverRegistry, VcsDriverRegistry.make).pipe(
-              Layer.provide(
-                Layer.mock(VcsProjectConfig.VcsProjectConfig)({
-                  resolveKind: (input) => Effect.succeed(input.requestedKind ?? "auto"),
-                }),
-              ),
-            ),
-          ),
+        GitWorkflowService.layerGitOnly.pipe(
+          Layer.provide(VcsDriverRegistry.layer),
           Layer.provideMerge(GitVcsDriver.layer),
           Layer.provideMerge(VcsProcess.layer),
           Layer.provideMerge(
-            ServerConfig.layerTest(process.cwd(), { prefix: "oni-git-redirect-" }),
+            ServerConfig.layerTest(process.cwd(), { prefix: "oni-git-redirect-" }).pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
           ),
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
@@ -282,14 +322,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        GitWorkflowService.layer.pipe(
-          Layer.provide(
-            Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-              resolve: () => Effect.succeed({ kind: "git" } as VcsDriverRegistry.VcsDriverHandle),
-            }),
-          ),
-          Layer.provide(Layer.mock(GitManager.GitManager)({})),
-          Layer.provide(Layer.mock(SharedCheckoutGuard.SharedCheckoutGuard)({})),
+        GitWorkflowService.layerGitOnly.pipe(
+          Layer.provide(VcsDriverRegistry.layer),
           Layer.provideMerge(GitVcsDriver.layer),
           Layer.provideMerge(VcsProcess.layer),
           Layer.provideMerge(
@@ -309,19 +343,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       yield* workflow.removeWorktree({ cwd: "/repo.git", path: "/wt/feature", force: true });
     }).pipe(
       Effect.provide(
-        GitWorkflowService.layer.pipe(
+        GitWorkflowService.layerGitOnly.pipe(
           Layer.provide(
-            Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-              resolve: () => Effect.die("a bare repository has no work tree to resolve"),
-            }),
+            Layer.effect(
+              VcsDriverRegistry.VcsDriverRegistry,
+              Effect.map(VcsDriverRegistry.VcsDriverRegistry, (registry) =>
+                VcsDriverRegistry.VcsDriverRegistry.of({
+                  ...registry,
+                  resolve: () => Effect.die("a bare repository has no work tree to resolve"),
+                }),
+              ),
+            ).pipe(Layer.provide(VcsDriverRegistry.layer)),
           ),
-          Layer.provide(Layer.mock(GitManager.GitManager)({})),
-          Layer.provide(Layer.mock(SharedCheckoutGuard.SharedCheckoutGuard)({})),
           Layer.provide(
-            Layer.mock(GitVcsDriver.GitVcsDriver)({
-              removeWorktree: () => Effect.void,
-            }),
+            Layer.effect(
+              GitVcsDriver.GitVcsDriver,
+              Effect.map(GitVcsDriver.GitVcsDriver, (driver) =>
+                GitVcsDriver.GitVcsDriver.of({
+                  ...driver,
+                  removeWorktree: () => Effect.void,
+                }),
+              ),
+            ).pipe(Layer.provide(GitVcsDriver.layer)),
           ),
+          Layer.provide(VcsProcess.layer),
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "oni-git-bare-" }).pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),
     ),
@@ -337,15 +388,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        GitWorkflowService.layer.pipe(
-          Layer.provide(Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({})),
-          Layer.provide(Layer.mock(GitManager.GitManager)({})),
-          Layer.provide(Layer.mock(SharedCheckoutGuard.SharedCheckoutGuard)({})),
+        GitWorkflowService.layerGitOnly.pipe(
+          Layer.provide(VcsDriverRegistry.layer),
           Layer.provide(
-            Layer.mock(GitVcsDriver.GitVcsDriver)({
-              execute: (input) => Effect.die(`spawned Git in ${input.cwd}`),
-            }),
+            Layer.effect(
+              GitVcsDriver.GitVcsDriver,
+              Effect.map(GitVcsDriver.GitVcsDriver, (driver) =>
+                GitVcsDriver.GitVcsDriver.of({
+                  ...driver,
+                  execute: (input) => Effect.die(`spawned Git in ${input.cwd}`),
+                }),
+              ),
+            ).pipe(Layer.provide(GitVcsDriver.layer)),
           ),
+          Layer.provide(VcsProcess.layer),
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "oni-removed-wt-cfg-" }).pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
       ),
     ),

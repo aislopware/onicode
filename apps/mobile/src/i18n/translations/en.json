@@ -12873,7 +12873,7 @@
   "4a23617c29ecbe77": "Revoke auto-accept",
   "af3b4e84f72a4aa4": "Not joined to a sync profile yet.",
   "4aa0de9665ef4c3d": "Everything is up to date.",
-  "457b4471cec8cdf5": [
+  "d42a7d0c5b1c4412": [
     "Activates at ",
     {
       "i": 1,
@@ -12881,8 +12881,8 @@
     },
     " (",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     },
     ")"
   ],
@@ -13047,35 +13047,35 @@
   "a743f85130edd983": "Loading sync status…",
   "c0cc373effe52208": "Sync disabled by policy",
   "acb97b92bf18b75a": "No other connected machine belongs to a sync profile yet. Create one above, or connect an already-synced machine.",
-  "776cd419f04b4e14": [
+  "04927aa3f1bac276": [
     "Last synced ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "0767804d4d298a90": "Not reconciled yet",
-  "4d6837c042cf9fd8": [
+  "423b06c27c80dc99": [
     "Last seen ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "2ad6112356ca5163": "Current host",
   "1f1e039fb20e2faa": "Never synced directly",
-  "3b21fecb0abcb384": [
+  "d463df8214577560": [
     "Last relay sync ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
-  "a73705f5f66aa4a2": [
+  "174fc0be5b71bbfe": [
     "Next ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "982f001ae8ae0e6c": "Add dynamic workflows to mobile",
@@ -13217,7 +13217,7 @@
     ". You can revoke or roll back at any time."
   ],
   "67cfa7877cd088c2": ["Auto-accept future updates from ", ["origin"]],
-  "ad79f8be645e3b12": [
+  "05afc406d3c0da1e": [
     "From ",
     {
       "i": 1,
@@ -13226,8 +13226,8 @@
     " ·",
     " ",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     }
   ],
   "957abce073351d18": "Could not remove and revoke this machine.",
@@ -16557,5 +16557,11 @@
   "9aea90dd2673afd1": "Resize command output",
   "a97a2bca7216d622": "Open approval",
   "820ab9da43259b4a": "Open question",
-  "5ca008b1629ffacb": ["Pull requests: ", ["count"]]
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
+  "f18e7c514079a1a3": "Tap for a photo or hold to record video with sound",
+  "48a6fa34da982072": "Allow microphone access in Settings to record video with sound.",
+  "d6515e16e908a762": "Take Photo or Video",
+  "140118abcfb24271": "Recording video",
+  "551ac50634a4b00e": "Record video",
+  "3191668c53a48a74": "Stop recording video"
 }

@@ -2,11 +2,10 @@ import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import { AuthFilesystemReadScope, type EnvironmentId, type ThreadId } from "@onicode/contracts";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import { m } from "~/i18n/messages";
 import { assetEnvironment } from "~/state/assets";
 import { readPreparedConnection, useEnvironmentScope } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
@@ -22,6 +21,7 @@ const downloading = new Set<string>();
  * yet; servers older than draft downloads sign a draft's file only for previewable types.
  */
 export function useFileDownload(environmentId: EnvironmentId | null, threadId: ThreadId | null) {
+  const m = useMessages();
   const gt = useGT();
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {

@@ -1,13 +1,14 @@
-import { msg } from "gt-react-native";
-
-import { m } from "../../i18n/messages";
+import { type M, mSource, msg } from "gt-react-native";
 
 /**
  * Copy for the Android notifications in the active language, keyed as `AgentText` in
  * AgentNotificationText.kt. Counted texts are ICU patterns: the counts arrive in a push, which
  * Android shows without JS.
  */
-export function androidNotificationStrings(locale: string): Readonly<Record<string, string>> {
+export function androidNotificationStrings(
+  locale: string,
+  m: M = mSource,
+): Readonly<Record<string, string>> {
   return {
     locale,
     alertChannel: m(msg("Agent alerts")),

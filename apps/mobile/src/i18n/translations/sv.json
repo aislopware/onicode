@@ -12965,7 +12965,7 @@
   "4a23617c29ecbe77": "Återkalla automatiskt godkännande",
   "af3b4e84f72a4aa4": "Inte ansluten till någon synkprofil ännu.",
   "4aa0de9665ef4c3d": "Allt är uppdaterat.",
-  "457b4471cec8cdf5": [
+  "d42a7d0c5b1c4412": [
     "Aktiveras kl. ",
     {
       "i": 1,
@@ -12973,8 +12973,8 @@
     },
     " (",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     },
     ")"
   ],
@@ -13139,35 +13139,35 @@
   "a743f85130edd983": "Läser in synkstatus…",
   "c0cc373effe52208": "Synk inaktiverad av policy",
   "acb97b92bf18b75a": "Ingen annan ansluten dator tillhör någon synkprofil ännu. Skapa en ovan eller anslut en redan synkad dator.",
-  "776cd419f04b4e14": [
+  "04927aa3f1bac276": [
     "Senast synkad ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "0767804d4d298a90": "Inte avstämd ännu",
-  "4d6837c042cf9fd8": [
+  "423b06c27c80dc99": [
     "Senast sedd ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "2ad6112356ca5163": "Aktuell värd",
   "1f1e039fb20e2faa": "Aldrig direkt synkad",
-  "3b21fecb0abcb384": [
+  "d463df8214577560": [
     "Senaste reläsynk ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
-  "a73705f5f66aa4a2": [
+  "174fc0be5b71bbfe": [
     "Nästa ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "982f001ae8ae0e6c": "Lägg till dynamiska arbetsflöden i mobilappen",
@@ -13309,7 +13309,7 @@
     ". Du kan återkalla eller återställa när som helst."
   ],
   "67cfa7877cd088c2": ["Acceptera framtida uppdateringar från ", ["origin"], " automatiskt"],
-  "ad79f8be645e3b12": [
+  "05afc406d3c0da1e": [
     "Från ",
     {
       "i": 1,
@@ -13318,8 +13318,8 @@
     " ·",
     " ",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     }
   ],
   "957abce073351d18": "Kunde inte ta bort och återkalla den här datorn.",
@@ -16660,5 +16660,11 @@
   "9aea90dd2673afd1": "Ändra höjd på kommandots utdata",
   "a97a2bca7216d622": "Öppna godkännande",
   "820ab9da43259b4a": "Öppna fråga",
-  "5ca008b1629ffacb": ["Pull requests: ", ["count"]]
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
+  "f18e7c514079a1a3": "Tryck för att ta ett foto eller håll inne för att spela in video med ljud",
+  "48a6fa34da982072": "Tillåt åtkomst till mikrofonen i inställningarna för att spela in video med ljud.",
+  "d6515e16e908a762": "Ta foto eller spela in video",
+  "140118abcfb24271": "Spelar in video",
+  "551ac50634a4b00e": "Spela in video",
+  "3191668c53a48a74": "Stoppa videoinspelning"
 }

@@ -1,7 +1,7 @@
 import { useGT } from "gt-react";
 import { memo } from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { getFormattingLocale } from "~/i18n/messages";
+import { getFormattingLocale } from "~/i18n/runtime";
 import { cn } from "~/lib/utils";
 
 export function formatCompactDiffCount(value: number, decimal?: Intl.NumberFormat): string {

@@ -11,7 +11,6 @@ import {
   type ProviderInstanceId,
   ServerSettings,
   ServerSettingsPatch,
-  sessionGrantsScope,
 } from "@onicode/contracts";
 import {
   type ClientSettingsPatch,
@@ -29,12 +28,6 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import {
-  filterLegacySharedSettingsTargets,
-  filterSharedServerPatch,
-  splitSharedServerPatch,
-} from "@onicode/client-runtime/state/shared-settings";
-import { profileSyncEnvironment } from "~/state/profileSync";
 import { ensureLocalApi } from "~/localApi";
 import { subscribeBrowserClientSettingsWrites } from "~/clientPersistenceStorage";
 import {
@@ -50,15 +43,8 @@ import { environmentCatalog } from "~/connection/catalog";
 import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
-import {
-  environmentSession,
-  environmentSessionStatesAtom,
-  readEnvironmentScope,
-  useEnvironmentScope,
-} from "~/state/session";
-import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
+import { msg, type M, useMessages } from "gt-react";
+import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 const CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE = "[CLIENT_SETTINGS]";
@@ -648,6 +634,7 @@ export async function prepareModelPreferencesPatch(
 }
 
 export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentId | null) {
+  const m = useMessages();
   const settings = useAtomValue(
     environmentId ? serverEnvironment.settingsValueAtom(environmentId) : noEnvironmentSettingsAtom,
   );
@@ -671,6 +658,7 @@ export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentI
 
 /** Send the desired state so two clients adding a favorite do not cancel each other. */
 export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId | null) {
+  const m = useMessages();
   const registry = use(RegistryContext);
   const pendingFavorites = useRef(
     new Map<string, { favorite: boolean; settings: ServerSettings; pending: boolean }>(),
@@ -772,42 +760,7 @@ const PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE = msg(
   "This setting is saved on a server, and no server is connected to save it. Connect an environment first.",
 );
 
-function useSharedSettingsSyncTargetIds(
-  sourceEnvironmentId: EnvironmentId | null,
-  includePending = false,
-): ReadonlyArray<EnvironmentId> {
-  const { environments } = useEnvironments();
-  const syncConnectedIds = environments
-    .filter(
-      (environment) =>
-        environment.connection.phase === "connected" && environment.serverConfig !== null,
-    )
-    .map(({ environmentId }) => environmentId);
-  const profileIdMap = useAtomValue(
-    profileSyncEnvironment.environmentProfileIdMapAtom(syncConnectedIds),
-  );
-  const source =
-    sourceEnvironmentId === null
-      ? null
-      : (environments.find((candidate) => candidate.environmentId === sourceEnvironmentId) ?? null);
-  const targetIds = filterLegacySharedSettingsTargets(environments, source, profileIdMap).map(
-    ({ environmentId }) => environmentId,
-  );
-  const results = useAtomValue(environmentSessionStatesAtom(environmentIdsKey(targetIds)));
-  return targetIds.flatMap((environmentId, index) => {
-    const result = results[index]!;
-    // Let the server authorize shared edits with cold grants; suggestions still need confirmed grants.
-    if (includePending && result._tag === "Initial") {
-      return [environmentId];
-    }
-    const session = result._tag === "Failure" ? null : AsyncResult.getOrElse(result, () => null);
-    return session !== null && sessionGrantsScope(session, AuthSettingsWriteScope)
-      ? [environmentId]
-      : [];
-  });
-}
-
-function deniedSettingsDescription(environmentLabel: string | null | undefined): string {
+function deniedSettingsDescription(environmentLabel: string | null | undefined, m: M): string {
   return environmentLabel == null
     ? m(msg("This connection lacks permission to change settings on the selected environment."))
     : m(
@@ -816,6 +769,7 @@ function deniedSettingsDescription(environmentLabel: string | null | undefined):
 }
 
 function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
+  const m = useMessages();
   useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const persist = useAtomCommand(serverEnvironment.updateSettings, {
     label: "server settings update",
@@ -847,7 +801,6 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
     }
     return result;
   };
-  const sharedSettingsSyncTargetIds = useSharedSettingsSyncTargetIds(environmentId, true);
   const updateSettings = (
     patch: UnifiedSettingsPatch,
     options?: { readonly onFailed?: () => void; readonly onSaved?: () => void },
@@ -866,128 +819,26 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
         title: m(msg("Setting not saved")),
         description: deniedSettingsDescription(
           environments.find((target) => target.environmentId === environmentId)?.label,
+          m,
         ),
       });
     }
     if (Object.keys(serverPatch).length > 0 && canWriteServerPatch) {
-      const { sharedPatch, localPatch } = splitSharedServerPatch(serverPatch);
-      // Dropping the write silently leaves the control looking saved.
-      const warnUnsaved = (description = m(PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE)) => {
+      if (environmentId) {
+        void persistServerSettings(
+          { environmentId, input: { patch: serverPatch } },
+          options?.onFailed,
+        ).then((result) => {
+          if (result._tag === "Success") options?.onSaved?.();
+        });
+      } else {
+        // Dropping the write silently leaves the control looking saved.
         options?.onFailed?.();
-        return toastManager.add({
+        toastManager.add({
           type: "warning",
           title: m(msg("Setting not saved")),
-          description,
+          description: m(PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE),
         });
-      };
-      if (Object.keys(localPatch).length > 0) {
-        if (environmentId) {
-          void persistServerSettings(
-            { environmentId, input: { patch: localPatch } },
-            options?.onFailed,
-          ).then((result) => {
-            if (result._tag === "Success") options?.onSaved?.();
-          });
-        } else {
-          warnUnsaved();
-        }
-      }
-      if (Object.keys(sharedPatch).length > 0) {
-        const sourceSettings = environments.find((target) => target.environmentId === environmentId)
-          ?.serverConfig?.settings;
-        const targets = new Set(sharedSettingsSyncTargetIds);
-        if (environmentId) {
-          targets.add(environmentId);
-        }
-        const writes: Array<Parameters<typeof persist>[0]> = [];
-        const deniedLabels: string[] = [];
-        for (const targetId of targets) {
-          const target = environments.find((candidate) => candidate.environmentId === targetId);
-          const targetPatch = filterSharedServerPatch(
-            sharedPatch,
-            target?.serverConfig?.settings,
-            sourceSettings,
-            targetId === environmentId,
-          );
-          if (Object.keys(targetPatch).length === 0) continue;
-          const session = appAtomRegistry.get(environmentSession.sessionStateAtom(targetId));
-          if (
-            session._tag !== "Initial" &&
-            !requiredScopesForServerSettingsPatch(sharedPatch).every((scope) =>
-              readEnvironmentScope(targetId, scope),
-            )
-          ) {
-            deniedLabels.push(target?.label ?? targetId);
-            continue;
-          }
-          writes.push({
-            environmentId: targetId,
-            input: { patch: targetPatch },
-          });
-        }
-        if (writes.length === 0) {
-          warnUnsaved(
-            deniedLabels.length > 0
-              ? m(
-                  msg`This connection lacks permission to change settings on ${{ environments: deniedLabels.join(", ") }}.`,
-                )
-              : targets.size > 0
-                ? m(msg("Update older servers to save this setting."))
-                : undefined,
-          );
-        } else {
-          void Promise.all(
-            writes.map(async (request) => ({
-              label:
-                environments.find((target) => target.environmentId === request.environmentId)
-                  ?.label ?? request.environmentId,
-              result: await persist(request),
-            })),
-          ).then((outcomes) => {
-            if (
-              deniedLabels.length > 0 ||
-              outcomes.some(({ result }) => result._tag === "Failure")
-            ) {
-              options?.onFailed?.();
-            }
-            const failures = outcomes.flatMap(({ label, result }) => {
-              if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return [];
-              const error = squashAtomCommandFailure(result);
-              return [
-                m(
-                  msg`Could not save on ${{ label }}: ${{
-                    error:
-                      (error instanceof Error ? thrownErrorMessage(error, m) : null) ??
-                      m(msg("The save failed. Try reconnecting and saving again.")),
-                  }}`,
-                ),
-              ];
-            });
-            if (
-              deniedLabels.length === 0 &&
-              outcomes.every(({ result }) => result._tag === "Success")
-            ) {
-              options?.onSaved?.();
-            }
-            if (failures.length === 0) return;
-            const saved = outcomes
-              .filter(({ result }) => result._tag === "Success")
-              .map(({ label }) => label);
-            toastManager.add({
-              type: "error",
-              title:
-                saved.length > 0
-                  ? m(msg("Setting saved on some environments"))
-                  : m(msg("Setting not saved")),
-              description: [
-                ...failures,
-                ...(saved.length > 0
-                  ? [m(msg`Saved on ${{ environments: saved.join(", ") }}.`)]
-                  : []),
-              ].join("\n"),
-            });
-          });
-        }
       }
     }
     if (Object.keys(clientPatch).length > 0) {

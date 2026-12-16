@@ -28,8 +28,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
-import { ClaudeProviderCapabilitiesV2 } from "../src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import { CodexProviderCapabilitiesV2 } from "../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { ClaudeProviderCapabilities } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
 import * as EventStore from "../src/orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
@@ -130,18 +130,18 @@ export function dstModelSelection(
       };
 }
 
-function makeFakeAdapter(provider: DstProviderKey): ProviderAdapter.ProviderAdapterV2["Service"] {
+function makeFakeAdapter(provider: DstProviderKey): ProviderAdapter.ProviderAdapter["Service"] {
   const instanceId = provider === "codex" ? CODEX_ID : CLAUDE_ID;
   const driver = ProviderDriverKind.make(provider);
   const capabilities =
-    provider === "codex" ? CodexProviderCapabilitiesV2 : ClaudeProviderCapabilitiesV2;
+    provider === "codex" ? CodexProviderCapabilities : ClaudeProviderCapabilities;
   return {
     instanceId,
     driver,
     getCapabilities: () => Effect.succeed(capabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
     openSession: () => Effect.die("DST oracle does not spawn external provider subprocesses"),
-  } as ProviderAdapter.ProviderAdapterV2["Service"];
+  } as ProviderAdapter.ProviderAdapter["Service"];
 }
 
 function isActiveRunStatus(status: OrchestrationV2Run["status"]): boolean {

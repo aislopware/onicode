@@ -43,6 +43,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   type PullRequestDetail,
+  type PullRequestDiffResult,
   type PullRequestRef,
   SourceControlProviderError,
   type SourceControlWritingStyleSettings,
@@ -98,6 +99,7 @@ import {
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import type { ProviderChangeRequestActivity } from "@onicode/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { createdPullRequestKey } from "./linkCreatedPullRequest.ts";
 import { makeWorktreeOfBranch } from "./worktreeOfBranch.ts";
@@ -108,7 +110,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { GitManagerServiceError } from "@onicode/contracts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
-import { networkPathReachedBy } from "../workspace/networkLinks.ts";
+import { NetworkPathReachedBy } from "../workspace/networkLinks.ts";
 import * as SourceControlProvider from "@onicode/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@onicode/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -281,6 +283,19 @@ export class GitManager extends Context.Service<
       readonly cwd: string;
       readonly reference: PullRequestRef;
     }) => Effect.Effect<PullRequestDetail, PullRequestService.PullRequestError>;
+    /** `pullRequestDetail` with the conversation, and the diff when given a cursor, read after it. */
+    readonly pullRequestRead: (input: {
+      readonly cwd: string;
+      readonly reference: PullRequestRef;
+      readonly diff: { readonly cursor: string | undefined } | undefined;
+    }) => Effect.Effect<
+      {
+        readonly detail: PullRequestDetail;
+        readonly activity: ProviderChangeRequestActivity;
+        readonly diff: Option.Option<PullRequestDiffResult>;
+      },
+      PullRequestService.PullRequestError
+    >;
     readonly invalidateLocalStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateRemoteStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
@@ -1232,8 +1247,9 @@ export const make = Effect.gen(function* () {
     function* (cwd: string, fileName: string) {
       const root = yield* fileSystem.realPath(cwd);
       // realpath through a link onto a share would sign in to it first.
+      const checkNetworkPath = yield* NetworkPathReachedBy;
       const reached = yield* Effect.promise(() =>
-        networkPathReachedBy(path, fileName, { from: root, allowedRoot: root }),
+        checkNetworkPath(path, fileName, { from: root, allowedRoot: root }),
       );
       if (reached !== null) return "";
       const instructionPath = yield* fileSystem.realPath(path.join(root, fileName));
@@ -1255,7 +1271,15 @@ export const make = Effect.gen(function* () {
       .execute({
         operation: "GitManager.readRecentCommitSubjects",
         cwd,
-        args: ["log", "-n", "20", "--no-merges", "--no-show-signature", "--pretty=format:%s"],
+        args: [
+          "log",
+          "-n",
+          "20",
+          "--no-merges",
+          "--no-show-signature",
+          "--encoding=UTF-8",
+          "--pretty=format:%s",
+        ],
       })
       .pipe(
         Effect.map((result) =>
@@ -1682,6 +1706,7 @@ export const make = Effect.gen(function* () {
       hasPrimaryRemote: details.hasOriginRemote,
       isDefaultRef: details.isDefaultBranch,
       refName: details.branch,
+      ...(details.headSha ? { headSha: details.headSha } : {}),
       hasWorkingTreeChanges: details.hasWorkingTreeChanges,
       workingTree: details.workingTree,
       ...(details.branchChanges ? { branchChanges: details.branchChanges } : {}),
@@ -4329,6 +4354,28 @@ export const make = Effect.gen(function* () {
     return yield* read;
   });
 
+  const pullRequestRead: GitManager["Service"]["pullRequestRead"] = Effect.fn(
+    "GitManager.pullRequestRead",
+  )(function* ({ cwd, reference, diff }) {
+    // Warms the conversation cache while the detail loads; the read below decides the result.
+    yield* pullRequests.activity(reference, "conversation").pipe(Effect.ignore, Effect.forkScoped);
+    // A detail refresh after this checkout's own push moves the cache keys, so the reads
+    // below never get the warm read when it could be stale.
+    const detail = yield* pullRequestDetail({ cwd, reference });
+    const [activity, diffResult] = yield* Effect.all(
+      [
+        pullRequests.activity(reference, "conversation"),
+        diff === undefined
+          ? Effect.succeedNone
+          : pullRequests
+              .diff({ ...reference, ...(diff.cursor === undefined ? {} : { cursor: diff.cursor }) })
+              .pipe(Effect.asSome),
+      ],
+      { concurrency: "unbounded" },
+    );
+    return { detail, activity, diff: diffResult };
+  }, Effect.scoped);
+
   const invalidateLocalStatus: GitManager["Service"]["invalidateLocalStatus"] = Effect.fn(
     "invalidateLocalStatus",
   )(function* (cwd) {
@@ -5250,6 +5297,7 @@ export const make = Effect.gen(function* () {
     commitPullRequest,
     checkedOutPullRequest,
     pullRequestDetail,
+    pullRequestRead,
     invalidateLocalStatus,
     invalidateRemoteStatus,
     invalidateStatus,

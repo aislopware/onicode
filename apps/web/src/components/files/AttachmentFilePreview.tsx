@@ -31,10 +31,11 @@ import {
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { m, type MessageResolver } from "~/i18n/messages";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
+import { textDirection } from "~/textDirection";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { maskMarkdownFrontmatter } from "@onicode/shared/markdownFrontmatter";
 import { Button } from "~/components/ui/button";
@@ -195,7 +196,7 @@ export function AttachmentFilePreview(props: {
       toastManager.add({
         type: "error",
         title: gt`Could not copy file`,
-        description: error.message,
+        description: thrownErrorMessage(error, messages) ?? error.message,
       }),
   });
   // useAssetUrlRefresh keys its callback on these objects, so they must stay cached. Parents
@@ -364,7 +365,7 @@ export function AttachmentFilePreview(props: {
         toastManager.add({
           type: "error",
           title: gt`Could not save file`,
-          description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
+          description: thrownErrorMessage(cause, messages) ?? gt`Please try again.`,
         });
       }
       setSaving(false);
@@ -520,14 +521,19 @@ export function AttachmentFilePreview(props: {
     </div>
   );
 
+  const title = voiceMessageDuration(props) === null ? props.name : gt`Audio preview`;
   const breadcrumb = (
     <div className="flex min-w-0 flex-1 items-center text-xs">
       <span className="shrink-0 px-0.5 text-muted-foreground">
         {props.origin ?? gt`Attachment`}
       </span>
       <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground" />
-      <span aria-current="page" className="min-w-0 truncate px-0.5 font-medium text-foreground">
-        {voiceMessageDuration(props) === null ? props.name : gt`Audio preview`}
+      <span
+        aria-current="page"
+        dir={textDirection(title)}
+        className="min-w-0 truncate px-0.5 font-medium text-foreground"
+      >
+        {title}
       </span>
       {props.sizeBytes > 0 ? (
         <span className="ml-2 shrink-0 text-muted-foreground">
@@ -587,7 +593,7 @@ export function AttachmentFilePreview(props: {
                 toastManager.add({
                   type: "error",
                   title: gt`Could not copy file`,
-                  description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
+                  description: thrownErrorMessage(cause, messages) ?? gt`Try again.`,
                 }),
               );
           }}

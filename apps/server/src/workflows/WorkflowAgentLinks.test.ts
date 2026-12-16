@@ -20,6 +20,31 @@ interface Call {
   readonly runtimeMode: string;
 }
 
+const TIMESTAMP = "2026-07-01T00:00:00.000Z";
+
+const unexpectedPeerLink = (method: string) => () =>
+  Effect.die(new Error(`Unexpected call to PeerLinks.${method}`));
+
+const peerLinksLayer = (disabled?: string) =>
+  Layer.succeed(
+    PeerLinks.PeerLinks,
+    PeerLinks.PeerLinks.of({
+      disabled,
+      link: unexpectedPeerLink("link"),
+      linkUnlessLinked: unexpectedPeerLink("linkUnlessLinked"),
+      list: Effect.die(new Error("Unexpected call to PeerLinks.list")),
+      names: Effect.die(new Error("Unexpected call to PeerLinks.names")),
+      get: unexpectedPeerLink("get"),
+      unlink: unexpectedPeerLink("unlink"),
+      resolve: unexpectedPeerLink("resolve"),
+      recordOutcome: unexpectedPeerLink("recordOutcome"),
+      recordExpiry: unexpectedPeerLink("recordExpiry"),
+    }),
+  );
+
+const decodeAnswer = <S extends Schema.Decoder<unknown>>(schema: S, value: unknown) =>
+  Schema.decodeUnknownEffect(schema)(value).pipe(Effect.orDie);
+
 /** The other environment, played by the test: each tool answers from a list, in order. */
 const peer = (
   answers: Record<string, ReadonlyArray<unknown>>,
@@ -41,17 +66,17 @@ const peer = (
               runtimeMode: input.limits.runtimeMode,
             });
             const answer = left.get(input.tool)?.shift();
-            return isFailure(answer) ? Effect.fail(answer) : Effect.succeed(answer as never);
+            return isFailure(answer) ? Effect.fail(answer) : decodeAnswer(input.success, answer);
           }),
       }),
     ),
-    Layer.mock(PeerLinks.PeerLinks)({ disabled }),
-    Layer.mock(ServerSettings.ServerSettingsService)({
-      managedPolicy:
-        maxRuntimeMode === undefined
-          ? undefined
-          : { organization: "Example Corp", lockedSettings: [], limits: { maxRuntimeMode } },
-    }),
+    peerLinksLayer(disabled),
+    ServerSettings.layerTest(
+      {},
+      maxRuntimeMode === undefined
+        ? undefined
+        : { organization: "Example Corp", lockedSettings: [], limits: { maxRuntimeMode } },
+    ),
   );
   return { calls, layer };
 };
@@ -67,17 +92,119 @@ const input = {
   environment: "env-b",
   thread: undefined,
 };
-const run = (status: string) => ({ recentRuns: [{ runId: "turn-1", status }], items: [] });
+const project = (id: string, workspaceRoot: string) => ({
+  id,
+  title: id,
+  workspaceRoot,
+  defaultModelSelection: null,
+  scripts: [],
+  createdAt: TIMESTAMP,
+  updatedAt: TIMESTAMP,
+  deletedAt: null,
+});
+const launched = {
+  threadId: "thread-1",
+  projectId: "p-app",
+  modelSelection: { provider: "codex", instanceId: "codex", model: "gpt-5" },
+  runId: "turn-1",
+  status: "running",
+};
+const threadDetail = {
+  threadId: "thread-1",
+  projectId: "p-app",
+  title: "fix: write",
+  createdBy: "agent",
+  creationSource: "mcp",
+  status: "idle",
+  latestRunId: "turn-1",
+  activeRunId: null,
+  providerInstanceId: "codex",
+  model: "gpt-5",
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  linkedPullRequest: null,
+  titleRegeneration: null,
+  branch: null,
+  worktreePath: null,
+  parentThreadId: null,
+  relationshipToParent: null,
+  runCount: 1,
+  itemCount: 0,
+  pendingRequestCount: 0,
+  archived: false,
+  settled: false,
+  settledAt: null,
+  snoozed: false,
+  snoozedUntil: null,
+  createdAt: TIMESTAMP,
+  updatedAt: TIMESTAMP,
+};
+const threadRun = (runId: string, status: string, ordinal = 1) => ({
+  runId,
+  ordinal,
+  status,
+  providerInstanceId: "codex",
+  model: "gpt-5",
+  requestedAt: TIMESTAMP,
+  startedAt: TIMESTAMP,
+  completedAt: null,
+});
+const readPage = (overrides: {
+  readonly recentRuns?: ReadonlyArray<ReturnType<typeof threadRun>>;
+  readonly items?: ReadonlyArray<ReturnType<typeof assistant>>;
+  readonly hasMore?: boolean;
+  readonly nextPosition?: number | null;
+  readonly earlierPosition?: number | null;
+}) => ({
+  thread: threadDetail,
+  recentRuns: overrides.recentRuns ?? [],
+  items: overrides.items ?? [],
+  hasMore: overrides.hasMore ?? false,
+  nextPosition:
+    overrides.nextPosition === undefined
+      ? (overrides.items?.at(-1)?.position ?? null)
+      : overrides.nextPosition,
+  ...(overrides.earlierPosition === undefined
+    ? {}
+    : { earlierPosition: overrides.earlierPosition }),
+});
+const run = (status: string) => readPage({ recentRuns: [threadRun("turn-1", status)] });
 const waited = { threadId: "thread-1", runId: "turn-1", status: "idle" };
 
+const assistant = (
+  position: number,
+  runId: string,
+  text: string,
+  overrides: {
+    readonly itemId?: string;
+    readonly textTruncated?: boolean;
+    readonly nextTextOffset?: number | null;
+  } = {},
+) => ({
+  position,
+  visibility: "local",
+  sourceThreadId: "thread-1",
+  itemId: overrides.itemId ?? `item-${position}`,
+  runId,
+  messageId: null,
+  createdBy: "agent",
+  creationSource: "provider",
+  type: "assistant_message",
+  status: "completed",
+  title: null,
+  text,
+  textTruncated: overrides.textTruncated ?? false,
+  ...(overrides.nextTextOffset === undefined ? {} : { nextTextOffset: overrides.nextTextOffset }),
+  updatedAt: TIMESTAMP,
+});
 it.effect("starts a thread there by the project's folder, with the step's key as the request", () =>
   Effect.gen(function* () {
     const there = peer({
       oni_project_list: [
-        { projects: [{ id: "p-other", workspaceRoot: "/work/other" }], nextCursor: 1 },
-        { projects: [{ id: "p-app", workspaceRoot: "/work/app" }], nextCursor: null },
+        { projects: [project("p-other", "/work/other")], nextCursor: 1 },
+        { projects: [project("p-app", "/work/app")], nextCursor: null },
       ],
-      oni_thread_launch: [{ threadId: "thread-1", runId: "turn-1" }],
+      oni_thread_launch: [launched],
     });
     const options = {
       workspace: { type: "worktree", baseRef: "origin/main", startFromOrigin: true },
@@ -124,10 +251,8 @@ it.effect("starts a thread there by the project's folder, with the step's key as
     // An administrator's ceiling here holds over a full-access link too.
     const capped = peer(
       {
-        oni_project_list: [
-          { projects: [{ id: "p-app", workspaceRoot: "/work/app" }], nextCursor: null },
-        ],
-        oni_thread_launch: [{ threadId: "thread-1", runId: "turn-1" }],
+        oni_project_list: [{ projects: [project("p-app", "/work/app")], nextCursor: null }],
+        oni_thread_launch: [launched],
       },
       undefined,
       "auto",
@@ -144,19 +269,24 @@ it.effect("starts a thread there by the project's folder, with the step's key as
 
 it.effect("registers a folder that is not a project there yet", () =>
   Effect.gen(function* () {
-    for (const [project, title] of [
+    for (const [projectPath, title] of [
       [input.project, "app"],
       ["/work/team\\api", "team\\api"],
       ["C:\\work\\app", "app"],
-    ]) {
+    ] as const) {
       const there = peer({
         oni_project_list: [{ projects: [], nextCursor: null }],
-        oni_project_create: [{ id: "p-new", workspaceRoot: project }],
-        oni_thread_launch: [{ threadId: "thread-1", runId: "turn-1" }],
+        oni_project_create: [project("p-new", projectPath)],
+        oni_thread_launch: [launched],
       });
       yield* Effect.provide(
         Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-          links.start({ ...input, project }, "env-b", "workflow:k", EnvironmentId.make("env-a")),
+          links.start(
+            { ...input, project: projectPath },
+            "env-b",
+            "workflow:k",
+            EnvironmentId.make("env-a"),
+          ),
         ),
         there.layer,
       );
@@ -181,6 +311,9 @@ it.effect("does not start anything while a policy turns links off", () =>
       ),
       there.layer,
     ).pipe(Effect.flip);
+    if (error._tag !== "WorkflowAgentError") {
+      assert.fail(`Expected WorkflowAgentError, got ${error._tag}`);
+    }
     assert.match(error.reason, /Example Corp/);
     assert.deepStrictEqual(there.calls, []);
   }),
@@ -196,23 +329,18 @@ it.effect("waits in pieces, rides out a dropped route, and returns the output an
       ],
       oni_thread_read: [
         run("completed"),
-        {
-          recentRuns: [],
-          hasMore: false,
-          nextPosition: null,
+        readPage({
           items: [
-            { type: "assistant_message", runId: "turn-0", text: "earlier", textTruncated: false },
-            {
-              type: "assistant_message",
-              runId: "turn-1",
+            assistant(0, "turn-0", "earlier"),
+            assistant(1, "turn-1", "Done, ", {
               itemId: "item-9",
-              text: "Done, ",
               textTruncated: true,
               nextTextOffset: 6,
-            },
+            }),
           ],
-        },
-        { recentRuns: [], items: [{ text: "pushed.", textTruncated: false }] },
+          nextPosition: null,
+        }),
+        readPage({ items: [assistant(1, "turn-1", "pushed.", { itemId: "item-9" })] }),
       ],
     });
     const result = yield* Effect.provide(
@@ -242,22 +370,12 @@ it.effect("a turn a restart continued there is followed to its continuation's re
     const there = peer({
       oni_thread_wait: [{ ...waited, runId: "turn-2", timedOut: false, output: { head: "abc" } }],
       oni_thread_read: [
-        {
-          recentRuns: [
-            { runId: "turn-2", status: "completed" },
-            { runId: "turn-1", status: "interrupted" },
-          ],
-          items: [],
-        },
-        {
-          recentRuns: [],
-          hasMore: false,
-          nextPosition: null,
-          items: [
-            { type: "assistant_message", runId: "turn-1", text: "cut off", textTruncated: false },
-            { type: "assistant_message", runId: "turn-2", text: "finished", textTruncated: false },
-          ],
-        },
+        readPage({
+          recentRuns: [threadRun("turn-2", "completed", 2), threadRun("turn-1", "interrupted", 1)],
+        }),
+        readPage({
+          items: [assistant(1, "turn-1", "cut off"), assistant(2, "turn-2", "finished")],
+        }),
       ],
     });
     const result = yield* Effect.provide(
@@ -280,31 +398,23 @@ it.effect("a turn a restart continued there is followed to its continuation's re
   }),
 );
 
-const assistant = (runId: string, text: string) => ({
-  type: "assistant_message",
-  runId,
-  text,
-  textTruncated: false,
-});
-
 it.effect("collects a linked turn after fifty newer turns push it out of recentRuns", () =>
   Effect.gen(function* () {
     for (const newer of [0, 50]) {
       const history = [
-        ...Array.from({ length: newer }, (_, index) => ({
-          runId: `newer-${index}`,
-          status: "completed",
-        })),
-        { runId: "turn-2", status: "completed" },
-        { runId: "turn-1", status: "interrupted" },
+        ...Array.from({ length: newer }, (_, index) =>
+          threadRun(`newer-${index}`, "completed", index + 3),
+        ),
+        threadRun("turn-2", "completed", 2),
+        threadRun("turn-1", "interrupted", 1),
       ];
       const there = peer({
         oni_thread_wait: [
           { ...waited, runId: "turn-2", status: "completed", timedOut: false, output: { pr: 7 } },
         ],
         oni_thread_read: [
-          { recentRuns: history.slice(0, 50), items: [] },
-          { recentRuns: [], items: [assistant("turn-2", "Done, pushed.")] },
+          readPage({ recentRuns: history.slice(0, 50) }),
+          readPage({ items: [assistant(3, "turn-2", "Done, pushed.")] }),
         ],
       });
       const result = yield* Effect.provide(
@@ -330,12 +440,11 @@ it.effect("the reply is read back from the newest page", () =>
       oni_thread_read: [
         run("completed"),
         // Later turns fill the newest page; the step's reply is on the page before it.
-        { recentRuns: [], earlierPosition: 200, items: [assistant("turn-2", "later")] },
-        {
-          recentRuns: [],
+        readPage({ earlierPosition: 200, items: [assistant(201, "turn-2", "later")] }),
+        readPage({
           earlierPosition: 100,
-          items: [assistant("turn-1", "draft"), assistant("turn-1", "final")],
-        },
+          items: [assistant(101, "turn-1", "draft"), assistant(102, "turn-1", "final")],
+        }),
       ],
     });
     const result = yield* Effect.provide(
@@ -358,11 +467,15 @@ it.effect("the reply is read back from the newest page", () =>
 
 it.effect("a peer that answers the same page again fails the reply instead of asking forever", () =>
   Effect.gen(function* () {
-    const stuck = (page: Record<string, unknown>) => ({
-      recentRuns: [],
-      ...page,
-      items: [assistant("turn-0", "other")],
-    });
+    const stuck = (page: {
+      readonly earlierPosition?: number;
+      readonly hasMore?: boolean;
+      readonly nextPosition?: number;
+    }) =>
+      readPage({
+        ...page,
+        items: [assistant(1, "turn-0", "other")],
+      });
     const there = peer({
       oni_thread_wait: [{ ...waited, timedOut: false, output: { head: "abc" } }],
       oni_thread_read: [
@@ -376,20 +489,32 @@ it.effect("a peer that answers the same page again fails the reply instead of as
       ),
       there.layer,
     ).pipe(Effect.flip);
+    if (error._tag !== "WorkflowAgentError") {
+      assert.fail(`Expected WorkflowAgentError, got ${error._tag}`);
+    }
     assert.match(error.reason, /answered the same page of thread thread-1 again/);
     assert.isTrue(there.calls.filter((call) => call.tool === "oni_thread_read").length <= 3);
 
     // A long reply whose next piece starts where the last one did.
-    const piece = { text: "again", textTruncated: true, nextTextOffset: 6 };
+    const piece = assistant(1, "turn-1", "again", {
+      itemId: "i",
+      textTruncated: true,
+      nextTextOffset: 6,
+    });
     const long = peer({
       oni_thread_wait: [{ ...waited, timedOut: false, output: { head: "abc" } }],
       oni_thread_read: [
         run("completed"),
-        {
-          recentRuns: [],
-          items: [{ ...assistant("turn-1", "Done, "), ...piece, text: "Done, ", itemId: "i" }],
-        },
-        ...Array.from({ length: 4 }, () => ({ recentRuns: [], items: [piece] })),
+        readPage({
+          items: [
+            assistant(1, "turn-1", "Done, ", {
+              itemId: "i",
+              textTruncated: true,
+              nextTextOffset: 6,
+            }),
+          ],
+        }),
+        ...Array.from({ length: 4 }, () => readPage({ items: [piece] })),
       ],
     });
     const stalled = yield* Effect.provide(
@@ -398,6 +523,9 @@ it.effect("a peer that answers the same page again fails the reply instead of as
       ),
       long.layer,
     ).pipe(Effect.flip);
+    if (stalled._tag !== "WorkflowAgentError") {
+      assert.fail(`Expected WorkflowAgentError, got ${stalled._tag}`);
+    }
     assert.match(stalled.reason, /answered the same page of thread thread-1 again/);
     assert.deepStrictEqual(
       long.calls.flatMap((call) => call.arguments.textOffset ?? []),
@@ -440,6 +568,9 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
       ),
       revoked.layer,
     ).pipe(Effect.flip);
+    if (error._tag !== "WorkflowAgentError") {
+      assert.fail(`Expected WorkflowAgentError, got ${error._tag}`);
+    }
     assert.match(error.reason, /link revoked/);
     // A cancelled run's sweep counts it as stopped instead of asking forever.
     assert.isTrue(error.final);
@@ -457,7 +588,38 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
       ),
       notRunning.layer,
     ).pipe(Effect.flip);
+    if (refusal._tag !== "WorkflowAgentError") {
+      assert.fail(`Expected WorkflowAgentError, got ${refusal._tag}`);
+    }
     assert.isTrue(refusal.final);
+  }),
+);
+
+it.effect("a turn that failed there reports the turn's error, not only its status", () =>
+  Effect.gen(function* () {
+    const failure = {
+      ...assistant(2, "turn-1", "Codex exited with code 1: connection reset"),
+      itemId: "item-error",
+      creationSource: "server",
+      type: "error",
+      status: "failed",
+    };
+    const page = readPage({ recentRuns: [threadRun("turn-1", "failed")], items: [failure] });
+    const there = peer({
+      oni_thread_wait: [{ ...waited, timedOut: false }],
+      oni_thread_read: [page, page, page],
+    });
+    const result = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+      ),
+      there.layer,
+    );
+    assert.equal(result.ending, "failed");
+    assert.match(result.detail, /^failed: .*Codex exited with code 1: connection reset/);
+
+    // The error comes with the status read: ending the step costs no extra call.
+    assert.equal(there.calls.filter((call) => call.tool === "oni_thread_read").length, 1);
   }),
 );
 
@@ -474,8 +636,8 @@ it.effect("a turn that ended without its result is waited past until a later tur
       ],
       oni_thread_read: [
         run("completed"),
-        { recentRuns: [{ runId: "turn-2", status: "running" }], items: [] },
-        { recentRuns: [], hasMore: false, nextPosition: null, items: [] },
+        readPage({ recentRuns: [threadRun("turn-2", "running", 2)] }),
+        readPage({}),
       ],
     });
     const result = yield* Effect.provide(
@@ -504,7 +666,7 @@ it.effect("a thread that stays quiet gives the turn back without a result", () =
         run("completed"),
         // Nothing has run since the turn the step knows.
         run("completed"),
-        { recentRuns: [], hasMore: false, nextPosition: null, items: [] },
+        readPage({}),
       ],
     });
     const result = yield* Effect.provide(
@@ -538,7 +700,11 @@ it.effect("a cancellation stop asks once and distinguishes missing turns from li
       if (ended) {
         assert.strictEqual(yield* stop, "ended");
       } else {
-        assert.strictEqual((yield* Effect.flip(stop)).final, final);
+        const failed = yield* Effect.flip(stop);
+        if (failed._tag !== "WorkflowAgentError") {
+          assert.fail(`Expected WorkflowAgentError, got ${failed._tag}`);
+        }
+        assert.strictEqual(failed.final, final);
       }
       assert.lengthOf(there.calls, 1);
     }

@@ -25,7 +25,7 @@ import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
-} from "../src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+} from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as CheckpointRollbackService from "../src/orchestration-v2/CheckpointRollbackService.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";

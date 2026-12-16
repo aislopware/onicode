@@ -13056,7 +13056,7 @@
   "4a23617c29ecbe77": "Revocar aceptación automática",
   "af3b4e84f72a4aa4": "Todavía no se ha unido a un perfil de sincronización.",
   "4aa0de9665ef4c3d": "Todo está al día.",
-  "457b4471cec8cdf5": [
+  "d42a7d0c5b1c4412": [
     "Se activa a las ",
     {
       "i": 1,
@@ -13064,8 +13064,8 @@
     },
     " (",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     },
     ")"
   ],
@@ -13240,35 +13240,35 @@
   "a743f85130edd983": "Cargando estado de sincronización…",
   "c0cc373effe52208": "Sincronización desactivada por política",
   "acb97b92bf18b75a": "Ninguna otra máquina conectada pertenece todavía a un perfil de sincronización. Crea uno arriba o conecta una máquina ya sincronizada.",
-  "776cd419f04b4e14": [
+  "04927aa3f1bac276": [
     "Última sincronización ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "0767804d4d298a90": "Aún no reconciliado",
-  "4d6837c042cf9fd8": [
+  "423b06c27c80dc99": [
     "Visto por última vez ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "2ad6112356ca5163": "Host actual",
   "1f1e039fb20e2faa": "Nunca sincronizado directamente",
-  "3b21fecb0abcb384": [
+  "d463df8214577560": [
     "Última sincronización por relay ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
-  "a73705f5f66aa4a2": [
+  "174fc0be5b71bbfe": [
     "Próxima ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "982f001ae8ae0e6c": "Añadir flujos de trabajo dinámicos a la app móvil",
@@ -13406,7 +13406,7 @@
     ". Puedes revocar o revertir esto en cualquier momento."
   ],
   "67cfa7877cd088c2": ["Aceptar automáticamente futuras actualizaciones de ", ["origin"]],
-  "ad79f8be645e3b12": [
+  "05afc406d3c0da1e": [
     "De ",
     {
       "i": 1,
@@ -13415,8 +13415,8 @@
     " ·",
     " ",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     }
   ],
   "957abce073351d18": "No se pudo eliminar y revocar esta máquina.",
@@ -16798,5 +16798,11 @@
   "9aea90dd2673afd1": "Ajustar la altura de la salida del comando",
   "a97a2bca7216d622": "Abrir aprobación",
   "820ab9da43259b4a": "Abrir pregunta",
-  "5ca008b1629ffacb": ["Pull requests: ", ["count"]]
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
+  "f18e7c514079a1a3": "Toca para hacer una foto o mantén pulsado para grabar un video con sonido",
+  "48a6fa34da982072": "Permite el acceso al micrófono en Ajustes para grabar videos con sonido.",
+  "d6515e16e908a762": "Tomar foto o grabar video",
+  "140118abcfb24271": "Grabando vídeo",
+  "551ac50634a4b00e": "Grabar vídeo",
+  "3191668c53a48a74": "Detener la grabación de vídeo"
 }

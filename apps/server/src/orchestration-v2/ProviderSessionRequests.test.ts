@@ -26,7 +26,7 @@ const providerSessionId = ProviderSessionId.make("provider-session-views");
 const driver = ProviderDriverKind.make("claudeAgent");
 
 function makeLayer(input: {
-  readonly session: Partial<ProviderAdapter.ProviderAdapterV2SessionRuntime> | null;
+  readonly session: Partial<ProviderAdapter.ProviderAdapterSessionRuntime> | null;
   readonly activeProviderThreadId?: ProviderThreadId | null;
   readonly mcpSession?: Partial<McpProviderSession.McpProviderSessionConfig>;
   readonly codeMode?: {
@@ -63,7 +63,7 @@ function makeLayer(input: {
             Effect.succeed(
               input.session === null
                 ? Option.none()
-                : Option.some(input.session as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+                : Option.some(input.session as ProviderAdapter.ProviderAdapterSessionRuntime),
             ),
         }),
         Layer.mock(McpProviderSessions.McpProviderSessions)({

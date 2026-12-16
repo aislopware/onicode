@@ -3,7 +3,7 @@ import { usePullRequestConnected } from "./usePullRequestConnected";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import type { PullRequestDetail } from "@onicode/contracts";
-import { msg } from "gt-react-native";
+import { msg, useMessages } from "gt-react-native";
 import { use, useCallback, useMemo, useState } from "react";
 import {
   composerPullRequests,
@@ -15,11 +15,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { pullRequestReviewKey } from "./pullRequestReviewDrafts";
 import { viewedOverlay, type ViewedState } from "./pullRequestFilesViewed";
-import { m } from "../../i18n/messages";
 
 const NO_PRESSES: ViewedState["presses"] = {};
 
 export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullRequestDetail | null) {
+  const m = useMessages();
   const registry = use(RegistryContext);
   const target = pullRequestTarget(params);
   const scopeKey = pullRequestReviewKey(params);

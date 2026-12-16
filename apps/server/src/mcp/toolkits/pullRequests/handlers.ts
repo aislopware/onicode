@@ -733,26 +733,32 @@ const make = Effect.gen(function* () {
     const diffCursor = cursor !== undefined && "diff" in cursor ? cursor.diff : undefined;
     // A later diff page already has its summary, so a failed refresh must not lose the page.
     const continuesDiff = diffCursor !== undefined;
-    // Detail first: when the checkout's own push left its cached head behind, the read that
-    // refreshes it also clears the activity and diff read after it.
-    const detailRead = continuesDiff
-      ? yield* pullRequests.detail(ref).pipe(Effect.option)
-      : yield* git
-          .pullRequestDetail({ cwd, reference: ref })
-          .pipe(Effect.mapError(forgeFailure), Effect.asSome);
-    const [activity, diff] = yield* Effect.all(
-      [
-        continuesDiff
-          ? pullRequests.activity(ref, "conversation").pipe(Effect.option)
-          : pullRequests.activity(ref, "conversation").pipe(Effect.asSome),
-        wants("diff")
-          ? pullRequests
-              .diff({ ...ref, ...(diffCursor === undefined ? {} : { cursor: diffCursor }) })
-              .pipe(Effect.asSome)
-          : Effect.succeedNone,
-      ],
-      { concurrency: "unbounded" },
-    ).pipe(Effect.mapError(forgeFailure));
+    let detailRead;
+    let activity;
+    let diff;
+    if (continuesDiff) {
+      detailRead = yield* pullRequests.detail(ref).pipe(Effect.option);
+      [activity, diff] = yield* Effect.all(
+        [
+          pullRequests.activity(ref, "conversation").pipe(Effect.option),
+          wants("diff")
+            ? pullRequests.diff({ ...ref, cursor: diffCursor }).pipe(Effect.asSome)
+            : Effect.succeedNone,
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(Effect.mapError(forgeFailure));
+    } else {
+      const read = yield* git
+        .pullRequestRead({
+          cwd,
+          reference: ref,
+          diff: wants("diff") ? { cursor: undefined } : undefined,
+        })
+        .pipe(Effect.mapError(forgeFailure));
+      detailRead = Option.some(read.detail);
+      activity = Option.some(read.activity);
+      diff = read.diff;
+    }
     if (Option.isNone(detailRead)) {
       return Option.isSome(diff) ? { diff: diffPage(diff.value) } : {};
     }

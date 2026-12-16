@@ -7,9 +7,9 @@ import {
   type LimitPoolWindow,
   type LimitPresentations,
 } from "@onicode/shared/usageLimits";
-import { msg, plural, part } from "gt-react-native";
+import { type M, mSource, msg, plural, part } from "gt-react-native";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 import { hourCycleOption } from "../features/threads/messageTimestamp";
 import { providerColors } from "../features/usage/providerColors";
@@ -319,7 +319,7 @@ export function buildSubscriptionUsageSnapshot(
   presentations: LimitPresentations,
   url: string,
   maxWindowsPerProvider = 6,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   is24Hour?: boolean,
   locale?: string,
 ): SubscriptionUsageSnapshot {
@@ -359,7 +359,7 @@ export function buildSubscriptionUsageSnapshot(
   };
 }
 
-export function subscriptionUsageTimeline(snapshot: SubscriptionUsageSnapshot, now: number) {
+export function subscriptionUsageTimeline(snapshot: SubscriptionUsageSnapshot, now: number, m: M) {
   const deadlines = [...new Set(snapshot.providers.map((p) => p.expiresAt))]
     .filter((deadline) => deadline > now)
     .sort((a, b) => a - b);

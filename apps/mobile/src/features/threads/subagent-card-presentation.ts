@@ -3,7 +3,8 @@ import type { OrchestrationV2Subagent } from "@onicode/contracts";
 import { formatDuration, formatLiveDuration } from "@onicode/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource } from "gt-react-native";
+import type { MessageResolver } from "../../i18n/messages";
 
 function settledSubagentEndAt(
   agent: Pick<OrchestrationV2Subagent, "status" | "completedAt"> & {
@@ -20,7 +21,7 @@ export function subagentCardElapsed(
     }
   >,
   nowMs: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const starts = agents.flatMap((agent) =>
     agent.startedAt ? [DateTime.toEpochMillis(agent.startedAt)] : [],

@@ -14,7 +14,7 @@ test(
     await screen.getByRole("button", "Submit message").tap();
     const sidebar = screen.getByRole("navigation", "Threads");
     await expect(sidebar.getByRole("button", /, Working, demo$/)).toBeVisible();
-    await expect(screen.getByText(/Tasks \d\/3/)).toBeVisible();
+    await expect(screen.getByRole("button", /Tasks \d\/3/)).toBeVisible();
     await app.screenshot("working");
 
     await expect(screen.getByText("This turn is a replay.", { exact: false })).toBeVisible();

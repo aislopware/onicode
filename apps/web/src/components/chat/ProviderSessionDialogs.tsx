@@ -18,14 +18,13 @@ import type {
   ScopedThreadRef,
   ThreadId,
 } from "@onicode/contracts";
-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { type M, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { ChevronRightIcon } from "~/icons";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { resolveDiffPathForWorkspace } from "../../diffFileActions";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { m } from "../../i18n/messages";
 import { contextChipColorVariable } from "../../lib/contextChipAccents";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
@@ -703,7 +702,7 @@ function McpServerRow(props: {
       toastManager.add({
         type: "error",
         title: gt`Could not update ${{ server: server.name }}`,
-        description: failureMessage(result),
+        description: failureMessage(result, messages),
       });
       return;
     }
@@ -729,7 +728,7 @@ function McpServerRow(props: {
       toastManager.add({
         type: "error",
         title: gt`Could not finish signing in to ${{ server: server.name }}`,
-        description: failureMessage(result),
+        description: failureMessage(result, messages),
       });
       return;
     }
@@ -889,7 +888,7 @@ function McpServerRow(props: {
   );
 }
 
-function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]): string {
+function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0], m: M): string {
   const error = squashAtomCommandFailure(result);
   return error instanceof Error && error.message.length > 0
     ? error.message

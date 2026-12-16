@@ -1,6 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import type * as NodeOS from "node:os";
 import { hostPressureWarningKinds } from "@onicode/contracts";
 import * as AgentScope from "@onicode/shared/AgentScope";
 import * as HostProcess from "@onicode/shared/HostProcess";
@@ -15,7 +14,6 @@ import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as Config from "../config.ts";
@@ -27,7 +25,7 @@ import * as WindowsFixedDrives from "./windowsFixedDrives.ts";
 
 type Disk = { bavail: number; blocks: number; bsize: number };
 // An 8-CPU host; every cpus() call advances each CPU by 100 ms at `host.busy` utilization.
-const host = vi.hoisted(() => ({
+const host = {
   busy: 0,
   cpuTime: { user: 0, idle: 0 },
   load: 0,
@@ -47,70 +45,61 @@ const host = vi.hoisted(() => ({
   hangStatfs: false,
   failStat: false,
   statfsCalls: 0,
-}));
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const volumeOf = (path: string) =>
-    Object.entries(host.volumes).find(([suffix]) => path.endsWith(suffix))?.[1];
-  return {
-    ...(await importOriginal<object>()),
-    stat: (path: string) =>
-      host.failStat
-        ? Promise.reject(new Error("EIO"))
-        : Promise.resolve({
-            dev: volumeOf(path)?.dev ?? (path.endsWith("/worktrees") && host.worktreesDisk ? 2 : 1),
-          }),
-    realpath: (path: string) => {
-      host.realpathCalls++;
-      if (host.hangRealPath) return new Promise(() => {});
-      if (Object.hasOwn(host.realPaths, path)) {
-        const resolved = host.realPaths[path];
-        return resolved === null
-          ? Promise.reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))
-          : Promise.resolve(resolved);
-      }
-      return Promise.resolve(path);
-    },
-    statfs: (path: string) => {
-      host.statfsCalls++;
-      host.onStatfsStart?.(path);
-      if (host.hangStatfs || host.hungStatfsPaths.has(path)) return new Promise(() => {});
-      const volume = volumeOf(path);
-      const exact = host.disksByPath[path];
-      const resolved = volume
-        ? { ...volume.disk }
-        : exact
-          ? { ...exact }
-          : {
-              ...(path.endsWith("/worktrees") && host.worktreesDisk
-                ? host.worktreesDisk
-                : host.disk),
-            };
-      if (host.deferredStatfs.has(path)) {
-        return new Promise<typeof resolved>((resolve) => {
-          host.deferredStatfs.set(path, () => resolve(resolved));
-        });
-      }
-      return Promise.resolve(resolved);
-    },
-  };
-});
-vi.mock("node:os", async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeOS>();
-  return {
-    ...actual,
-    totalmem: () => 4 * 1024 ** 3,
-    freemem: () => host.freeMemory,
-    // Falling, so a test can tell the 1- and 5-minute averages apart.
-    loadavg: () => [host.load, host.load * 0.75, host.load * 0.5],
-    // A container's CPU quota; the load average still counts the whole host.
-    availableParallelism: () => host.parallelism,
-    cpus: () => {
-      host.cpuTime.user += 100 * host.busy;
-      host.cpuTime.idle += 100 * (1 - host.busy);
-      const times = { ...host.cpuTime, nice: 0, sys: 0, irq: 0 };
-      return Array.from({ length: 8 }, () => ({ model: "test", speed: 1, times }));
-    },
-  };
+};
+
+const volumeOf = (path: string) =>
+  Object.entries(host.volumes).find(([suffix]) => path.endsWith(suffix))?.[1];
+
+const layerHostProbes = Layer.succeed(HostResources.HostSystemProbes, {
+  stat: (path: string) =>
+    host.failStat
+      ? Promise.reject(new Error("EIO"))
+      : Promise.resolve({
+          dev: volumeOf(path)?.dev ?? (path.endsWith("/worktrees") && host.worktreesDisk ? 2 : 1),
+        }),
+  realpath: (path: string) => {
+    host.realpathCalls++;
+    if (host.hangRealPath) return new Promise(() => {});
+    if (Object.hasOwn(host.realPaths, path)) {
+      const resolved = host.realPaths[path];
+      return resolved === null
+        ? Promise.reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))
+        : Promise.resolve(resolved!);
+    }
+    return Promise.resolve(path);
+  },
+  statfs: (path: string) => {
+    host.statfsCalls++;
+    host.onStatfsStart?.(path);
+    if (host.hangStatfs || host.hungStatfsPaths.has(path)) return new Promise(() => {});
+    const volume = volumeOf(path);
+    const exact = host.disksByPath[path];
+    const resolved = volume
+      ? { ...volume.disk }
+      : exact
+        ? { ...exact }
+        : {
+            ...(path.endsWith("/worktrees") && host.worktreesDisk ? host.worktreesDisk : host.disk),
+          };
+    if (host.deferredStatfs.has(path)) {
+      return new Promise<typeof resolved>((resolve) => {
+        host.deferredStatfs.set(path, () => resolve(resolved));
+      });
+    }
+    return Promise.resolve(resolved);
+  },
+  totalmem: () => 4 * 1024 ** 3,
+  freemem: () => host.freeMemory,
+  // Falling, so a test can tell the 1- and 5-minute averages apart.
+  loadavg: () => [host.load, host.load * 0.75, host.load * 0.5],
+  // A container's CPU quota; the load average still counts the whole host.
+  availableParallelism: () => host.parallelism,
+  cpus: () => {
+    host.cpuTime.user += 100 * host.busy;
+    host.cpuTime.idle += 100 * (1 - host.busy);
+    const times = { ...host.cpuTime, nice: 0, sys: 0, irq: 0 };
+    return Array.from({ length: 8 }, () => ({ times }));
+  },
 });
 const setup = (busy = 0) => {
   host.busy = busy;
@@ -159,24 +148,31 @@ interface Workspace {
 const layerWorkspace = (workspace: Workspace = {}) =>
   Layer.mergeAll(
     Path.layer,
-    Layer.mock(ServerSettings.ServerSettingsService)({
-      getSettings: Effect.succeed({
-        worktreesDirectory: workspace.worktreesDirectory ?? "",
-      } as never),
+    layerHostProbes,
+    ServerSettings.ServerSettingsService.layerTest({
+      worktreesDirectory: workspace.worktreesDirectory ?? "",
     }),
-    Layer.mock(ProjectStore.ProjectStoreV2)({
-      listShells: () =>
-        Effect.succeed([
-          ...(workspace.projectRoots ?? []).map((workspaceRoot) => ({
-            workspaceRoot,
-            archivedAt: null,
-          })),
-          ...(workspace.archivedRoots ?? []).map((workspaceRoot) => ({
-            workspaceRoot,
-            archivedAt: "2026-11-01T00:00:00.000Z",
-          })),
-        ] as never),
-    }),
+    Layer.succeed(
+      ProjectStore.ProjectStoreV2,
+      ProjectStore.ProjectStoreV2.of({
+        apply: () => Effect.die("unused in HostResources.test"),
+        get: () => Effect.die("unused in HostResources.test"),
+        list: () => Effect.die("unused in HostResources.test"),
+        findActiveByWorkspaceRoot: () => Effect.die("unused in HostResources.test"),
+        getShell: () => Effect.die("unused in HostResources.test"),
+        listShells: () =>
+          Effect.succeed([
+            ...(workspace.projectRoots ?? []).map((workspaceRoot) => ({
+              workspaceRoot,
+              archivedAt: null,
+            })),
+            ...(workspace.archivedRoots ?? []).map((workspaceRoot) => ({
+              workspaceRoot,
+              archivedAt: "2026-11-01T00:00:00.000Z",
+            })),
+          ] as never),
+      }),
+    ),
   );
 
 // Each path serves its values in order and repeats the last one.

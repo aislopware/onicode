@@ -39,7 +39,7 @@ import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter"
 
 import * as FeatureMetrics from "../observability/FeatureMetrics.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -72,8 +72,8 @@ interface ScriptedTurn {
   readonly providerTurn: {
     readonly id: ProviderTurnId;
     readonly providerThreadId: ProviderThreadId;
-    readonly nodeId: ProviderAdapter.ProviderAdapterV2TurnInput["rootNodeId"];
-    readonly runAttemptId: ProviderAdapter.ProviderAdapterV2TurnInput["attemptId"];
+    readonly nodeId: ProviderAdapter.ProviderAdapterTurnInput["rootNodeId"];
+    readonly runAttemptId: ProviderAdapter.ProviderAdapterTurnInput["attemptId"];
     readonly nativeTurnRef: {
       readonly driver: ProviderDriverKind;
       readonly nativeId: string;
@@ -90,27 +90,27 @@ function makeCrashHarness(input: {
   readonly name: string;
   readonly onTurn: (
     turn: ScriptedTurn,
-    events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>,
+    events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>,
   ) => Effect.Effect<void>;
   readonly onSteer?: (
-    steer: ProviderAdapter.ProviderAdapterV2SteerInput,
-    events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>,
+    steer: ProviderAdapter.ProviderAdapterSteerInput,
+    events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>,
     startedTurns: ReadonlyArray<ScriptedTurn>,
-  ) => Effect.Effect<ProviderAdapter.ProviderAdapterV2SteerResult | void>;
+  ) => Effect.Effect<ProviderAdapter.ProviderAdapterSteerResult | void>;
 }) {
   return Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace(input.name);
-    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
     const startedTurns: Array<ScriptedTurn> = [];
     const capabilities = {
-      ...CodexProviderCapabilitiesV2,
+      ...CodexProviderCapabilities,
       turns: {
-        ...CodexProviderCapabilitiesV2.turns,
+        ...CodexProviderCapabilities.turns,
         supportsActiveSteering: true,
         activeSteeringConfirmsRead: true,
       },
     };
-    const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+    const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
       instanceId,
       driver,
       getCapabilities: () => Effect.succeed(capabilities),
@@ -301,7 +301,7 @@ const advanceClockAndWake = (
 
 const emitFailure = (
   turn: ScriptedTurn,
-  events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>,
+  events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>,
   options: {
     readonly code: string;
     readonly message: string;
@@ -349,7 +349,7 @@ const emitFailure = (
 
 const emitCompleted = (
   turn: ScriptedTurn,
-  events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>,
+  events: Queue.Queue<ProviderAdapter.ProviderAdapterEvent>,
 ) =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;

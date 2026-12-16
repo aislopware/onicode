@@ -6,37 +6,147 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
 
-import { watchDirectoryEntry } from "./watchDirectoryReplacements.ts";
+import {
+  DirectoryWatchBackend,
+  watchDirectoryEntry,
+  watchDirectoryPath,
+} from "./watchDirectoryReplacements.ts";
 
-const silent = vi.hoisted(() => ({
-  root: "/silent-watch",
-  owns(path: unknown): path is string {
-    return (
-      typeof path === "string" &&
-      (path === this.root || path.startsWith(`${this.root}/`) || path.startsWith(`${this.root}\\`))
-    );
-  },
-  listeners: new Map<string, (event: string, filename: string | null) => void>(),
-}));
-
-vi.mock("node:fs", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs")>();
-  const watch = (...args: Parameters<typeof actual.watch>) => {
-    const [path, listener] = args;
-    if (!silent.owns(path)) return actual.watch(...args);
-    const report = listener as (event: string, filename: string | null) => void;
-    silent.listeners.set(path, report);
-    return {
-      on: () => undefined,
-      close: () => silent.listeners.get(path) === report && silent.listeners.delete(path),
-    };
+// Watches open silently and report only what a test sends, as a macOS watch can stay
+// silent before it is armed.
+const makeSilentWatchBackend = (options?: {
+  readonly links?: ReadonlyMap<string, string>;
+  readonly missing?: ReadonlySet<string>;
+  readonly inodes?: ReadonlyMap<string, bigint>;
+}) => {
+  const defaultBackend = DirectoryWatchBackend.defaultValue();
+  const listeners = new Map<string, (event: string, filename: string | null) => void>();
+  const backend = {
+    watch: (directory: string, listener: (event: string, filename: string | null) => void) => {
+      listeners.set(directory, listener);
+      return {
+        on: () => undefined,
+        close: () => {
+          if (listeners.get(directory) === listener) listeners.delete(directory);
+        },
+      };
+    },
+    statIdentity: (file: string) => {
+      const link = options?.links?.get(file);
+      if (link !== undefined) {
+        const entryId = `0:${options?.inodes?.get(file) ?? 0n}:0`;
+        const targetId = options?.missing?.has(file)
+          ? "dangling"
+          : `0:${options?.inodes?.get(link) ?? 2n}:0`;
+        return `link:${entryId}:${link}:${targetId}`;
+      }
+      const inode = options?.inodes?.get(file);
+      if (inode !== undefined) return `0:${inode}:0`;
+      return defaultBackend.statIdentity(file);
+    },
+    realPath: (file: string) => {
+      if (options?.missing?.has(file)) {
+        return Effect.fail(Object.assign(new Error(`ENOENT: ${file}`), { code: "ENOENT" }));
+      }
+      return Effect.succeed(options?.links?.get(file) ?? file);
+    },
   };
-  return { ...actual, watch };
-});
+  return { backend, listeners };
+};
+
+it.effect.each([
+  { name: "another directory", folder: "elsewhere", linkedStat: "other" },
+  { name: "a directory that is gone", folder: "gone", linkedStat: "missing" },
+] as const)("follows a directory replaced by a link to $name", ({ folder, linkedStat }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const plain = yield* fs.stat(yield* fs.makeTempDirectoryScoped());
+    const other = yield* fs.stat(yield* fs.makeTempDirectoryScoped());
+    const root = path.resolve("/silent-watch", folder);
+    const entry = path.join(root, "userdata", "themes");
+    const target = path.join(root, folder, "themes");
+    const owns = (file: string) =>
+      file === root || file.startsWith(`${root}/`) || file.startsWith(`${root}\\`);
+    const links = new Map<string, string>();
+    const missing = new Set<string>();
+    const inodes = new Map<string, bigint>([[entry, 0n]]);
+    const { backend, listeners } = makeSilentWatchBackend({ links, missing, inodes });
+    let linked = false;
+    const acquisitions = yield* Queue.unbounded<void>();
+    const fail = (method: string, _tag: "InvalidData" | "NotFound") =>
+      Effect.fail(
+        PlatformError.systemError({
+          _tag,
+          module: "FileSystem",
+          method,
+          pathOrDescriptor: entry,
+        }),
+      );
+
+    yield* watchDirectoryPath(
+      entry,
+      Stream.fromEffect(Effect.asVoid(Queue.offer(acquisitions, undefined))).pipe(
+        Stream.concat(Stream.never),
+      ),
+    ).pipe(
+      Stream.runDrain,
+      Effect.provideService(DirectoryWatchBackend, backend),
+      Effect.provideService(
+        FileSystem.FileSystem,
+        FileSystem.FileSystem.of({
+          ...fs,
+          // The watcher reuses the effects it builds, so each run reads the fixture afresh.
+          lstat: (file) =>
+            file === entry
+              ? Effect.sync(() => (linked ? { ...plain, type: "SymbolicLink" as const } : plain))
+              : fs.lstat(file),
+          readLink: (file) =>
+            owns(file)
+              ? Effect.suspend(() =>
+                  file === entry && linked
+                    ? Effect.succeed(target)
+                    : fail("readLink", "InvalidData"),
+                )
+              : fs.readLink(file),
+          stat: (file) =>
+            file !== entry
+              ? fs.stat(file)
+              : Effect.suspend(() =>
+                  !linked
+                    ? Effect.succeed(plain)
+                    : linkedStat === "other"
+                      ? Effect.succeed(other)
+                      : fail("stat", "NotFound"),
+                ),
+        }),
+      ),
+      Effect.forkScoped,
+    );
+    yield* Queue.take(acquisitions);
+
+    // Replaced by a link: parent watch notices the new link identity and rearms.
+    const entryParent = listeners.get(path.dirname(entry));
+    assert.isDefined(entryParent);
+    linked = true;
+    links.set(entry, target);
+    if (linkedStat === "missing") missing.add(entry);
+    entryParent("rename", path.basename(entry));
+    yield* Queue.take(acquisitions);
+
+    // The link target's parent is watched now: replacing the target rearms its contents.
+    const targetParent = listeners.get(path.dirname(target));
+    assert.isDefined(targetParent);
+    inodes.set(target, 1n);
+    targetParent("rename", path.basename(target));
+    yield* Queue.take(acquisitions);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 it.effect.each([
   { name: "a same-mode chmod", replace: false, expected: false },
@@ -45,26 +155,29 @@ it.effect.each([
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    silent.root = yield* fs.makeTempDirectoryScoped();
-    const entry = path.join(silent.root, "codex-home");
+    const root = yield* fs.makeTempDirectoryScoped();
+    const entry = path.join(root, "codex-home");
     yield* fs.makeDirectory(entry, { mode: 0o700 });
+    const { backend, listeners } = makeSilentWatchBackend();
     const ready = yield* Deferred.make<void>();
-    const pull = yield* Stream.toPull(watchDirectoryEntry(entry, ready));
+    const pull = yield* Stream.toPull(
+      watchDirectoryEntry(entry, ready).pipe(Stream.provideService(DirectoryWatchBackend, backend)),
+    );
     const next = yield* pull.pipe(Effect.timeoutOption("1 second"), Effect.forkScoped);
     yield* Deferred.await(ready);
 
     // Linux reports chmod on a directory as a "rename" of it in the parent watch.
     if (replace) {
       // Recreating in place can reuse the same inode; moving aside first also works on Windows.
-      const displaced = path.join(silent.root, "codex-home.old");
-      const replacement = path.join(silent.root, "codex-home.next");
+      const displaced = path.join(root, "codex-home.old");
+      const replacement = path.join(root, "codex-home.next");
       yield* fs.makeDirectory(replacement, { mode: 0o700 });
       yield* fs.rename(entry, displaced);
       yield* fs.rename(replacement, entry);
     } else {
       yield* fs.chmod(entry, 0o700);
     }
-    const listener = silent.listeners.get(silent.root);
+    const listener = listeners.get(root);
     assert.isDefined(listener);
     listener("rename", "codex-home");
 
@@ -77,24 +190,27 @@ it.effect("reports symlink replacement even when the resolved target stays uncha
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    silent.root = yield* fs.makeTempDirectoryScoped();
-    const target = path.join(silent.root, "target");
-    const hopA = path.join(silent.root, "hop-a");
-    const hopB = path.join(silent.root, "hop-b");
-    const entry = path.join(silent.root, "entry");
+    const { backend, listeners } = makeSilentWatchBackend();
+    const root = yield* fs.makeTempDirectoryScoped();
+    const target = path.join(root, "target");
+    const hopA = path.join(root, "hop-a");
+    const hopB = path.join(root, "hop-b");
+    const entry = path.join(root, "entry");
     yield* fs.makeDirectory(target);
     yield* fs.symlink(target, hopA);
     yield* fs.symlink(target, hopB);
     yield* fs.symlink(hopA, entry);
 
     const ready = yield* Deferred.make<void>();
-    const pull = yield* Stream.toPull(watchDirectoryEntry(entry, ready));
+    const pull = yield* Stream.toPull(
+      watchDirectoryEntry(entry, ready).pipe(Stream.provideService(DirectoryWatchBackend, backend)),
+    );
     const next = yield* pull.pipe(Effect.timeoutOption("1 second"), Effect.forkScoped);
     yield* Deferred.await(ready);
 
     yield* fs.remove(entry);
     yield* fs.symlink(hopB, entry);
-    const listener = silent.listeners.get(silent.root);
+    const listener = listeners.get(root);
     assert.isDefined(listener);
     listener("rename", "entry");
 

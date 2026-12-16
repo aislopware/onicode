@@ -233,6 +233,47 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  it.effect("downloads on startup and refreshes in the background without installing", () => {
+    let version = "1.2.4";
+    const harness = makeHarness({
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version })),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+
+        yield* TestClock.adjust("15 seconds");
+        assert.equal(harness.checkCount(), 1);
+        assert.equal((yield* updates.getState).downloadedVersion, "1.2.4");
+
+        yield* TestClock.adjust("60 minutes");
+        assert.equal(harness.checkCount(), 1);
+
+        yield* TestClock.adjust("1 minute");
+        assert.equal(harness.checkCount(), 2);
+        assert.equal(harness.downloadCount(), 1);
+
+        version = "1.2.5";
+        harness.emitPower("resume");
+        yield* flushCallbacks;
+        yield* TestClock.adjust("1 minute");
+        assert.equal(harness.checkCount(), 3);
+        assert.equal(harness.downloadCount(), 2);
+        assert.equal((yield* updates.getState).downloadedVersion, version);
+        assert.deepEqual(harness.installSteps, []);
+
+        version = "1.2.6";
+        assert.isTrue((yield* updates.install).accepted);
+        assert.equal(harness.checkCount(), 3);
+        assert.equal(harness.downloadCount(), 2);
+        assert.equal(harness.quitAndInstalls(), 1);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect("keeps an offered update and retries when a poll fails", () => {
     let online = true;
     const harness = makeHarness({
@@ -270,6 +311,7 @@ describe("DesktopUpdates", () => {
         online = true;
         yield* TestClock.adjust("16 minutes");
         assert.equal(harness.checkCount(), 2);
+        assert.equal(harness.downloadCount(), 1);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -522,6 +564,7 @@ describe("DesktopUpdates", () => {
 
         const result = yield* updates.install;
         assert.isTrue(result.accepted);
+        assert.isNull(result.state.message);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -676,13 +719,13 @@ describe("DesktopUpdates", () => {
         yield* updates.download;
         yield* flushCallbacks;
 
-        yield* TestClock.adjust("2 minutes");
         published = "1.2.4";
+        yield* TestClock.adjust("2 minutes");
         const checks = harness.checkCount();
         const result = yield* updates.installPrepared("1.2.5");
         assert.isTrue(result.accepted);
         assert.equal(harness.downloadCount(), 1);
-        assert.equal(harness.checkCount(), checks + 1);
+        assert.equal(harness.checkCount(), checks);
         assert.equal(installedVersion, "1.2.5");
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
@@ -732,6 +775,27 @@ describe("DesktopUpdates", () => {
       ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
     },
   );
+
+  it.effect("requires fresh confirmation when cache recovery downloads another release", () => {
+    const harness = makeHarness({
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.5" })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.5" })),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.4", downloadedFile: "/cache/update" });
+        yield* flushCallbacks;
+        harness.deletedFiles.add("/cache/update");
+        const result = yield* updates.installPrepared("1.2.4");
+        assert.equal(result.state.downloadedVersion, "1.2.5");
+        assert.isFalse(result.accepted);
+        assert.equal(harness.quitAndInstalls(), 0);
+        assert.isTrue((yield* updates.installPrepared("1.2.5")).accepted);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
 
   it.effect("keeps a download whose loss was checked while a check started", () => {
     const downloadedFile = "/cache/pending/Onicode-1.2.4-arm64.zip";
@@ -894,7 +958,6 @@ describe("DesktopUpdates", () => {
       ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
     },
   );
-
   it.effect("restores download state and permits retry after interruption", () =>
     Effect.gen(function* () {
       const actionStarted = yield* Deferred.make<void>();
@@ -979,6 +1042,8 @@ describe("DesktopUpdates", () => {
         const state = yield* updates.getState;
         assert.equal(state.status, "available");
         assert.equal(state.notAppliedVersion, "1.2.4");
+        yield* TestClock.adjust("15 seconds");
+        assert.equal(harness.downloadCount(), 0);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -986,6 +1051,7 @@ describe("DesktopUpdates", () => {
   // regression: #52086 a launch while the Windows installer was still running flagged a failure
   it.effect("waits for a recent install to finish before flagging it as not applied", () => {
     const harness = makeHarness({
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
       installRecord: JSON.stringify({
         fromVersion: "1.2.3",
         targetVersion: "1.2.4",
@@ -1013,6 +1079,7 @@ describe("DesktopUpdates", () => {
         const afterGrace = yield* updates.getState;
         assert.equal(afterGrace.notAppliedVersion, "1.2.4");
         assert.isUndefined(afterGrace.pendingInstallVersion);
+        assert.equal(harness.downloadCount(), 0);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });

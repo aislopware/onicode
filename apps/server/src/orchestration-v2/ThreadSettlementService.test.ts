@@ -33,7 +33,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -446,10 +446,10 @@ describe("ThreadSettlementServiceV2 worker", () => {
     instanceId: ProviderInstanceId.make("codex"),
     model: "gpt-5.4",
   } as const;
-  const codexAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId: WORKER_MODEL_SELECTION.instanceId,
     driver: ProviderDriverKind.make("codex"),
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: () => Effect.die("provider execution is disabled in settlement tests"),
   };
@@ -476,6 +476,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
     commitPullRequest: () => Effect.succeed(null),
     checkedOutPullRequest: () => Effect.succeed(false),
     pullRequestDetail: () => Effect.die("unused"),
+    pullRequestRead: () => Effect.die("unused"),
     invalidateLocalStatus: () => Effect.void,
     invalidateRemoteStatus: () => Effect.void,
     invalidateStatus: () => Effect.void,

@@ -1,7 +1,7 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
 import type { PullRequestReviewGuideExcerpt, PullRequestReviewGuideStop } from "@onicode/contracts";
 import { quoteGitPatchPath } from "@onicode/shared/gitPatchPath";
-import { mFallback, msg, plural, part, type M } from "gt-i18n";
+import { mSource, msg, plural, part, type M } from "gt-i18n";
 import { OTHER_FILES_STOP_SUMMARY, OTHER_FILES_STOP_TITLE } from "@onicode/shared/reviewGuideStops";
 
 export function stepTourPosition(current: number, delta: 1 | -1, stopCount: number): number {
@@ -20,7 +20,7 @@ export function stopFilePaths(stop: PullRequestReviewGuideStop): ReadonlyArray<s
 /** A stop's heading and summary. A model writes the stops; only the server's last one is translated. */
 export function stopText(
   stop: Pick<PullRequestReviewGuideStop, "title" | "summary" | "excerpts">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { readonly title: string; readonly summary: string } {
   return stop.title === OTHER_FILES_STOP_TITLE &&
     stop.summary === OTHER_FILES_STOP_SUMMARY &&
@@ -32,7 +32,7 @@ export function stopText(
     : { title: stop.title, summary: stop.summary };
 }
 
-export function stopSubline(stop: PullRequestReviewGuideStop, resolve: M = mFallback): string {
+export function stopSubline(stop: PullRequestReviewGuideStop, resolve: M = mSource): string {
   const count = stopFilePaths(stop).length;
   if (count === 0) return resolve(msg("Context, no code"));
   return resolve(

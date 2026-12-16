@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -13,6 +14,7 @@ import {
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
 import * as UpstreamMcpPool from "../codeMode/upstream/UpstreamMcpPool.ts";
@@ -21,8 +23,168 @@ import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSignIn from "./McpSignIn.ts";
+
+const unusedEffect = Effect.die("unused in McpSignIn.test");
+const unusedMethod = () => unusedEffect;
+const unusedStream = Stream.die("unused in McpSignIn.test");
+const unusedStreamMethod = () => unusedStream;
+
+const makeThreadManagementService = (
+  overrides: Partial<ThreadManagementService.ThreadManagementService["Service"]> = {},
+): ThreadManagementService.ThreadManagementService["Service"] =>
+  ThreadManagementService.ThreadManagementService.of({
+    searchThreadStream: unusedStreamMethod,
+    searchThread: unusedMethod,
+    ensureLegacyTranscript: unusedMethod,
+    dispatch: unusedMethod,
+    getThreadHistoryPage: unusedMethod,
+    getTimelinePage: unusedMethod,
+    getMessageCount: unusedMethod,
+    getRunCount: unusedMethod,
+    getMessagesById: unusedMethod,
+    getTurnItem: unusedMethod,
+    getThreadRecords: unusedMethod,
+    getLiveThreadRecords: unusedMethod,
+    getLatestEventSequence: unusedEffect,
+    getWorkspaceMoveBlocker: unusedMethod,
+    hasUnsettledCheckpointCapture: unusedMethod,
+    hasUnreadSteer: unusedMethod,
+    awaitActiveSteerDelivery: unusedMethod,
+    getThreadProjection: unusedMethod,
+    getCheckpointContext: unusedMethod,
+    delegatedTaskAwaitsCapture: unusedMethod,
+    getThreadSnapshot: unusedMethod,
+    getThreadTranscript: unusedMethod,
+    getThreadSnapshotWindow: unusedMethod,
+    getProjectThreadRecords: unusedMethod,
+    getAgentAwarenessSnapshot: unusedMethod,
+    getShellSnapshot: unusedMethod,
+    listActiveSubagentThreadIds: unusedMethod,
+    countThreads: unusedMethod,
+    listActiveShellIndex: unusedMethod,
+    listOlderSettledThreads: unusedMethod,
+    readShellSnapshot: unusedMethod,
+    getThreadShell: unusedMethod,
+    listAppOwnedChildThreadIds: unusedMethod,
+    findAppOwnedTaskThreadId: unusedMethod,
+    getThreadLinkMetadata: unusedMethod,
+    getThreadTitles: unusedMethod,
+    listProjectThreads: unusedMethod,
+    sendToThread: unusedMethod,
+    steerQueuedRun: unusedMethod,
+    submitRunOutput: unusedMethod,
+    assertProviderInstanceEnabled: unusedMethod,
+    isProviderInstanceEnabledForProject: unusedMethod,
+    hasReceipt: unusedMethod,
+    waitForThread: unusedMethod,
+    settleAfterRun: unusedMethod,
+    settleThread: unusedMethod,
+    interruptThread: unusedMethod,
+    stopWorkflow: unusedMethod,
+    forceStopThread: unusedMethod,
+    awaitBackgroundTasks: unusedMethod,
+    stopDelegatedTasks: unusedMethod,
+    getThreadEventSequence: unusedMethod,
+    recoverDelegatedTask: unusedMethod,
+    cancelDelegatedTask: unusedMethod,
+    delegatedTaskResultPending: unusedMethod,
+    streamStoredEvents: unusedStream,
+    streamStoredEventsFrom: unusedStreamMethod,
+    streamDomainEvents: unusedStream,
+    streamDomainEventsFrom: unusedStreamMethod,
+    ...overrides,
+  });
+
+const makeUpstreamMcpPoolLayer = (
+  overrides: Partial<UpstreamMcpPool.UpstreamMcpPool["Service"]> = {},
+) =>
+  Layer.succeed(
+    UpstreamMcpPool.UpstreamMcpPool,
+    UpstreamMcpPool.UpstreamMcpPool.of({
+      prime: unusedMethod,
+      tools: unusedMethod,
+      serversForThread: unusedMethod,
+      fingerprint: unusedMethod,
+      listed: () => new Map(),
+      call: unusedMethod,
+      listResources: unusedMethod,
+      readResource: unusedMethod,
+      forgetThread: unusedMethod,
+      sessionEnded: unusedMethod,
+      execEnded: unusedMethod,
+      serverChanged: unusedMethod,
+      policyChanged: Effect.void,
+      threadChanged: unusedMethod,
+      signInTarget: () => Effect.undefined,
+      statusForThread: unusedMethod,
+      ...overrides,
+    }),
+  );
+
+const makeMcpClientOAuthLayer = (
+  overrides: Partial<McpClientOAuth.McpClientOAuth["Service"]> = {},
+) =>
+  Layer.succeed(
+    McpClientOAuth.McpClientOAuth,
+    McpClientOAuth.McpClientOAuth.of({
+      start: unusedMethod,
+      complete: unusedMethod,
+      status: () => Effect.undefined,
+      accessToken: () => Effect.undefined,
+      holdsToken: () => Effect.succeed(false),
+      signOut: unusedMethod,
+      ...overrides,
+    }),
+  );
+
+const makeProviderSessionManagerLayer = (
+  overrides: Partial<ProviderSessionManager.ProviderSessionManagerV2["Service"]> = {},
+) =>
+  Layer.succeed(
+    ProviderSessionManager.ProviderSessionManagerV2,
+    ProviderSessionManager.ProviderSessionManagerV2.of({
+      shutdown: Effect.void,
+      open: unusedMethod,
+      checkCompatible: unusedMethod,
+      get: unusedMethod,
+      isLive: unusedMethod,
+      close: unusedMethod,
+      closeInstance: unusedMethod,
+      release: unusedMethod,
+      detach: unusedMethod,
+      acquireTurnStartHold: unusedMethod,
+      holdForTurnStart: unusedMethod,
+      retireThread: unusedMethod,
+      otherWorkingThreads: unusedMethod,
+      forgetLoadedProviderThread: unusedMethod,
+      refreshThreadMcpServers: unusedMethod,
+      subscribePromptSuggestion: unusedStreamMethod,
+      ...overrides,
+    }),
+  );
+
+const makeProjectionStoreLayer = (
+  overrides: Partial<ProjectionStore.ProjectionStoreV2["Service"]>,
+) =>
+  Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.map(ProjectionStore.ProjectionStoreV2, (real) =>
+      ProjectionStore.ProjectionStoreV2.of({
+        ...real,
+        ...overrides,
+      }),
+    ),
+  ).pipe(
+    Layer.provide(
+      ProjectionStore.layer.pipe(
+        Layer.provide(NodeCrypto.layerDigest),
+        Layer.provide(SqlitePersistence.layerMemory),
+      ),
+    ),
+  );
 
 const threadId = ThreadId.make("thread-a");
 const providerThreadId = ProviderThreadId.make("provider-thread-a");
@@ -45,9 +207,14 @@ const harness = (options: {
   };
   const layer = McpSignIn.layer.pipe(
     Layer.provideMerge(McpProviderSessions.layer),
-    Layer.provide(Layer.mock(McpSignInNotices.McpSignInNotices)({})),
     Layer.provide(
-      Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
+      Layer.succeed(
+        McpSignInNotices.McpSignInNotices,
+        McpSignInNotices.McpSignInNotices.of({ announce: () => Effect.void }),
+      ),
+    ),
+    Layer.provide(
+      makeUpstreamMcpPoolLayer({
         signInTarget: (_thread, name) =>
           Effect.succeed(
             options.codeMode === true && name === "logs"
@@ -58,11 +225,10 @@ const harness = (options: {
               : undefined,
           ),
         serverChanged: (name) => Effect.sync(() => void calls.codeModeChanged.push(name)),
-        listed: () => new Map(),
       }),
     ),
     Layer.provide(
-      Layer.mock(McpClientOAuth.McpClientOAuth)({
+      makeMcpClientOAuthLayer({
         start: (server) =>
           options.oniCantSignIn || options.untrusted
             ? Effect.fail(
@@ -90,7 +256,7 @@ const harness = (options: {
       }),
     ),
     Layer.provide(
-      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      makeProjectionStoreLayer({
         getThreadShell: () =>
           Effect.succeed({ projectId: null, toolOverrides: undefined } as never),
         getThreadRecords: () =>
@@ -98,17 +264,20 @@ const harness = (options: {
       }),
     ),
     Layer.provide(
-      Layer.mock(ThreadManagementService.ThreadManagementService)({
-        getLiveThreadRecords: () =>
-          Effect.succeed({
-            providerThreads: [
-              { id: providerThreadId, providerSessionId, providerInstanceId: claude },
-            ],
-          } as never),
-      }),
+      Layer.succeed(
+        ThreadManagementService.ThreadManagementService,
+        makeThreadManagementService({
+          getLiveThreadRecords: () =>
+            Effect.succeed({
+              providerThreads: [
+                { id: providerThreadId, providerSessionId, providerInstanceId: claude },
+              ],
+            } as never),
+        }),
+      ),
     ),
     Layer.provide(
-      Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+      makeProviderSessionManagerLayer({
         get: () =>
           Effect.succeedSome({
             mcpSignIn: {
@@ -253,19 +422,23 @@ const toolsHarness = (
   const layer = McpSignIn.layer.pipe(
     Layer.provideMerge(McpProviderSessions.layer),
     Layer.provide(
-      Layer.mock(UpstreamMcpPool.UpstreamMcpPool)({
+      makeUpstreamMcpPoolLayer({
         serverChanged: (name) => Effect.sync(() => void calls.codeModeChanged.push(name)),
-        listed: () => new Map(),
       }),
     ),
     Layer.provide(
-      Layer.mock(McpSignInNotices.McpSignInNotices)({
-        announce: (_thread, server, requested) =>
-          Effect.sync(() => void calls.notices.push(`${server}${requested ? " (requested)" : ""}`)),
-      }),
+      Layer.succeed(
+        McpSignInNotices.McpSignInNotices,
+        McpSignInNotices.McpSignInNotices.of({
+          announce: (_thread, server, requested) =>
+            Effect.sync(
+              () => void calls.notices.push(`${server}${requested ? " (requested)" : ""}`),
+            ),
+        }),
+      ),
     ),
     Layer.provide(
-      Layer.mock(McpClientOAuth.McpClientOAuth)({
+      makeMcpClientOAuthLayer({
         // `old`'s token endpoint is down: its status can't be read, but the grant is kept.
         status: (server) =>
           Effect.succeed(
@@ -295,7 +468,7 @@ const toolsHarness = (
     ),
     Layer.provideMerge(settingsLayer),
     Layer.provide(
-      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      makeProjectionStoreLayer({
         getThreadShell: () =>
           Effect.succeed({
             projectId: options.threadProjectId ?? null,
@@ -315,8 +488,10 @@ const toolsHarness = (
           } as never),
       }),
     ),
-    Layer.provide(Layer.mock(ThreadManagementService.ThreadManagementService)({})),
-    Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+    Layer.provide(
+      Layer.succeed(ThreadManagementService.ThreadManagementService, makeThreadManagementService()),
+    ),
+    Layer.provide(makeProviderSessionManagerLayer()),
   );
   return {
     calls,

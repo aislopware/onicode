@@ -17,12 +17,15 @@ import type {
 import { approvesProvidersManageCard } from "@onicode/contracts";
 import { Atom } from "effect/reactivity";
 import { parseThreadKey, threadKey } from "./entities.ts";
-import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
+import {
+  getProjectionArrayReplacementIndex,
+  replaceProjectionArrayItem,
+} from "./orchestrationV2Projection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type ApprovalResponder = (
@@ -347,7 +350,7 @@ export interface ApprovalDetailRow {
 /** What a push hooks approval names: the branch, then each hook the push would run. */
 function pushHooksApprovalRows(
   pushHooks: ProviderApprovalPushHooks,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<ApprovalDetailRow> {
   return [
     { label: resolve(msg({ context: "field label" })`Branch`), code: pushHooks.branch },
@@ -363,7 +366,7 @@ function pushHooksApprovalRows(
 /** The push hooks an approval names: one push's, or each checkout's for a script's pushes. */
 export function approvalPushHooksRows(
   approval: Pick<ThreadPendingApproval, "pushHooks" | "pushHooksByCwd">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<ApprovalDetailRow> {
   if (approval.pushHooks) return pushHooksApprovalRows(approval.pushHooks, resolve);
   return Object.entries(approval.pushHooksByCwd ?? {})
@@ -389,7 +392,7 @@ export interface CodeModeCardNote {
 /** What a script runs with beyond its code: a background run. */
 export function codeModeCardNotes(
   card: CodeModeCard,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<CodeModeCardNote> {
   return card.background === true
     ? [
@@ -416,7 +419,7 @@ export const FULL_ACCESS_OVERRIDE_QUESTION = msg("Why am I being asked this?");
 
 export function fullAccessOverrideExplanation(
   override: ProviderApprovalFullAccessOverride,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return override === "ask_rule"
     ? resolve(
@@ -717,16 +720,29 @@ export function createQuestionHistoryProjector<
     const sameRequests = requests === previousRequests;
     if (rows === previousRows && sameRequests && previousResult) return previousResult;
     if (!sameRequests) byId = new Map(requests.map((request) => [request.id, request]));
-    // Nothing was overlaid and requests are unchanged, so only an exactly replaced row can differ.
+    // Re-project only the replaced row and pass the hint on, so streaming past an answered
+    // question does not rescan the timeline downstream.
     const replacedIndex =
-      sameRequests && previousRows !== undefined && previousResult === previousRows
+      sameRequests && previousRows !== undefined && previousResult !== undefined
         ? getProjectionArrayReplacementIndex(previousRows, rows)
         : undefined;
-    const unchanged =
-      replacedIndex !== undefined && projectRow(rows[replacedIndex]!) === rows[replacedIndex];
+    if (replacedIndex !== undefined) {
+      const row = rows[replacedIndex]!;
+      const nextRow = projectRow(row);
+      const result =
+        nextRow === previousResult![replacedIndex]
+          ? previousResult!
+          : previousResult === previousRows && nextRow === row
+            ? rows
+            : replaceProjectionArrayItem(previousResult!, replacedIndex, nextRow);
+      previousRows = rows;
+      previousRequests = requests;
+      previousResult = result;
+      return result;
+    }
     previousRows = rows;
     previousRequests = requests;
-    previousResult = unchanged ? rows : projectRows(rows);
+    previousResult = projectRows(rows);
     return previousResult;
   };
 }

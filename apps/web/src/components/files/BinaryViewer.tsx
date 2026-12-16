@@ -9,6 +9,7 @@ import { flushSync } from "react-dom";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 
 import {
   Select,
@@ -283,6 +284,7 @@ export default function BinaryViewer(props: {
         link: directory ? undefined : item.link,
       });
   }
+  const heading = selectedPath ?? (folder || archive?.volume || gt`Archive contents`);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {archive ? (
@@ -316,8 +318,8 @@ export default function BinaryViewer(props: {
           >
             <ChevronLeftIcon className="size-3.5" />
           </FileSurfaceAction>
-          <span className="min-w-0 flex-1 truncate">
-            {selectedPath ?? (folder || archive.volume || gt`Archive contents`)}
+          <span className="min-w-0 flex-1 truncate" dir={textDirection(heading)}>
+            {heading}
           </span>
           <span className="shrink-0 text-muted-foreground">
             {entriesLabel(archive.entries.length, gt, locale)}
@@ -475,7 +477,12 @@ export default function BinaryViewer(props: {
                       ) : (
                         <FileIcon className="size-4 shrink-0 text-muted-foreground" />
                       )}
-                      <span className="truncate">{item.path.slice(folder.length)}</span>
+                      <span
+                        className="truncate"
+                        dir={textDirection(item.path.slice(folder.length))}
+                      >
+                        {item.path.slice(folder.length)}
+                      </span>
                       {item.link ? (
                         <span className="min-w-0 shrink-[4] truncate text-muted-foreground">
                           → {item.link}

@@ -1,9 +1,8 @@
 import type { DesktopBridge } from "@onicode/contracts";
-import { msg, T } from "gt-react";
+import { type M, getMessages, msg, T } from "gt-react";
 import { ArrowDownToLineIcon, ArrowRightIcon } from "~/icons";
 
 import { getDesktopUpdateReleaseUrl } from "./desktopUpdate.logic";
-import { m } from "../i18n/messages";
 import { toastManager } from "./ui/toast";
 
 type DesktopUpdateShell = Pick<DesktopBridge, "openExternal">;
@@ -15,7 +14,10 @@ export async function openDesktopUpdateReleaseNotes(
   try {
     if (shell && (await shell.openExternal(releaseUrl))) return;
   } catch {}
-  toastManager.add({ type: "error", title: m(msg("Unable to open release notes")) });
+  toastManager.add({
+    type: "error",
+    title: (await getMessages())(msg("Unable to open release notes")),
+  });
 }
 
 function ReleaseNotesLink({
@@ -52,6 +54,7 @@ export function showDesktopUpdatePrompt({
   actionLabel,
   onAction,
   onDismiss,
+  m,
 }: {
   readonly shell: DesktopUpdateShell | undefined;
   readonly version: string;
@@ -60,6 +63,7 @@ export function showDesktopUpdatePrompt({
   readonly actionLabel: string;
   readonly onAction: () => void;
   readonly onDismiss: () => void;
+  readonly m: M;
 }): () => void {
   const releaseUrl = getDesktopUpdateReleaseUrl(version);
   let dismissed = true;

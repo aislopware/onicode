@@ -1128,12 +1128,6 @@ export const ServerEventLoopStall = Schema.Struct({
 });
 export type ServerEventLoopStall = typeof ServerEventLoopStall.Type;
 
-/** The boolean `ONICODE_FEATURE_FLAGS` a server started with. Unset flags are off. */
-export const ServerFeatureFlags = Schema.Struct({
-  tanstackSource: Schema.optionalKey(Schema.Boolean),
-});
-export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
-
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
@@ -1141,6 +1135,8 @@ export const ServerConfig = Schema.Struct({
   cwd: NonBlankString,
   /** The machine's own name, which file URIs from its shells may carry. Older servers omit it. */
   hostname: Schema.optionalKey(Schema.String),
+  /** The server user's home folder, which `~/` file links name. Older servers omit it. */
+  homeDirectory: Schema.optionalKey(Schema.String),
   keybindingsConfigPath: TrimmedNonEmptyString,
   keybindings: ResolvedKeybindingsConfig,
   issues: ServerConfigIssues,
@@ -1157,7 +1153,6 @@ export const ServerConfig = Schema.Struct({
   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
   /** Serves `filesystem.findDirectories`; set only when zoxide runs on the host. */
   findDirectories: Schema.optionalKey(Schema.Boolean),
-  featureFlags: Schema.optionalKey(ServerFeatureFlags),
   /** Server supports zero-exposure broker leases, deferred Morning Digest, and Overnight Passes. */
   secretLeases: Schema.optionalKey(Schema.Boolean),
   secretBroker: Schema.optionalKey(Schema.Boolean),

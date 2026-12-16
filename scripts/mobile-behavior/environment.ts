@@ -9,6 +9,8 @@ import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
+  CLIENT_VERSION_HEADER,
+  CLIENT_VERSION_QUERY_PARAM,
   CommandId,
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
@@ -34,6 +36,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
+
+import serverPackageJson from "../../apps/server/package.json" with { type: "json" };
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
 export const EVAL_INSTANCE = ProviderInstanceId.make("evalbot");
@@ -231,6 +235,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
           ORCHESTRATION_PROTOCOL_HEADER,
           String(ORCHESTRATION_PROTOCOL_VERSION),
         ),
+        HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, serverPackageJson.version),
       ),
     ),
     HttpClient.filterStatusOk,
@@ -262,7 +267,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   });
   const projectId = yield* createProject("acme-app", workspace);
   const ticket = yield* http
-    .execute(HttpClientRequest.post(`${origin}/api/auth/websocket-ticket`))
+    .execute(HttpClientRequest.post(`${origin}/api/auth/websocket-ticket/rpc`))
     .pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ ticket: Schema.String }))),
     );
@@ -271,7 +276,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     RpcClient.layerProtocolSocket().pipe(
       Layer.provide(
         Socket.layerWebSocket(
-          `${origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket.ticket)}`,
+          `${origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_VERSION_QUERY_PARAM}=${encodeURIComponent(serverPackageJson.version)}&wsTicket=${encodeURIComponent(ticket.ticket)}`,
         ),
       ),
       Layer.provide(RpcSerialization.layerJson),

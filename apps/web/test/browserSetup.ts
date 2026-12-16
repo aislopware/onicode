@@ -2,8 +2,6 @@ import { beforeEach } from "vite-plus/test";
 import { cdp, commands, page, server } from "vite-plus/test/browser";
 
 import { resetBufferedToasts } from "../src/components/ui/toastBufferReset";
-import { initializeI18n } from "../src/i18n/initializeI18n";
-
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
     /** Defined in vite.config.ts. Moves Playwright's mouse off the page. */
@@ -53,4 +51,4 @@ beforeEach(async () => {
 });
 
 // The app initializes GT at startup; components using its hooks need the same here.
-initializeI18n();
+await import("../src/i18n/initializeI18n");

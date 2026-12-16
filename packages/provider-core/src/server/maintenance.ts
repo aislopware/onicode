@@ -27,6 +27,8 @@ export interface ProviderMaintenanceCapabilities {
   readonly compareVersions?: (current: string, latest: string) => number;
   /** Resolved executable path for advisories when no update command is proven. */
   readonly installPath?: string;
+  /** Names the installation the launched command runs, alike across Onicode servers and versions. */
+  readonly commandPath?: string;
   /** Displayed for manual updates; never executed by Onicode. */
   readonly manualCommand?: string;
   /** Updates a runtime Onicode installed itself, used when there is no `update` command. */

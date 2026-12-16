@@ -6,9 +6,9 @@ import instinctLogo from "./logos/instinct.png";
 import museLogo from "./logos/muse.png";
 import openClawLogo from "./logos/openclaw.png";
 import pokeLogo from "./logos/poke.png";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import { type MessageResolver } from "~/i18n/messages";
 import { ClaudeAI, type Icon, OpenAI } from "../Icons";
 
 /** How the Connect step hands Onicode's MCP URL to an app. Every `link` is https. */
@@ -220,7 +220,7 @@ export const OTHER_MCP_APP_STEPS = [msg("Add a remote MCP server with OAuth.")] 
  * The primary button for `app`: its label, the https page it opens, and what it copies first.
  * Null for apps set up with commands.
  */
-export function mcpHandoffAction(app: McpApp, mcpUrl: string, resolve: MessageResolver = m) {
+export function mcpHandoffAction(app: McpApp, mcpUrl: string, resolve: MessageResolver = mSource) {
   const { handoff } = app;
   switch (handoff.kind) {
     case "open":

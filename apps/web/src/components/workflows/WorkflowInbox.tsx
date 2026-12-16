@@ -26,7 +26,7 @@ import {
   WorkflowRequestError,
   type WorkflowStep,
 } from "@onicode/contracts";
-import { part, plural, T, useGT, Var } from "gt-react";
+import { useMessages, part, plural, T, useGT, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -1623,12 +1623,13 @@ function RunPhase({ node, nowMs }: { readonly node: WorkflowRunNode; readonly no
 }
 
 function RowAge({ value, nowMs }: { readonly value: string | null; readonly nowMs: number }) {
+  const m = useMessages();
   return (
     <span
       data-row-age
       className="w-16 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums"
     >
-      {value === null ? null : formatRelativeTimeLabel(value, nowMs)}
+      {value === null ? null : formatRelativeTimeLabel(value, nowMs, m)}
     </span>
   );
 }

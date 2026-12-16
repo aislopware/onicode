@@ -31,9 +31,9 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { AcpProviderCapabilitiesV2 } from "@onicode/provider-acp/server/adapter";
-import { CLAUDE_PROVIDER, ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { AcpProviderCapabilities } from "@onicode/provider-acp/server/adapter";
+import { CLAUDE_PROVIDER, ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -51,8 +51,8 @@ const claudeModel: ModelSelection = { instanceId: claudeInstanceId, model: "clau
 
 interface CapturedTurn {
   readonly driver: ProviderDriverKind;
-  readonly runId: ProviderAdapter.ProviderAdapterV2TurnInput["runId"];
-  readonly attemptId: ProviderAdapter.ProviderAdapterV2TurnInput["attemptId"];
+  readonly runId: ProviderAdapter.ProviderAdapterTurnInput["runId"];
+  readonly attemptId: ProviderAdapter.ProviderAdapterTurnInput["attemptId"];
   readonly runOrdinal: number;
   readonly providerTurnOrdinal: number;
   readonly providerThreadId: ProviderThreadId;
@@ -60,7 +60,7 @@ interface CapturedTurn {
   readonly nativeThreadHasTurns: boolean | undefined;
   readonly messageId: MessageId;
   readonly text: string;
-  readonly creationSource: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["creationSource"];
+  readonly creationSource: ProviderAdapter.ProviderAdapterTurnInput["message"]["creationSource"];
 }
 
 /**
@@ -81,8 +81,8 @@ function makeAutoTestAdapter(input: {
     readonly release: Deferred.Deferred<void>;
   };
   readonly autoCompleteTurns?: boolean;
-  readonly eventsQueueRef?: Ref.Ref<Queue.Queue<ProviderAdapter.ProviderAdapterV2Event> | null>;
-}): ProviderAdapter.ProviderAdapterV2["Service"] {
+  readonly eventsQueueRef?: Ref.Ref<Queue.Queue<ProviderAdapter.ProviderAdapterEvent> | null>;
+}): ProviderAdapter.ProviderAdapter["Service"] {
   const autoComplete = input.autoCompleteTurns ?? true;
   const rollbackMode = input.rollbackMode ?? "replaces_native_thread";
   const nextNativeId = (threadId: ThreadId) =>
@@ -101,7 +101,7 @@ function makeAutoTestAdapter(input: {
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: Effect.fn("OnicodeRegressions.openSession")(function* (session) {
       const now = yield* DateTime.now;
-      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
       if (input.eventsQueueRef !== undefined) {
         yield* Ref.set(input.eventsQueueRef, events);
       }
@@ -269,7 +269,7 @@ function makeAutoTestAdapter(input: {
 
 function makeHarnessLayer(input: {
   readonly name: string;
-  readonly adapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
+  readonly adapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>;
   readonly runEffectWorker?: boolean;
   readonly continuationRequests?: ProviderReplayHarness.ProviderReplayLayerOptions["continuationRequests"];
 }) {
@@ -310,7 +310,7 @@ describe("Regressions: Onicode real-store & harness", () => {
             makeAutoTestAdapter({
               instanceId: codexInstanceId,
               driver: codexDriver,
-              capabilities: CodexProviderCapabilitiesV2,
+              capabilities: CodexProviderCapabilities,
               capturedTurns,
             }),
           ],
@@ -595,7 +595,7 @@ describe("Regressions: Onicode real-store & harness", () => {
             makeAutoTestAdapter({
               instanceId: codexInstanceId,
               driver: codexDriver,
-              capabilities: CodexProviderCapabilitiesV2,
+              capabilities: CodexProviderCapabilities,
               capturedTurns,
             }),
           ],
@@ -767,7 +767,7 @@ describe("Regressions: Onicode real-store & harness", () => {
             makeAutoTestAdapter({
               instanceId: codexInstanceId,
               driver: codexDriver,
-              capabilities: CodexProviderCapabilitiesV2,
+              capabilities: CodexProviderCapabilities,
               capturedTurns,
             }),
           ],
@@ -979,14 +979,14 @@ describe("Regressions: Onicode real-store & harness", () => {
       Effect.gen(function* () {
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const eventsQueueRef =
-          yield* Ref.make<Queue.Queue<ProviderAdapter.ProviderAdapterV2Event> | null>(null);
+          yield* Ref.make<Queue.Queue<ProviderAdapter.ProviderAdapterEvent> | null>(null);
         const layer = makeHarnessLayer({
           name: `send-now-before-capture-${scenario.replace(/\s+/g, "-")}`,
           adapters: [
             makeAutoTestAdapter({
               instanceId: codexInstanceId,
               driver: codexDriver,
-              capabilities: CodexProviderCapabilitiesV2,
+              capabilities: CodexProviderCapabilities,
               capturedTurns,
               autoCompleteTurns: false,
               eventsQueueRef,
@@ -1166,7 +1166,7 @@ describe("Regressions: Onicode real-store & harness", () => {
             makeAutoTestAdapter({
               instanceId: codexInstanceId,
               driver: codexDriver,
-              capabilities: CodexProviderCapabilitiesV2,
+              capabilities: CodexProviderCapabilities,
               capturedTurns,
               autoCompleteTurns: false,
             }),
@@ -1408,7 +1408,7 @@ describe("Regressions: Onicode real-store & harness", () => {
             makeAutoTestAdapter({
               instanceId: codexInstanceId,
               driver: codexDriver,
-              capabilities: CodexProviderCapabilitiesV2,
+              capabilities: CodexProviderCapabilities,
               capturedTurns,
               autoCompleteTurns: false,
             }),
@@ -1651,8 +1651,8 @@ describe("Regressions: Onicode real-store & harness", () => {
               // ACP cannot truncate, so its rollback swaps in an empty session.
               capabilities:
                 scenario === "edit-imported-first-turn"
-                  ? AcpProviderCapabilitiesV2
-                  : ClaudeProviderCapabilitiesV2,
+                  ? AcpProviderCapabilities
+                  : ClaudeProviderCapabilities,
               capturedTurns,
               nativeThreadGeneration: generation,
               ...(racesRollback ? { holdRollback } : {}),
@@ -1662,7 +1662,7 @@ describe("Regressions: Onicode real-store & harness", () => {
             makeAutoTestAdapter({
               instanceId: codexInstanceId,
               driver: codexDriver,
-              capabilities: CodexProviderCapabilitiesV2,
+              capabilities: CodexProviderCapabilities,
               capturedTurns,
             }),
           ],
@@ -1925,7 +1925,7 @@ describe("Regressions: Onicode real-store & harness", () => {
             makeAutoTestAdapter({
               instanceId: claudeInstanceId,
               driver: CLAUDE_PROVIDER,
-              capabilities: ClaudeProviderCapabilitiesV2,
+              capabilities: ClaudeProviderCapabilities,
               capturedTurns,
               failResumeOnce,
               nativeThreadGeneration: generation,

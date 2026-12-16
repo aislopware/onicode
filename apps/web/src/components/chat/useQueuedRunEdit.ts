@@ -1,11 +1,10 @@
-import { msg } from "gt-react";
+import { getMessages, useMessages, msg } from "gt-react";
 import { trimMessageText } from "@onicode/shared/model";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunEditStore,
@@ -156,23 +155,28 @@ async function submitQueuedRunEdit(input: {
   readonly editQueuedRun: ReturnType<typeof useEditQueuedRunCommand>;
   readonly draftChanged: () => boolean;
 }): Promise<string | null> {
+  const m = await getMessages();
   const { environmentId, draftTarget, editing, content } = input;
   const editText = trimMessageText(content.prompt);
   const newAttachments = [...content.images, ...content.files];
   const uploadFiles = async (files: ReadonlyArray<ComposerFileAttachment>) => {
+    const m = await getMessages();
     const validateFiles = () => {
       const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId) ?? null;
-      const reason = fileAttachmentCapabilityBlockReason({
-        files,
-        environmentId,
-        uploadsByImageId: useAttachmentUploadStore.getState().uploadsByImageId,
-        attachmentUploadsCapabilityKnown: config !== null,
-        supportsAttachmentUploads: config !== null,
-        maxFileAttachmentBytes: environmentFileAttachmentBytes(
-          config,
-          readPreparedConnection(environmentId),
-        ),
-      });
+      const reason = fileAttachmentCapabilityBlockReason(
+        {
+          files,
+          environmentId,
+          uploadsByImageId: useAttachmentUploadStore.getState().uploadsByImageId,
+          attachmentUploadsCapabilityKnown: config !== null,
+          supportsAttachmentUploads: config !== null,
+          maxFileAttachmentBytes: environmentFileAttachmentBytes(
+            config,
+            readPreparedConnection(environmentId),
+          ),
+        },
+        m,
+      );
       if (reason !== null) throw new Error(reason);
     };
     validateFiles();
@@ -181,7 +185,8 @@ async function submitQueuedRunEdit(input: {
     await refreshExpiredAttachmentUploads({ environmentId, images: files, draftTarget });
     validateFiles();
     const uploaded = getUploadedAttachments({ environmentId, images: files });
-    if (uploaded === null) throw new Error(m(msg("Retry or remove failed uploads before saving.")));
+    if (uploaded === null)
+      throw new Error((await getMessages())(msg("Retry or remove failed uploads before saving.")));
     return uploaded;
   };
   try {
@@ -260,6 +265,7 @@ export function useQueuedRunEdit(input: {
   readonly composerRef: RefObject<ChatComposerHandle | null>;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
 }) {
+  const m = useMessages();
   const {
     environmentId,
     routeThreadRef,

@@ -6,9 +6,9 @@ import {
 } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { msg, plural, part } from "gt-react";
+import { mSource, msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 const parseFarmDeviceHostDraft = Schema.decodeUnknownOption(FarmDeviceHostConfig);
 
@@ -40,7 +40,7 @@ export function updateFarmDeviceHosts(
 /** Why the shared fields keep a draft from saving, or null; tokens are checked per environment. */
 export function farmDeviceHostProblem(
   host: FarmDeviceHostConfigType,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const normalized = { ...host, hubUrl: host.hubUrl.trim().replace(/\/+$/, ""), token: "" };
   if (Option.isSome(parseFarmDeviceHostDraft(normalized))) return null;
@@ -52,7 +52,10 @@ export function farmDeviceHostProblem(
     : resolve(msg("Keep the limits within the ranges shown."));
 }
 
-export function farmLeaseLimits(host: FarmDeviceHostConfigType, resolve: MessageResolver = m) {
+export function farmLeaseLimits(
+  host: FarmDeviceHostConfigType,
+  resolve: MessageResolver = mSource,
+) {
   return resolve(
     msg`${plural(
       { count: host.maxLeases },
@@ -84,7 +87,7 @@ export function planFarmDeviceHostSave(
   environments: ReadonlyArray<FarmHostEnvironment>,
   draft: FarmDeviceHostConfigType,
   tokens: ReadonlyMap<EnvironmentId, FarmTokenEntry>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ):
   | { readonly problem: string }
   | {

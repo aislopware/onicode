@@ -12,7 +12,7 @@ import type { MemorySaved } from "@onicode/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -86,7 +86,7 @@ export function createMemoryEnvironmentAtoms<R, E>(
   };
 }
 
-export function memoryNoteTypeLabel(type: MemoryNoteType, resolve: M = mFallback): string {
+export function memoryNoteTypeLabel(type: MemoryNoteType, resolve: M = mSource): string {
   switch (type) {
     case "user":
       return resolve(msg("About you"));
@@ -100,7 +100,7 @@ export function memoryNoteTypeLabel(type: MemoryNoteType, resolve: M = mFallback
 }
 
 /** Who wrote a note: an agent, you, or an import from a provider's own memory. */
-export function memoryWriterLabel(writer: MemoryNoteWriter, resolve: M = mFallback): string {
+export function memoryWriterLabel(writer: MemoryNoteWriter, resolve: M = mSource): string {
   switch (writer) {
     case "agent":
       return resolve(msg("Saved by an agent"));
@@ -116,7 +116,7 @@ export function memoryWriterLabel(writer: MemoryNoteWriter, resolve: M = mFallba
 /** A scope's heading: the repository's name, or the notes every project shares. */
 export function memoryScopeLabel(
   scope: { readonly scope: string; readonly label: string },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   return scope.scope === "global" ? resolve(msg("All projects")) : scope.label;
 }
@@ -322,7 +322,7 @@ export interface MemorySearchNoteHit {
 export function searchMemoryScopes(
   scopes: ReadonlyArray<MemoryScopeSummary>,
   rawQuery: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   options?: { readonly includeEmptyActive?: boolean },
 ): {
   readonly scopes: ReadonlyArray<MemoryScopeStats>;
@@ -403,7 +403,7 @@ export function memoryConsolidationProjectId(
 }
 
 /** The transcript chip for a row that saved notes. */
-export function memorySavedLabel(count: number, resolve: M = mFallback, globalCount = 0): string {
+export function memorySavedLabel(count: number, resolve: M = mSource, globalCount = 0): string {
   if (count > 0 && globalCount > 0) {
     if (globalCount >= count) {
       return resolve(

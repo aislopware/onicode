@@ -8,18 +8,6 @@
   "0d4569fb5cff90e0": "Verificando se há uma versão mais recente…",
   "be924a534cb8ecc5": ["A versão ", ["version"], " está disponível. Ela pode conter uma correção."],
   "72dea87608e4858d": ["Atualizar para ", ["version"]],
-  "970177486355d2bb": [
-    "Baixando ",
-    ["version"],
-    ". O Onicode reinicia quando o download terminar."
-  ],
-  "f3d14c5d0a733228": [
-    "Baixando ",
-    ["version"],
-    " (",
-    ["percent"],
-    "%). O Onicode reinicia quando o download terminar."
-  ],
   "542df728e6d87def": "Confira se há atualizações na página de versões.",
   "c53bda742e62e95f": "Abrir versões",
   "c81302b093142747": "A política gerenciada da sua organização impediu o Onicode de iniciar. Envie os detalhes abaixo para o administrador de TI.",
@@ -129,6 +117,8 @@
   "f761e2921bd88c18": "O Onicode reinicia para instalá-la. Suas threads e rascunhos ficam salvos.",
   "2a756fa33474e953": "Reiniciar",
   "e821adbeb7085e2f": "Depois",
+  "048f1619c9b7a71d": "Falha na atualização",
+  "e6a21f05761b4e50": "Não foi possível instalar a atualização.",
   "ff98238d55935e08": "Falha ao verificar atualizações",
   "fd5639b545281ae6": "Não foi possível verificar atualizações.",
   "1f5f812f6dfbddce": "Ocorreu um erro desconhecido. Tente novamente mais tarde.",
@@ -204,5 +194,7 @@
   "c38ec1ad5100c82e": "Atualização manual necessária",
   "48a865d025f0e2fe": ["O Onicode ", ["version"], " está disponível."],
   "50423d47fe8e463f": "Esta cópia não pode instalar atualizações. Execute o AppImage diretamente ou instale o pacote .deb no Ubuntu ou Debian.",
-  "9836bb67559ddebc": "Abrir página de downloads"
+  "9836bb67559ddebc": "Abrir página de downloads",
+  "6c20f0e321c37953": ["Baixando ", ["version"], "."],
+  "c94fd55a1205c79a": ["Baixando ", ["version"], " (", ["percent"], "%)."]
 }

@@ -123,9 +123,13 @@ export const WorkGroupSection = memo(function WorkGroupSection({
 
 function WorkingTimer({ createdAt }: { createdAt: string }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
+  const m = useMessages();
   return (
     <span
-      ref={tickTextContent(() => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId), true)}
+      ref={tickTextContent(
+        () => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId, m),
+        true,
+      )}
       className="tabular-nums"
     />
   );
@@ -770,7 +774,7 @@ export function LiveWorkEntryTimelineRow({
       <div className="flex min-h-6 min-w-0 items-center gap-1">
         <LiveActivityRow
           label={headerLabel}
-          iconName={livePresentation?.icon ?? workEntryIconName(entry)}
+          iconName={livePresentation?.icon ?? workEntryIconName(entry, m)}
           toolIcon={entry.toolIcon ?? entry.toolSource?.icon ?? serverIcon}
           failed={failed}
           active={row.active}

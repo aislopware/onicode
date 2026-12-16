@@ -17,7 +17,6 @@ import { expect } from "vite-plus/test";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import { processProbeSource } from "../testUtils/processProbe.ts";
 import {
   SYNTHETIC_CLAUDE_CAPABLE_MODEL,
   SYNTHETIC_CLAUDE_COLLIDING_ALIAS,
@@ -38,7 +37,7 @@ const layerClaudeTextGenerationTest = ServerConfig.ServerConfig.layerTest(proces
 // The stub behaviour lives in Node so the same implementation runs on Windows,
 // where a shebang file is not executable and would fall through to the real
 // Claude CLI on PATH; `writeFakeCli` picks the launcher shape per host.
-function makeFakeClaudeBinary(dir: string, lifecyclePort?: number) {
+function makeFakeClaudeBinary(dir: string) {
   return Effect.gen(function* () {
     const path = yield* Path.Path;
     const fs = yield* FileSystem.FileSystem;
@@ -52,10 +51,7 @@ function makeFakeClaudeBinary(dir: string, lifecyclePort?: number) {
       directory: binDir,
       name: "claude",
       platform,
-      source:
-        lifecyclePort === undefined
-          ? source
-          : `process.on("SIGTERM", () => {}); ${processProbeSource(lifecyclePort)}`,
+      source,
     });
     return binDir;
   });
@@ -65,7 +61,6 @@ function withFakeClaudeEnv<A, E, R>(
   input: {
     output: string;
     rejectsNoSessionPersistence?: boolean;
-    lifecyclePort?: number;
     exitCode?: number;
     stderr?: string;
     argsMustContain?: string;
@@ -89,7 +84,7 @@ function withFakeClaudeEnv<A, E, R>(
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "onicode-claude-text-" });
-    const binDir = yield* makeFakeClaudeBinary(tempDir, input.lifecyclePort);
+    const binDir = yield* makeFakeClaudeBinary(tempDir);
     const pathDelimiter = (yield* HostProcess.isWindows) ? ";" : ":";
     const hostEnv = yield* HostProcess.Environment;
     const fakeClaudeEnv: Record<string, string | undefined> = {
@@ -993,7 +988,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
         const error = yield* Effect.flip(
           textGeneration.generateThreadTitle({
             cwd: process.cwd(),
-            message: "Name this thread",
+            message: "Refresh ev-stg APP ASG instances",
             modelSelection: {
               instanceId: ProviderInstanceId.make("claudeAgent"),
               model: SYNTHETIC_CLAUDE_STANDARD_MODEL,

@@ -5,6 +5,7 @@ import {
   type RemoteDesktopViewerStatus,
 } from "@onicode/client-runtime/remote-desktop/viewer";
 import type { EnvironmentId } from "@onicode/contracts";
+import { getMessages } from "gt-react";
 import { useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -37,7 +38,8 @@ export function RemoteDesktopView(props: {
   }>({ status: "connecting", detail: null });
   const signal = useStableCallback(async (offer: string) => {
     const result = await connect({ environmentId, input: { displayId, offer } });
-    if (result._tag === "Failure") throw new Error(formatEnvironmentQueryError(result.cause));
+    if (result._tag === "Failure")
+      throw new Error(formatEnvironmentQueryError(result.cause, await getMessages()));
     return result.value.answer;
   });
   const reportStats = useStableCallback((stats: RemoteDesktopViewerStats | null) =>

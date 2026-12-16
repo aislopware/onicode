@@ -1,5 +1,8 @@
 import type { ToolActivityIcon, ToolActivitySource } from "@onicode/contracts";
-import { resolveOniMcpToolDefinition } from "@onicode/shared/oniMcpToolPresentation";
+import {
+  isOniMcpServerName,
+  resolveOniMcpToolDefinition,
+} from "@onicode/shared/oniMcpToolPresentation";
 import { COMPUTER_USE_TOOL_SOURCE } from "@onicode/shared/toolActivity";
 
 import { COMPUTER_MCP_SERVER_NAME } from "./mcpSession.ts";
@@ -50,7 +53,8 @@ export function mcpToolPresentation(input: {
   const title =
     normalizeMcpText(input.title) ??
     (server && tool ? normalizeMcpText(tool.replace(/[_-]+/gu, " ")) : undefined);
-  if (!server) return title ? { title } : {};
+  // Onicode's own tools are never a third-party integration, even ones the summary registry lacks.
+  if (!server || isOniMcpServerName(server)) return title ? { title } : {};
   const driver = input.ownServers.includes(server.toLowerCase()) ? server.toLowerCase() : undefined;
   if (driver === COMPUTER_MCP_SERVER_NAME) {
     return { ...(title ? { title } : {}), toolSource: COMPUTER_USE_TOOL_SOURCE };

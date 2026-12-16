@@ -1,8 +1,9 @@
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@onicode/contracts";
 import { expandAssistantCitationsForProvider } from "@onicode/shared/assistantCitations";
-import { msg, plural, part } from "gt-react";
+import { mSource, msg, plural, part } from "gt-react";
 
-import { getFormattingLocale, m, type MessageResolver } from "../../i18n/messages";
+import { getFormattingLocale } from "../../i18n/runtime";
+import type { MessageResolver } from "../../i18n/messages";
 
 type ComposerSubmitEvent = { preventDefault: () => void };
 
@@ -14,7 +15,7 @@ type ComposerSubmissionInput = {
 
 export function getComposerPromptLengthValidationMessage(
   prompt: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   locale: string | undefined = getFormattingLocale(),
 ): string | null {
   const normalizedPrompt = prompt.trim();
@@ -38,7 +39,7 @@ export function getComposerPromptLengthValidationMessage(
 
 export function getComposerSubmissionValidationMessage(
   options: ComposerSubmissionInput,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   return options.submissionTarget === "provider-turn"
     ? getComposerPromptLengthValidationMessage(options.providerInput ?? options.prompt, resolve)
@@ -61,11 +62,12 @@ export function isComposerSubmissionBlocked(input: {
 
 export function submitComposerDraft(
   options: ComposerSubmissionInput & {
+    resolve?: MessageResolver;
     event: ComposerSubmitEvent | undefined;
     onSend: (event?: ComposerSubmitEvent) => boolean | void;
   },
 ): { validationMessage: string | null; didDispatch: boolean } {
-  const validationMessage = getComposerSubmissionValidationMessage(options);
+  const validationMessage = getComposerSubmissionValidationMessage(options, options.resolve);
   if (validationMessage) {
     options.event?.preventDefault();
     return { validationMessage, didDispatch: false };

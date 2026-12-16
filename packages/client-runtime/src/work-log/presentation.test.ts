@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
-import { mFallback, type M } from "gt-i18n";
+import { mSource, type M } from "gt-i18n";
 import {
   ONICODE_MCP_TOOL_NAMES,
   resolveOniMcpToolDefinition,
@@ -10,6 +10,7 @@ import {
 import { compactDynamicToolOutput, runCodeItemOutput } from "@onicode/shared/toolOutput";
 
 import {
+  contextCompactionTokenCounts,
   liveThoughtLine,
   liveThoughtSteps,
   resolveWorkEntryToolPresentation,
@@ -24,6 +25,17 @@ import {
   workEntryViewedImagePath,
 } from "./presentation.js";
 import { oniToolSentence } from "./oniToolSentences.ts";
+
+describe("contextCompactionTokenCounts", () => {
+  it("formats both counts in the given locale", () => {
+    expect(
+      contextCompactionTokenCounts(
+        { status: "completed", beforeTokenCount: 45_600, afterTokenCount: 12_500 },
+        "de",
+      ),
+    ).toEqual({ before: "45,6K", after: "12,5K" });
+  });
+});
 
 describe("liveThoughtLine", () => {
   it.each([
@@ -294,9 +306,9 @@ describe("threadReadStatus", () => {
     },
   });
   const sentence = (entry: WorkLogPresentationEntry) => {
-    const label = resolveWorkEntryToolPresentation(entry, undefined, mFallback)?.displayName ?? "";
-    const status = threadReadStatus(label, entry, mFallback);
-    return status && threadReadSentence(status, "T", mFallback);
+    const label = resolveWorkEntryToolPresentation(entry, undefined, mSource)?.displayName ?? "";
+    const status = threadReadStatus(label, entry, mSource);
+    return status && threadReadSentence(status, "T", mSource);
   };
 
   it("words the row by the read's state", () => {
@@ -530,7 +542,7 @@ describe("summarizeToolGroup follow-on clauses", () => {
   const resolveWith =
     (catalog: Record<string, string>): M =>
     (message, options) => {
-      const english = mFallback(message, options);
+      const english = mSource(message, options);
       return (catalog[String(english)] ?? english) as typeof english;
     };
   const resolve = resolveWith(german);
@@ -801,7 +813,7 @@ describe("resolveWorkEntryToolPresentation for run_code PR outcomes", () => {
     };
   };
 
-  const resolve: M = (value) => mFallback(value);
+  const resolve: M = (value) => mSource(value);
 
   it("applies PR create, close, reopen, and auto-merge outcomes from recorded effects", () => {
     const existingPr = makeRunCodeEntry({

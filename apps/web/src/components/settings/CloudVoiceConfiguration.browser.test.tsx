@@ -28,7 +28,6 @@ vi.mock("../../state/environments", async (importOriginal) => {
           label: "Laptop",
           connection: { phase: "available" },
           serverConfig: {
-            featureFlags: {},
             settings: {},
             environment: {
               platform: { os: "linux", arch: "x64" },

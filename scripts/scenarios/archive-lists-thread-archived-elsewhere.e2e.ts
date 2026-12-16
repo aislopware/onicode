@@ -3,11 +3,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { HttpClient, HttpClientRequest } from "effect/http";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
 import { ScenarioError } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./onicode.ts";
+import { makeState, runPromise, ScenarioHttpClientLayer, test, WEB } from "./onicode.ts";
 
 const SettingsJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const decodeSettings = Schema.decodeEffect(SettingsJson);
@@ -88,7 +88,7 @@ const archiveOverMcp = Effect.fn("scenario.archiveOverMcp")(function* (
   if (result.includes('"isError":true')) {
     return yield* new ScenarioError({ message: `Archive failed: ${result}` });
   }
-}, Effect.provide(FetchHttpClient.layer));
+}, Effect.provide(ScenarioHttpClientLayer));
 
 test(
   "Settings Archived lists a thread archived elsewhere while it is open",

@@ -6,7 +6,7 @@ import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { msg } from "gt-react";
 
-import { m } from "../i18n/messages";
+import { markedTextEnglish, type MarkedText } from "@onicode/client-runtime/errors";
 
 type DesktopCliCommandBridge = DesktopBridge["cliCommand"];
 
@@ -15,10 +15,10 @@ class DesktopCliCommandUnavailableError extends Schema.TaggedError<DesktopCliCom
   {},
 ) {
   override get message(): string {
-    return m(msg("The onicode command is unavailable."));
+    return markedTextEnglish(this.i18nMessage);
   }
 
-  get i18nMessage(): ReadonlyArray<string> {
+  get i18nMessage(): MarkedText {
     return [msg("The onicode command is unavailable.")];
   }
 }
@@ -28,10 +28,10 @@ class DesktopCliCommandLoadError extends Schema.TaggedError<DesktopCliCommandLoa
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return m(msg("Failed to load the onicode command state."));
+    return markedTextEnglish(this.i18nMessage);
   }
 
-  get i18nMessage(): ReadonlyArray<string> {
+  get i18nMessage(): MarkedText {
     return [msg("Failed to load the onicode command state.")];
   }
 }
