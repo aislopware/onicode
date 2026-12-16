@@ -494,12 +494,40 @@ function PoolWindowRow({
                 {index + 1}
               </Text>
             </View>
-            <Text
-              numberOfLines={1}
-              className="min-w-0 flex-1 text-sm font-oni-medium text-foreground"
-            >
-              {accountName(account, m)}
-            </Text>
+            <View className="min-w-0 flex-1">
+              <View className="flex-row items-center gap-1.5">
+                <Text
+                  numberOfLines={1}
+                  className="min-w-0 shrink text-sm font-oni-medium text-foreground"
+                >
+                  {accountName(account, m)}
+                </Text>
+                {account.poolTier === "burn_first" ? (
+                  <Text className="text-2xs font-oni-medium text-warning-foreground">
+                    <T>Burn First</T>
+                  </Text>
+                ) : account.poolTier === "reserve" ? (
+                  <Text className="text-2xs text-foreground-muted">
+                    <T>Reserve</T>
+                  </Text>
+                ) : account.poolTier === "paused" ? (
+                  <Text className="text-2xs text-foreground-muted">
+                    <T>Paused</T>
+                  </Text>
+                ) : null}
+              </View>
+              {account.poolHealth?.some(
+                (mark) => mark.kind === "auth_broken" && mark.state === "closed",
+              ) ? (
+                <Text className="text-2xs text-danger-foreground" numberOfLines={1}>
+                  <T>Sign in required</T>
+                </Text>
+              ) : account.poolHealth?.some((mark) => mark.state === "unproven") ? (
+                <Text className="text-2xs text-warning-foreground" numberOfLines={1}>
+                  <T>Checking reset…</T>
+                </Text>
+              ) : null}
+            </View>
             <Text className="text-sm font-oni-medium tabular-nums text-foreground">
               {usageLimitDisplayPercent(remainingPercent(window), showUsed)}%
             </Text>
@@ -571,7 +599,7 @@ export function UsageLimitsSection({
     selectedEnvironmentIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
-  const sections = collectLimitSections(collectLimitAccounts(selected), now);
+  const sections = collectLimitSections(collectLimitAccounts(selected, now), now);
   const quotaSources = collectHttpQuotaSources(selected);
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
@@ -779,7 +807,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
     selectedIds === null
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedIds.has(id)));
-  const accounts = collectLimitAccounts(selected);
+  const accounts = collectLimitAccounts(selected, now);
   const account = accounts.find((candidate) => candidate.key === accountKey);
   const pool = collectLimitSections(accounts, now)
     .find((candidate) => candidate.pool.accounts.some((member) => member.key === accountKey))
@@ -835,6 +863,26 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                     {revealed ? account.email : "••••••@••••••"}
                   </Text>
                 </Pressable>
+              ) : null}
+              {account.poolTier && account.poolTier !== "balanced" ? (
+                <Text className="text-xs font-oni-medium text-foreground-muted">
+                  {account.poolTier === "burn_first"
+                    ? gt`Pool priority: Burn First`
+                    : account.poolTier === "reserve"
+                      ? gt`Pool priority: Reserve`
+                      : gt`Pool priority: Paused`}
+                </Text>
+              ) : null}
+              {account.poolHealth?.some(
+                (mark) => mark.kind === "auth_broken" && mark.state === "closed",
+              ) ? (
+                <Text className="text-xs text-danger-foreground">
+                  <T>Sign in required before this account can serve Auto threads.</T>
+                </Text>
+              ) : account.poolHealth?.some((mark) => mark.state === "unproven") ? (
+                <Text className="text-xs text-warning-foreground">
+                  <T>Checking reset on the next turn.</T>
+                </Text>
               ) : null}
               {account.plan ? (
                 <Text selectable className="text-sm text-foreground-muted">

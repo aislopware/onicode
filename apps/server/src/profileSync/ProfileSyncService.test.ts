@@ -5195,4 +5195,476 @@ describe("ProfileSyncService", () => {
         expect(yield* nodeA.ledger.getEntry("mcp", "unapproved-by-d")).toBeNull();
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "syncs provider pools independently via provider-pool/<poolId> without clobbering concurrent edits on other pools",
+    () =>
+      Effect.gen(function* () {
+        const nodeA = yield* makeNode({
+          environmentId: "env-pool-split-a",
+          label: "Mac mini",
+        });
+        const nodeB = yield* makeNode({
+          environmentId: "env-pool-split-b",
+          label: "MacBook Pro",
+        });
+
+        const agPoolId = ProviderPoolId.make("antigravity-accounts");
+        const claudePoolId = ProviderPoolId.make("claude-managed");
+        const agDriver = ProviderDriverKind.make("antigravity");
+        const claudeDriver = ProviderDriverKind.make("claudeAgent");
+        const ag1 = ProviderInstanceId.make("antigravity");
+        const ag3 = ProviderInstanceId.make("antigravity-3");
+        const claudeMain = ProviderInstanceId.make("claudeAgent");
+        const claudeAu = ProviderInstanceId.make("claude-au");
+
+        const initialPools = {
+          [agPoolId]: {
+            driver: agDriver,
+            label: "Antigravity",
+            mode: "balanced_headroom" as const,
+            autoFailover: true,
+            snapBackMode: "next_turn" as const,
+            members: [
+              { instanceId: ag1, role: "primary" as const, tier: "balanced" as const },
+              {
+                instanceId: ag3,
+                role: "primary" as const,
+                tier: "balanced" as const,
+                identityHash: "a1b2c3d4e5f60708",
+              },
+            ],
+          },
+          [claudePoolId]: {
+            driver: claudeDriver,
+            label: "Claude Managed",
+            mode: "balanced_headroom" as const,
+            autoFailover: true,
+            allowCrossZoneSpillover: false,
+            members: [
+              { instanceId: claudeMain, role: "primary" as const, tier: "balanced" as const },
+              { instanceId: claudeAu, role: "spillover" as const, tier: "reserve" as const },
+            ],
+          },
+        } as ServerSettings["providerPools"];
+
+        yield* nodeA.sync.createProfile({ profileName: "Dual Pool Fleet" });
+        const preparedB = yield* nodeB.sync.prepareJoin();
+        const admitted = yield* nodeA.sync.admitMember({ candidate: preparedB });
+        yield* nodeB.sync.completeJoin(admitted, { trustAdmitter: false });
+
+        const seededA: ServerSettings = { ...nodeA.getSettings(), providerPools: initialPools };
+        nodeA.setSettings(seededA);
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: seededA,
+          explicitlyChangedKeys: new Set(["providerPools"]),
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+
+        // Node A promotes ag3 to Burn First; concurrently Node B enables cross-zone spillover on Claude.
+        const editA: ServerSettings = {
+          ...nodeA.getSettings(),
+          providerPools: {
+            ...nodeA.getSettings().providerPools,
+            [agPoolId]: {
+              ...nodeA.getSettings().providerPools[agPoolId]!,
+              mode: "priority_drain",
+              members: [
+                {
+                  instanceId: ag3,
+                  role: "primary",
+                  tier: "burn_first",
+                  identityHash: "a1b2c3d4e5f60708",
+                },
+                { instanceId: ag1, role: "primary", tier: "balanced" },
+              ],
+            },
+          } as ServerSettings["providerPools"],
+        };
+        nodeA.setSettings(editA);
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: editA,
+          explicitlyChangedKeys: new Set(["providerPools"]),
+        });
+
+        const editB: ServerSettings = {
+          ...nodeB.getSettings(),
+          providerPools: {
+            ...nodeB.getSettings().providerPools,
+            [claudePoolId]: {
+              ...nodeB.getSettings().providerPools[claudePoolId]!,
+              allowCrossZoneSpillover: true,
+            },
+          } as ServerSettings["providerPools"],
+        };
+        nodeB.setSettings(editB);
+        yield* nodeB.sync.publishLocalSettingsChange({
+          userSettings: editB,
+          explicitlyChangedKeys: new Set(["providerPools"]),
+        });
+
+        // Bidirectional sync must preserve BOTH concurrent pool edits on BOTH machines.
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* syncLedgerEntries(nodeB.ledger, nodeA.ledger);
+        yield* nodeA.sync.reconcileNow({ force: true });
+        yield* nodeB.sync.reconcileNow({ force: true });
+
+        for (const node of [nodeA, nodeB]) {
+          expect(node.getSettings().providerPools[agPoolId]?.members[0]).toMatchObject({
+            instanceId: ag3,
+            tier: "burn_first",
+            identityHash: "a1b2c3d4e5f60708",
+          });
+          expect(node.getSettings().providerPools[claudePoolId]?.allowCrossZoneSpillover).toBe(
+            true,
+          );
+        }
+
+        // Deleting one pool tombstones only that provider-pool/<poolId> entry.
+        const { [claudePoolId]: _removed, ...remainingPools } = nodeA.getSettings().providerPools;
+        const deletedA: ServerSettings = {
+          ...nodeA.getSettings(),
+          providerPools: remainingPools as ServerSettings["providerPools"],
+        };
+        nodeA.setSettings(deletedA);
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: deletedA,
+          explicitlyChangedKeys: new Set(["providerPools"]),
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        expect(nodeB.getSettings().providerPools[claudePoolId]).toBeUndefined();
+        expect(nodeB.getSettings().providerPools[agPoolId]?.members[0]?.tier).toBe("burn_first");
+        // No legacy `settings/providerPools` aggregate entry is dual-written.
+        expect(yield* nodeA.ledger.getEntry("settings", "providerPools")).toBeNull();
+        expect(yield* nodeB.ledger.getEntry("settings", "providerPools")).toBeNull();
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "isolates per-pool machine overrides without setting a blanket settings/providerPools override and preserves withheld members on legacy-to-per-pool migration",
+    () =>
+      Effect.gen(function* () {
+        const agPoolId = "antigravity-accounts" as keyof ServerSettings["providerPools"];
+        const claudePoolId = "claude-managed" as keyof ServerSettings["providerPools"];
+        const ag1 = ProviderInstanceId.make("antigravity");
+        const claude1 = ProviderInstanceId.make("claudeAgent");
+        const claudeExtra = ProviderInstanceId.make("claude-extra");
+
+        const nodeA = yield* makeNode({
+          environmentId: "env-pool-iso-a",
+          label: "Node A",
+        });
+        const nodeB = yield* makeNode({
+          environmentId: "env-pool-iso-b",
+          label: "Node B",
+        });
+        yield* nodeA.sync.createProfile({ profileName: "Pool Iso Fleet" });
+        const preparedB = yield* nodeB.sync.prepareJoin();
+        const admitted = yield* nodeA.sync.admitMember({ candidate: preparedB });
+        yield* nodeB.sync.completeJoin(admitted, { trustAdmitter: false });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+
+        // Seed two pools on Node A, sync to Node B, then set a per-pool machine override on Node B
+        // for `agPoolId` ONLY.
+        const initialPools = {
+          [agPoolId]: {
+            driver: "antigravity" as never,
+            mode: "balanced_headroom" as const,
+            autoFailover: true,
+            members: [{ instanceId: ag1, role: "primary" as const, tier: "balanced" as const }],
+          },
+          [claudePoolId]: {
+            driver: "claudeAgent" as never,
+            mode: "balanced_headroom" as const,
+            autoFailover: true,
+            allowCrossZoneSpillover: false,
+            members: [{ instanceId: claude1, role: "primary" as const, tier: "balanced" as const }],
+          },
+        } as ServerSettings["providerPools"];
+        const seededA: ServerSettings = { ...nodeA.getSettings(), providerPools: initialPools };
+        nodeA.setSettings(seededA);
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: seededA,
+          explicitlyChangedKeys: new Set(["providerPools"]),
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+
+        // Override ONLY `provider-pool/antigravity-accounts` locally on Node B.
+        yield* nodeB.ledger.setMachineOverrideKey(
+          "provider-pool",
+          String(agPoolId),
+          "2026-06-01T00:00:00.000Z",
+        );
+        const localOverrideB: ServerSettings = {
+          ...nodeB.getSettings(),
+          providerPools: {
+            ...nodeB.getSettings().providerPools,
+            [agPoolId]: {
+              ...nodeB.getSettings().providerPools[agPoolId]!,
+              members: [{ instanceId: ag1, role: "primary" as const, tier: "burn_first" as const }],
+            },
+            [claudePoolId]: {
+              ...nodeB.getSettings().providerPools[claudePoolId]!,
+              allowCrossZoneSpillover: true,
+            },
+          } as ServerSettings["providerPools"],
+        };
+        nodeB.setSettings(localOverrideB);
+        yield* nodeB.sync.publishLocalSettingsChange({
+          userSettings: localOverrideB,
+          explicitlyChangedKeys: new Set(["providerPools"]),
+        });
+        yield* syncLedgerEntries(nodeB.ledger, nodeA.ledger);
+        yield* nodeA.sync.reconcileNow({ force: true });
+
+        // Node A must receive Node B's claudePoolId edit, while Node B's overridden agPoolId
+        // must NEVER leak to Node A (and no `settings/providerPools` entry exists).
+        expect(nodeA.getSettings().providerPools[claudePoolId]?.allowCrossZoneSpillover).toBe(true);
+        expect(nodeA.getSettings().providerPools[agPoolId]?.members[0]?.tier).toBe("balanced");
+        expect(yield* nodeB.ledger.getEntry("settings", "providerPools")).toBeNull();
+
+        // Simulate a pre-existing on-disk legacy `settings/providerPools` row containing a
+        // withheld `provider-exec` member (`claudeExtra`) before any `provider-pool/<id>` row
+        // exists, and verify first migration on Node B preserves `claudeExtra`.
+        const legacyPoolId = "claude-legacy-migrate" as keyof ServerSettings["providerPools"];
+        const nodeAWithExec: ServerSettings = {
+          ...nodeA.getSettings(),
+          providerInstances: {
+            ...nodeA.getSettings().providerInstances,
+            [claudeExtra]: {
+              driver: "claudeAgent" as never,
+              displayName: "Claude Extra",
+              config: { homePath: "~/.claude-extra" },
+            },
+          } as ServerSettings["providerInstances"],
+        };
+        nodeA.setSettings(nodeAWithExec);
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: nodeAWithExec,
+          explicitlyChangedKeys: new Set(["providerInstances"]),
+        });
+        const wallA = yield* Clock.currentTimeMillis;
+        const keysA = Option.getOrThrow(yield* nodeA.crypto.loadMemberKeys());
+        yield* nodeA.ledger.authorBatch({
+          items: [
+            {
+              ns: "settings",
+              key: "providerPools",
+              value: new TextEncoder().encode(
+                JSON.stringify({
+                  [legacyPoolId]: {
+                    driver: "claudeAgent",
+                    mode: "priority_drain",
+                    autoFailover: true,
+                    members: [
+                      { instanceId: claude1, role: "primary", tier: "balanced" },
+                      { instanceId: claudeExtra, role: "spillover", tier: "reserve" },
+                    ],
+                  },
+                }),
+              ),
+            },
+          ],
+          wallNowMs: wallA + 10_000,
+          signPrivDer: keysA.signPrivDer,
+        });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        // Node B withholds unapproved `claudeExtra` locally.
+        expect(
+          nodeB.getSettings().providerPools[legacyPoolId]?.members.map((m) => m.instanceId),
+        ).toEqual([claude1]);
+        // Node B edits the pool for the first time (creating `provider-pool/<legacyPoolId>`):
+        // withheld `claudeExtra` must be preserved from the legacy aggregate into the new per-pool entry.
+        const editedLegacyOnB: ServerSettings = {
+          ...nodeB.getSettings(),
+          providerPools: {
+            ...nodeB.getSettings().providerPools,
+            [legacyPoolId]: {
+              ...nodeB.getSettings().providerPools[legacyPoolId]!,
+              mode: "balanced_headroom",
+            },
+          } as ServerSettings["providerPools"],
+        };
+        nodeB.setSettings(editedLegacyOnB);
+        yield* nodeB.sync.publishLocalSettingsChange({
+          userSettings: editedLegacyOnB,
+          explicitlyChangedKeys: new Set(["providerPools"]),
+        });
+        const migratedEntry = yield* nodeB.ledger.getEntry("provider-pool", String(legacyPoolId));
+        expect(migratedEntry).not.toBeNull();
+        const migratedDecoded = JSON.parse(new TextDecoder().decode(migratedEntry!.value!)) as {
+          readonly members: ReadonlyArray<{ readonly instanceId: string }>;
+        };
+        expect(migratedDecoded.members.map((m) => m.instanceId)).toEqual([claude1, claudeExtra]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "mixed-migration: preserves untouched legacy pools across clean join, backup export, and startCleanEpoch, tombstones legacy-only deletions, and never resurrects old withheld members on recreate",
+    () =>
+      Effect.gen(function* () {
+        const poolMigrated = "antigravity-accounts" as keyof ServerSettings["providerPools"];
+        const poolUntouched = "claude-untouched" as keyof ServerSettings["providerPools"];
+        const poolDeleted = "claude-to-delete" as keyof ServerSettings["providerPools"];
+        const ag1 = ProviderInstanceId.make("antigravity");
+        const claude1 = ProviderInstanceId.make("claudeAgent");
+        const claudeSecret = ProviderInstanceId.make("claude-withheld");
+
+        const nodeA = yield* makeNode({
+          environmentId: "env-mixed-a",
+          label: "Node A",
+        });
+        const nodeB = yield* makeNode({
+          environmentId: "env-mixed-b",
+          label: "Node B",
+        });
+        yield* nodeA.sync.createProfile({ profileName: "Mixed Migration Fleet" });
+        const keysA = Option.getOrThrow(yield* nodeA.crypto.loadMemberKeys());
+        const wallA = yield* Clock.currentTimeMillis;
+
+        // Seed a pre-existing legacy `settings/providerPools` with 3 pools, plus a newer
+        // per-pool `provider-pool/antigravity-accounts` entry (mixed-migration state).
+        yield* nodeA.ledger.authorBatch({
+          items: [
+            {
+              ns: "settings",
+              key: "providerPools",
+              value: new TextEncoder().encode(
+                JSON.stringify({
+                  [poolMigrated]: {
+                    driver: "antigravity",
+                    mode: "balanced_headroom",
+                    autoFailover: true,
+                    members: [{ instanceId: ag1, role: "primary", tier: "balanced" }],
+                  },
+                  [poolUntouched]: {
+                    driver: "claudeAgent",
+                    mode: "balanced_headroom",
+                    autoFailover: true,
+                    allowCrossZoneSpillover: true,
+                    members: [{ instanceId: claude1, role: "primary", tier: "balanced" }],
+                  },
+                  [poolDeleted]: {
+                    driver: "claudeAgent",
+                    mode: "priority_drain",
+                    autoFailover: true,
+                    members: [
+                      { instanceId: claude1, role: "primary", tier: "balanced" },
+                      { instanceId: claudeSecret, role: "spillover", tier: "reserve" },
+                    ],
+                  },
+                }),
+              ),
+            },
+            {
+              ns: "provider-pool",
+              key: String(poolMigrated),
+              value: new TextEncoder().encode(
+                JSON.stringify({
+                  driver: "antigravity",
+                  mode: "priority_drain",
+                  autoFailover: true,
+                  members: [{ instanceId: ag1, role: "primary", tier: "burn_first" }],
+                }),
+              ),
+            },
+          ],
+          wallNowMs: wallA + 1_000,
+          signPrivDer: keysA.signPrivDer,
+        });
+        yield* nodeA.sync.reconcileNow({ force: true });
+
+        // 1. Clean join (which triggers resetUnlistedSharedToDefaults: true) must NOT drop `poolUntouched`.
+        const preparedB = yield* nodeB.sync.prepareJoin();
+        const admitted = yield* nodeA.sync.admitMember({ candidate: preparedB });
+        yield* nodeB.sync.completeJoin(admitted, { trustAdmitter: false });
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        expect(nodeB.getSettings().providerPools[poolMigrated]?.members[0]?.tier).toBe(
+          "burn_first",
+        );
+        expect(nodeB.getSettings().providerPools[poolUntouched]?.allowCrossZoneSpillover).toBe(
+          true,
+        );
+
+        // 2. Deleting a legacy-only pool must emit a `provider-pool/<id>` tombstone and propagate to B.
+        const { [poolDeleted]: _gone, ...withoutDeleted } = nodeA.getSettings().providerPools;
+        const afterDeleteA: ServerSettings = {
+          ...nodeA.getSettings(),
+          providerPools: withoutDeleted as ServerSettings["providerPools"],
+        };
+        nodeA.setSettings(afterDeleteA);
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: afterDeleteA,
+          explicitlyChangedKeys: new Set(["providerPools"]),
+        });
+        const tombstone = yield* nodeA.ledger.getEntry("provider-pool", String(poolDeleted));
+        expect(tombstone?.deleted).toBe(1);
+        yield* syncLedgerEntries(nodeA.ledger, nodeB.ledger);
+        yield* nodeB.sync.reconcileNow({ force: true });
+        expect(nodeB.getSettings().providerPools[poolDeleted]).toBeUndefined();
+
+        // 3. Re-creating the deleted pool must NOT resurrect withheld `claudeSecret` from the stale legacy aggregate.
+        const recreatedA: ServerSettings = {
+          ...nodeA.getSettings(),
+          providerPools: {
+            ...nodeA.getSettings().providerPools,
+            [poolDeleted]: {
+              driver: "claudeAgent" as never,
+              mode: "balanced_headroom" as const,
+              autoFailover: true,
+              members: [
+                { instanceId: claude1, role: "primary" as const, tier: "balanced" as const },
+              ],
+            },
+          } as ServerSettings["providerPools"],
+        };
+        nodeA.setSettings(recreatedA);
+        yield* nodeA.sync.publishLocalSettingsChange({
+          userSettings: recreatedA,
+          explicitlyChangedKeys: new Set(["providerPools"]),
+        });
+        const recreatedEntry = yield* nodeA.ledger.getEntry("provider-pool", String(poolDeleted));
+        expect(recreatedEntry?.deleted).toBe(0);
+        const recreatedDecoded = JSON.parse(new TextDecoder().decode(recreatedEntry!.value!)) as {
+          readonly members: ReadonlyArray<{ readonly instanceId: string }>;
+        };
+        expect(recreatedDecoded.members.map((m) => m.instanceId)).toEqual([claude1]);
+
+        // 4. Backup export/import roundtrip AND startCleanEpoch must carry `poolUntouched` forward
+        //    as a per-pool entry even after dropping the legacy `settings/providerPools` aggregate.
+        const backup = yield* nodeA.sync.exportBackup({ passphrase: "mixed-migration-passphrase" });
+        expect(backup.entryCount).toBeGreaterThan(0);
+        const nodeRestored = yield* makeNode({
+          environmentId: "env-mixed-restored",
+          label: "Restored Mixed",
+        });
+        yield* nodeRestored.sync.importBackup({
+          bytesBase64: backup.bytesBase64,
+          passphrase: "mixed-migration-passphrase",
+        });
+        expect(
+          nodeRestored.getSettings().providerPools[poolUntouched]?.allowCrossZoneSpillover,
+        ).toBe(true);
+        expect(nodeRestored.getSettings().providerPools[poolMigrated]?.members[0]?.tier).toBe(
+          "burn_first",
+        );
+
+        yield* nodeA.sync.startCleanEpoch({ profileName: "Clean Epoch Mixed" });
+        expect(yield* nodeA.ledger.getEntry("settings", "providerPools")).toBeNull();
+        const carriedUntouched = yield* nodeA.ledger.getEntry(
+          "provider-pool",
+          String(poolUntouched),
+        );
+        expect(carriedUntouched).not.toBeNull();
+        expect(carriedUntouched?.deleted).toBe(0);
+        expect(nodeA.getSettings().providerPools[poolUntouched]?.allowCrossZoneSpillover).toBe(
+          true,
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

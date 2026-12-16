@@ -57,8 +57,10 @@ import {
   type OrchestratorMcpThreadWaitInput,
   type OrchestratorMcpThreadWaitResult,
   type ProviderInteractionMode,
+  type ProviderInstanceId,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
+  type ProviderPoolId,
   ProviderRequestKind,
   type RuntimeMode,
   type ScheduledTask,
@@ -68,6 +70,7 @@ import {
   scheduledTaskThreadMode,
   type ServerProvider,
   type ServerProviderModel,
+  type ThreadAccountRouting,
   ThreadId,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
@@ -80,6 +83,7 @@ import {
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@onicode/shared/model";
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@onicode/shared/orchestrationV2ThreadError";
+import { providerHeadroom, resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import { exhaustedUsageWindow } from "@onicode/shared/usageLimits";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@onicode/shared/serverSettings";
@@ -104,6 +108,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -2014,6 +2019,73 @@ const make = Effect.gen(function* () {
 
   const loadProviders = providerRegistry.getProviders;
 
+  const validateExplicitPoolTarget = Effect.fn("OrchestratorMcpService.validateExplicitPoolTarget")(
+    function* (input: {
+      readonly poolId: ProviderPoolId;
+      readonly driverKind?: ProviderDriverKind | undefined;
+      readonly providerInstanceId?: ProviderInstanceId | undefined;
+      readonly providers: ReadonlyArray<ServerProvider>;
+      readonly projectId: ProjectId;
+    }) {
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError((error) =>
+          failure("orchestration_error", `Could not load server settings: ${error.message}`),
+        ),
+      );
+      const explicitPool = resolveEffectiveProviderPools({
+        settings,
+        providers: input.providers,
+        projectId: input.projectId,
+      }).find((candidate) => candidate.poolId === input.poolId);
+      if (explicitPool === undefined) {
+        return yield* failure("invalid_request", `Unknown provider pool "${input.poolId}".`);
+      }
+      if (input.driverKind !== undefined && explicitPool.driver !== input.driverKind) {
+        return yield* failure(
+          "invalid_request",
+          `Provider pool "${explicitPool.poolId}" uses driver "${explicitPool.driver}", not "${input.driverKind}".`,
+        );
+      }
+      if (
+        input.providerInstanceId !== undefined &&
+        !explicitPool.members.some((member) => member.instanceId === input.providerInstanceId)
+      ) {
+        return yield* failure(
+          "invalid_request",
+          `Provider instance "${input.providerInstanceId}" does not belong to pool "${explicitPool.poolId}".`,
+        );
+      }
+      return explicitPool;
+    },
+  );
+
+  const validateScheduledAccountRouting = Effect.fn(
+    "OrchestratorMcpService.validateScheduledAccountRouting",
+  )(function* (input: {
+    readonly accountRouting: ThreadAccountRouting;
+    readonly modelSelectionInstanceId: ProviderInstanceId;
+    readonly projectId: ProjectId;
+  }) {
+    const providers = yield* loadProviders;
+    const targetProvider = providers.find(
+      (provider) => provider.instanceId === input.modelSelectionInstanceId,
+    );
+    const pool = yield* validateExplicitPoolTarget({
+      poolId: input.accountRouting.poolId,
+      ...(input.accountRouting.mode === "pinned"
+        ? { providerInstanceId: input.modelSelectionInstanceId }
+        : {}),
+      providers,
+      projectId: input.projectId,
+    });
+    if (targetProvider === undefined || targetProvider.driver !== pool.driver) {
+      return yield* failure(
+        "invalid_request",
+        `Provider pool "${pool.poolId}" (${pool.driver}) does not match scheduled task provider "${input.modelSelectionInstanceId}" (${targetProvider?.driver ?? "unknown"}).`,
+      );
+    }
+  });
+
   /** The folder the composer's model picker scans for this thread. */
   const parentWorkspaceCwd = (parent: Pick<OrchestrationV2ThreadProjection, "thread">) =>
     parent.thread.worktreePath
@@ -3006,13 +3078,27 @@ const make = Effect.gen(function* () {
               requestKey: input.clientRequestId,
               operation: "schedule-task",
             });
+      const boundThreadId = bindToCurrentThread && parent !== undefined ? parent.thread.id : null;
+      if (boundThreadId !== null && input.accountRouting !== undefined) {
+        return yield* failure(
+          "invalid_request",
+          "accountRouting applies only to unbound scheduled tasks that launch new threads (pass bindToCurrentThread: false); bound tasks follow their bound thread's routing.",
+        );
+      }
+      if (boundThreadId === null && input.accountRouting != null) {
+        yield* validateScheduledAccountRouting({
+          accountRouting: input.accountRouting,
+          modelSelectionInstanceId: modelSelection.instanceId,
+          projectId,
+        });
+      }
       const upsertInput: ScheduledTaskUpsertInput = {
         title,
         prompt: input.prompt,
         enabled: input.enabled ?? true,
         schedule: input.schedule,
         projectId,
-        threadId: bindToCurrentThread && parent !== undefined ? parent.thread.id : null,
+        threadId: boundThreadId,
         threadMode: input.freshSession
           ? "fresh_session"
           : bindToCurrentThread
@@ -3020,6 +3106,13 @@ const make = Effect.gen(function* () {
             : "new_thread",
         workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(bindToCurrentThread, projectId),
         modelSelection,
+        ...(boundThreadId !== null
+          ? {}
+          : input.accountRouting !== undefined
+            ? { accountRouting: input.accountRouting }
+            : parent?.thread.accountRouting != null
+              ? { accountRouting: parent.thread.accountRouting }
+              : {}),
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
         ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
@@ -3120,6 +3213,19 @@ const make = Effect.gen(function* () {
                     scheduledTaskThreadMode(existing) === "new_thread")
                 ? "new_thread"
                 : "continue";
+        if (threadId !== null && input.accountRouting !== undefined) {
+          return yield* failure(
+            "invalid_request",
+            "accountRouting applies only to unbound scheduled tasks that launch new threads; bound tasks follow their bound thread's routing.",
+          );
+        }
+        if (threadId === null && input.accountRouting != null) {
+          yield* validateScheduledAccountRouting({
+            accountRouting: input.accountRouting,
+            modelSelectionInstanceId: existing.modelSelection.instanceId,
+            projectId: existing.projectId,
+          });
+        }
         const upsertInput: ScheduledTaskUpsertInput = {
           id: existing.id,
           requireExisting: true,
@@ -3136,6 +3242,7 @@ const make = Effect.gen(function* () {
           // Omitted keeps the stored mode, which may be one only Settings offers.
           ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
           modelSelection: existing.modelSelection,
+          ...(input.accountRouting === undefined ? {} : { accountRouting: input.accountRouting }),
           runtimeMode: existing.runtimeMode,
           interactionMode: existing.interactionMode,
           // Any agent edit marks the task agent-authored so below-Full-access runs stay fenced.
@@ -3149,12 +3256,16 @@ const make = Effect.gen(function* () {
             expectedThreadId: existing.threadId,
             keepWorkspace,
             keepModelSelection: true,
+            keepAccountRouting: input.accountRouting === undefined,
             // The caller's mode ceilings were checked against these, and the fields it left alone
             // were filled from them, so a pause or edit since the read is not undone.
             expected: {
               projectId: existing.projectId,
               runtimeMode: existing.runtimeMode,
               interactionMode: existing.interactionMode,
+              ...(input.accountRouting !== undefined
+                ? { modelSelection: existing.modelSelection }
+                : {}),
               ...(threadMode === undefined
                 ? {}
                 : { threadMode: scheduledTaskThreadMode(existing) }),
@@ -3698,6 +3809,11 @@ const make = Effect.gen(function* () {
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       const now = yield* Clock.currentTimeMillis;
+      const effectivePools = resolveEffectiveProviderPools({
+        settings,
+        providers: providers.filter(enabledForCaller),
+        projectId: parent?.thread.projectId ?? null,
+      }).filter((pool) => pool.members.length >= 2 || !pool.isImplicit);
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3759,6 +3875,53 @@ const make = Effect.gen(function* () {
             constraints: [...constraints],
           };
         }),
+        ...(effectivePools.length === 0
+          ? {}
+          : {
+              pools: effectivePools.map((pool) => {
+                const members = pool.members.map((member) => {
+                  const headroom = providerHeadroom(member.provider, now);
+                  const marks = member.provider.poolHealth ?? [];
+                  const healthState = marks.some(
+                    (mark) =>
+                      mark.state === "closed" &&
+                      (mark.kind === "auth_broken" ||
+                        mark.until === undefined ||
+                        Date.parse(mark.until) > now),
+                  )
+                    ? ("closed" as const)
+                    : marks.some((mark) => mark.state === "unproven")
+                      ? ("unproven" as const)
+                      : ("open" as const);
+                  const markReset = marks.find((mark) => mark.until !== undefined)?.until ?? null;
+                  const resetsAt = markReset ?? headroom.resetsAt;
+                  return {
+                    providerInstanceId: member.instanceId,
+                    displayName: member.provider.displayName ?? null,
+                    tier: member.tier,
+                    headroomPercent: headroom.headroomPercent,
+                    healthState,
+                    ...(resetsAt === null ? {} : { resetsAt }),
+                  };
+                });
+                return {
+                  poolId: pool.poolId,
+                  driverKind: pool.driver,
+                  label: pool.label,
+                  autoFailover: pool.autoFailover,
+                  snapBackMode: pool.snapBackMode,
+                  memberCount: members.length,
+                  burnFirstCount: members.filter((m) => m.tier === "burn_first").length,
+                  healthyCount: members.filter(
+                    (m) =>
+                      m.tier !== "paused" &&
+                      m.healthState !== "closed" &&
+                      (m.headroomPercent === null || m.headroomPercent > 0),
+                  ).length,
+                  members,
+                };
+              }),
+            }),
         features: {
           appOwnedSubagents: true,
           asyncPolling: true,
@@ -3829,9 +3992,23 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      const committedDelegatedThread = isRetryOfAcceptedDelegation
+        ? yield* threadManagement
+            .getThreadShell(IdAllocator.derive.delegatedTaskThread({ commandId }))
+            .pipe(Effect.orElseSucceed(() => null))
+        : null;
       const parentProvider = providers.find(
         (candidate) => candidate.instanceId === parent.thread.modelSelection.instanceId,
       );
+      if (!isRetryOfAcceptedDelegation && input.target?.poolId !== undefined) {
+        yield* validateExplicitPoolTarget({
+          poolId: input.target.poolId,
+          driverKind: input.target.driverKind,
+          providerInstanceId: input.target.providerInstanceId,
+          providers,
+          projectId: parent.thread.projectId,
+        });
+      }
       const inheritsParentDriver =
         input.target?.driverKind === undefined ||
         (parentProvider !== undefined && input.target.driverKind === parentProvider.driver);
@@ -3853,18 +4030,23 @@ const make = Effect.gen(function* () {
             )
             .map((candidate) => candidate.instanceId),
         );
-        return yield* poolRouterOption.value.selectForDelegation({
+        const selection = yield* poolRouterOption.value.selectForDelegation({
+          ...(input.target?.poolId === undefined ? {} : { poolId: input.target.poolId }),
           ...(input.target?.driverKind === undefined ? {} : { driver: input.target.driverKind }),
-          ...(input.target?.driverKind === undefined
+          ...(input.target?.driverKind === undefined && input.target?.poolId === undefined
             ? { preferredInstanceId: parent.thread.modelSelection.instanceId }
             : {}),
           model:
             input.target?.model ??
-            (inheritsParentDriver ? parent.thread.modelSelection.model : undefined),
+            (inheritsParentDriver && input.target?.poolId === undefined
+              ? parent.thread.modelSelection.model
+              : undefined),
           projectId: parent.thread.projectId,
-          ...(inheritsParentDriver && parent.thread.accountRouting != null
-            ? { accountRouting: parent.thread.accountRouting }
-            : {}),
+          ...(input.target?.poolId !== undefined
+            ? { accountRouting: { mode: "auto" as const, poolId: input.target.poolId } }
+            : inheritsParentDriver && parent.thread.accountRouting != null
+              ? { accountRouting: parent.thread.accountRouting }
+              : {}),
           allowedInstanceIds,
           activeRunsByInstance: Option.isSome(projectionStoreOption)
             ? yield* projectionStoreOption.value
@@ -3872,6 +4054,13 @@ const make = Effect.gen(function* () {
                 .pipe(Effect.orElseSucceed(() => undefined))
             : undefined,
         });
+        if (input.target?.poolId !== undefined && selection === null) {
+          return yield* failure(
+            "provider_unavailable",
+            `No eligible account is currently available in provider pool "${input.target.poolId}".`,
+          );
+        }
+        return selection;
       });
       const parentNodeId = parentRun.rootNodeId;
       return yield* Effect.acquireUseRelease(
@@ -3879,12 +4068,17 @@ const make = Effect.gen(function* () {
         (poolSelection) =>
           Effect.gen(function* () {
             const effectiveTarget =
-              poolSelection === null
-                ? input.target
-                : {
+              committedDelegatedThread !== null
+                ? {
                     ...input.target,
-                    providerInstanceId: poolSelection.instanceId,
-                  };
+                    providerInstanceId: committedDelegatedThread.modelSelection.instanceId,
+                  }
+                : poolSelection === null
+                  ? input.target
+                  : {
+                      ...input.target,
+                      providerInstanceId: poolSelection.instanceId,
+                    };
             const releasePoolReservation =
               poolSelection !== null && Option.isSome(poolRouterOption)
                 ? poolRouterOption.value.releaseReservation(poolSelection.reservationId)
@@ -3896,7 +4090,10 @@ const make = Effect.gen(function* () {
               cwd: yield* parentWorkspaceCwd(parent),
               skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
               replaysAcceptedCommand: isRetryOfAcceptedDelegation,
-              inheritsFromParentPool: poolSelection !== null && inheritsParentDriver,
+              inheritsFromParentPool:
+                poolSelection !== null &&
+                inheritsParentDriver &&
+                input.target?.poolId === undefined,
             });
             const runtimeMode = yield* resolveRuntimeMode(
               parent.thread.runtimeMode,
@@ -4054,9 +4251,17 @@ const make = Effect.gen(function* () {
                     task: taskPrompt(input),
                     ...(title === undefined ? {} : { title }),
                     modelSelection: target.modelSelection,
-                    ...(poolSelection === null
-                      ? {}
-                      : { accountRouting: poolSelection.accountRouting }),
+                    ...(poolSelection !== null
+                      ? { accountRouting: poolSelection.accountRouting }
+                      : input.target?.poolId !== undefined &&
+                          input.target.providerInstanceId !== undefined
+                        ? {
+                            accountRouting: {
+                              mode: "pinned" as const,
+                              poolId: input.target.poolId,
+                            },
+                          }
+                        : {}),
                     runtimeMode,
                     interactionMode,
                     ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
@@ -4458,185 +4663,309 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
-              const target = yield* resolveTargetRechecking({
-                parent,
-                target:
-                  committedThread === null
-                    ? request.target
-                    : {
-                        ...request.target,
-                        providerInstanceId: committedThread.modelSelection.instanceId,
-                      },
-                providers,
-                cwd,
-                skipProjectEnablementFilter: isRetryOfAcceptedCreation,
-                replaysAcceptedCommand: isRetryOfAcceptedCreation,
-              });
-              const runtimeMode = yield* resolveRuntimeMode(
-                parent.thread.runtimeMode,
-                request.runtimeMode,
-                target,
+              const parentProvider = providers.find(
+                (candidate) => candidate.instanceId === parent.thread.modelSelection.instanceId,
               );
-              const interactionMode = yield* resolveInteractionMode(
-                parent.thread.interactionMode,
-                request.interactionMode,
-              );
-              yield* assertTargetEnabledForProject(parent, commandId, target);
-              const title = threadTitle({
-                parentTitle: parent.thread.title,
-                prompt: request.prompt,
-                title: request.title,
-                index,
-              });
-              const initialMessage =
-                request.prompt === undefined
-                  ? undefined
-                  : {
-                      senderThreadId: scope.thread.threadId,
-                      messageId: stableMessageId({
-                        scope,
-                        requestKey: key,
-                        index,
-                      }),
-                      text: request.prompt,
-                      attachments: [],
-                    };
-              const created = yield* threadManagement
-                .dispatch({
-                  type: "thread.create",
-                  createdBy: "agent",
-                  creationSource: "mcp",
-                  commandId,
-                  threadId,
+              if (committedThread === null && request.target?.poolId !== undefined) {
+                yield* validateExplicitPoolTarget({
+                  poolId: request.target.poolId,
+                  driverKind: request.target.driverKind,
+                  providerInstanceId: request.target.providerInstanceId,
+                  providers,
                   projectId: parent.thread.projectId,
-                  title,
-                  ...(request.title?.trim() ? { titleRenamed: true } : {}),
-                  modelSelection: target.modelSelection,
-                  runtimeMode,
-                  interactionMode,
-                  branch: parent.thread.branch,
-                  worktreePath: parent.thread.worktreePath,
-                  ...(parent.thread.toolOverrides === undefined
-                    ? {}
-                    : { toolOverrides: parent.thread.toolOverrides }),
-                  ...(parent.thread.linkOrigin === undefined
-                    ? {}
-                    : { linkOrigin: parent.thread.linkOrigin }),
-                  ...(initialMessage === undefined ? {} : { initialMessage }),
-                })
-                .pipe(
-                  Effect.mapError((error) =>
-                    failure(
-                      "orchestration_error",
-                      `Unable to create thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                    ),
-                  ),
-                );
-              // A receipt can appear after target resolution; use the committed thread's selection.
-              const resolvedModelSelection = (yield* threadManagement
-                .getThreadRecords(threadId, [])
-                .pipe(Effect.mapError(threadManagementFailure))).thread.modelSelection;
-              // A replayed creation that carried no prompt has no run yet.
+                });
+              }
+              const inheritsParentDriver =
+                request.target?.poolId === undefined &&
+                (request.target?.driverKind === undefined ||
+                  (parentProvider !== undefined &&
+                    request.target.driverKind === parentProvider.driver));
+              const orchestrationCapable =
+                committedThread === null &&
+                request.target?.providerInstanceId === undefined &&
+                Option.isSome(poolRouterOption)
+                  ? yield* loadOrchestrationCapableInstanceIds()
+                  : null;
+              const allowedInstanceIds =
+                orchestrationCapable === null
+                  ? undefined
+                  : new Set(
+                      providers
+                        .filter(
+                          (candidate) =>
+                            orchestrationCapable.has(candidate.instanceId) &&
+                            providerConstraints(candidate, true).length === 0,
+                        )
+                        .map((candidate) => candidate.instanceId),
+                    );
+              const poolSelection =
+                committedThread === null &&
+                request.target?.providerInstanceId === undefined &&
+                Option.isSome(poolRouterOption)
+                  ? yield* poolRouterOption.value.selectForDelegation({
+                      ...(request.target?.poolId === undefined
+                        ? {}
+                        : { poolId: request.target.poolId }),
+                      ...(request.target?.driverKind === undefined
+                        ? {}
+                        : { driver: request.target.driverKind }),
+                      ...(request.target?.driverKind === undefined &&
+                      request.target?.poolId === undefined
+                        ? { preferredInstanceId: parent.thread.modelSelection.instanceId }
+                        : {}),
+                      model:
+                        request.target?.model ??
+                        (inheritsParentDriver ? parent.thread.modelSelection.model : undefined),
+                      projectId: parent.thread.projectId,
+                      threadId,
+                      ...(request.target?.poolId !== undefined
+                        ? {
+                            accountRouting: {
+                              mode: "auto" as const,
+                              poolId: request.target.poolId,
+                            },
+                          }
+                        : inheritsParentDriver && parent.thread.accountRouting != null
+                          ? { accountRouting: parent.thread.accountRouting }
+                          : {}),
+                      ...(allowedInstanceIds === undefined ? {} : { allowedInstanceIds }),
+                      activeRunsByInstance: Option.isSome(projectionStoreOption)
+                        ? yield* projectionStoreOption.value
+                            .countActiveRunsByProviderInstance()
+                            .pipe(Effect.orElseSucceed(() => undefined))
+                        : undefined,
+                    })
+                  : null;
               if (
-                initialMessage !== undefined &&
-                !created.storedEvents.some(({ event }) => event.type === "run.created")
+                committedThread === null &&
+                request.target?.poolId !== undefined &&
+                request.target.providerInstanceId === undefined &&
+                poolSelection === null
               ) {
-                const currentParent = (yield* loadThreadRecords(scope.thread.threadId, [])).thread;
-                const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-                yield* threadManagement
+                return yield* failure(
+                  "provider_unavailable",
+                  `No eligible account is currently available in provider pool "${request.target.poolId}".`,
+                );
+              }
+              let reservationBound = false;
+              const releasePoolReservation = () =>
+                !reservationBound && poolSelection !== null && Option.isSome(poolRouterOption)
+                  ? poolRouterOption.value
+                      .releaseReservation(poolSelection.reservationId)
+                      .pipe(Effect.ignore)
+                  : Effect.void;
+              return yield* Effect.gen(function* () {
+                const target = yield* resolveTargetRechecking({
+                  parent,
+                  target:
+                    committedThread !== null
+                      ? {
+                          ...request.target,
+                          providerInstanceId: committedThread.modelSelection.instanceId,
+                        }
+                      : poolSelection !== null
+                        ? {
+                            ...request.target,
+                            providerInstanceId: poolSelection.instanceId,
+                          }
+                        : request.target,
+                  providers,
+                  cwd,
+                  skipProjectEnablementFilter: isRetryOfAcceptedCreation,
+                  replaysAcceptedCommand: isRetryOfAcceptedCreation,
+                  inheritsFromParentPool: poolSelection !== null && inheritsParentDriver,
+                });
+                const runtimeMode = yield* resolveRuntimeMode(
+                  parent.thread.runtimeMode,
+                  request.runtimeMode,
+                  target,
+                );
+                const interactionMode = yield* resolveInteractionMode(
+                  parent.thread.interactionMode,
+                  request.interactionMode,
+                );
+                yield* assertTargetEnabledForProject(parent, commandId, target);
+                const title = threadTitle({
+                  parentTitle: parent.thread.title,
+                  prompt: request.prompt,
+                  title: request.title,
+                  index,
+                });
+                const initialMessage =
+                  request.prompt === undefined
+                    ? undefined
+                    : {
+                        senderThreadId: scope.thread.threadId,
+                        messageId: stableMessageId({
+                          scope,
+                          requestKey: key,
+                          index,
+                        }),
+                        text: request.prompt,
+                        attachments: [],
+                      };
+                const created = yield* threadManagement
                   .dispatch({
-                    ...initialMessage,
-                    type: "message.dispatch",
+                    type: "thread.create",
                     createdBy: "agent",
                     creationSource: "mcp",
-                    commandId: stableCommandId({
-                      scope,
-                      requestKey: key,
-                      operation: "dispatch-thread",
-                      index,
-                    }),
+                    commandId,
                     threadId,
-                    modelSelection: resolvedModelSelection,
-                    dispatchMode: { type: "start_immediately" },
+                    projectId: parent.thread.projectId,
+                    title,
+                    ...(request.title?.trim() ? { titleRenamed: true } : {}),
+                    modelSelection: target.modelSelection,
+                    ...(poolSelection !== null
+                      ? { accountRouting: poolSelection.accountRouting }
+                      : request.target?.poolId !== undefined &&
+                          request.target.providerInstanceId !== undefined
+                        ? {
+                            accountRouting: {
+                              mode: "pinned" as const,
+                              poolId: request.target.poolId,
+                            },
+                          }
+                        : {}),
+                    runtimeMode,
+                    interactionMode,
+                    branch: parent.thread.branch,
+                    worktreePath: parent.thread.worktreePath,
+                    ...(parent.thread.toolOverrides === undefined
+                      ? {}
+                      : { toolOverrides: parent.thread.toolOverrides }),
+                    ...(parent.thread.linkOrigin === undefined
+                      ? {}
+                      : { linkOrigin: parent.thread.linkOrigin }),
+                    ...(initialMessage === undefined ? {} : { initialMessage }),
                   })
                   .pipe(
-                    Effect.provideService(DispatchModeLimit, {
-                      runtimeMode: currentParent.runtimeMode,
-                      interactionMode: currentParent.interactionMode,
-                      refused,
-                    }),
                     Effect.mapError((error) =>
-                      error._tag === "ThreadManagementProviderInstanceDisabledError"
-                        ? threadManagementFailure(error)
-                        : failure(
-                            "orchestration_error",
-                            `Unable to start thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                          ),
-                    ),
-                    Effect.catch((error) =>
-                      Effect.flatMap(Ref.get(refused), (refusal) =>
-                        Effect.fail(
-                          refusal === undefined
-                            ? error
-                            : failure(
-                                refusal.mode === "runtime"
-                                  ? "runtime_mode_escalation_denied"
-                                  : "interaction_mode_escalation_denied",
-                                `Thread ${refusal.threadId} now runs in ${refusal.runtimeMode}/${refusal.interactionMode} mode, above this thread's.`,
-                              ),
-                        ),
+                      failure(
+                        "orchestration_error",
+                        `Unable to create thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
                       ),
                     ),
                   );
-              }
-              const projection = yield* loadThreadRecords(threadId, ["runs"]);
-              const run = projection.runs.at(-1);
-              yield* threadManagement
-                .dispatch({
-                  type: "thread.created.record",
-                  commandId: stableCommandId({
-                    scope,
-                    requestKey: key,
-                    operation: "record-created-thread",
-                    index,
-                  }),
-                  parentThreadId: scope.thread.threadId,
-                  parentRunId: parentRun.id,
-                  parentNodeId,
-                  targetThreadId: threadId,
-                  targetRunId: run?.id ?? null,
-                })
-                .pipe(
-                  Effect.mapError((error) =>
-                    failure(
-                      "orchestration_error",
-                      `Unable to record thread ${index + 1} in the parent timeline: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                // A receipt can appear after target resolution; use the committed thread's selection.
+                const resolvedModelSelection = (yield* threadManagement
+                  .getThreadRecords(threadId, [])
+                  .pipe(Effect.mapError(threadManagementFailure))).thread.modelSelection;
+                // A replayed creation that carried no prompt has no run yet.
+                if (
+                  initialMessage !== undefined &&
+                  !created.storedEvents.some(({ event }) => event.type === "run.created")
+                ) {
+                  const currentParent = (yield* loadThreadRecords(scope.thread.threadId, []))
+                    .thread;
+                  const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
+                  yield* threadManagement
+                    .dispatch({
+                      ...initialMessage,
+                      type: "message.dispatch",
+                      createdBy: "agent",
+                      creationSource: "mcp",
+                      commandId: stableCommandId({
+                        scope,
+                        requestKey: key,
+                        operation: "dispatch-thread",
+                        index,
+                      }),
+                      threadId,
+                      modelSelection: resolvedModelSelection,
+                      dispatchMode: { type: "start_immediately" },
+                    })
+                    .pipe(
+                      Effect.provideService(DispatchModeLimit, {
+                        runtimeMode: currentParent.runtimeMode,
+                        interactionMode: currentParent.interactionMode,
+                        refused,
+                      }),
+                      Effect.mapError((error) =>
+                        error._tag === "ThreadManagementProviderInstanceDisabledError"
+                          ? threadManagementFailure(error)
+                          : failure(
+                              "orchestration_error",
+                              `Unable to start thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                            ),
+                      ),
+                      Effect.catch((error) =>
+                        Effect.flatMap(Ref.get(refused), (refusal) =>
+                          Effect.fail(
+                            refusal === undefined
+                              ? error
+                              : failure(
+                                  refusal.mode === "runtime"
+                                    ? "runtime_mode_escalation_denied"
+                                    : "interaction_mode_escalation_denied",
+                                  `Thread ${refusal.threadId} now runs in ${refusal.runtimeMode}/${refusal.interactionMode} mode, above this thread's.`,
+                                ),
+                          ),
+                        ),
+                      ),
+                    );
+                }
+                const projection = yield* loadThreadRecords(threadId, ["runs"]);
+                const run = projection.runs.at(-1);
+                if (
+                  poolSelection !== null &&
+                  Option.isSome(poolRouterOption) &&
+                  run !== undefined
+                ) {
+                  yield* poolRouterOption.value.bindReservationToRun(
+                    poolSelection.reservationId,
+                    run.id,
+                  );
+                  reservationBound = true;
+                } else {
+                  yield* releasePoolReservation();
+                }
+                yield* threadManagement
+                  .dispatch({
+                    type: "thread.created.record",
+                    commandId: stableCommandId({
+                      scope,
+                      requestKey: key,
+                      operation: "record-created-thread",
+                      index,
+                    }),
+                    parentThreadId: scope.thread.threadId,
+                    parentRunId: parentRun.id,
+                    parentNodeId,
+                    targetThreadId: threadId,
+                    targetRunId: run?.id ?? null,
+                  })
+                  .pipe(
+                    Effect.mapError((error) =>
+                      failure(
+                        "orchestration_error",
+                        `Unable to record thread ${index + 1} in the parent timeline: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                      ),
                     ),
+                  );
+                // A retry leaves the thread's group to the user. One that raced the first call
+                // only shows as a replay.
+                if (!isRetryOfAcceptedCreation && !created.replayed)
+                  yield* SpawnGroup.groupSpawnedThread(
+                    scope,
+                    threadManagement,
+                    scope.thread.threadId,
+                    (group) => SpawnGroup.joinSpawnGroup(threadManagement, threadId, group),
+                  );
+                return {
+                  threadId,
+                  link: formatThreadLink(
+                    { environmentId: scope.environmentId, threadId },
+                    projection.thread.title,
                   ),
-                );
-              // A retry leaves the thread's group to the user. One that raced the first call
-              // only shows as a replay.
-              if (!isRetryOfAcceptedCreation && !created.replayed)
-                yield* SpawnGroup.groupSpawnedThread(
-                  scope,
-                  threadManagement,
-                  scope.thread.threadId,
-                  (group) => SpawnGroup.joinSpawnGroup(threadManagement, threadId, group),
-                );
-              return {
-                threadId,
-                link: formatThreadLink(
-                  { environmentId: scope.environmentId, threadId },
-                  projection.thread.title,
-                ),
-                runId: run?.id ?? null,
-                status: run?.status ?? "idle",
-                title: projection.thread.title,
-                createdBy: projection.thread.createdBy,
-                creationSource: projection.thread.creationSource,
-                providerInstanceId: resolvedModelSelection.instanceId,
-                model: resolvedModelSelection.model,
-              } satisfies OrchestratorMcpCreatedThread;
+                  runId: run?.id ?? null,
+                  status: run?.status ?? "idle",
+                  title: projection.thread.title,
+                  createdBy: projection.thread.createdBy,
+                  creationSource: projection.thread.creationSource,
+                  providerInstanceId: resolvedModelSelection.instanceId,
+                  model: resolvedModelSelection.model,
+                } satisfies OrchestratorMcpCreatedThread;
+              }).pipe(Effect.onError(() => releasePoolReservation()));
             }),
           { concurrency: 1 },
         );

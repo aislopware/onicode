@@ -115,6 +115,7 @@ import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsCl
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
 import { BugReportSheet } from "./features/diagnostics/BugReportSheet";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
+import { SettingsProviderPoolRouteScreen } from "./features/settings/SettingsProviderPoolRouteScreen";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import { SettingsEnvironmentMcpRouteScreen } from "./features/settings/SettingsEnvironmentMcpRouteScreen";
 import { SettingsEnvironmentSkillsRouteScreen } from "./features/settings/SettingsEnvironmentSkillsRouteScreen";
@@ -233,6 +234,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsWorktrees: msg("Worktrees"),
   SettingsLabs: msg("Labs"),
   SettingsProviderAccounts: msg("Providers"),
+  SettingsProviderPool: msg("Account pool"),
   SettingsInstructions: msg("Instructions"),
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
@@ -404,6 +406,11 @@ const SETTINGS_SCREENS = {
   SettingsProviderAccounts: createNativeStackScreen({
     screen: SettingsProviderAccountsRouteScreen,
     linking: "settings/provider-accounts",
+    options: settingsPage(),
+  }),
+  SettingsProviderPool: createNativeStackScreen({
+    screen: SettingsProviderPoolRouteScreen,
+    linking: "settings/environments/:environmentId/pools/:poolId",
     options: settingsPage(),
   }),
   SettingsInstructions: createNativeStackScreen({

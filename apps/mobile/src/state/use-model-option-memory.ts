@@ -65,8 +65,18 @@ export function withRememberedModelOptions<
     readonly model: string;
     readonly options?: ReadonlyArray<ProviderOptionSelection>;
   },
->(selection: T): T {
-  const remembered = rememberedModelOptions(selection.instanceId, selection.model);
+>(selection: T, fallbackInstanceIds?: ReadonlyArray<string>): T {
+  let remembered = rememberedModelOptions(selection.instanceId, selection.model);
+  if (remembered === undefined && fallbackInstanceIds !== undefined) {
+    for (const candidateId of fallbackInstanceIds) {
+      if (candidateId === selection.instanceId) continue;
+      const candidate = rememberedModelOptions(candidateId, selection.model);
+      if (candidate !== undefined) {
+        remembered = candidate;
+        break;
+      }
+    }
+  }
   if (
     remembered === undefined ||
     JSON.stringify(remembered) === JSON.stringify(selection.options ?? [])

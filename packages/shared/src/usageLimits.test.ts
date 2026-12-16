@@ -3,7 +3,9 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderPoolId,
   type ServerProvider,
+  type ServerSettings,
   UsageLimitSourceId,
 } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -19,6 +21,7 @@ import {
   exhaustedUsageWindow,
   instanceHubs,
   limitSectionHeading,
+  overlayPoolHealthOnUsageLimits,
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
@@ -99,6 +102,56 @@ describe("new thread model fallback", () => {
     expect(resolveNewThreadModelSelection({ ...defaults, ...overrides }).selection).toEqual(
       expected,
     );
+  });
+  it("routes through Burn First and returns Auto accountRouting when default belongs to a pool", () => {
+    const models = [
+      { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+    ];
+    const ag1 = provider({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      auth: { status: "authenticated", type: "oauth-personal", label: "personal@example.com" },
+      models,
+      usageLimits: {
+        checkedAt: limited.checkedAt,
+        windows: [{ ...window, id: "gemini-5h", usedPercent: 10 }],
+      },
+    });
+    const ag3 = provider({
+      instanceId: ProviderInstanceId.make("antigravity-3"),
+      driver: ProviderDriverKind.make("antigravity"),
+      auth: { status: "authenticated", type: "oauth-personal", label: "family@example.com" },
+      models,
+      usageLimits: {
+        checkedAt: limited.checkedAt,
+        windows: [{ ...window, id: "gemini-5h", usedPercent: 40 }],
+      },
+    });
+    const poolId = ProviderPoolId.make("antigravity-accounts");
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerPools: {
+        [poolId]: {
+          driver: ProviderDriverKind.make("antigravity"),
+          label: "Antigravity",
+          mode: "priority_drain",
+          autoFailover: true,
+          members: [
+            { instanceId: ag3.instanceId, role: "primary", tier: "burn_first" },
+            { instanceId: ag1.instanceId, role: "primary", tier: "balanced" },
+          ],
+        },
+      },
+    };
+    const resolved = resolveNewThreadModelSelection({
+      defaultSelection: { instanceId: ag1.instanceId, model: "gemini-4-neon" },
+      fallbackSelection: null,
+      providers: [ag1, ag3],
+      settings,
+      now,
+    });
+    expect(resolved.selection).toEqual({ instanceId: ag3.instanceId, model: "gemini-4-neon" });
+    expect(resolved.accountRouting).toEqual({ mode: "auto", poolId });
   });
   it.each([
     { enabled: false },
@@ -2087,5 +2140,147 @@ describe("multi-account pool limit grouping & weighting", () => {
       now,
     );
     expect(codexCredits).toBeUndefined();
+  });
+
+  it("overlays claude:<family> poolHealth closed quota marks onto shared and matching family windows only", () => {
+    const claudeLimits = {
+      checkedAt,
+      windows: [
+        { id: "five_hour", kind: "session" as const, label: "5-hour", usedPercent: 15 },
+        { id: "seven_day", kind: "weekly" as const, label: "Weekly", usedPercent: 25 },
+        { id: "seven_day_opus", kind: "other" as const, label: "Opus", usedPercent: 30 },
+        { id: "seven_day_sonnet", kind: "other" as const, label: "Sonnet", usedPercent: 20 },
+      ],
+    };
+    const overlaid = overlayPoolHealthOnUsageLimits(
+      ProviderDriverKind.make("claudeAgent"),
+      claudeLimits,
+      [
+        {
+          scope: "claude:opus",
+          kind: "quota_hard",
+          state: "closed",
+          until: "2026-09-03T16:00:00.000Z",
+          strikes: 1,
+          epoch: 1,
+        },
+      ],
+    );
+    const byId = new Map(overlaid.windows.map((w) => [w.id, w.usedPercent]));
+    expect(byId.get("five_hour")).toBe(100);
+    expect(byId.get("seven_day_opus")).toBe(100);
+    expect(byId.get("seven_day_sonnet")).toBe(20);
+
+    // An expired closed quota mark must not keep windows pinned to 100% once nowMs >= until.
+    const expiredOverlay = overlayPoolHealthOnUsageLimits(
+      ProviderDriverKind.make("claudeAgent"),
+      claudeLimits,
+      [
+        {
+          scope: "claude:opus",
+          kind: "quota_hard",
+          state: "closed",
+          until: "2026-09-03T16:00:00.000Z",
+          strikes: 1,
+          epoch: 1,
+        },
+      ],
+      Date.parse("2026-09-03T16:05:00.000Z"),
+    );
+    expect(expiredOverlay.windows.find((w) => w.id === "seven_day_opus")?.usedPercent).toBe(30);
+
+    // A later refusal reset time supersedes an earlier 5h window.resetsAt (e.g. weekly limit hit).
+    const laterUntilOverlay = overlayPoolHealthOnUsageLimits(
+      ProviderDriverKind.make("claudeAgent"),
+      {
+        checkedAt,
+        windows: [
+          {
+            id: "five_hour",
+            kind: "session",
+            label: "5-hour",
+            usedPercent: 40,
+            resetsAt: "2026-09-03T15:00:00.000Z",
+          },
+        ],
+      },
+      [
+        {
+          scope: "*",
+          kind: "quota_hard",
+          state: "closed",
+          until: "2026-09-08T15:00:00.000Z",
+          strikes: 1,
+          epoch: 1,
+        },
+      ],
+      Date.parse("2026-09-03T12:00:00.000Z"),
+    );
+    expect(laterUntilOverlay.windows[0]?.resetsAt).toBe("2026-09-08T15:00:00.000Z");
+  });
+
+  it("honors explicit auto accountRouting on a manual pool and preserves accountRouting when fallback is unusable", () => {
+    const agy1 = provider({
+      driver: ProviderDriverKind.make("antigravity"),
+      instanceId: ProviderInstanceId.make("antigravity"),
+      auth: { status: "authenticated", email: "one@gmail.com" },
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 100 }],
+      },
+    });
+    const agy2 = provider({
+      driver: ProviderDriverKind.make("antigravity"),
+      instanceId: ProviderInstanceId.make("antigravity-2"),
+      auth: { status: "authenticated", email: "two@gmail.com" },
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 10 }],
+      },
+    });
+    const poolId = ProviderPoolId.make("antigravity-accounts");
+    const manualPoolSettings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerPools: {
+        [poolId]: {
+          driver: ProviderDriverKind.make("antigravity"),
+          mode: "manual" as const,
+          autoFailover: false,
+          members: [
+            { instanceId: agy1.instanceId, role: "primary" as const, tier: "balanced" as const },
+            { instanceId: agy2.instanceId, role: "primary" as const, tier: "balanced" as const },
+          ],
+        },
+      },
+      projectSettingsOverrides: {},
+    };
+    const explicitAuto = resolveNewThreadModelSelection({
+      defaultSelection: { instanceId: agy1.instanceId, model: "gemini-4-neon" },
+      fallbackSelection: null,
+      providers: [agy1, agy2],
+      settings: manualPoolSettings,
+      accountRouting: { mode: "auto", poolId },
+      now,
+    });
+    expect(explicitAuto.selection?.instanceId).toBe(agy2.instanceId);
+    expect(explicitAuto.accountRouting).toEqual({ mode: "auto", poolId });
+
+    // When both pool members and fallback are exhausted, keep resolvedRouting instead of null.
+    const exhaustedAgy2 = {
+      ...agy2,
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "gemini-5h", kind: "session" as const, label: "Gemini", usedPercent: 100 }],
+      },
+    };
+    const unusableFallback = resolveNewThreadModelSelection({
+      defaultSelection: { instanceId: agy1.instanceId, model: "gemini-4-neon" },
+      fallbackSelection: { instanceId: exhaustedAgy2.instanceId, model: "gemini-4-neon" },
+      providers: [agy1, exhaustedAgy2],
+      settings: manualPoolSettings,
+      accountRouting: { mode: "auto", poolId },
+      now,
+    });
+    expect(unusableFallback.accountRouting).toEqual({ mode: "auto", poolId });
   });
 });

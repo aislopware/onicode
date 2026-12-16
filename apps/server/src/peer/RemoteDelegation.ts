@@ -331,48 +331,170 @@ const make = Effect.gen(function* () {
       const { target } = input;
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
+      // When `target.poolId` is specified without a model/instance, defer resolution to the remote
+      // environment's `oni_thread_launch` so it picks an eligible member and default model from that pool.
       const inherited = parent.thread.modelSelection;
-      const instanceId =
-        target.driverKind === undefined
-          ? (target.providerInstanceId ?? inherited.instanceId)
-          : yield* Effect.interruptible(
-              resolveRemoteInstance(scope, target.environmentId, {
-                driverKind: target.driverKind,
-                providerInstanceId: target.providerInstanceId,
-                inheritedInstanceId: inherited.instanceId,
-              }),
+      let remoteModelSelection:
+        | {
+            readonly instanceId: ProviderInstanceId;
+            readonly model: string;
+            readonly options?: typeof inherited.options;
+          }
+        | undefined = undefined;
+      if (
+        target.poolId !== undefined &&
+        target.providerInstanceId === undefined &&
+        target.model === undefined &&
+        (target.options === undefined || target.options.length === 0)
+      ) {
+        if (target.driverKind !== undefined) {
+          const caps = yield* Effect.interruptible(
+            forwarding.call(scope, RemoteCapabilitiesTool, target.environmentId, {}),
+          );
+          const remotePool = caps.pools?.find((candidate) => candidate.poolId === target.poolId);
+          if (remotePool !== undefined && remotePool.driverKind !== target.driverKind) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Provider pool "${target.poolId}" there uses driver ${remotePool.driverKind}, not ${target.driverKind}.`,
+            });
+          }
+        }
+      } else {
+        let instanceId: ProviderInstanceId;
+        let poolDefaultModel: string | undefined = undefined;
+        if (target.poolId !== undefined && target.providerInstanceId === undefined) {
+          const caps = yield* Effect.interruptible(
+            forwarding.call(scope, RemoteCapabilitiesTool, target.environmentId, {}),
+          );
+          const remotePool = caps.pools?.find((candidate) => candidate.poolId === target.poolId);
+          if (remotePool === undefined) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Unknown provider pool "${target.poolId}" on environment ${target.environmentId}.`,
+            });
+          }
+          if (target.driverKind !== undefined && remotePool.driverKind !== target.driverKind) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `Provider pool "${target.poolId}" there uses driver ${remotePool.driverKind}, not ${target.driverKind}.`,
+            });
+          }
+          const providerById = new Map(
+            caps.providers.map((provider) => [provider.providerInstanceId, provider]),
+          );
+          const tierPriority = { burn_first: 0, balanced: 1, reserve: 2, paused: 3 } as const;
+          const allEligibleMembers = remotePool.members
+            .map((member, index) => ({ member, index }))
+            .filter(
+              ({ member }) =>
+                member.tier !== "paused" &&
+                providerById.get(member.providerInstanceId)?.canRunChildTask === true,
             );
-      const model =
-        target.model ?? (instanceId === inherited.instanceId ? inherited.model : undefined);
-      if (model === undefined) {
-        return yield* new OrchestratorMcpFailure({
-          code: "target_required",
-          message: "Pass target.model from orchestrator_capabilities with this environmentId.",
-        });
-      }
-      const inheritedOptions =
-        instanceId === inherited.instanceId && model === inherited.model
-          ? inherited.options
-          : undefined;
-      // Only full access may pick an agent's own mode there, and the other side cannot see
-      // that this thread already runs in one. Below that the task starts in the agent's default.
-      const options =
-        target.options ??
-        (inheritedOptions === undefined ||
-        (parent.thread.runtimeMode === "full-access" &&
-          (yield* links.get(target.environmentId).pipe(
-            Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
-            Effect.orElseSucceed(() => false),
-          )))
-          ? inheritedOptions
-          : withoutAgentModePicks(
-              inheritedOptions,
-              providerOptionDescriptors(
-                (yield* providerRegistry.getProviders).find(
-                  (provider) => provider.instanceId === instanceId,
+          const modelFilteredMembers =
+            target.model === undefined
+              ? allEligibleMembers
+              : (() => {
+                  const explicitMatches = allEligibleMembers.filter(({ member }) =>
+                    providerById
+                      .get(member.providerInstanceId)
+                      ?.models.some((model) => model.id === target.model),
+                  );
+                  if (explicitMatches.length > 0) return explicitMatches;
+                  const mayHaveUnlisted = allEligibleMembers.filter(({ member }) => {
+                    const provider = providerById.get(member.providerInstanceId);
+                    return (
+                      provider !== undefined &&
+                      (provider.models.length === 0 || (provider.omittedModels ?? 0) > 0)
+                    );
+                  });
+                  return mayHaveUnlisted.length > 0 ? mayHaveUnlisted : allEligibleMembers;
+                })();
+          const openOrUnproven = modelFilteredMembers
+            .filter(({ member }) => member.healthState !== "closed")
+            .toSorted((left, right) => {
+              const tierDiff = tierPriority[left.member.tier] - tierPriority[right.member.tier];
+              if (tierDiff !== 0) return tierDiff;
+              const healthDiff =
+                (left.member.healthState === "open" ? 0 : 1) -
+                (right.member.healthState === "open" ? 0 : 1);
+              if (healthDiff !== 0) return healthDiff;
+              const headroomDiff =
+                (right.member.headroomPercent ?? -1) - (left.member.headroomPercent ?? -1);
+              if (headroomDiff !== 0) return headroomDiff;
+              return left.index - right.index;
+            });
+          const chosenMember =
+            openOrUnproven[0]?.member ??
+            modelFilteredMembers.find(
+              ({ member }) => member.providerInstanceId === inherited.instanceId,
+            )?.member ??
+            modelFilteredMembers[0]?.member;
+          if (chosenMember === undefined) {
+            return yield* new OrchestratorMcpFailure({
+              code: "provider_unavailable",
+              message: `No instance in pool "${target.poolId}" there can run a child task.`,
+            });
+          }
+          instanceId = chosenMember.providerInstanceId;
+          if (target.model === undefined) {
+            const chosenProvider = providerById.get(instanceId);
+            const remoteSupportsInherited =
+              instanceId === inherited.instanceId &&
+              (chosenProvider === undefined ||
+                chosenProvider.models.length === 0 ||
+                (chosenProvider.omittedModels ?? 0) > 0 ||
+                chosenProvider.models.some((m) => m.id === inherited.model));
+            poolDefaultModel = remoteSupportsInherited
+              ? inherited.model
+              : chosenProvider?.models[0]?.id;
+          }
+        } else {
+          instanceId =
+            target.driverKind === undefined
+              ? (target.providerInstanceId ?? inherited.instanceId)
+              : yield* Effect.interruptible(
+                  resolveRemoteInstance(scope, target.environmentId, {
+                    driverKind: target.driverKind,
+                    providerInstanceId: target.providerInstanceId,
+                    inheritedInstanceId: inherited.instanceId,
+                  }),
+                );
+        }
+        const model =
+          target.model ??
+          poolDefaultModel ??
+          (instanceId === inherited.instanceId ? inherited.model : undefined);
+        if (model === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "target_required",
+            message: "Pass target.model from orchestrator_capabilities with this environmentId.",
+          });
+        }
+        const inheritedOptions =
+          instanceId === inherited.instanceId && model === inherited.model
+            ? inherited.options
+            : undefined;
+        // Only full access may pick an agent's own mode there, and the other side cannot see
+        // that this thread already runs in one. Below that the task starts in the agent's default.
+        const options =
+          target.options ??
+          (inheritedOptions === undefined ||
+          (parent.thread.runtimeMode === "full-access" &&
+            (yield* links.get(target.environmentId).pipe(
+              Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
+              Effect.orElseSucceed(() => false),
+            )))
+            ? inheritedOptions
+            : withoutAgentModePicks(
+                inheritedOptions,
+                providerOptionDescriptors(
+                  (yield* providerRegistry.getProviders).find(
+                    (provider) => provider.instanceId === instanceId,
+                  ),
                 ),
-              ),
-            ));
+              ));
+        remoteModelSelection = { instanceId, model, ...(options === undefined ? {} : { options }) };
+      }
       // Modes asked for are checked against this thread. Omitted ones are left
       // to the other side, which inherits this thread's modes capped by the
       // link's access, so a narrower link still takes the task.
@@ -406,7 +528,15 @@ const make = Effect.gen(function* () {
           .call(scope, ProjectToolkit.tools.oni_thread_launch, target.environmentId, {
             projectId,
             title,
-            modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
+            ...(remoteModelSelection === undefined ? {} : { modelSelection: remoteModelSelection }),
+            ...(target.poolId === undefined
+              ? {}
+              : target.providerInstanceId !== undefined
+                ? {
+                    poolId: target.poolId,
+                    accountRouting: { mode: "pinned" as const, poolId: target.poolId },
+                  }
+                : { poolId: target.poolId }),
             ...(runtimeMode === undefined ? {} : { runtimeMode }),
             ...(interactionMode === undefined ? {} : { interactionMode }),
             // A remote worktree branches from the peer project's default branch, fetching only its configured remote.

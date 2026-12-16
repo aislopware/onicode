@@ -1,9 +1,11 @@
 import {
   applyServerProviderCheckStamps,
   applyUsageLimitSourceCheckStamps,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderPoolId,
   serverProviderCheckStamps,
   UsageLimitSourceId,
   usageLimitSourceCheckStamps,
@@ -224,5 +226,147 @@ describe("subscription widget snapshots", () => {
       tenMinutesLaterMs + 15 * 60_000,
       tenMinutesLaterMs + 15 * 60_000,
     ]);
+  });
+
+  it("excludes Paused pool members, orders Burn First -> Balanced -> Reserve, weights Managed Claude by activeAccounts, and overlays closed poolHealth marks", () => {
+    const agBurn = provider({
+      instanceId: ProviderInstanceId.make("antigravity-3"),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Family Ultra",
+      auth: { status: "authenticated", type: "oauth-personal", email: "family@example.com" },
+      usageLimits: {
+        checkedAt,
+        windows: [{ ...window, id: "gemini-5h", usedPercent: 10 }],
+      },
+      poolHealth: [
+        {
+          scope: "gemini",
+          kind: "quota_hard",
+          state: "closed",
+          until: "2026-09-05T14:00:00.000Z",
+          strikes: 1,
+          epoch: 1,
+        },
+      ],
+    });
+    const agBalanced = provider({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Personal",
+      auth: { status: "authenticated", type: "oauth-personal", email: "personal@example.com" },
+      usageLimits: {
+        checkedAt,
+        windows: [{ ...window, id: "gemini-5h", usedPercent: 20 }],
+      },
+    });
+    const agReserve = provider({
+      instanceId: ProviderInstanceId.make("antigravity-2"),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Backup",
+      auth: { status: "authenticated", type: "oauth-personal", email: "backup@example.com" },
+      usageLimits: {
+        checkedAt,
+        windows: [{ ...window, id: "gemini-5h", usedPercent: 40 }],
+      },
+    });
+    const agPaused = provider({
+      instanceId: ProviderInstanceId.make("antigravity-4"),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Paused Account",
+      auth: { status: "authenticated", type: "oauth-personal", email: "paused@example.com" },
+      usageLimits: {
+        checkedAt,
+        windows: [{ ...window, id: "gemini-5h", usedPercent: 0 }],
+      },
+    });
+    const claudeMain = provider({
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: "Claude Main",
+      managedPool: { pool: "main", activeAccounts: 5, egressZone: "vn" },
+      usageLimits: {
+        checkedAt,
+        windows: [{ ...window, id: "five_hour", usedPercent: 20 }],
+      },
+    });
+    const claudeAu = provider({
+      instanceId: ProviderInstanceId.make("claudeAu"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: "Claude AU",
+      managedPool: { pool: "au", activeAccounts: 1, egressZone: "au" },
+      usageLimits: {
+        checkedAt,
+        windows: [{ ...window, id: "five_hour", usedPercent: 80 }],
+      },
+    });
+
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerPools: {
+        [ProviderPoolId.make("antigravity-accounts")]: {
+          driver: ProviderDriverKind.make("antigravity"),
+          label: "Antigravity",
+          mode: "priority_drain" as const,
+          autoFailover: true,
+          members: [
+            {
+              instanceId: ProviderInstanceId.make("antigravity-4"),
+              role: "manual_only" as const,
+              tier: "paused" as const,
+            },
+            {
+              instanceId: ProviderInstanceId.make("antigravity-2"),
+              role: "spillover" as const,
+              tier: "reserve" as const,
+            },
+            {
+              instanceId: ProviderInstanceId.make("antigravity"),
+              role: "primary" as const,
+              tier: "balanced" as const,
+            },
+            {
+              instanceId: ProviderInstanceId.make("antigravity-3"),
+              role: "primary" as const,
+              tier: "burn_first" as const,
+            },
+          ],
+        },
+      },
+    };
+
+    const presentations = new Map([
+      [
+        EnvironmentId.make("env"),
+        {
+          entry: { target: { label: "Mac mini" } },
+          serverConfig: {
+            settings,
+            providers: [agPaused, agReserve, agBalanced, agBurn, claudeMain, claudeAu],
+            usageLimitSources: [],
+          },
+        },
+      ],
+    ]);
+
+    const snapshot = buildSubscriptionUsageSnapshot(
+      presentations,
+      deepLink,
+      6,
+      undefined,
+      undefined,
+      undefined,
+      Date.parse(checkedAt),
+    );
+    const agWidget = snapshot.providers.find((entry) => entry.name === "Antigravity");
+    const claudeWidget = snapshot.providers.find((entry) => entry.name === "Claude");
+    expect(agWidget?.windows[0]?.accounts?.map((account) => account.name)).toEqual([
+      "Family Ultra",
+      "Personal",
+      "Backup",
+    ]);
+    // Family Ultra closed quota refusal overlays stale 10% used -> 0% remaining!
+    expect(agWidget?.windows[0]?.accounts?.[0]?.remaining).toBe(0);
+    // Weighted average across Claude Main (5x @ 80% left) and Claude AU (1x @ 20% left) = (400 + 20)/6 = 70%
+    expect(claudeWidget?.windows[0]?.remaining).toBe(70);
   });
 });

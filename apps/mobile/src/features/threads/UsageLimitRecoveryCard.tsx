@@ -40,11 +40,14 @@ export function UsageLimitRecoveryCard({
   thread,
   environmentId,
   requestPending = false,
+  displayResetAt,
   switchSuggestion,
 }: {
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
   requestPending?: boolean;
+  /** Optional earliest reset timestamp across the Auto pool for display only; recovery identity stays runtime.usageLimitResetAt. */
+  displayResetAt?: string | null;
   switchSuggestion?: MobileLimitRecoverySwitchSuggestion | null;
 }) {
   const m = useMessages();
@@ -55,11 +58,15 @@ export function UsageLimitRecoveryCard({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const resetAt = thread.runtime?.usageLimitResetAt ?? null;
+  const shownResetAt = displayResetAt ?? resetAt;
   const canSchedule =
     thread.settledOverride !== "settled" &&
     resetAt !== null &&
     Date.parse(resetAt) > Date.parse(thread.latestRun?.completedAt ?? thread.updatedAt);
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
+  const shownResetPassed = useDeadlinePassed(
+    shownResetAt === null ? null : Date.parse(shownResetAt),
+  );
   const runId = thread.latestRun?.runId;
   const recovery = thread.limitRecovery;
   const scheduled =
@@ -92,7 +99,7 @@ export function UsageLimitRecoveryCard({
     return null;
   const resumes = canSchedule && scheduled;
   const resumesUpcoming = resumes && !displayPassed;
-  const shownAt = resumesUpcoming ? displayAt : resetAt;
+  const shownAt = resumesUpcoming ? displayAt : shownResetAt;
   const resetDate = shownAt
     ? new Date(shownAt).toLocaleString(locale, {
         month: "short",
@@ -109,7 +116,7 @@ export function UsageLimitRecoveryCard({
       ? null
       : resumesUpcoming
         ? gt`Resumes ${{ date: resetDate }}.`
-        : resetPassed
+        : shownResetPassed
           ? gt`Reset ${{ date: resetDate }}.`
           : gt`Resets ${{ date: resetDate }}.`;
   const snoozed =
@@ -236,7 +243,7 @@ export function UsageLimitRecoveryCard({
                 : resetDate !== null
                   ? resumesUpcoming
                     ? gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
-                    : resetPassed
+                    : shownResetPassed
                       ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
                       : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
                   : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}

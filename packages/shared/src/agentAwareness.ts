@@ -121,6 +121,10 @@ export interface ProjectThreadAwarenessV2Input {
   readonly childRequest?: ChildThreadRequest | null;
   /** Stable identifier of the rolled-up child request, when present. */
   readonly childRequestId?: string | null;
+  /** Optional sanitized failure headline (never includes account names). */
+  readonly failureHeadline?: string | undefined;
+  /** Optional sanitized failure detail body (distinct from `failureHeadline`). */
+  readonly failureDetail?: string | undefined;
   readonly thread: Pick<
     OrchestrationV2ThreadShell,
     | "activityRunStatus"
@@ -181,11 +185,15 @@ export function projectThreadAwarenessV2(
     thread.latestRunCompletedAt != null &&
     DateTime.toEpochMillis(thread.lastVisitedAt) >=
       DateTime.toEpochMillis(thread.latestRunCompletedAt);
+  const headline =
+    phase === "failed" && input.failureHeadline !== undefined
+      ? input.failureHeadline
+      : headlineForPhase(phase);
   const detail =
     phase === "completed"
       ? "Review the completed task."
       : phase === "failed"
-        ? "The agent run failed."
+        ? (input.failureDetail ?? "The agent run failed.")
         : undefined;
   const ownRequest = thread.pendingRuntimeRequest;
   const ownAsked = ownRequest !== null && ownRequest.kind !== "auth_refresh";
@@ -206,7 +214,7 @@ export function projectThreadAwarenessV2(
     projectTitle: project.title,
     threadTitle: thread.title,
     phase,
-    headline: headlineForPhase(phase),
+    headline,
     ...(detail === undefined ? {} : { detail }),
     ...(seen ? { seen } : {}),
     ...(thread.latestRunId != null ? { latestRunId: thread.latestRunId } : {}),
@@ -273,4 +281,43 @@ function headlineForPhase(phase: AgentAwarenessPhase): string {
     case "stale":
       return "Update delayed";
   }
+}
+
+/**
+ * Formats a calm, account-free usage-limit failure headline for Live Activity and push notifications.
+ * Kept static (no relative countdown) so Lock Screen cards never display a stale countdown.
+ */
+export function formatUsageLimitFailureHeadline(): string {
+  return "Usage limit reached";
+}
+
+/**
+ * Formats a calm, account-free usage-limit failure detail body for push notifications, distinct
+ * from `formatUsageLimitFailureHeadline()`. Never includes provider account names or emails.
+ */
+export function formatUsageLimitFailureDetail(
+  resetAtIso: string | null | undefined,
+  nowMs: number,
+): string {
+  if (!resetAtIso) return "Open Onicode to switch accounts or retry.";
+  const resetMs = Date.parse(resetAtIso);
+  if (!Number.isFinite(resetMs) || resetMs <= nowMs) {
+    return "Open Onicode to switch accounts or retry.";
+  }
+  const remainingSec = Math.max(1, Math.ceil((resetMs - nowMs) / 1000));
+  if (remainingSec < 60) {
+    return `Resets in ${remainingSec}s.`;
+  }
+  const totalMins = Math.ceil(remainingSec / 60);
+  if (totalMins < 60) {
+    return `Resets in ${totalMins}m.`;
+  }
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (hours < 24) {
+    return mins > 0 ? `Resets in ${hours}h ${mins}m.` : `Resets in ${hours}h.`;
+  }
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `Resets in ${days}d ${remHours}h.` : `Resets in ${days}d.`;
 }

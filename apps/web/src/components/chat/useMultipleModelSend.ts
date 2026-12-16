@@ -22,7 +22,9 @@ import {
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import type { buildMessageContext } from "../../lib/composerContextRecords";
+import { findPoolForInstance, resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -165,8 +167,37 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         draftId ? useComposerDraftStore.getState().getDraftSession(draftId)?.group : undefined,
         environmentId,
       );
+      const serverConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+      const effectivePools =
+        serverConfig !== null && serverConfig !== undefined
+          ? resolveEffectiveProviderPools({
+              settings: serverConfig.settings,
+              providers: serverConfig.providers,
+              projectId: project.id,
+            })
+          : [];
+      const distinctInstancesByPoolId = new Map<string, Set<string>>();
+      for (const target of targets) {
+        const pool = findPoolForInstance(effectivePools, target.selection.instanceId);
+        if (!pool) continue;
+        const set = distinctInstancesByPoolId.get(pool.poolId) ?? new Set<string>();
+        set.add(target.selection.instanceId);
+        distinctInstancesByPoolId.set(pool.poolId, set);
+      }
       const starts = Promise.all(
         targets.map(async (target) => {
+          const targetPool = findPoolForInstance(effectivePools, target.selection.instanceId);
+          const comparesDistinctAccountsInPool =
+            targetPool !== undefined &&
+            (distinctInstancesByPoolId.get(targetPool.poolId)?.size ?? 0) >= 2;
+          const targetAccountRouting =
+            targetPool === undefined
+              ? undefined
+              : comparesDistinctAccountsInPool
+                ? ({ mode: "pinned", poolId: targetPool.poolId } as const)
+                : targetPool.mode !== "manual"
+                  ? ({ mode: "auto", poolId: targetPool.poolId } as const)
+                  : undefined;
           const started = await startFanoutThread({
             retryKey: JSON.stringify([
               routeThreadKey,
@@ -193,6 +224,9 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                     }),
                   },
                   modelSelection: target.selection,
+                  ...(targetAccountRouting === undefined
+                    ? {}
+                    : { accountRouting: targetAccountRouting }),
                   titleSeed: title,
                   runtimeMode,
                   interactionMode: DEFAULT_INTERACTION_MODE,

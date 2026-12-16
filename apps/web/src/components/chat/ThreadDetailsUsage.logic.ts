@@ -1,10 +1,14 @@
 import {
   EnvironmentId,
+  type ProjectId,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageLimits,
+  type ServerSettings,
+  type ThreadAccountRouting,
   type UsageLimitSourceSnapshots,
 } from "@onicode/contracts";
+import { findPoolForInstance, resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import {
   collectLimitAccounts,
   collectLimitPools,
@@ -13,6 +17,7 @@ import {
   hubAccountLogins,
   hubRoutes,
   instanceHubs,
+  overlayPoolHealthOnUsageLimits,
   sortUsageWindows,
   type LimitPoolWindow,
 } from "@onicode/shared/usageLimits";
@@ -31,9 +36,66 @@ export function resolveThreadDetailsLimits(
   providers: readonly ServerProvider[],
   sources: UsageLimitSourceSnapshots,
   now: number,
+  options?: {
+    readonly accountRouting?: ThreadAccountRouting | null | undefined;
+    readonly settings?:
+      | Pick<ServerSettings, "providerPools" | "projectSettingsOverrides">
+      | undefined;
+    readonly projectId?: ProjectId | null | undefined;
+  },
 ): ThreadDetailsLimits | null {
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   if (!provider) return null;
+
+  // For Auto-routed threads in a multi-account pool, show pool-level headroom so the mini-bar
+  // only turns red when the whole pool is exhausted.
+  const isPinned = options?.accountRouting?.mode === "pinned";
+  if (!isPinned && options?.settings !== undefined) {
+    const resolvedPools = resolveEffectiveProviderPools({
+      settings: options.settings,
+      providers,
+      projectId: options.projectId ?? null,
+    });
+    const activePool =
+      (options.accountRouting?.mode === "auto"
+        ? resolvedPools.find((entry) => entry.poolId === options.accountRouting?.poolId)
+        : undefined) ?? findPoolForInstance(resolvedPools, provider.instanceId);
+    const isExplicitAutoOnPool =
+      options.accountRouting?.mode === "auto" &&
+      activePool !== undefined &&
+      options.accountRouting.poolId === activePool.poolId;
+    if (
+      activePool &&
+      activePool.autoFailover &&
+      (isExplicitAutoOnPool || activePool.mode !== "manual") &&
+      activePool.members.length >= 2
+    ) {
+      const eligibleProviders = activePool.members
+        .filter((member) => member.tier !== "paused")
+        .map((member) => member.provider);
+      if (eligibleProviders.length >= 2) {
+        const presentations = new Map([
+          [
+            CARD_ENVIRONMENT,
+            {
+              entry: { target: { label: "" } },
+              serverConfig: {
+                providers: eligibleProviders,
+                usageLimitSources: [],
+                settings: options.settings as ServerSettings,
+              },
+            },
+          ],
+        ]);
+        const limitPools = collectLimitPools(collectLimitAccounts(presentations, now), now);
+        const windows = limitPools.flatMap(displayLimitWindows);
+        if (windows.length > 0) {
+          return { kind: "pool", windows };
+        }
+      }
+    }
+  }
+
   const report = collectProviderUsageLimits(provider.instanceId, providers, sources, now, model);
   // Only this instance's data: the report keeps one instance per login, and any other entry may be
   // a different login or workspace, so fall back to the instance's own snapshot.
@@ -41,11 +103,14 @@ export function resolveThreadDetailsLimits(
   const fallbackWindows = fallbackOwn
     ? sortUsageWindows(provider.driver, fallbackOwn.windows)
     : undefined;
-  const own =
+  const rawOwn =
     report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
     (fallbackOwn && fallbackWindows !== fallbackOwn.windows
       ? { ...fallbackOwn, windows: fallbackWindows! }
       : fallbackOwn);
+  const own = rawOwn
+    ? overlayPoolHealthOnUsageLimits(provider.driver, rawOwn, provider.poolHealth, now)
+    : undefined;
   if (!own) return null;
   const hubs = instanceHubs(provider, sources);
   if (limitsNotice(own) === null || hubs.length === 0) return { kind: "instance", limits: own };
@@ -107,7 +172,7 @@ function hubPool(
       },
     ],
   ]);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const pools = collectLimitPools(collectLimitAccounts(presentations, now), now);
   return pools.length > 0 ? { kind: "pool", windows: pools.flatMap(displayLimitWindows) } : null;
 }
 

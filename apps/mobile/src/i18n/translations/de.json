@@ -7768,6 +7768,7 @@
   "643ce90b70e3e880": "Worktrees",
   "65be55ab7a5695a0": "Labs",
   "c77fb2068a5a56ec": "Anbieter",
+  "6d0a71d103db9a55": "Kontenpool",
   "0e41d5b23fff4d46": "Anweisungen",
   "bc8eac5a8919c85d": "Wartung",
   "09c824c2dfe2fb8c": "Benachrichtigungen",
@@ -12669,6 +12670,7 @@
     ["environment"],
     " anzeigen, aber ihre Einstellungen nicht ändern."
   ],
+  "66b5a20ff87bbfd0": "Kontenpools",
   "f9a768e751e25eae": [
     [
       "count",
@@ -12752,6 +12754,52 @@
     },
     " auf der Anmeldeseite ein."
   ],
+  "bbeaee0fc7ddfbb5": "Kontenpool konnte nicht aktualisiert werden",
+  "9631cf8665d3b9e7": [["account"], " bis 100 % verbrauchen?"],
+  "33f7f62ca84f9c2d": "„Zuerst verbrauchen“ nutzt dieses Konto vollständig aus, bevor auf andere Konten ausgewichen wird. Stelle sicher, dass kostenpflichtige Überziehung oder nutzungsbasierte Abrechnung in diesem Google-Konto deaktiviert ist.",
+  "27bf7466ecf859f0": "Als „Zuerst verbrauchen“ festlegen",
+  "7a5f67f0a5d21dab": "Anmeldung erforderlich",
+  "d0a4b10dfa1114a5": "Zurücksetzung wird geprüft…",
+  "ba0ff579fea4b1bf": "Zurückgesetzt · wird beim nächsten Zug geprüft",
+  "a450e05248d87b47": ["Vorübergehend pausiert · ", ["time"]],
+  "0d2a7b7ec315fd17": "Vorübergehend pausiert",
+  "f8c14cac0b5ba82d": ["Erschöpft · Zurücksetzung in ", ["time"]],
+  "c4ca5ba3bd6676de": "Erschöpft",
+  "10ae9b820765fc24": "Zuerst verbrauchen",
+  "61918b75e76d6335": "Ausgewogen",
+  "e11b37e6bd5d58b4": "Reserve",
+  "dc096214c9acd5c7": "Kontoeinstellungen",
+  "11a4dfda8a1228f3": "Aus Pool entfernen",
+  "2cae5c1ac63aa101": ["5 Std. ", ["percent"], " %"],
+  "6a76aa87db5b8ad9": ["7 Tg. ", ["percent"], " %"],
+  "62bdf2efa3c6ccd4": ["Bei ", ["account"], " anmelden"],
+  "9753bd69ae2878aa": ["Prioritätsstufe für ", ["account"], ": ", ["tier"]],
+  "da9c9b5ffd08926d": [
+    ["label"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Konto"],
+        "other": [["count"], " Konten"]
+      }
+    ]
+  ],
+  "3d1597a41bae2638": "Verbraucht „Zuerst verbrauchen“-Konten vollständig und verteilt danach ausgewogen auf die übrigen Konten.",
+  "2bf4f0c0dc7e2db4": "Verteilt neue Threads, Subagents und Failover automatisch auf gesunde Konten.",
+  "997bf3bcd22f6e86": "Add account to pool",
+  "bea8da9ebd65efe0": "Richtlinie",
+  "98a72bda5f8d979d": "Automatic routing",
+  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
+  "64327ac090326f74": "Automatisches Failover bei Kontingentlimit",
+  "d694f241873cd2f2": "Führt Auto-Threads automatisch auf dem nächsten Konto fort, wenn das Kontingent erschöpft ist.",
+  "10b2164945954689": ["Zuerst-verbrauchen automatisch zurückholen: ", ["mode"]],
+  "d7e65cbe49fc435f": "Regionsübergreifendes Ausweichen zulassen",
+  "3dc0792a597f29cf": "Erlaubt Failover in andere Ausgangsregionen, wenn alle Konten der aktuellen Region erschöpft sind.",
+  "7a5964d0fd3ac0f8": "Auf Cache warten",
+  "70e2210d46d4b9df": "Nur neue Threads",
+  "b8523a306ca4ac34": "Dieser Kontenpool ist in dieser Umgebung nicht mehr verfügbar.",
   "6fa3bc4a1dd7206f": "Nicht beigetreten",
   "776b57ff6b80a04d": "Einstellungen durchsuchen",
   "b35682794f0edef1": "Verbindungen",
@@ -15208,7 +15256,12 @@
   ],
   "de533f3b7a625f7b": "Modell nicht verfügbar",
   "a7a253c5faa4cd0d": "Richte diesen Anbieter im Web oder auf dem Desktop ein oder wähle ein anderes Modell.",
+  "79b5e076bcc33e3e": ["Auto · ", ["account"]],
   "5b0fafedfe294202": "Account",
+  "b28e537d482b0d09": ["Automatisch · ", ["account"]],
+  "e4f818973a36f7cc": "0 % übrig",
+  "dc2dba10a4ff852d": [["percent"], " % übrig"],
+  "9efba9a9cd8a2ba4": "Pool konfigurieren…",
   "e29e9bdea318f13b": "Auto",
   "8f650c2c0ab967fd": "Reasoning wird per Prompt gesteuert",
   "0492d000917ad57f": "Dein Prompt enthält „ultrathink“ im Text. Entferne es, um diese Option zu ändern.",
@@ -15596,6 +15649,11 @@
   "83be7aade7ff6360": "Angemeldet",
   "2f534072153fe558": "Deaktiviert",
   "ec21b232e0eacd4a": "Anmelden",
+  "8178739fd27303e2": "Doppeltes Konto erkannt",
+  "54e6357a3699021b": "Zwei Konten in diesem Pool sind beim selben Abo angemeldet. Entferne oder pausiere das Duplikat, um doppelte Kontingentzählung zu vermeiden.",
+  "6aae135c26da2db1": "Add account to pool",
+  "9fe183e230468bae": "Zuerst-verbrauchen automatisch zurückholen",
+  "b9049833f410b65a": "Wechselt Auto-Threads zurück, sobald ein „Zuerst verbrauchen“-Konto wieder Kontingent hat.",
   "fb0dd04bced1d557": "Weniger anzeigen",
   "44ac2acedecb3119": "Vollständiges Skript anzeigen",
   "24eea689f67a94a3": "Workflow gestartet",
@@ -15972,6 +16030,9 @@
   "1d27750e85c2b8dc": "Konto",
   "d0fa717d49d42313": "Konto-E-Mail ausblenden",
   "9028c87074e02483": "Konto-E-Mail anzeigen",
+  "b133f61bb986ae95": "Pool-Priorität: Zuerst verbrauchen",
+  "88aecc2ee7942b9b": "Pool-Priorität: Reserve",
+  "1ee892e8b1a39994": "Pool-Priorität: Pausiert",
   "07937f191225f79b": [
     [
       "count",
@@ -15982,8 +16043,17 @@
       }
     ]
   ],
+  "e60a6b12a5c19df7": [["count"], " · Anmeldung erforderlich"],
+  "320adb83f23032e5": [["count"], " · Zuerst verbrauchen: ", ["account"]],
+  "98b7684daf3e191a": [["count"], " · Ausgewogen"],
+  "45e2714fe7151536": [["pool"], ", ", ["detail"]],
   "fb2fe827fc0ce688": "Angemeldet",
   "689e6589f69aad05": "Quelle",
+  "f6a8a0a31eb41e8c": "Zuerst verbrauchen",
+  "d6bdb17c15012c2a": "Reserve",
+  "6e1cf7870eb5af9c": "Pausiert",
+  "8bd309fc6f7d4f9e": "Anmeldung erforderlich",
+  "8f889f91be0b7b5d": "Zurücksetzung wird geprüft…",
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -15992,6 +16062,8 @@
     " konnte die Limits nicht aktualisieren. Die zuletzt bekannten Werte werden angezeigt."
   ],
   "726ece0c7139ce8a": "Dieses Konto meldet in den ausgewählten Umgebungen keine Limits mehr.",
+  "a556928e99f78f84": "Anmeldung erforderlich, bevor dieses Konto Auto-Threads bedienen kann.",
+  "7ee05ea5a25a7f28": "Zurücksetzung wird beim nächsten Zug geprüft.",
   "e888395725d21116": [
     {
       "i": 1,

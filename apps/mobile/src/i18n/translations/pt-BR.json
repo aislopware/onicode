@@ -7734,6 +7734,7 @@
   "643ce90b70e3e880": "Worktrees",
   "65be55ab7a5695a0": "Labs",
   "c77fb2068a5a56ec": "Provedores",
+  "6d0a71d103db9a55": "Pool de contas",
   "0e41d5b23fff4d46": "Instruções",
   "bc8eac5a8919c85d": "Manutenção",
   "09c824c2dfe2fb8c": "Notificações",
@@ -12675,6 +12676,7 @@
     ["environment"],
     ", mas não pode alterar as configurações deles."
   ],
+  "66b5a20ff87bbfd0": "Pools de contas",
   "f9a768e751e25eae": [
     [
       "count",
@@ -12758,6 +12760,52 @@
     },
     " na página de login."
   ],
+  "bbeaee0fc7ddfbb5": "Não foi possível atualizar o pool de contas",
+  "9631cf8665d3b9e7": ["Consumir ", ["account"], " até 100%?"],
+  "33f7f62ca84f9c2d": "Consumir primeiro esgota totalmente esta conta antes de alternar para outras. Verifique se a cobrança paga por excedente ou por uso está desativada nesta conta do Google.",
+  "27bf7466ecf859f0": "Definir como Consumir primeiro",
+  "7a5f67f0a5d21dab": "Login necessário",
+  "d0a4b10dfa1114a5": "Verificando redefinição…",
+  "ba0ff579fea4b1bf": "Redefinição pronta · verificando no próximo turno",
+  "a450e05248d87b47": ["Pausado temporariamente · ", ["time"]],
+  "0d2a7b7ec315fd17": "Pausado temporariamente",
+  "f8c14cac0b5ba82d": ["Esgotado · redefine em ", ["time"]],
+  "c4ca5ba3bd6676de": "Esgotado",
+  "10ae9b820765fc24": "Consumir primeiro",
+  "61918b75e76d6335": "Equilibrado",
+  "e11b37e6bd5d58b4": "Reserva",
+  "dc096214c9acd5c7": "Configurações da conta",
+  "11a4dfda8a1228f3": "Remover do pool",
+  "2cae5c1ac63aa101": ["5h ", ["percent"], "%"],
+  "6a76aa87db5b8ad9": ["7d ", ["percent"], "%"],
+  "62bdf2efa3c6ccd4": ["Entrar em ", ["account"]],
+  "9753bd69ae2878aa": ["Prioridade de ", ["account"], ": ", ["tier"]],
+  "da9c9b5ffd08926d": [
+    ["label"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conta"],
+        "other": [["count"], " contas"]
+      }
+    ]
+  ],
+  "3d1597a41bae2638": "Consome totalmente as contas de Consumir primeiro e depois equilibra as restantes.",
+  "2bf4f0c0dc7e2db4": "Equilibra automaticamente novas conversas, subagentes e failovers entre contas saudáveis.",
+  "997bf3bcd22f6e86": "Add account to pool",
+  "bea8da9ebd65efe0": "Política",
+  "98a72bda5f8d979d": "Automatic routing",
+  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
+  "64327ac090326f74": "Failover automático no limite de cota",
+  "d694f241873cd2f2": "Continua automaticamente conversas Auto na próxima conta quando a cota acabar.",
+  "10b2164945954689": ["Retornar automaticamente para Consumir primeiro: ", ["mode"]],
+  "d7e65cbe49fc435f": "Permitir transbordo entre regiões",
+  "3dc0792a597f29cf": "Permite failover para outras regiões quando todas as contas da região atual estiverem esgotadas.",
+  "7a5964d0fd3ac0f8": "Aguardar cache",
+  "70e2210d46d4b9df": "Apenas novas conversas",
+  "b8523a306ca4ac34": "Este pool de contas não está mais disponível neste ambiente.",
   "6fa3bc4a1dd7206f": "Não conectado ao perfil",
   "776b57ff6b80a04d": "Buscar configurações",
   "b35682794f0edef1": "Conexões",
@@ -15182,7 +15230,12 @@
   ],
   "de533f3b7a625f7b": "Modelo indisponível",
   "a7a253c5faa4cd0d": "Configure este provedor pela web ou pelo desktop, ou selecione outro modelo.",
+  "79b5e076bcc33e3e": ["Auto · ", ["account"]],
   "5b0fafedfe294202": "Account",
+  "b28e537d482b0d09": ["Automático · ", ["account"]],
+  "e4f818973a36f7cc": "0% restante",
+  "dc2dba10a4ff852d": [["percent"], "% restante"],
+  "9efba9a9cd8a2ba4": "Configurar pool…",
   "e29e9bdea318f13b": "Auto",
   "8f650c2c0ab967fd": "Raciocínio controlado pelo prompt",
   "0492d000917ad57f": "Seu prompt contém \"ultrathink\" no texto. Remova para mudar esta opção.",
@@ -15569,6 +15622,11 @@
   "83be7aade7ff6360": "Conectado",
   "2f534072153fe558": "Desativado",
   "ec21b232e0eacd4a": "Entrar",
+  "8178739fd27303e2": "Conta duplicada detectada",
+  "54e6357a3699021b": "Duas contas neste pool estão conectadas à mesma assinatura. Remova ou pause a duplicata para evitar contagem dupla da cota.",
+  "6aae135c26da2db1": "Add account to pool",
+  "9fe183e230468bae": "Retornar automaticamente para Consumir primeiro",
+  "b9049833f410b65a": "Move conversas Auto de volta assim que uma conta de Consumir primeiro recuperar cota.",
   "fb0dd04bced1d557": "Mostrar menos",
   "44ac2acedecb3119": "Mostrar script completo",
   "24eea689f67a94a3": "Workflow iniciado",
@@ -15948,6 +16006,9 @@
   "1d27750e85c2b8dc": "Conta",
   "d0fa717d49d42313": "Ocultar e-mail da conta",
   "9028c87074e02483": "Mostrar e-mail da conta",
+  "b133f61bb986ae95": "Prioridade do pool: Consumir primeiro",
+  "88aecc2ee7942b9b": "Prioridade do pool: Reserva",
+  "1ee892e8b1a39994": "Prioridade do pool: Pausado",
   "07937f191225f79b": [
     [
       "count",
@@ -15958,8 +16019,17 @@
       }
     ]
   ],
+  "e60a6b12a5c19df7": [["count"], " · Login necessário"],
+  "320adb83f23032e5": [["count"], " · Consumir primeiro: ", ["account"]],
+  "98b7684daf3e191a": [["count"], " · Equilibrado"],
+  "45e2714fe7151536": [["pool"], ", ", ["detail"]],
   "fb2fe827fc0ce688": "Conectado",
   "689e6589f69aad05": "Origem",
+  "f6a8a0a31eb41e8c": "Consumir primeiro",
+  "d6bdb17c15012c2a": "Reserva",
+  "6e1cf7870eb5af9c": "Pausado",
+  "8bd309fc6f7d4f9e": "Login necessário",
+  "8f889f91be0b7b5d": "Verificando redefinição…",
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -15968,6 +16038,8 @@
     " não conseguiu atualizar os limites. Mostrando os últimos valores conhecidos."
   ],
   "726ece0c7139ce8a": "Esta conta não está mais informando limites nos ambientes selecionados.",
+  "a556928e99f78f84": "É necessário fazer login antes que esta conta possa atender conversas Auto.",
+  "7ee05ea5a25a7f28": "Verificando a redefinição no próximo turno.",
   "e888395725d21116": [
     {
       "i": 1,

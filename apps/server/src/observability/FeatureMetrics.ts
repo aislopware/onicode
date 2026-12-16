@@ -539,6 +539,7 @@ const PROFILE_SYNC_CLASS_A_NAMESPACES: ReadonlySet<string> = new Set([
   "client-device",
   "member-digest",
   "provider",
+  "provider-pool",
   "model-favorite",
   "model-pref",
   "mcp-switch",

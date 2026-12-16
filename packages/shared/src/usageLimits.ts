@@ -6,7 +6,9 @@ import {
   resolveProjectProviderInstanceEnabled,
   type UsageLimitsReport,
   type ProviderInstanceId,
+  type ProviderPoolHealthMarkSummary,
   type ProviderPoolId,
+  type ProviderPoolMemberTier,
   type ProviderConsumeResetCreditInput,
   type ServerProviderSlashCommand,
   isProviderAvailable,
@@ -109,7 +111,7 @@ export function resolveNewThreadModelSelection(input: {
   readonly projectId?: ProjectId | null;
 }) {
   const selection = input.explicitSelection ?? input.defaultSelection;
-  const unchanged = { selection, fallback: null };
+  const unchanged = { selection, fallback: null, accountRouting: input.accountRouting ?? null };
   if (!selection) return unchanged;
   const autoRouting = input.accountRouting?.mode === "auto";
   const pinnedRouting = input.accountRouting?.mode === "pinned";
@@ -132,7 +134,14 @@ export function resolveNewThreadModelSelection(input: {
             (provider === undefined || entry.driver === provider.driver),
         )
       : undefined) ?? findPoolForInstance(pools, selection.instanceId);
-  if (pool && (autoRouting || (window !== undefined && pool.mode !== "manual"))) {
+  const resolvedRouting: ThreadAccountRouting | null =
+    input.accountRouting ??
+    (pool && pool.mode !== "manual" ? { mode: "auto", poolId: pool.poolId } : null);
+  const autoRoutingActive =
+    pool !== undefined &&
+    (input.accountRouting?.mode === "auto" ||
+      (pool.mode !== "manual" && input.accountRouting?.mode !== "pinned"));
+  if (autoRoutingActive) {
     const ranked = rankPoolMembers({
       pool,
       model: selection.model,
@@ -149,12 +158,18 @@ export function resolveNewThreadModelSelection(input: {
       };
       return {
         selection: nextSelection,
+        accountRouting: resolvedRouting,
         fallback: window && provider ? { provider, resetsAt: window.resetsAt ?? null } : null,
       };
     }
+    if (best && !window) {
+      return { selection, accountRouting: resolvedRouting, fallback: null };
+    }
   }
 
-  if (input.explicitSelection || !input.fallbackSelection) return unchanged;
+  if (input.explicitSelection || !input.fallbackSelection) {
+    return { selection, accountRouting: resolvedRouting, fallback: null };
+  }
   const fallback = input.providers.find(
     (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
   );
@@ -173,9 +188,10 @@ export function resolveNewThreadModelSelection(input: {
         fallback.instanceId,
       ))
   )
-    return unchanged;
+    return { selection, accountRouting: resolvedRouting, fallback: null };
   return {
     selection: input.fallbackSelection,
+    accountRouting: null,
     fallback: { provider, resetsAt: window.resetsAt ?? null },
   };
 }
@@ -445,6 +461,8 @@ export interface LimitAccount {
   readonly poolScopeKey?: string | undefined;
   readonly poolLabel?: string | undefined;
   readonly poolPriority?: number | undefined;
+  readonly poolTier?: ProviderPoolMemberTier | undefined;
+  readonly poolHealth?: ReadonlyArray<ProviderPoolHealthMarkSummary> | undefined;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
@@ -486,7 +504,10 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
-export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+export function collectLimitAccounts(
+  presentations: LimitPresentations,
+  nowMs?: number,
+): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
@@ -552,6 +573,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       poolScopeKey: previous.poolScopeKey ?? next.poolScopeKey,
       poolLabel: previous.poolLabel ?? next.poolLabel,
       poolPriority: previous.poolPriority ?? next.poolPriority,
+      poolTier: previous.poolTier ?? next.poolTier,
+      poolHealth: winner.poolHealth ?? previous.poolHealth ?? next.poolHealth,
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       redeem:
@@ -576,7 +599,12 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     });
     const poolByInstanceId = new Map<
       ProviderInstanceId,
-      { readonly poolId: ProviderPoolId; readonly poolLabel: string; readonly priority: number }
+      {
+        readonly poolId: ProviderPoolId;
+        readonly poolLabel: string;
+        readonly priority: number;
+        readonly tier: ProviderPoolMemberTier;
+      }
     >();
     for (const pool of resolvedPools) {
       for (const [priority, member] of pool.members.entries()) {
@@ -584,12 +612,19 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
           poolId: pool.poolId,
           poolLabel: pool.label,
           priority,
+          tier: member.tier,
         });
       }
     }
     for (const provider of providersWithLimits(providers)) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
       const poolMembership = poolByInstanceId.get(provider.instanceId);
+      const effectiveLimits = overlayPoolHealthOnUsageLimits(
+        provider.driver,
+        provider.usageLimits,
+        provider.poolHealth,
+        nowMs,
+      );
       merge(nativeRowKey(resolveKey, environmentId, provider, ambiguousNativeKeys), {
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
@@ -607,12 +642,16 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
                 : `${environmentId}:${poolMembership.poolId}`,
               poolLabel: poolMembership.poolLabel,
               poolPriority: poolMembership.priority,
+              poolTier: poolMembership.tier,
             }
+          : {}),
+        ...(provider.poolHealth && provider.poolHealth.length > 0
+          ? { poolHealth: provider.poolHealth }
           : {}),
         environments: [{ environmentId, label }],
         sourceLabel: null,
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
-        limits: provider.usageLimits,
+        limits: effectiveLimits,
       });
     }
   }
@@ -861,6 +900,107 @@ function withOrderedWindows(
   return windows === limits.windows ? limits : { ...limits, windows };
 }
 
+const POOL_TIER_DISPLAY_RANK: Record<ProviderPoolMemberTier, number> = {
+  burn_first: 0,
+  balanced: 1,
+  reserve: 2,
+  paused: 3,
+};
+
+function healthMarkMatchesWindow(
+  driver: ServerProvider["driver"],
+  scope: string,
+  window: ServerProviderUsageWindow,
+): boolean {
+  if (window.id === "monthly_spend" || window.id === "individual") return false;
+  if (scope === "*" || scope === "all") return true;
+  if (driver === "antigravity") {
+    if (scope === "gemini") return window.id.startsWith("gemini");
+    if (scope === "3p") return window.id.startsWith("3p");
+  }
+  if (driver === "claudeAgent") {
+    const lowerScope = scope.toLowerCase();
+    if (lowerScope === "claude" || lowerScope === "five_hour" || lowerScope === "seven_day") {
+      return true;
+    }
+    if (lowerScope.startsWith("claude:")) {
+      const family = lowerScope.slice("claude:".length);
+      if (family.length === 0) return true;
+      const lowerId = window.id.toLowerCase();
+      // Shared session/weekly buckets apply to every Claude family; model-scoped weekly buckets
+      // (e.g. seven_day_opus, seven_day_sonnet) match only their own family.
+      if (window.kind === "session" || lowerId === "five_hour" || lowerId === "seven_day") {
+        return true;
+      }
+      return lowerId.includes(family);
+    }
+    return window.id.toLowerCase().includes(lowerScope);
+  }
+  return true;
+}
+
+/**
+ * Overlays active `PoolHealthTracker` closed quota marks onto usage windows so Usage bars and
+ * widgets never display a freshly 429'd account as green/available.
+ */
+export function overlayPoolHealthOnUsageLimits(
+  driver: ServerProvider["driver"],
+  limits: ServerProviderUsageLimits,
+  poolHealth: ReadonlyArray<ProviderPoolHealthMarkSummary> | undefined,
+  nowMs?: number,
+): ServerProviderUsageLimits {
+  if (!poolHealth || poolHealth.length === 0) return limits;
+  const closedQuotaMarks = poolHealth.filter((mark) => {
+    if (mark.state !== "closed") return false;
+    if (mark.kind !== "quota_hard" && mark.kind !== "quota_soft") return false;
+    if (nowMs !== undefined && mark.until !== undefined) {
+      const untilMs = Date.parse(mark.until);
+      if (Number.isFinite(untilMs) && untilMs <= nowMs) return false;
+    }
+    return true;
+  });
+  if (closedQuotaMarks.length === 0) return limits;
+  let changed = false;
+  const windows = limits.windows.map((window) => {
+    const matchingMarks = closedQuotaMarks.filter((mark) =>
+      healthMarkMatchesWindow(driver, mark.scope, window),
+    );
+    if (matchingMarks.length === 0) return window;
+    // Prefer overlaying the session window unless a weekly mark/window is explicitly exhausted.
+    const isWeekly = window.kind === "weekly" || (window.windowDurationMins ?? 0) >= 1440;
+    if (isWeekly && window.usedPercent < 95 && limits.windows.some((w) => w.kind === "session")) {
+      return window;
+    }
+    changed = true;
+    const windowResetMs = window.resetsAt !== undefined ? Date.parse(window.resetsAt) : NaN;
+    let latestMarkUntil: string | undefined = undefined;
+    let latestMarkUntilMs = NaN;
+    for (const mark of matchingMarks) {
+      if (mark.until === undefined) continue;
+      const untilMs = Date.parse(mark.until);
+      if (Number.isFinite(untilMs)) {
+        if (!Number.isFinite(latestMarkUntilMs) || untilMs > latestMarkUntilMs) {
+          latestMarkUntilMs = untilMs;
+          latestMarkUntil = mark.until;
+        }
+      } else if (latestMarkUntil === undefined) {
+        latestMarkUntil = mark.until;
+      }
+    }
+    const useMarkUntil =
+      latestMarkUntil !== undefined &&
+      (window.resetsAt === undefined ||
+        (Number.isFinite(latestMarkUntilMs) &&
+          (!Number.isFinite(windowResetMs) || latestMarkUntilMs > windowResetMs)));
+    return {
+      ...window,
+      usedPercent: 100,
+      ...(useMarkUntil ? { resetsAt: latestMarkUntil } : {}),
+    };
+  });
+  return changed ? { ...limits, windows } : limits;
+}
+
 export function collectLimitPools(
   accounts: readonly LimitAccount[],
   now: number,
@@ -871,7 +1011,13 @@ export function collectLimitPools(
     if (list) list.push(account);
     else byDriver.set(account.driver, [account]);
   }
-  return [...byDriver].map(([driver, members]) => {
+  return [...byDriver].map(([driver, rawMembers]) => {
+    // Exclude Paused members from multi-account pool totals so paused quota never inflates pool %.
+    const nonPaused =
+      rawMembers.length > 1
+        ? rawMembers.filter((account) => account.poolTier !== "paused")
+        : rawMembers;
+    const members = nonPaused.length > 0 ? nonPaused : rawMembers;
     const orderWindow = members
       .flatMap((account) => account.limits.windows)
       .sort((left, right) => compareUsageWindows(driver, left, right))[0];
@@ -885,9 +1031,12 @@ export function collectLimitPools(
       );
     };
     const sorted = [...members].sort((left, right) => {
+      const leftTier = left.poolTier !== undefined ? POOL_TIER_DISPLAY_RANK[left.poolTier] : 1;
+      const rightTier = right.poolTier !== undefined ? POOL_TIER_DISPLAY_RANK[right.poolTier] : 1;
       const leftPriority = left.poolPriority ?? Number.POSITIVE_INFINITY;
       const rightPriority = right.poolPriority ?? Number.POSITIVE_INFINITY;
       return (
+        leftTier - rightTier ||
         leftPriority - rightPriority ||
         orderReset(left) - orderReset(right) ||
         accountSortName(left).localeCompare(accountSortName(right)) ||

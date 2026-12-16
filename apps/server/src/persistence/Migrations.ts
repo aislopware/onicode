@@ -195,6 +195,7 @@ import Migration0176 from "./Migrations/176_ScheduledTaskSendMode.ts";
 import Migration0177 from "./Migrations/177_SubagentResultTransferIndex.ts";
 import Migration0178 from "./Migrations/178_EffectOutboxPruneIndex.ts";
 import Migration0179 from "./Migrations/179_WorkflowStepThreadIndex.ts";
+import Migration0180 from "./Migrations/180_ScheduledTaskAccountRouting.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -377,6 +378,7 @@ const migrationEntries = [
   [177, "SubagentResultTransferIndex", Migration0177],
   [178, "EffectOutboxPruneIndex", Migration0178],
   [179, "WorkflowStepThreadIndex", Migration0179],
+  [180, "ScheduledTaskAccountRouting", Migration0180],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

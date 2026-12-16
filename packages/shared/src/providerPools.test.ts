@@ -1234,4 +1234,92 @@ describe("providerPools", () => {
       "Original Pool",
     );
   });
+
+  it("matches cross-machine pool members by identityHash across tier, reorder, and removal mutations", () => {
+    const localAgy2 = makeProvider({
+      instanceId: "antigravity-2",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "family@gmail.com" },
+    });
+    const localAgy1 = makeProvider({
+      instanceId: "antigravity",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "personal@gmail.com" },
+    });
+    const otherAgy = makeProvider({
+      instanceId: "antigravity-9",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "other@gmail.com" },
+    });
+    const familyHash = computeProviderIdentityHash(providerAccountIdentityKey(localAgy2));
+    const personalHash = computeProviderIdentityHash(providerAccountIdentityKey(localAgy1));
+    const otherHash = computeProviderIdentityHash(providerAccountIdentityKey(otherAgy));
+
+    // Synced pool where Machine A used "antigravity-2" for OTHER and "antigravity-7" for family.
+    const syncedPools = {
+      [IMPLICIT_ANTIGRAVITY_POOL_ID]: {
+        driver: ProviderDriverKind.make("antigravity"),
+        mode: "balanced_headroom" as const,
+        autoFailover: true,
+        members: [
+          {
+            instanceId: ProviderInstanceId.make("antigravity-2"),
+            identityHash: otherHash,
+            role: "primary" as const,
+            tier: "balanced" as const,
+          },
+          {
+            instanceId: ProviderInstanceId.make("antigravity"),
+            identityHash: personalHash,
+            role: "primary" as const,
+            tier: "balanced" as const,
+          },
+          {
+            instanceId: ProviderInstanceId.make("antigravity-7"),
+            identityHash: familyHash,
+            role: "primary" as const,
+            tier: "balanced" as const,
+          },
+        ],
+      },
+    };
+
+    // Mutating local "antigravity-2" (family@gmail.com) must hit the identityHash-matched slot
+    // ("antigravity-7") without touching the foreign "antigravity-2" slot or duplicating entries.
+    const tiered = applyProviderPoolMutation({
+      providerPools: syncedPools,
+      providers: [localAgy1, localAgy2],
+      mutation: {
+        op: "setMemberTier",
+        poolId: IMPLICIT_ANTIGRAVITY_POOL_ID,
+        instanceId: ProviderInstanceId.make("antigravity-2"),
+        tier: "burn_first",
+        targetIndex: 0,
+      },
+    });
+    const membersAfterTier = tiered.pool?.members ?? [];
+    expect(membersAfterTier).toHaveLength(3);
+    expect(membersAfterTier[0]).toMatchObject({
+      instanceId: "antigravity-7",
+      identityHash: familyHash,
+      tier: "burn_first",
+    });
+    expect(membersAfterTier[1]).toMatchObject({
+      instanceId: "antigravity-2",
+      identityHash: otherHash,
+      tier: "balanced",
+    });
+
+    // Removing local "antigravity-2" removes the family@gmail.com entry, not the foreign slot.
+    const removed = applyProviderPoolMutation({
+      providerPools: tiered.providerPools,
+      providers: [localAgy1, localAgy2],
+      mutation: {
+        op: "removeMember",
+        poolId: IMPLICIT_ANTIGRAVITY_POOL_ID,
+        instanceId: ProviderInstanceId.make("antigravity-2"),
+      },
+    });
+    expect(removed.pool?.members.map((m) => m.identityHash)).toEqual([otherHash, personalHash]);
+  });
 });
