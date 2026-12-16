@@ -10479,15 +10479,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           )
             return true;
           while (true) {
-            const waiting = yield* runRuntimeCallbackAtGeneration(
-              generation,
-              Effect.gen(function* () {
-                if (yield* Ref.get(stoppedRunQuarantine)) return false;
-                if ((yield* Ref.get(activeTurn)) !== null) return null;
-                const sessionId = yield* Ref.get(activeSessionId);
-                if (sessionId !== null) yield* offerContinuationRun(sessionId);
-                return turnAttached;
-              }),
+            const waiting = yield* withPendingWakeHandoff(
+              runRuntimeCallbackAtGeneration(
+                generation,
+                Effect.gen(function* () {
+                  if (yield* Ref.get(stoppedRunQuarantine)) return false;
+                  if ((yield* Ref.get(activeTurn)) !== null) return null;
+                  const sessionId = yield* Ref.get(activeSessionId);
+                  if (sessionId !== null) yield* offerContinuationRun(sessionId);
+                  return turnAttached;
+                }),
+              ),
             );
             if (Option.isNone(waiting)) return yield* Effect.never;
             if (waiting.value === false) return false;
@@ -14620,20 +14622,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               context.backgroundFinalizeGeneration === generation &&
               !hasDeferredBackgroundWork(context);
             if (!stillCurrent()) return;
-            const wokeAt = yield* Clock.currentTimeMillis;
             // Host sleep is not agent silence; reset the quiet-wait clock on wake overrun.
-            if (
-              replyOpen &&
-              wokeAt - nowAtSchedule > debounceMillis + ACP_HOST_SLEEP_TOLERANCE_MILLIS
-            ) {
-              yield* runtimeCallbackPermit.withPermit(
-                Effect.gen(function* () {
-                  if (!stillCurrent()) return;
-                  context.deferredQuietWaitStartedAt = wokeAt;
-                  yield* scheduleDeferredFinalize(context);
-                }),
-              );
-              return;
+            // Only read the clock when an open quiet wait is actually being tracked so plain 3s
+            // finalization does not introduce an extra clock read ahead of claimTurnFinalization.
+            if (replyOpen || context.deferredQuietWaitStartedAt !== null) {
+              const wokeAt = yield* Clock.currentTimeMillis;
+              if (wokeAt - nowAtSchedule > debounceMillis + ACP_HOST_SLEEP_TOLERANCE_MILLIS) {
+                yield* runtimeCallbackPermit.withPermit(
+                  Effect.gen(function* () {
+                    if (!stillCurrent()) return;
+                    context.deferredQuietWaitStartedAt = wokeAt;
+                    if (replyOpen) {
+                      yield* scheduleDeferredFinalize(context);
+                    }
+                  }),
+                );
+                if (replyOpen) return;
+              }
             }
             const isCancelledPermission = () =>
               flavor.abortsTurnOnPermissionDeny === true &&
@@ -14850,11 +14855,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (deferredOutcome._tag === "inactivityCap") {
               yield* runtimeTransitionPermit.withPermit(
                 Effect.gen(function* () {
+                  const capMillis = deferredQuietCapMillis ?? openReplyLimitMillis;
                   const callbackGeneration = yield* Ref.get(runtimeCallbackGeneration);
                   const retired = yield* runRuntimeCallbackAtGeneration(
                     callbackGeneration,
                     Effect.gen(function* () {
-                      if (!stillCurrent()) return false;
+                      const nowAtRetire = yield* Clock.currentTimeMillis;
+                      if (
+                        !stillCurrent() ||
+                        context.deferredQuietWaitStartedAt === null ||
+                        nowAtRetire - context.deferredQuietWaitStartedAt < capMillis
+                      ) {
+                        return false;
+                      }
                       openAgentRequests.clear();
                       yield* quarantineNativeTransportAtGeneration(callbackGeneration);
                       yield* advanceRuntimeCallbackGeneration;
@@ -14865,7 +14878,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     }),
                   );
                   if (!Option.contains(retired, true)) return;
-                  const capMillis = deferredQuietCapMillis ?? openReplyLimitMillis;
                   const minutes = Math.max(1, Math.round(capMillis / 60_000));
                   yield* Effect.logWarning("orchestration-v2.acp-deferred-reply-inactive", {
                     driver,
@@ -15739,12 +15751,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             (agentWork?.state === "running" ||
               agentWork?.state === "requires_action" ||
               agentRequests.size > 0)
-          )
-            return true;
-          if (
-            postSettleContinuationEnabled &&
-            flavor.wakeOnDetachedRequest &&
-            agentRequests.size > 0
           )
             return true;
           if ((yield* Ref.get(wakeBuffer)).length > 0) return true;
@@ -18322,6 +18328,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ? {}
             : {
                 holdsIdleRelease: Effect.gen(function* () {
+                  if (
+                    (yield* Ref.get(runtimeRestartRequired)) ||
+                    (yield* Ref.get(stoppedRunQuarantine))
+                  ) {
+                    return false;
+                  }
                   const sessionId = yield* Ref.get(activeSessionId);
                   if (sessionId === null) return false;
                   return yield* flavor.holdsIdleRelease!(sessionId, runtimeStartedAt).pipe(

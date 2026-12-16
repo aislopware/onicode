@@ -2237,6 +2237,7 @@ async function readTrailingTranscriptSteps(
       const chunk = trimmed.toString("utf8", firstNewline === -1 ? 0 : firstNewline + 1);
       const lines = chunk.split("\n");
       const decoded: Array<TranscriptStep> = [];
+      let hitCorruptGap = false;
       for (let index = lines.length - 1; index >= 0 && decoded.length < limit; index -= 1) {
         const line = lines[index]?.trim();
         if (!line) continue;
@@ -2248,10 +2249,11 @@ async function readTrailingTranscriptSteps(
           return [];
         } else {
           // Stop scanning at a corrupt gap so we never pair a step with an unrelated earlier one.
+          hitCorruptGap = true;
           break;
         }
       }
-      if (decoded.length < limit && start > 0 && byteCap < TRANSCRIPT_BYTE_CAP) {
+      if (!hitCorruptGap && decoded.length < limit && start > 0 && byteCap < TRANSCRIPT_BYTE_CAP) {
         continue;
       }
       return decoded.reverse();
@@ -2494,6 +2496,7 @@ export const readAntigravityIdleHold = Effect.fn("readAntigravityIdleHold")(func
 }) {
   if (
     !NATIVE_ID.test(input.sessionId) ||
+    !Number.isFinite(input.runtimeStartedAt) ||
     !Number.isFinite(input.maxAgeMillis) ||
     input.maxAgeMillis <= 0
   )
