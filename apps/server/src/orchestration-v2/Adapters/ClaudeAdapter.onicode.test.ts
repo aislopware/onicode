@@ -6534,12 +6534,18 @@ describe("ClaudeAdapter background wake turns", () => {
       autoCompactWindow: "",
       model: "claude-opus-5-5",
       userSettings: '{"autoCompactWindow":500000,}',
-      threshold: undefined,
+      threshold: 467_000,
     },
     {
       autoCompactWindow: "",
       model: "claude-opus-5-5",
-      userSettings: '{/* invalid */ "autoCompactWindow":500000}',
+      userSettings: '{/* comment */ "autoCompactWindow":500000}',
+      threshold: 467_000,
+    },
+    {
+      autoCompactWindow: "",
+      model: "claude-opus-5-5",
+      userSettings: "{not-json",
       threshold: undefined,
     },
     {

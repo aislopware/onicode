@@ -20,7 +20,6 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { vi } from "vite-plus/test";
 
-import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
 import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -367,26 +366,25 @@ it.effect("send answers the question a thread waits on instead of queuing behind
 
     // A single request with multiple questions cannot be answered with one shared message.
     calls.length = 0;
-    using _multiSession = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-      Effect.succeed({
-        call: (tool, args) => {
-          calls.push({ tool, args });
-          if (tool !== "oni_pending_request") return Effect.die(`unexpected ${tool} call`);
-          const action = (args as { readonly action: string }).action;
-          return Effect.succeed({
-            structuredContent:
-              action === "list"
-                ? { requestIds: ["request-2"] }
-                : action === "read"
-                  ? {
-                      requestId: "request-2",
-                      questions: [{ id: "color" }, { id: "destination" }],
-                    }
-                  : Effect.die("must not respond to multi-question request"),
-          });
-        },
-      }),
-    );
+    const withMultiSession = provideToolSession((tool, args) => {
+      calls.push({ tool, args });
+      if (tool !== "oni_pending_request") return Effect.die(`unexpected ${tool} call`);
+      const action = (args as { readonly action: string }).action;
+      return Effect.succeed({
+        structuredContent:
+          action === "list"
+            ? { requestIds: ["request-2"] }
+            : action === "read"
+              ? {
+                  requestId: "request-2",
+                  questions: [
+                    { id: "color", options: [] },
+                    { id: "destination", options: [] },
+                  ],
+                }
+              : Effect.die("must not respond to multi-question request"),
+      });
+    });
     const multiError = yield* Effect.flip(
       Command.runWith(threadCommand, { version: "0.0.0" })([
         "send",
@@ -394,7 +392,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
         "blue",
         "--base-dir",
         baseDir,
-      ]),
+      ]).pipe(withMultiSession),
     );
     assert.strictEqual(multiError._tag, "ThreadUsageError");
     assert.include(multiError.message, "waiting on 2 questions");
@@ -492,51 +490,47 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       hasMore: false,
     });
     calls.length = 0;
-    using _waitWithRunId = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-      Effect.succeed({
-        call: (tool, args) => {
-          calls.push({ tool, args });
-          if (tool === "oni_pending_request") {
-            const action = (args as { readonly action: string }).action;
-            return Effect.succeed({
-              structuredContent:
-                action === "list"
-                  ? { requestIds: ["request-3"] }
-                  : action === "read"
-                    ? { requestId: "request-3", questions: [{ id: "color" }] }
-                    : { sequence: 9, runId: "run-answered" },
-            });
-          }
-          if (tool === "oni_thread_read") {
-            const readArgs = args as { readonly limit?: number };
-            if (readArgs.limit === 1) {
-              // Simulates a queued run already active when post-respond reads run.
-              return Effect.succeed({
-                structuredContent: makeReadResult("run-queued", "run-queued"),
-              });
-            }
-            return Effect.succeed({
-              structuredContent: makeReadResult("run-queued", "run-queued", {
-                runId: "run-answered",
-                text: "Answered reply",
-              }),
-            });
-          }
-          if (tool === "oni_thread_wait") {
-            const waitArgs = args as { readonly runId?: string };
-            return Effect.succeed({
-              structuredContent: {
-                threadId,
-                runId: waitArgs.runId ?? null,
-                status: waitArgs.runId === undefined ? "waiting" : "completed",
-                timedOut: waitArgs.runId === undefined,
-              },
-            });
-          }
-          return Effect.die(`unexpected ${tool} call`);
-        },
-      }),
-    );
+    const withWaitRunIdSession = provideToolSession((tool, args) => {
+      calls.push({ tool, args });
+      if (tool === "oni_pending_request") {
+        const action = (args as { readonly action: string }).action;
+        return Effect.succeed({
+          structuredContent:
+            action === "list"
+              ? { requestIds: ["request-3"] }
+              : action === "read"
+                ? { requestId: "request-3", questions: [{ id: "color", options: [] }] }
+                : { sequence: 9, runId: "run-answered" },
+        });
+      }
+      if (tool === "oni_thread_read") {
+        const readArgs = args as { readonly limit?: number };
+        if (readArgs.limit === 1) {
+          // Simulates a queued run already active when post-respond reads run.
+          return Effect.succeed({
+            structuredContent: makeReadResult("run-queued", "run-queued"),
+          });
+        }
+        return Effect.succeed({
+          structuredContent: makeReadResult("run-queued", "run-queued", {
+            runId: "run-answered",
+            text: "Answered reply",
+          }),
+        });
+      }
+      if (tool === "oni_thread_wait") {
+        const waitArgs = args as { readonly runId?: string };
+        return Effect.succeed({
+          structuredContent: {
+            threadId,
+            runId: waitArgs.runId ?? null,
+            status: waitArgs.runId === undefined ? "waiting" : "completed",
+            timedOut: waitArgs.runId === undefined,
+          },
+        });
+      }
+      return Effect.die(`unexpected ${tool} call`);
+    });
     yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "send",
       threadId,
@@ -544,7 +538,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       "--wait",
       "--base-dir",
       baseDir,
-    ]);
+    ]).pipe(withWaitRunIdSession);
     assert.deepStrictEqual(
       calls.find(
         (entry) =>
@@ -560,50 +554,46 @@ it.effect("send answers the question a thread waits on instead of queuing behind
 
     // Older servers omit runId from respond; send --wait falls back to activeRunId ?? latestRunId.
     calls.length = 0;
-    using _waitFallback = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-      Effect.succeed({
-        call: (tool, args) => {
-          calls.push({ tool, args });
-          if (tool === "oni_pending_request") {
-            const action = (args as { readonly action: string }).action;
-            return Effect.succeed({
-              structuredContent:
-                action === "list"
-                  ? { requestIds: ["request-4"] }
-                  : action === "read"
-                    ? { requestId: "request-4", questions: [{ id: "color" }] }
-                    : { sequence: 10 },
-            });
-          }
-          if (tool === "oni_thread_read") {
-            const readArgs = args as { readonly limit?: number };
-            if (readArgs.limit === 1) {
-              return Effect.succeed({
-                structuredContent: makeReadResult("run-fallback", "run-fallback"),
-              });
-            }
-            return Effect.succeed({
-              structuredContent: makeReadResult("run-fallback", "run-fallback", {
-                runId: "run-fallback",
-                text: "Fallback reply",
-              }),
-            });
-          }
-          if (tool === "oni_thread_wait") {
-            const waitArgs = args as { readonly runId?: string };
-            return Effect.succeed({
-              structuredContent: {
-                threadId,
-                runId: waitArgs.runId ?? null,
-                status: waitArgs.runId === undefined ? "waiting" : "completed",
-                timedOut: waitArgs.runId === undefined,
-              },
-            });
-          }
-          return Effect.die(`unexpected ${tool} call`);
-        },
-      }),
-    );
+    const withWaitFallbackSession = provideToolSession((tool, args) => {
+      calls.push({ tool, args });
+      if (tool === "oni_pending_request") {
+        const action = (args as { readonly action: string }).action;
+        return Effect.succeed({
+          structuredContent:
+            action === "list"
+              ? { requestIds: ["request-4"] }
+              : action === "read"
+                ? { requestId: "request-4", questions: [{ id: "color", options: [] }] }
+                : { sequence: 10 },
+        });
+      }
+      if (tool === "oni_thread_read") {
+        const readArgs = args as { readonly limit?: number };
+        if (readArgs.limit === 1) {
+          return Effect.succeed({
+            structuredContent: makeReadResult("run-fallback", "run-fallback"),
+          });
+        }
+        return Effect.succeed({
+          structuredContent: makeReadResult("run-fallback", "run-fallback", {
+            runId: "run-fallback",
+            text: "Fallback reply",
+          }),
+        });
+      }
+      if (tool === "oni_thread_wait") {
+        const waitArgs = args as { readonly runId?: string };
+        return Effect.succeed({
+          structuredContent: {
+            threadId,
+            runId: waitArgs.runId ?? null,
+            status: waitArgs.runId === undefined ? "waiting" : "completed",
+            timedOut: waitArgs.runId === undefined,
+          },
+        });
+      }
+      return Effect.die(`unexpected ${tool} call`);
+    });
     yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "send",
       threadId,
@@ -611,7 +601,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       "--wait",
       "--base-dir",
       baseDir,
-    ]);
+    ]).pipe(withWaitFallbackSession);
     assert.deepStrictEqual(
       calls.find(
         (entry) =>
@@ -816,18 +806,21 @@ it.effect.each([
           ? { ...state, pid, startedAt: "2000-01-01T00:00:00.000Z" }
           : { ...state, pid, ownerId: "crashed-owner" },
     });
-    using session = vi
-      .spyOn(McpBridge, "mcpToolSession")
-      .mockReturnValue(Effect.die("no session should open"));
-
+    let sessionOpened = false;
     const error = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
       "list",
       "--base-dir",
       baseDir,
-    ]).pipe(Effect.flip);
+    ]).pipe(
+      Effect.provideService(ThreadToolSessionConnector, () => {
+        sessionOpened = true;
+        return Effect.die("no session should open");
+      }),
+      Effect.flip,
+    );
 
     assert.strictEqual(error._tag, "ThreadServerNotRunningError");
-    assert.strictEqual(session.mock.calls.length, 0);
+    assert.isFalse(sessionOpened);
   }).pipe(
     Effect.scoped,
     Effect.provide(
