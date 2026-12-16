@@ -77,6 +77,8 @@ import {
   readAntigravityChildrenWorkState,
   readAntigravityDetachedChildrenAtWork,
   readAntigravityExecutedModel,
+  readAntigravityIdleHold,
+  readAntigravityPendingCompaction,
   readAntigravityPendingReply,
   readAntigravityPromptBackgroundActivity,
   readAntigravitySubagentTranscript,
@@ -1346,10 +1348,23 @@ export function makeAntigravityAcpAdapterFlavor(
               siblings,
               finalize,
             }),
-          hasPendingReply: (sessionId: string) =>
+          hasPendingReply: (sessionId: string, betweenSteps?: boolean) =>
             readAntigravityPendingReply({
               profileDirectory,
               sessionId,
+              betweenSteps,
+            }),
+          readPendingCompaction: (sessionId: string) =>
+            readAntigravityPendingCompaction({
+              profileDirectory,
+              sessionId,
+            }),
+          holdsIdleRelease: (sessionId: string, agentStartedAt: number) =>
+            readAntigravityIdleHold({
+              profileDirectory,
+              sessionId,
+              runtimeStartedAt: agentStartedAt,
+              maxAgeMillis: 15 * 60 * 1000,
             }),
           readPromptBackgroundActivity: (sessionId: string, agentStartedAt: number) =>
             readAntigravityPromptBackgroundActivity({

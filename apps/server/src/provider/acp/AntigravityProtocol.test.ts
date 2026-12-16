@@ -1389,6 +1389,35 @@ describe("Antigravity steer-now classification and error matching", () => {
         subagentToolCallIds: empty,
       }),
     ).toEqual({ kind: "deferred_background" });
+
+    // A running compaction checkpoint is not a cancellable foreground tool.
+    expect(
+      selectAntigravitySteerNowAction({
+        steps: [
+          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_GENERIC", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_CHECKPOINT", status: "CORTEX_STEP_STATUS_RUNNING" },
+        ],
+        hasBackgroundWork: false,
+        backgroundToolCallIds: empty,
+        subagentToolCallIds: empty,
+      }),
+    ).toEqual({ kind: "noop" });
+
+    expect(
+      selectAntigravitySteerNowAction({
+        steps: [
+          { type: "CORTEX_STEP_TYPE_USER_INPUT", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", status: "CORTEX_STEP_STATUS_DONE" },
+          { type: "CORTEX_STEP_TYPE_GENERIC", status: "CORTEX_STEP_STATUS_RUNNING" },
+          { type: "CORTEX_STEP_TYPE_CHECKPOINT", status: "CORTEX_STEP_STATUS_RUNNING" },
+        ],
+        hasBackgroundWork: false,
+        backgroundToolCallIds: empty,
+        subagentToolCallIds: empty,
+      }),
+    ).toEqual({ kind: "cancel_steps", stepIndices: [2] });
   });
 });
 

@@ -18,6 +18,7 @@ import type {
   AcpSubagentTranscriptEntry,
 } from "@onicode/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@onicode/provider-acp/server/runtimeModel";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -2121,8 +2122,15 @@ const decodeInboxPriorityMessage = Schema.decodeUnknownOption(
   Schema.Struct({
     id: Schema.optional(Schema.String),
     priority: Schema.optional(Schema.String),
+    timestamp: Schema.optional(Schema.String),
   }),
 );
+
+interface InboxRecencyWindow {
+  readonly minTimestampMs: number;
+  readonly maxAgeMillis: number;
+  readonly nowMillis: number;
+}
 
 /** Whether a high-priority message waits unread; `undefined` when the inbox cannot be read in full. */
 async function readUnreadWakingInboxMessage(
@@ -2130,6 +2138,7 @@ async function readUnreadWakingInboxMessage(
   sessionId: string,
   /** Whether a message counts as unread in an inbox with no read.json at all. */
   unreceiptedIsUnread: boolean,
+  recency?: InboxRecencyWindow,
 ): Promise<boolean | undefined> {
   const directory = ["antigravity-acp", "brain", sessionId, ".system_generated", "messages"];
   const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
@@ -2161,7 +2170,19 @@ async function readUnreadWakingInboxMessage(
       continue;
     }
     if (decoded.value.id !== undefined && readReceipts[decoded.value.id] === true) continue;
-    if (wakesConversation(decoded.value.priority)) return true;
+    if (!wakesConversation(decoded.value.priority)) continue;
+    if (recency !== undefined) {
+      const parsedTimestamp =
+        decoded.value.timestamp === undefined ? Number.NaN : Date.parse(decoded.value.timestamp);
+      if (
+        !Number.isFinite(parsedTimestamp) ||
+        parsedTimestamp < recency.minTimestampMs ||
+        recency.nowMillis - parsedTimestamp >= recency.maxAgeMillis
+      ) {
+        continue;
+      }
+    }
+    return true;
   }
   return unreadable ? undefined : false;
 }
@@ -2170,27 +2191,32 @@ async function hasUnreadWakingInboxMessage(
   profileRoot: string,
   sessionId: string,
   unreceiptedIsUnread: boolean,
+  recency?: InboxRecencyWindow,
 ): Promise<boolean> {
-  return (await readUnreadWakingInboxMessage(profileRoot, sessionId, unreceiptedIsUnread)) === true;
+  return (
+    (await readUnreadWakingInboxMessage(profileRoot, sessionId, unreceiptedIsUnread, recency)) ===
+    true
+  );
 }
 
-async function readLastTranscriptLine(
+async function readTrailingTranscriptSteps(
   profileRoot: string,
   sessionId: string,
-): Promise<typeof TranscriptLine.Type | undefined> {
+  limit = 8,
+): Promise<ReadonlyArray<TranscriptStep>> {
   const transcript = await antigravityManagedPath(
     profileRoot,
     ["antigravity-acp", "brain", sessionId, ".system_generated", "logs", "transcript.jsonl"],
     "file",
   );
-  if (transcript === undefined) return undefined;
+  if (transcript === undefined) return [];
   const handle = await NodeFSP.open(
     transcript.path,
     NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
   );
   try {
     const stat = await handle.stat();
-    if (!stat.isFile() || stat.size === 0) return undefined;
+    if (!stat.isFile() || stat.size === 0) return [];
     for (const byteCap of [PENDING_REPLY_TAIL_BYTES, TRANSCRIPT_BYTE_CAP]) {
       const start = Math.max(0, stat.size - byteCap);
       const buffer = Buffer.alloc(stat.size - start);
@@ -2200,19 +2226,106 @@ async function readLastTranscriptLine(
         end -= 1;
       }
       if (end === 0) {
-        if (start === 0) return undefined;
+        if (start === 0) return [];
         continue;
       }
       const trimmed = buffer.subarray(0, end);
       const lastNewline = trimmed.lastIndexOf(0x0a);
       if (lastNewline === -1 && start > 0) continue;
-      const line = trimmed.toString("utf8", lastNewline + 1);
-      return Option.getOrUndefined(decodeTranscriptLine(line));
+      // Drop any partial leading line when reading mid-file.
+      const firstNewline = start > 0 ? trimmed.indexOf(0x0a) : -1;
+      const chunk = trimmed.toString("utf8", firstNewline === -1 ? 0 : firstNewline + 1);
+      const lines = chunk.split("\n");
+      const decoded: Array<TranscriptStep> = [];
+      for (let index = lines.length - 1; index >= 0 && decoded.length < limit; index -= 1) {
+        const line = lines[index]?.trim();
+        if (!line) continue;
+        const step = Option.getOrUndefined(decodeTranscriptLine(line));
+        if (step !== undefined) {
+          decoded.push(step);
+        } else if (decoded.length === 0) {
+          // The trailing line itself failed to decode; fail closed rather than looking past it.
+          return [];
+        }
+      }
+      if (decoded.length < limit && start > 0 && byteCap < TRANSCRIPT_BYTE_CAP) {
+        continue;
+      }
+      return decoded.reverse();
     }
-    return undefined;
+    return [];
   } finally {
     await handle.close();
   }
+}
+
+async function readLastTranscriptLine(
+  profileRoot: string,
+  sessionId: string,
+): Promise<typeof TranscriptLine.Type | undefined> {
+  return (await readTrailingTranscriptSteps(profileRoot, sessionId, 1)).at(-1);
+}
+
+const CANCELED_STEP_STATUSES = new Set(["CANCELED", "CANCELLED"]);
+const FAILED_OR_CANCELED_STEP_STATUSES = new Set(["ERROR", "FAILED", "CANCELED", "CANCELLED"]);
+
+function isCanceledStep(step: TranscriptStep): boolean {
+  return CANCELED_STEP_STATUSES.has(step.status?.trim().toUpperCase() ?? "");
+}
+
+function isFailedOrCanceledStep(step: TranscriptStep): boolean {
+  return FAILED_OR_CANCELED_STEP_STATUSES.has(step.status?.trim().toUpperCase() ?? "");
+}
+
+function isCompactUserInput(content: string | undefined): boolean {
+  if (content === undefined) return false;
+  let body = content.trim();
+  const openTag = "<USER_REQUEST>";
+  const openIdx = body.indexOf(openTag);
+  if (openIdx !== -1) {
+    const closeIdx = body.indexOf("</USER_REQUEST>", openIdx + openTag.length);
+    body = body.slice(openIdx + openTag.length, closeIdx === -1 ? undefined : closeIdx).trim();
+  }
+  return /^\/compact(?:\s|$)/i.test(body);
+}
+
+function transcriptTailHasPendingReply(
+  steps: ReadonlyArray<TranscriptStep>,
+  betweenSteps: boolean,
+): boolean {
+  const lastStep = steps.at(-1);
+  if (lastStep === undefined) return false;
+  if (lastStep.type === "SYSTEM_MESSAGE") {
+    // One step can deliver a batch of messages, each with its own priority.
+    return [...(lastStep.content ?? "").matchAll(/\bpriority=(\w+)/g)].some(([, priority]) =>
+      wakesConversation(priority),
+    );
+  }
+  if (!betweenSteps) return false;
+  if (lastStep.type === "PLANNER_RESPONSE") {
+    return isRunningStep(lastStep) || (lastStep.tool_calls?.length ?? 0) > 0;
+  }
+  if (lastStep.type === "CHECKPOINT") {
+    if (isFailedOrCanceledStep(lastStep)) return false;
+    for (let index = steps.length - 2; index >= 0; index -= 1) {
+      const previous = steps[index]!;
+      if (previous.type === "CHECKPOINT") continue;
+      if (
+        previous.type === "PLANNER_RESPONSE" &&
+        !isRunningStep(previous) &&
+        (previous.tool_calls?.length ?? 0) === 0
+      ) {
+        return false;
+      }
+      if (previous.type === "USER_INPUT" && isCompactUserInput(previous.content)) {
+        return false;
+      }
+      break;
+    }
+    return true;
+  }
+  if (NON_TOOL_RESULT_STEP_TYPES.has(lastStep.type)) return false;
+  return !isCanceledStep(lastStep);
 }
 
 /**
@@ -2306,23 +2419,23 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
 );
 
 /**
- * True when `agy` has a high-priority wake queued in the session's inbox or already dequeued as
- * the trailing `SYSTEM_MESSAGE` step in `transcript.jsonl` with no `PLANNER_RESPONSE` yet.
- * Fails closed when records are missing, linked, or unreadable.
+ * True when `agy` has a high-priority wake queued or dequeued without a reply yet; when
+ * `betweenSteps` is true, also counts a trailing `CHECKPOINT`, non-cancelled tool result, or
+ * running/tool-calling `PLANNER_RESPONSE`. Fails closed when records are missing or unreadable.
  */
 export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingReply")(
-  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sessionId: string;
+    readonly betweenSteps?: boolean | undefined;
+  }) {
     if (!NATIVE_ID.test(input.sessionId)) return false;
     const read = async (): Promise<boolean> => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return false;
       if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId, true)) return true;
-      const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId);
-      if (lastStep === undefined || lastStep.type !== "SYSTEM_MESSAGE") return false;
-      // One step can deliver a batch of messages, each with its own priority.
-      return [...(lastStep.content ?? "").matchAll(/\bpriority=(\w+)/g)].some(([, priority]) =>
-        wakesConversation(priority),
-      );
+      const steps = await readTrailingTranscriptSteps(profileRoot, input.sessionId);
+      return transcriptTailHasPendingReply(steps, input.betweenSteps === true);
     };
     return yield* Effect.tryPromise({
       try: read,
@@ -2330,6 +2443,66 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
     }).pipe(Effect.orElseSucceed(() => false));
   },
 );
+
+/**
+ * Identifies a trailing compaction `CHECKPOINT` step in `transcript.jsonl` so the ACP adapter can
+ * recognize compaction `usage_update` frames (whose pre-compaction token counts do not drop) and
+ * deduplicate them by step index. Fails closed on missing, linked, failed, or cancelled steps.
+ */
+export const readAntigravityPendingCompaction = Effect.fn("readAntigravityPendingCompaction")(
+  function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
+    if (!NATIVE_ID.test(input.sessionId)) return undefined;
+    const read = async (): Promise<{ readonly compactionId: string } | undefined> => {
+      const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+      if (profileRoot === undefined) return undefined;
+      const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId);
+      if (lastStep?.type !== "CHECKPOINT" || isFailedOrCanceledStep(lastStep)) return undefined;
+      return { compactionId: `checkpoint:${lastStep.step_index}` };
+    };
+    return yield* Effect.tryPromise({
+      try: read,
+      catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+    }).pipe(Effect.orElseSucceed(() => undefined));
+  },
+);
+
+/**
+ * Bounded idle-release hold for silent post-wake work (such as a wake that triggered >2m internal
+ * compaction before emitting any ACP output). Only holds when the pending wake or transcript tail
+ * is both recent (< `maxAgeMillis`) and recorded since the live runtime started, so abandoned or
+ * pre-restart sessions never pin idle release.
+ */
+export const readAntigravityIdleHold = Effect.fn("readAntigravityIdleHold")(function* (input: {
+  readonly profileDirectory: string;
+  readonly sessionId: string;
+  readonly runtimeStartedAt: number;
+  readonly maxAgeMillis: number;
+}) {
+  if (!NATIVE_ID.test(input.sessionId) || input.maxAgeMillis <= 0) return false;
+  const nowMillis = yield* Clock.currentTimeMillis;
+  const minTimestampMs = Math.floor(input.runtimeStartedAt / 1000) * 1000;
+  const recency: InboxRecencyWindow = {
+    minTimestampMs,
+    maxAgeMillis: input.maxAgeMillis,
+    nowMillis,
+  };
+  const read = async (): Promise<boolean> => {
+    const profileRoot = await antigravityProfileRoot(input.profileDirectory);
+    if (profileRoot === undefined) return false;
+    if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId, true, recency)) return true;
+    const steps = await readTrailingTranscriptSteps(profileRoot, input.sessionId);
+    if (!transcriptTailHasPendingReply(steps, true)) return false;
+    const lastStep = steps.at(-1);
+    const stepAt = parseTranscriptTimestamp(lastStep?.created_at);
+    if (stepAt === undefined) return false;
+    const stepMs = DateTime.toEpochMillis(stepAt);
+    return stepMs >= minTimestampMs && nowMillis - stepMs < input.maxAgeMillis;
+  };
+  return yield* Effect.tryPromise({
+    try: read,
+    catch: (cause) => new AntigravityChildWorkReadError({ cause }),
+  }).pipe(Effect.orElseSucceed(() => false));
+});
 
 type ChildReportKind = "message" | "idle" | "silent_idle" | "canceled" | "error";
 

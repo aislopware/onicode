@@ -62,6 +62,7 @@ const NON_TOOL_STEP_TYPES: ReadonlySet<string> = new Set([
   "CORTEX_STEP_TYPE_USER_INPUT",
   "CORTEX_STEP_TYPE_SYSTEM_MESSAGE",
   "CORTEX_STEP_TYPE_ERROR_MESSAGE",
+  "CORTEX_STEP_TYPE_CHECKPOINT",
 ]);
 // Subagent, swarm, schedule, and workflow tools outlive the current step and must not be killed by Send now.
 const NON_CANCELLABLE_TOOL_NAMES: ReadonlySet<string> = new Set([

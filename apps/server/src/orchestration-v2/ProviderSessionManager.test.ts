@@ -2061,7 +2061,8 @@ it.effect(
         yield* Ref.set(backgroundWork, false);
         yield* TestClock.adjust("2 minutes");
         assert.isFalse(yield* manager.isLive(providerSessionId));
-        assert.equal(yield* Ref.get(probeCount), 2);
+        // 1 pinned probe + 1 unpinned decision probe + 1 pre-removal keepIf recheck under requestEventPermit.
+        assert.equal(yield* Ref.get(probeCount), 3);
       }).pipe(
         Effect.provide(
           layerTest({
@@ -3769,6 +3770,116 @@ it.effect(
         yield* TestClock.adjust("2 minutes");
         assert.isFalse(yield* manager.isLive(providerSessionId));
       }).pipe(Effect.provide(layerTest({ state, holdsIdleRelease: Ref.get(holds) })));
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 re-checks hasPendingBackgroundWork before evicting a session under severe pressure",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const pendingWork = yield* Ref.make(false);
+      const pressureRef = yield* SubscriptionRef.make<HostPressure>(CALM_HOST_PRESSURE);
+      const hostResourcesLayer = Layer.succeed(
+        HostResources.HostResources,
+        HostResources.HostResources.of({
+          read: Effect.die("unused"),
+          pressure: SubscriptionRef.changes(pressureRef),
+          readPressure: SubscriptionRef.get(pressureRef),
+        }),
+      );
+      const enteredProbe = yield* Deferred.make<void>();
+      const releaseProbe = yield* Deferred.make<void>();
+      let firstProbe = true;
+      const holdsIdleRelease = Effect.suspend(() => {
+        if (!firstProbe) return Effect.succeed(false);
+        firstProbe = false;
+        return Deferred.succeed(enteredProbe, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseProbe)),
+          Effect.as(false),
+        );
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-silent-wake-pressure-race");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        yield* TestClock.adjust("3 seconds");
+        // Escalate pressure; releaseIfStillIdle sees pendingWork=false on initial probe, then yields in holdsIdleRelease.
+        yield* SubscriptionRef.set(pressureRef, {
+          ...CALM_HOST_PRESSURE,
+          memory: "severe",
+        } satisfies HostPressure);
+        yield* Deferred.await(enteredProbe);
+        // A silent post-settle wake arrives before removeLiveEntry runs, without emitting a runtime event.
+        yield* Ref.set(pendingWork, true);
+        yield* Deferred.succeed(releaseProbe, undefined);
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        // Once the pending work clears, the next idle timeout releases the session cleanly.
+        yield* Ref.set(pendingWork, false);
+        yield* TestClock.adjust("2 minutes");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerTest({
+              state,
+              hasPendingBackgroundWork: Ref.get(pendingWork),
+              holdsIdleRelease,
+              hostResourcesLayer,
+            }),
+            hostResourcesLayer,
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 caps holdsIdleRelease at maxIdlePinMs even when backgroundTasksEndWithProcess is true",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-held-idle-cap");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        yield* TestClock.adjust("5 minutes");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        yield* TestClock.adjust("10 minutes");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            holdsIdleRelease: Effect.succeed(true),
+            backgroundTasksEndWithProcess: true,
+            maxIdlePinMs: 10 * 60_000,
+          }),
+        ),
+      );
     }),
 );
 

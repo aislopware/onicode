@@ -2791,15 +2791,31 @@ export const layerWithOptions = (
             input.trigger === "elevated" || input.trigger === "severe"
               ? `Released idle session under ${input.trigger} host memory pressure.`
               : undefined;
-          const keepForPendingRequests = Ref.get(sessions).pipe(
+          const keepForPendingWork = Ref.get(sessions).pipe(
             Effect.flatMap((latest) => {
               const latestEntry = latest.get(key);
-              return latestEntry?.runtime === probedRuntime
-                ? hasPendingRuntimeRequestsFor(
-                    latestEntry.attachedThreadIds,
-                    input.providerSessionId,
-                  )
-                : Effect.succeed(false);
+              if (latestEntry?.runtime !== probedRuntime) {
+                return Effect.succeed(false);
+              }
+              return hasPendingRuntimeBackgroundWork(latestEntry).pipe(
+                Effect.flatMap((hasBackground) =>
+                  hasBackground
+                    ? Effect.succeed(true)
+                    : probedRuntime.holdsIdleRelease === undefined
+                      ? Effect.succeed(false)
+                      : probedRuntime.holdsIdleRelease.pipe(
+                          Effect.catchCause(() => Effect.succeed(false)),
+                        ),
+                ),
+                Effect.flatMap((held) =>
+                  held
+                    ? Effect.succeed(true)
+                    : hasPendingRuntimeRequestsFor(
+                        latestEntry.attachedThreadIds,
+                        input.providerSessionId,
+                      ),
+                ),
+              );
             }),
           );
           yield* releaseEntry({
@@ -2809,7 +2825,7 @@ export const layerWithOptions = (
             cancelIdleFiber: false,
             onlyIfIdleFiber: input.idleFiber,
             expectedRuntime: probedRuntime,
-            ...(pinExpired ? {} : { keepIf: keepForPendingRequests }),
+            ...(pinExpired ? {} : { keepIf: keepForPendingWork }),
             onRemoved: () => {
               removed = true;
             },
@@ -3595,7 +3611,17 @@ export const layerWithOptions = (
               : yield* entry.runtime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(true)),
                 );
-          if (hasPendingWork || (yield* hasListeningAgentServerFor(entry.attachedThreadIds)))
+          const holdsIdleRelease =
+            hasPendingWork || entry.runtime.holdsIdleRelease === undefined
+              ? false
+              : yield* entry.runtime.holdsIdleRelease.pipe(
+                  Effect.catchCause(() => Effect.succeed(true)),
+                );
+          if (
+            hasPendingWork ||
+            holdsIdleRelease ||
+            (yield* hasListeningAgentServerFor(entry.attachedThreadIds))
+          )
             return;
           // Checked under the request permit so a runless request mid-persist is not cancelled.
           const hasUnfinishedRecords = Effect.forEach(entry.attachedThreadIds, (threadId) =>
@@ -3620,13 +3646,31 @@ export const layerWithOptions = (
             ),
             Effect.orElseSucceed(() => true),
           );
+          const hasPendingAtRemove = (
+            entry.runtime.hasPendingBackgroundWork === undefined
+              ? Effect.succeed(false)
+              : entry.runtime.hasPendingBackgroundWork.pipe(
+                  Effect.catchCause(() => Effect.succeed(true)),
+                )
+          ).pipe(
+            Effect.flatMap((pending) =>
+              pending
+                ? Effect.succeed(true)
+                : entry.runtime.holdsIdleRelease === undefined
+                  ? Effect.succeed(false)
+                  : entry.runtime.holdsIdleRelease.pipe(
+                      Effect.catchCause(() => Effect.succeed(true)),
+                    ),
+            ),
+            Effect.flatMap((held) => (held ? Effect.succeed(true) : hasUnfinishedRecords)),
+          );
           yield* releaseEntry({
             providerSessionId,
             reason: "idle_timeout",
             detail,
             onlyIfIdleFiber: idleFiber,
             expectedRuntime: entry.runtime,
-            keepIf: hasUnfinishedRecords,
+            keepIf: hasPendingAtRemove,
           }).pipe(logReleaseFailure(providerSessionId));
         },
       );

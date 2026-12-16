@@ -7,6 +7,7 @@ import { runCodeItemStatus } from "@onicode/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
@@ -16,6 +17,8 @@ import {
   readAntigravityChildrenWorkState,
   readAntigravityChildWork,
   readAntigravityDetachedChildrenAtWork,
+  readAntigravityIdleHold,
+  readAntigravityPendingCompaction,
   readAntigravityPendingReply,
   readAntigravityPromptBackgroundActivity,
   readAntigravitySubagentTranscript,
@@ -3824,5 +3827,311 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           })).atWork,
         ).toEqual([]);
       }),
+  );
+
+  it.effect("classifies between-steps transcript tails and CHECKPOINT compaction records", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped({
+        prefix: "oni-agy-pending-reply-",
+      });
+      const transcriptFile = path.join(
+        profileDirectory,
+        "antigravity-acp",
+        "brain",
+        ROOT,
+        ".system_generated",
+        "logs",
+        "transcript.jsonl",
+      );
+      const writeSteps = (steps: ReadonlyArray<Record<string, unknown>>) =>
+        fs
+          .makeDirectory(path.dirname(transcriptFile), { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fs.writeFileString(
+                transcriptFile,
+                `${steps.map((step) => JSON.stringify(step)).join("\n")}\n`,
+              ),
+            ),
+          );
+      const checkBoth = () =>
+        Effect.all([
+          readAntigravityPendingReply({ profileDirectory, sessionId: ROOT, betweenSteps: false }),
+          readAntigravityPendingReply({ profileDirectory, sessionId: ROOT, betweenSteps: true }),
+          readAntigravityPendingCompaction({ profileDirectory, sessionId: ROOT }),
+        ]);
+
+      // CHECKPOINT after tool result, wake, normal prompt, and consecutive CHECKPOINTs.
+      yield* writeSteps([
+        { step_index: 374, type: "GENERIC", status: "DONE", content: "ok" },
+        { step_index: 375, type: "CHECKPOINT", status: "DONE", content: "# Summary" },
+      ]);
+      expect(yield* checkBoth()).toEqual([false, true, { compactionId: "checkpoint:375" }]);
+
+      yield* writeSteps([
+        {
+          step_index: 1,
+          type: "SYSTEM_MESSAGE",
+          status: "DONE",
+          content: "priority=MESSAGE_PRIORITY_HIGH wake",
+        },
+        { step_index: 2, type: "CHECKPOINT", status: "DONE", content: "# Summary" },
+      ]);
+      expect(yield* checkBoth()).toEqual([false, true, { compactionId: "checkpoint:2" }]);
+
+      yield* writeSteps([
+        {
+          step_index: 1,
+          type: "USER_INPUT",
+          status: "DONE",
+          content: "<USER_REQUEST>\nFix tests\n</USER_REQUEST>",
+        },
+        { step_index: 2, type: "CHECKPOINT", status: "DONE", content: "# Summary" },
+      ]);
+      expect(yield* checkBoth()).toEqual([false, true, { compactionId: "checkpoint:2" }]);
+
+      yield* writeSteps([
+        { step_index: 1, type: "GENERIC", status: "DONE", content: "ok" },
+        { step_index: 2, type: "CHECKPOINT", status: "DONE", content: "# Summary 1" },
+        { step_index: 3, type: "CHECKPOINT", status: "DONE", content: "# Summary 2" },
+      ]);
+      expect(yield* checkBoth()).toEqual([false, true, { compactionId: "checkpoint:3" }]);
+
+      // CHECKPOINT after manual /compact or final PLANNER_RESPONSE does NOT expect another reply,
+      // though readAntigravityPendingCompaction still reports it so appContext can be resent.
+      yield* writeSteps([
+        {
+          step_index: 1,
+          type: "USER_INPUT",
+          status: "DONE",
+          content: "<USER_REQUEST>\n/compact\n</USER_REQUEST>",
+        },
+        { step_index: 2, type: "CHECKPOINT", status: "DONE", content: "# Compacted" },
+      ]);
+      expect(yield* checkBoth()).toEqual([false, false, { compactionId: "checkpoint:2" }]);
+
+      yield* writeSteps([
+        { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "All done." },
+        { step_index: 2, type: "CHECKPOINT", status: "DONE", content: "# Post-reply" },
+      ]);
+      expect(yield* checkBoth()).toEqual([false, false, { compactionId: "checkpoint:2" }]);
+
+      // Expands past the 64 KiB fast-path window when the predecessor step is large (>64 KiB).
+      yield* writeSteps([
+        {
+          step_index: 1,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          content: "x".repeat(70 * 1024),
+        },
+        { step_index: 2, type: "CHECKPOINT", status: "DONE", content: "# Post-large-reply" },
+      ]);
+      expect(yield* checkBoth()).toEqual([false, false, { compactionId: "checkpoint:2" }]);
+
+      // Failed or canceled CHECKPOINT fails closed for both helpers.
+      for (const status of ["ERROR", "FAILED", "CANCELED", "CANCELLED"]) {
+        yield* writeSteps([
+          { step_index: 1, type: "GENERIC", status: "DONE", content: "ok" },
+          { step_index: 2, type: "CHECKPOINT", status, content: "# Aborted" },
+        ]);
+        expect(yield* checkBoth()).toEqual([false, false, undefined]);
+      }
+
+      // Tool results, running/tool-calling planner steps, and terminal steps.
+      yield* writeSteps([{ step_index: 1, type: "GENERIC", status: "DONE", content: "ok" }]);
+      expect(yield* checkBoth()).toEqual([false, true, undefined]);
+
+      yield* writeSteps([{ step_index: 1, type: "GENERIC", status: "ERROR", content: "err" }]);
+      expect(yield* checkBoth()).toEqual([false, true, undefined]);
+
+      yield* writeSteps([{ step_index: 1, type: "GENERIC", status: "CANCELED", content: "stop" }]);
+      expect(yield* checkBoth()).toEqual([false, false, undefined]);
+
+      yield* writeSteps([
+        {
+          step_index: 1,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          tool_calls: [{ name: "run_command" }],
+        },
+      ]);
+      expect(yield* checkBoth()).toEqual([false, true, undefined]);
+
+      yield* writeSteps([{ step_index: 1, type: "PLANNER_RESPONSE", status: "RUNNING" }]);
+      expect(yield* checkBoth()).toEqual([false, true, undefined]);
+
+      for (const terminal of [
+        { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Final" },
+        { step_index: 1, type: "ERROR_MESSAGE", status: "DONE", error: "503" },
+        { step_index: 1, type: "USER_INPUT", status: "DONE", content: "hi" },
+        {
+          step_index: 1,
+          type: "SYSTEM_MESSAGE",
+          status: "DONE",
+          content: "priority=MESSAGE_PRIORITY_LOW notice",
+        },
+      ]) {
+        yield* writeSteps([terminal]);
+        expect(yield* checkBoth()).toEqual([false, false, undefined]);
+      }
+
+      // High-priority SYSTEM_MESSAGE counts in both modes.
+      yield* writeSteps([
+        {
+          step_index: 1,
+          type: "SYSTEM_MESSAGE",
+          status: "DONE",
+          content: "priority=MESSAGE_PRIORITY_HIGH task-done",
+        },
+      ]);
+      expect(yield* checkBoth()).toEqual([true, true, undefined]);
+
+      // Corrupt trailing line fails closed rather than falling back to an earlier step.
+      yield* fs.writeFileString(
+        transcriptFile,
+        `${JSON.stringify({ step_index: 1, type: "CHECKPOINT", status: "DONE" })}\n{not json\n`,
+      );
+      expect(yield* checkBoth()).toEqual([false, false, undefined]);
+
+      // Invalid session id and symlinked transcript fail closed.
+      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-pending-outside-" });
+      const outsideFile = path.join(outside, "transcript.jsonl");
+      yield* fs.writeFileString(
+        outsideFile,
+        `${JSON.stringify({ step_index: 1, type: "CHECKPOINT", status: "DONE" })}\n`,
+      );
+      yield* fs.remove(transcriptFile);
+      yield* fs.symlink(outsideFile, transcriptFile);
+      expect(yield* checkBoth()).toEqual([false, false, undefined]);
+      expect(
+        yield* readAntigravityPendingCompaction({ profileDirectory, sessionId: "../escape" }),
+      ).toBeUndefined();
+    }),
+  );
+
+  it.effect("bounds readAntigravityIdleHold by runtime start time and maxAgeMillis", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped({
+        prefix: "oni-agy-idle-hold-",
+      });
+      const brainRoot = path.join(profileDirectory, "antigravity-acp", "brain", ROOT);
+      const transcriptFile = path.join(brainRoot, ".system_generated", "logs", "transcript.jsonl");
+      const messagesDir = path.join(brainRoot, ".system_generated", "messages");
+      const writeSteps = (steps: ReadonlyArray<Record<string, unknown>>) =>
+        fs
+          .makeDirectory(path.dirname(transcriptFile), { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fs.writeFileString(
+                transcriptFile,
+                `${steps.map((step) => JSON.stringify(step)).join("\n")}\n`,
+              ),
+            ),
+          );
+      const writeInbox = (name: string, payload: unknown) =>
+        fs
+          .makeDirectory(messagesDir, { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fs.writeFileString(path.join(messagesDir, name), JSON.stringify(payload)),
+            ),
+          );
+
+      const baseMs = Date.parse("2026-12-16T10:00:00.500Z");
+      yield* TestClock.setTime(baseMs + 5_000);
+      const maxAgeMillis = 15 * 60 * 1000;
+      const check = () =>
+        readAntigravityIdleHold({
+          profileDirectory,
+          sessionId: ROOT,
+          runtimeStartedAt: baseMs,
+          maxAgeMillis,
+        });
+
+      // Same-second precision (`created_at` truncated to whole second) still holds when fresh.
+      yield* writeSteps([
+        {
+          step_index: 1,
+          type: "GENERIC",
+          status: "DONE",
+          created_at: "2026-12-16T10:00:00Z",
+        },
+        {
+          step_index: 2,
+          type: "CHECKPOINT",
+          status: "DONE",
+          created_at: "2026-12-16T10:00:00Z",
+        },
+      ]);
+      expect(yield* check()).toBe(true);
+
+      // Step older than runtimeStartedAt does NOT hold.
+      yield* writeSteps([
+        {
+          step_index: 2,
+          type: "CHECKPOINT",
+          status: "DONE",
+          created_at: "2026-12-16T09:59:59Z",
+        },
+      ]);
+      expect(yield* check()).toBe(false);
+
+      // Untimed step fails closed.
+      yield* writeSteps([{ step_index: 2, type: "CHECKPOINT", status: "DONE" }]);
+      expect(yield* check()).toBe(false);
+
+      // Fresh step expires once clock passes maxAgeMillis.
+      yield* writeSteps([
+        {
+          step_index: 2,
+          type: "CHECKPOINT",
+          status: "DONE",
+          created_at: "2026-12-16T10:00:05Z",
+        },
+      ]);
+      expect(yield* check()).toBe(true);
+      yield* TestClock.setTime(Date.parse("2026-12-16T10:15:05Z"));
+      expect(yield* check()).toBe(false);
+
+      // Fresh unread waking inbox message holds, stale or pre-runtime does not.
+      yield* writeSteps([
+        {
+          step_index: 3,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          created_at: "2026-12-16T10:00:06Z",
+          content: "Done.",
+        },
+      ]);
+      yield* TestClock.setTime(baseMs + 10_000);
+      yield* writeInbox("stale.json", {
+        id: "stale",
+        priority: "MESSAGE_PRIORITY_HIGH",
+        timestamp: "2026-12-16T09:59:50Z",
+      });
+      expect(yield* check()).toBe(false);
+      yield* writeInbox("fresh.json", {
+        id: "fresh",
+        priority: "MESSAGE_PRIORITY_HIGH",
+        timestamp: "2026-12-16T10:00:08Z",
+      });
+      expect(yield* check()).toBe(true);
+      yield* TestClock.setTime(Date.parse("2026-12-16T10:15:08Z"));
+      expect(yield* check()).toBe(false);
+
+      // Invalid maxAgeMillis or session id fails closed.
+      expect(
+        yield* readAntigravityIdleHold({
+          profileDirectory,
+          sessionId: ROOT,
+          runtimeStartedAt: baseMs,
+          maxAgeMillis: 0,
+        }),
+      ).toBe(false);
+    }),
   );
 });

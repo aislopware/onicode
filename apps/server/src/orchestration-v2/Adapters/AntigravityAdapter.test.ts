@@ -47,7 +47,7 @@ import {
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
-import type * as Duration from "effect/Duration";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -374,6 +374,7 @@ interface OpenAgyOptions {
   readonly onSessionEvent?: AntigravityAdapterOptions["onSessionEvent"];
   readonly flavorOverrides?: Partial<AcpAdapterFlavor>;
   readonly enableContinuation?: boolean;
+  readonly beforeWakeContinuationOffer?: () => Effect.Effect<void>;
   readonly ensureThread?: boolean;
   readonly runtime?:
     | FakeAcpRuntimeOptions
@@ -490,6 +491,9 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
           afterPromptSettledWithBackgroundWork: () =>
             Queue.offer(promptSettledWithBackgroundWork, undefined),
           onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
+          ...(options.beforeWakeContinuationOffer === undefined
+            ? {}
+            : { beforeWakeContinuationOffer: options.beforeWakeContinuationOffer }),
         },
       })
     : yield* makeAntigravityAdapter(adapterOptions);
@@ -546,11 +550,13 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
     readonly profileDirectory?: string;
     readonly detachedChild?: boolean;
     readonly agentVersion?: string;
+    readonly runtimeMode?: RuntimeMode;
     readonly holdsFirstPrompt?: boolean;
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
+    readonly beforeWakeContinuationOffer?: () => Effect.Effect<void>;
     readonly onFollowUpPrompt?: (input: {
       readonly attempt: number;
       readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
@@ -576,8 +582,12 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
   const agy = yield* openAgyHarness({
     ...(options.profileDirectory ? { profileDirectory: options.profileDirectory } : {}),
     ...(options.agentVersion ? { agentVersion: options.agentVersion } : {}),
+    ...(options.runtimeMode ? { runtimeMode: options.runtimeMode } : {}),
     ...(options.hasPendingReply
       ? { flavorOverrides: { hasPendingReply: () => options.hasPendingReply!() } }
+      : {}),
+    ...(options.beforeWakeContinuationOffer
+      ? { beforeWakeContinuationOffer: options.beforeWakeContinuationOffer }
       : {}),
     runtime: {
       onPrompt: Effect.fn("runningCmd.onPrompt")(function* (payload, promptOptions, ctrl) {
@@ -3309,5 +3319,638 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       );
       assert.deepEqual(ops, [...expectedOps]);
     }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapter compaction CHECKPOINT & idle handoff regressions", () => {
+  it.effect(
+    "keeps a continuation turn alive across mid-turn CHECKPOINT usage_update, >2m silent compaction, and marks session compacted without double-marking",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("oni-agy-ckpt-incident-");
+        const preCompactionUsage = {
+          sessionUpdate: "usage_update",
+          used: 520_016,
+          size: 1_048_576,
+        } as const;
+        const postCompactionUsage = {
+          sessionUpdate: "usage_update",
+          used: 31_640,
+          size: 1_048_576,
+        } as const;
+        const deliveredPrompts: Array<string> = [];
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            onFollowUpPrompt: ({ prompt }) =>
+              Effect.sync(() => {
+                deliveredPrompts.push(
+                  prompt.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n"),
+                );
+                return END_TURN;
+              }),
+          },
+        );
+        const appContext = [{ key: "memory", text: "Remember: check compaction." }] as const;
+        // Turn 1 starts with a background command, detaches it after reply end (incident Run 2245).
+        const turn1 = yield* agy.thread.startTurn("run checks", { appContext });
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        // Detached command completes -> continuation run 2246 starts (promptSettled = true).
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId &&
+            e.turnItem.status === "completed",
+        );
+        yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+        const cont = yield* agy.thread.startTurn("wake", agy.continuation);
+        const followUp = {
+          toolCallId: "call_step374",
+          kind: "execute",
+          title: "vp test run",
+          rawInput: { CommandLine: "vp test run" },
+        } as const;
+        yield* agy.send(u.thought("Inspecting failures."));
+        yield* agy.send({ sessionUpdate: "tool_call", ...followUp, status: "in_progress" });
+        yield* profile.writeTranscript(SESSION_ID, [
+          tStep(373, "PLANNER_RESPONSE", undefined, { tool_calls: [{ name: "run_command" }] }),
+        ]);
+        yield* agy.send({ sessionUpdate: "usage_update", used: 509_878, size: 1_048_576 });
+
+        // Step 374 tool finishes; compaction starts silently and runs >2m (270s) BEFORE usage_update.
+        yield* Queue.clear(agy.scheduledFinalizes);
+        yield* profile.writeTranscript(SESSION_ID, [
+          tStep(373, "PLANNER_RESPONSE", undefined, { tool_calls: [{ name: "run_command" }] }),
+          tStep(374, "GENERIC", "Command exited with code 0."),
+        ]);
+        yield* agy.send(u.cmdDone(followUp));
+        assert.equal((yield* Queue.takeAll(agy.scheduledFinalizes)).at(-1), "2 minutes");
+        yield* TestClock.adjust("2 minutes");
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+        yield* TestClock.adjust("2 minutes");
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+        yield* TestClock.adjust("30 seconds");
+        assert.lengthOf(agy.harness.terminals(), 1, "must stay open during 270s silent compaction");
+
+        // Step 375 CHECKPOINT finishes and emits pre-compaction usage_update (520,016 > 509,878).
+        const afterCheckpoint = [
+          tStep(373, "PLANNER_RESPONSE", undefined, { tool_calls: [{ name: "run_command" }] }),
+          tStep(374, "GENERIC", "Command exited with code 0."),
+          tStep(375, "CHECKPOINT", "# Resuming from a compaction\n\nSummary."),
+        ];
+        yield* profile.writeTranscript(SESSION_ID, afterCheckpoint);
+        yield* agy.send(preCompactionUsage);
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+        // Must NOT finalize after 3 seconds OR even after 2 minutes while post-compaction prefill runs.
+        yield* TestClock.adjust("3 seconds");
+        assert.lengthOf(agy.harness.terminals(), 1, "must not finalize 3s after CHECKPOINT usage");
+        yield* TestClock.adjust("2 minutes");
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+        yield* TestClock.adjust("30 seconds");
+        assert.lengthOf(agy.harness.terminals(), 1, "must not finalize >2m after CHECKPOINT usage");
+
+        // Step 376 PLANNER_RESPONSE arrives and completes cleanly with post-compaction usage drop.
+        yield* agy.send(u.msg("All post-compaction checks passed."));
+        yield* Queue.takeAll(agy.scheduledFinalizes);
+        yield* profile.writeTranscript(SESSION_ID, [
+          ...afterCheckpoint,
+          tStep(376, "PLANNER_RESPONSE", "All post-compaction checks passed."),
+        ]);
+        yield* agy.send(postCompactionUsage);
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        const contTerminal = yield* cont.awaitTerminal();
+        assert.equal(contTerminal.status, "completed");
+        assert.include(agy.harness.assistantText(cont), "All post-compaction checks passed.");
+
+        // Next user prompt resends appContext because CHECKPOINT marked the session compacted.
+        const nextTurn = yield* agy.thread.turn("follow-up", { appContext });
+        assert.equal(nextTurn.terminal.status, "completed");
+        assert.isTrue(
+          deliveredPrompts.some((text) => text.includes("Remember: check compaction.")),
+          "expected compacted session to resend appContext on next turn",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "fails a continuation turn with provider_unresponsive and restarts runtime if silence after CHECKPOINT hits the inactivity cap",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("oni-agy-ckpt-cap-");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            onFollowUpPrompt: () => Effect.succeed(END_TURN),
+          },
+        );
+        const turn = yield* agy.thread.startTurn("run checks");
+        yield* agy.awaitPromptSettled();
+
+        yield* profile.writeTranscript(SESSION_ID, [
+          tStep(1, "GENERIC", "Command exited with code 0."),
+          tStep(2, "CHECKPOINT", "# Resuming from a compaction"),
+        ]);
+        yield* Queue.clear(agy.scheduledFinalizes);
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* Queue.takeAll(agy.scheduledFinalizes);
+        yield* agy.send({ sessionUpdate: "usage_update", used: 520_016, size: 1_048_576 });
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+
+        // Re-arms in 2-minute slices through 14 minutes, then schedules the final 1-minute slice.
+        for (let slice = 0; slice < 6; slice += 1) {
+          yield* TestClock.adjust("2 minutes");
+          assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+        }
+        yield* TestClock.adjust("2 minutes");
+        const finalSlice = yield* Queue.take(agy.scheduledFinalizes);
+        assert.equal(Duration.toMillis(finalSlice), 60_000);
+        assert.lengthOf(agy.harness.terminals(), 0);
+
+        yield* TestClock.adjust("1 minute");
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "failed");
+        assert.equal(terminal.failure?.code, "provider_unresponsive");
+        assert.equal(agy.spawnCount(), 1);
+        const nextTurn = yield* agy.thread.turn("after unresponsive");
+        assert.equal(nextTurn.terminal.status, "completed");
+        assert.equal(agy.spawnCount(), 2, "must restart runtime on the next turn after cap");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "completes a manual /compact with a trailing CHECKPOINT immediately without waiting",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("oni-agy-manual-compact-");
+        const agy = yield* openAgyHarness({
+          profileDirectory: profile.dir,
+          runtime: {
+            onStart: Effect.fn("manualCompact.onStart")(function* (ctrl) {
+              yield* ctrl.emitAvailableCommands([
+                { name: "compact", description: "Compact conversation" },
+              ]);
+              return agyStartResult();
+            }),
+            onPrompt: Effect.fn("manualCompact.onPrompt")(function* (_p, _o, ctrl) {
+              yield* profile.writeTranscript(SESSION_ID, [
+                tStep(1, "USER_INPUT", "<USER_REQUEST>\n/compact\n</USER_REQUEST>"),
+                tStep(2, "CHECKPOINT", "# Resuming from a compaction"),
+              ]);
+              yield* ctrl.emitSessionUpdate({
+                sessionUpdate: "usage_update",
+                used: 520_016,
+                size: 1_048_576,
+              });
+              return END_TURN;
+            }),
+          },
+        });
+        const turn = yield* agy.thread.startTurn("/compact");
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "completed");
+        assert.isNull(terminal.failure);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "ends within 2 minutes if ERROR_MESSAGE follows CHECKPOINT on a continuation turn",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("oni-agy-ckpt-error-");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            onFollowUpPrompt: () => Effect.succeed(END_TURN),
+          },
+        );
+        const turn = yield* agy.thread.startTurn("run checks");
+        yield* agy.awaitPromptSettled();
+
+        yield* profile.writeTranscript(SESSION_ID, [
+          tStep(1, "GENERIC", "Command exited with code 0."),
+          tStep(2, "CHECKPOINT", "# Resuming from a compaction"),
+        ]);
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.send({ sessionUpdate: "usage_update", used: 520_016, size: 1_048_576 });
+        yield* TestClock.adjust("10 seconds");
+        assert.lengthOf(agy.harness.terminals(), 0);
+
+        yield* profile.writeTranscript(SESSION_ID, [
+          tStep(1, "GENERIC", "Command exited with code 0."),
+          tStep(2, "CHECKPOINT", "# Resuming from a compaction"),
+          tStep(3, "ERROR_MESSAGE", undefined, { error: "HTTP 503 Unavailable" }),
+        ]);
+        yield* TestClock.adjust("2 minutes");
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "completed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not stall permission-denied auto-resume on a continuation turn when trailing transcript is GENERIC ERROR",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("oni-agy-perm-deny-cont-");
+        const resumed = yield* Deferred.make<string>();
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            runtimeMode: "approval-required",
+            onFollowUpPrompt: ({ prompt, send }) =>
+              Effect.gen(function* () {
+                const text = prompt.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
+                yield* Deferred.succeed(resumed, text);
+                yield* send(u.msg("Proceeding without denied command."));
+                yield* profile.writeTranscript(SESSION_ID, [
+                  tStep(3, "PLANNER_RESPONSE", "Proceeding without denied command."),
+                ]);
+                yield* send(AGY_USAGE);
+                return END_TURN;
+              }),
+          },
+        );
+        const turn = yield* agy.thread.startTurn("run checks");
+        yield* agy.awaitPromptSettled();
+        yield* agy.send(u.cmdDone(agy.command));
+
+        const deniedCall = {
+          toolCallId: "call_denied",
+          kind: "execute" as const,
+          title: "rm -rf /tmp/x",
+          rawInput: { CommandLine: "rm -rf /tmp/x" },
+        };
+        const permFiber = yield* agy
+          .controller()
+          .requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: { ...deniedCall, status: "pending" },
+            options: [
+              { optionId: "allow", name: "Allow", kind: "allow_once" },
+              { optionId: "reject", name: "Reject", kind: "reject_once" },
+            ],
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        const req = yield* turn.awaitRequest();
+        yield* turn.respond({
+          requestId: req.id,
+          decision: "decline",
+        });
+        yield* Fiber.join(permFiber);
+        yield* profile.writeTranscript(SESSION_ID, [
+          tStep(1, "PLANNER_RESPONSE", undefined, { tool_calls: [{ name: "run_command" }] }),
+          tStep(2, "GENERIC", "permission check failed: user denied permission", {
+            status: "ERROR",
+          }),
+        ]);
+        yield* agy.send(u.tcu(deniedCall.toolCallId, "failed"));
+        yield* agy.send(AGY_USAGE);
+
+        // Must auto-resume after 3s instead of stalling on the trailing GENERIC/ERROR step.
+        yield* TestClock.adjust("3 seconds");
+        const resumeText = yield* Deferred.await(resumed);
+        assert.include(resumeText, "denied");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "keeps hasPendingBackgroundWork true between detached-command completion and offerContinuationRun",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("oni-agy-wake-handoff-");
+        const beforeOfferReached = yield* Deferred.make<void>();
+        const releaseOffer = yield* Deferred.make<void>();
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            beforeWakeContinuationOffer: () =>
+              Deferred.succeed(beforeOfferReached, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseOffer)),
+              ),
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("start bg");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+
+        // Trigger detached command completion; pause strictly after detachedAwaitedToolIds is
+        // cleared and BEFORE offerContinuationRun sets continuationRequested.
+        const sendFiber = yield* agy
+          .send(u.cmdDone(agy.command))
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.await(beforeOfferReached);
+        const observedBeforeOffer = yield* agy.harness.session.hasPendingBackgroundWork!;
+        yield* Deferred.succeed(releaseOffer, undefined);
+        yield* Fiber.join(sendFiber);
+
+        assert.isTrue(
+          observedBeforeOffer,
+          "hasPendingBackgroundWork must remain true while handing off detached command completion",
+        );
+        assert.lengthOf(agy.offers, 1);
+
+        // Once the wake continuation completes, a detached open wire prompt alone must NOT pin.
+        yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+        const cont = yield* agy.thread.startTurn("wake", agy.continuation);
+        yield* agy.send(u.msg("Background work done."));
+        yield* profile.writeTranscript(SESSION_ID, [
+          tStep(1, "PLANNER_RESPONSE", "Background work done."),
+        ]);
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* cont.awaitTerminal()).status, "completed");
+        assert.isFalse(
+          yield* agy.harness.session.hasPendingBackgroundWork!,
+          "detached open wire prompt alone must not pin idle eviction",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "recovers flush-lagged CHECKPOINT at 3s debounce and does not re-hold on lagged Step 376 transcript",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("oni-agy-ckpt-flush-lag-");
+        const deliveredPrompts: Array<string> = [];
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            onFollowUpPrompt: ({ prompt }) =>
+              Effect.sync(() => {
+                deliveredPrompts.push(
+                  prompt.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n"),
+                );
+                return END_TURN;
+              }),
+          },
+        );
+        const appContext = [{ key: "memory", text: "Remember: flush lag." }] as const;
+        const turn = yield* agy.thread.startTurn("run checks", { appContext });
+        yield* agy.awaitPromptSettled();
+
+        // Transcript still shows GENERIC when compaction usage_update arrives (CHECKPOINT flush lags).
+        yield* profile.writeTranscript(SESSION_ID, [
+          tStep(374, "GENERIC", "Command exited with code 0."),
+        ]);
+        yield* Queue.clear(agy.scheduledFinalizes);
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* Queue.takeAll(agy.scheduledFinalizes);
+        yield* agy.send({ sessionUpdate: "usage_update", used: 520_016, size: 1_048_576 });
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+
+        // CHECKPOINT lands during the 3s debounce -> 3s probe marks compacted and re-opens reply.
+        yield* profile.writeTranscript(SESSION_ID, [
+          tStep(374, "GENERIC", "Command exited with code 0."),
+          tStep(375, "CHECKPOINT", "# Resuming from a compaction"),
+        ]);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+        assert.lengthOf(agy.harness.terminals(), 0);
+
+        // Step 376 reply finishes, but transcript.jsonl STILL lags at CHECKPOINT:375 -> must
+        // finalize in 3s instead of holding on the already-seen CHECKPOINT.
+        yield* agy.send(u.msg("Reply after lagged checkpoint."));
+        yield* Queue.takeAll(agy.scheduledFinalizes);
+        yield* agy.send({ sessionUpdate: "usage_update", used: 31_000, size: 1_048_576 });
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.include(agy.harness.assistantText(turn), "Reply after lagged checkpoint.");
+
+        const nextTurn = yield* agy.thread.turn("follow-up", { appContext });
+        assert.equal(nextTurn.terminal.status, "completed");
+        assert.isTrue(
+          deliveredPrompts.some((text) => text.includes("Remember: flush lag.")),
+          "lagged compaction must still mark session compacted",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("survives two consecutive compactions in a single continuation turn", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("oni-agy-double-ckpt-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        { profileDirectory: profile.dir, agentVersion: "1.5.29" },
+      );
+      const turn = yield* agy.thread.startTurn("long task");
+      yield* agy.awaitPromptSettled();
+
+      // Compaction #1
+      yield* Queue.clear(agy.scheduledFinalizes);
+      yield* agy.send(u.cmdDone(agy.command));
+      yield* Queue.takeAll(agy.scheduledFinalizes);
+      yield* profile.writeTranscript(SESSION_ID, [
+        tStep(10, "GENERIC", "cmd 1 ok"),
+        tStep(11, "CHECKPOINT", "# Compaction 1"),
+      ]);
+      yield* agy.send({ sessionUpdate: "usage_update", used: 515_000, size: 1_048_576 });
+      assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+      yield* TestClock.adjust("10 seconds");
+
+      // Intermediate tool call -> Compaction #2
+      const tool2 = {
+        toolCallId: "call_step12",
+        kind: "execute",
+        title: "vp test run",
+        rawInput: { CommandLine: "vp test run" },
+      } as const;
+      yield* agy.send({ sessionUpdate: "tool_call", ...tool2, status: "in_progress" });
+      yield* agy.send({ sessionUpdate: "usage_update", used: 420_000, size: 1_048_576 });
+      yield* agy.send(u.cmdDone(tool2));
+      yield* Queue.takeAll(agy.scheduledFinalizes);
+      yield* profile.writeTranscript(SESSION_ID, [
+        tStep(10, "GENERIC", "cmd 1 ok"),
+        tStep(11, "CHECKPOINT", "# Compaction 1"),
+        tStep(12, "GENERIC", "cmd 2 ok"),
+        tStep(13, "CHECKPOINT", "# Compaction 2"),
+      ]);
+      yield* agy.send({ sessionUpdate: "usage_update", used: 522_000, size: 1_048_576 });
+      assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+      yield* TestClock.adjust("10 seconds");
+      assert.lengthOf(agy.harness.terminals(), 0);
+
+      // Final answer
+      yield* agy.send(u.msg("Done after two compactions."));
+      yield* Queue.takeAll(agy.scheduledFinalizes);
+      yield* profile.writeTranscript(SESSION_ID, [
+        tStep(10, "GENERIC", "cmd 1 ok"),
+        tStep(11, "CHECKPOINT", "# Compaction 1"),
+        tStep(12, "GENERIC", "cmd 2 ok"),
+        tStep(13, "CHECKPOINT", "# Compaction 2"),
+        tStep(14, "PLANNER_RESPONSE", "Done after two compactions."),
+      ]);
+      yield* agy.send({ sessionUpdate: "usage_update", used: 28_000, size: 1_048_576 });
+      assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.include(agy.harness.assistantText(turn), "Done after two compactions.");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "keeps a normal unsettled prompt open across CHECKPOINT without 10s retirement and fails cleanly if the process exits right after",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("oni-agy-normal-ckpt-");
+        const finishPrompt = yield* Deferred.make<void>();
+        const agy = yield* openAgyHarness({
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          runtime: {
+            onPrompt: Effect.fn("normalCkpt.onPrompt")(function* (_p, _o, ctrl) {
+              const emitNorm = (update: EffectAcpSchema.SessionUpdate) =>
+                ctrl.emitSessionUpdate(
+                  normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+                );
+              yield* emitNorm({
+                sessionUpdate: "tool_call",
+                toolCallId: "call_1",
+                kind: "execute",
+                title: "ls",
+                rawInput: { CommandLine: "ls" },
+                status: "in_progress",
+              });
+              yield* emitNorm({ sessionUpdate: "usage_update", used: 508_000, size: 1_048_576 });
+              yield* emitNorm(
+                u.cmdDone({
+                  toolCallId: "call_1",
+                  kind: "execute",
+                  title: "ls",
+                  rawInput: { CommandLine: "ls" },
+                }),
+              );
+              yield* Deferred.await(finishPrompt);
+              return END_TURN;
+            }),
+          },
+        });
+        const turn = yield* agy.thread.startTurn("inspect repo");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.nativeItemRef?.nativeId === "call_1" && e.turnItem.status === "completed",
+        );
+
+        // CHECKPOINT + pre-compaction usage_update while session/prompt is still open.
+        yield* profile.writeTranscript(SESSION_ID, [
+          tStep(1, "GENERIC", "README.md"),
+          tStep(2, "CHECKPOINT", "# Compaction"),
+        ]);
+        yield* agy.send({ sessionUpdate: "usage_update", used: 519_000, size: 1_048_576 });
+        // Past the 10s unsettledReplyVerifyGrace: must NOT retire or recycle.
+        yield* TestClock.adjust("15 seconds");
+        assert.lengthOf(agy.harness.terminals(), 0);
+        assert.equal(agy.spawnCount(), 1);
+
+        // If the agent process crashes 1s after CHECKPOINT, the turn fails with transport_error.
+        yield* agy.controller().terminate(acpTransportError("process crashed after compaction"));
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "failed");
+        assert.equal(terminal.failure?.class, "transport_error");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "completes manual /compact with a running background command 3s after the command finishes and wires bounded holdsIdleRelease",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("oni-agy-compact-bg-");
+        const agy = yield* openAgyHarness({
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          runtime: {
+            onStart: Effect.fn("compactBg.onStart")(function* (ctrl) {
+              yield* ctrl.emitAvailableCommands([
+                { name: "compact", description: "Compact conversation" },
+              ]);
+              return agyStartResult();
+            }),
+            onPrompt: Effect.fn("compactBg.onPrompt")(function* (_p, _o, ctrl) {
+              const emitNorm = (update: EffectAcpSchema.SessionUpdate) =>
+                ctrl.emitSessionUpdate(
+                  normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+                );
+              yield* emitNorm({
+                sessionUpdate: "tool_call",
+                toolCallId: "call_bg_compact",
+                kind: "execute",
+                title: "sleep 10",
+                rawInput: { CommandLine: "sleep 10", WaitMsBeforeAsync: 10000 },
+                status: "in_progress",
+              });
+              yield* profile.writeTranscript(SESSION_ID, [
+                tStep(1, "USER_INPUT", "<USER_REQUEST>\n/compact\n</USER_REQUEST>"),
+                tStep(2, "CHECKPOINT", "# Manual compact"),
+              ]);
+              yield* emitNorm({ sessionUpdate: "usage_update", used: 510_000, size: 1_048_576 });
+              return END_TURN;
+            }),
+          },
+        });
+        const turn = yield* agy.thread.startTurn("/compact");
+        yield* Queue.take(agy.promptSettledWithBackgroundWork);
+        yield* Queue.clear(agy.scheduledFinalizes);
+
+        // Once the background command completes, /compact finalizes after 3s (not 2m/15m).
+        yield* agy.send(
+          u.cmdDone({
+            toolCallId: "call_bg_compact",
+            kind: "execute",
+            title: "sleep 10",
+            rawInput: { CommandLine: "sleep 10", WaitMsBeforeAsync: 10000 },
+          }),
+        );
+        yield* Queue.takeAll(agy.scheduledFinalizes);
+        yield* agy.send({ sessionUpdate: "usage_update", used: 510_000, size: 1_048_576 });
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+
+        // holdsIdleRelease holds for a fresh post-runtime CHECKPOINT and expires after 15 minutes.
+        const nowIso = DateTime.formatIso(yield* DateTime.now);
+        yield* profile.writeTranscript(SESSION_ID, [
+          tStep(3, "SYSTEM_MESSAGE", "priority=MESSAGE_PRIORITY_HIGH task done", {
+            created_at: nowIso,
+          }),
+          tStep(4, "CHECKPOINT", "# Silent post-wake compaction", { created_at: nowIso }),
+        ]);
+        assert.isTrue(yield* agy.harness.session.holdsIdleRelease!);
+        yield* TestClock.adjust("15 minutes");
+        assert.isFalse(yield* agy.harness.session.holdsIdleRelease!);
+      }).pipe(Effect.provide(layerSession)),
   );
 });
