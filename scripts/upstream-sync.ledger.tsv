@@ -10274,3 +10274,4 @@ fe80ae4e53	take	fix(web): keep HTML checkboxes from toggling Markdown tasks (#57
 0d33aab4ed	take	fix(server): extract Windows archives with System32 tar (#57188)
 42d8c0373e	take	preserved combining-mark guard \p{M}* before apostrophe in FILE_PATH_PATTERN
 3d457a2c03	take	fix(web): the chat no longer jumps width when the right panel opens or closes (#57215)
+4ba15e7477	take	adapted: desktop has no web-surface useSoftwareKeyboardOpen hook; made hasSoftwareKeyboard optional in composer-logic.ts
