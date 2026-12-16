@@ -10499,3 +10499,4 @@ a77fade4a2	take	fix(web): Add hub and Add HTTP source wrap instead of running of
 ab00d615a6	take	fix(web): screen readers hear why the action editor would not save (#57736)
 2bd498f420	take	perf(shared): slice uninterrupted CSV field text in one pass (#57751)
 378b332367	take	kept Onicode PullRequestPage.next + LOOK_PAGES cap while propagating incomplete flag on partial PR listings
+4bb925fa36	take	fix(web): app keybindings on Mod+Shift+S win over composer strikethrough (#57763)
