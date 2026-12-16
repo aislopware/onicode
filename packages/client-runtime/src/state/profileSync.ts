@@ -317,6 +317,11 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
       tag: WS_METHODS.profileSyncSetCredentialSync,
       onSuccess: ({ environmentId }, registry) => refreshCore(registry, environmentId),
     }),
+    setAlwaysOn: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:profile-sync:set-always-on",
+      tag: WS_METHODS.profileSyncSetAlwaysOn,
+      onSuccess: ({ environmentId }, registry) => refreshCore(registry, environmentId),
+    }),
     readClientPrefs: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:profile-sync:read-client-prefs",
       tag: WS_METHODS.profileSyncReadClientPrefs,

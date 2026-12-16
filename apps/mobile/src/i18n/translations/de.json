@@ -13131,6 +13131,10 @@
   "eb971e17da636581": "Überschreibung konnte nicht auf geteilt zurückgesetzt werden.",
   "2a904865d42a9649": "Lokale Überschreibungen gelöscht. Dieses Gerät folgt jetzt dem geteilten Profil.",
   "b7a8169cea8ad54e": "Lokale Überschreibungen konnten nicht gelöscht werden.",
+  "35f117f9d9916d76": "Die Sync-Mitgliedschaft dieses Geräts hat sich geändert. Aktualisiere die Ansicht und versuche es erneut.",
+  "6521f7101dba2000": [["machine"], " als immer aktiven Hub markiert."],
+  "518ef4ae9768fb80": ["Immer aktiven Hub für ", ["machine"], " deaktiviert."],
+  "3a24c749cfc3570d": "Einstellung für immer aktiven Hub konnte nicht aktualisiert werden.",
   "511a21b8c169c8d2": "Ende-zu-Ende-verschlüsselte Zugangsdaten-Synchronisierung aktiviert.",
   "633d6740c3f83a39": "Zugangsdaten-Synchronisierung pausiert. Bestehende Geräte behalten ihre lokalen Zugangsdaten.",
   "f92b364ec4e5fb20": "Einstellung für Zugangsdaten-Sync konnte nicht aktualisiert werden.",
@@ -13230,6 +13234,18 @@
   "0e36a73f51f30816": "Strittig",
   "956adcc722552806": "Entfernt",
   "1b67d81c107df16a": "Nicht bestätigt",
+  "0771981219f2d8d2": "Immer aktiver Hub",
+  "9775624d841f2997": [
+    "Verbinde dich in dieser App mit ",
+    ["machine"],
+    " oder ändere „Immer aktiver Hub“ auf diesem Rechner."
+  ],
+  "3094659f70c62d3c": [
+    "Deine Sitzung auf ",
+    ["machine"],
+    " hat keine Berechtigung, Einstellungen zu aktualisieren."
+  ],
+  "a332935629eece8c": "Auf Desktops oder Servern aktiviert lassen, die für Relay-Heartbeats und OAuth-Aktualisierungen im Hintergrund online bleiben.",
   "e1a8a1ecfcc84b6b": "Entfernen & widerrufen",
   "70f0668bc1433382": "Offline-Relay & verschlüsseltes Backup",
   "8d3bcf6c2d3b1552": "Konfiguriere eigene S3- oder Ordner-Relays und exportiere verschlüsselte .oniprofile.enc-Backups in den Desktop-Einstellungen.",

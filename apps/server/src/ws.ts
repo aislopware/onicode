@@ -5615,6 +5615,8 @@ const layerWsRpc = (
             requireProfileSync.pipe(Effect.flatMap((sync) => sync.resetAllToShared())),
           [WS_METHODS.profileSyncSetCredentialSync]: (input) =>
             requireProfileSync.pipe(Effect.flatMap((sync) => sync.setCredentialSync(input))),
+          [WS_METHODS.profileSyncSetAlwaysOn]: (input) =>
+            requireProfileSync.pipe(Effect.flatMap((sync) => sync.setAlwaysOn(input))),
           [WS_METHODS.profileSyncListMachineOverrides]: () =>
             requireProfileSync.pipe(
               Effect.flatMap((sync) => sync.listMachineOverrides()),

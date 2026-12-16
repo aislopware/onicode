@@ -1294,6 +1294,20 @@ export const ProfileSyncSetCredentialSyncResult = Schema.Struct({
 });
 export type ProfileSyncSetCredentialSyncResult = typeof ProfileSyncSetCredentialSyncResult.Type;
 
+export const ProfileSyncSetAlwaysOnInput = Schema.Struct({
+  alwaysOn: Schema.Boolean,
+  expectedProfileId: Schema.optionalKey(ProfileId),
+  expectedMemberId: Schema.optionalKey(ProfileMemberId),
+});
+export type ProfileSyncSetAlwaysOnInput = typeof ProfileSyncSetAlwaysOnInput.Type;
+
+export const ProfileSyncSetAlwaysOnResult = Schema.Struct({
+  profileId: ProfileId,
+  memberId: ProfileMemberId,
+  alwaysOn: Schema.Boolean,
+});
+export type ProfileSyncSetAlwaysOnResult = typeof ProfileSyncSetAlwaysOnResult.Type;
+
 export const ProfileSyncMachineOverrideResult = Schema.Struct({
   ns: Schema.String,
   key: Schema.String,

@@ -8,6 +8,7 @@ import type { EnvironmentId, ProfileSyncStatus } from "@onicode/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "./atom-registry";
 import { useEnvironments, type EnvironmentPresentation } from "./environments";
 import { environmentPresentations } from "./presentation";
 
@@ -37,6 +38,14 @@ export const profileSyncMachineOverridesListAtom = environmentAtomList(
   "profile-sync:machine-overrides-list",
   (environmentId) => profileSyncEnvironment.machineOverrides({ environmentId, input: {} }),
 );
+
+/** Refreshes `status` and `members` queries for connected peers so stale peer caches never shadow a freshly reconciled roster. */
+export function refreshProfileSyncPeerQueries(environmentIds: ReadonlyArray<EnvironmentId>): void {
+  for (const environmentId of environmentIds) {
+    appAtomRegistry.refresh(profileSyncEnvironment.status({ environmentId, input: {} }));
+    appAtomRegistry.refresh(profileSyncEnvironment.members({ environmentId, input: {} }));
+  }
+}
 
 const profileSyncApprovePermissionsFamily = Atom.family((cacheKey: string) => {
   const [ns, key, idsKey] = JSON.parse(cacheKey) as readonly [string, string, string];

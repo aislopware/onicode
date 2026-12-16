@@ -165,6 +165,8 @@ import {
   ProfileSyncResetAllToSharedResult,
   ProfileSyncRevertEntryInput,
   ProfileSyncRevertEntryResult,
+  ProfileSyncSetAlwaysOnInput,
+  ProfileSyncSetAlwaysOnResult,
   ProfileSyncSetCredentialSyncInput,
   ProfileSyncSetCredentialSyncResult,
   ProfileSyncSetMemberExecTrustInput,
@@ -997,6 +999,7 @@ export const WS_METHODS = {
   profileSyncResetToShared: "profileSync.resetToShared",
   profileSyncResetAllToShared: "profileSync.resetAllToShared",
   profileSyncSetCredentialSync: "profileSync.setCredentialSync",
+  profileSyncSetAlwaysOn: "profileSync.setAlwaysOn",
   profileSyncListMachineOverrides: "profileSync.listMachineOverrides",
   profileSyncReadClientPrefs: "profileSync.readClientPrefs",
   profileSyncWriteClientPrefs: "profileSync.writeClientPrefs",
@@ -3439,6 +3442,12 @@ const WsProfileSyncSetCredentialSyncRpc = Rpc.make(WS_METHODS.profileSyncSetCred
   error: ProfileSyncRpcError,
 });
 
+const WsProfileSyncSetAlwaysOnRpc = Rpc.make(WS_METHODS.profileSyncSetAlwaysOn, {
+  payload: ProfileSyncSetAlwaysOnInput,
+  success: ProfileSyncSetAlwaysOnResult,
+  error: ProfileSyncRpcError,
+});
+
 const WsProfileSyncListMachineOverridesRpc = Rpc.make(WS_METHODS.profileSyncListMachineOverrides, {
   payload: Schema.Struct({}),
   success: ProfileSyncListMachineOverridesResult,
@@ -3987,6 +3996,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProfileSyncResetToSharedRpc,
   WsProfileSyncResetAllToSharedRpc,
   WsProfileSyncSetCredentialSyncRpc,
+  WsProfileSyncSetAlwaysOnRpc,
   WsProfileSyncListMachineOverridesRpc,
   WsProfileSyncReadClientPrefsRpc,
   WsProfileSyncWriteClientPrefsRpc,

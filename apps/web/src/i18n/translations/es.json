@@ -1020,6 +1020,10 @@
   "0a6804469217ea0e": "Cerrar el editor de temas",
   "0a698dff05246810": "Esta tabla está vacía.",
   "0a6b318c227be381": "Sincroniza ajustes, proveedores, instrucciones, memoria y capacidades aprobadas en tus máquinas con registros firmados de extremo a extremo.",
+  "3d58b10ea509608d": [["machine"], " marcado como hub siempre activo"],
+  "aa0e45b6d62df6c8": ["Hub siempre activo desactivado para ", ["machine"]],
+  "c269eab687e817a3": "No se pudo actualizar el ajuste de hub siempre activo",
+  "35f117f9d9916d76": "La pertenencia de sincronización de esta máquina cambió. Actualiza e inténtalo de nuevo.",
   "0a75e07822f0a9dc": "No se pudo cambiar el modelo. Inténtalo de nuevo.",
   "0a764ad416af5d9f": "Ruta de la carpeta copiada",
   "0a839ec20c1432b9": "Reactivando…",
@@ -15169,6 +15173,8 @@
   "9381a2b46133f58b": "Alto del viewport",
   "9381c8db61c7b0d4": ["Se detuvo ", ["program"]],
   "9391c14f43d2300f": "Esperando sincronización",
+  "03daa3c84c04895d": ["Hub siempre activo para ", ["machine"]],
+  "9232844c562c191f": "Mantén activada esta opción en equipos de escritorio o servidores que permanecen en línea para que esta máquina pueda actuar como centro, enviar latidos de retransmisión y gestionar renovaciones de OAuth en segundo plano.",
   "93a0de7f3ff8287b": "Buscar actualizaciones",
   "93a9b17e008f74a6": ["Se eliminaron las anulaciones locales en ", ["machine"]],
   "93ab97ca7f4e79bc": "Sus archivos, sus datos y sus ajustes guardados se eliminan aquí. La copia que instaló su proveedor sigue desactivada hasta que la vuelvas a importar.",
@@ -17426,6 +17432,16 @@
   ],
   "a907c8bc300025c5": "Rojo",
   "a9083f994904c6ad": "Crea un nuevo ID de perfil desde la configuración activa actual y borra el historial antiguo de tombstones.",
+  "79718fc2ad21723d": [
+    "Conéctate a ",
+    ["machine"],
+    " en esta aplicación o cambia Hub siempre activo desde la configuración de esa máquina."
+  ],
+  "3094659f70c62d3c": [
+    "Tu sesión en ",
+    ["machine"],
+    " no tiene permiso para actualizar la configuración."
+  ],
   "a9085ba0260e7e7b": "Completado",
   "a90dd420b1880cc9": [
     [
@@ -20369,6 +20385,7 @@
   "c6e4645356d7463a": "Si lo dejas, Onicode se reinicia para actualizarse mientras no estás.",
   "c6ede2ac7eccba2b": "Agentes públicos",
   "c6f04276a911981c": "Usando perfil compartido",
+  "a1137565e3c4109d": "Hub siempre activo",
   "c6f1cf8fa65bd731": "Pregunta al agente sobre estas líneas…",
   "c6f9bb1c747cc0f0": "Ajustar líneas",
   "c6fcc247fc1ddb08": "Restablecer la sugerencia del siguiente prompt al valor predeterminado",

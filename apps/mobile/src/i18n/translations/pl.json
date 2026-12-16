@@ -14402,6 +14402,10 @@
   "eb971e17da636581": "Nie udało się przywrócić nadpisania do wartości wspólnej.",
   "2a904865d42a9649": "Lokalne nadpisania zostały wyczyszczone. Ta maszyna korzysta teraz ze wspólnego profilu.",
   "b7a8169cea8ad54e": "Nie udało się wyczyścić lokalnych nadpisań.",
+  "35f117f9d9916d76": "Członkostwo synchronizacji tego urządzenia uległo zmianie. Odśwież i spróbuj ponownie.",
+  "6521f7101dba2000": ["Oznaczono ", ["machine"], " jako zawsze aktywny hub."],
+  "518ef4ae9768fb80": ["Wyłączono zawsze aktywny hub dla ", ["machine"], "."],
+  "3a24c749cfc3570d": "Nie udało się zaktualizować ustawienia zawsze aktywnego huba.",
   "511a21b8c169c8d2": "Włączono szyfrowaną end-to-end synchronizację poświadczeń.",
   "633d6740c3f83a39": "Wstrzymano synchronizację poświadczeń. Istniejące maszyny zachowają swoje lokalne poświadczenia.",
   "f92b364ec4e5fb20": "Nie udało się zaktualizować ustawienia synchronizacji poświadczeń.",
@@ -14509,6 +14513,18 @@
   "0e36a73f51f30816": "Sporny",
   "956adcc722552806": "Usunięty",
   "1b67d81c107df16a": "Niepotwierdzony",
+  "0771981219f2d8d2": "Zawsze aktywny hub",
+  "9775624d841f2997": [
+    "Połącz się z ",
+    ["machine"],
+    " w tej aplikacji lub zmień ustawienie Zawsze aktywny hub na tamtej maszynie."
+  ],
+  "3094659f70c62d3c": [
+    "Twoja sesja na ",
+    ["machine"],
+    " nie ma uprawnień do aktualizowania ustawień."
+  ],
+  "a332935629eece8c": "Pozostaw włączone na komputerach stacjonarnych lub serwerach, które pozostają online, dla sygnałów heartbeat przekaźnika i odświeżania OAuth w tle.",
   "e1a8a1ecfcc84b6b": "Usuń i unieważnij",
   "70f0668bc1433382": "Przekaźnik offline i szyfrowana kopia zapasowa",
   "8d3bcf6c2d3b1552": "Skonfiguruj własny przekaźnik S3 lub folderu synchronizowanego i eksportuj szyfrowane kopie .oniprofile.enc w ustawieniach na komputerze.",

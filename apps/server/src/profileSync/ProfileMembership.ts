@@ -183,7 +183,7 @@ export function decodeMemberAdmitValue(value: Uint8Array | null): ProfileSyncMem
   return Option.getOrNull(decodeMemberAdmitJson(UTF8_DECODER.decode(value)));
 }
 
-function decodeMemberSelfValue(value: Uint8Array | null): ProfileSyncMemberSelf | null {
+export function decodeMemberSelfValue(value: Uint8Array | null): ProfileSyncMemberSelf | null {
   if (value === null) return null;
   return Option.getOrNull(decodeMemberSelfJson(UTF8_DECODER.decode(value)));
 }

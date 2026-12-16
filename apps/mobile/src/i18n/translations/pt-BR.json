@@ -13138,6 +13138,10 @@
   "eb971e17da636581": "Não foi possível redefinir a sobrescrita para o perfil compartilhado.",
   "2a904865d42a9649": "Substituições locais removidas. Esta máquina agora segue o perfil compartilhado.",
   "b7a8169cea8ad54e": "Não foi possível remover as substituições locais.",
+  "35f117f9d9916d76": "A associação de sincronização desta máquina mudou. Atualize e tente novamente.",
+  "6521f7101dba2000": [["machine"], " marcado como hub sempre ativo."],
+  "518ef4ae9768fb80": ["Hub sempre ativo desativado para ", ["machine"], "."],
+  "3a24c749cfc3570d": "Não foi possível atualizar a configuração de hub sempre ativo.",
   "511a21b8c169c8d2": "Sincronização de credenciais com criptografia ponta a ponta ativada.",
   "633d6740c3f83a39": "Sincronização de credenciais pausada. As máquinas existentes mantêm suas credenciais locais.",
   "f92b364ec4e5fb20": "Não foi possível atualizar a configuração de sincronização de credenciais.",
@@ -13241,6 +13245,18 @@
   "0e36a73f51f30816": "Em disputa",
   "956adcc722552806": "Removida",
   "1b67d81c107df16a": "Sem endosso",
+  "0771981219f2d8d2": "Hub sempre ativo",
+  "9775624d841f2997": [
+    "Conecte-se a ",
+    ["machine"],
+    " neste aplicativo ou altere Hub sempre ativo nessa máquina."
+  ],
+  "3094659f70c62d3c": [
+    "Sua sessão em ",
+    ["machine"],
+    " não tem permissão para atualizar configurações."
+  ],
+  "a332935629eece8c": "Mantenha ativado em desktops ou servidores que permanecem online para heartbeats de relay e renovações de OAuth em segundo plano.",
   "e1a8a1ecfcc84b6b": "Remover e revogar",
   "70f0668bc1433382": "Relay offline e backup criptografado",
   "8d3bcf6c2d3b1552": "Configure relays próprios de S3 ou pasta sincronizada e exporte backups criptografados .oniprofile.enc nas Configurações do desktop.",

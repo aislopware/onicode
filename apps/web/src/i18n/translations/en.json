@@ -1028,6 +1028,10 @@
   "0a6804469217ea0e": "Close the theme editor",
   "0a698dff05246810": "This table is empty.",
   "0a6b318c227be381": "Sync settings, providers, instructions, memory, and approved capabilities across your machines with end-to-end signed ledgers.",
+  "3d58b10ea509608d": ["Marked ", ["machine"], " as always-on hub"],
+  "aa0e45b6d62df6c8": ["Disabled always-on hub for ", ["machine"]],
+  "c269eab687e817a3": "Could not update always-on hub setting",
+  "35f117f9d9916d76": "This machine's sync membership changed. Refresh and try again.",
   "0a75e07822f0a9dc": "Could not change the model. Try again.",
   "0a764ad416af5d9f": "Folder path copied",
   "0a839ec20c1432b9": "Waking…",
@@ -14976,6 +14980,8 @@
   "9381a2b46133f58b": "Viewport height",
   "9381c8db61c7b0d4": ["Stopped ", ["program"]],
   "9391c14f43d2300f": "Waiting to sync",
+  "03daa3c84c04895d": ["Always-on hub for ", ["machine"]],
+  "9232844c562c191f": "Keep enabled on desktops or servers that stay online so this machine can act as a hub, send relay heartbeats, and handle background OAuth refreshes.",
   "93a0de7f3ff8287b": "Check for Updates",
   "93a9b17e008f74a6": ["Removed local profile overrides on ", ["machine"]],
   "93ab97ca7f4e79bc": "Its files, its data and its stored settings are deleted here. The copy its provider installed stays off until you import it again.",
@@ -17216,6 +17222,16 @@
   "a901983e4e48c1a4": ["Source control action '", ["action"], "' failed during execution."],
   "a907c8bc300025c5": "Red",
   "a9083f994904c6ad": "Creates a new profile ID from current live settings and clears old tombstone history.",
+  "79718fc2ad21723d": [
+    "Connect to ",
+    ["machine"],
+    " in this app or change Always-on hub from that machine's settings."
+  ],
+  "3094659f70c62d3c": [
+    "Your session on ",
+    ["machine"],
+    " does not have permission to update settings."
+  ],
   "a9085ba0260e7e7b": "Completed",
   "a90dd420b1880cc9": [
     [
@@ -20114,6 +20130,7 @@
   "c6e4645356d7463a": "If you leave it, Onicode restarts to update while you are away.",
   "c6ede2ac7eccba2b": "Public agents",
   "c6f04276a911981c": "Using shared profile",
+  "a1137565e3c4109d": "Always-on hub",
   "c6f1cf8fa65bd731": "Ask the agent about these lines…",
   "c6f9bb1c747cc0f0": "Wrap lines",
   "c6fcc247fc1ddb08": "Reset suggest next prompt to default",
