@@ -10404,3 +10404,4 @@ c60f6fe16c	skip	removed mobile-nitro HybridT3Platform.kt; classic RN uses RN App
 68d4f98606	take	preserved mainAppLocationVersion and closedOn guard in mainAppLocation.ts
 151c7410f5	skip	removed mobile-nitro; classic RN thread-outbox-storage uses per-message JSON files
 a4c706d654	skip	removed surface only (apps/server/src/relay/AgentAwarenessRelay)
+f588c81d91	take	kept both Backspace nested-item and pop-out cursor tests
