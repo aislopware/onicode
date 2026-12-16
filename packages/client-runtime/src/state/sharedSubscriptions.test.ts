@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Scheduler from "effect/Scheduler";
 import * as Stream from "effect/Stream";
 
 import * as SharedSubscriptions from "./sharedSubscriptions.ts";
@@ -55,5 +56,202 @@ describe("SharedSubscriptions", () => {
         expect(yield* Stream.runHead(follow({ id: "a" }))).toEqual(Option.some(42));
         expect(attempt).toBe(2);
       }),
+  );
+
+  it.effect(
+    "does not let a delayed failure from an evicted run invalidate a newer replacement run",
+    () =>
+      Effect.gen(function* () {
+        const baseScheduler = yield* Scheduler.Scheduler;
+        let checkedReplacementSteps = 0;
+
+        // Pause run 1 at every op yield along its failure path while reader 1 evicts it
+        // (idleTimeToLive: 0) and reader 2 starts a healthy replacement run for the same key.
+        for (let pauseAtStep = 1; pauseAtStep <= 30; pauseAtStep += 1) {
+          let attempt = 0;
+          let stepCount = 0;
+          let tracking = false;
+          let holdNext = false;
+          let targetFiber: Fiber.Fiber<unknown, unknown> | undefined;
+          let pausedTask: (() => void) | undefined;
+          let pendingTasks = 0;
+          const idleWaiters = new Set<() => void>();
+          const baseDispatcher = baseScheduler.makeDispatcher();
+
+          const notifyIfIdle = () => {
+            if (pendingTasks > 0) return;
+            const waiters = Array.from(idleWaiters);
+            idleWaiters.clear();
+            for (const waiter of waiters) {
+              waiter();
+            }
+          };
+
+          const awaitIdle = Effect.callback<void>((resume) => {
+            // Schedule on the base dispatcher so the current fiber finishes yielding before we check idle.
+            let done = false;
+            const waiter = () => {
+              if (done) return;
+              done = true;
+              resume(Effect.void);
+            };
+            idleWaiters.add(waiter);
+            baseDispatcher.scheduleTask(() => {
+              notifyIfIdle();
+            }, 0);
+            return Effect.sync(() => {
+              done = true;
+              idleWaiters.delete(waiter);
+            });
+          });
+
+          const interceptingScheduler: Scheduler.Scheduler = {
+            executionMode: baseScheduler.executionMode,
+            makeDispatcher: () => ({
+              scheduleTask(task, priority) {
+                if (holdNext && pausedTask === undefined) {
+                  holdNext = false;
+                  pausedTask = task;
+                  return;
+                }
+                pendingTasks += 1;
+                baseDispatcher.scheduleTask(() => {
+                  try {
+                    task();
+                  } finally {
+                    pendingTasks -= 1;
+                    notifyIfIdle();
+                  }
+                }, priority);
+              },
+              flush: () => baseDispatcher.flush(),
+            }),
+            shouldYield(fiber) {
+              if (tracking && fiber === targetFiber && fiber.currentOpCount >= 1) {
+                stepCount += 1;
+                if (stepCount === pauseAtStep) {
+                  holdNext = true;
+                }
+              }
+              return fiber.currentOpCount >= 1;
+            },
+          };
+
+          const hitPause = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const triggerFail = yield* Deferred.make<void>();
+              const releaseReader1 = yield* Deferred.make<void>();
+              const sawFirst = yield* Deferred.make<void>();
+              const sawSecond = yield* Deferred.make<void>();
+              const follow = yield* SharedSubscriptions.make({
+                lookup: (_key: { readonly id: string }) => {
+                  attempt += 1;
+                  if (attempt === 1) {
+                    return Stream.make(1).pipe(
+                      Stream.concat(
+                        Stream.fromEffect(
+                          Effect.gen(function* () {
+                            targetFiber = Fiber.getCurrent();
+                            yield* Deferred.await(triggerFail);
+                            tracking = true;
+                            return yield* Effect.fail("boom" as const);
+                          }),
+                        ),
+                      ),
+                    );
+                  }
+                  return Stream.make(attempt).pipe(Stream.concat(Stream.never));
+                },
+                idleTimeToLive: 0,
+              });
+
+              const reader1 = yield* follow({ id: "a" }).pipe(
+                Stream.tap(() =>
+                  Deferred.succeed(sawFirst, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseReader1)),
+                  ),
+                ),
+                Stream.take(1),
+                Stream.runDrain,
+                Effect.forkChild,
+              );
+              yield* Deferred.await(sawFirst);
+
+              yield* Deferred.succeed(triggerFail, undefined);
+              yield* awaitIdle;
+              if (pausedTask === undefined) {
+                yield* Deferred.succeed(releaseReader1, undefined);
+                yield* Fiber.await(reader1);
+                return false;
+              }
+
+              // Evict run 1 from RcMap while run 1 is paused mid-failure.
+              yield* Deferred.succeed(releaseReader1, undefined);
+              yield* awaitIdle;
+
+              // Start healthy replacement run 2 for the same structural key.
+              const reader2 = yield* follow({ id: "a" }).pipe(
+                Stream.tap((value) =>
+                  value === 2 ? Deferred.succeed(sawSecond, undefined) : Effect.void,
+                ),
+                Stream.runDrain,
+                Effect.exit,
+                Effect.forkChild,
+              );
+              yield* awaitIdle;
+              const replacementActive = yield* Deferred.isDone(sawSecond);
+              const attemptsBeforeResume = attempt;
+
+              // Resume run 1's paused failure task and wait for teardown to settle.
+              const taskToResume = pausedTask;
+              pendingTasks += 1;
+              baseDispatcher.scheduleTask(() => {
+                try {
+                  taskToResume();
+                } finally {
+                  pendingTasks -= 1;
+                  notifyIfIdle();
+                }
+              }, 0);
+              yield* Fiber.await(reader1);
+              yield* awaitIdle;
+
+              if (replacementActive) {
+                checkedReplacementSteps += 1;
+                // Reader 3 must share run 2 instead of starting a duplicate run 3.
+                expect(yield* Stream.runHead(follow({ id: "a" }))).toEqual(Option.some(2));
+                expect(attempt).toBe(attemptsBeforeResume);
+              }
+              yield* Fiber.interrupt(reader2);
+              return true;
+            }),
+          ).pipe(
+            Effect.provideService(Scheduler.Scheduler, interceptingScheduler),
+            Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
+          );
+
+          if (!hitPause) break;
+        }
+        expect(checkedReplacementSteps).toBeGreaterThan(0);
+      }),
+  );
+
+  it.effect(
+    "keeps active failure invalidation and replacement isolation intact under aggressive cooperative yielding",
+    () =>
+      Effect.gen(function* () {
+        let attempt = 0;
+        const follow = yield* SharedSubscriptions.make({
+          lookup: (_key: { readonly id: string }) => {
+            attempt += 1;
+            return attempt === 1 ? Stream.fail("boom" as const) : Stream.make(99);
+          },
+          idleTimeToLive: "1 second",
+        });
+
+        expect(yield* Effect.flip(Stream.runHead(follow({ id: "a" })))).toBe("boom");
+        expect(yield* Stream.runHead(follow({ id: "a" }))).toEqual(Option.some(99));
+        expect(attempt).toBe(2);
+      }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1)),
   );
 });
