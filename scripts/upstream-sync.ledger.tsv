@@ -10524,3 +10524,4 @@ e8bdbf58d5	take	perf(server): index fetched packs in partial clones Git cannot r
 823de0ef4e	take	fix(web): Add keybinding wraps instead of being cut off in longer languages (#57789)
 c274668a75	take	fix(provider-muse): keep requested URLs in multi-page fetch activity (#57516)
 3b8c5a7b41	take	inlined canonical stableStringify in attachment/handlers.ts (Relay relaySigning removed); kept oni_* tool names and CommandId value import
+18f61bd754	take	fix(web): the MCP server dialog fits a narrow window in longer languages (#57810)
