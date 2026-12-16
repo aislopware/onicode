@@ -10444,3 +10444,4 @@ bf44fd7f82	take	preserved \p{M}* in FILE_PATH_PATTERN alongside ROUTE_GROUP
 9167135680	take	perf(web): stop reading history after eight valid preview URLs (#57600)
 59f5783b0d	take	fix(server): keep matching symlinks on multi-word file queries (#57609)
 0cd112c376	take	kept hasPendingRuntimeRequests + decoratedRuntime/nextEntry + viewed exclusive session test
+a2b5522963	take	fix(web): avoid Windows device names when saving proposed plans (#57608)
