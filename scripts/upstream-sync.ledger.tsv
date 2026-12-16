@@ -10232,3 +10232,4 @@ aed5f4a4e9	take	fix(server): imported Codex sessions are no longer titled <user_
 8cf9fad917	take	kept Onicode \p{M}* lookbehind alongside PERL_LOCATION
 eb03853006	take	partial: took packages/shared/src/usageFormat.ts cached dateTimeFormatter; skipped 15 apps/mobile-nitro/ files (removed surface)
 91d3d7d6cd	take	test(web): wait for Space page scrolls to finish in the Markdown preview test (#57081)
+cf103d0790	take	kept Onicode useStableCallback direct wrapper in Sidebar.tsx
