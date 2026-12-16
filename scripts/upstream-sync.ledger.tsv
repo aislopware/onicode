@@ -10364,3 +10364,4 @@ a3529ec2ca	take	perf(client): avoid reparsing winning timestamp in latestProvide
 63cf73dcdb	take	omitted retired attachmentPaths.ts, bumped DocumentText.VERSION 50->51
 92c8e501e1	take	adapted for PR #1188 strict version sync + useSeenOnce
 1df1558476	take	preserved Onicode handoffBudget side-effect/compaction priorities
+97b98d5dfc	take	preserved combining mark guard in FILE_PATH_PATTERN
