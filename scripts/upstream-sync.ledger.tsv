@@ -10519,3 +10519,4 @@ f6531e4484	take	deleted MusicPlayback.ts and minimapAudioSync.ts, removed 3 i18n
 da1e85f07d	take	perf(shared): seek the first fuzzy query character with indexOf (#57761)
 3298fd3747	take	fix(web): html renders that resize in a loop no longer shake the chat (#57793) (omitted removed: apps/web/src/components/guest/GuestHtmlRender.tsx)
 e8bdbf58d5	take	perf(server): index fetched packs in partial clones Git cannot repack (#56889)
+3e498899cd	skip	kept Onicode compact icon-only SidebarUpdateCapsule + auto-opening ThreadHoverCard popover (Later is always visible regardless of sidebar width)
