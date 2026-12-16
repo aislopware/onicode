@@ -73,11 +73,11 @@ catalog:
   react: 19.3.0
   react-dom: 19.3.0
   tailwindcss: 4.3.5
-  tldts: 7.6.8
+  tldts: 7.6.9
   undici: 8.14.1
   vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
   vite-plus: 1.10.0
-  ws: 8.23.2
+  ws: 8.23.3
   yaml: ^2.9.1
   # Markdown pipeline: the server counts find matches with the same parser the
   # web renders with, so both must resolve to one version.
@@ -89,8 +89,8 @@ catalog:
   rehype-raw: 7.0.0
   rehype-sanitize: 6.0.0
   remark-breaks: 4.0.0
-  remark-cjk-friendly: 2.3.4
-  remark-cjk-friendly-gfm-strikethrough: 2.3.3
+  remark-cjk-friendly: 2.3.5
+  remark-cjk-friendly-gfm-strikethrough: 2.3.4
   remark-gfm: 4.0.1
   remark-parse: 11.0.0
   remark-rehype: 11.1.2
@@ -119,7 +119,7 @@ overrides:
   "@ff-labs/fff-node": 0.12.1
   "@legendapp/list": 3.9.4
   "@pierre/diffs": 1.7.3
-  knip: 6.56.0
+  knip: 6.56.2
   "@react-native-menu/menu": 2.4.0
   "@react-navigation/native-stack": 7.21.2
   node-pty: 1.2.0-beta.19
@@ -312,7 +312,7 @@ patchedDependencies:
   "@tanstack/oracles@0.0.7": patches/@tanstack__oracles@0.0.7.patch
   # knip --cache reuses a config file's result while the config is unchanged, even after a file it
   # imports changes, so warm runs report stale setup files. Config files are loaded on every run.
-  knip@6.56.0: patches/knip@6.56.0.patch
+  knip@6.56.2: patches/knip@6.56.2.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -348,26 +348,6 @@ publicHoistPattern:
   - "@cursor/sdk-*"
 
 minimumReleaseAgeExclude:
-  - "@tanstack/oracles@0.0.7"
-  - "@pierre/trees@1.3.0"
-  - "@expo/cli@58.1.25"
-  - "@expo/metro-config@58.0.27"
-  - "@expo/metro-file-map@58.0.10"
-  - "@expo/router-server@58.0.27"
-  - "@expo/ui@58.1.2"
-  - babel-preset-expo@58.0.30
-  - expo-camera@58.0.15
-  - expo-dev-client@58.0.23
-  - expo-dev-launcher@58.1.1
-  - expo-file-system@58.0.18
-  - expo-modules-core@58.2.2
-  - expo-sqlite@58.0.19
-  - expo-widgets@58.0.33
-  - expo@58.1.3
-  - "@fontsource-variable/inter@5.3.2"
-  - "@formatjs/intl-getcanonicallocales@4.0.1"
-  - "@formatjs/intl-locale@5.6.0"
-  - "@formatjs/intl-supportedvaluesof@3.2.0"
   - "@effect/tsgo@0.78.0"
   - "@effect/tsgo-darwin-arm64@0.78.0"
   - "@effect/tsgo-darwin-x64@0.78.0"
@@ -376,7 +356,7 @@ minimumReleaseAgeExclude:
   - "@effect/tsgo-linux-x64@0.78.0"
   - "@effect/tsgo-win32-arm64@0.78.0"
   - "@effect/tsgo-win32-x64@0.78.0"
-  - knip@6.56.0
+  - knip@6.56.2
   - "@zip.js/zip.js@2.27.0"
   - "@ff-labs/fff-node@0.12.1"
   - "@ff-labs/fff-bin-android-arm64@0.12.1"
@@ -388,8 +368,8 @@ minimumReleaseAgeExclude:
   - "@ff-labs/fff-bin-linux-x64-musl@0.12.1"
   - "@ff-labs/fff-bin-win32-arm64@0.12.1"
   - "@ff-labs/fff-bin-win32-x64@0.12.1"
-  - agent-device@0.22.4
-  - "@anthropic-ai/claude-agent-sdk@0.3.347"
+  - agent-device@0.22.5
+  - "@anthropic-ai/claude-agent-sdk@0.3.348"
   - skills@1.11.0
   - "@crowecawcaw/xa11y@0.16.4"
   - "@crowecawcaw/xa11y-darwin-arm64@0.16.4"
@@ -416,12 +396,26 @@ minimumReleaseAgeExclude:
   - react-day-picker@10.0.3
   - jsdom@31.3.0
   - whatwg-url@17.3.2
-  - tough-cookie@6.1.1
-  - lucide-react@1.92.0
-  - tldts@7.6.8
-  - tldts-core@7.6.8
+  - lucide-react@1.93.0
+  - tldts@7.6.9
+  - tldts-core@7.6.9
+  - ws@8.23.3
+  - "@betteroffice/docx@0.7.0"
+  - "@betteroffice/fonts@0.6.0"
+  - "@betteroffice/fonts-cjk@0.6.0"
+  - "@betteroffice/fonts-latin@0.6.0"
+  - "@betteroffice/pptx@0.7.0"
+  - "@betteroffice/xlsx@0.7.0"
+  - "@cloudflare/vite-plugin@2.1.0"
   - "@cloudflare/workers-types@5.20261214.1"
   - cborg@7.0.1
+  - remark-cjk-friendly@2.3.5
+  - remark-cjk-friendly-gfm-strikethrough@2.3.4
+  - mdast-util-to-markdown-cjk-friendly@1.0.3
+  - mdast-util-to-markdown-cjk-friendly-gfm-strikethrough@1.0.3
+  - micromark-extension-cjk-friendly@2.0.3
+  - micromark-extension-cjk-friendly-gfm-strikethrough@2.0.2
+  - micromark-extension-cjk-friendly-util@3.0.2
   - react-native-keyboard-controller@1.25.1
   - react-native-pdf-jsi@6.2.2
   - "@generaltranslation/api@12.0.0-samsara.21"
@@ -440,3 +434,7 @@ minimumReleaseAgeExclude:
   - gt-react@12.0.0-samsara.21
   - gt-remark@12.0.0-samsara.21
   - gt@12.0.0-samsara.21
+  - "@cloudflare/build-output-utils@1.0.3"
+  - "@cloudflare/config@1.2.0"
+  - "@cloudflare/runtime-types@1.0.4"
+  - miniflare@5.20261210.0

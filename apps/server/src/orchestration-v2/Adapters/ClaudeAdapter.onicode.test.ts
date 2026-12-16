@@ -7718,6 +7718,10 @@ describe("ClaudeAdapter background wake turns", () => {
             retry_delay_ms: 5_000,
             error_status: 429,
             error: "rate_limit",
+            usage_limit: {
+              rate_limit_type: "five_hour",
+              resets_at: 1_800_000_000,
+            },
             uuid: "00000000-0000-4000-8000-00000000c420",
             session_id: WAKE_NATIVE_SESSION,
           }),
@@ -7729,6 +7733,7 @@ describe("ClaudeAdapter background wake turns", () => {
         assert.equal(terminal.failure.class, "usage_limit");
         assert.equal(terminal.failure.code, "api_error_429");
         assert.equal(terminal.failure.retryable, false);
+        assert.equal(terminal.failure.resetAt, "2027-01-15T08:00:00.000Z");
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

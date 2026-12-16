@@ -12,7 +12,7 @@ import {
 
 // Every face loads from the app's own files, so no font request leaves the machine. The engines draw only with the
 // faces they are handed, never the system's, so CJK text needs the `@betteroffice/fonts-cjk` faces to show at all.
-configureFontCdn({ baseUrl: false });
+configureFontCdn({ baseUrl: false, remote: "off" });
 
 /** The faces Word substitutes for a document's fonts: metric-compatible ones first, then Word's own fallbacks. */
 export function wordFonts(): BundledFontProvider {
