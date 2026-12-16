@@ -9,6 +9,7 @@ import {
   type ConnectionHop,
   type SupervisorConnectionState,
 } from "./model.ts";
+import { presentConnectionState } from "./presentation.ts";
 
 export type ConnectionHopResult = "ok" | "failed" | "unchecked";
 
@@ -21,6 +22,7 @@ export interface ConnectionDiagnosisHop {
 export interface ConnectionDiagnosis {
   /** Names the part that failed, e.g. "Onicode on Mac mini did not answer". */
   readonly headline: string;
+  readonly retryAttempt: number | null;
   readonly hops: ReadonlyArray<ConnectionDiagnosisHop>;
   readonly steps: ReadonlyArray<string>;
   readonly facts: ReadonlyArray<readonly [label: string, value: string]>;
@@ -290,6 +292,8 @@ export function presentConnectionDiagnosis(
 
   return {
     headline: headline(host, located, failure, resolve),
+    retryAttempt:
+      presentConnectionState(input.state).phase === "reconnecting" ? input.state.attempt : null,
     hops,
     steps: steps(host, located, failure, input.primary === true, resolve),
     facts,
