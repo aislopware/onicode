@@ -370,6 +370,8 @@ After you add or change skills, plugins, or MCP servers, use **Restart agent
 session** in the command palette on desktop. The conversation continues,
 and your next message starts the agent again with the new setup.
 
+Type `:skill-name` to use the same skill picker as a text expander on desktop or mobile. Choosing a local skill inserts its instructions into your draft, without the YAML metadata. Edit or remove the text before sending; the skill file stays available for reuse. Unreadable or truncated files leave your draft unchanged. Remote-only skills still use `$` invocation.
+
 Provider commands must start the message to run. Onicode commands such as
 `/model` and skill mentions work on any line.
 

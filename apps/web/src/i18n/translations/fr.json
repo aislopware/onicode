@@ -2865,6 +2865,7 @@
   ],
   "1d33877ef8ea3559": "Réessayer de charger la clé API",
   "1d372f6d555dde3c": "Arrêter tous les appareils",
+  "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "1d3f6fabe9988dd2": "Les tâches liées à un fil et les tâches webhook ne peuvent pas être déplacées ; créez plutôt une nouvelle tâche ici.",
   "1d45e88138b4a837": "Mise à jour prête à être téléchargée",
   "1d487dc5b3bc2704": ["Activer ", ["name"]],
@@ -2996,6 +2997,7 @@
   ],
   "1ec7e7bb272d81c4": "Des valeurs plus élevées rendent les menus, les boîtes de dialogue et la zone de saisie plus opaques.",
   "1ecf552066a9867c": ["Envoyer ", ["signal"]],
+  "1ed037385c0ab77b": "Serveurs de ce projet",
   "1ed74c01ee24f8c4": "Barre latérale masquée",
   "1eda8f0046341481": ["Lecture de ", ["path"]],
   "1edeca56924fd717": ["Installation de ", ["name"]],
@@ -3226,6 +3228,7 @@
   "2141a2e91982916e": "Code par e-mail",
   "2143520ca11ac13e": ["Créer ", ["shortLabel"]],
   "2154e532c4f5d9e7": "Lancement du tri…",
+  "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
   "216ab7514aea1d61": "Commencer sans agent",
   "21737fd15a710fa9": "Ouvrir le fichier",
   "21755d6e9eaa5f1c": "Démarrer la saisie vocale",
@@ -4391,6 +4394,7 @@
   "2c55e87df6e25a97": ["Chapitre ", ["page"], " sur ", ["count"]],
   "2c5ad3233c3687d6": "Connecté",
   "2c5c798252f91fdc": "Ajouter",
+  "2c61b7165fa9c4bb": "Utilise les en-têtes définis ici. Chaque agent de ce projet le reçoit.",
   "2c6975d322e1d722": ["Vérifié ", ["time"]],
   "2c6b81d2ab02f19e": "Impossible de vérifier l’accès à la capture",
   "2c720fa3093b1a00": "Impossible d’enregistrer la sélection du thème",
@@ -6576,6 +6580,7 @@
       }
     ]
   ],
+  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
   "3f045546196dfa10": [
     "Copier la branche de la ",
     [
@@ -15135,6 +15140,7 @@
   "9275be380d3a1adc": "Impossible d’enregistrer votre raccourci. Vérifiez les modifications et réessayez.",
   "928638086d11a534": "Consommé",
   "929542200fbf35bf": "Filtrer",
+  "929573e3cfc82ae9": "Un seul modèle peut être téléchargé ou modifié à la fois. Attendez la fin de l’opération en cours, puis réessayez.",
   "9296fad97c2a6585": "détecté",
   "92a25b63cc3bf98d": "Environnement serveur",
   "92b38d7625968c1e": "Mot de passe incorrect. Réessayez.",
@@ -17553,6 +17559,7 @@
   "a99a4d9b381db58c": "Hôte Expo non enregistré partout",
   "a99ff37ac806ab6e": "Contexte importé",
   "a9a2220a7676e90e": "Aucun environnement connecté",
+  "a9a28873cfcc18bd": "Ces serveurs s'appliquent à tout l'environnement. Sélectionnez Tous les projets pour les modifier.",
   "a9a7f56f27a80bf6": "Faire pivoter l’appareil",
   "a9a8ae7460482f89": ["Fichier joint, ", ["label"], ", ", ["size"]],
   "a9ac84e6248e24af": [["machine"], " : ", ["state"]],
@@ -19807,6 +19814,7 @@
   "c04fb5fe630921bd": "Seuls le texte UTF-8 et les images peuvent être ouverts dans une archive.",
   "c058cbab7f260701": "Fermer le terminal",
   "c05ccb338ab7c6a5": "Supprime les worktrees sans commits au-delà de la branche par défaut.",
+  "c05d6d0dace18dc4": "Seuls les agents qui travaillent dans ce projet les reçoivent.",
   "c062521c475d6cf9": "Ajouter un environnement",
   "c06519791743846f": "Chargement des dépôts…",
   "c0669001abafbec7": "Instructions de nettoyage personnalisées",
@@ -20534,6 +20542,7 @@
   "c7fc203485504490": ["Compactage automatique à ", ["tokens"], " tokens."],
   "c800cb87b7a3067d": "Écran de l’émulateur Android",
   "c805c04e419a7bda": "Ce que le lecteur d’écran annonce du fil ouvert : le début d’un tour, quand il a besoin de vous, et sa fin. Statut et messages ajoute ce que l’agent écrit avant son dernier message. Tout ajoute chaque étape.",
+  "c81395b5770debd2": "Aucune connexion requise. Chaque agent de ce projet le reçoit.",
   "c81b5fc1ee2bc0e6": ["Créer ", ["shortLabel"], " est actuellement indisponible."],
   "c81b748d11429657": "Publier le dépôt",
   "c81c997e722aef52": ["Impossible de retirer la demande de revue adressée à ", ["logins"]],
@@ -22364,7 +22373,6 @@
     ]
   ],
   "d810ec7c6078968a": ["Supprimer ", ["name"]],
-  "929573e3cfc82ae9": "Un seul modèle peut être téléchargé ou modifié à la fois. Attendez la fin de l’opération en cours, puis réessayez.",
   "d8110806b37e275e": "Impossible de créer le fil",
   "d818fe0e2e529c56": "Estimation API",
   "d81dc62319ba223e": "Vue principale",
@@ -26311,10 +26319,5 @@
   ],
   "fff45771ca161794": "skill skills.sh agent instructions SKILL.md activer désactiver bouton projet claude codex",
   "fff4e0dabbb7668d": "Nouveau fil dans le groupe",
-  "fffe0c4762768026": "Tout réinitialiser",
-  "1ed037385c0ab77b": "Serveurs de ce projet",
-  "c05d6d0dace18dc4": "Seuls les agents qui travaillent dans ce projet les reçoivent.",
-  "a9a28873cfcc18bd": "Ces serveurs s'appliquent à tout l'environnement. Sélectionnez Tous les projets pour les modifier.",
-  "2c61b7165fa9c4bb": "Utilise les en-têtes définis ici. Chaque agent de ce projet le reçoit.",
-  "c81395b5770debd2": "Aucune connexion requise. Chaque agent de ce projet le reçoit."
+  "fffe0c4762768026": "Tout réinitialiser"
 }

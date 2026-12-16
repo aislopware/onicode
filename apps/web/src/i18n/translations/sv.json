@@ -2830,6 +2830,7 @@
   ],
   "1d33877ef8ea3559": "Försök läsa in API-nyckeln igen",
   "1d372f6d555dde3c": "Stoppa alla enheter",
+  "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "1d3f6fabe9988dd2": "Trådbundna uppgifter och webhook-uppgifter kan inte flyttas; skapa en ny uppgift här i stället.",
   "1d45e88138b4a837": "Uppdatering redo att laddas ned",
   "1d487dc5b3bc2704": ["Aktivera ", ["name"]],
@@ -2961,6 +2962,7 @@
   ],
   "1ec7e7bb272d81c4": "Högre värden gör menyer, dialogrutor och inmatningsfältet mer täckande.",
   "1ecf552066a9867c": ["Skicka ", ["signal"]],
+  "1ed037385c0ab77b": "Det här projektets servrar",
   "1ed74c01ee24f8c4": "Sidofältet är dolt",
   "1eda8f0046341481": ["Läste ", ["path"]],
   "1edeca56924fd717": ["Installerar ", ["name"]],
@@ -3191,6 +3193,7 @@
   "2141a2e91982916e": "E-postkod",
   "2143520ca11ac13e": ["Skapa ", ["shortLabel"]],
   "2154e532c4f5d9e7": "Startar felsökning…",
+  "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
   "216ab7514aea1d61": "Starta utan agent",
   "21737fd15a710fa9": "Öppna fil",
   "21755d6e9eaa5f1c": "Starta röstinmatning",
@@ -4353,6 +4356,7 @@
   "2c55e87df6e25a97": ["Kapitel ", ["page"], " av ", ["count"]],
   "2c5ad3233c3687d6": "Inloggad",
   "2c5c798252f91fdc": "Lägg till",
+  "2c61b7165fa9c4bb": "Använder rubrikerna som anges här. Alla agenter i det här projektet får den.",
   "2c6975d322e1d722": ["Kontrollerad ", ["time"]],
   "2c6b81d2ab02f19e": "Kunde inte verifiera åtkomst för skärmfångst",
   "2c720fa3093b1a00": "Kunde inte spara temavalet",
@@ -6502,6 +6506,7 @@
       }
     ]
   ],
+  "3f03e263cdc77407": "Skicka igen när de visas i utkastet.",
   "3f045546196dfa10": [
     "Kopiera grenen för ",
     [
@@ -14979,6 +14984,7 @@
   "9275be380d3a1adc": "Kunde inte spara ditt kortkommando. Granska ändringarna och försök igen.",
   "928638086d11a534": "Förbrukad",
   "929542200fbf35bf": "Filtrera",
+  "929573e3cfc82ae9": "Endast en modell kan laddas ned eller ändras åt gången. Vänta tills den pågående åtgärden är klar och försök igen.",
   "9296fad97c2a6585": "identifierad",
   "92a25b63cc3bf98d": "Servermiljö",
   "92b38d7625968c1e": "Fel lösenord. Försök igen.",
@@ -17380,6 +17386,7 @@
   "a99a4d9b381db58c": "Expo-värden sparades inte överallt",
   "a99ff37ac806ab6e": "Importerad kontext",
   "a9a2220a7676e90e": "Ingen miljö ansluten",
+  "a9a28873cfcc18bd": "De här servrarna gäller hela miljön. Välj Alla projekt för att ändra dem.",
   "a9a7f56f27a80bf6": "Rotera enheten",
   "a9a8ae7460482f89": ["Filbilaga, ", ["label"], ", ", ["size"]],
   "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
@@ -19602,6 +19609,7 @@
   "c04fb5fe630921bd": "Bara UTF-8-text och bilder kan öppnas i ett arkiv.",
   "c058cbab7f260701": "Stäng terminal",
   "c05ccb338ab7c6a5": "Ta bort worktrees utan commits utöver standardgrenen.",
+  "c05d6d0dace18dc4": "Bara agenter som arbetar i det här projektet får dem.",
   "c062521c475d6cf9": "Lägg till miljö",
   "c06519791743846f": "Läser in repon…",
   "c0669001abafbec7": "Anpassade instruktioner för rensning",
@@ -20324,6 +20332,7 @@
   "c7fc203485504490": ["Komprimeras automatiskt vid ", ["tokens"], " token."],
   "c800cb87b7a3067d": "Android-emulatorns skärm",
   "c805c04e419a7bda": "Vad en skärmläsare hör från den öppna tråden: när en omgång startar, behöver dig och avslutas. Status och meddelanden lägger till vad agenten skriver före sitt sista meddelande. Allt lägger till varje steg.",
+  "c81395b5770debd2": "Behöver ingen inloggning. Alla agenter i det här projektet får den.",
   "c81b5fc1ee2bc0e6": ["Skapa ", ["shortLabel"], " är inte tillgängligt just nu."],
   "c81b748d11429657": "Publicera repo",
   "c81c997e722aef52": ["Kunde inte ta tillbaka granskningsbegäran till ", ["logins"]],
@@ -22130,7 +22139,6 @@
     ]
   ],
   "d810ec7c6078968a": ["Ta bort ", ["name"]],
-  "929573e3cfc82ae9": "Endast en modell kan laddas ned eller ändras åt gången. Vänta tills den pågående åtgärden är klar och försök igen.",
   "d8110806b37e275e": "Kunde inte skapa tråd",
   "d818fe0e2e529c56": "API-uppskattning",
   "d81dc62319ba223e": "Huvudvy",
@@ -26028,10 +26036,5 @@
   ],
   "fff45771ca161794": "skill skills.sh agent instruktioner SKILL.md aktivera inaktivera brytare projekt claude codex",
   "fff4e0dabbb7668d": "Ny tråd i gruppen",
-  "fffe0c4762768026": "Återställ alla",
-  "1ed037385c0ab77b": "Det här projektets servrar",
-  "c05d6d0dace18dc4": "Bara agenter som arbetar i det här projektet får dem.",
-  "a9a28873cfcc18bd": "De här servrarna gäller hela miljön. Välj Alla projekt för att ändra dem.",
-  "2c61b7165fa9c4bb": "Använder rubrikerna som anges här. Alla agenter i det här projektet får den.",
-  "c81395b5770debd2": "Behöver ingen inloggning. Alla agenter i det här projektet får den."
+  "fffe0c4762768026": "Återställ alla"
 }
