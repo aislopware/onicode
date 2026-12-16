@@ -10502,3 +10502,4 @@ ab00d615a6	take	fix(web): screen readers hear why the action editor would not sa
 4bb925fa36	take	fix(web): app keybindings on Mod+Shift+S win over composer strikethrough (#57763)
 8d0b009648	take	fix(web): Add custom model wraps instead of being cut off in longer languages (#57747)
 51b4f1caec	take	perf(shared): skip Unicode normalization for ASCII search text (#57767)
+fe37e54b8d	take	kept Onicode's workspaceUsesColumns(tab): single source of truth already enables columns for issues; added upstream regression tests

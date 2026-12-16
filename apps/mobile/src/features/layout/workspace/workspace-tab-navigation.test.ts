@@ -60,18 +60,17 @@ describe("opening a workspace tab", () => {
 
   it("opens the remembered page beside the list with columns, and the list without", () => {
     const state = { routes: [home, thread] };
-    const selections = {
+    const selections = workspaceSelectionsIn([home, issue], {
       threads: thread.params,
       pullRequests: pullRequest.params,
-      issues: issue.params,
-    };
+    });
     expect(names(workspaceTabNavigationState(state, "pullRequests", selections, columns))).toEqual([
       "Home",
       "PullRequest",
     ]);
-    expect(names(workspaceTabNavigationState(state, "issues", selections, columns))).toEqual([
-      "Home",
-      "Issue",
+    expect(workspaceTabNavigationState(state, "issues", selections, columns).routes).toEqual([
+      home,
+      issue,
     ]);
     for (const tab of ["threads", "pullRequests", "issues"] as const) {
       expect(
@@ -148,13 +147,26 @@ describe("opening a workspace tab", () => {
   });
 
   it("falls back to the list for a chat that no longer exists, or an unknown Settings page", () => {
-    const missing = { thread: () => false, pullRequest: () => true, issue: () => true };
+    const missing = { thread: () => false, pullRequest: () => true, issue: () => false };
     expect(
       names(
         workspaceTabNavigationState(
           { routes: [home] },
           "threads",
           { threads: thread.params },
+          {
+            columns: true,
+            check: missing,
+          },
+        ),
+      ),
+    ).toEqual(["Home"]);
+    expect(
+      names(
+        workspaceTabNavigationState(
+          { routes: [home] },
+          "issues",
+          { issues: issue.params },
           {
             columns: true,
             check: missing,
