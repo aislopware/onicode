@@ -15,6 +15,7 @@ import {
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
+  ProfileId,
   ProjectId,
   ScheduledTaskId,
   TrimmedNonEmptyString,
@@ -67,10 +68,7 @@ export const PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES = 25 * 1024 * 1024;
 export const PROFILE_SYNC_MAX_SKILL_BUNDLE_BYTES = 8 * 1024 * 1024;
 export const PROFILE_SYNC_MAX_THEME_BACKGROUND_BYTES = 16 * 1024 * 1024;
 
-export const ProfileId = TrimmedNonEmptyString.check(Schema.isMaxLength(128)).pipe(
-  Schema.brand("ProfileId"),
-);
-export type ProfileId = typeof ProfileId.Type;
+export { ProfileId };
 
 export const ProfileMemberId = TrimmedNonEmptyString.check(Schema.isMaxLength(128)).pipe(
   Schema.brand("ProfileMemberId"),
