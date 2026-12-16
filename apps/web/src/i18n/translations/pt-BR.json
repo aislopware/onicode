@@ -26004,7 +26004,25 @@
   "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
   "6bfbb7478e35f0f6": "dicionário",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
-  ]
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "1ed037385c0ab77b": "Servidores deste projeto",
+  "c05d6d0dace18dc4": "Só os agentes que trabalham neste projeto os recebem.",
+  "a9a28873cfcc18bd": "Estes servidores se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los.",
+  "2c61b7165fa9c4bb": "Usa os cabeçalhos definidos aqui. Todo agente deste projeto o recebe.",
+  "c81395b5770debd2": "Não precisa de login. Todo agente deste projeto o recebe."
 }

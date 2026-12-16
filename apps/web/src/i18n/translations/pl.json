@@ -27908,7 +27908,25 @@
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
-  ]
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " przez ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "1ed037385c0ab77b": "Serwery tego projektu",
+  "c05d6d0dace18dc4": "Dostają je tylko agenci pracujący w tym projekcie.",
+  "a9a28873cfcc18bd": "Te serwery dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "2c61b7165fa9c4bb": "Używa ustawionych tu nagłówków. Każdy agent w tym projekcie go dostaje.",
+  "c81395b5770debd2": "Nie wymaga logowania. Każdy agent w tym projekcie go dostaje."
 }

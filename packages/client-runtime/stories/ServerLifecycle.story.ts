@@ -116,7 +116,7 @@ const setupMcpSteps = (host: HostRef) =>
     ),
     Server.mountAtom(host, "toolsList", undefined, { await: true }),
     Server.mountAtom(host, "mcpServerIcons", undefined, { await: true }),
-    Server.mountAtom(host, "mcpGatewayServers", undefined, { await: true }),
+    Server.mountAtom(host, "mcpGatewayServers", {}, { await: true }),
   ] as const;
 
 const HISTORY_BASE_ISO = "2026-06-17T12:00:00.000Z";
@@ -860,7 +860,7 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
 
         // Remounting while fresh after trigger disposal does not refetch.
         Server.unmountAtom(host, "mcpGatewayServers"),
-        Server.mountAtom(host, "mcpGatewayServers", undefined, { await: true }),
+        Server.mountAtom(host, "mcpGatewayServers", {}, { await: true }),
         Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 1 }),
 
         // Settings changing while unmounted stay quiet until remount, then refetch once.
@@ -877,7 +877,7 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
         Story.settle(1),
         Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 1 }),
 
-        Server.mountAtom(host, "mcpGatewayServers", undefined, { await: true }),
+        Server.mountAtom(host, "mcpGatewayServers", {}, { await: true }),
         Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 2 }),
       );
     },
