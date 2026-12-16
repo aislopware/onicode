@@ -1122,6 +1122,8 @@ const asTheServerReads = <A>(answer: () => A) =>
 
 const fakeForge = () => {
   const open: Array<Issue> = [];
+  const openPullRequests: Array<PullRequest> = [];
+  const unreadablePullRequestRepositories = new Set<string>();
   const asked: Array<Parameters<WorkflowForge["Service"]["issues"]["list"]>[0]> = [];
   /** Pull requests a page at a time, newest updated first, as the hosts list them. */
   const pages: Array<ReadonlyArray<PullRequest>> = [];
@@ -1135,6 +1137,8 @@ const fakeForge = () => {
   };
   return {
     open,
+    openPullRequests,
+    unreadablePullRequestRepositories,
     asked,
     comments,
     pullRequest,
@@ -1145,13 +1149,40 @@ const fakeForge = () => {
       pullRequests: {
         ...unavailable.pullRequests,
         list: () => asTheServerReads(() => pages[0] ?? []),
-        listPage: (_query, cursors) =>
+        listPage: (query, cursors) =>
           asTheServerReads(() => {
+            if (openPullRequests.length > 0) {
+              const entries: Array<PullRequest> = [];
+              const next: Record<string, string> = {};
+              let incomplete = false;
+              for (const repository of new Set(openPullRequests.map((pr) => pr.repository))) {
+                if (cursors !== undefined && !(repository in cursors)) continue;
+                if (unreadablePullRequestRepositories.has(repository)) {
+                  incomplete = true;
+                  continue;
+                }
+                const from = Number(cursors?.[repository] ?? 0);
+                const to = from + (query.limit ?? 30);
+                const sorted = openPullRequests
+                  .filter((pr) => pr.repository === repository)
+                  .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+                entries.push(...sorted.slice(from, to));
+                if (to < sorted.length) next[repository] = String(to);
+              }
+              return {
+                entries: entries.toSorted(
+                  (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+                ),
+                next: Object.keys(next).length > 0 ? next : undefined,
+                incomplete,
+              };
+            }
             const at = Number(cursors?.page ?? 0);
             pagesRead.push(at);
             return {
               entries: pages[at] ?? [],
               next: at + 1 < pages.length ? { page: String(at + 1) } : undefined,
+              incomplete: false,
             };
           }),
         // Only what a wait looks at; the rest of a pull request is the host's business.
@@ -3055,6 +3086,59 @@ it.effect(
         [greet],
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+it.effect("a pull request in a temporarily unreadable repository still starts a run", () =>
+  Effect.gen(function* () {
+    const { boot, forge } = yield* harness();
+    const review = workflow(
+      "review",
+      {
+        version: 1,
+        payload: PullRequest,
+        returns: Schema.Number,
+        triggers: [pullRequests.opened({ project: PROJECT })],
+      },
+      (pullRequest) => Effect.succeed(pullRequest.number),
+    );
+    const older = decodePullRequest({
+      ...pullRequestAt(1000, "1970-01-01T00:01:00.000Z", "1970-01-01T00:01:00.000Z"),
+      provider: "gitlab",
+      host: "gitlab.com",
+      repository: "me/docs",
+      url: "https://gitlab.com/me/docs/-/merge_requests/1000",
+    });
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        forge.unreadablePullRequestRepositories.add(older.repository);
+        forge.openPullRequests.push(
+          older,
+          pullRequestAt(2000, "1970-01-01T00:01:45.000Z", "1970-01-01T00:01:45.000Z"),
+        );
+        yield* TestClock.adjust("2 minutes");
+        yield* workflows.sweep;
+        const runs = yield* workflows.list();
+        assert.lengthOf(runs, 1);
+        assert.equal((yield* workflows.waitFor(runs[0]!.runId, status("completed"))).result, 2000);
+      }),
+      [review],
+    );
+
+    forge.unreadablePullRequestRepositories.delete(older.repository);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        const runs = yield* workflows.list();
+        const results = yield* Effect.forEach(runs, (run) =>
+          Effect.map(workflows.waitFor(run.runId, status("completed")), (done) => done.result),
+        );
+        assert.deepStrictEqual(results.toSorted(), [1000, 2000]);
+      }),
+      [review],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 it.effect("a wait on a pull request ends when its checks have, and says how", () =>
   Effect.gen(function* () {

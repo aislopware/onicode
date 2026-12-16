@@ -563,9 +563,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   ) {
     const entries: Array<PullRequest> = [];
     let cursors: Parameters<typeof forge.pullRequests.listPage>[1];
+    let incomplete = false;
     for (let page = 0; page < LOOK_PAGES; page++) {
       const read = yield* forge.pullRequests.listPage(query, cursors);
       entries.push(...read.entries);
+      incomplete ||= read.incomplete;
       const oldestByRepository = new Map<string, number>();
       for (const entry of read.entries) {
         const key = `${entry.host}\n${entry.repository}`;
@@ -573,14 +575,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         oldestByRepository.set(key, Math.min(oldestByRepository.get(key) ?? updated, updated));
       }
       const readOn = [...oldestByRepository.values()].some((oldest) => oldest >= sinceMillis);
-      if (read.next === undefined || !readOn) return entries;
+      if (read.next === undefined || !readOn) return { entries, incomplete };
       cursors = read.next;
     }
     yield* Effect.logWarning(
       "More pull requests changed than one look reads; older new ones among them start no run",
       { trigger, read: entries.length },
     );
-    return entries;
+    return { entries, incomplete };
   });
 
   /**
@@ -606,15 +608,17 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const sinceMillis = millisOf(since) ?? at;
         const found =
           trigger.kind === "issues"
-            ? forge.issues.list({
-                project: trigger.project,
-                // Closed ones too: an item can open and close between two looks.
-                state: "all",
-                sort: "created",
-                limit: LOOK_AT_MOST,
-                labels: trigger.labels,
-                query: trigger.query,
-              })
+            ? forge.issues
+                .list({
+                  project: trigger.project,
+                  // Closed ones too: an item can open and close between two looks.
+                  state: "all",
+                  sort: "created",
+                  limit: LOOK_AT_MOST,
+                  labels: trigger.labels,
+                  query: trigger.query,
+                })
+                .pipe(Effect.map((entries) => ({ entries, incomplete: false })))
             : pullRequestsSince(
                 id,
                 {
@@ -627,7 +631,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
               );
         yield* found.pipe(
           Effect.flatMap(
-            Effect.fnUntraced(function* (entries: ReadonlyArray<Issue | PullRequest>) {
+            Effect.fnUntraced(function* ({
+              entries,
+              incomplete,
+            }: {
+              entries: ReadonlyArray<Issue | PullRequest>;
+              incomplete: boolean;
+            }) {
               // From the mark on, not after it: two items can share a moment. As times, since a
               // host writes them in its own format and the mark is ours.
               const fresh = entries
@@ -676,7 +686,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     }),
                   );
                 }
-                yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
+                // A failed repository read may hide an earlier opening until the next poll.
+                if (!incomplete)
+                  yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
               }
             }),
           ),

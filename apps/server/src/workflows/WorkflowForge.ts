@@ -153,6 +153,7 @@ export interface PullRequestQuery {
 export interface PullRequestPage {
   readonly entries: ReadonlyArray<PullRequest>;
   readonly next: PullRequestListCursors | undefined;
+  readonly incomplete: boolean;
 }
 
 type PullRequestSeen = Parameters<typeof pullRequestReference>[1];
@@ -407,6 +408,7 @@ export const layer = Layer.effect(
       return {
         entries: result.entries,
         next: Object.keys(result.nextCursors).length === 0 ? undefined : result.nextCursors,
+        incomplete: result.errors.length > 0,
       } satisfies PullRequestPage;
     });
 
