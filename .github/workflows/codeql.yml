@@ -41,13 +41,15 @@ on:
       - "!packages/source-control-testing/**"
       - "!apps/mobile/deps/**"
       - "!packages/locator-engine/src/dom/vendor/**"
-      - "!packages/obu-core/src/page-js/**"
       - "!**/_generated/**"
       - "!**/*.gen.ts"
-      - "!**/*.generated.ts"
       - "!**/*.graphql.ts"
       - "!**/routeTree.gen.ts"
       - "!.repos/**"
+      - "!third-party-licenses/**"
+      - "!**/dist/**"
+      - "!**/dist-electron/**"
+      - "!**/build/**"
       - "!.coderabbit.config.ts"
   pull_request:
     branches:
@@ -89,13 +91,15 @@ on:
       - "!packages/source-control-testing/**"
       - "!apps/mobile/deps/**"
       - "!packages/locator-engine/src/dom/vendor/**"
-      - "!packages/obu-core/src/page-js/**"
       - "!**/_generated/**"
       - "!**/*.gen.ts"
-      - "!**/*.generated.ts"
       - "!**/*.graphql.ts"
       - "!**/routeTree.gen.ts"
       - "!.repos/**"
+      - "!third-party-licenses/**"
+      - "!**/dist/**"
+      - "!**/dist-electron/**"
+      - "!**/build/**"
       - "!.coderabbit.config.ts"
   schedule:
     - cron: "23 4 * * 1"
@@ -104,16 +108,16 @@ on:
       queries:
         description: "CodeQL query suite to run."
         type: choice
-        options: [default, security-extended]
-        default: default
+        options: [security-extended, default]
+        default: security-extended
 
 permissions:
   contents: read
 
-# Cancel superseded runs on both PRs and bursts of merges to main so main never queues a 30-minute backlog.
+# Cancel superseded runs on PRs; never cancel pushes to main so a workflow-only push cannot drop an in-flight JS scan.
 concurrency:
   group: codeql-${{ github.event.pull_request.number || (github.event_name == 'push' && 'main') || github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Selects only the CodeQL language(s) a diff can affect: workflow-only edits run `actions` (~45s)
@@ -138,7 +142,6 @@ jobs:
         id: detect
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -uo pipefail
           changed="$RUNNER_TEMP/codeql-changed-paths"
@@ -146,22 +149,13 @@ jobs:
             node .github/scripts/codeql-changes.cjs --event "$EVENT_NAME" "$@" | tee -a "$GITHUB_OUTPUT"
             exit "${PIPESTATUS[0]}"
           }
-          if [[ "$EVENT_NAME" == schedule || "$EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ "$EVENT_NAME" != pull_request ]]; then
+            # On push to main, schedule, and manual dispatch, scan all languages so merge bursts
+            # cannot drop a JS/TS scan behind a workflow-only push; push.paths still skips inert commits.
             decide
-          elif [[ "$EVENT_NAME" == pull_request ]]; then
-            if git rev-parse --verify --quiet HEAD^1 >/dev/null \
-              && git diff --name-only --no-renames HEAD^1 HEAD > "$changed"; then
-              decide --paths "$changed"
-            fi
-          elif [[ "$EVENT_NAME" == push ]]; then
-            if [[ -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] \
-              && git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$BEFORE_SHA" 2>/dev/null \
-              && git diff --name-only --no-renames "$BEFORE_SHA" HEAD > "$changed"; then
-              decide --paths "$changed"
-            elif git rev-parse --verify --quiet HEAD^1 >/dev/null \
-              && git diff --name-only --no-renames HEAD^1 HEAD > "$changed"; then
-              decide --paths "$changed"
-            fi
+          elif git rev-parse --verify --quiet HEAD^1 >/dev/null \
+            && git diff --name-only --no-renames HEAD^1 HEAD > "$changed"; then
+            decide --paths "$changed"
           fi
           echo "Could not resolve diff; failing open to all CodeQL languages."
           decide
@@ -171,7 +165,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.has_languages == 'true' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     permissions:
       actions: read
       contents: read
@@ -193,7 +187,8 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-          queries: ${{ inputs.queries || 'default' }}
+          # PRs use the fast built-in default suite (empty string); main pushes and scheduled runs keep security-extended.
+          queries: ${{ ((github.event_name == 'push' || github.event_name == 'schedule') || (github.event_name == 'workflow_dispatch' && inputs.queries != 'default')) && 'security-extended' || '' }}
           config-file: ./.github/codeql/codeql-config.yml
 
       - name: Perform CodeQL Analysis

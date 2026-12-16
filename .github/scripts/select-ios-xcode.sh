@@ -12,8 +12,12 @@ PLATFORM="ios"
 while (( $# > 0 )); do
   case "$1" in
     --platform)
+      if (( $# < 2 )); then
+        echo "Missing value for --platform. Expected ios or macos." >&2
+        exit 2
+      fi
       shift
-      PLATFORM="${1:-}"
+      PLATFORM="$1"
       ;;
     --platform=*)
       PLATFORM="${1#--platform=}"

@@ -10,7 +10,7 @@ const UNRECORDED_REACT_SECONDS = 2.0;
 const UNRECORDED_UNIT_SECONDS = 0.4;
 
 const KNOWN_WEIGHTS: Readonly<Record<string, number>> = {
-  "src/reactCompilerCoverage.test.ts": 25.0,
+  "src/reactCompilerCoverage.test.ts": 45.0,
   "modules/oni-highlights/tests/tokenize.test.ts": 6.5,
   "scripts/generate-device-stream.test.ts": 2.1,
   "src/lib/markdownInlineFileLinks.test.ts": 1.4,

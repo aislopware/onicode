@@ -7,7 +7,7 @@ describe("mobile WeightedShardSequencer", () => {
     const entries = [
       { key: "src/reactCompilerCoverage.test.ts", project: "unit" },
       { key: "modules/oni-highlights/tests/tokenize.test.ts", project: "unit" },
-      ...Array.from({ length: 12 }, (_, index) => ({
+      ...Array.from({ length: 24 }, (_, index) => ({
         key: `src/r${index}.test.tsx`,
         project: "react",
       })),

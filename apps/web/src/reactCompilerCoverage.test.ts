@@ -47,7 +47,8 @@ const compile = async (file: string) => {
 describe("React Compiler coverage", () => {
   // oxlint-disable-next-line onicode/no-test-timeout-or-unreasoned-skip -- parallelizes CPU-bound compilation of ~1,650 source files across host cores.
   beforeAll(async () => {
-    const concurrency = Math.max(1, Math.min(NodeOS.availableParallelism(), 8));
+    const maxConcurrency = process.env.CI ? 2 : 8;
+    const concurrency = Math.max(1, Math.min(NodeOS.availableParallelism(), maxConcurrency));
     // Start the largest files (such as ChatView.tsx) first so they overlap with smaller files.
     const queue = webSourceFiles
       .map((file) => ({ file, size: NodeFS.statSync(NodePath.join(repoRoot, file)).size }))

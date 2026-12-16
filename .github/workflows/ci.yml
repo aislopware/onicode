@@ -582,7 +582,7 @@ jobs:
     name: Test Server ${{ matrix.shard }}
     needs: [changes, route_server]
     if: ${{ !cancelled() && needs.changes.outputs.test_server != 'false' }}
-    runs-on: ${{ fromJSON(needs.route_server.outputs.runners)[format('test_server-{0}', matrix.shard)] || 'ubuntu-26.04' }}
+    runs-on: ${{ fromJSON(needs.route_server.outputs.runners || '{}')[format('test_server-{0}', matrix.shard)] || 'ubuntu-26.04' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -744,6 +744,10 @@ jobs:
           toolchain: stable
           components: rustfmt
 
+      - name: Resolve Rust compiler version
+        id: rustc_version
+        run: echo "version=$(rustc --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+
       - name: Restore Cargo cache
         id: cargo_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -756,8 +760,7 @@ jobs:
             native/kde-snap-shot/target
             native/hyprland-snap-shot/target
             native/onicode-broker/target
-          key: cargo-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/*/Cargo.lock') }}
-          restore-keys: cargo-ci-v1-${{ runner.os }}-${{ runner.arch }}-
+          key: cargo-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc_version.outputs.version }}-${{ hashFiles('native/*/Cargo.lock') }}
 
       - name: Check Rust formatting
         run: |

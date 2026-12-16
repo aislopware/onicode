@@ -3,12 +3,13 @@ import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeWorkerThreads from "node:worker_threads";
-import { beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, describe, expect, it } from "vite-plus/test";
 
 import {
   createMobileCompiler,
   MOBILE_REACT_COMPILER_WORKER_KIND,
   type CompiledFileReport,
+  type WorkerMessage,
   type WorkerPayload,
 } from "../test/reactCompilerCoverage.test-support.mts";
 
@@ -62,12 +63,109 @@ const ALLOCATION_FILES = [
 ];
 const ALLOCATION_FILE_SET = new Set(ALLOCATION_FILES);
 
+interface PendingReport {
+  readonly promise: Promise<CompiledFileReport>;
+  readonly resolve: (report: CompiledFileReport) => void;
+  readonly reject: (error: unknown) => void;
+  settled: boolean;
+}
+
 const reportsByFile = new Map<string, CompiledFileReport>();
+const pendingByFile = new Map<string, PendingReport>();
+const activeWorkers: NodeWorkerThreads.Worker[] = [];
+let poolStarted = false;
 let fallbackCompiler: ReturnType<typeof createMobileCompiler> | undefined;
 
-function reportFor(file: string): CompiledFileReport {
+function getOrCreatePending(file: string): PendingReport {
+  const existing = pendingByFile.get(file);
+  if (existing) return existing;
+  let resolve!: (report: CompiledFileReport) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<CompiledFileReport>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  // Avoid unhandled rejection warnings if a worker fails before a file's test awaits its promise.
+  promise.catch(() => {});
+  const entry: PendingReport = { promise, resolve, reject, settled: false };
+  pendingByFile.set(file, entry);
+  return entry;
+}
+
+function startWorkerPool(): void {
+  if (poolStarted) return;
+  poolStarted = true;
+
+  // Cap nested worker threads under CI so sibling Vitest workers on 4-vCPU runners are not starved.
+  const maxWorkers = process.env.CI ? 2 : 4;
+  const workerCount = Math.max(
+    1,
+    Math.min(NodeOS.availableParallelism(), maxWorkers, sourceFiles.length),
+  );
+  if (workerCount <= 1) return;
+
+  // Strided assignment matches alphabetical test order so each `it(...)` receives its report
+  // immediately as workers stream results back, avoiding any monolithic beforeAll hook timeout.
+  const buckets: string[][] = Array.from({ length: workerCount }, () => []);
+  for (let index = 0; index < sourceFiles.length; index++) {
+    buckets[index % workerCount]!.push(sourceFiles[index]!);
+  }
+
+  const workerUrl = new URL("../test/reactCompilerCoverage.test-support.mts", import.meta.url);
+  for (const files of buckets) {
+    if (files.length === 0) continue;
+    for (const file of files) getOrCreatePending(file);
+    const payload: WorkerPayload = {
+      kind: MOBILE_REACT_COMPILER_WORKER_KIND,
+      mobileRoot,
+      files,
+      cachedCallTargets: CACHED_CALL_TARGETS,
+      allocationFiles: ALLOCATION_FILES,
+    };
+    const worker = new NodeWorkerThreads.Worker(workerUrl, { workerData: payload });
+    activeWorkers.push(worker);
+    let done = false;
+
+    const failRemaining = (error: unknown) => {
+      for (const file of files) {
+        const pending = pendingByFile.get(file);
+        if (pending && !pending.settled) {
+          pending.settled = true;
+          pending.reject(error);
+        }
+      }
+    };
+
+    worker.on("message", (message: WorkerMessage) => {
+      if (message.type === "report") {
+        const { report } = message;
+        reportsByFile.set(report.file, report);
+        const pending = getOrCreatePending(report.file);
+        if (!pending.settled) {
+          pending.settled = true;
+          pending.resolve(report);
+        }
+      } else if (message.type === "done") {
+        done = true;
+      }
+    });
+    worker.once("error", (error) => {
+      failRemaining(error);
+    });
+    worker.once("exit", (code) => {
+      if (!done) {
+        failRemaining(new Error(`React Compiler worker exited with code ${code}`));
+      }
+    });
+  }
+}
+
+async function reportFor(file: string): Promise<CompiledFileReport> {
   const cached = reportsByFile.get(file);
   if (cached) return cached;
+  startWorkerPool();
+  const pending = pendingByFile.get(file);
+  if (pending) return pending.promise;
   fallbackCompiler ??= createMobileCompiler(mobileRoot);
   const report = fallbackCompiler(file, {
     cachedCallCallees: CACHED_CALL_TARGETS[file],
@@ -77,77 +175,11 @@ function reportFor(file: string): CompiledFileReport {
   return report;
 }
 
-async function compileAllFilesInParallel(): Promise<void> {
-  // Cap concurrency to avoid starving sibling Vitest workers and V8 GC under CI load.
-  const workerCount = Math.max(1, Math.min(NodeOS.availableParallelism(), 6, sourceFiles.length));
-  if (workerCount <= 1) {
-    for (const file of sourceFiles) reportFor(file);
-    return;
-  }
-
-  // Balance buckets by file byte size (LPT) so huge screens like ThreadFeed.tsx start first.
-  const weighted = sourceFiles
-    .map((file) => ({ file, size: NodeFS.statSync(NodePath.join(mobileRoot, file)).size }))
-    .toSorted((a, b) => b.size - a.size || (a.file < b.file ? -1 : 1));
-  const buckets: string[][] = Array.from({ length: workerCount }, () => []);
-  const loads = Array.from({ length: workerCount }, () => 0);
-  for (const item of weighted) {
-    let lightest = 0;
-    for (let index = 1; index < workerCount; index++) {
-      if (loads[index]! < loads[lightest]!) lightest = index;
-    }
-    buckets[lightest]!.push(item.file);
-    loads[lightest] = loads[lightest]! + item.size;
-  }
-
-  const workerUrl = new URL("../test/reactCompilerCoverage.test-support.mts", import.meta.url);
-  const activeWorkers: NodeWorkerThreads.Worker[] = [];
-  try {
-    const allReports = await Promise.all(
-      buckets
-        .filter((files) => files.length > 0)
-        .map(
-          (files) =>
-            new Promise<ReadonlyArray<CompiledFileReport>>((resolve, reject) => {
-              const payload: WorkerPayload = {
-                kind: MOBILE_REACT_COMPILER_WORKER_KIND,
-                mobileRoot,
-                files,
-                cachedCallTargets: CACHED_CALL_TARGETS,
-                allocationFiles: ALLOCATION_FILES,
-              };
-              const worker = new NodeWorkerThreads.Worker(workerUrl, { workerData: payload });
-              activeWorkers.push(worker);
-              let settled = false;
-              worker.once("message", (reports: ReadonlyArray<CompiledFileReport>) => {
-                settled = true;
-                resolve(reports);
-              });
-              worker.once("error", (error) => {
-                if (!settled) {
-                  settled = true;
-                  reject(error);
-                }
-              });
-              worker.once("exit", (code) => {
-                if (!settled) {
-                  settled = true;
-                  reject(new Error(`React Compiler worker exited with code ${code}`));
-                }
-              });
-            }),
-        ),
-    );
-    for (const reports of allReports) {
-      for (const report of reports) reportsByFile.set(report.file, report);
-    }
-  } finally {
-    await Promise.allSettled(activeWorkers.map((worker) => worker.terminate()));
-  }
-}
-
 describe("React Compiler coverage", () => {
-  beforeAll(compileAllFilesInParallel);
+  afterAll(async () => {
+    await Promise.allSettled(activeWorkers.map((worker) => worker.terminate()));
+    activeWorkers.length = 0;
+  });
 
   it("Metro's transformer applies the compiler", async () => {
     const metroConfig: Promise<{ transformer: { babelTransformerPath: string } }> =
@@ -180,8 +212,8 @@ describe("React Compiler coverage", () => {
     expect(transformed("false")).not.toContain("react/compiler-runtime");
   });
 
-  it.each(sourceFiles)("compiles %s", (file) => {
-    const bailouts = reportFor(file).bailouts;
+  it.each(sourceFiles)("compiles %s", async (file) => {
+    const bailouts = (await reportFor(file)).bailouts;
     if (file in KNOWN_BAILOUTS) {
       expect(bailouts, `${file} compiles now; remove it from KNOWN_BAILOUTS`).not.toEqual([]);
     } else {
@@ -191,33 +223,34 @@ describe("React Compiler coverage", () => {
 
   // The compiler once silently dropped this cache, so every
   // ThreadFeed render rebuilt the feed and handed LegendList a new data array.
-  it("caches the thread feed derivation", () => {
+  it("caches the thread feed derivation", async () => {
     expect(
-      reportFor("src/features/threads/ThreadFeed.tsx").cachedCalls?.deriveThreadFeedPresentation,
+      (await reportFor("src/features/threads/ThreadFeed.tsx")).cachedCalls
+        ?.deriveThreadFeedPresentation,
     ).toEqual([true]);
   });
 
   // The compiler once silently dropped these caches, so the new-task context
   // value changed on every provider render and re-rendered every consumer.
-  it("caches the new-task model options and host environments", () => {
-    const report = reportFor("src/features/threads/new-task-flow-provider.tsx");
+  it("caches the new-task model options and host environments", async () => {
+    const report = await reportFor("src/features/threads/new-task-flow-provider.tsx");
     expect(report.cachedCalls?.buildModelOptions).toEqual([true]);
     expect(report.cachedCalls?.repositoryGroupingKeyOf).toEqual([true, true]);
   });
 
   // An uncached registration would re-register the workspace inspector on every render.
-  it("registers the workspace inspector only when its renderer changes", () => {
+  it("registers the workspace inspector only when its renderer changes", async () => {
     expect(
-      reportFor("src/features/layout/AdaptiveWorkspaceLayout.tsx").cachedCalls
+      (await reportFor("src/features/layout/AdaptiveWorkspaceLayout.tsx")).cachedCalls
         ?.registerWorkspaceInspector,
     ).toEqual([true]);
   });
 
   it.each(Object.entries(RENDER_ALLOCATION_BUDGETS))(
     "%s builds %i values on every render",
-    (target, budget) => {
+    async (target, budget) => {
       const [file = "", name = ""] = target.split("#");
-      const allocations = reportFor(file).allocations?.[name];
+      const allocations = (await reportFor(file)).allocations?.[name];
       expect(allocations, `${target} is not a compiled function`).toBeDefined();
       expect(allocations, `built on every render: ${allocations?.join(" ")}`).toHaveLength(budget);
     },

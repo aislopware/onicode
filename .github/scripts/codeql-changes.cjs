@@ -20,9 +20,8 @@ const JS_TS_IGNORED = [
   /^packages\/(?:provider-testing|source-control-testing)\//,
   /^apps\/mobile\/deps\//,
   /^packages\/locator-engine\/src\/dom\/vendor\//,
-  /^packages\/obu-core\/src\/page-js\//,
   /(?:^|\/)_generated\//,
-  /(?:\.gen|\.generated|\.graphql)\.ts$/i,
+  /(?:\.gen|\.graphql)\.ts$/i,
   /(?:^|\/)routeTree\.gen\.ts$/,
   /^\.coderabbit\.config\.ts$/,
 ];
@@ -47,7 +46,7 @@ function affectsActions(file) {
  * schedule/dispatch/fail-open (`files === null`).
  */
 function decide(files, { eventName = "pull_request" } = {}) {
-  if (eventName === "schedule" || eventName === "workflow_dispatch" || files === null) {
+  if (eventName !== "pull_request" || files === null) {
     return { languages: [...ALL_LANGUAGES], hasLanguages: true };
   }
   const languages = [];

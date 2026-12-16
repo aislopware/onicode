@@ -44,17 +44,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-      - name: Cache Cargo registry and release builds
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            native/resource-monitor/target
-            native/onicode-broker/target
-          key: cargo-wsl-runtime-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/resource-monitor/Cargo.lock', 'native/onicode-broker/Cargo.lock') }}
-          restore-keys: cargo-wsl-runtime-v1-${{ runner.os }}-${{ runner.arch }}-
       - uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=!@onicode/mobile
@@ -106,17 +95,6 @@ jobs:
         with:
           toolchain: stable
           targets: x86_64-pc-windows-msvc
-      - name: Cache Cargo registry and release builds
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            native/resource-monitor/target
-            native/onicode-broker/target
-          key: cargo-windows-x64-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/resource-monitor/Cargo.lock', 'native/onicode-broker/Cargo.lock') }}
-          restore-keys: cargo-windows-x64-v1-${{ runner.os }}-${{ runner.arch }}-
       - uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=!@onicode/mobile

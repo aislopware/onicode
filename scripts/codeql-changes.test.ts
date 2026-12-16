@@ -58,7 +58,11 @@ describe("codeql-changes", () => {
     });
   });
 
-  it("fails open on schedule, workflow_dispatch, or missing diff", () => {
+  it("fails open on push, schedule, workflow_dispatch, or missing diff", () => {
+    expect(decide([".github/workflows/ci.yml"], { eventName: "push" })).toEqual({
+      languages: [...ALL_LANGUAGES],
+      hasLanguages: true,
+    });
     expect(decide([], { eventName: "schedule" })).toEqual({
       languages: [...ALL_LANGUAGES],
       hasLanguages: true,
@@ -76,7 +80,9 @@ describe("codeql-changes", () => {
   it("classifies individual files accurately", () => {
     expect(affectsJavaScript("apps/web/src/components/ChatView.tsx")).toBe(true);
     expect(affectsJavaScript("apps/server/src/http.test.ts")).toBe(false);
-    expect(affectsJavaScript("packages/obu-core/src/page-js/inject.js")).toBe(false);
+    // Production injected page scripts must stay scanned by CodeQL.
+    expect(affectsJavaScript("packages/obu-core/src/page-js/inject.js")).toBe(true);
+    expect(affectsJavaScript("packages/obu-core/src/pageScripts.generated.ts")).toBe(true);
     expect(affectsActions(".github/workflows/release.yml")).toBe(true);
     expect(affectsActions(".github/scripts/ci-changes.cjs")).toBe(false);
   });

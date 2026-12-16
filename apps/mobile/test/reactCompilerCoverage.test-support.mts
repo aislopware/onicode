@@ -27,6 +27,10 @@ export interface CompiledFileReport {
 
 export const MOBILE_REACT_COMPILER_WORKER_KIND = "mobile-react-compiler-worker" as const;
 
+export type WorkerMessage =
+  | { readonly type: "report"; readonly report: CompiledFileReport }
+  | { readonly type: "done" };
+
 export interface WorkerPayload {
   readonly kind: typeof MOBILE_REACT_COMPILER_WORKER_KIND;
   readonly mobileRoot: string;
@@ -248,14 +252,14 @@ if (
   const payload = workerPayload as WorkerPayload;
   const analyzeFile = createMobileCompiler(payload.mobileRoot);
   const allocationSet = new Set(payload.allocationFiles);
-  const reports: CompiledFileReport[] = [];
   for (const file of payload.files) {
-    reports.push(
-      analyzeFile(file, {
-        cachedCallCallees: payload.cachedCallTargets[file],
-        collectAllocations: allocationSet.has(file),
-      }),
-    );
+    const report = analyzeFile(file, {
+      cachedCallCallees: payload.cachedCallTargets[file],
+      collectAllocations: allocationSet.has(file),
+    });
+    const message: WorkerMessage = { type: "report", report };
+    NodeWorkerThreads.parentPort?.postMessage(message);
   }
-  NodeWorkerThreads.parentPort?.postMessage(reports);
+  const done: WorkerMessage = { type: "done" };
+  NodeWorkerThreads.parentPort?.postMessage(done);
 }

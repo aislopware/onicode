@@ -14,7 +14,7 @@ const INERT = [
   /^LICENSE$/,
   // Review/security bot configs and repo metadata do not affect runtime code or tests.
   /^(cubic\.yaml|greptile\.json|socket\.yml|\.coderabbit\.(?:yaml|yml|config\.ts))$/,
-  /^\.github\/(?:ISSUE_TEMPLATE|triage|codeql)\//,
+  /^\.github\/(?:ISSUE_TEMPLATE|codeql)\//,
   /^\.github\/(?:pull_request_template|SECURITY)\.md$/,
   /^\.github\/workflows\/(?:codeql|cache-prune|nightly-quality|farm-release|desktop-windows|windows-tests|mobile-fingerprint-check|toolchain-cache|ios-dev-client|release)\.yml$/,
   // Self-hosted runner setup, applied by hand on the runner hosts.
@@ -48,7 +48,9 @@ const EXTRA_OWNERS = [
     /^assets\/(?:dev|prod)\//,
     ["@onicode/desktop", "@onicode/mobile", "@onicode/web", "@onicode/scripts"],
   ],
-  // Standalone workflow helper scripts tested under @onicode/scripts.
+  // apps/server/src/triage/triagePrompt.test.ts verifies PLAYBOOK.md matches the bundled copy.
+  [/^\.github\/triage\//, ["onicode"]],
+  // Standalone workflow helper scripts (codeql-changes is tested under @onicode/scripts).
   [/^\.github\/scripts\/(?:codeql-changes|scenario-changes)\./, ["@onicode/scripts"]],
 ];
 const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot|onicode-broker)\//;
@@ -203,12 +205,7 @@ function main() {
           .split("\n")
           .filter(Boolean);
   const packages = readWorkspace();
-  let full = args.includes("--full");
-  if (!full && args.includes("--full-if-affected") && files !== null) {
-    const narrow = decide(files, packages, false);
-    full = narrow.affected.length > 0 || narrow.outputs.rust || narrow.outputs.mobile_native;
-  }
-  const { affected, outputs } = decide(files, packages, full);
+  const { affected, outputs } = decide(files, packages, args.includes("--full"));
 
   console.error(`Affected packages: ${affected.join(", ") || "none"}`);
   for (const [key, value] of Object.entries(outputs)) console.log(`${key}=${value}`);

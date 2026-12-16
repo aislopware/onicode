@@ -40,59 +40,9 @@ describe("check:changed", () => {
       decide([".github/scripts/codeql-changes.cjs"], packages, false).affected,
       ["@onicode/scripts"],
     );
-  });
-
-  it("supports --full-if-affected to skip inert pushes to main while keeping full runs on code changes", () => {
-    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onicode-ci-changes-"));
-    try {
-      const script = NodePath.resolve(import.meta.dirname, "../.github/scripts/ci-changes.cjs");
-      const runCli = (paths?: ReadonlyArray<string>) => {
-        const args = [script, "--full-if-affected"];
-        if (paths !== undefined) {
-          const pathsFile = NodePath.join(dir, "paths.txt");
-          NodeFS.writeFileSync(pathsFile, paths.join("\n"));
-          args.push("--paths", pathsFile);
-        }
-        const out = NodeChildProcess.execFileSync(process.execPath, args, {
-          cwd: NodePath.resolve(import.meta.dirname, ".."),
-          encoding: "utf8",
-        });
-        return Object.fromEntries(
-          out
-            .trim()
-            .split("\n")
-            .filter(Boolean)
-            .map((line) => {
-              const eq = line.indexOf("=");
-              return [line.slice(0, eq), line.slice(eq + 1)];
-            }),
-        );
-      };
-
-      const inert = runCli(["docs/user/install.md", "cubic.yaml", ".github/workflows/codeql.yml"]);
-      assert.strictEqual(inert.build, "false");
-      assert.strictEqual(inert.test, "false");
-      assert.strictEqual(inert.test_web, "false");
-      assert.strictEqual(inert.test_server, "false");
-      assert.strictEqual(inert.rust, "false");
-      assert.strictEqual(inert.mobile_native, "false");
-
-      const code = runCli(["apps/web/src/App.tsx"]);
-      assert.strictEqual(code.build, "true");
-      assert.strictEqual(code.test, "true");
-      assert.strictEqual(code.test_packages, "");
-      assert.strictEqual(code.test_web, "true");
-      assert.strictEqual(code.test_server, "true");
-      assert.strictEqual(code.rust, "true");
-      assert.strictEqual(code.select_tests, "false");
-
-      const failOpen = runCli();
-      assert.strictEqual(failOpen.build, "true");
-      assert.strictEqual(failOpen.test_server, "true");
-      assert.strictEqual(failOpen.select_tests, "false");
-    } finally {
-      NodeFS.rmSync(dir, { recursive: true, force: true });
-    }
+    const triage = decide([".github/triage/PLAYBOOK.md"], packages, false);
+    assert.include(triage.affected, "onicode");
+    assert.isTrue(triage.outputs.test_server);
   });
 
   it("maps brand assets to their consuming apps and fails open on unknown asset directories", () => {
