@@ -91,9 +91,10 @@ const resolveProjectForPullRequestDiscovery = Effect.fn(
   options?: { readonly refresh?: boolean },
 ) {
   // Post-turn discovery refreshes 15-minute identity caches because agents may add remotes.
-  const repositoryIdentity = yield* repositoryIdentities
-    .resolve(project.workspaceRoot, { refresh: options?.refresh ?? false })
-    .pipe(Effect.orElseSucceed(() => null));
+  // Transient Git timeouts propagate RepositoryIdentityUnavailableError so backfill retries.
+  const repositoryIdentity = yield* repositoryIdentities.resolve(project.workspaceRoot, {
+    refresh: options?.refresh ?? false,
+  });
   return {
     project: { ...project, repositoryIdentity },
     repository: sourceControlDefinitions.repositorySelector(repositoryIdentity),
@@ -325,9 +326,11 @@ export const make = Effect.gen(function* () {
           if (project === undefined) return finishBackfill(group);
           if (scheduled.has(key) && !scheduledLookups.has(key)) return;
           const { project: resolvedProject, repository } =
-            yield* resolveProjectForPullRequestDiscovery(project, repositoryIdentities, {
-              refresh: request.refresh,
-            });
+            first.branch === null
+              ? { project, repository: null }
+              : yield* resolveProjectForPullRequestDiscovery(project, repositoryIdentities, {
+                  refresh: request.refresh,
+                });
           if (first.branch !== null && repository === null) return finishBackfill(group);
           const cwd = lookupCwds.get(first.id) ?? project.workspaceRoot;
           // A detected PR is confirmed against fresh git state before it is saved.

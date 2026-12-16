@@ -45,7 +45,10 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
 } from "@onicode/provider-core/server/snapshotProbe";
-import { resolveClaudeSdkExecutablePath } from "./Drivers/ClaudeExecutable.ts";
+import {
+  normalizeWindowsClaudeSpawn,
+  resolveClaudeSdkExecutablePath,
+} from "./Drivers/ClaudeExecutable.ts";
 import {
   claudeSignedOutMessage,
   hasClaudeManagedMcpConfig,
@@ -273,7 +276,13 @@ function spawnClaudeProbeOffThread(
   { command, args, cwd, env, signal }: ClaudeSpawnOptions,
   onStderr: (chunk: string) => void,
 ) {
-  const child = SpawnWorker.spawnPiped(command, args, { cwd, env, signal, windowsHide: true });
+  const normalized = normalizeWindowsClaudeSpawn(command, args);
+  const child = SpawnWorker.spawnPiped(normalized.command, normalized.args, {
+    cwd,
+    env,
+    signal,
+    windowsHide: true,
+  });
   // The SDK reads stderr only from processes it spawns itself, so a custom spawn forwards it.
   child.stderr.setEncoding("utf8").on("data", onStderr);
   return child;

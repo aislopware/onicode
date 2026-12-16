@@ -204,7 +204,10 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
-import { resolveClaudeSdkExecutablePath } from "../../provider/Drivers/ClaudeExecutable.ts";
+import {
+  normalizeWindowsClaudeSpawn,
+  resolveClaudeSdkExecutablePath,
+} from "../../provider/Drivers/ClaudeExecutable.ts";
 import {
   claudeOutdatedBuild,
   readClaudeInstalledBuild,
@@ -1921,7 +1924,8 @@ export const makeClaudeQueryRunner = (
             }
             return child;
           }
-          const child = SpawnWorker.spawnPiped(spawnOptions.command, spawnOptions.args, {
+          const normalized = normalizeWindowsClaudeSpawn(spawnOptions.command, spawnOptions.args);
+          const child = SpawnWorker.spawnPiped(normalized.command, normalized.args, {
             cwd: spawnOptions.cwd,
             env: spawnOptions.env,
             signal: spawnOptions.signal,

@@ -9,9 +9,25 @@ import * as Effect from "effect/Effect";
 
 /** Node 20.12+ cannot spawn Windows launcher scripts without a shell; the SDK cannot use these as executables. */
 const WINDOWS_SHIM_EXTENSIONS: ReadonlySet<string> = new Set([".cmd", ".bat", ".ps1"]);
+const WINDOWS_NODE_SCRIPT_EXTENSIONS: ReadonlySet<string> = new Set([".js", ".mjs", ".cjs"]);
 
 export const isWindowsClaudeLauncherShimPath = (filePath: string): boolean =>
   WINDOWS_SHIM_EXTENSIONS.has(NodePath.win32.extname(filePath).toLowerCase());
+
+/**
+ * The Claude Agent SDK treats only lowercase `.js`/`.mjs` (not `.cjs` or uppercase `.JS`) as Node
+ * scripts. On Windows, spawning a JS script directly without a shell fails, so wrap `.js`/`.mjs`/`.cjs`
+ * commands passed to `spawnClaudeCodeProcess` with `node`.
+ */
+export function normalizeWindowsClaudeSpawn(
+  command: string,
+  args: ReadonlyArray<string>,
+): { readonly command: string; readonly args: ReadonlyArray<string> } {
+  if (!WINDOWS_NODE_SCRIPT_EXTENSIONS.has(NodePath.win32.extname(command).toLowerCase())) {
+    return { command, args };
+  }
+  return { command: "node", args: [command, ...args] };
+}
 
 /**
  * npm: new packages provide bin/claude.exe; older ones need a JavaScript runtime for cli.js.
@@ -32,9 +48,9 @@ const CLAUDE_PACKAGE_EXECUTABLE_SUFFIX =
   "\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe";
 /**
  * npm's cmd-shim for a package bin run by node ends `"%_prog%"  "%dp0%\\node_modules\\<pkg>\\<bin>.js" %*`.
- * Third-party wrappers around Claude Code install this way; the SDK runs such script entries through node.
+ * Third-party wrappers around Claude Code install this way; Windows spawns such script entries through node.
  */
-const NPM_NODE_LAUNCHER_TARGET = /"%_prog%"[ \t]+"%dp0%\\([^"%\r\n]+\.m?js)"[ \t]+%\*/;
+const NPM_NODE_LAUNCHER_TARGET = /"%_prog%"[ \t]+"%dp0%\\([^"%\r\n]+\.[cm]?js)"[ \t]+%\*/i;
 
 function readLauncherTarget(shimPath: string): string | undefined {
   let contents: string;
@@ -90,16 +106,19 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
       return resolved;
     }
 
-    const shimDirectory = NodePath.win32.dirname(resolved);
-    for (const entrySegments of PACKAGE_ENTRY_CANDIDATES) {
-      const candidate = NodePath.win32.join(shimDirectory, ...entrySegments);
-      if (isFile(candidate)) {
-        return candidate;
-      }
-    }
     const launcherTarget = readLauncherTarget(resolved);
-    if (launcherTarget !== undefined && isFile(launcherTarget)) {
-      return launcherTarget;
+    if (launcherTarget !== undefined) {
+      if (isFile(launcherTarget)) {
+        return launcherTarget;
+      }
+    } else if (NodePath.win32.parse(resolved).name.toLowerCase() === "claude") {
+      const shimDirectory = NodePath.win32.dirname(resolved);
+      for (const entrySegments of PACKAGE_ENTRY_CANDIDATES) {
+        const candidate = NodePath.win32.join(shimDirectory, ...entrySegments);
+        if (isFile(candidate)) {
+          return candidate;
+        }
+      }
     }
 
     yield* Effect.logWarning(
