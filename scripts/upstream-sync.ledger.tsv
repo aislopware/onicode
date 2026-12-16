@@ -10514,3 +10514,4 @@ f6531e4484	take	deleted MusicPlayback.ts and minimapAudioSync.ts, removed 3 i18n
 1f89f403b3	take	kept Onicode ReDoS-safe detectComposerPathTrigger and extended ComposerSlashCommand union
 8a86e5112c	take	perf(client-runtime): reuse the last search query across thread title matches (#57757)
 2829894149	take	deduped existing Turkish dotted-I test in pdfLayout.test.ts
+8163aa7140	take	fix(web): live dictation no longer drops while the microphone prompt is open (#57786)
