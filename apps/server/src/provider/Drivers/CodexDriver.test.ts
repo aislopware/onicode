@@ -173,11 +173,11 @@ it.layer(layerTest)("CodexDriver", (it) => {
           Parameters<CodexAdapter.CodexAppServerClientFactoryShape["open"]>[0]
         > = [];
 
-        let interruptedChecks = 0;
+        let allowAcquire = false;
         let failAcquire = false;
-        const startupChecksInterrupted = yield* Deferred.make<void>();
         const acquire = () =>
           Effect.suspend(() => {
+            if (!allowAcquire) return Effect.interrupt;
             if (failAcquire)
               return Effect.fail(
                 new CodexInstallation.CodexInstallationError({
@@ -185,13 +185,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
                   detail: "The fixture runtime is unavailable",
                 }),
               );
-            if (interruptedChecks === 2) return Effect.succeed(executable);
-            interruptedChecks += 1;
-            return (
-              interruptedChecks === 2
-                ? Deferred.succeed(startupChecksInterrupted, undefined)
-                : Effect.void
-            ).pipe(Effect.andThen(Effect.interrupt));
+            return Effect.succeed(executable);
           });
         const instance = yield* CodexDriver.create({
           instanceId,
@@ -216,6 +210,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
               managedDirectory: "unused-managed-installation",
               resolve: () => Effect.succeed(executable),
               acquire,
+              changes: Stream.empty,
             }),
           ),
           Effect.provideService(
@@ -246,7 +241,17 @@ it.layer(layerTest)("CodexDriver", (it) => {
           Stream.runHead,
           Effect.forkScoped,
         );
-        yield* Deferred.await(startupChecksInterrupted);
+        // Wait for startup auth methods to load, let the auth subscriber process the
+        // emission, then drain `refreshSemaphore` so no startup probe overlaps the test.
+        yield* instance.auth!.subscribe("test-ready").pipe(
+          Stream.filter((state) => state.phase === "idle" && (state.methods?.length ?? 0) > 0),
+          Stream.runHead,
+        );
+        yield* Effect.yieldNow;
+        yield* instance.snapshot.refresh.pipe(Effect.exit);
+        yield* Effect.yieldNow;
+        yield* instance.snapshot.refresh.pipe(Effect.exit);
+        allowAcquire = true;
         const refresh = yield* instance.snapshot.refresh.pipe(Effect.forkChild);
         if (replacementTiming === "during-probe") {
           yield* Deferred.await(probeEntered);
@@ -311,6 +316,13 @@ it.layer(layerTest)("CodexDriver", (it) => {
         const signedOutScan = yield* instance.snapshotForCwd!(serverConfig.stateDir);
         expect(signedOutScan.skills).toEqual([]);
       }).pipe(
+        Effect.provide(
+          ServerSecretStore.layer.pipe(
+            Layer.provide(
+              ServerConfig.layerTest(process.cwd(), { prefix: "onicodex-driver-secrets-" }),
+            ),
+          ),
+        ),
         Effect.provideService(
           HttpClient.HttpClient,
           HttpClient.make((request) =>
@@ -408,7 +420,16 @@ it.layer(layerTest)("CodexDriver", (it) => {
         canUpdate: true,
         updateCommand: null,
       });
-    }).pipe(Effect.scoped),
+    }).pipe(
+      Effect.provide(
+        ServerSecretStore.layer.pipe(
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "onicodex-driver-outdated-secrets-" }),
+          ),
+        ),
+      ),
+      Effect.scoped,
+    ),
   );
 
   it.effect.skipIf(windowsHost)(

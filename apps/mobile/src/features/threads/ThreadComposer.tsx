@@ -391,9 +391,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const queuedEdit = props.queuedEdit ?? null;
   const ownsActiveDraft = () =>
     props.isDraft || getQueuedRunEdit(composerOwnerKey)?.runId === queuedEdit?.edit.runId;
-  const queuedEditAttachments =
-    queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit.edit, draftContext);
-  const queuedEditHoldsAttachments = queuedEditAttachments.length > 0;
+  const queuedEditHoldsAttachments =
+    queuedEdit !== null && keptQueuedEditAttachments(queuedEdit.edit, draftContext).length > 0;
   const imagesConverting = useNativeImagesConverting(composerDraftKey);
   const pendingNativeImageCount = useNativeImagesConvertingCount(composerDraftKey);
   const pendingPastedTextAttachmentCount = useNativeTextPastesPending(composerDraftKey);
@@ -993,6 +992,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     draftAttachments,
     (attachment) => uploadStates[composerAttachmentUploadKey(props.environmentId, attachment.id)],
   );
+  const queuedEditAttachments =
+    queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit.edit, draftContext);
   const attachmentTileCount = stripAttachments.length + pendingNativeImageCount;
   const hasEditingAttachments = queuedEditAttachments.length > 0 || attachmentTileCount > 0;
   const showAttachmentStrip =
