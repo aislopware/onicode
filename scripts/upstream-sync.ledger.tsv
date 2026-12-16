@@ -10281,3 +10281,4 @@ a45382b280	take	adapted: kept onicode.minimapSystemAudio, Onicode plist usage st
 1bfae320d4	skip	removed mobile-nitro; classic RN threadGroupActions.ts already has group explanation and placeholder
 7ca121038b	take	adapted: TestArchive instead of JSZip in FilePreviewPanel.test.ts
 d090570a14	take	adapted: bumped unified DocumentText.ts VERSION 49->50 instead of upstream attachmentPaths.ts
+b52b23d024	skip	Unified Code Mode (#968/#3585) retired deferred tool_call MCP proxy in McpHttpServer.ts
