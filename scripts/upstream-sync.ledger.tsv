@@ -10315,3 +10315,4 @@ d0f809d4fd	take	fix(shared): preview Fortran 95+, D, Pascal, Ada and COBOL files
 fd416074f4	take	adapted: omitted removed mobile-nitro; ported apps/mobile and apps/web
 fc6144ae87	take	resolved conflict preserving combining-mark apostrophe guard in FILE_PATH_PATTERN
 e04631d42e	take	fix(web): keep default model options open while changing reasoning and fast mode (#57315)
+fa7951867e	take	perf(shared): defer definition scan and skip phrasing subtrees in markdownListIndentation (#57305)
