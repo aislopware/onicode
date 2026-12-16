@@ -5,6 +5,11 @@ import type { EnvironmentThreadShell } from "./models.ts";
 import { partitionThreadList, threadTitleActions } from "./threadList.ts";
 
 function shell(id: string, snoozedUntil: string | null): EnvironmentThreadShell {
+  const lineage = {
+    parentThreadId: null,
+    relationshipToParent: null,
+    rootThreadId: ThreadId.make(id),
+  } as const;
   const thread: Partial<EnvironmentThreadShell> = {
     id: ThreadId.make(id),
     environmentId: EnvironmentId.make("env-a"),
@@ -12,7 +17,12 @@ function shell(id: string, snoozedUntil: string | null): EnvironmentThreadShell 
     title: id,
     updatedAt: "2026-04-10T00:00:00.000Z",
     archivedAt: null,
-    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: ThreadId.make(id) },
+    lineage,
+    source: {
+      lineage,
+      creationSource: "web",
+    } as EnvironmentThreadShell["source"],
+    handoff: null,
     snoozedUntil,
   };
   return thread as EnvironmentThreadShell;
