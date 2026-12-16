@@ -10409,3 +10409,4 @@ f588c81d91	take	kept both Backspace nested-item and pop-out cursor tests
 d7c40d5f66	take	kept acceptReadResults alongside retitleVoiceThread; cases.ts uses oni-context://
 eb79ee10d6	take	omitted removed mobile-nitro storage, stripped relayRefused/DPoP, adapted routingAndFailover & storageDocument tests Relay-free
 3dbf819c5c	take	fix(web): restored draft videos keep their thumbnail after reload (#57543)
+c64bfec2e8	take	used XIcon as X from ~/icons, kept TerminalActionButton shortcut prop & shadow-raised plate & ThreadTerminalReconciler, added e78f574e0e98f656 across 11 locales
