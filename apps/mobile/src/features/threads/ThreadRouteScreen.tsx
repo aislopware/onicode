@@ -1066,6 +1066,7 @@ function ThreadRouteContent(
   const renderAgentsInspector = () =>
     environmentId !== null && threadId !== null ? (
       <ThreadAgentsInspectorWhileVisible
+        key={`${environmentId}:${threadId}`}
         active={inspectorMode === "agents"}
         environmentId={environmentId}
         threadId={ThreadId.make(threadId)}
@@ -1599,7 +1600,18 @@ function ThreadRouteContent(
     setActivity((current) =>
       current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
     );
+  const hasSubagents = useThreadHasSubagents(
+    props.inspectorPresentation ? null : selectedThreadDetailRef,
+  );
   const activityItems: AppBarMenuItem[] = [];
+  if (hasSubagents && !props.inspectorPresentation) {
+    activityItems.push({
+      id: "thread-agents",
+      title: gt`Agents`,
+      icon: "person.2",
+      onPress: handleOpenAgentsInspector,
+    });
+  }
   if (canShowSideChats) {
     activityItems.push({
       id: "thread-side-chats",
