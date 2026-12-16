@@ -1,5 +1,5 @@
 // No Onicode imports inside the string; resolve Pi and typebox from the user's Pi install.
-import { onicodeOrchestrationInstructions } from "@onicode/provider-core/server/orchestrationInstructions";
+import { onicodeOrchestrationSections } from "@onicode/provider-core/server/orchestrationInstructions";
 import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import { SKILL_TRAILING_PUNCTUATION } from "@onicode/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@onicode/shared/markdownLinks";
@@ -111,8 +111,10 @@ const RUNTIME_MODE_ENV = ${JSON.stringify(ONICODE_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(ONICODE_PI_MCP_EXTENSION_PATH_ENV)};
 const STDIO_ENV = ${JSON.stringify(ONICODE_STDIO_MCP_ENV)};
 const DEVICE_TOOLS_ENV = ${JSON.stringify(ONICODE_PI_DEVICE_TOOLS_ENV)};
-const INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationInstructions(false).trim()}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
-const DEVICE_INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationInstructions(true).trim()}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
+const INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationSections(true, false).join("\n\n")}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
+const DEVICE_INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationSections(true, true).join("\n\n")}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
+const DELEGATE_ONLY_INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationSections(false, false).join("\n\n")}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
+const DELEGATE_ONLY_DEVICE_INSTRUCTIONS = ${JSON.stringify(`${onicodeOrchestrationSections(false, true).join("\n\n")}\n\n${CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS}`)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_ONI_SERVICE_TIER_COMMAND)};
 const PREPARED_COMPACTION_COMMAND = ${JSON.stringify(PI_ONI_PREPARED_COMPACTION_COMMAND)};
 const COMPACTION_POINT_STATUS = ${JSON.stringify(PI_ONI_COMPACTION_POINT_STATUS)};
@@ -828,7 +830,11 @@ export default async function oniMcpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
-    const instructions = env(DEVICE_TOOLS_ENV) === "1" ? DEVICE_INSTRUCTIONS : INSTRUCTIONS;
+    const hasSubagent = pi.getActiveTools().includes("subagent");
+    const hasDevice = env(DEVICE_TOOLS_ENV) === "1";
+    const instructions = hasSubagent
+      ? (hasDevice ? DEVICE_INSTRUCTIONS : INSTRUCTIONS)
+      : (hasDevice ? DELEGATE_ONLY_DEVICE_INSTRUCTIONS : DELEGATE_ONLY_INSTRUCTIONS);
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.

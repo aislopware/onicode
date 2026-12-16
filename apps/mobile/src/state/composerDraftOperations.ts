@@ -36,13 +36,19 @@ export function composerDraftAbortGeneration(draftKey: string): number {
 
 export function abortComposerDraftOperations(draftKey: string): void {
   const operations = operationsByDraftKey.get(draftKey);
-  if (!operations) return;
   const pasteKey = nativeImagePasteKey(draftKey);
-  operationsByDraftKey.delete(draftKey);
+  const hadPastes = nativeImagePastes.delete(pasteKey);
+  if (!operations && !hadPastes) return;
+  if (operations) operationsByDraftKey.delete(draftKey);
   abortGenerations.set(draftKey, composerDraftAbortGeneration(draftKey) + 1);
-  for (const controller of operations) controller.abort();
+  if (operations) {
+    for (const controller of operations) controller.abort();
+  }
   // Its pastes can no longer land, so a send held for them drops now, not once they finish.
-  if (nativeImagePastes.delete(pasteKey)) settleNativeImagePaste(pasteKey, true);
+  if (hadPastes) {
+    recordNativeImagePasteFailure(pasteKey);
+    settleNativeImagePaste(pasteKey, true);
+  }
 }
 
 export function abortComposerDraftOperationsWhere(matches: (draftKey: string) => boolean): void {
@@ -59,8 +65,15 @@ export function nativeImagePasteKey(draftKey: string): string {
 
 // A paste aborted with its draft (discarded, or left for a queued edit) must not hold or drop a
 // send from the draft shown now; one that can still land in it must.
-// `holds` counts the pastes and picks still landing; `images` only the images they named.
-const nativeImagePastes = new Map<string, { holds: number; images: number; failed: boolean }>();
+// `holds` counts the pastes and picks still landing; `images` only the images they named; `text` counts pasted-text attachments.
+const nativeImagePastes = new Map<
+  string,
+  { holds: number; images: number; text: number; failed: boolean }
+>();
+const nativeImagePasteFailures = new Map<string, number>();
+const recordNativeImagePasteFailure = (pasteKey: string) => {
+  nativeImagePasteFailures.set(pasteKey, (nativeImagePasteFailures.get(pasteKey) ?? 0) + 1);
+};
 const nativeImagePasteListeners = new Set<(pasteKey: string, failed: boolean) => void>();
 const nativeImagePasteChangeListeners = new Set<() => void>();
 const notifyNativeImagePastesChanged = () => {
@@ -75,21 +88,34 @@ const settleNativeImagePaste = (pasteKey: string, failed: boolean) => {
  * Images converting into a draft, a closed question's included, or a pick whose files are still
  * landing (`images` 0, as its count is unknown), that a send waits for.
  */
-export function startNativeImagePaste(draftKey: string, images = 1): (success: boolean) => void {
+export function startNativeImagePaste(
+  draftKey: string,
+  images = 1,
+  options?: { readonly text?: number },
+): (success: boolean) => void {
+  const text = options?.text ?? 0;
   const key = nativeImagePasteKey(draftKey);
   const existing = nativeImagePastes.get(key);
-  const paste = existing ?? { holds: 0, images: 0, failed: false };
+  const paste = existing ?? { holds: 0, images: 0, text: 0, failed: false };
   nativeImagePastes.set(key, paste);
   paste.holds += 1;
   paste.images += images;
-  if (existing === undefined || images > 0) notifyNativeImagePastesChanged();
+  paste.text += text;
+  if (existing === undefined || images > 0 || text > 0) notifyNativeImagePastesChanged();
+  let finished = false;
   return (success) => {
-    if (!success) paste.failed = true;
+    if (finished) return;
+    finished = true;
+    if (!success) {
+      paste.failed = true;
+      recordNativeImagePasteFailure(key);
+    }
     paste.holds -= 1;
     paste.images -= images;
+    paste.text -= text;
     if (nativeImagePastes.get(key) !== paste) return;
     if (paste.holds > 0) {
-      if (images > 0) notifyNativeImagePastesChanged();
+      if (images > 0 || text > 0) notifyNativeImagePastesChanged();
       return;
     }
     nativeImagePastes.delete(key);
@@ -103,6 +129,14 @@ export function nativeImagePastePending(pasteKey: string): boolean {
 
 export function nativeImagePasteCount(pasteKey: string): number {
   return nativeImagePastes.get(pasteKey)?.images ?? 0;
+}
+
+export function nativeTextPasteCount(pasteKey: string): number {
+  return nativeImagePastes.get(pasteKey)?.text ?? 0;
+}
+
+export function nativeImagePasteFailureCount(pasteKey: string): number {
+  return nativeImagePasteFailures.get(pasteKey) ?? 0;
 }
 
 export function onNativeImagePastesSettled(

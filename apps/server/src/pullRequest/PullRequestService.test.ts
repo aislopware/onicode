@@ -1,7 +1,9 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { SourceControlProviderKind } from "@onicode/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -11,14 +13,20 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import type {
   OrchestrationProjectShell,
   PullRequestReviewCapabilities,
   PullRequestReviewerCapabilities,
+  PullRequestUnavailableError,
 } from "@onicode/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts/settings";
 import { ProjectId, PullRequestOperationError } from "@onicode/contracts";
 
+import * as FeatureFlags from "@onicode/shared/FeatureFlags";
+import { driver as bitbucketDriver } from "@onicode/source-control-bitbucket/server/driver";
+import * as SourceControlRateLimit from "@onicode/source-control-core/server/SourceControlRateLimit";
+import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";
 import * as ProcessRunner from "../processRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import {
@@ -2135,11 +2143,15 @@ it.effect("keeps routed reads separate when the GitHub account changes", () =>
           }),
         ],
       });
-      const readOperation = (input: Parameters<typeof service.diff>[0]) =>
-        // oxlint-disable-next-line effecttsgo/unnecessary-effect-gen -- the generator unifies the per-operation union of Effect types, which Effect.asVoid cannot infer through.
-        Effect.gen(function* () {
-          yield* service[operation](input);
-        });
+      const readOperation = (
+        input: Parameters<typeof service.diff>[0],
+      ): Effect.Effect<void, PullRequestOperationError | PullRequestUnavailableError> =>
+        Effect.asVoid(
+          service[operation](input) as Effect.Effect<
+            unknown,
+            PullRequestOperationError | PullRequestUnavailableError
+          >,
+        );
       const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
       yield* readOperation({ ...reference, expectedAccountId: "101" });
       failing = true;
@@ -2210,11 +2222,15 @@ it.effect("isolates routed caches for two credentials belonging to the same acco
           }),
         ],
       });
-      const readOperation = (input: Parameters<typeof service.diff>[0]) =>
-        // oxlint-disable-next-line effecttsgo/unnecessary-effect-gen -- the generator unifies the per-operation union of Effect types, which Effect.asVoid cannot infer through.
-        Effect.gen(function* () {
-          yield* service[operation](input);
-        });
+      const readOperation = (
+        input: Parameters<typeof service.diff>[0],
+      ): Effect.Effect<void, PullRequestOperationError | PullRequestUnavailableError> =>
+        Effect.asVoid(
+          service[operation](input) as Effect.Effect<
+            unknown,
+            PullRequestOperationError | PullRequestUnavailableError
+          >,
+        );
       const reference = {
         projectId: "p1" as ProjectId,
         repository: "acme/web",
@@ -4375,4 +4391,89 @@ it.effect(
       }
       expect(spawns).toEqual([]);
     }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
+);
+
+it.effect("pauses anonymous Bitbucket reads and resumes background reads after connecting", () =>
+  Effect.gen(function* () {
+    const provider = SourceControlProviderKind.make("bitbucket");
+    const host = "bitbucket.org";
+    const detail =
+      "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.";
+    const rateLimits = yield* SourceControlRateLimit.make;
+    const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
+    const authorizations: Array<string | undefined> = [];
+    const { pullRequests } = yield* bitbucketDriver.make.pipe(
+      Effect.provideService(SourceControlRateLimit.SourceControlRateLimit, rateLimits),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request, url) =>
+          Effect.sync(() => {
+            const authorization = request.headers.authorization;
+            authorizations.push(authorization);
+            const response =
+              authorization === undefined
+                ? new Response(null, { status: 429, headers: { "retry-after": "60" } })
+                : url.pathname.endsWith("/user")
+                  ? Response.json({ nickname: "bitbucket-user" })
+                  : Response.json({ values: [] });
+            return HttpClientResponse.fromWeb(request, response);
+          }),
+        ),
+      ),
+    );
+    assert.isNotNull(pullRequests);
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/repo",
+          repository: "acme/web",
+          provider: "bitbucket",
+          host,
+        }),
+      ],
+      providers: [pullRequests],
+      rateLimits,
+    });
+    const unauthenticated = {
+      _tag: "PullRequestUnavailableError",
+      reason: "cli-unauthenticated",
+      provider,
+      requirement: detail,
+    };
+
+    expect(yield* Effect.flip(service.list({ state: "open" }))).toMatchObject(unauthenticated);
+    expect(yield* Effect.flip(service.list({ state: "open" }))).toMatchObject(unauthenticated);
+    expect(
+      yield* Effect.flip(
+        service.activity({ projectId: "p1" as ProjectId, repository: "acme/web", number: 1 }),
+      ),
+    ).toMatchObject(unauthenticated);
+    expect(authorizations).toEqual([undefined]);
+    expect(yield* rateLimits.check({ provider, host })).toBe(0);
+
+    yield* settings.update({
+      sourceControlHosts: { bitbucket: { accessToken: "saved-access-token" } },
+    });
+    expect(yield* service.list({ state: "open" })).toMatchObject({
+      viewers: { [host]: "bitbucket-user" },
+      errors: [],
+    });
+    expect(authorizations).toEqual([
+      undefined,
+      "Bearer saved-access-token",
+      "Bearer saved-access-token",
+    ]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        TestSourceControlHost.layer(),
+        NodeServices.layer,
+        NodeCrypto.layer,
+        FeatureFlags.layerTest(),
+        ConfigProvider.layer(ConfigProvider.fromUnknown({})),
+      ),
+    ),
+  ),
 );

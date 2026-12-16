@@ -24,6 +24,7 @@ import {
   revealSideChatCitation,
   selectAssistantCitationHref,
   selectAssistantCitationKey,
+  sideChatParentId,
 } from "./assistantCitationNavigation";
 
 const citation: AssistantCitation = {
@@ -134,7 +135,9 @@ describe("assistant citation navigation", () => {
   it("opens a side chat citation as a tab of its parent thread", async () => {
     resetRightPanels();
     const router = createCitationRouter("/environment-one/thread-parent");
-    await router.navigate(assistantCitationNavigation(sideChatCitation, sideChatShell));
+    await router.navigate(
+      assistantCitationNavigation(sideChatCitation, sideChatParentId(sideChatShell)),
+    );
     expect(router.state.location.pathname).toBe("/environment-one/thread-parent");
     await revealAtRoute(router);
 
@@ -144,7 +147,9 @@ describe("assistant citation navigation", () => {
   it("opens the side chat tab when arriving on the parent with its citation", async () => {
     resetRightPanels();
     const linked = createCitationRouter("/environment-one/thread-parent");
-    await linked.navigate(assistantCitationNavigation(sideChatCitation, sideChatShell));
+    await linked.navigate(
+      assistantCitationNavigation(sideChatCitation, sideChatParentId(sideChatShell)),
+    );
     const router = createCitationRouter(linked.history.location.href);
     await router.load();
     await revealAtRoute(router);
@@ -169,9 +174,9 @@ describe("assistant citation navigation", () => {
   it("keeps quotes from forks on their own thread", () => {
     const forkShell = { lineage: { ...sideChatShell.lineage, sideChat: false } };
 
-    expect(assistantCitationNavigation(sideChatCitation, forkShell).params.threadId).toBe(
-      sideChatCitation.threadId,
-    );
+    expect(
+      assistantCitationNavigation(sideChatCitation, sideChatParentId(forkShell)).params.threadId,
+    ).toBe(sideChatCitation.threadId);
   });
 
   it("leaves an unrelated route alone", async () => {
@@ -190,7 +195,9 @@ describe("assistant citation navigation", () => {
   it("ignores a reveal for a side chat the location no longer quotes", async () => {
     resetRightPanels();
     const router = createCitationRouter("/environment-one/thread-parent");
-    await router.navigate(assistantCitationNavigation(sideChatCitation, sideChatShell));
+    await router.navigate(
+      assistantCitationNavigation(sideChatCitation, sideChatParentId(sideChatShell)),
+    );
     await revealAtRoute(router, ThreadId.make("side-chat-two"));
 
     expect(useRightPanelStore.getState().byThreadKey).toEqual({});

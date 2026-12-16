@@ -173,6 +173,12 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
   ].includes(action);
 }
 
+export function canMarkLatestRunUnread(
+  run: { readonly status: string; readonly completedAt?: string | null } | null | undefined,
+): boolean {
+  return run?.completedAt != null && run.status !== "interrupted" && run.status !== "cancelled";
+}
+
 export function isThreadTriageAction(action: string): boolean {
   return (
     action === "settle" ||

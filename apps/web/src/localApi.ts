@@ -68,7 +68,7 @@ export function createLocalApi(): LocalApi {
         position?: { x: number; y: number },
         source?: ContextMenuSource,
       ): Promise<T | null> => {
-        if (window.desktopBridge) {
+        if (window.desktopBridge && window.desktopBridge.getClientPlatform() !== "darwin") {
           const bridge = window.desktopBridge;
           return trackNativeContextMenu(
             () => bridge.showContextMenu(items, position, source) as Promise<T | null>,
@@ -77,11 +77,8 @@ export function createLocalApi(): LocalApi {
         const m = await getMessages();
         return showContextMenuFallback(items, position, source, m);
       },
-      // Unlike native menus, the DOM fallback needs dismissal when underlying state disappears.
       close: async () => {
-        if (!window.desktopBridge) {
-          dismissContextMenu();
-        }
+        dismissContextMenu();
       },
     },
     persistence: {

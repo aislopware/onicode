@@ -11,6 +11,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { withoutParentSpan } from "../serverActivation.ts";
+import { estimateSerializedBytes } from "./LiveStreamBudget.ts";
 
 const MAX_EVENTS = 64;
 const MAX_BYTES = 1024 * 1024;
@@ -20,7 +21,6 @@ const MAX_HOLD_NANOS = 100_000_000n;
 const STARVATION_MILLIS = 30_000;
 // Bounds snapshots held across stream queues; a full backlog makes streams wait to read more.
 const MAX_QUEUED = 4 * MAX_EVENTS;
-const encodeQueue = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 export const enabled = Config.Boolean("ONICODE_PROVIDER_COMMIT_BATCHING").pipe(
   Config.withDefault(true),
@@ -599,7 +599,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               ? signal.event
               : undefined;
           if (snapshot !== undefined) {
-            const bytes = Buffer.byteLength(yield* encodeQueue(snapshot));
+            const bytes = estimateSerializedBytes(snapshot);
             const entity = snapshotEntity(snapshot);
             threadIds.add(entity.threadId);
             reply = yield* enqueue(

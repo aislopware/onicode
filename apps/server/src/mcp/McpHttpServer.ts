@@ -566,6 +566,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       limited.thread !== undefined && request.headers[MCP_BRIDGE_HEADER] === AGY_PLUGIN_BRIDGE;
     return {
       ...limited,
+      questionCursor:
+        limited.client?.linked === true
+          ? request.headers[McpInvocationContext.QUESTION_CURSOR_HEADER]
+          : undefined,
       linkedEnvironments: linksDisabled === undefined,
       workflows,
       threadGroups,

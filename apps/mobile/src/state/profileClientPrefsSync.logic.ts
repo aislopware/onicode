@@ -266,3 +266,16 @@ export function mobilePreferencesPatchFromSyncedMap(
   }
   return patch as Partial<Preferences>;
 }
+
+const MOBILE_FLUSH_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000] as const;
+
+/**
+ * Returns the bounded exponential backoff delay (ms) for retrying a failed mobile client-pref
+ * flush, or `null` once the retry budget for the current failure streak is exhausted.
+ */
+export function nextMobileFlushRetryDelayMs(failureCount: number): number | null {
+  if (failureCount < 0 || failureCount >= MOBILE_FLUSH_RETRY_DELAYS_MS.length) {
+    return null;
+  }
+  return MOBILE_FLUSH_RETRY_DELAYS_MS[failureCount] ?? null;
+}

@@ -57,7 +57,11 @@ const mockInstructions = vi.hoisted(() => ({
 vi.mock("../../state/environments", () => ({
   useEnvironmentProviders: () => mockProviders.byEnvironment,
   usePrimaryEnvironmentId: () => laptopEnvId,
-  usePrimaryEnvironment: () => ({ environmentId: laptopEnvId, label: "MacBook Pro" }),
+  usePrimaryEnvironment: () => ({
+    environmentId: laptopEnvId,
+    label: "MacBook Pro",
+    connection: { phase: "connected" as const },
+  }),
 }));
 
 vi.mock("../../state/session", () => ({

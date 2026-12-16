@@ -29,6 +29,7 @@ import { environmentPresentations } from "./presentation";
 import {
   extractMobileSyncedPrefs,
   mobilePreferencesPatchFromSyncedMap,
+  nextMobileFlushRetryDelayMs,
 } from "./profileClientPrefsSync.logic";
 import { profileSyncEnvironment } from "./profileSync";
 import { environmentSession, sessionHasScope } from "./session";
@@ -162,6 +163,7 @@ export function startMobileClientPrefsSync(): () => void {
   let pendingWriteKeys = new Set<string>();
   const inFlightWriteKeys = new Set<string>();
   let lastSyncedLocalValues: Record<string, unknown> | null = null;
+  let consecutiveFlushFailures = 0;
   let writeTimer: ReturnType<typeof setTimeout> | null = null;
   let streamGatewayEnvId: EnvironmentId | null = null;
   let unsubscribeStream: (() => void) | null = null;
@@ -455,8 +457,14 @@ export function startMobileClientPrefsSync(): () => void {
       if (!ok) {
         for (const item of items) pendingWriteKeys.add(item.key);
         pendingWriteProfileId = targetProfileId;
+        const retryDelayMs = nextMobileFlushRetryDelayMs(consecutiveFlushFailures);
+        consecutiveFlushFailures += 1;
+        if (retryDelayMs !== null) {
+          scheduleFlush(retryDelayMs);
+        }
         return;
       }
+      consecutiveFlushFailures = 0;
 
       const nextBaseline: Record<string, ClientPrefBaseline[string]> = { ...existingBaseline };
       for (const item of items) {
@@ -476,15 +484,16 @@ export function startMobileClientPrefsSync(): () => void {
     }
   };
 
-  const scheduleFlush = () => {
+  const scheduleFlush = (delayMs: number = WRITE_DEBOUNCE_MS) => {
     if (disposed || writeTimer !== null) return;
     writeTimer = setTimeout(() => {
       writeTimer = null;
       void enqueueSyncWork(flushLocalWrites);
-    }, WRITE_DEBOUNCE_MS);
+    }, delayMs);
   };
 
   const unsubCandidates = appAtomRegistry.subscribe(mobileClientPrefsCandidatesAtom, () => {
+    consecutiveFlushFailures = 0;
     reconcileNow();
   });
   const unsubPrefs = appAtomRegistry.subscribe(mobilePreferencesAtom, (result) => {
@@ -521,7 +530,10 @@ export function startMobileClientPrefsSync(): () => void {
     }
     lastSyncedLocalValues = nextLocal;
     if (needsReconcile) reconcileNow();
-    if (changed) scheduleFlush();
+    if (changed) {
+      consecutiveFlushFailures = 0;
+      scheduleFlush();
+    }
   });
   const appStateSub = AppState.addEventListener("change", (state) => {
     if (state === "active") reconcileNow();

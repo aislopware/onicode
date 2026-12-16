@@ -96,7 +96,7 @@ import {
   profileSyncStatusesAtom,
   repoBindingsListAtom,
 } from "../../state/profileSync";
-import { useProjects, useQuietThreadShell, useVisibleThreadShells } from "../../state/entities";
+import { useProjects, useQuietThreadShell, useDestinationThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import {
@@ -963,6 +963,7 @@ function ScheduledTaskRow({
   const [busy, setBusy] = useState(false);
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
   const isWebhook = task.schedule.type === "webhook";
+  const runStatus = reportedScheduledRunStatus(task);
   const toggle = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
   });
@@ -1029,11 +1030,11 @@ function ScheduledTaskRow({
               gt`Not scheduled`
             )}
           </span>
-          {reportedScheduledRunStatus(task) === "queued" ? (
+          {runStatus === "queued" ? (
             <Badge variant="outline">{gt({ context: "scheduled task run status" })`Queued`}</Badge>
-          ) : task.lastRunStatus !== "never" ? (
-            <Badge variant={statusVariant(task.lastRunStatus)}>
-              {messages(RUN_STATUS_LABELS[task.lastRunStatus])}
+          ) : runStatus !== "never" ? (
+            <Badge variant={statusVariant(runStatus)}>
+              {messages(RUN_STATUS_LABELS[runStatus])}
             </Badge>
           ) : null}
           {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
@@ -1529,7 +1530,7 @@ function ScheduledTaskDestination({
       : threadMode === "new_thread"
         ? gt`New thread each run`
         : gt`Started by the first run`;
-  const shells = useVisibleThreadShells(open);
+  const shells = useDestinationThreadShells(open);
   // Mounts older settled threads matching the query, which shells may leave out.
   useThreadSearch(open && projectId ? [environmentId] : [], query, {
     titlesOnly: true,

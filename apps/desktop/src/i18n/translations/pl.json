@@ -28,21 +28,30 @@
   "1d2cdba7f33a334f": "Nie udało się uruchomić backendu WSL",
   "3ac1574351d15696": "Przechodzimy na backend Windows, aby Onicode mógł się otworzyć. Po naprawieniu dystrybucji WSL włącz ponownie backend WSL w Ustawienia > Udostępnianie i dostęp.",
   "1e370129c7274934": "Inny serwer Onicode, np. usługa w tle, używa tego katalogu danych lub skonfigurowano dla niego starszą usługę w tle. Zatrzymaj ten serwer lub spróbuj `onicode update`. Jeśli starszy launcher nie może się zaktualizować, uruchom `onicode service uninstall` i opcjonalnie zainstaluj ponownie za pomocą `onicode service install` z aktualnego CLI. Użyj `npx onicode@latest`, jeśli `onicode` brakuje lub jest nieaktualne, i do każdego polecenia przekaż `--base-dir` z katalogiem Onicode usługi. Następnie ponownie otwórz Onicode. Możesz też ustawić osobny ONICODE_HOME i sparować się z działającym serwerem.",
-  "ee6d4e12581b4f9b": [
-    "Usługa w tle Onicode używa tego katalogu Onicode (PID ",
+  "7e55399013c7a563": [
+    "Inny serwer Onicode, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `onicode update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `onicode service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `onicode service install` z aktualnego interfejsu CLI. Użyj `npx onicode@latest`, jeśli polecenie `onicode` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `",
+    ["flag"],
+    "`. Następnie otwórz Onicode ponownie. Możesz też ustawić oddzielne ONICODE_HOME i sparować się z uruchomionym serwerem."
+  ],
+  "d1293a27d8fa6131": [
+    "Usługa w tle Onicode korzysta z tego katalogu domowego Onicode (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", wersja ",
     ["version"],
-    "). Zatrzymaj ją za pomocą `onicode service uninstall`, przekazując `--base-dir` z tym katalogiem Onicode, i ponownie otwórz Onicode. Możesz też ustawić osobny ONICODE_HOME i sparować się z działającym serwerem."
+    "). Zatrzymaj ją poleceniem `",
+    ["command"],
+    "`, a następnie otwórz Onicode ponownie. Możesz też ustawić oddzielne ONICODE_HOME i sparować się z uruchomionym serwerem."
   ],
-  "1d0190acb2c1d240": [
-    "Usługa w tle Onicode używa tego katalogu Onicode (PID ",
+  "85de206186a1e0de": [
+    "Usługa w tle Onicode korzysta z tego katalogu domowego Onicode (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Zatrzymaj ją za pomocą `onicode service uninstall`, przekazując `--base-dir` z tym katalogiem Onicode, i ponownie otwórz Onicode. Możesz też ustawić osobny ONICODE_HOME i sparować się z działającym serwerem."
+    "). Zatrzymaj ją poleceniem `",
+    ["command"],
+    "`, a następnie otwórz Onicode ponownie. Możesz też ustawić oddzielne ONICODE_HOME i sparować się z uruchomionym serwerem."
   ],
   "f03554c441c995b1": [
     "Inny serwer Onicode (np. `onicode serve` lub uruchomiony przez SSH) używa tego katalogu Onicode (PID ",

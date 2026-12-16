@@ -2,6 +2,7 @@ import { isSyncableCustomSearchUrl } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  allDeviceOverrideDeletesSucceeded,
   extractPortableProjectOrder,
   mergePortableProjectOrder,
   sanitizePortableMergeMethodOverrides,
@@ -34,5 +35,11 @@ describe("portable client pref sanitizers", () => {
     expect(isSyncableCustomSearchUrl("https://user:pass@search.internal/?q=%s")).toBe(false);
     expect(isSyncableCustomSearchUrl("https://kagi.com/search?token=secret&q=%s")).toBe(false);
     expect(isSyncableCustomSearchUrl("https://search.corp/?api_key=abc&q=%s")).toBe(false);
+  });
+
+  it("requires every connected profile replica to confirm device-override deletion", () => {
+    expect(allDeviceOverrideDeletesSucceeded(0, 0)).toBe(false);
+    expect(allDeviceOverrideDeletesSucceeded(2, 1)).toBe(false);
+    expect(allDeviceOverrideDeletesSucceeded(2, 2)).toBe(true);
   });
 });

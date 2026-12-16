@@ -33,6 +33,7 @@ import { SkillFetcher } from "./skills/SkillFetcher.ts";
 import { setSkillEnabled } from "./skills/skillSwitches.ts";
 import { SkillStore } from "./skills/SkillStore.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import { CanRememberProjectApproval } from "./orchestration-v2/CommandPolicy.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -69,6 +70,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   type AuthEnvironmentScope,
   ProviderDriverKind,
   type RpcScopeAuthorization,
@@ -3499,7 +3501,13 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                     ("creationSource" in client ? client.creationSource : undefined) ?? "web",
                 }),
                 { managesProviders: currentSession.scopes.includes(AuthProvidersManageScope) },
-              ).pipe(Effect.provide(intakeContext)),
+              ).pipe(
+                Effect.provide(intakeContext),
+                Effect.provideService(
+                  CanRememberProjectApproval,
+                  currentSession.scopes.includes(AuthSettingsWriteScope),
+                ),
+              ),
             );
           return Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": command.commandId,
@@ -5810,6 +5818,8 @@ const layerWsRpc = (
             sourceControlRepositories.lookupRepository(input),
           [WS_METHODS.sourceControlCloneRepository]: (input) =>
             sourceControlRepositories.cloneRepository(input),
+          [WS_METHODS.sourceControlPublishHost]: (input) =>
+            sourceControlRepositories.publishHost(input),
           [WS_METHODS.sourceControlSignInStart]: (input) => sourceControlSignIn.start(input),
           [WS_METHODS.sourceControlSignInWait]: (input) => sourceControlSignIn.wait(input),
           [WS_METHODS.sourceControlSignInCancel]: (input) => sourceControlSignIn.cancel(input),

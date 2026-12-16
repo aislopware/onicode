@@ -265,6 +265,9 @@ class OniComposerEditorModule : Module() {
       AsyncFunction("blur") { view: OniComposerEditorView ->
         view.blurEditor()
       }
+      AsyncFunction("readState") { view: OniComposerEditorView ->
+        view.readState()
+      }
       AsyncFunction("setSelection") { view: OniComposerEditorView, start: Int, end: Int ->
         view.setSelection(start, end)
       }

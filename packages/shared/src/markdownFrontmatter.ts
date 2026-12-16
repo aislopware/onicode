@@ -30,5 +30,6 @@ export function maskMarkdownFrontmatter(markdown: string): string {
   const end = leadingFrontmatterLength(markdown);
   return end === 0
     ? markdown
-    : markdown.slice(0, end).replace(/[^\r\n]/g, " ") + markdown.slice(end);
+    : markdown.slice(0, end).replace(/[^\r\n]+/g, (run) => " ".repeat(run.length)) +
+        markdown.slice(end);
 }

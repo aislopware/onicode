@@ -16,6 +16,7 @@ import * as NetService from "@onicode/shared/Net";
 import packageJson from "../package.json" with { type: "json" };
 import { acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
 import { authCommand } from "./cli/auth.ts";
+import { mcpCommand } from "./cli/mcp.ts";
 import { environmentCommand } from "./cli/environment.ts";
 import { appCommand } from "./cli/app.ts";
 import { browserCommand } from "./cli/browser.ts";
@@ -71,6 +72,7 @@ export const cli = Command.make("onicode", { ...sharedServerCommandFlags }).pipe
     pairCommand,
     authCommand,
     environmentCommand,
+    mcpCommand,
     browserCommand,
     projectCommand,
     threadCommand,

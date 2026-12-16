@@ -142,6 +142,7 @@ describe("DesktopPreReadyPlatform", () => {
               DesktopConfig.layerTest({
                 XDG_DATA_HOME: "/xdg",
                 APPIMAGE: "/Applications/current.AppImage",
+                ONICODE_HOME: " /home/alice/.oni-desktop ",
               }),
             ),
           ),
@@ -150,6 +151,7 @@ describe("DesktopPreReadyPlatform", () => {
         assert.equal(identity.desktopName, "dev.onicode.Onicode.desktop");
         assert.include(identity.desktopEntry ?? "", "Exec=/xdg/dev.onicode.Onicode/open-url %U");
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
+        assert.include(identity.handler ?? "", "ONICODE_HOME='/home/alice/.oni-desktop'");
         assert.include(identity.desktopEntry ?? "", "Name=Onicode");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/onicode;");
         assert.include(

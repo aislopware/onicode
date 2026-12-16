@@ -30,9 +30,11 @@ import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { watchMusicPlayback } from "../electron/MusicPlayback.ts";
 import {
   LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL,
   MENU_ACTION_CHANNEL,
+  MUSIC_PLAYBACK_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
   SYSTEM_RESUME_CHANNEL,
@@ -1114,6 +1116,7 @@ export const make = Effect.gen(function* () {
         runFork(Fiber.interrupt(rendererRecoveryFiber));
         rendererRecoveryFiber = undefined;
       }
+      if (musicPlaying) window.webContents.send(MUSIC_PLAYBACK_CHANNEL, true);
       if (environment.platform === "darwin") syncMacosWindowButtons(window);
     });
     window.webContents.on(
@@ -1402,6 +1405,15 @@ export const make = Effect.gen(function* () {
     }
     yield* dispatch;
   });
+
+  // macOS keeps the app alive without a window, and player notifications only report changes.
+  let musicPlaying = false;
+  const stopMusicPlayback = watchMusicPlayback(environment.platform, (playing) => {
+    if (musicPlaying === playing) return;
+    musicPlaying = playing;
+    runFork(dispatchRendererEvent(MUSIC_PLAYBACK_CHANNEL, playing, { reveal: false }));
+  });
+  if (stopMusicPlayback) yield* Effect.addFinalizer(() => Effect.sync(stopMusicPlayback));
 
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   yield* powerMonitor.onSimpleEvent("resume", () => {

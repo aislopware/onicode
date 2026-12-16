@@ -157,7 +157,7 @@ export const layer: Layer.Layer<
       function* (from: string, to: string) {
         const pending = [{ from, to }];
         for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-          for (const name of yield* fileSystem.readDirectory(next.from)) {
+          for (const { name, type } of yield* fileSystem.readDirectoryEntries(next.from)) {
             const source = path.join(next.from, name);
             const target = path.join(next.to, name);
             const targetInfo = yield* fileSystem.lstat(target).pipe(
@@ -168,6 +168,7 @@ export const layer: Layer.Layer<
               yield* fileSystem.rename(source, target);
             } else if (
               targetInfo.value.type === "Directory" &&
+              (type === "Directory" || type === "Unknown") &&
               (yield* fileSystem.lstat(source)).type === "Directory"
             ) {
               pending.push({ from: source, to: target });
@@ -522,6 +523,7 @@ export const layer: Layer.Layer<
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }
+      const rootNodesById = new Map(context.rootNodes.map((node) => [node.id, node]));
       // Lock against full-row thread writes that could restore the old native session after rollback.
       const committed = yield* threadCommands.withLock(
         input.threadId,
@@ -634,7 +636,8 @@ export const layer: Layer.Layer<
             );
           }
           for (const run of runsToRollback) {
-            const rootNode = context.rootNodes.find((candidate) => candidate.id === run.rootNodeId);
+            const rootNode =
+              run.rootNodeId === null ? undefined : rootNodesById.get(run.rootNodeId);
             events.push(
               yield* makeEvent({
                 type: "run.updated",

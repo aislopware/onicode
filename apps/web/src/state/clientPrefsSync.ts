@@ -379,6 +379,17 @@ export function extractPortableProjectOrder(order: ReadonlyArray<string>): Reado
   return order.filter((entry) => entry.startsWith("repo:"));
 }
 
+/**
+ * Returns true only when every connected profile replica confirmed the device-override tombstone
+ * request, so a partial failure on a replica holding a higher-HLC override never falsely succeeds.
+ */
+export function allDeviceOverrideDeletesSucceeded(
+  memberCount: number,
+  successCount: number,
+): boolean {
+  return memberCount > 0 && successCount === memberCount;
+}
+
 /** Merges synced repo-keyed project ordering while preserving local-only `path:` entries. */
 export function mergePortableProjectOrder(
   localOrder: ReadonlyArray<string>,
@@ -1346,19 +1357,12 @@ export function startClientPrefsSync(): () => void {
       ),
     );
     let successCount = 0;
-    const tombstonedKeys = new Set<string>();
     for (const res of results) {
       if (AsyncResult.isSuccess(res)) {
         successCount += 1;
-        for (const writtenKey of res.value.writtenKeys) {
-          tombstonedKeys.add(writtenKey);
-        }
       }
     }
-    if (successCount === 0) return false;
-    // Succeed if every connected replica confirmed deletion/absence, or every requested key
-    // received an authored tombstone on at least one replica (which replicates fleet-wide).
-    return successCount === members.length || keys.every((key) => tombstonedKeys.has(key));
+    return allDeviceOverrideDeletesSucceeded(members.length, successCount);
   };
 
   const resetDeviceOverride = async (key: string): Promise<boolean> => {

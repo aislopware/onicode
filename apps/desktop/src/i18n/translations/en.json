@@ -28,21 +28,30 @@
   "1d2cdba7f33a334f": "WSL backend couldn't start",
   "3ac1574351d15696": "Falling back to the Windows backend so Onicode can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
   "1e370129c7274934": "Another Onicode server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `onicode update`. If the older launcher cannot update, run `onicode service uninstall` and optionally reinstall with `onicode service install` from a current CLI. Use `npx onicode@latest` if `onicode` is missing or outdated, and pass `--base-dir` with the service's Onicode home to each command. Then reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server.",
-  "ee6d4e12581b4f9b": [
+  "7e55399013c7a563": [
+    "Another Onicode server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `onicode update`. If the older launcher cannot update, run `onicode service uninstall` and optionally reinstall with `onicode service install` from a current CLI. Use `npx onicode@latest` if `onicode` is missing or outdated, and pass `",
+    ["flag"],
+    "` to each command. Then reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server."
+  ],
+  "d1293a27d8fa6131": [
     "The Onicode background service is using this Onicode home (PID ",
     ["pid"],
     ", port ",
     ["port"],
     ", version ",
     ["version"],
-    "). Stop it with `onicode service uninstall`, passing `--base-dir` with this Onicode home, and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server."
+    "). Stop it with `",
+    ["command"],
+    "` and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server."
   ],
-  "1d0190acb2c1d240": [
+  "85de206186a1e0de": [
     "The Onicode background service is using this Onicode home (PID ",
     ["pid"],
     ", port ",
     ["port"],
-    "). Stop it with `onicode service uninstall`, passing `--base-dir` with this Onicode home, and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server."
+    "). Stop it with `",
+    ["command"],
+    "` and reopen Onicode. You can also set a separate ONICODE_HOME and pair with the running server."
   ],
   "f03554c441c995b1": [
     "Another Onicode server (for example `onicode serve`, or one started over SSH) is using this Onicode home (PID ",

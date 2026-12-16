@@ -113,7 +113,7 @@ export interface ContextHandoffServiceV2Shape {
     readonly fromProviderInstanceId: ProviderInstanceId;
     readonly toProviderInstanceId: ProviderInstanceId;
     readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-    readonly parentItems: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly parentItems: ReadonlyArray<string | SideChatDigestLine | OrchestrationV2TurnItem>;
     /** Scheduled fresh sessions beside the parent's conversation: they get what it leaves. */
     readonly sideConversationRunIds?: ReadonlySet<RunId>;
     readonly createdAt: DateTime.Utc;
@@ -180,13 +180,11 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
     withScheduledRuns: boolean,
     fork: OrchestrationV2AppThread,
   ) {
-    const inheritedRunIds = fork.lineage.sideChat
-      ? null
-      : new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
+    const inheritedRunIds = new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
     const runs = source.runs
-      .filter((run) => run.ordinal <= throughRun.ordinal && (inheritedRunIds?.has(run.id) ?? true))
+      .filter((run) => run.ordinal <= throughRun.ordinal && inheritedRunIds.has(run.id))
       .map((run) =>
-        run.status === "rolled_back" && inheritedRunIds !== null
+        run.status === "rolled_back"
           ? {
               ...run,
               status: run.startedAt === null ? ("cancelled" as const) : ("completed" as const),
@@ -229,8 +227,8 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
 );
 
 /**
- * History `thread` shows from its fork ancestors, oldest first, with the ancestor runs of scheduled
- * fresh sessions among it only `withScheduledRuns`. Side chats inherit no rows.
+ * History `thread` inherited from its fork ancestors, oldest first, with the ancestor runs of
+ * scheduled fresh sessions among it only `withScheduledRuns`.
  */
 export const readInheritedHandoffItems = Effect.fn(
   "orchestrationV2.contextHandoff.readInheritedHandoffItems",
@@ -256,7 +254,6 @@ export const readInheritedHandoffItems = Effect.fn(
       : [];
   while (
     current.forkedFrom?.type === "run" &&
-    current.lineage.sideChat !== true &&
     !seen.has(current.forkedFrom.threadId) &&
     !forkContextSuperseded(current.id, contextTransfers)
   ) {
@@ -344,13 +341,108 @@ function makeForkDeltaSummary(input: {
 
 const SIDE_CHAT_CONTEXT_MAX_CHARS = 8_000;
 
+const SIDE_CHAT_DIGEST_PAGE_SIZE = 32;
+
+/** The item types `summarizeDeltaItem` renders. */
+const SIDE_CHAT_DIGEST_TYPES = [
+  "user_message",
+  "assistant_message",
+  "command_execution",
+  "file_change",
+  "checkpoint",
+  "handoff",
+] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
+
+export interface SideChatDigestLine {
+  readonly runId: RunId | null;
+  readonly line: string;
+}
+
+/**
+ * Digest lines for the visible parent items of `runIds`, oldest first. Reads newest first and
+ * stops once the lines fill the context cap, so parent history past the cap is never loaded.
+ * When `sideConversationRunIds` is given, main-conversation runs fill the cap first.
+ */
+export const readSideChatDigest = Effect.fn("orchestrationV2.contextHandoff.readSideChatDigest")(
+  function* (
+    projectionStore: Pick<ProjectionStoreV2Shape, "getTurnItemTail">,
+    source: ForkHistorySource,
+    runIds: ReadonlyArray<RunId | null>,
+    sideConversationRunIds?: ReadonlySet<RunId>,
+  ) {
+    const readGroup = Effect.fnUntraced(function* (
+      groupRunIds: ReadonlyArray<RunId | null>,
+      budget: number,
+    ) {
+      const collected: Array<{
+        readonly runId: RunId | null;
+        readonly line: string;
+        readonly ordinal: number;
+        readonly id: string;
+      }> = [];
+      let size = 0;
+      if (groupRunIds.length === 0 || budget <= 0) return { collected, size };
+      let before: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined;
+      while (true) {
+        const page = yield* projectionStore.getTurnItemTail(source.thread.id, {
+          runIds: groupRunIds,
+          types: SIDE_CHAT_DIGEST_TYPES,
+          limit: SIDE_CHAT_DIGEST_PAGE_SIZE,
+          before,
+        });
+        for (const item of visibleConversationItems(source, page)) {
+          const line = summarizeDeltaItem(item);
+          if (line === null) continue;
+          // A truncated line is a V8 slice that keeps the item's whole text alive. The copy lets the
+          // page go, so large messages do not pile up across pages.
+          collected.push({
+            runId: item.runId,
+            line: Buffer.from(line, "utf16le").toString("utf16le"),
+            ordinal: item.ordinal,
+            id: item.id,
+          });
+          size += line.length + 1;
+          // The line that crosses the cap stays in, so the formatter still reports the truncation.
+          if (size >= budget) return { collected: collected.reverse(), size };
+        }
+        const oldest = page.at(-1);
+        if (oldest === undefined || page.length < SIDE_CHAT_DIGEST_PAGE_SIZE) {
+          return { collected: collected.reverse(), size };
+        }
+        before = { ordinal: oldest.ordinal, id: oldest.id };
+      }
+    });
+
+    const sideRunIds =
+      sideConversationRunIds === undefined || sideConversationRunIds.size === 0
+        ? []
+        : runIds.filter((id): id is RunId => id !== null && sideConversationRunIds.has(id));
+    if (sideRunIds.length === 0) {
+      const { collected } = yield* readGroup(runIds, SIDE_CHAT_CONTEXT_MAX_CHARS);
+      return collected.map(({ runId, line }): SideChatDigestLine => ({ runId, line }));
+    }
+    const mainRunIds = runIds.filter((id) => id === null || !sideConversationRunIds!.has(id));
+    const main = yield* readGroup(mainRunIds, SIDE_CHAT_CONTEXT_MAX_CHARS);
+    const remaining = SIDE_CHAT_CONTEXT_MAX_CHARS - main.size;
+    const side =
+      remaining > 0 ? yield* readGroup(sideRunIds, remaining) : { collected: [], size: 0 };
+    return [...main.collected, ...side.collected]
+      .toSorted((left, right) =>
+        left.ordinal !== right.ordinal
+          ? left.ordinal - right.ordinal
+          : left.id.localeCompare(right.id),
+      )
+      .map(({ runId, line }): SideChatDigestLine => ({ runId, line }));
+  },
+);
+
 /**
  * Oldest first; raw parent items are summarized only until the context cap is reached. The newest
  * items of the parent's own conversation come first, then those of `sideConversationRunIds`.
  */
 export function makeSideChatContext(input: {
   readonly parentThreadId: ThreadId;
-  readonly digest: ReadonlyArray<string | OrchestrationV2TurnItem>;
+  readonly digest: ReadonlyArray<string | SideChatDigestLine | OrchestrationV2TurnItem>;
   readonly sideConversationRunIds?: ReadonlySet<RunId>;
 }): string {
   const framing =
@@ -363,7 +455,7 @@ export function makeSideChatContext(input: {
   // The cap covers the whole block, so the fixed lines are reserved before any digest line.
   let remaining =
     SIDE_CHAT_CONTEXT_MAX_CHARS - [framing, "", header, truncated, "", footer].join("\n").length;
-  const isSide = (item: string | OrchestrationV2TurnItem) =>
+  const isSide = (item: string | SideChatDigestLine | OrchestrationV2TurnItem) =>
     typeof item !== "string" &&
     item.runId !== null &&
     input.sideConversationRunIds?.has(item.runId) === true;
@@ -372,7 +464,8 @@ export function makeSideChatContext(input: {
     for (let index = input.digest.length - 1; index >= 0; index--) {
       const item = input.digest[index]!;
       if (isSide(item) !== side) continue;
-      const line = typeof item === "string" ? item : summarizeDeltaItem(item);
+      const line =
+        typeof item === "string" ? item : "line" in item ? item.line : summarizeDeltaItem(item);
       if (line === null) continue;
       if (line.length + 1 > remaining) {
         omitted = true;

@@ -41,6 +41,19 @@ describe("workspace file previews", () => {
   it("previews a TypeScript file the OS labels as MPEG transport stream as text", () => {
     expect(filePreviewKind({ name: "clamp.ts", mimeType: "video/mp2t" })).toBe("text");
   });
+  it.each([
+    "Main.scala",
+    "build.sbt",
+    "build.groovy",
+    "Program.fs",
+    "lexer.mli",
+    "Main.elm",
+    "core.cljs",
+    "deps.edn",
+  ])("previews %s source with a generic MIME type as text", (name) => {
+    expect(filePreviewKind({ name })).toBe("text");
+    expect(filePreviewKind({ name, mimeType: "application/octet-stream" })).toBe("text");
+  });
   it.each(["ttf", "otf", "woff", "woff2"])(
     "previews %s fonts through signed host assets",
     (extension) => {
@@ -107,13 +120,18 @@ describe("workspace file previews", () => {
   });
   // regression: #10311 previews classify by the literal filename, not URL-like suffixes
 
-  it.each(["picture.bmp", "photo.heic", "photo.heif", "photo.jfif", "scan.tif", "scan.TIFF"])(
-    "recognizes image preview path %s",
-    (path) => {
-      expect(isWorkspaceImagePreviewPath(path)).toBe(true);
-      expect(isWorkspacePreviewEntryPath(path)).toBe(true);
-    },
-  );
+  it.each([
+    "picture.bmp",
+    "photo.heic",
+    "photo.heif",
+    "photo.jfif",
+    "scan.tif",
+    "scan.TIFF",
+    "spinner.apng",
+  ])("recognizes image preview path %s", (path) => {
+    expect(isWorkspaceImagePreviewPath(path)).toBe(true);
+    expect(isWorkspacePreviewEntryPath(path)).toBe(true);
+  });
 
   it("serves a .jfif photo as JPEG", () => {
     expect(hostPreviewMimeTypeFromExtension(".JFIF")).toBe("image/jpeg");
@@ -174,6 +192,14 @@ describe("attachment preview classification", () => {
     ["fields.awk", "application/x-awk", "text"],
     ["setup.csh", "application/x-csh", "text"],
     ["main.dart", "application/vnd.dart", "text"],
+    ["deploy.sh", "application/x-sh", "text"],
+    ["server.cjs", "application/node", "text"],
+    ["schema.sql", "application/x-sql", "text"],
+    ["index.php", "application/x-httpd-php", "text"],
+    ["build.tcl", "application/x-tcl", "text"],
+    ["paper.tex", "application/x-tex", "text"],
+    ["paper.latex", "application/x-latex", "text"],
+    ["manual.texi", "application/x-texinfo", "text"],
     ["setup.ps1", "application/x-powershell", "text"],
     ["Thread-0123456789abcdef.jsonl", "application/x-ndjson", "text"],
     ["build.bat", "application/x-bat", "text"],
@@ -183,9 +209,22 @@ describe("attachment preview classification", () => {
     ["app.coffee", "application/vnd.coffeescript", "text"],
     ["renovate.json5", "application/json5", "text"],
     ["renovate.json5", "application/octet-stream", "text"],
+    ["main.tf", "", "text"],
+    ["prod.tfvars", "application/octet-stream", "text"],
+    ["terragrunt.hcl", "", "text"],
+    ["user.proto", "", "text"],
+    ["schema.prisma", "application/octet-stream", "text"],
     ["schema.dtd", "application/xml-dtd", "text"],
     ["chars.ent", "application/xml-external-parsed-entity", "text"],
     ["onicode.desktop", "application/x-desktop", "text"],
+    ["player.gd", "", "text"],
+    ["water.gdshader", "", "text"],
+    ["blur.frag", "", "text"],
+    ["compute.wgsl", "application/octet-stream", "text"],
+    ["shade.metal", "", "text"],
+    ["project.godot", "application/octet-stream", "text"],
+    ["config.nu", "application/x-nuscript", "text"],
+    ["schema.cue", "application/x-cue", "text"],
     ["api.raml", "application/raml+yaml", "text"],
     ["install.cmd", "", "text"],
     [".gitignore", "application/octet-stream", "text"],
@@ -197,9 +236,14 @@ describe("attachment preview classification", () => {
     [".zshenv", "", "text"],
     [".bash_logout", "", "text"],
     [".zlogout", "application/octet-stream", "text"],
+    [".java-version", "", "text"],
+    [".go-version", "application/octet-stream", "text"],
+    [".terraform-version", "", "text"],
     ["Containerfile", "", "text"],
     ["Jenkinsfile", "application/octet-stream", "text"],
     ["Procfile", "", "text"],
+    ["Fastfile", "", "text"],
+    ["Appfile", "application/octet-stream", "text"],
     ["go.mod", "audio/x-mod", "text"],
     ["go.sum", "", "text"],
     ["tracker.mod", "audio/x-mod", "audio"],
@@ -207,6 +251,29 @@ describe("attachment preview classification", () => {
     ["deploy.rake", "", "text"],
     ["onicode.gemspec", "application/octet-stream", "text"],
     ["Widget.podspec", "", "text"],
+    ["BUILD.bazel", "", "text"],
+    ["BUILD", "", "text"],
+    ["WORKSPACE", "application/octet-stream", "text"],
+    ["meson.build", "", "text"],
+    ["Snakefile", "application/octet-stream", "text"],
+    ["defs.bzl", "", "text"],
+    ["flake.nix", "", "text"],
+    ["App.csproj", "application/octet-stream", "text"],
+    ["App.sln", "", "text"],
+    ["Module.vb", "", "text"],
+    ["project.pbxproj", "application/octet-stream", "text"],
+    ["AppDelegate.mm", "", "text"],
+    ["Card.astro", "application/octet-stream", "text"],
+    ["show.html.erb", "", "text"],
+    ["layout.hbs", "", "text"],
+    ["base.html.twig", "application/octet-stream", "text"],
+    ["config.yaml.j2", "application/octet-stream", "text"],
+    ["init.el", "", "text"],
+    ["CMakeLists.cmake", "application/octet-stream", "text"],
+    ["config.jsonnet", "", "text"],
+    ["top.sv", "application/octet-stream", "text"],
+    ["boot.asm", "", "text"],
+    ["solver.f90", "application/octet-stream", "text"],
     ["LICENSE-MIT", "", "text"],
     ["LICENCE", "", "text"],
     ["COPYING", "application/octet-stream", "text"],

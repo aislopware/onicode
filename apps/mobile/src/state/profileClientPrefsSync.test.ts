@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   extractMobileSyncedPrefs,
   mobilePreferencesPatchFromSyncedMap,
+  nextMobileFlushRetryDelayMs,
 } from "./profileClientPrefsSync.logic";
 
 describe("profileClientPrefsSync", () => {
@@ -82,5 +83,13 @@ describe("profileClientPrefsSync", () => {
     });
     expect(invalidPatch.projectGroupingMode).toBeUndefined();
     expect(extractMobileSyncedPrefs({}).defaults.sidebarProjectGroupingMode).toBe("repository");
+  });
+
+  it("returns bounded exponential backoff delays for failed mobile flushes", () => {
+    expect(nextMobileFlushRetryDelayMs(0)).toBe(2_000);
+    expect(nextMobileFlushRetryDelayMs(1)).toBe(5_000);
+    expect(nextMobileFlushRetryDelayMs(2)).toBe(15_000);
+    expect(nextMobileFlushRetryDelayMs(3)).toBe(30_000);
+    expect(nextMobileFlushRetryDelayMs(4)).toBeNull();
   });
 });

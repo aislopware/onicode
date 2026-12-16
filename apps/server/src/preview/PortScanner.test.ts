@@ -228,6 +228,7 @@ effectIt.effect("polls outside the trace that built the scanner", () =>
 
     yield* Effect.gen(function* () {
       const scanner = yield* ownedScanner();
+      yield* scanner.subscribe({ configuredUrls: [], initialSnapshot: [] }, () => Effect.void);
       yield* scanner.retain;
       pollTraceIds.length = 0;
       yield* TestClock.adjust(Duration.seconds(6));
@@ -346,7 +347,7 @@ effectIt.effect("stops probing a subscriber's configured paths after its scope c
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
-effectIt.effect("skips scheduled scans while no client is in the foreground", () => {
+effectIt.effect("skips scans while no client is subscribed or in the foreground", () => {
   let lsofRuns = 0;
   let foreground = true;
   const layer = layerLsofScanner({
@@ -361,6 +362,9 @@ effectIt.effect("skips scheduled scans while no client is in the foreground", ()
 
   return Effect.gen(function* () {
     const scanner = yield* PortScanner.PortDiscovery;
+    yield* scanner.retain.pipe(Effect.scoped);
+    expect(lsofRuns).toBe(0);
+
     yield* scanner.subscribe(
       { configuredUrls: [`http://localhost:${LSOF_TEST_PORT}/`], initialSnapshot: [] },
       () => Effect.void,
@@ -377,6 +381,33 @@ effectIt.effect("skips scheduled scans while no client is in the foreground", ()
     yield* TestClock.adjust(Duration.seconds(3));
     expect(lsofRuns).toBeGreaterThan(afterInitialScan);
   }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+effectIt.effect.each([
+  { name: "is interrupted", read: Effect.interrupt },
+  { name: "dies", read: Effect.die("environ read failed") },
+])("retries startup agent discovery when the first lookup $name", ({ read }) => {
+  const missing = FileSystem.makeNoop({});
+  let failing = true;
+  const layer = layerProbeFailure(
+    () => Effect.succeed(processOutput(`p4242\ncnode\nn*:${LSOF_TEST_PORT}\n`)),
+    undefined,
+    FileSystem.layerNoop({
+      readFileString: (path) => {
+        if (path !== "/proc/4242/environ") return missing.readFileString(path);
+        return failing ? read : Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`);
+      },
+    }),
+  );
+
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    // Mirrors the preview subscription: retain, then take the first snapshot.
+    const open = scanner.retain.pipe(Effect.andThen(scanner.scan()), Effect.scoped);
+    yield* Effect.exit(open);
+    failing = false;
+    expect(yield* open).toMatchObject([{ pid: 4242, agent: { threadId: "thread-agent" } }]);
+  }).pipe(Effect.provide(layer));
 });
 
 effectIt.effect("uses the current configured fragment when readiness comes from cache", () => {
@@ -1125,6 +1156,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       yield* Effect.scoped(
         Effect.gen(function* () {
           yield* scanner.retain;
+          expect(yield* scanner.scan()).toEqual([]);
           lsofStdout = `${agentListener}${otherListener}`;
           expect(yield* scanner.scan()).toEqual([]);
           yield* scanner.retain;
@@ -1154,8 +1186,21 @@ effectIt.effect.each(["linux", "darwin"] as const)(
           expect(yield* scanner.scan()).toMatchObject([
             { port: agentPort, pid: 4242, agent: { threadId: "thread-agent" } },
           ]);
+          lsofStdout = otherListener;
+          expect(yield* scanner.scan()).toEqual([]);
         }),
       );
+
+      // The agent leaves a server after lsof takes its snapshot but before it returns.
+      const exitDuringLsof = scanner.trackAgent();
+      duringLsof = Effect.sync(() => {
+        exitDuringLsof();
+      });
+      expect(yield* scanner.scan()).toEqual([]);
+      lsofStdout = agentListener;
+      expect(yield* scanner.scan()).toMatchObject([
+        { port: agentPort, agent: { threadId: "thread-agent" } },
+      ]);
     }).pipe(Effect.provide(layer), Effect.provideService(PortScanner.ProcessGroupSignaler, signal));
   },
 );
@@ -1268,8 +1313,9 @@ effectIt.effect(
 
     return Effect.gen(function* () {
       const scanner = yield* PortScanner.PortDiscovery;
-      // Retaining runs the first scan, where the leader lookup fails and queues a retry.
+      // The first scan's leader lookup fails and queues a retry.
       yield* scanner.retain;
+      expect(yield* scanner.scan()).toEqual([]);
       expect(leaderLookups).toBe(1);
       // The retry scan re-queries the uncached PID and resolves it as CLI-owned.
       expect(yield* scanner.scan()).toEqual([]);
@@ -1862,8 +1908,9 @@ effectIt.effect(
       yield* TestClock.adjust(Duration.seconds(30));
       expect(lsofRuns).toBe(0);
 
-      // Retaining starts polling immediately and ticks on POLL_INTERVAL.
+      // Retaining starts polling immediately for active subscribers and ticks on POLL_INTERVAL.
       const retainScope = yield* Scope.make();
+      yield* scanner.subscribe({ configuredUrls: [], initialSnapshot: [] }, () => Effect.void);
       yield* scanner.retain.pipe(Effect.provideService(Scope.Scope, retainScope));
       const afterRetain = lsofRuns;
       expect(afterRetain).toBeGreaterThan(0);

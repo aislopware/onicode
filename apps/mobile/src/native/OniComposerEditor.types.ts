@@ -24,7 +24,7 @@ export interface ComposerEditorHandle {
   blur: () => void;
   setSelection: (selection: ComposerEditorSelection) => void;
   /**
-   * iOS: resolves once a native edit still in flight has reached `onChangeText`, or false
+   * Resolves once a native edit still in flight has reached `onChangeText`, or false
    * while a paste native recorded has not, since the text is not final yet.
    */
   flushPendingInput: () => Promise<boolean>;
@@ -72,6 +72,14 @@ export interface ComposerEditorProps {
    * (send, discard). Native edits the editor made before applying that reset are dropped.
    */
   readonly readResetGeneration?: () => number;
+  readonly dictationEdit?: {
+    readonly idFor: (value: string) => number | undefined;
+    readonly rebase: (event: {
+      value: string;
+      selection: ComposerEditorSelection;
+      dictationId?: number;
+    }) => { value: string; selection: ComposerEditorSelection } | undefined;
+  };
   readonly onSelectionChange?: (selection: ComposerEditorSelection) => void;
   readonly onPasteImages?: (uris: ReadonlyArray<string>) => void;
   /**

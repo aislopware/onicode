@@ -177,17 +177,21 @@ interface HarnessOptions {
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
 
-const layerBaseSupport = McpToolkitSupport.makeMcpTestBaseLayer({
-  prefix: "oni-mcp-prs-",
-  name: "mcp-pull-requests",
-  environmentDescriptor: {
-    environmentId: EnvironmentId.make("environment-1"),
-    label: "Test",
-    platform: { os: "linux", arch: "x64" },
-    serverVersion: "0.0.0",
-    capabilities: {},
-  },
-});
+const layerBaseSupport = WorkspaceFolders.layer.pipe(
+  Layer.provideMerge(
+    McpToolkitSupport.makeMcpTestBaseLayer({
+      prefix: "oni-mcp-prs-",
+      name: "mcp-pull-requests",
+      environmentDescriptor: {
+        environmentId: EnvironmentId.make("environment-1"),
+        label: "Test",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "0.0.0",
+        capabilities: {},
+      },
+    }),
+  ),
+);
 
 const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   options: HarnessOptions = {},
@@ -195,6 +199,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const realProjects = yield* ProjectService.ProjectService;
   const realOrchestrator = yield* Orchestrator.OrchestratorV2;
   const realThreads = yield* ThreadManagement.ThreadManagementService;
+  const realWorkspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
   const thread = options.thread === undefined ? makeThread([]) : options.thread;
@@ -303,6 +308,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     Layer.succeed(
       WorkspaceFolders.WorkspaceFolders,
       WorkspaceFolders.WorkspaceFolders.of({
+        ...realWorkspaceFolders,
         forThread: () =>
           Effect.succeed({
             folders: (project?.trackedFolders ?? []).map((folder) => ({
@@ -312,9 +318,6 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
             })),
             extraRoots: [],
           }),
-        submodules: () => Effect.succeed([]),
-        list: () => Effect.die("unused"),
-        scan: () => Effect.die("unused"),
       }),
     ),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
@@ -648,6 +651,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
       }),
     );
+
     it.effect("links several pull requests in one call", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
@@ -813,6 +817,22 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         }),
     );
 
+    it.effect("unlinks a PR named by number alone in the project's repository", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ thread: makeThread([makeLink(5)]) });
+        expect(yield* harness.call("unlink_pull_request", { number: 5 })).toEqual({
+          host: "github.com",
+          repository: "onicode/onicode",
+          number: 5,
+          wasLinked: true,
+        });
+        expect(
+          yield* harness
+            .call("unlink_pull_request", { host: "gitlab.com", number: 5 })
+            .pipe(Effect.flip),
+        ).toMatchObject({ _tag: "PullRequestTargetIncompleteError" });
+      }),
+    );
     it.effect("finds another project's checkout for a pull request named by host and path", () =>
       Effect.gen(function* () {
         const azure = {

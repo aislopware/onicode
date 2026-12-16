@@ -32,21 +32,30 @@
   "1d2cdba7f33a334f": "WSL バックエンドを起動できませんでした",
   "3ac1574351d15696": "Onicode を開けるように Windows バックエンドに切り替えます。WSL ディストリビューションを修正したら、設定 > 共有とアクセスで WSL バックエンドを再度有効にしてください。",
   "1e370129c7274934": "バックグラウンドサービスなどの別の Onicode サーバーがこのデータディレクトリを使用しているか、古いバックグラウンドサービスがこのディレクトリ用に設定されています。そのサーバーを停止するか、`onicode update` を試してください。古いランチャーが更新できない場合は、`onicode service uninstall` を実行し、必要に応じて最新の CLI から `onicode service install` で再インストールしてください。`onicode` がない、または古い場合は `npx onicode@latest` を使い、各コマンドにサービスの Onicode ホームを指定した `--base-dir` を渡してください。その後、Onicode を開き直してください。別の ONICODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。",
-  "ee6d4e12581b4f9b": [
+  "7e55399013c7a563": [
+    "バックグラウンドサービスなどの別の Onicode サーバーがこのデータディレクトリを使用しているか、古いバックグラウンドサービスがこのディレクトリ用に設定されています。そのサーバーを停止するか、`onicode update` を試してください。古いランチャーが更新できない場合は、`onicode service uninstall` を実行し、必要に応じて最新の CLI から `onicode service install` で再インストールしてください。`onicode` がない、または古い場合は `npx onicode@latest` を使い、各コマンドに `",
+    ["flag"],
+    "` を渡してください。その後、Onicode を開き直してください。別の ONICODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
+  ],
+  "d1293a27d8fa6131": [
     "Onicode のバックグラウンドサービスがこの Onicode ホームを使用しています (PID ",
     ["pid"],
     "、ポート ",
     ["port"],
     "、バージョン ",
     ["version"],
-    ")。この Onicode ホームを指定した `--base-dir` を付けて `onicode service uninstall` で停止し、Onicode を開き直してください。別の ONICODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
+    ")。`",
+    ["command"],
+    "` で停止し、Onicode を開き直してください。別の ONICODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
   ],
-  "1d0190acb2c1d240": [
+  "85de206186a1e0de": [
     "Onicode のバックグラウンドサービスがこの Onicode ホームを使用しています (PID ",
     ["pid"],
     "、ポート ",
     ["port"],
-    ")。この Onicode ホームを指定した `--base-dir` を付けて `onicode service uninstall` で停止し、Onicode を開き直してください。別の ONICODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
+    ")。`",
+    ["command"],
+    "` で停止し、Onicode を開き直してください。別の ONICODE_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
   ],
   "f03554c441c995b1": [
     "別の Onicode サーバー (`onicode serve` や SSH 経由で起動したものなど) がこの Onicode ホームを使用しています (PID ",

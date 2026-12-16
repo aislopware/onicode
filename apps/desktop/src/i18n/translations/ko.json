@@ -32,21 +32,30 @@
   "1d2cdba7f33a334f": "WSL 백엔드를 시작할 수 없습니다",
   "3ac1574351d15696": "Onicode를 열 수 있도록 Windows 백엔드로 전환합니다. WSL 배포판을 고친 후 설정 > 공유 및 액세스에서 WSL 백엔드를 다시 켜세요.",
   "1e370129c7274934": "백그라운드 서비스 같은 다른 Onicode 서버가 이 데이터 디렉터리를 사용 중이거나, 이 디렉터리에 이전 백그라운드 서비스가 설정되어 있습니다. 해당 서버를 중지하거나 `onicode update`를 실행해 보세요. 이전 실행기를 업데이트할 수 없으면 `onicode service uninstall`을 실행하고, 필요하면 최신 CLI에서 `onicode service install`로 다시 설치하세요. `onicode`이 없거나 오래되었으면 `npx onicode@latest`를 사용하고, 각 명령에 서비스의 Onicode 홈과 함께 `--base-dir`을 전달하세요. 그런 다음 Onicode를 다시 여세요. 별도의 ONICODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다.",
-  "ee6d4e12581b4f9b": [
+  "7e55399013c7a563": [
+    "백그라운드 서비스 같은 다른 Onicode 서버가 이 데이터 디렉터리를 사용 중이거나, 이 디렉터리에 이전 백그라운드 서비스가 설정되어 있습니다. 해당 서버를 중지하거나 `onicode update`를 실행해 보세요. 이전 실행기를 업데이트할 수 없으면 `onicode service uninstall`을 실행하고, 필요하면 최신 CLI에서 `onicode service install`로 다시 설치하세요. `onicode`이 없거나 오래되었으면 `npx onicode@latest`를 사용하고, 각 명령에 `",
+    ["flag"],
+    "`을 전달하세요. 그런 다음 Onicode를 다시 여세요. 별도의 ONICODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
+  ],
+  "d1293a27d8fa6131": [
     "Onicode 백그라운드 서비스가 이 Onicode 홈을 사용 중입니다(PID ",
     ["pid"],
     ", 포트 ",
     ["port"],
     ", 버전 ",
     ["version"],
-    "). 이 Onicode 홈과 함께 `--base-dir`을 전달해 `onicode service uninstall`로 중지한 후 Onicode를 다시 여세요. 별도의 ONICODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
+    "). `",
+    ["command"],
+    "`로 중지한 후 Onicode를 다시 여세요. 별도의 ONICODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
   ],
-  "1d0190acb2c1d240": [
+  "85de206186a1e0de": [
     "Onicode 백그라운드 서비스가 이 Onicode 홈을 사용 중입니다(PID ",
     ["pid"],
     ", 포트 ",
     ["port"],
-    "). 이 Onicode 홈과 함께 `--base-dir`을 전달해 `onicode service uninstall`로 중지한 후 Onicode를 다시 여세요. 별도의 ONICODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
+    "). `",
+    ["command"],
+    "`로 중지한 후 Onicode를 다시 여세요. 별도의 ONICODE_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
   ],
   "f03554c441c995b1": [
     "다른 Onicode 서버(예: `onicode serve` 또는 SSH로 시작한 서버)가 이 Onicode 홈을 사용 중입니다(PID ",

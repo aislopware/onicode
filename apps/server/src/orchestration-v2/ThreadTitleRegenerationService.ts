@@ -38,6 +38,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 import { boundedRedactedText } from "@onicode/provider-core/server/failure";
 import { formatThreadTitleContext } from "@onicode/provider-core/server/threadTitleContext";
+import { timeoutResponse } from "@onicode/provider-core/server/textGenerationOperations";
 import { NEW_THREAD_TITLE } from "@onicode/shared/threadTitles";
 
 // A queued message that had not started by the fork never joined its conversation, whether it
@@ -88,6 +89,8 @@ type Outcome =
   | { readonly status: "failed"; readonly message: string };
 
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
+// Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
+const INITIAL_TITLE_TIMEOUT = "45 seconds";
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(
   ProjectionStore.ProjectionStoreThreadNotFoundError,
@@ -333,6 +336,10 @@ const make = Effect.gen(function* () {
         times: input.kind.type === "initial" ? 2 : 0,
         schedule: Schedule.exponential("2 seconds"),
         while: isRetryableFailure,
+      }),
+      timeoutResponse({
+        operation: "generateThreadTitle",
+        responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
       }),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)

@@ -231,7 +231,7 @@ async function odfHtml(
   imageAlt = "",
   inRepeatedRow = false,
   list: [string, number] = ["", 0],
-  inOrderedList = false,
+  orderedLevel?: XmlNode,
   listEnds = new Map<string, number>(),
   listIds = new Map<string, number>(),
   hidden = false,
@@ -409,15 +409,11 @@ async function odfHtml(
       )
     : inherited;
   const inline = paragraph || node.name === "text:span";
-  // Impress counts a shape's or table cell's numbered lists as one run until a paragraph, a bullet list or
-  // another number format or start value breaks it.
+  // Impress counts a shape's or table cell's numbered lists as one run, over plain paragraphs, until a bullet
+  // list or another number format or start value breaks it.
   const endOdpRun = () =>
     listEnds.forEach((_, key) => key.startsWith(odpRun) && listEnds.delete(key));
-  if (
-    odfSlide &&
-    (node.name.startsWith("draw:") || node.name === "table:table-cell" || (paragraph && !list[1]))
-  )
-    endOdpRun();
+  if (odfSlide && (node.name.startsWith("draw:") || node.name === "table:table-cell")) endOdpRun();
   // Links render as their contents, so a frame inside one is still split out of these marks.
   for (const child of inline
     ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
@@ -429,7 +425,7 @@ async function odfHtml(
       childImageAlt,
       repeatedRow,
       nextList,
-      numberingLevel !== undefined,
+      numberingLevel,
       childListEnds,
       listIds,
       childHidden,
@@ -493,7 +489,7 @@ async function odfHtml(
         : 1;
   let start =
     continuedFrom === undefined
-      ? odfListStart(tag === "li" && inOrderedList ? node : numberingLevel)
+      ? odfListStart(tag === "li" && orderedLevel ? node : numberingLevel)
       : continuedFrom + 1;
   if (numberingLevel) {
     let seen = continuedFrom !== undefined;
@@ -518,6 +514,12 @@ async function odfHtml(
   if (numberStyle?.attrs["style:num-format"] === "") attributes += " data-odf-unmarked";
   const format = numberingLevel?.attrs["style:num-format"] ?? "";
   if (/^[aAiI]$/.test(format)) attributes += ` type="${format}"`;
+  // Writer draws a level's own prefix and suffix around each number, as in "(i)" or "1)".
+  const [prefix = "", suffix] = ["style:num-prefix", "style:num-suffix"].map(
+    (name) => orderedLevel?.attrs[name],
+  );
+  if (tag === "li" && orderedLevel && (prefix || (suffix ?? ".") !== "."))
+    attributes += ` data-odf-prefix="${escape(prefix)}" data-odf-suffix="${escape(suffix ?? "")}" data-odf-format="${escape(orderedLevel.attrs["style:num-format"] ?? "")}"`;
   // Spans on repeated cells or rows would multiply past the preview's table limits.
   if (tag === "td" && count === 1)
     for (const [name, attr, max] of [
@@ -960,6 +962,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // \fontfile encodes the font's file name instead.
   const fontCodePages = new Map<number, TextDecoder>();
   const fonts = new Map<number, TextDecoder>();
+  // Word writes its Symbol and Wingdings list bullets as bytes in a symbol font (\fcharset2).
+  const symbolFonts = new Set<number>();
   let defaultFont = 0;
   const stack: (typeof state)[] = [];
   let html = "";
@@ -1066,7 +1070,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     checkSize();
   };
   const emitByte = (value: number) => {
-    if (fallback > 0) fallback--;
+    const bullet =
+      state.listText && symbolFonts.has(state.font) && RTF_LIST_BULLETS.get(0xf000 + value);
+    if (bullet) emit(bullet);
+    else if (fallback > 0) fallback--;
     else if (!hidden()) {
       startParagraph();
       encoded[encodedLength++] = value;
@@ -1078,6 +1085,9 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // \upr pairs an ANSI group with a {\*\ud} Unicode group; find where the Unicode text starts.
   const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
   const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
+  // A MACROBUTTON field's text follows this header; (?![ \r\n]) keeps a failed match linear.
+  const macroButtonHeader =
+    /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
   const unicodeBody = (start: number) => {
     let depth = 0;
     rtfToken.lastIndex = start;
@@ -1177,6 +1187,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         if (state.fontTable) {
           fontCodePages.delete(arg);
           fonts.delete(arg);
+          symbolFonts.delete(arg);
         }
       } else if (word === "fcharset" && state.fontTable) {
         const label = (
@@ -1202,6 +1213,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         )[arg];
         if (label) fonts.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
         else if (arg === 1) fonts.delete(state.font);
+        else if (arg === 2) symbolFonts.add(state.font);
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
         const body = unicodeBody(i);
@@ -1216,6 +1228,17 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         } catch {
           // An unsupported font code page leaves the font's \fcharset in effect.
         }
+      } else if (word === "fldinst") {
+        state.skip = true;
+        // LibreOffice saves a placeholder as a MACROBUTTON field with no result; Word and LibreOffice show its text.
+        const button = macroButtonHeader.exec(source.slice(i, i + 4096));
+        const field = stack.at(-1);
+        if (button && field && !field.skip && !field.deleted && !field.hiddenText) {
+          startParagraph();
+          decodeBytes();
+          state.skip = false;
+          i += button[0].length;
+        }
       } else if (
         [
           "colortbl",
@@ -1223,7 +1246,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           "info",
           "pict",
           "object",
-          "fldinst",
           // Shape properties, and the drawing that repeats a shape for older readers.
           "sp",
           "shprslt",
@@ -1283,7 +1305,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           font: defaultFont,
         };
       else if (word === "uc") state.uc = Math.max(0, arg);
-      else if (word === "listtext") state.listText = true;
+      // WordPad and older Word versions write list markers as \pntext.
+      else if (word === "listtext" || word === "pntext") state.listText = true;
       else if (word === "u") {
         fallback = 0;
         const code = arg < 0 ? arg + 65536 : arg;

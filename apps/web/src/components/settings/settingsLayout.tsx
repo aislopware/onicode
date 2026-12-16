@@ -29,6 +29,7 @@ import { SettingsScopeGlyph, type SettingsScopeGlyphKind } from "./SettingsScope
 import { textDirection } from "../../textDirection";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useManagedPolicy } from "../../state/managedPolicy";
+import { PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE } from "~/hooks/useSettings";
 import { InfoIcon, Undo2Icon } from "~/icons";
 import { useGT, useMessages } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -37,6 +38,7 @@ import {
   type ComponentPropsWithoutRef,
   type ReactNode,
   useContext,
+  useId,
   useState,
 } from "react";
 
@@ -394,6 +396,7 @@ export function SettingsRow({
 }) {
   const gt = useGT();
   const targetRef = useSettingsSearchTarget<HTMLDivElement>(rowProps.id);
+  const titleId = useId();
   const messages = useMessages();
   const providersByEnvironment = useEnvironmentProviders();
   const {
@@ -458,6 +461,7 @@ export function SettingsRow({
     inertReason !== undefined && control ? (
       <SettingsInertControl
         reason={inertReason}
+        labelledBy={titleId}
         className="w-full @min-[32rem]/settings-row:w-auto"
       >
         {control}
@@ -667,7 +671,9 @@ export function SettingsRow({
       <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-6">
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex min-h-5 items-center gap-1.5">
-            <h3 className="min-w-0 text-ui font-medium text-foreground">{title}</h3>
+            <h3 id={titleId} className="min-w-0 text-ui font-medium text-foreground">
+              {title}
+            </h3>
             {scopeGlyphKind !== null ? (
               <SettingsScopeGlyph
                 kind={scopeGlyphKind}
@@ -739,8 +745,11 @@ export function useSettingsControlLock({
 }) {
   const gt = useGT();
   const context = useOptionalSettingsScope();
+  const m = useMessages();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryEnvironment = usePrimaryEnvironment();
+  const primarySettingsAvailable =
+    primaryEnvironment !== null && primaryEnvironment.connection.phase === "connected";
   const primaryCanWrite = useEnvironmentScope(primaryEnvironmentId, AuthSettingsWriteScope);
   const writableIds = useEnvironmentsWithScope(
     context?.connectedEnvironments ?? [],
@@ -780,7 +789,8 @@ export function useSettingsControlLock({
   const deviceReadOnly = isProjectScope && devicePreference;
   const unavailable =
     serverScoped &&
-    (!canWriteSettings || (context !== null && context.connectedEnvironments.length === 0));
+    (!canWriteSettings ||
+      !(context ? context.connectedEnvironments.length > 0 : primarySettingsAvailable));
   const lackingPermissionMessage = () => {
     const environments = context
       ? context.connectedEnvironments
@@ -799,9 +809,11 @@ export function useSettingsControlLock({
     (managedBy !== undefined
       ? gt`Managed by ${{ organization: managedBy }}.`
       : unavailable
-        ? !canWriteSettings
-          ? lackingPermissionMessage()
-          : gt`Reconnect the selected environment to change this setting.`
+        ? !(context ? context.connectedEnvironments.length > 0 : primarySettingsAvailable)
+          ? context && (context.environments.length > 0 || primarySettingsAvailable)
+            ? gt`Reconnect the selected environment to change this setting.`
+            : m(PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE)
+          : lackingPermissionMessage()
         : environmentWide
           ? gt`Environment-wide setting. Select an environment to change it.`
           : deviceReadOnly
@@ -827,10 +839,12 @@ export function useSettingsControlLock({
 /** Makes a locked settings control inert and shows why on hover and keyboard focus. */
 export function SettingsInertControl({
   reason,
+  labelledBy,
   className,
   children,
 }: {
   reason: string;
+  labelledBy?: string;
   className?: string;
   children: ReactNode;
 }) {
@@ -839,8 +853,12 @@ export function SettingsInertControl({
       render={
         <span
           tabIndex={0}
+          role="group"
+          aria-disabled="true"
+          aria-labelledby={labelledBy}
+          aria-description={reason}
           className={cn(
-            "flex items-center rounded-md outline-none focus-visible:outline-ring-inset",
+            "flex cursor-not-allowed items-center rounded-md outline-none focus-visible:outline-ring-inset",
             className,
           )}
         />

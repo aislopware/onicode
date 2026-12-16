@@ -60,7 +60,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ColdPayloadStore from "./ColdPayloadStore.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
-import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import { LIVE_STREAM_MAX_ITEMS, LiveStreamBufferError } from "./LiveStreamBudget.ts";
@@ -81,7 +80,6 @@ import {
   makeThread,
   messageUpdatedEvent,
   nodeUpdatedEvent,
-  noopEffectWorker,
   providerThreadUpdatedEvent,
   runEvent,
   TEST_PROVIDER_DRIVER,
@@ -1938,7 +1936,6 @@ describe("EventSinkV2 batching and isolation", () => {
               yield* outbox.signalCancellations(ids);
             }),
         }),
-        Effect.provideService(EffectWorker.OrchestrationEffectWorkerV2, noopEffectWorker),
       );
 
       commits = 0;
@@ -2040,11 +2037,10 @@ it.layer(layerTest)("EventSinkV2 streaming, guards, and atomicity", (it) => {
         live.map((stored) => stored.sequence),
         [completed!.sequence],
       );
-      // Both subscribers share one projected copy so the live budget measures it once.
+      // Both subscribers share one projected copy and the live budget estimates size without JSON.stringify.
       assert.strictEqual(otherLive[0], live[0]);
-      assert.lengthOf(
+      assert.isEmpty(
         stringify.mock.calls.filter(([value]) => value === live[0] || value === otherLive[0]),
-        1,
       );
       assert.isBelow(Buffer.byteLength(yield* encodeJson(live)), 4_000);
       for (const stored of [...replay, ...live]) {
