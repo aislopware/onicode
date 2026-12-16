@@ -10484,3 +10484,4 @@ a0d30cafe1	take	preserved Onicode combining-mark guard before curly apostrophe i
 e438c03ebb	take	bumped USAGE_SCAN_CACHE_VERSION=21 & Grok legacy threshold (<21) in usageScanCache; kept Onicode usage-cache.sqlite (#1135) instead of JSON .changes files
 0a5de01db1	take	preserved Onicode stoppedNoteToldAt + endedSince subagent filtering while adding stoppedPullRequestWatches
 7a547e9b70	take	omitted removed apps/mobile-nitro files; adapted WebhookDedupeDraft onto Onicode webhook schema without maxDeliveryAgeMinutes
+0c47cd2b33	take	fix(web): image preview zoom buttons wrap instead of being cut off in a narrow panel (#57720)
