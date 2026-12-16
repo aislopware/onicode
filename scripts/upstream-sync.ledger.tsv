@@ -10460,3 +10460,4 @@ c94f5c7cc2	take	perf(web): check code fence line counts without splitting source
 bdbcecefbf	take	perf(shared): count pasted code lines without splitting the fence (#57646)
 af7fbbab48	take	perf(shared): read inline file names without splitting every path segment (#57652)
 9b4114876b	take	kept PartialFilePreview import alongside countLineBreaks
+e993d85f45	take	skip scan when activeRun is null
