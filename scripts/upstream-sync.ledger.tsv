@@ -10493,3 +10493,4 @@ e438c03ebb	take	bumped USAGE_SCAN_CACHE_VERSION=21 & Grok legacy threshold (<21)
 99a0dcd319	take	fix(forgejo): a null timeline entry no longer breaks the issue read (#57735)
 1e1cb6337f	take	omitted removed apps/mobile-nitro; adapted threadTitleActions.pin into Onicode threadList.ts + classic RN ThreadHeader.tsx
 0c6aea18f0	take	fix(shared): preview PowerShell module and manifest attachments as text (#57745)
+f49c682b42	take	split pending positions into companion PluginKey so Tiptap 3.33 isInputRules state stays intact
