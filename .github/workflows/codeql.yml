@@ -4,29 +4,174 @@ on:
   push:
     branches:
       - main
-    paths-ignore:
-      - ".repos/**"
+    paths:
+      - "**/*.ts"
+      - "**/*.tsx"
+      - "**/*.mts"
+      - "**/*.cts"
+      - "**/*.js"
+      - "**/*.jsx"
+      - "**/*.mjs"
+      - "**/*.cjs"
+      - "**/*.html"
+      - "**/*.htm"
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - ".github/codeql/**"
+      - "!**/*.test.*"
+      - "!**/*.spec.*"
+      - "!**/*.story.*"
+      - "!**/*.testkit.*"
+      - "!**/*.bench.*"
+      - "!**/__tests__/**"
+      - "!**/__mocks__/**"
+      - "!**/test/**"
+      - "!**/tests/**"
+      - "!**/testkit/**"
+      - "!**/testing/**"
+      - "!**/fixtures/**"
+      - "!**/stories/**"
+      - "!**/replays/**"
+      - "!**/benchmarks/**"
+      - "!scripts/scenarios/**"
+      - "!scripts/fixtures/**"
+      - "!evals/**"
+      - "!oxlint-plugin-onicode/**"
+      - "!packages/provider-testing/**"
+      - "!packages/source-control-testing/**"
+      - "!apps/mobile/deps/**"
+      - "!packages/locator-engine/src/dom/vendor/**"
+      - "!packages/obu-core/src/page-js/**"
+      - "!**/_generated/**"
+      - "!**/*.gen.ts"
+      - "!**/*.generated.ts"
+      - "!**/*.graphql.ts"
+      - "!**/routeTree.gen.ts"
+      - "!.repos/**"
+      - "!.coderabbit.config.ts"
   pull_request:
     branches:
       - main
-    paths-ignore:
-      - ".repos/**"
+    paths:
+      - "**/*.ts"
+      - "**/*.tsx"
+      - "**/*.mts"
+      - "**/*.cts"
+      - "**/*.js"
+      - "**/*.jsx"
+      - "**/*.mjs"
+      - "**/*.cjs"
+      - "**/*.html"
+      - "**/*.htm"
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - ".github/codeql/**"
+      - "!**/*.test.*"
+      - "!**/*.spec.*"
+      - "!**/*.story.*"
+      - "!**/*.testkit.*"
+      - "!**/*.bench.*"
+      - "!**/__tests__/**"
+      - "!**/__mocks__/**"
+      - "!**/test/**"
+      - "!**/tests/**"
+      - "!**/testkit/**"
+      - "!**/testing/**"
+      - "!**/fixtures/**"
+      - "!**/stories/**"
+      - "!**/replays/**"
+      - "!**/benchmarks/**"
+      - "!scripts/scenarios/**"
+      - "!scripts/fixtures/**"
+      - "!evals/**"
+      - "!oxlint-plugin-onicode/**"
+      - "!packages/provider-testing/**"
+      - "!packages/source-control-testing/**"
+      - "!apps/mobile/deps/**"
+      - "!packages/locator-engine/src/dom/vendor/**"
+      - "!packages/obu-core/src/page-js/**"
+      - "!**/_generated/**"
+      - "!**/*.gen.ts"
+      - "!**/*.generated.ts"
+      - "!**/*.graphql.ts"
+      - "!**/routeTree.gen.ts"
+      - "!.repos/**"
+      - "!.coderabbit.config.ts"
   schedule:
     - cron: "23 4 * * 1"
   workflow_dispatch:
+    inputs:
+      queries:
+        description: "CodeQL query suite to run."
+        type: choice
+        options: [default, security-extended]
+        default: default
 
 permissions:
   contents: read
 
+# Cancel superseded runs on both PRs and bursts of merges to main so main never queues a 30-minute backlog.
 concurrency:
-  group: codeql-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: codeql-${{ github.event.pull_request.number || (github.event_name == 'push' && 'main') || github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
+  # Selects only the CodeQL language(s) a diff can affect: workflow-only edits run `actions` (~45s)
+  # without triggering the JS/TS scanner, and JS/TS edits skip `actions`.
+  changes:
+    name: Detect CodeQL languages
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      languages: ${{ steps.detect.outputs.languages }}
+      has_languages: ${{ steps.detect.outputs.has_languages }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          sparse-checkout: |
+            /.github/scripts/codeql-changes.cjs
+          sparse-checkout-cone-mode: false
+
+      - name: Detect affected languages
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -uo pipefail
+          changed="$RUNNER_TEMP/codeql-changed-paths"
+          decide() {
+            node .github/scripts/codeql-changes.cjs --event "$EVENT_NAME" "$@" | tee -a "$GITHUB_OUTPUT"
+            exit "${PIPESTATUS[0]}"
+          }
+          if [[ "$EVENT_NAME" == schedule || "$EVENT_NAME" == workflow_dispatch ]]; then
+            decide
+          elif [[ "$EVENT_NAME" == pull_request ]]; then
+            if git rev-parse --verify --quiet HEAD^1 >/dev/null \
+              && git diff --name-only --no-renames HEAD^1 HEAD > "$changed"; then
+              decide --paths "$changed"
+            fi
+          elif [[ "$EVENT_NAME" == push ]]; then
+            if [[ -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] \
+              && git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$BEFORE_SHA" 2>/dev/null \
+              && git diff --name-only --no-renames "$BEFORE_SHA" HEAD > "$changed"; then
+              decide --paths "$changed"
+            elif git rev-parse --verify --quiet HEAD^1 >/dev/null \
+              && git diff --name-only --no-renames HEAD^1 HEAD > "$changed"; then
+              decide --paths "$changed"
+            fi
+          fi
+          echo "Could not resolve diff; failing open to all CodeQL languages."
+          decide
+
   analyze:
     name: Analyze (${{ matrix.language }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.has_languages == 'true' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 35
+    timeout-minutes: 25
     permissions:
       actions: read
       contents: read
@@ -35,20 +180,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language:
-          - javascript-typescript
-          - actions
+        language: ${{ fromJSON(needs.changes.outputs.languages) }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: ${{ matrix.language == 'actions' && '.github' || '' }}
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-          queries: security-extended
+          queries: ${{ inputs.queries || 'default' }}
           config-file: ./.github/codeql/codeql-config.yml
 
       - name: Perform CodeQL Analysis

@@ -36,9 +36,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      id-token: write
     outputs:
-      runners: ${{ steps.route.outputs.runners }}
+      runners: ${{ steps.route_ios.outputs.runners }}
       build: ${{ steps.detect.outputs.build }}
       test: ${{ steps.detect.outputs.test }}
       test_packages: ${{ steps.detect.outputs.test_packages }}
@@ -68,9 +67,34 @@ jobs:
         id: detect
         uses: ./.github/actions/ci-changes
 
-      # Only the server shards: CPU-bound, and they gain most from a runner's own test cache.
-      # Stops at 6 GCE runners (2 scale-to-zero Spot VMs) and falls back to hosted ubuntu-26.04.
-      - name: Route jobs to runners
+      # Local heartbeat check only (<1s): never waits on GCE wake so Build/Test/Web/Rust start immediately.
+      - name: Route iOS runner
+        id: route_ios
+        env:
+          MAC_RUNNER_HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
+        run: node .github/scripts/route-runners.cjs --ios mobile_native_ios
+
+  # Wakes scale-to-zero GCE Spot VMs for Test Server in parallel with Lint, Build, Test, Web, and Rust
+  # instead of holding every downstream job behind GCE boot latency.
+  route_server:
+    name: Route server shards
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.test_server != 'false' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      runners: ${{ steps.route.outputs.runners }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: /.github/scripts/route-runners.cjs
+          sparse-checkout-cone-mode: false
+
+      - name: Route server shards to GCE or hosted runners
         id: route
         env:
           OFFICE_RUNNERS_TOKEN: ${{ secrets.OFFICE_RUNNERS_TOKEN }}
@@ -78,13 +102,7 @@ jobs:
           GCE_WIF_SA: ${{ vars.GCE_WIF_SA }}
           GCE_RUNNER_VMS: ${{ vars.GCE_RUNNER_VMS }}
           GCE_RUNNERS_PAUSED: ${{ vars.GCE_RUNNERS_PAUSED }}
-          MAC_RUNNER_HEARTBEAT: ${{ vars.MAC_RUNNER_HEARTBEAT }}
-          OUTPUTS: ${{ toJSON(steps.detect.outputs) }}
-        run: |
-          gate() { [[ "$(jq -r --arg k "$1" '.[$k]' <<< "$OUTPUTS")" != false ]]; }
-          jobs=()
-          gate test_server && jobs+=(test_server-{1..6})
-          node .github/scripts/route-runners.cjs "${jobs[@]}" --ios mobile_native_ios
+        run: node .github/scripts/route-runners.cjs test_server-{1..6}
 
   # Lint and the desktop build each get a runner so they run side by side.
   # Lint always runs: it formats every file, docs included, and type checks
@@ -117,19 +135,9 @@ jobs:
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
 
-      # electron's install.js (run by ensure:electron) reads this cache before it
-      # downloads from GitHub. The key changes only with the Electron version.
-      - name: Cache Electron download
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/electron
-          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
-
-      - name: Ensure Electron runtime is installed
-        run: vp run --filter @onicode/desktop ensure:electron
-
       # Files/dependencies are repo-wide; export checks cover clean workspaces only.
       # All checks below are read-only, so run them concurrently on the 4-vCPU runner.
+      # Electron's TypeScript types ship in node_modules without needing the Electron binary.
       - name: Run lint, unused-code, GraphQL, docs, and i18n checks
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -202,6 +210,8 @@ jobs:
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=!@onicode/mobile
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
@@ -305,7 +315,7 @@ jobs:
         run: |
           is_provider() {
             case "$1" in
-              @onicode/provider-*|effect-*) return 0 ;;
+              @onicode/provider-*|effect-*|@onicode/evals) return 0 ;;
               *) return 1 ;;
             esac
           }
@@ -334,7 +344,7 @@ jobs:
                 filters=(--filter @onicode/desktop --filter @onicode/oxlint-plugin-onicode --filter @onicode/scripts)
                 needs_desktop=true ;;
               providers)
-                filters=(--filter "@onicode/provider-*" --filter "effect-*") ;;
+                filters=(--filter "@onicode/provider-*" --filter "effect-*" --filter @onicode/evals) ;;
               packages)
                 filters=(
                   --filter "!@onicode/mobile"
@@ -344,6 +354,7 @@ jobs:
                   --filter "!@onicode/scripts"
                   --filter "!@onicode/provider-*"
                   --filter "!effect-*"
+                  --filter "!@onicode/evals"
                   --filter "!onicode"
                   --filter "!@onicode/monorepo"
                   --filter "!@onicode/web"
@@ -357,10 +368,17 @@ jobs:
               fi
             done
           fi
+          install_args=""
+          case "$GROUP" in
+            mobile_1|mobile_2) install_args="--filter=@onicode/monorepo --filter=@onicode/mobile..." ;;
+            client) install_args="--filter=@onicode/monorepo --filter=@onicode/client-runtime..." ;;
+            providers|packages) install_args="--filter=!@onicode/mobile --filter=!@onicode/desktop" ;;
+          esac
           mobile_shard=""
           [[ "$GROUP" == mobile_1 ]] && mobile_shard="1/2"
           [[ "$GROUP" == mobile_2 ]] && mobile_shard="2/2"
           echo "filters=${filters[*]}" | tee -a "$GITHUB_OUTPUT"
+          echo "install_args=$install_args" | tee -a "$GITHUB_OUTPUT"
           echo "needs_desktop=$needs_desktop" | tee -a "$GITHUB_OUTPUT"
           echo "mobile_shard=$mobile_shard" | tee -a "$GITHUB_OUTPUT"
 
@@ -389,6 +407,8 @@ jobs:
       - name: Setup Vite+
         if: steps.select.outputs.filters != ''
         uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: ${{ steps.select.outputs.install_args }}
 
       # electron's install.js (run by ensure:electron) reads this cache before it
       # downloads from GitHub. The key changes only with the Electron version.
@@ -475,6 +495,8 @@ jobs:
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@onicode/monorepo --filter=@onicode/web...
 
       # The browser project runs React tests in headless Chromium. Same cache key as
       # test_server, so both jobs share one downloaded browser.
@@ -558,9 +580,9 @@ jobs:
   # ~15s for `changes`: a shard the change cannot affect stops after checkout.
   test_server:
     name: Test Server ${{ matrix.shard }}
-    needs: changes
+    needs: [changes, route_server]
     if: ${{ !cancelled() && needs.changes.outputs.test_server != 'false' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runners)[format('test_server-{0}', matrix.shard)] || 'ubuntu-26.04' }}
+    runs-on: ${{ fromJSON(needs.route_server.outputs.runners)[format('test_server-{0}', matrix.shard)] || 'ubuntu-26.04' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -582,6 +604,8 @@ jobs:
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: ${{ runner.environment == 'github-hosted' && '--filter=!@onicode/mobile --filter=!@onicode/desktop' || '' }}
 
       # No Electron setup here: `onicode` (apps/server) has no Electron dependency
       # and none of its tests touch the runtime. Only the non-server `test`
@@ -664,7 +688,8 @@ jobs:
         # input, and missed the cache on the next checkout, which has none. So it is always there.
         run: |
           mkdir -p apps/server/tmp
-          vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4 \
+          vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} \
+            --concurrency ${{ runner.environment == 'self-hosted' && 5 || 4 }} \
             --weights apps/server/src/testUtils/shardWeights.json \
             --uncached apps/server/benchmarks/transferBudgetV2.integration.test.ts \
             --uncached apps/server/benchmarks/wireTransferBenchmark.integration.test.ts \
@@ -719,6 +744,21 @@ jobs:
           toolchain: stable
           components: rustfmt
 
+      - name: Restore Cargo cache
+        id: cargo_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            native/resource-monitor/target
+            native/kde-snap-shot/target
+            native/hyprland-snap-shot/target
+            native/onicode-broker/target
+          key: cargo-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/*/Cargo.lock') }}
+          restore-keys: cargo-ci-v1-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Check Rust formatting
         run: |
           for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
@@ -732,6 +772,20 @@ jobs:
             cargo test --locked --manifest-path "native/$crate/Cargo.toml"
           done
           cargo test --locked --workspace --manifest-path "native/onicode-broker/Cargo.toml"
+
+      - name: Save Cargo cache
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.cargo_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            native/resource-monitor/target
+            native/kde-snap-shot/target
+            native/hyprland-snap-shot/target
+            native/onicode-broker/target
+          key: ${{ steps.cargo_cache.outputs.cache-primary-key }}
 
   mobile_native_lint:
     name: Mobile Native Lint
@@ -903,6 +957,7 @@ jobs:
     needs:
       [
         changes,
+        route_server,
         lint,
         build,
         test,
@@ -938,7 +993,7 @@ jobs:
           # not needed, or when `mobile_native_ios` is gated to nightly/dispatch.
           # Gates are keyed by job name, except merged Build and the mobile native jobs.
           echo "$RESULTS" | jq -e --arg event "$EVENT_NAME" '.changes.outputs as $gates
-            | {build: ["build"], mobile_native_lint: ["mobile_native"], mobile_native_ios: ["mobile_native"], mobile_native_android: ["mobile_native"]} as $renamed
+            | {route_server: ["test_server"], build: ["build"], mobile_native_lint: ["mobile_native"], mobile_native_ios: ["mobile_native"], mobile_native_android: ["mobile_native"]} as $renamed
             | all(to_entries[];
                 .value.result == "success"
                 or (.value.result == "skipped"

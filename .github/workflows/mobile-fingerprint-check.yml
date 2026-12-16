@@ -7,6 +7,19 @@ name: Mobile Fingerprint Check
 # job (same OS, same pinned pnpm), so the comparison is self-consistent.
 on:
   pull_request:
+    paths:
+      - "apps/mobile/**"
+      - "packages/client-runtime/**"
+      - "packages/contracts/**"
+      - "packages/shared/**"
+      - "assets/**"
+      - "scripts/**"
+      - "patches/**"
+      - "native/apple-speech/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/mobile-fingerprint-check.yml"
 
 permissions:
   contents: read
@@ -48,6 +61,13 @@ jobs:
             echo "relevant=false" >> "$GITHUB_OUTPUT"
             echo "No native fingerprint inputs changed." >> "$GITHUB_STEP_SUMMARY"
           fi
+          dep_paths=$(git diff --no-renames --name-only "$base_sha" HEAD -- \
+            pnpm-lock.yaml pnpm-workspace.yaml patches/ apps/mobile/deps/ package.json '**/package.json')
+          if [[ -n "$dep_paths" ]]; then
+            echo "deps_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deps_changed=false" >> "$GITHUB_OUTPUT"
+          fi
 
       # setup-vp's own cache kept a 570 MB pnpm copy per pull request, which no other
       # pull request could read.
@@ -69,27 +89,36 @@ jobs:
         working-directory: apps/mobile
         run: |
           mkdir -p "$RUNNER_TEMP/fp/head" "$RUNNER_TEMP/fp/base"
-          for platform in ios android; do
-            npx expo-updates fingerprint:generate --platform "$platform" > "$RUNNER_TEMP/fp/head/$platform.json"
-          done
+          npx expo-updates fingerprint:generate --platform ios > "$RUNNER_TEMP/fp/head/ios.json" &
+          pid_ios=$!
+          npx expo-updates fingerprint:generate --platform android > "$RUNNER_TEMP/fp/head/android.json" &
+          pid_android=$!
+          wait "$pid_ios"
+          wait "$pid_android"
 
       - name: Fingerprint base
         if: steps.changes.outputs.relevant == 'true'
         env:
           BASE_SHA: ${{ steps.changes.outputs.base_sha }}
+          DEPS_CHANGED: ${{ steps.changes.outputs.deps_changed }}
         run: |
-          git checkout --quiet "$BASE_SHA"
-          # Re-sync node_modules to the base commit's lockfile before
-          # fingerprinting — a dep-changing PR must not fingerprint the base
-          # against head's installed packages.
-          pnpm install --filter=@onicode/mobile...
-          cd apps/mobile
-          for platform in ios android; do
-            npx expo-updates fingerprint:generate --platform "$platform" > "$RUNNER_TEMP/fp/base/$platform.json"
-          done
+          repo_root="$PWD"
           # The runner reads the setup action again from the checkout when the job ends,
           # and fails if the base commit's copy has other steps.
-          git checkout --quiet "$GITHUB_SHA"
+          trap 'git -C "$repo_root" checkout --quiet "$GITHUB_SHA"' EXIT
+          git checkout --quiet "$BASE_SHA"
+          # Re-sync node_modules to the base commit's lockfile only when dependency
+          # manifests, lockfile, patches, or vendored deps changed between base and head.
+          if [[ "$DEPS_CHANGED" == "true" ]]; then
+            pnpm install --filter=@onicode/mobile...
+          fi
+          cd apps/mobile
+          npx expo-updates fingerprint:generate --platform ios > "$RUNNER_TEMP/fp/base/ios.json" &
+          pid_ios=$!
+          npx expo-updates fingerprint:generate --platform android > "$RUNNER_TEMP/fp/base/android.json" &
+          pid_android=$!
+          wait "$pid_ios"
+          wait "$pid_android"
 
       - id: compare
         name: Compare fingerprints

@@ -28,37 +28,37 @@ jobs:
         include:
           - target: bun-darwin-arm64
             triple: aarch64-apple-darwin
-            os: macos-15
+            os: xcode-27
             ext: ""
             smoke: true
           - target: bun-darwin-x64
             triple: x86_64-apple-darwin
-            os: macos-15
+            os: xcode-27
             ext: ""
             smoke: false
           - target: bun-linux-x64
             triple: x86_64-unknown-linux-gnu
-            os: ubuntu-24.04
+            os: ubuntu-26.04
             ext: ""
             smoke: true
           - target: bun-linux-x64-baseline
             triple: x86_64-unknown-linux-gnu-baseline
-            os: ubuntu-24.04
+            os: ubuntu-26.04
             ext: ""
             smoke: false
           - target: bun-linux-x64-musl
             triple: x86_64-unknown-linux-musl
-            os: ubuntu-24.04
+            os: ubuntu-26.04
             ext: ""
             smoke: false
           - target: bun-linux-arm64
             triple: aarch64-unknown-linux-gnu
-            os: ubuntu-24.04
+            os: ubuntu-26.04
             ext: ""
             smoke: false
           - target: bun-windows-x64
             triple: x86_64-pc-windows-msvc
-            os: ubuntu-24.04
+            os: ubuntu-26.04
             ext: ".exe"
             smoke: false
     runs-on: ${{ matrix.os }}
@@ -145,7 +145,7 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: [build]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: write
