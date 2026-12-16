@@ -10541,3 +10541,4 @@ d090ef318b	take	omitted removed client-runtime work-log/threadFeed.ts; preserved
 838689bddb	take	--note Adapted web perf selectors: kept issuePreviewsEnabled, useComposerThreadDraftMeta/Prompt, waitForThreadShell/waitingOpen, PR#1188 capability-free serverBrowser/commandOutputStreaming checks
 26de3a00fe	take	fix(opencode): single-file OpenCode 2 patches report their edit operation (#57877)
 adc1c95697	take	perf(shared): replay only rows with standalone carriage returns (#57839)
+bd709b3f55	take	fix(server): local MCP sign-in links opened on another computer say where to open them (#57756)
