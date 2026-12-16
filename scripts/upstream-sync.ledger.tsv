@@ -10276,3 +10276,4 @@ fe80ae4e53	take	fix(web): keep HTML checkboxes from toggling Markdown tasks (#57
 3d457a2c03	take	fix(web): the chat no longer jumps width when the right panel opens or closes (#57215)
 4ba15e7477	take	adapted: desktop has no web-surface useSoftwareKeyboardOpen hook; made hasSoftwareKeyboard optional in composer-logic.ts
 88cc565aed	take	adapted: preserved useStepThread beat.model + threadFamilies fallback via useStepThreadModel with fine-grained useQuietThreadShellSelector
+a45382b280	take	adapted: kept onicode.minimapSystemAudio, Onicode plist usage strings, placed docs under Motion
