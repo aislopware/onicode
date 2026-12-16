@@ -10477,3 +10477,4 @@ e909ce8c45	take	omitted removed apps/mobile-nitro CommandPalette; preserved Onic
 a0d30cafe1	take	preserved Onicode combining-mark guard before curly apostrophe in FILE_PATH_PATTERN
 9ab56bd00b	take	perf(web): avoid parsing the draft twice when restoring the cursor (#57704)
 90ababb1d2	take	adapted list-marker skipping into shared restoreMarkdownLinkRuns + pastedHtmlTextRuns for web and mobile
+72735c174e	take	perf(shared): keep plain exclamations on the fast thread search path (#57703)
