@@ -16979,5 +16979,6 @@
     "Skills, Plugins, MCP-Server und Workflows, die in den letzten 24 Stunden von ",
     ["machine"],
     " erstellt wurden, zurücksetzen."
-  ]
+  ],
+  "929573e3cfc82ae9": "Es kann immer nur ein Modell gleichzeitig heruntergeladen oder geändert werden. Warten Sie, bis der aktuelle Vorgang abgeschlossen ist, und versuchen Sie es dann erneut."
 }

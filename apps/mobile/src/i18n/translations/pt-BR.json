@@ -16952,5 +16952,6 @@
     "Reverter skills, plugins, servidores MCP e fluxos de trabalho criados por ",
     ["machine"],
     " nas últimas 24 horas."
-  ]
+  ],
+  "929573e3cfc82ae9": "Só é possível baixar ou alterar um modelo por vez. Aguarde a conclusão do atual e tente novamente."
 }

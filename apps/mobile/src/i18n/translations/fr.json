@@ -17012,5 +17012,6 @@
     "Annuler les skills, plugins, serveurs MCP et workflows créés par ",
     ["machine"],
     " au cours des dernières 24 heures."
-  ]
+  ],
+  "929573e3cfc82ae9": "Un seul modèle peut être téléchargé ou modifié à la fois. Attendez la fin de l’opération en cours, puis réessayez."
 }

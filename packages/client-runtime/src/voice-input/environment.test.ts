@@ -18,8 +18,10 @@ import {
 } from "../connection/model.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import {
+  downloadSpeechSynthesisModel,
   finishOpenRouterSignIn,
   installEnvironmentSpeechModel,
+  isSpeechModelBusyError,
   startSpeechSynthesis,
   transcribeCloudPcm,
   transcribeEnvironmentPcm,
@@ -215,6 +217,36 @@ describe("transcribeCloudPcm", () => {
       yield* Deferred.await(started);
       yield* TestClock.adjust("130 seconds");
       expect((yield* Fiber.join(shortFiber))._tag).toBe("RemoteEnvironmentAuthTimeoutError");
+    }),
+  );
+});
+
+describe("isSpeechModelBusyError", () => {
+  it.effect.each([
+    { reason: "speech_busy", busy: true },
+    { reason: "invalid_command", busy: false },
+  ])("is $busy when a model download is refused with $reason", ({ reason, busy }) =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        downloadSpeechSynthesisModel(SPEECH_PREPARED, "kokoro").pipe(
+          Effect.provide(
+            RpcHttp.layerRemoteHttpClient(() =>
+              Promise.resolve(
+                Response.json(
+                  {
+                    _tag: "EnvironmentRequestInvalidError",
+                    code: "invalid_request",
+                    reason,
+                    traceId: "trace-1",
+                  },
+                  { status: 400 },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(isSpeechModelBusyError(error)).toBe(busy);
     }),
   );
 });
