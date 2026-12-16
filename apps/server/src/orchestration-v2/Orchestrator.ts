@@ -15,7 +15,7 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@onicode/shared/orchestrationV2ThreadError";
-import { sameThreadGroup, threadIssueKeysEqual } from "@onicode/contracts";
+import { isListedThreadLineage, sameThreadGroup, threadIssueKeysEqual } from "@onicode/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@onicode/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -6359,9 +6359,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       thread.settledAt === null &&
       (thread.snoozedUntil == null || DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now))
     ) {
+      // Only listed members count: older subagents still carry their parent's group, and
+      // nothing snoozes them, a side chat or a workflow step.
       const members = (yield* projectionStore
         .getShellSnapshot({ location: "active", unsettledOnly: true, groupId: command.group.id })
-        .pipe(mapDispatchError(command))).threads;
+        .pipe(mapDispatchError(command))).threads.filter((member) =>
+        isListedThreadLineage(member.lineage),
+      );
       const nowMs = DateTime.toEpochMillis(now);
       // As the client shows it: a wait marked for the user after the snooze wakes the member.
       const asleep = (member: (typeof members)[number]) =>
@@ -6438,7 +6442,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? { ...thread.limitRecovery, autoResume: false, snooze: false }
               : thread.limitRecovery,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
-            unsettledAt: null,
+            // A settled group origin keeps anchoring its group by its reopen time, unless a later
+            // drag placed it instead: then the reopen time would lift the group above that drop.
+            unsettledAt: thread.activeOrderKey == null ? (thread.unsettledAt ?? null) : null,
             pinnedAt: null,
             pinOrderKey: null,
             activeOrderKey: null,
@@ -13750,7 +13756,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
     const { subagents } = yield* projectionStore
-      .getThreadRecords(command.parentThreadId, ["subagents"])
+      .getThreadRecords(command.parentThreadId, ["subagents"], { subagentIds: [command.taskId] })
       .pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),

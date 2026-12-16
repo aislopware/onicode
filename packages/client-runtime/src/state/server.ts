@@ -8,6 +8,7 @@ import {
 import { agentMcpServerOffPatch } from "../mcpServers.ts";
 import {
   type EnvironmentId,
+  type ProjectId,
   type ProviderInstanceId,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
@@ -974,13 +975,13 @@ function applyServerLifecycleEvent(
   }
 }
 
-export function resolveServerWelcomeState(
+function resolveServerWelcomeState(
   state: EnvironmentServerWelcomeState,
 ): ServerLifecycleWelcomePayload | null {
   return state.currentSession === state.welcomeSession ? state.welcome : null;
 }
 
-export const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLifecycleState.make")(
+const makeEnvironmentServerWelcomeState = Effect.fn("EnvironmentServerLifecycleState.make")(
   function* () {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const initialSession = Option.getOrNull(yield* SubscriptionRef.get(supervisor.session));
@@ -1771,6 +1772,16 @@ export function createServerEnvironmentAtoms<R, E>(
       };
     }).pipe(Atom.withEquality(sameData)),
   );
+  /** A project's own servers on top: an agent can add or remove one while Settings shows them. */
+  const projectMcpGatewayInputs = Atom.family((key: string) => {
+    const [environmentId, projectId] = JSON.parse(key) as [EnvironmentId, ProjectId];
+    return Atom.make((get) => ({
+      environment: get(mcpGatewayInputs(environmentId)),
+      mcpServers:
+        get(settingsValueAtom(environmentId))?.projectSettingsOverrides[projectId]?.mcpServers ??
+        null,
+    })).pipe(Atom.withEquality(sameData));
+  });
   // Only which servers sit at which addresses, and sign-ins, change an icon; other settings don't.
   const mcpServerIconInputs = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -2066,11 +2077,14 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.toolsList,
       refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
     }),
-    /** The environment's MCP servers as the Labs gateway sees them, sign-in state included. */
+    /** The environment's MCP servers, or a project's own, as the Labs gateway sees them. */
     mcpGatewayServers: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:mcp-gateway-servers",
       tag: WS_METHODS.mcpGatewayServers,
-      refreshTrigger: ({ environmentId }) => mcpGatewayInputs(environmentId),
+      refreshTrigger: ({ environmentId, input }) =>
+        input.projectId === undefined
+          ? mcpGatewayInputs(environmentId)
+          : projectMcpGatewayInputs(JSON.stringify([environmentId, input.projectId])),
     }),
     /**
      * Each server's icon by name, fetched once per environment and shared by every transcript row

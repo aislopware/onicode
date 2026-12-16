@@ -26213,5 +26213,10 @@
   ],
   "fff45771ca161794": "Skill skills.sh Agent Anweisungen SKILL.md aktivieren deaktivieren Schalter Projekt claude codex",
   "fff4e0dabbb7668d": "Neuer Thread in Gruppe",
-  "fffe0c4762768026": "Alle zurücksetzen"
+  "fffe0c4762768026": "Alle zurücksetzen",
+  "1ed037385c0ab77b": "Server dieses Projekts",
+  "c05d6d0dace18dc4": "Nur Agenten, die in diesem Projekt arbeiten, erhalten diese.",
+  "a9a28873cfcc18bd": "Diese Server gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
+  "2c61b7165fa9c4bb": "Nutzt die hier gesetzten Header. Jeder Agent in diesem Projekt erhält ihn.",
+  "c81395b5770debd2": "Braucht keine Anmeldung. Jeder Agent in diesem Projekt erhält ihn."
 }

@@ -26027,5 +26027,10 @@
   ],
   "fff45771ca161794": "skill skills.sh agent instruktioner SKILL.md aktivera inaktivera brytare projekt claude codex",
   "fff4e0dabbb7668d": "Ny tråd i gruppen",
-  "fffe0c4762768026": "Återställ alla"
+  "fffe0c4762768026": "Återställ alla",
+  "1ed037385c0ab77b": "Det här projektets servrar",
+  "c05d6d0dace18dc4": "Bara agenter som arbetar i det här projektet får dem.",
+  "a9a28873cfcc18bd": "De här servrarna gäller hela miljön. Välj Alla projekt för att ändra dem.",
+  "2c61b7165fa9c4bb": "Använder rubrikerna som anges här. Alla agenter i det här projektet får den.",
+  "c81395b5770debd2": "Behöver ingen inloggning. Alla agenter i det här projektet får den."
 }

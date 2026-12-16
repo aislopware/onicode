@@ -199,7 +199,7 @@ const shellTitle = (shell: EnvironmentThreadShell | null) => shell?.title ?? nul
 /** Null without a shell; re-renders only when the title changes, not on each streaming tick. */
 export function useThreadShellTitle(ref: ScopedThreadRef | null): string | null {
   return useAtomValue(
-    ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.threadShellAtom(ref),
+    ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
     shellTitle,
   );
 }

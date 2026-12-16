@@ -56,6 +56,17 @@ To paste on desktop, use `Cmd+V` on macOS, `Ctrl+V` on Windows, and `Ctrl+Shift+
 On iPhone and iPad, long-press the terminal to paste or to choose Select Text.
 Select Text shows the visible output, where you can copy text or tap a link.
 
+## Links that open a browser
+
+When a command in a terminal on a Linux host opens a web page, such as `gh auth login --web` or a dev server's `--open`:
+
+- **Desktop app on that host**: the page follows **Open links in** (**Settings → Browser**), which picks your default browser (the default) or a new tab in the thread's built-in browser.
+- **Other hosts**, such as a server started with `onicode` on a headless or remote machine: the page opens as a new tab in the thread's built-in browser, so you see it on desktop and mobile.
+
+Pages that aren't `http` or `https`, such as local files, open in the host's default browser. Onicode also prints the URL in the terminal, unless the command hides that output, so you can open it yourself if no page appears.
+
+A `BROWSER` you set is kept, even an empty one. You can set it in your shell profile, in the environment that launches Onicode, or in a provider instance's environment. If a provider instance removes `BROWSER`, it stays removed. Not available on Windows or macOS, or when the Onicode data folder path has spaces or quotes. There, commands open pages as before.
+
 ## fish
 
 Onicode starts fish with `no-query-term`, avoiding startup waits for terminal

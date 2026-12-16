@@ -25873,5 +25873,10 @@
   ],
   "fff45771ca161794": "skill skills.sh agent instructions SKILL.md enable disable switch project claude codex",
   "fff4e0dabbb7668d": "New thread in group",
-  "fffe0c4762768026": "Reset all"
+  "fffe0c4762768026": "Reset all",
+  "1ed037385c0ab77b": "This project's servers",
+  "c05d6d0dace18dc4": "Only agents working in this project get these.",
+  "a9a28873cfcc18bd": "These servers apply to the whole environment. Select All projects to change them.",
+  "2c61b7165fa9c4bb": "Uses the headers set here. Every agent in this project gets it.",
+  "c81395b5770debd2": "Needs no sign-in. Every agent in this project gets it."
 }

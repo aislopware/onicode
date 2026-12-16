@@ -22,6 +22,7 @@ import * as CodeModeGrants from "@onicode/provider-core/server/CodeModeGrants";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as FileSystem from "effect/FileSystem";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
@@ -515,13 +516,16 @@ const make = Effect.gen(function* () {
     ref: PullRequestRef,
     input: { readonly expectedHeadSha: string },
   ) {
-    const stack = yield* pullRequests
-      .stack(ref, { bypassCache: true })
-      .pipe(Effect.mapError(forgeFailure));
+    const read = pullRequests.stack(ref, { bypassCache: true }).pipe(Effect.mapError(forgeFailure));
+    let stack = yield* read;
+    if (stack === null) {
+      const linked = yield* pullRequests.linkStack(ref).pipe(Effect.mapError(forgeFailure));
+      if (linked !== null) stack = yield* read;
+    }
     const end = stack?.layers.findIndex((layer) => layer.number === ref.number) ?? -1;
     if (stack === null || end === -1)
       return yield* new PullRequestForgeError({
-        detail: `PR #${ref.number} is not in a stack this host can merge. Merge it without stack.`,
+        detail: `PR #${ref.number} has no open PR below it to stack with, or this host has no native stacks. Merge it without stack.`,
       });
     const expectedStackHeads: Array<{ readonly number: number; readonly headSha: string }> = [];
     for (const layer of stack.layers.slice(0, end + 1)) {
@@ -1356,7 +1360,23 @@ const make = Effect.gen(function* () {
           }
           const target = yield* resolveTarget({ url: created.url }, project);
           yield* linkToThread(thread, target);
+          // Best effort: the PR is open either way, and a plain chain still merges layer by layer.
+          const stacked =
+            input.stack === false
+              ? null
+              : yield* pullRequests
+                  .linkStack({
+                    projectId: project.id,
+                    host: target.host,
+                    repository: target.repository,
+                    number: target.number,
+                  })
+                  .pipe(Effect.result);
+          const stack = stacked !== null && Result.isSuccess(stacked) ? stacked.success : null;
           const notes = [
+            ...(stacked !== null && Result.isFailure(stacked)
+              ? [`It is open, but not in a native stack: ${stacked.failure.message}`]
+              : []),
             ...(hooksSkipped ? [PUSH_HOOKS_SKIPPED] : []),
             ...(created.labelsAdded === false ? [LABELS_NOT_ADDED] : []),
             ...(created.notDrafted === undefined
@@ -1369,6 +1389,15 @@ const make = Effect.gen(function* () {
             ...identityOf(target),
             headBranch: created.headBranch,
             created: created.status === "created",
+            ...(stack === null
+              ? {}
+              : {
+                  stack: {
+                    number: stack.number,
+                    url: stack.url,
+                    numbers: stack.layers.map((layer) => layer.number),
+                  },
+                }),
             ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
             ...(thread.lineage.relationshipToParent === "subagent"
               ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
@@ -1519,7 +1548,11 @@ const make = Effect.gen(function* () {
     pull_request_merge: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const { thread, target, ref } = yield* locate(input);
-        const stack = input.stack === true ? yield* stackMergeScope(ref, input) : undefined;
+        // A host whose plain merge lands the layers below takes no stack scope.
+        const stack =
+          input.stack === true && !(yield* pullRequests.mergeLandsStack(ref))
+            ? yield* stackMergeScope(ref, input)
+            : undefined;
         const mergeAction = pullRequests
           .runAction({
             ...ref,

@@ -2888,6 +2888,8 @@ it.effect("a watch started from a client is seeded from a fresh CI read, not the
             } as unknown as PullRequestSummary),
           batchesReads: unusedWatchMethod,
           stack: unusedWatchMethod,
+          mergeLandsStack: unusedWatchMethod,
+          linkStack: unusedWatchMethod,
           subscribeMerges: unusedWatchEffect,
           subscribeStateChanges: unusedWatchEffect,
           reportState: unusedWatchMethod,

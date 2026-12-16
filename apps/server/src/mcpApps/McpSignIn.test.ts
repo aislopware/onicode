@@ -503,7 +503,7 @@ const toolsHarness = (
 it.effect("lists the environment's servers without a secret", () =>
   Effect.gen(function* () {
     const service = yield* toolsHarness().signIn;
-    const listed = yield* service.gatewayServers;
+    const listed = yield* service.gatewayServers({});
     assert.deepStrictEqual(listed, {
       enabled: true,
       servers: [
@@ -555,9 +555,9 @@ it.effect("lists the environment's servers without a secret", () =>
         },
       },
     }).signIn;
-    const viaCodeMode = yield* codeMode.gatewayServers.pipe(
-      Effect.provideService(HostProcess.Environment, {}),
-    );
+    const viaCodeMode = yield* codeMode
+      .gatewayServers({})
+      .pipe(Effect.provideService(HostProcess.Environment, {}));
     assert.isTrue(viaCodeMode.enabled);
     assert.deepStrictEqual(
       viaCodeMode.servers.map((server) => [
@@ -584,11 +584,11 @@ it.effect("signs a server in and out from Settings, and only while Onicode can s
     const logs = { server: McpServerName.make("logs") };
     yield* service.gatewaySignInStart(logs);
     yield* service.gatewaySignInComplete({ ...logs, callbackUrl });
-    const signedIn = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
+    const signedIn = (yield* service.gatewayServers({})).servers.find((s) => s.name === "logs");
     assert.strictEqual(signedIn?.signIn, "signed-in");
 
     yield* service.gatewaySignOut(logs);
-    const signedOut = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
+    const signedOut = (yield* service.gatewayServers({})).servers.find((s) => s.name === "logs");
     assert.strictEqual(signedOut?.signIn, "signed-out");
     // Code mode reconnects that server after the sign-in and the sign-out.
     assert.deepStrictEqual(calls.codeModeChanged, ["logs", "logs"]);
@@ -609,7 +609,7 @@ it.effect("signs a switched-off server out, and says when signing out fails", ()
     const old = { server: McpServerName.make("old") };
     assert.include((yield* Effect.flip(service.gatewaySignInStart(old))).detail, "can't sign");
     yield* service.gatewaySignOut(old);
-    const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "old");
+    const listed = (yield* service.gatewayServers({})).servers.find((s) => s.name === "old");
     assert.notStrictEqual(listed?.signIn, "signed-in");
 
     const failing = yield* toolsHarness({ signOutFails: true }).signIn;
@@ -646,7 +646,7 @@ it.effect("asks an agent's thread to sign in to a server it adds, and forgets on
     assert.deepStrictEqual(calls.codeModeChanged, ["added", "added"]);
     // Added back, it starts signed out: no grant outlives its server.
     yield* service.saveServer({ threadId: undefined, name, config: added });
-    const readded = (yield* service.gatewayServers).servers.find((s) => s.name === "added");
+    const readded = (yield* service.gatewayServers({})).servers.find((s) => s.name === "added");
     assert.strictEqual(readded?.signIn, "signed-out");
   }),
 );
@@ -665,12 +665,65 @@ it.effect("lists a server's saved address, never one its variables expanded", ()
         },
       },
     }).signIn;
-    const listed = yield* service.gatewayServers.pipe(
-      Effect.provideService(HostProcess.Environment, { ONICODE_TEST_MCP_KEY: "key-secret" }),
-    );
+    const listed = yield* service
+      .gatewayServers({})
+      .pipe(Effect.provideService(HostProcess.Environment, { ONICODE_TEST_MCP_KEY: "key-secret" }));
     const keyed = listed.servers.find((server) => server.name === "keyed");
     assert.strictEqual(keyed?.summary, "https://keyed.example/mcp?key=${ONICODE_TEST_MCP_KEY}");
     assert.notInclude(JSON.stringify(listed), "key-secret");
+  }),
+);
+
+it.effect("lists a project's own servers and signs one in and out from Settings", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project-a");
+    const { signIn: serviceEffect } = toolsHarness({
+      projectSettingsOverrides: {
+        [projectId]: {
+          mcpServers: {
+            // Its own server under a name the environment also uses, and a switch on another.
+            logs: {
+              enabled: true,
+              transport: { type: "http", url: "https://project.example/mcp", headers: [] },
+            },
+            docs: { enabled: false },
+          },
+        },
+      },
+    });
+    const service = yield* serviceEffect;
+    assert.deepStrictEqual(yield* service.gatewayServers({ projectId }), {
+      enabled: true,
+      servers: [
+        {
+          name: "logs",
+          summary: "https://project.example/mcp",
+          signIn: "signed-out",
+          usedThroughCodeMode: true,
+        },
+      ],
+      projectId,
+    });
+
+    const own = { server: McpServerName.make("logs"), projectId };
+    const signIn = (scope: { readonly projectId?: ProjectId }) =>
+      service
+        .gatewayServers(scope)
+        .pipe(Effect.map(({ servers }) => servers.find((s) => s.name === "logs")?.signIn));
+    yield* service.gatewaySignInStart(own);
+    yield* service.gatewaySignInComplete({ ...own, callbackUrl });
+    assert.strictEqual(yield* signIn({ projectId }), "signed-in");
+    // The environment's server of that name is another server, with its own sign-in.
+    assert.strictEqual(yield* signIn({}), "signed-out");
+    yield* service.gatewaySignOut(own);
+    assert.strictEqual(yield* signIn({ projectId }), "signed-out");
+
+    // A switch on the environment's server is not a server of the project's to sign in.
+    const inherited = { server: McpServerName.make("docs"), projectId };
+    assert.include(
+      (yield* Effect.flip(service.gatewaySignInStart(inherited))).detail,
+      "this project's servers",
+    );
   }),
 );
 
@@ -690,7 +743,7 @@ it.effect("removing a project server signs out only its unshared address", () =>
     yield* service.gatewaySignOut({ server: McpServerName.make("old"), removingFrom: project });
     yield* service.gatewaySignOut({ server: McpServerName.make("old"), removingFrom: null });
     assert.strictEqual(
-      (yield* service.gatewayServers).servers.find((s) => s.name === "old")?.signIn,
+      (yield* service.gatewayServers({})).servers.find((s) => s.name === "old")?.signIn,
       "signed-in",
     );
     yield* service.gatewaySignOut({ server: McpServerName.make("private"), removingFrom: project });
@@ -716,7 +769,7 @@ it.effect("keeps a sign-in a project's own server at the same address still uses
     yield* service.saveServer({ threadId: undefined, name, config: null });
     // Added back, the environment's server finds the project's grant still there.
     yield* service.saveServer({ threadId: undefined, name, config: shared });
-    const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "shared");
+    const listed = (yield* service.gatewayServers({})).servers.find((s) => s.name === "shared");
     assert.strictEqual(listed?.signIn, "signed-in");
   }),
 );
@@ -746,7 +799,7 @@ it.effect(
         yield* service.gatewaySignInComplete({ server: name, callbackUrl });
         yield* service.saveServer({ threadId: undefined, name, config: null });
         yield* service.saveServer({ threadId: undefined, name, config: shared });
-        const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "shared");
+        const listed = (yield* service.gatewayServers({})).servers.find((s) => s.name === "shared");
         assert.strictEqual(listed?.signIn, "signed-in");
       }).pipe(Effect.provideService(HostProcess.Environment, { ONICODE_TEST_SHARED_URL: url }));
     }),
@@ -769,7 +822,7 @@ it.effect("keeps the sign-in when a server's address is saved as the variable na
           transport: { type: "http", url: "${ONICODE_TEST_NAMED_URL}", headers: [] },
         },
       });
-      const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "named");
+      const listed = (yield* service.gatewayServers({})).servers.find((s) => s.name === "named");
       assert.strictEqual(listed?.signIn, "signed-in");
     }).pipe(Effect.provideService(HostProcess.Environment, { ONICODE_TEST_NAMED_URL: url }));
   }),
@@ -798,7 +851,7 @@ it.effect("signs out a grant a project's server at the same address can't use", 
     yield* service.gatewaySignInComplete({ server: name, callbackUrl });
     yield* service.saveServer({ threadId: undefined, name, config: null });
     yield* service.saveServer({ threadId: undefined, name, config: shared });
-    const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "shared");
+    const listed = (yield* service.gatewayServers({})).servers.find((s) => s.name === "shared");
     assert.strictEqual(listed?.signIn, "signed-out");
   }),
 );
@@ -834,7 +887,9 @@ it.effect("saves a project's own server, keeping a grant another scope's server 
       config: null,
     });
     assert.deepStrictEqual(calls.signedOut, ["own"]);
-    const environment = (yield* service.gatewayServers).servers.find((s) => s.name === "shared");
+    const environment = (yield* service.gatewayServers({})).servers.find(
+      (s) => s.name === "shared",
+    );
     assert.strictEqual(environment?.signIn, "signed-in");
 
     // A server the project adds asks its thread for a sign-in.
@@ -1021,4 +1076,81 @@ it.effect(
       ]);
       assert.deepStrictEqual(remaining, [[otherInstance, "settings", false]]);
     }).pipe(Effect.provide(harness({ codeMode: true }).layer)),
+);
+
+it.effect(
+  "clears only the matching project's startup failures when signing in to a project MCP server from Settings",
+  () =>
+    Effect.gen(function* () {
+      const signIn = yield* McpSignIn.McpSignIn;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const server = McpServerName.make("logs");
+      const projectA = ProjectId.make("project-a");
+      const projectB = ProjectId.make("project-b");
+      const threadProjectB = ThreadId.make("thread-project-b");
+      const threadEnv = ThreadId.make("thread-env");
+      const serverConfig = {
+        name: server,
+        transport: { type: "http" as const, url: "https://logs.example/mcp", headers: [] },
+      };
+
+      const registerSession = (targetThreadId: ThreadId, projectId?: ProjectId) =>
+        sessions.set({
+          environmentId: EnvironmentId.make("env"),
+          threadId: targetThreadId,
+          providerSessionId: `session-${targetThreadId}`,
+          providerInstanceId: claude,
+          endpoint: "http://127.0.0.1/mcp",
+          authorizationHeader: "Bearer token",
+          browserToolsAvailable: false,
+          ...(projectId === undefined
+            ? {}
+            : { mcpProject: { id: projectId, servers: new Set([server]) } }),
+          tools: { servers: [serverConfig], disabledSkills: [], fingerprint: targetThreadId },
+        });
+
+      yield* registerSession(threadId, projectA);
+      yield* registerSession(threadProjectB, projectB);
+      yield* registerSession(threadEnv);
+
+      yield* sessions.reportStartup(threadId, claude, server, {
+        canDisable: false,
+        signIn: { threadId, providerThreadId },
+      });
+      yield* sessions.reportStartup(threadProjectB, claude, server, {
+        canDisable: false,
+        signIn: { threadId: threadProjectB, providerThreadId: ProviderThreadId.make("pt-b") },
+      });
+      yield* sessions.reportStartup(threadEnv, claude, server, {
+        canDisable: false,
+        signIn: { threadId: threadEnv, providerThreadId: ProviderThreadId.make("pt-env") },
+      });
+
+      yield* signIn.gatewaySignInStart({ server, projectId: projectA });
+      yield* signIn.gatewaySignInComplete({ server, projectId: projectA, callbackUrl });
+
+      const remaining = (yield* sessions.startupFailures).map((entry) => [
+        entry.definedBy,
+        entry.projectId,
+      ]);
+      assert.deepStrictEqual(remaining, [
+        ["project", projectB],
+        ["settings", null],
+      ]);
+    }).pipe(
+      Effect.provide(
+        toolsHarness({
+          projectSettingsOverrides: {
+            [ProjectId.make("project-a")]: {
+              mcpServers: {
+                logs: {
+                  enabled: true,
+                  transport: { type: "http", url: "https://project-a.example/mcp", headers: [] },
+                },
+              },
+            },
+          },
+        }).layer,
+      ),
+    ),
 );

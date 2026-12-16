@@ -2,6 +2,7 @@ import {
   type McpGatewayServerInput,
   type McpGatewaySignOutInput,
   type McpGatewayServers,
+  type McpGatewayServersInput,
   type McpServerIcons as McpServerIconsResult,
   type McpGatewaySignInCompleteInput,
   type McpGatewaySignInStartResult,
@@ -81,11 +82,16 @@ export class McpSignIn extends Context.Service<
     readonly complete: (
       input: ProviderMcpSignInCompleteInput,
     ) => Effect.Effect<ProviderMcpSignInCompleteResult, ProviderMcpSignInError>;
-    /** The environment's servers as code mode reaches them, for Settings → Tools. No secrets. */
-    readonly gatewayServers: Effect.Effect<McpGatewayServers, ServerSettingsError>;
+    /**
+     * The environment's servers as code mode reaches them, or one project's own, for
+     * Settings → Tools. No secrets.
+     */
+    readonly gatewayServers: (
+      input: McpGatewayServersInput,
+    ) => Effect.Effect<McpGatewayServers, ServerSettingsError>;
     /** Each server's icon, without the status checks `gatewayServers` makes. */
     readonly serverIcons: Effect.Effect<McpServerIconsResult, ServerSettingsError>;
-    /** Onicode's own sign-in to one of the environment's servers, outside any thread. */
+    /** Onicode's own sign-in to one of the environment's servers or a project's own, outside any thread. */
     readonly gatewaySignInStart: (
       input: McpGatewayServerInput,
     ) => Effect.Effect<McpGatewaySignInStartResult, ProviderMcpSignInError>;
@@ -148,10 +154,15 @@ const make = Effect.gen(function* () {
         readonly owner: "onicode" | "agent";
         readonly instanceId?: ProviderInstanceId;
       },
+      projectId?: ProjectId,
     ) {
       if (target === undefined) {
         yield* mcpSessions.clearStartupFailures(
-          (entry) => entry.name === server && entry.definedBy === "settings",
+          (entry) =>
+            entry.name === server &&
+            (projectId !== undefined
+              ? entry.definedBy === "project" && entry.projectId === projectId
+              : entry.definedBy === "settings"),
         );
       } else {
         const session = yield* mcpSessions.read(target.threadId);
@@ -347,8 +358,13 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  /** The environment's own servers, from current settings with secrets materialized. */
-  const environmentServers = Effect.gen(function* () {
+  /**
+   * The environment's own servers, or one project's own, from current settings with secrets
+   * materialized. A project's switch on an inherited server is not a server of its own.
+   */
+  const configuredServers = Effect.fn("McpSignIn.configuredServers")(function* (
+    projectId: ProjectId | undefined,
+  ) {
     const none = {
       enabled: false,
       servers: [] as const,
@@ -365,10 +381,14 @@ const make = Effect.gen(function* () {
     );
     // Every configured server, switched off ones included, so a sign-in they hold can go.
     const switchedOn = new Set(
-      resolveAgentTools(current, null).servers.map((server) => server.name),
+      resolveAgentTools(current, projectId ?? null).servers.map((server) => server.name),
     );
-    const saved = Object.entries(current.mcpServers)
-      .map(([name, config]) => ({ name, transport: config.transport }))
+    const own =
+      projectId === undefined
+        ? current.mcpServers
+        : (current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
+    const saved = Object.entries(own)
+      .flatMap(([name, { transport }]) => (transport === undefined ? [] : [{ name, transport }]))
       .toSorted((left, right) => left.name.localeCompare(right.name));
     const { servers, leftOut } = yield* expansion(saved);
     // Summaries come from the saved config: an expanded one can hold a variable's secret value.
@@ -387,9 +407,16 @@ const make = Effect.gen(function* () {
       summaries,
     };
   });
-  const serversFor = (server: string) =>
-    environmentServers.pipe(
+  const serversFor = ({ server, projectId }: McpGatewayServerInput) =>
+    configuredServers(projectId).pipe(
       Effect.mapError(() => fail(server, "Couldn't read this environment's settings.")),
+    );
+  const notConfigured = ({ server, projectId }: McpGatewayServerInput) =>
+    fail(
+      server,
+      projectId === undefined
+        ? `${server} isn't one of this environment's servers.`
+        : `${server} isn't one of this project's servers.`,
     );
 
   const unavailableReason = (switchedOn: ReadonlySet<string>, server: ResolvedMcpServer) =>
@@ -431,7 +458,7 @@ const make = Effect.gen(function* () {
   });
 
   const serverIcons = Effect.gen(function* () {
-    const { servers } = yield* environmentServers;
+    const { servers } = yield* configuredServers(undefined);
     const found = yield* Effect.forEach(
       servers,
       (server) =>
@@ -448,9 +475,11 @@ const make = Effect.gen(function* () {
     return { icons: Object.fromEntries(found.flat()) };
   }).pipe(Effect.withSpan("McpSignIn.serverIcons"));
 
-  const gatewayServers = Effect.gen(function* () {
+  const gatewayServers = Effect.fn("McpSignIn.gatewayServers")(function* ({
+    projectId,
+  }: McpGatewayServersInput) {
     const { enabled, servers, switchedOn, usedThroughCodeMode, summaries } =
-      yield* environmentServers;
+      yield* configuredServers(projectId);
     const listed = yield* Effect.forEach(
       servers,
       (server) =>
@@ -498,15 +527,17 @@ const make = Effect.gen(function* () {
         }),
       { concurrency: 4 },
     );
-    return { enabled, servers: listed };
-  }).pipe(Effect.withSpan("McpSignIn.gatewayServers"));
+    return { enabled, servers: listed, ...(projectId === undefined ? {} : { projectId }) };
+  });
 
   /** A server Onicode may sign in to for code mode right now. */
-  const gatewayServer = Effect.fn("McpSignIn.gatewayServer")(function* (name: string) {
-    const { servers, switchedOn } = yield* serversFor(name);
+  const gatewayServer = Effect.fn("McpSignIn.gatewayServer")(function* (
+    input: McpGatewayServerInput,
+  ) {
+    const name = input.server;
+    const { servers, switchedOn } = yield* serversFor(input);
     const server = servers.find((candidate) => candidate.name === name);
-    if (server === undefined)
-      return yield* fail(name, `${name} isn't one of this environment's servers.`);
+    if (server === undefined) return yield* notConfigured(input);
     const unavailable = unavailableReason(switchedOn, server);
     if (unavailable !== undefined || Option.isNone(oauth)) {
       return yield* fail(name, `Onicode can't sign ${name} in.`);
@@ -517,7 +548,7 @@ const make = Effect.gen(function* () {
   const gatewaySignInStart = Effect.fn("McpSignIn.gatewaySignInStart")(function* (
     input: McpGatewayServerInput,
   ) {
-    const { server, oauth: client } = yield* gatewayServer(input.server);
+    const { server, oauth: client } = yield* gatewayServer(input);
     const { authorizationUrl } = yield* client
       .start(server)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
@@ -527,11 +558,11 @@ const make = Effect.gen(function* () {
   const gatewaySignInComplete = Effect.fn("McpSignIn.gatewaySignInComplete")(function* (
     input: McpGatewaySignInCompleteInput,
   ) {
-    const { server, oauth: client } = yield* gatewayServer(input.server);
+    const { server, oauth: client } = yield* gatewayServer(input);
     yield* client
       .complete(server, input.callbackUrl)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-    yield* signedIn(input.server);
+    yield* signedIn(input.server, undefined, input.projectId);
     yield* codeModeServerChanged(input.server);
     return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
   });
@@ -586,12 +617,13 @@ const make = Effect.gen(function* () {
       Effect.mapError(() => fail(input.server, "Couldn't read this environment's settings.")),
     );
     const { server: name, removingFrom } = input;
+    const projectId = removingFrom === undefined ? input.projectId : removingFrom;
     const current =
       removingFrom === undefined ? withPluginServers(raw, yield* readPluginSessionTools) : raw;
     const ownServers =
-      removingFrom == null
+      projectId == null
         ? current.mcpServers
-        : (current.projectSettingsOverrides[removingFrom]?.mcpServers ?? {});
+        : (current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
     const transport = Object.hasOwn(ownServers, name) ? ownServers[name]?.transport : undefined;
     if (!transport) return yield* fail(name, `${name} isn't configured here.`);
     if (
