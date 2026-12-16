@@ -298,20 +298,30 @@ const unsetEnvKey = (
   };
 };
 
+const ceilingSeparator = (platform: NodeJS.Platform): string => (platform === "win32" ? ";" : ":");
+
+const validCeiling = (baseDir: Option.Option<string>, platform: NodeJS.Platform): string | null =>
+  Option.isSome(baseDir) && !baseDir.value.includes(ceilingSeparator(platform))
+    ? baseDir.value
+    : null;
+
 const gitEnv = (
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
   baseDir: Option.Option<string>,
-): NodeJS.ProcessEnv => ({
-  ...unsetInheritedRepositoryEnv(env, platform),
-  // Failures are read by English patterns; LC_ALL overrides LC_MESSAGES, and without LANGUAGE=C
-  // Git follows the system language.
-  ...unsetEnvKey(env, "LC_ALL", platform),
-  LANGUAGE: "C",
-  LC_MESSAGES: "C",
-  ...explicitBareRepositoryEnv(env, platform),
-  ...(Option.isSome(baseDir) ? ceilingDirectoriesEnv(env, baseDir.value, platform) : {}),
-});
+): NodeJS.ProcessEnv => {
+  const ceiling = validCeiling(baseDir, platform);
+  return {
+    ...unsetInheritedRepositoryEnv(env, platform),
+    // Failures are read by English patterns; LC_ALL overrides LC_MESSAGES, and without LANGUAGE=C
+    // Git follows the system language.
+    ...unsetEnvKey(env, "LC_ALL", platform),
+    LANGUAGE: "C",
+    LC_MESSAGES: "C",
+    ...explicitBareRepositoryEnv(env, platform),
+    ...(ceiling !== null ? ceilingDirectoriesEnv(env, ceiling, platform) : {}),
+  };
+};
 
 const isNotWorkTreeStderr = (stderr: string): boolean =>
   /not a git repository|must be run in a work tree|cannot use bare repository|safe\.bareRepository/i.test(
@@ -557,15 +567,13 @@ const notRepositoryFingerprint = Effect.fnUntraced(function* (
   const resolvedCwd = yield* fileSystem
     .realPath(cwd)
     .pipe(Effect.orElseSucceed(() => path.resolve(cwd)));
-  const ceilingSeparator = platform === "win32" ? ";" : ":";
+  const ceiling = validCeiling(baseDir, platform);
   const candidateCeiling =
-    Option.isSome(baseDir) && !baseDir.value.includes(ceilingSeparator)
-      ? yield* fileSystem
-          .realPath(baseDir.value)
-          .pipe(Effect.orElseSucceed(() => path.resolve(baseDir.value)))
+    ceiling !== null
+      ? yield* fileSystem.realPath(ceiling).pipe(Effect.orElseSucceed(() => path.resolve(ceiling)))
       : null;
   const resolvedCeiling =
-    candidateCeiling !== null && !candidateCeiling.includes(ceilingSeparator)
+    candidateCeiling !== null && !candidateCeiling.includes(ceilingSeparator(platform))
       ? candidateCeiling
       : null;
   const cwdKind = yield* fileSystem.stat(resolvedCwd).pipe(
