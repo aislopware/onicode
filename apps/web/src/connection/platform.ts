@@ -503,6 +503,7 @@ const loadSecondaryConnectionRegistration = Effect.fn(
     credential: entry.bootstrapToken,
     scopes: AuthStandardClientScopes,
     clientMetadata: currentClientMetadata(),
+    ...(descriptor.minClientVersion === undefined ? { omitClientVersionHeader: true } : {}),
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
   // Desktop operations need the pool backend id to reach the owning instance; RPC uses the environment id.
   const connectionId = desktopLocalConnectionId(entry.id);

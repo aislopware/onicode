@@ -59,8 +59,13 @@ export const bootstrapRemoteBearerSession = Effect.fn(
   readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
   readonly clientMetadata?: AuthClientPresentationMetadata;
   readonly timeoutMs?: number;
+  readonly omitClientVersionHeader?: boolean;
 }) {
-  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const client = yield* makeEnvironmentHttpApiGroupClient(
+    input.httpBaseUrl,
+    "auth",
+    input.omitClientVersionHeader ? { omitClientVersionHeader: true } : undefined,
+  );
   const clientVersion = yield* ClientAppVersion;
   const tailnet = typeof input.credential !== "string";
   return yield* executeEnvironmentHttpRequest(
@@ -89,6 +94,7 @@ export const exchangeProfileSessionVoucher = Effect.fn(
   readonly httpBaseUrl: string;
   readonly payload: ProfileSyncVouchExchangeInput;
   readonly timeoutMs?: number;
+  readonly omitClientVersionHeader?: boolean;
 }) {
   if (!isEncryptedVoucherOrigin(input.httpBaseUrl)) {
     return yield* new RemoteEnvironmentAuthVoucherRejectedError({
@@ -97,12 +103,15 @@ export const exchangeProfileSessionVoucher = Effect.fn(
     });
   }
   const httpClient = yield* HttpClient.HttpClient;
-  const clientVersion = yield* ClientAppVersion;
+  const clientVersion = input.omitClientVersionHeader === true ? null : yield* ClientAppVersion;
   const requestUrl = environmentEndpointUrl(input.httpBaseUrl, "/api/profile-sync/vouch-exchange");
-  const request = HttpClientRequest.post(requestUrl).pipe(
-    HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, clientVersion),
+  const baseRequest = HttpClientRequest.post(requestUrl).pipe(
     HttpClientRequest.bodyJsonUnsafe(input.payload),
   );
+  const request =
+    clientVersion === null
+      ? baseRequest
+      : HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, clientVersion)(baseRequest);
   return yield* executeEnvironmentHttpRequest(
     requestUrl,
     input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
@@ -195,8 +204,13 @@ export const issueRemoteWebSocketTicket = Effect.fn(
   readonly bearerToken: string;
   readonly use: AuthWebSocketTicketUse;
   readonly timeoutMs?: number;
+  readonly omitClientVersionHeader?: boolean;
 }) {
-  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const client = yield* makeEnvironmentHttpApiGroupClient(
+    input.httpBaseUrl,
+    "auth",
+    input.omitClientVersionHeader ? { omitClientVersionHeader: true } : undefined,
+  );
   const headers = { authorization: `Bearer ${input.bearerToken}` };
   return yield* executeEnvironmentHttpRequest(
     environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(input.use)),
@@ -222,12 +236,14 @@ export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
   readonly bearerToken: string;
   readonly use?: "rpc" | "update";
   readonly timeoutMs?: number;
+  readonly omitClientVersionHeader?: boolean;
 }) {
   const issued = yield* issueRemoteWebSocketTicket({
     httpBaseUrl: input.httpBaseUrl,
     bearerToken: input.bearerToken,
     use: input.use ?? "rpc",
     ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+    ...(input.omitClientVersionHeader ? { omitClientVersionHeader: true } : {}),
   });
 
   const url = rpcSocketUrl(input.wsBaseUrl);
