@@ -188,12 +188,17 @@ it.effect("list --json lists every pull request linked to a thread, not the 5-en
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-thread-list-prs-" });
+    const statePath = path.join(baseDir, "userdata", "server-runtime.json");
+    yield* acquireOwnedServer(statePath);
     yield* persistServerRuntimeState({
-      path: path.join(baseDir, "userdata", "server-runtime.json"),
-      state: yield* makePersistedServerRuntimeState({
-        config: { host: "127.0.0.1", dev: false },
-        port: 3_773,
-      }),
+      path: statePath,
+      state: {
+        ...(yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", dev: false },
+          port: 3_773,
+        })),
+        ownerId: "test-owner",
+      },
     });
     const projectId = ProjectId.make("project-1");
     const numbers = [1, 2, 3, 4, 5, 6, 7, 8];
