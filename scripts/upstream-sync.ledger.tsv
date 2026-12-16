@@ -10255,3 +10255,4 @@ ffbbc5dfdd	take	fix(client-runtime): prompt suggestion returns after Edit from h
 55a61b78bd	take	adapted to Onicode: placed projectMcpServerConfigs in packages/client-runtime/src/mcpServers.ts, kept withPluginServers/usedThroughCodeMode/Object.hasOwn/dismissedSignIns/RepositoryMcpServerRows, updated ServerLifecycle.story.ts and 11 i18n locales
 9e5c3877e1	take	fix(shared): preview schema and data files with missing or generic MIME types (#57131)
 517f1588df	take	fix(devices): stop kills a device hub that ignores SIGTERM (#57142)
+f85d80f8ae	take	fix(web): a short error banner keeps its dismiss button on the same line (#57136)
