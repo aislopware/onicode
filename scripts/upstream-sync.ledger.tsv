@@ -10381,3 +10381,4 @@ a8993f9e38	take	fix(opencode): keep diffs and line counts for OpenCode 2 edits (
 409f766e9c	take	fix(web): keep escaped pipes in inline code from shifting copied table columns (#57463)
 d7689aad05	take	perf(server): partition recovery projection rows once by section (#57427)
 d38f7ac52a	take	clean port (generated ACP/Codex protocol docstrings mention telemetry)
+a2f2761bed	take	placed status tests in split GitVcsDriverCore.statusAndWorktrees.test.ts
