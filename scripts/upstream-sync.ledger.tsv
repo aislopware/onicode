@@ -10251,3 +10251,4 @@ ffbbc5dfdd	take	fix(client-runtime): prompt suggestion returns after Edit from h
 0975217a61	take	placed new diagnostic suffix test alongside Onicode ENOTDIR test
 4ae7decdb0	take	fix(web): triple-clicking a paragraph no longer copies the empty block after it (#57126)
 4ce7afa14a	take	fix(desktop): Ctrl+M no longer minimizes the window on Windows and Linux (#57129)
+3b689a02f9	take	kept Onicode useServerConfig and panel-tab-label classes in RightPanelTabs.tsx
