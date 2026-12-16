@@ -10239,3 +10239,4 @@ b0300e44e9	take	fix(shared): preview Tcl, awk, sed, ksh, csh and CoffeeScript fi
 e8980ca5c1	take	perf(server): automatic worktree cleanup no longer realpaths every file before removal (#57088)
 f15e4fb533	take	fix(web,mobile): ./ file chips open files a delegate wrote in its worktree (#57069)
 34198f8d8e	take	kept Onicode \p{M}* lookbehind alongside java extension
+e783df705d	take	kept Onicode's useThreadShellTitle hook (already avoids non-title re-renders in TimelineWorkEntryRow and thread-work-log) and upgraded useThreadShellTitle itself to subscribe to quietThreadShellAtom
