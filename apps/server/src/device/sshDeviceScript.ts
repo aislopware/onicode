@@ -48,6 +48,33 @@ if (!owner || owner === '.' || owner === '..' || owner.includes('/') || owner.in
   throw Error('Invalid device host owner: ' + owner);
 }
 const state = path.join(hostsRoot, owner);
+// Open with O_NOFOLLOW | O_DIRECTORY on POSIX so symlink validation and fchmod act on one inode.
+const openNoFollowDir = (target) =>
+  fs.openSync(target, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_DIRECTORY);
+const tightenDirectory = (target) => {
+  if (process.platform === 'win32') {
+    const info = fs.lstatSync(target);
+    if (!info.isDirectory()) throw Error('Expected a device state directory: ' + target);
+    return;
+  }
+  let fd;
+  try {
+    fd = openNoFollowDir(target);
+  } catch (error) {
+    if (error.code === 'ELOOP' || error.code === 'ENOTDIR') {
+      throw Error('Expected a device state directory: ' + target);
+    }
+    throw error;
+  }
+  try {
+    const info = fs.fstatSync(fd);
+    if ((info.mode & 0o777) !== 0o700) {
+      fs.fchmodSync(fd, 0o700);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+};
 // agent-device checks every ancestor. mkdir mode leaves existing directories unchanged.
 const ensureDeviceDirectory = (directory) => {
   const resolved = path.resolve(directory);
@@ -55,29 +82,35 @@ const ensureDeviceDirectory = (directory) => {
     throw Error('Invalid device state path: ' + directory);
   }
   if (process.platform !== 'win32') {
+    let baseFd;
     try {
-      const baseInfo = fs.lstatSync(base);
-      // Symlinked ~/.onicode (e.g. NFS homes) is intentionally allowed and left untouched.
-      if (baseInfo.isDirectory() && (baseInfo.mode & 0o022) !== 0) {
-        try {
-          fs.chmodSync(base, (baseInfo.mode & 0o777) & ~0o022);
-        } catch (error) {
-          if (error.code !== 'EPERM' && error.code !== 'EACCES') throw error;
-        }
-      }
+      // Symlinked ~/.onicode (e.g. NFS homes) fails with ELOOP/ENOTDIR and is left untouched.
+      baseFd = openNoFollowDir(base);
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (error.code !== 'ENOENT' && error.code !== 'ELOOP' && error.code !== 'ENOTDIR' && error.code !== 'EPERM' && error.code !== 'EACCES') {
+        throw error;
+      }
+    }
+    if (baseFd !== undefined) {
+      try {
+        const baseInfo = fs.fstatSync(baseFd);
+        if ((baseInfo.mode & 0o022) !== 0) {
+          try {
+            fs.fchmodSync(baseFd, (baseInfo.mode & 0o777) & ~0o022);
+          } catch (error) {
+            if (error.code !== 'EPERM' && error.code !== 'EACCES') throw error;
+          }
+        }
+      } finally {
+        fs.closeSync(baseFd);
+      }
     }
   }
   let current = base;
   for (const part of path.relative(base, resolved).split(path.sep)) {
     current = path.join(current, part);
     fs.mkdirSync(current, { recursive: true, mode: 0o700 });
-    const info = fs.lstatSync(current);
-    if (!info.isDirectory()) throw Error('Expected a device state directory: ' + current);
-    if (process.platform !== 'win32' && (info.mode & 0o777) !== 0o700) {
-      fs.chmodSync(current, 0o700);
-    }
+    tightenDirectory(current);
   }
 };
 const run = (command, args, options = {}) => spawnSync(command, args, { encoding: 'utf8', timeout: 30000, ...options });
@@ -160,9 +193,25 @@ async function install(name, version, entry) {
   const dir = path.join(root, 'tools', name + '@' + version);
   const file = path.join(dir, 'node_modules', name, entry);
   const complete = () => {
+    if (process.platform === 'win32') {
+      try {
+        if (!fs.lstatSync(dir).isDirectory()) return false;
+      } catch {
+        return false;
+      }
+      return (
+        fs.existsSync(file) &&
+        fs.existsSync(path.join(dir, '.install-complete')) &&
+        fs.readFileSync(path.join(dir, '.install-complete'), 'utf8').trim() === version
+      );
+    }
+    let fd;
     try {
-      const info = fs.lstatSync(dir);
-      if (!info.isDirectory()) return false;
+      fd = openNoFollowDir(dir);
+    } catch {
+      return false;
+    }
+    try {
       if (
         !fs.existsSync(file) ||
         !fs.existsSync(path.join(dir, '.install-complete')) ||
@@ -170,12 +219,15 @@ async function install(name, version, entry) {
       ) {
         return false;
       }
-      if (process.platform !== 'win32' && (info.mode & 0o777) !== 0o700) {
-        fs.chmodSync(dir, 0o700);
+      const info = fs.fstatSync(fd);
+      if ((info.mode & 0o777) !== 0o700) {
+        fs.fchmodSync(fd, 0o700);
       }
       return true;
     } catch {
       return false;
+    } finally {
+      fs.closeSync(fd);
     }
   };
   ensureDeviceDirectory(path.dirname(dir));
