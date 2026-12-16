@@ -18,7 +18,7 @@ const parser = unified().use(remarkParse).use(remarkGfm).use(remarkCodexDirectiv
 const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
 
 // Already ends a sentence, allowing closing quotes or brackets after the punctuation.
-const SENTENCE_END = /[.!?؟۔।॥…:;。！？：；]["'”’)\]]*$/u;
+const SENTENCE_END = /[.!?؟۔।॥…:;。！？：；]["'”’)\]）」』]*$/u;
 const SPACE = /\s/;
 // Words split at spaces and after a Chinese or Japanese sentence end, which no space follows.
 const WORD = /[^\s。！？]*[。！？]+["'”’）」』]?|[^\s。！？]+/gu;
