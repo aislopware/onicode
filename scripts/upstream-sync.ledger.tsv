@@ -10069,3 +10069,4 @@ b99374db6e	skip	--reason Nitro Android APK nightly release CI and upstream asset
 47471613f3	take	fix(shared): backslash file links with a line open the right file (#57004)
 a492ac959f	take	perf(web): narrow ChatView server config subscription to environmentById (#56974)
 d9867937a2	take	preserve settleSteer, awaitLatestRunCapture, Stream.filter in ThreadManagementService and caseExpect in evals/mcp-tool-use/run.ts
+d823d327ae	take	perf(server): fast-path ASCII literal and extension rules in IgnorePatterns (#57021)
