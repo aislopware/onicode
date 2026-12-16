@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   EnvironmentId,
+  ProfileId,
   ProfileMemberId,
   type ProfileSyncMemberSummary,
   type ProfileSyncStatus,
@@ -17,6 +18,7 @@ import {
   isMemberReachable,
   machineOverrideMatchesServerSettingKey,
   memberTransportDisplayKind,
+  resolveMemberAlwaysOnState,
   selectProfileGatewayEnvironmentId,
 } from "./profileSyncHealth.ts";
 
@@ -302,5 +304,112 @@ describe("profileSyncHealth", () => {
     expect(isEncryptedVoucherOrigin("http://100.64.0.10:3773")).toBe(false);
     expect(isEncryptedVoucherOrigin("https://user:pass@remote.ts.net")).toBe(false);
     expect(isEncryptedVoucherOrigin("https://127.0.0.1:8443")).toBe(false);
+  });
+
+  it("resolves Always-on toggle target, identity match, authoritative peer state, and optimistic fallback", () => {
+    const profileA = ProfileId.make("prof-a");
+    const profileB = ProfileId.make("prof-b");
+    const selfEnvId = EnvironmentId.make("env-self");
+    const peerEnvId = EnvironmentId.make("env-peer");
+    const peerMemberId = ProfileMemberId.make("mem-peer");
+    const otherMemberId = ProfileMemberId.make("mem-rejoined");
+    const peer = makeMember({
+      memberId: peerMemberId,
+      environmentId: peerEnvId,
+      alwaysOn: true,
+      isSelf: false,
+    });
+    const peerStatusMatch = {
+      enabled: true,
+      profileId: profileA,
+      profileName: "Personal",
+      memberId: peerMemberId,
+      replicaId: null,
+      clockState: "ok",
+      memberCount: 2,
+      connectedPeerCount: 1,
+      pendingApprovalCount: 0,
+      attentionCount: 0,
+      tombstoneCount: 0,
+      blobBytes: 0,
+      relay: null,
+      lastReconciledAt: null,
+    } satisfies ProfileSyncStatus;
+
+    // Connected peer with matching status prefers its own self-record alwaysOn over lagging host copy.
+    const fromPeerSelf = resolveMemberAlwaysOnState({
+      activeEnvironmentId: selfEnvId,
+      activeProfileId: profileA,
+      member: peer,
+      connectedEnvironmentIds: new Set([selfEnvId, peerEnvId]),
+      peerStatusByEnvironmentId: new Map([[peerEnvId, peerStatusMatch]]),
+      selfAlwaysOnByMemberId: new Map([[peerMemberId, false]]),
+    });
+    expect(fromPeerSelf).toEqual({
+      targetEnvironmentId: peerEnvId,
+      targetConnected: true,
+      memberIdentityMismatch: false,
+      authoritativeAlwaysOn: false,
+      effectiveAlwaysOn: false,
+    });
+
+    // Optimistic override applies while authoritative state still equals previousValue, then yields.
+    const token = Symbol("toggle");
+    const whileLagging = resolveMemberAlwaysOnState({
+      activeEnvironmentId: selfEnvId,
+      activeProfileId: profileA,
+      member: peer,
+      connectedEnvironmentIds: new Set([selfEnvId, peerEnvId]),
+      peerStatusByEnvironmentId: new Map([[peerEnvId, peerStatusMatch]]),
+      pendingOverride: { value: false, previousValue: true, token },
+    });
+    expect(whileLagging.effectiveAlwaysOn).toBe(false);
+
+    const onceConverged = resolveMemberAlwaysOnState({
+      activeEnvironmentId: selfEnvId,
+      activeProfileId: profileA,
+      member: { ...peer, alwaysOn: false },
+      connectedEnvironmentIds: new Set([selfEnvId, peerEnvId]),
+      peerStatusByEnvironmentId: new Map([[peerEnvId, peerStatusMatch]]),
+      pendingOverride: { value: false, previousValue: true, token },
+    });
+    expect(onceConverged.effectiveAlwaysOn).toBe(false);
+
+    // Mismatched memberId or profileId disables toggling and ignores mismatched peer self state.
+    const mismatchedMember = resolveMemberAlwaysOnState({
+      activeEnvironmentId: selfEnvId,
+      activeProfileId: profileA,
+      member: peer,
+      connectedEnvironmentIds: new Set([selfEnvId, peerEnvId]),
+      peerStatusByEnvironmentId: new Map([
+        [peerEnvId, { ...peerStatusMatch, memberId: otherMemberId }],
+      ]),
+      selfAlwaysOnByMemberId: new Map([[peerMemberId, false]]),
+    });
+    expect(mismatchedMember.targetConnected).toBe(false);
+    expect(mismatchedMember.memberIdentityMismatch).toBe(true);
+    expect(mismatchedMember.authoritativeAlwaysOn).toBe(true);
+
+    const mismatchedProfile = resolveMemberAlwaysOnState({
+      activeEnvironmentId: selfEnvId,
+      activeProfileId: profileA,
+      member: peer,
+      connectedEnvironmentIds: new Set([selfEnvId, peerEnvId]),
+      peerStatusByEnvironmentId: new Map([
+        [peerEnvId, { ...peerStatusMatch, profileId: profileB }],
+      ]),
+    });
+    expect(mismatchedProfile.targetConnected).toBe(false);
+    expect(mismatchedProfile.memberIdentityMismatch).toBe(true);
+
+    // Disconnected peer cannot be toggled.
+    const disconnected = resolveMemberAlwaysOnState({
+      activeEnvironmentId: selfEnvId,
+      activeProfileId: profileA,
+      member: peer,
+      connectedEnvironmentIds: new Set([selfEnvId]),
+    });
+    expect(disconnected.targetConnected).toBe(false);
+    expect(disconnected.memberIdentityMismatch).toBe(false);
   });
 });

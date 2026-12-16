@@ -8,6 +8,8 @@ import {
   humanizeMachineOverrideKey,
   isMemberReachable,
   memberTransportDisplayKind,
+  resolveMemberAlwaysOnState,
+  type PendingAlwaysOnOverride,
 } from "@onicode/client-runtime/state/profileSyncHealth";
 import {
   isAtomCommandInterrupted,
@@ -26,7 +28,7 @@ import {
 import { useNavigation } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -44,7 +46,11 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useProjects } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
-import { profileSyncEnvironment, profileSyncStatusesAtom } from "../../state/profileSync";
+import {
+  profileSyncEnvironment,
+  profileSyncMembersListAtom,
+  profileSyncStatusesAtom,
+} from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
@@ -238,6 +244,7 @@ function EnvironmentSyncSection(props: {
   const otherCapable = allConnected.filter((entry) => entry.environmentId !== environmentId);
   const otherCapableKey = environmentIdsKey(otherCapable.map((entry) => entry.environmentId));
   const otherStatuses = useAtomValue(profileSyncStatusesAtom(otherCapableKey));
+  const otherMembersResults = useAtomValue(profileSyncMembersListAtom(otherCapableKey));
   const admitterPermitted = useEnvironmentsWithScope(otherCapable, PROFILE_ADMIN_SCOPES);
   const alwaysOnPermitted = useEnvironmentsWithScope(allConnected, AuthSettingsWriteScope);
 
@@ -314,7 +321,9 @@ function EnvironmentSyncSection(props: {
   });
 
   const [profileNameDraft, setProfileNameDraft] = useState("");
-  const [alwaysOnDraft, setAlwaysOnDraft] = useState(false);
+  const [alwaysOnDraft, setAlwaysOnDraft] = useState(
+    () => environment.serverConfig.environment.alwaysOn === true,
+  );
   const reachabilityClockBucket = useSyncExternalStore(
     subscribeReachabilityClock,
     getReachabilityClockBucket,
@@ -323,11 +332,21 @@ function EnvironmentSyncSection(props: {
   const reachabilityNowMs = reachabilityClockBucket * REACHABILITY_TICK_MS;
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [optimisticAlwaysOnByMember, setOptimisticAlwaysOnByMember] = useState<
-    ReadonlyMap<
-      ProfileMemberId,
-      { readonly value: boolean; readonly previousValue: boolean; readonly token: symbol }
-    >
+    ReadonlyMap<ProfileMemberId, PendingAlwaysOnOverride>
   >(() => new Map());
+  const optimisticAlwaysOnTimersRef = useRef<Map<ProfileMemberId, ReturnType<typeof setTimeout>>>(
+    new Map(),
+  );
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- clears pending optimistic always-on fallback timers on unmount
+  useEffect(() => {
+    const timers = optimisticAlwaysOnTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
   const [joinProgress, setJoinProgress] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -625,7 +644,11 @@ function EnvironmentSyncSection(props: {
     }
   };
 
-  const handleToggleAlwaysOn = async (member: ProfileSyncMemberSummary, alwaysOn: boolean) => {
+  const handleToggleAlwaysOn = async (
+    member: ProfileSyncMemberSummary,
+    alwaysOn: boolean,
+    authoritativeAlwaysOn: boolean,
+  ) => {
     const targetEnvId = member.isSelf ? environmentId : member.environmentId;
     const allowed = member.isSelf ? canSetAlwaysOn : alwaysOnPermitted.has(targetEnvId);
     if (!allowed || busyAction !== null) return;
@@ -638,28 +661,33 @@ function EnvironmentSyncSection(props: {
     });
     setBusyAction(null);
     if (result._tag === "Success") {
-      if (targetEnvId === environmentId) {
+      if (result.value.memberId !== member.memberId) {
         membersQuery.refresh();
-      } else if (canReconcile) {
-        const token = Symbol("alwaysOn");
-        setOptimisticAlwaysOnByMember((prev) => {
-          const next = new Map(prev);
-          if (result.value.alwaysOn === member.alwaysOn) {
-            next.delete(member.memberId);
-          } else {
-            next.set(member.memberId, {
-              value: result.value.alwaysOn,
-              previousValue: member.alwaysOn,
-              token,
-            });
-          }
-          return next;
-        });
-        void reconcileCmd({
-          environmentId,
-          input: { memberId: member.memberId, force: false },
-        }).finally(() => {
-          membersQuery.refresh();
+        setError(gt`This machine's sync membership changed. Refresh and try again.`);
+        return;
+      }
+      const existingTimer = optimisticAlwaysOnTimersRef.current.get(member.memberId);
+      if (existingTimer !== undefined) {
+        clearTimeout(existingTimer);
+        optimisticAlwaysOnTimersRef.current.delete(member.memberId);
+      }
+      const token = Symbol("alwaysOn");
+      setOptimisticAlwaysOnByMember((prev) => {
+        const next = new Map(prev);
+        if (result.value.alwaysOn === authoritativeAlwaysOn) {
+          next.delete(member.memberId);
+        } else {
+          next.set(member.memberId, {
+            value: result.value.alwaysOn,
+            previousValue: authoritativeAlwaysOn,
+            token,
+          });
+        }
+        return next;
+      });
+      if (result.value.alwaysOn !== authoritativeAlwaysOn) {
+        const timer = setTimeout(() => {
+          optimisticAlwaysOnTimersRef.current.delete(member.memberId);
           setOptimisticAlwaysOnByMember((prev) => {
             const pending = prev.get(member.memberId);
             if (pending === undefined || pending.token !== token) return prev;
@@ -667,6 +695,17 @@ function EnvironmentSyncSection(props: {
             next.delete(member.memberId);
             return next;
           });
+        }, 30_000);
+        optimisticAlwaysOnTimersRef.current.set(member.memberId, timer);
+      }
+      if (targetEnvId === environmentId) {
+        membersQuery.refresh();
+      } else if (canReconcile) {
+        void reconcileCmd({
+          environmentId,
+          input: { memberId: member.memberId, force: false },
+        }).finally(() => {
+          membersQuery.refresh();
         });
       } else {
         membersQuery.refresh();
@@ -863,6 +902,24 @@ function EnvironmentSyncSection(props: {
   const selfMember = members.find((member) => member.isSelf) ?? null;
   const connectedEnvironmentIds = new Set(allConnected.map((target) => target.environmentId));
   const connectedEnvById = new Map(allConnected.map((target) => [target.environmentId, target]));
+  const peerStatusByEnvironment = new Map<EnvironmentId, ProfileSyncStatus>();
+  const selfAlwaysOnByMemberId = new Map<ProfileMemberId, boolean>();
+  for (let index = 0; index < otherCapable.length; index += 1) {
+    const otherTarget = otherCapable[index]!;
+    const statusResult = otherStatuses[index];
+    const peerStatus = statusResult ? AsyncResult.getOrElse(statusResult, () => null) : null;
+    if (peerStatus !== null) {
+      peerStatusByEnvironment.set(otherTarget.environmentId, peerStatus);
+    }
+    const membersResult = otherMembersResults[index];
+    const peerMembers = membersResult
+      ? AsyncResult.getOrElse(membersResult, () => null)?.members
+      : undefined;
+    const peerSelf = peerMembers?.find((entry) => entry.isSelf);
+    if (peerSelf !== undefined) {
+      selfAlwaysOnByMemberId.set(peerSelf.memberId, peerSelf.alwaysOn);
+    }
+  }
   const relayEnabled = status.relay?.enabled === true && status.relayUsable !== false;
   const syncHealth = deriveProfileSyncHealth(
     status,
@@ -1137,20 +1194,26 @@ function EnvironmentSyncSection(props: {
           </Text>
         ) : (
           members.map((member, index) => {
-            const targetEnvId = member.isSelf ? environmentId : member.environmentId;
-            const targetConnected = member.isSelf || connectedEnvironmentIds.has(targetEnvId);
+            const resolvedAlwaysOn = resolveMemberAlwaysOnState({
+              activeEnvironmentId: environmentId,
+              activeProfileId: status.profileId,
+              member,
+              connectedEnvironmentIds,
+              peerStatusByEnvironmentId: peerStatusByEnvironment,
+              selfAlwaysOnByMemberId,
+              pendingOverride: optimisticAlwaysOnByMember.get(member.memberId),
+            });
+            const targetEnvId = resolvedAlwaysOn.targetEnvironmentId;
+            const targetConnected = resolvedAlwaysOn.targetConnected;
             const targetEnv = connectedEnvById.get(targetEnvId);
             const targetSyncPolicyDenial = member.isSelf
-              ? status.policyDeniedReason
+              ? (status.policyDeniedReason ??
+                managedCapabilityDenial(environment.serverConfig.managedPolicy, "profileSync"))
               : managedCapabilityDenial(targetEnv?.serverConfig.managedPolicy, "profileSync");
             const canToggleAlwaysOnForMember = member.isSelf
               ? canSetAlwaysOn
               : alwaysOnPermitted.has(targetEnvId);
-            const pendingAlwaysOn = optimisticAlwaysOnByMember.get(member.memberId);
-            const effectiveAlwaysOn =
-              pendingAlwaysOn !== undefined && member.alwaysOn === pendingAlwaysOn.previousValue
-                ? pendingAlwaysOn.value
-                : member.alwaysOn;
+            const effectiveAlwaysOn = resolvedAlwaysOn.effectiveAlwaysOn;
             return (
               <View
                 key={member.memberId}
@@ -1295,7 +1358,13 @@ function EnvironmentSyncSection(props: {
                         targetSyncPolicyDenial !== undefined ||
                         busyAction !== null
                       }
-                      onValueChange={(next) => void handleToggleAlwaysOn(member, next)}
+                      onValueChange={(next) =>
+                        void handleToggleAlwaysOn(
+                          member,
+                          next,
+                          resolvedAlwaysOn.authoritativeAlwaysOn,
+                        )
+                      }
                     />
                     {!member.isSelf ? (
                       <View className="border-t border-border-subtle">

@@ -13182,6 +13182,7 @@
   "eb971e17da636581": "Impossible de réinitialiser le remplacement au profil partagé.",
   "2a904865d42a9649": "Surcharges locales effacées. Cette machine suit désormais le profil partagé.",
   "b7a8169cea8ad54e": "Impossible d’effacer les surcharges locales.",
+  "35f117f9d9916d76": "L’adhésion de synchronisation de cette machine a changé. Actualisez puis réessayez.",
   "6521f7101dba2000": [["machine"], " marqué comme hub toujours actif."],
   "518ef4ae9768fb80": ["Hub toujours actif désactivé pour ", ["machine"], "."],
   "3a24c749cfc3570d": "Impossible de mettre à jour le paramètre de hub toujours actif.",

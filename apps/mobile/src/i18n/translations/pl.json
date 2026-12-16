@@ -14402,6 +14402,7 @@
   "eb971e17da636581": "Nie udało się przywrócić nadpisania do wartości wspólnej.",
   "2a904865d42a9649": "Lokalne nadpisania zostały wyczyszczone. Ta maszyna korzysta teraz ze wspólnego profilu.",
   "b7a8169cea8ad54e": "Nie udało się wyczyścić lokalnych nadpisań.",
+  "35f117f9d9916d76": "Członkostwo synchronizacji tego urządzenia uległo zmianie. Odśwież i spróbuj ponownie.",
   "6521f7101dba2000": ["Oznaczono ", ["machine"], " jako zawsze aktywny hub."],
   "518ef4ae9768fb80": ["Wyłączono zawsze aktywny hub dla ", ["machine"], "."],
   "3a24c749cfc3570d": "Nie udało się zaktualizować ustawienia zawsze aktywnego huba.",

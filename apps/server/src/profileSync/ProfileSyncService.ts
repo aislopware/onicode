@@ -203,6 +203,7 @@ import {
   type SignedLedgerEntry,
 } from "./ProfileLedger.ts";
 import {
+  decodeMemberSelfValue,
   encodeMemberAdmitValue,
   encodeMemberRemovedValue,
   encodeMemberReplicaValue,
@@ -323,6 +324,7 @@ const CLIENT_PREF_VALUE_NAMESPACES: ReadonlySet<string> = new Set([
   CLIENT_DEVICE_NAMESPACE,
 ]);
 const EXPLICIT_ORIGINS_DECISION_KIND = "explicit_origins";
+const EXPLICIT_ALWAYS_ON_DECISION_KIND = "explicit_always_on";
 const decodeExplicitOriginsJson = Schema.decodeOption(
   Schema.fromJsonString(Schema.Array(Schema.String)),
 );
@@ -1422,6 +1424,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   const relayPushFiberRef = yield* Ref.make<Fiber.Fiber<void, never> | null>(null);
   const explicitOriginsRef = yield* Ref.make<ReadonlyArray<string>>([]);
   const explicitOriginsLoadedProfileIdRef = yield* Ref.make<ProfileId | null>(null);
+  const explicitAlwaysOnRef = yield* Ref.make<boolean | null>(null);
+  const explicitAlwaysOnLoadedProfileIdRef = yield* Ref.make<ProfileId | null>(null);
   const inboundDirtyRef = yield* Ref.make(false);
   const inboundSyncCompletedSinceJoinRef = yield* Ref.make(false);
   const coalescedProjectionScheduledRef = yield* Ref.make(false);
@@ -4209,6 +4213,43 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     return deduped;
   });
 
+  const persistExplicitAlwaysOn = Effect.fnUntraced(function* (
+    profileId: ProfileId,
+    alwaysOn: boolean | null,
+    wallNowMs: number,
+  ) {
+    yield* Ref.set(explicitAlwaysOnRef, alwaysOn);
+    yield* Ref.set(explicitAlwaysOnLoadedProfileIdRef, profileId);
+    if (alwaysOn !== null) {
+      yield* ledger
+        .setLocalDecision({
+          kind: EXPLICIT_ALWAYS_ON_DECISION_KIND,
+          targetId: profileId,
+          decision: alwaysOn ? "true" : "false",
+          decidedAt: isoFromMs(wallNowMs),
+        })
+        .pipe(Effect.ignore);
+    } else {
+      yield* ledger
+        .deleteLocalDecision(EXPLICIT_ALWAYS_ON_DECISION_KIND, profileId)
+        .pipe(Effect.ignore);
+    }
+  });
+
+  const loadExplicitAlwaysOn = Effect.fnUntraced(function* (profileId: ProfileId) {
+    const loadedFor = yield* Ref.get(explicitAlwaysOnLoadedProfileIdRef);
+    if (loadedFor === profileId) {
+      return yield* Ref.get(explicitAlwaysOnRef);
+    }
+    const stored = yield* ledger
+      .getLocalDecision(EXPLICIT_ALWAYS_ON_DECISION_KIND, profileId)
+      .pipe(Effect.orElseSucceed(() => null));
+    const parsed = stored?.decision === "true" ? true : stored?.decision === "false" ? false : null;
+    yield* Ref.set(explicitAlwaysOnRef, parsed);
+    yield* Ref.set(explicitAlwaysOnLoadedProfileIdRef, profileId);
+    return parsed;
+  });
+
   const syncSelfRecord = Effect.fn("ProfileSync.syncSelfRecord")(function* (
     ctx: NonNullable<Effect.Success<ReturnType<typeof loadActiveContext>>>,
     opts?: { readonly fullResolve?: boolean },
@@ -4227,15 +4268,22 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           const existing = ctx.roster.selfRecords.get(ctx.profile.memberId);
           return { updated: false, origins: [...(existing?.origins ?? [])] };
         }
-        const latestCtx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
+        const latestProfile = yield* ledger.getProfile().pipe(Effect.orElseSucceed(() => null));
         if (
-          latestCtx === null ||
-          latestCtx.profile.profileId !== ctx.profile.profileId ||
-          latestCtx.profile.memberId !== ctx.profile.memberId
+          latestProfile === null ||
+          latestProfile.profileId !== ctx.profile.profileId ||
+          latestProfile.memberId !== ctx.profile.memberId
         ) {
           return { updated: false, origins: [] as ReadonlyArray<string> };
         }
-        const existing = latestCtx.roster.selfRecords.get(latestCtx.profile.memberId);
+        const latestSelfEntry = yield* ledger
+          .getEntry(MEMBER_NAMESPACE, memberSelfKey(ctx.profile.memberId))
+          .pipe(Effect.orElseSucceed(() => null));
+        const existing =
+          latestSelfEntry !== null && latestSelfEntry.deleted === 0
+            ? (decodeMemberSelfValue(latestSelfEntry.value) ?? undefined)
+            : undefined;
+        const explicitAlwaysOn = yield* loadExplicitAlwaysOn(ctx.profile.profileId);
         const preservedTsNetOrigins =
           opts?.fullResolve === true
             ? []
@@ -4255,9 +4303,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         const nextOrigins = combinedOrigins.sort(
           (left, right) => rankOriginUrl(left) - rankOriginUrl(right) || compareLex(left, right),
         );
-        // Preserve the member's authored alwaysOn setting so uptime heuristics never clobber
-        // an explicit choice made at create/join time or via setAlwaysOn.
-        const nextAlwaysOn = existing?.alwaysOn ?? identity.alwaysOn ?? false;
+        // Honor explicit user choices permanently; otherwise continue tracking the host uptime heuristic.
+        const nextAlwaysOn =
+          explicitAlwaysOn !== null
+            ? explicitAlwaysOn
+            : (identity.alwaysOn ?? existing?.alwaysOn ?? false);
         const nextCapabilities = [PROFILE_SYNC_CAPABILITY_PERSISTENT_V1];
         const nextSelf = {
           label: identity.label,
@@ -4282,10 +4332,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         yield* ledger
           .authorEntry({
             ns: MEMBER_NAMESPACE,
-            key: memberSelfKey(latestCtx.profile.memberId),
+            key: memberSelfKey(ctx.profile.memberId),
             value: encodeMemberSelfValue(nextSelf),
             wallNowMs,
-            signPrivDer: latestCtx.keys.signPrivDer,
+            signPrivDer: ctx.keys.signPrivDer,
           })
           .pipe(Effect.ignore);
         invalidatePeerTrustCache();
@@ -8373,7 +8423,12 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* Ref.set(lastProjectedFeedSeqRef, -1);
 
     const ctx = yield* requireActiveContext();
-    yield* persistExplicitOrigins(ctx.profile.profileId, input.origins ?? [], wallNowMs);
+    yield* selfRecordSemaphore.withPermits(1)(
+      Effect.all([
+        persistExplicitOrigins(ctx.profile.profileId, input.origins ?? [], wallNowMs),
+        persistExplicitAlwaysOn(ctx.profile.profileId, input.alwaysOn ?? null, wallNowMs),
+      ]).pipe(Effect.asVoid),
+    );
     yield* grandfatherProjectsOnCreateOrJoin(ctx).pipe(Effect.ignore);
     if (hooks.getServerSettings !== undefined) {
       const userSettings = yield* hooks.getServerSettings();
@@ -8685,7 +8740,12 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     yield* removeSecret(SECRET_PENDING_MEMBER_ID);
 
     const ctx = yield* requireActiveContext();
-    yield* persistExplicitOrigins(ctx.profile.profileId, opts?.origins ?? [], wallNowMs);
+    yield* selfRecordSemaphore.withPermits(1)(
+      Effect.all([
+        persistExplicitOrigins(ctx.profile.profileId, opts?.origins ?? [], wallNowMs),
+        persistExplicitAlwaysOn(ctx.profile.profileId, opts?.alwaysOn ?? null, wallNowMs),
+      ]).pipe(Effect.asVoid),
+    );
 
     // Directional receiver-local trust default on unmanaged Personal profiles: the joiner trusts
     // its signature-verified admitter(s) automatically unless explicitly opted out via
@@ -9406,8 +9466,14 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     yield* stopCoalescedProjectionFiber();
-    yield* Ref.set(explicitOriginsRef, []);
-    yield* Ref.set(explicitOriginsLoadedProfileIdRef, null);
+    yield* selfRecordSemaphore.withPermits(1)(
+      Effect.all([
+        Ref.set(explicitOriginsRef, []),
+        Ref.set(explicitOriginsLoadedProfileIdRef, null),
+        Ref.set(explicitAlwaysOnRef, null),
+        Ref.set(explicitAlwaysOnLoadedProfileIdRef, null),
+      ]).pipe(Effect.asVoid),
+    );
     yield* ledger.clearAppliedProjectionHashes().pipe(Effect.ignore);
 
     if (dbPath !== undefined) {
@@ -9642,20 +9708,70 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       }
     }
     const carriedExplicitOrigins = yield* loadExplicitOrigins(ctx.profile.profileId);
-    const result = yield* ledger
-      .startCleanEpoch({
-        newProfileId,
-        newReplicaId,
-        founderMemberId: ctx.profile.memberId,
-        memberId: ctx.profile.memberId,
-        wallNowMs,
-        signPrivDer: ctx.keys.signPrivDer,
-        activeMemberEntries,
-        approvedClassBEntryIds: epochApprovedClassBEntryIds,
-      })
-      .pipe(Effect.mapError(mapCauseToProfileSyncError("startCleanEpoch")));
+    const result = yield* selfRecordSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const latestProfile = yield* ledger.getProfile().pipe(Effect.orElseSucceed(() => null));
+        if (
+          latestProfile === null ||
+          latestProfile.profileId !== ctx.profile.profileId ||
+          latestProfile.memberId !== ctx.profile.memberId
+        ) {
+          return yield* new ProfileSyncError({
+            reason: "not_in_profile",
+            detail: "This environment does not belong to an active Sync Profile.",
+          });
+        }
+        const latestSelfEntry = yield* ledger
+          .getEntry(MEMBER_NAMESPACE, memberSelfKey(ctx.profile.memberId))
+          .pipe(Effect.orElseSucceed(() => null));
+        const latestSelfRec =
+          latestSelfEntry !== null && latestSelfEntry.deleted === 0
+            ? (decodeMemberSelfValue(latestSelfEntry.value) ?? selfRec)
+            : selfRec;
+        const carriedExplicitAlwaysOn = yield* loadExplicitAlwaysOn(ctx.profile.profileId);
+        const selfKey = memberSelfKey(ctx.profile.memberId);
+        const selfIndex = activeMemberEntries.findIndex(
+          (item) => item.ns === MEMBER_NAMESPACE && item.key === selfKey,
+        );
+        const freshSelfItem: AuthorBatchItem = {
+          ns: MEMBER_NAMESPACE,
+          key: selfKey,
+          value: encodeMemberSelfValue({
+            label: latestSelfRec?.label ?? identity.label,
+            platform: latestSelfRec?.platform ?? identity.platform,
+            alwaysOn:
+              carriedExplicitAlwaysOn ?? latestSelfRec?.alwaysOn ?? identity.alwaysOn ?? false,
+            origins: [...(latestSelfRec?.origins ?? [])],
+            capabilities:
+              latestSelfRec?.capabilities !== undefined && latestSelfRec.capabilities.length > 0
+                ? [...latestSelfRec.capabilities]
+                : [PROFILE_SYNC_CAPABILITY_PERSISTENT_V1],
+          }),
+        };
+        if (selfIndex >= 0) {
+          activeMemberEntries[selfIndex] = freshSelfItem;
+        } else {
+          activeMemberEntries.push(freshSelfItem);
+        }
 
-    yield* persistExplicitOrigins(newProfileId, carriedExplicitOrigins, wallNowMs);
+        const epochRes = yield* ledger
+          .startCleanEpoch({
+            newProfileId,
+            newReplicaId,
+            founderMemberId: ctx.profile.memberId,
+            memberId: ctx.profile.memberId,
+            wallNowMs,
+            signPrivDer: ctx.keys.signPrivDer,
+            activeMemberEntries,
+            approvedClassBEntryIds: epochApprovedClassBEntryIds,
+          })
+          .pipe(Effect.mapError(mapCauseToProfileSyncError("startCleanEpoch")));
+
+        yield* persistExplicitOrigins(newProfileId, carriedExplicitOrigins, wallNowMs);
+        yield* persistExplicitAlwaysOn(newProfileId, carriedExplicitAlwaysOn, wallNowMs);
+        return epochRes;
+      }),
+    );
 
     // Author profile/meta after startCleanEpoch so the new profileName overrides any carried row.
     yield* ledger
@@ -11670,55 +11786,37 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     readonly alwaysOn: boolean;
   }) {
     yield* assertPolicyAllows("profileSync");
-    const initialCtx = yield* requireActiveContext();
-    const initialExisting = initialCtx.roster.selfRecords.get(initialCtx.profile.memberId);
-    const fallbackIdentity = initialExisting === undefined ? yield* resolveLocalIdentity() : null;
-    const fallbackOrigins =
-      initialExisting === undefined
-        ? [
-            ...new Set([
-              ...(yield* loadExplicitOrigins(initialCtx.profile.profileId)),
-              ...(yield* resolveAdvertisableOrigins(false)).origins,
-            ]),
-          ].sort(
-            (left, right) => rankOriginUrl(left) - rankOriginUrl(right) || compareLex(left, right),
-          )
-        : null;
 
     return yield* selfRecordSemaphore.withPermits(1)(
       Effect.gen(function* () {
         yield* assertPolicyAllows("profileSync");
         const ctx = yield* requireActiveContext();
         const existing = ctx.roster.selfRecords.get(ctx.profile.memberId);
-        if (existing !== undefined && existing.alwaysOn === input.alwaysOn) {
-          return {
-            memberId: ctx.profile.memberId,
-            alwaysOn: existing.alwaysOn,
-          } satisfies ProfileSyncSetAlwaysOnResult;
-        }
-        let nextSelf: {
-          readonly label: string;
-          readonly platform: ExecutionEnvironmentPlatform;
-          readonly alwaysOn: boolean;
-          readonly origins: ReadonlyArray<string>;
-          readonly capabilities: ReadonlyArray<string>;
-        };
-        if (existing !== undefined) {
-          nextSelf = {
-            label: existing.label,
-            platform: existing.platform,
-            alwaysOn: input.alwaysOn,
-            origins: [...existing.origins],
-            capabilities:
-              existing.capabilities !== undefined && existing.capabilities.length > 0
-                ? [...existing.capabilities]
-                : [PROFILE_SYNC_CAPABILITY_PERSISTENT_V1],
+        const currentExplicit = yield* loadExplicitAlwaysOn(ctx.profile.profileId);
+        const wallNowMs = yield* Clock.currentTimeMillis;
+
+        if (existing === undefined || existing.alwaysOn !== input.alwaysOn) {
+          let nextSelf: {
+            readonly label: string;
+            readonly platform: ExecutionEnvironmentPlatform;
+            readonly alwaysOn: boolean;
+            readonly origins: ReadonlyArray<string>;
+            readonly capabilities: ReadonlyArray<string>;
           };
-        } else {
-          const identity = fallbackIdentity ?? (yield* resolveLocalIdentity());
-          const origins =
-            fallbackOrigins ??
-            [
+          if (existing !== undefined) {
+            nextSelf = {
+              label: existing.label,
+              platform: existing.platform,
+              alwaysOn: input.alwaysOn,
+              origins: [...existing.origins],
+              capabilities:
+                existing.capabilities !== undefined && existing.capabilities.length > 0
+                  ? [...existing.capabilities]
+                  : [PROFILE_SYNC_CAPABILITY_PERSISTENT_V1],
+            };
+          } else {
+            const identity = yield* resolveLocalIdentity();
+            const origins = [
               ...new Set([
                 ...(yield* loadExplicitOrigins(ctx.profile.profileId)),
                 ...(yield* resolveAdvertisableOrigins(false)).origins,
@@ -11727,25 +11825,41 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
               (left, right) =>
                 rankOriginUrl(left) - rankOriginUrl(right) || compareLex(left, right),
             );
-          nextSelf = {
-            label: identity.label,
-            platform: identity.platform,
-            alwaysOn: input.alwaysOn,
-            origins,
-            capabilities: [PROFILE_SYNC_CAPABILITY_PERSISTENT_V1],
-          };
+            nextSelf = {
+              label: identity.label,
+              platform: identity.platform,
+              alwaysOn: input.alwaysOn,
+              origins,
+              capabilities: [PROFILE_SYNC_CAPABILITY_PERSISTENT_V1],
+            };
+          }
+          yield* ledger
+            .authorEntry({
+              ns: MEMBER_NAMESPACE,
+              key: memberSelfKey(ctx.profile.memberId),
+              value: encodeMemberSelfValue(nextSelf),
+              wallNowMs,
+              signPrivDer: ctx.keys.signPrivDer,
+            })
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("setAlwaysOn")));
+          invalidatePeerTrustCache();
         }
-        const wallNowMs = yield* Clock.currentTimeMillis;
-        yield* ledger
-          .authorEntry({
-            ns: MEMBER_NAMESPACE,
-            key: memberSelfKey(ctx.profile.memberId),
-            value: encodeMemberSelfValue(nextSelf),
-            wallNowMs,
-            signPrivDer: ctx.keys.signPrivDer,
-          })
-          .pipe(Effect.mapError(mapCauseToProfileSyncError("setAlwaysOn")));
-        invalidatePeerTrustCache();
+
+        // Persist the explicit user preference after authoring succeeds so uptime heuristics
+        // never overwrite it, even when locking an already-matching auto-detected value.
+        if (currentExplicit !== input.alwaysOn) {
+          yield* ledger
+            .setLocalDecision({
+              kind: EXPLICIT_ALWAYS_ON_DECISION_KIND,
+              targetId: ctx.profile.profileId,
+              decision: input.alwaysOn ? "true" : "false",
+              decidedAt: isoFromMs(wallNowMs),
+            })
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("setAlwaysOn")));
+          yield* Ref.set(explicitAlwaysOnRef, input.alwaysOn);
+          yield* Ref.set(explicitAlwaysOnLoadedProfileIdRef, ctx.profile.profileId);
+        }
+
         return {
           memberId: ctx.profile.memberId,
           alwaysOn: input.alwaysOn,
@@ -12560,6 +12674,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         }),
     });
 
+    const initialBackupAlwaysOn = input.alwaysOn ?? identity.alwaysOn;
     const imported = yield* importProfileBackup(
       ledger,
       keys,
@@ -12570,7 +12685,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       input.passphrase,
       {
         nowMs,
-        ...(input.alwaysOn !== undefined ? { alwaysOn: input.alwaysOn } : {}),
+        ...(initialBackupAlwaysOn !== undefined ? { alwaysOn: initialBackupAlwaysOn } : {}),
         ...(input.origins !== undefined ? { origins: input.origins } : {}),
       },
     ).pipe(Effect.mapError(mapCauseToProfileSyncError("importBackup")));
@@ -12590,7 +12705,12 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     const ctx = yield* requireActiveContext();
-    yield* persistExplicitOrigins(ctx.profile.profileId, input.origins ?? [], nowMs);
+    yield* selfRecordSemaphore.withPermits(1)(
+      Effect.all([
+        persistExplicitOrigins(ctx.profile.profileId, input.origins ?? [], nowMs),
+        persistExplicitAlwaysOn(ctx.profile.profileId, input.alwaysOn ?? null, nowMs),
+      ]).pipe(Effect.asVoid),
+    );
     // Imported Class B entries have zero local approvals, so projection holds them for approval.
     yield* runProjection(ctx);
 

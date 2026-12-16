@@ -123,7 +123,7 @@ const makeNode = (input: {
   readonly initialSettings?: ServerSettings;
   readonly rawStoredSettings?: Readonly<Record<string, unknown>>;
   readonly managedPolicyDoc?: ManagedPolicyDocument;
-  readonly descriptorAlwaysOn?: boolean;
+  readonly descriptorAlwaysOn?: boolean | (() => boolean | undefined);
   readonly wrapLedger?: (ledger: ProfileLedger["Service"]) => ProfileLedger["Service"];
   readonly options?: Omit<
     ProfileSyncServiceOptions,
@@ -157,13 +157,19 @@ const makeNode = (input: {
               ServerEnvironment.ServerEnvironment,
               ServerEnvironment.ServerEnvironment.of({
                 getEnvironmentId: Effect.succeed(EnvironmentId.make(input.environmentId)),
-                getDescriptor: Effect.succeed({
-                  environmentId: EnvironmentId.make(input.environmentId),
-                  label: input.label,
-                  platform: { os: "darwin", arch: "arm64" },
-                  serverVersion: "0.41.1",
-                  alwaysOn: input.descriptorAlwaysOn,
-                  capabilities: {},
+                getDescriptor: Effect.sync(() => {
+                  const alwaysOn =
+                    typeof input.descriptorAlwaysOn === "function"
+                      ? input.descriptorAlwaysOn()
+                      : input.descriptorAlwaysOn;
+                  return {
+                    environmentId: EnvironmentId.make(input.environmentId),
+                    label: input.label,
+                    platform: { os: "darwin", arch: "arm64" },
+                    serverVersion: "0.41.1",
+                    ...(alwaysOn !== undefined ? { alwaysOn } : {}),
+                    capabilities: {},
+                  };
                 }),
               }),
             ),
@@ -5807,10 +5813,113 @@ describe("ProfileSyncService", () => {
         expect(yield* hubCoord.shouldArmBackgroundRefresh("mcp-oauth:linear")).toBe(false);
         expect(yield* laptopCoord.shouldArmBackgroundRefresh("mcp-oauth:linear")).toBe(true);
 
-        // startCleanEpoch preserves the updated alwaysOn flag even when descriptorAlwaysOn disagrees.
+        // startCleanEpoch preserves an explicit alwaysOn flag even when descriptorAlwaysOn disagrees,
+        // and carries the explicit decision across the new profile ID so subsequent refreshes keep it.
+        yield* hub.sync.setAlwaysOn({ alwaysOn: true });
         yield* hub.sync.startCleanEpoch({ profileName: "Clean Epoch Always-On" });
+        yield* hub.sync.refreshSelfOrigins({ fullResolve: true });
         expect((yield* hub.sync.members()).find((m) => m.memberId === hubMemberId)?.alwaysOn).toBe(
+          true,
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "omitting alwaysOn keeps uptime auto-detection active until setAlwaysOn locks an explicit choice",
+    () =>
+      Effect.gen(function* () {
+        let detectedAlwaysOn: boolean | undefined = false;
+        const box = yield* makeNode({
+          environmentId: "env-auto-always-on",
+          label: "Headless Mac Mini",
+          descriptorAlwaysOn: () => detectedAlwaysOn,
+        });
+
+        // Created without an explicit alwaysOn -> tracks descriptorAlwaysOn automatically.
+        const created = yield* box.sync.createProfile({ profileName: "Auto Fleet" });
+        const memberId = created.memberId!;
+        expect((yield* box.sync.members()).find((m) => m.memberId === memberId)?.alwaysOn).toBe(
           false,
+        );
+
+        detectedAlwaysOn = true;
+        yield* box.sync.refreshSelfOrigins({ fullResolve: true });
+        expect((yield* box.sync.members()).find((m) => m.memberId === memberId)?.alwaysOn).toBe(
+          true,
+        );
+
+        // Explicitly locking the already-matching auto-detected value writes no redundant ledger entry
+        // yet freezes alwaysOn against subsequent descriptor heuristic changes.
+        const seqBeforeLock = (yield* box.sync.status()).feedSeq ?? 0;
+        const lockRes = yield* box.sync.setAlwaysOn({ alwaysOn: true });
+        expect(lockRes).toEqual({ memberId, alwaysOn: true });
+        expect((yield* box.sync.status()).feedSeq ?? 0).toBe(seqBeforeLock);
+
+        detectedAlwaysOn = false;
+        yield* box.sync.refreshSelfOrigins({ fullResolve: true });
+        expect((yield* box.sync.members()).find((m) => m.memberId === memberId)?.alwaysOn).toBe(
+          true,
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "serializes concurrent setAlwaysOn against in-flight refreshSelfOrigins and startCleanEpoch",
+    () =>
+      Effect.gen(function* () {
+        const originResolveStarted = yield* Deferred.make<void>();
+        const releaseOriginResolve = yield* Deferred.make<void>();
+        let delayOrigins = false;
+
+        const node = yield* makeNode({
+          environmentId: "env-race-always-on",
+          label: "Race Box",
+          descriptorAlwaysOn: true,
+          options: {
+            resolveDirectOrigins: () =>
+              Effect.gen(function* () {
+                if (delayOrigins) {
+                  yield* Deferred.succeed(originResolveStarted, undefined);
+                  yield* Deferred.await(releaseOriginResolve);
+                }
+                return [{ kind: "lan", httpBaseUrl: "http://192.168.1.50:3773" }];
+              }),
+          },
+        });
+
+        const created = yield* node.sync.createProfile({
+          profileName: "Race Fleet",
+          alwaysOn: true,
+        });
+        const memberId = created.memberId!;
+
+        // Start a slow refreshSelfOrigins while alwaysOn is true, toggle OFF mid-flight, then finish refresh.
+        delayOrigins = true;
+        const refreshFiber = yield* Effect.forkChild(
+          node.sync.refreshSelfOrigins({ fullResolve: true }),
+        );
+        yield* Deferred.await(originResolveStarted);
+        yield* node.sync.setAlwaysOn({ alwaysOn: false });
+        yield* Deferred.succeed(releaseOriginResolve, undefined);
+        yield* Fiber.join(refreshFiber);
+        delayOrigins = false;
+
+        expect((yield* node.sync.members()).find((m) => m.memberId === memberId)?.alwaysOn).toBe(
+          false,
+        );
+
+        // Concurrent setAlwaysOn + startCleanEpoch must converge consistently without losing the toggle.
+        const [epochResult, toggleResult] = yield* Effect.all(
+          [
+            node.sync.startCleanEpoch({ profileName: "Post-Race Epoch" }),
+            node.sync.setAlwaysOn({ alwaysOn: true }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        expect(epochResult.profileId).toBeTruthy();
+        expect(toggleResult).toEqual({ memberId, alwaysOn: true });
+        expect((yield* node.sync.members()).find((m) => m.memberId === memberId)?.alwaysOn).toBe(
+          true,
         );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

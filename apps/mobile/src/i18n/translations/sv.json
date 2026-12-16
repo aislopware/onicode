@@ -13051,6 +13051,7 @@
   "eb971e17da636581": "Kunde inte återställa åsidosättningen till delad profil.",
   "2a904865d42a9649": "Lokala åsidosättningar rensade. Denna dator följer nu den delade profilen.",
   "b7a8169cea8ad54e": "Kunde inte rensa lokala åsidosättningar.",
+  "35f117f9d9916d76": "Den här datorns synkmedlemskap har ändrats. Uppdatera och försök igen.",
   "6521f7101dba2000": ["Markerade ", ["machine"], " som alltid aktiv hubb."],
   "518ef4ae9768fb80": ["Inaktiverade alltid aktiv hubb för ", ["machine"], "."],
   "3a24c749cfc3570d": "Det gick inte att uppdatera inställningen för alltid aktiv hubb.",

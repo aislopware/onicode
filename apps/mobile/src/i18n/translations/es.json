@@ -13148,6 +13148,7 @@
   "eb971e17da636581": "No se pudo restablecer la sobrescritura al perfil compartido.",
   "2a904865d42a9649": "Anulaciones locales borradas. Este equipo ahora sigue el perfil compartido.",
   "b7a8169cea8ad54e": "No se pudieron borrar las anulaciones locales.",
+  "35f117f9d9916d76": "La pertenencia de sincronización de esta máquina cambió. Actualiza e inténtalo de nuevo.",
   "6521f7101dba2000": [["machine"], " marcado como hub siempre activo."],
   "518ef4ae9768fb80": ["Hub siempre activo desactivado para ", ["machine"], "."],
   "3a24c749cfc3570d": "No se pudo actualizar el ajuste de hub siempre activo.",

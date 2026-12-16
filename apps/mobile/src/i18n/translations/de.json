@@ -13131,6 +13131,7 @@
   "eb971e17da636581": "Überschreibung konnte nicht auf geteilt zurückgesetzt werden.",
   "2a904865d42a9649": "Lokale Überschreibungen gelöscht. Dieses Gerät folgt jetzt dem geteilten Profil.",
   "b7a8169cea8ad54e": "Lokale Überschreibungen konnten nicht gelöscht werden.",
+  "35f117f9d9916d76": "Die Sync-Mitgliedschaft dieses Geräts hat sich geändert. Aktualisiere die Ansicht und versuche es erneut.",
   "6521f7101dba2000": [["machine"], " als immer aktiven Hub markiert."],
   "518ef4ae9768fb80": ["Immer aktiven Hub für ", ["machine"], " deaktiviert."],
   "3a24c749cfc3570d": "Einstellung für immer aktiven Hub konnte nicht aktualisiert werden.",

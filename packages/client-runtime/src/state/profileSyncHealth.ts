@@ -1,6 +1,7 @@
 import * as DateTime from "effect/DateTime";
 import type {
   EnvironmentId,
+  ProfileId,
   ProfileMemberId,
   ProfileSyncMemberDigest,
   ProfileSyncMemberProviderReadiness,
@@ -694,4 +695,70 @@ export function selectProfileGatewayEnvironmentId(input: {
     return [...input.connectedEnvironmentIds].sort()[0] ?? null;
   }
   return null;
+}
+
+export interface PendingAlwaysOnOverride {
+  readonly value: boolean;
+  readonly previousValue: boolean;
+  readonly token: symbol;
+}
+
+export interface ResolvedMemberAlwaysOnState {
+  readonly targetEnvironmentId: EnvironmentId;
+  readonly targetConnected: boolean;
+  readonly memberIdentityMismatch: boolean;
+  readonly authoritativeAlwaysOn: boolean;
+  readonly effectiveAlwaysOn: boolean;
+}
+
+/**
+ * Resolves the target environment, active membership identity match, and displayed `alwaysOn`
+ * state for a roster member row. Prefers a connected peer's own self-record `alwaysOn` value
+ * over the viewing host's potentially lagging roster copy, and disables toggling when the
+ * connected environment currently belongs to a different profile or member ID.
+ */
+export function resolveMemberAlwaysOnState(input: {
+  readonly activeEnvironmentId: EnvironmentId;
+  readonly activeProfileId: ProfileId | null;
+  readonly member: Pick<
+    ProfileSyncMemberSummary,
+    "memberId" | "environmentId" | "isSelf" | "alwaysOn"
+  >;
+  readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly peerStatusByEnvironmentId?: ReadonlyMap<EnvironmentId, ProfileSyncStatus>;
+  readonly selfAlwaysOnByMemberId?: ReadonlyMap<ProfileMemberId, boolean>;
+  readonly pendingOverride?: PendingAlwaysOnOverride | undefined;
+}): ResolvedMemberAlwaysOnState {
+  const targetEnvironmentId = input.member.isSelf
+    ? input.activeEnvironmentId
+    : input.member.environmentId;
+  const rawConnected =
+    input.member.isSelf || input.connectedEnvironmentIds.has(targetEnvironmentId);
+  const peerStatus = input.member.isSelf
+    ? undefined
+    : input.peerStatusByEnvironmentId?.get(targetEnvironmentId);
+  const memberIdentityMismatch =
+    !input.member.isSelf &&
+    rawConnected &&
+    peerStatus !== undefined &&
+    (peerStatus.profileId !== input.activeProfileId ||
+      peerStatus.memberId !== input.member.memberId);
+  const targetConnected = rawConnected && !memberIdentityMismatch;
+  const authoritativeAlwaysOn =
+    (!memberIdentityMismatch
+      ? input.selfAlwaysOnByMemberId?.get(input.member.memberId)
+      : undefined) ?? input.member.alwaysOn;
+  const effectiveAlwaysOn =
+    input.pendingOverride !== undefined &&
+    authoritativeAlwaysOn === input.pendingOverride.previousValue
+      ? input.pendingOverride.value
+      : authoritativeAlwaysOn;
+
+  return {
+    targetEnvironmentId,
+    targetConnected,
+    memberIdentityMismatch,
+    authoritativeAlwaysOn,
+    effectiveAlwaysOn,
+  };
 }

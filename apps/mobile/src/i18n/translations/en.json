@@ -12959,6 +12959,7 @@
   "eb971e17da636581": "Could not reset override to shared.",
   "2a904865d42a9649": "Local overrides cleared. This machine now follows the shared profile.",
   "b7a8169cea8ad54e": "Could not clear local overrides.",
+  "35f117f9d9916d76": "This machine's sync membership changed. Refresh and try again.",
   "6521f7101dba2000": ["Marked ", ["machine"], " as always-on hub."],
   "518ef4ae9768fb80": ["Disabled always-on hub for ", ["machine"], "."],
   "3a24c749cfc3570d": "Could not update always-on hub setting.",

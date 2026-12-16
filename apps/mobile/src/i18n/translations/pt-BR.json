@@ -13138,6 +13138,7 @@
   "eb971e17da636581": "Não foi possível redefinir a sobrescrita para o perfil compartilhado.",
   "2a904865d42a9649": "Substituições locais removidas. Esta máquina agora segue o perfil compartilhado.",
   "b7a8169cea8ad54e": "Não foi possível remover as substituições locais.",
+  "35f117f9d9916d76": "A associação de sincronização desta máquina mudou. Atualize e tente novamente.",
   "6521f7101dba2000": [["machine"], " marcado como hub sempre ativo."],
   "518ef4ae9768fb80": ["Hub sempre ativo desativado para ", ["machine"], "."],
   "3a24c749cfc3570d": "Não foi possível atualizar a configuração de hub sempre ativo.",
