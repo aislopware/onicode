@@ -10314,3 +10314,4 @@ dcc42cce7a	take	adapted: kept Onicode's ReDoS-safe TAG_ATTRIBUTES and added line
 d0f809d4fd	take	fix(shared): preview Fortran 95+, D, Pascal, Ada and COBOL files as text (#57287)
 fd416074f4	take	adapted: omitted removed mobile-nitro; ported apps/mobile and apps/web
 fc6144ae87	take	resolved conflict preserving combining-mark apostrophe guard in FILE_PATH_PATTERN
+e04631d42e	take	fix(web): keep default model options open while changing reasoning and fast mode (#57315)
