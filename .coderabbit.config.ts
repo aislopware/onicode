@@ -27,14 +27,24 @@ export default defineConfig((ctx) => ({
     allow_author_approval: !isGated(ctx),
     auto_review: {
       enabled: true,
-      auto_incremental_review: true,
+      auto_incremental_review: false,
       drafts: false,
+      ignore_title_keywords: ["chore(sync)", "WIP", "DO NOT MERGE"],
+      labels: ["!skip-review"],
     },
     pre_merge_checks: {
       docstrings: { mode: "off" as const },
       override_requested_reviewers_only: isGated(ctx),
     },
-    path_filters: ["!.repos/**"],
+    path_filters: [
+      "!.repos/**",
+      "!pnpm-lock.yaml",
+      "!third-party-licenses/**",
+      "!**/*.generated.*",
+      "!apps/web/src/i18n/translations/**",
+      "!apps/mobile/src/i18n/translations/**",
+      "!scripts/upstream-sync.ledger.tsv",
+    ],
     path_instructions: DOC_RULES.map((rule) => ({
       path: rule.applyTo,
       instructions: rule.instructions,
