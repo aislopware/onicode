@@ -2,7 +2,7 @@ import { EnvironmentId, ProjectId, ThreadId } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "./models.ts";
-import { partitionThreadList } from "./threadList.ts";
+import { partitionThreadList, threadTitleActions } from "./threadList.ts";
 
 function shell(id: string, snoozedUntil: string | null): EnvironmentThreadShell {
   const thread: Partial<EnvironmentThreadShell> = {
@@ -41,5 +41,15 @@ describe("partitionThreadList", () => {
       "tie-b",
       "late",
     ]);
+  });
+});
+
+describe("threadTitleActions", () => {
+  it("offers the matching pin action in the title menu only for eligible threads", () => {
+    const now = "2026-06-02T00:00:00.000Z";
+    const thread = { ...shell("active", null), pinnedAt: null, settledOverride: null };
+    expect(threadTitleActions(thread, now)?.pin).toBe("pinThread");
+    expect(threadTitleActions({ ...thread, pinnedAt: now }, now)?.pin).toBe("unpinThread");
+    expect(threadTitleActions({ ...thread, archivedAt: now }, now)).toBeNull();
   });
 });
