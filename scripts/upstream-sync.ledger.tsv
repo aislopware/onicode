@@ -10402,3 +10402,4 @@ fed7e03c69	take	fix(web): match ½ and 1/2 in both directions in PDF find (#5749
 c60f6fe16c	skip	removed mobile-nitro HybridT3Platform.kt; classic RN uses RN AppState
 880a77b058	skip	removed surface only (infra/relay)
 68d4f98606	take	preserved mainAppLocationVersion and closedOn guard in mainAppLocation.ts
+151c7410f5	skip	removed mobile-nitro; classic RN thread-outbox-storage uses per-message JSON files
