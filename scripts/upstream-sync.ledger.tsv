@@ -10459,3 +10459,4 @@ c94f5c7cc2	take	perf(web): check code fence line counts without splitting source
 9d77f27814	take	perf(shared): normalize the review anchor once when locating comments (#57653)
 bdbcecefbf	take	perf(shared): count pasted code lines without splitting the fence (#57646)
 af7fbbab48	take	perf(shared): read inline file names without splitting every path segment (#57652)
+9b4114876b	take	kept PartialFilePreview import alongside countLineBreaks
