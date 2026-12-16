@@ -3271,9 +3271,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         {
           allowNonZeroExit: true,
           maxOutputBytes: REF_SNAPSHOT_MAX_OUTPUT_BYTES,
+          // Keep source locations so traces are distinguishable from warnings about skipped refs.
+          env: { GIT_TRACE_BARE: "0", GIT_TRACE2_BRIEF: "0", GIT_TRACE2_PERF_BRIEF: "0" },
         },
       );
-      if (result.exitCode !== 0 || result.stdoutTruncated) return null;
+      // Git can warn about skipped refs and still exit zero. Trace diagnostics share stderr.
+      if (
+        result.exitCode !== 0 ||
+        result.stdoutTruncated ||
+        result.stderrTruncated ||
+        result.stderr.split(/\r?\n/).some((line) => {
+          if (line === "" || /^\d{2}:\d{2}:\d{2}\.\d+\s+\S+:\d+\s+/.test(line)) return false;
+          if (!line.startsWith("{")) return true;
+          const record = decodeTrace2Record(line);
+          return (
+            Result.isFailure(record) ||
+            typeof record.success.event !== "string" ||
+            typeof record.success.sid !== "string"
+          );
+        })
+      ) {
+        return null;
+      }
       const visibleRefs = filterPrivateCheckpointRefs(result.stdout);
       // This checkout's HEAD commit and branch. An unborn HEAD exits non-zero and prints no commit.
       const head = yield* executeGit(
@@ -3293,7 +3312,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.orElseSucceed(() => null),
   );
 
-  const lastRefSnapshotDigestByCwd = new Map<string, string>();
+  const lastRefSnapshotDigestByCwd = new Map<
+    string,
+    { readonly gitCommonDir: string; digest: string | null }
+  >();
   const readRefSnapshot: GitVcsDriver.GitVcsDriver["Service"]["readRefSnapshot"] = Effect.fn(
     "GitVcsDriver.readRefSnapshot",
   )(
@@ -3312,16 +3334,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // Clients reload the branch list when this changes or is missing, so a coalesced list read
       // before the change must not answer that reload.
       const snapshotDigest = snapshot === null ? null : yield* sha256Hex(snapshot);
-      if (snapshotDigest === null || lastRefSnapshotDigestByCwd.get(cwd) !== snapshotDigest) {
+      const previousDigest = lastRefSnapshotDigestByCwd.get(cwd)?.digest;
+      if (snapshotDigest === null || previousDigest !== snapshotDigest) {
         lastRefSnapshotDigestByCwd.delete(cwd);
-        if (snapshotDigest !== null) lastRefSnapshotDigestByCwd.set(cwd, snapshotDigest);
+        if (snapshotDigest !== null) {
+          lastRefSnapshotDigestByCwd.set(cwd, { gitCommonDir, digest: snapshotDigest });
+        }
         if (lastRefSnapshotDigestByCwd.size > REPOSITORY_PATHS_CACHE_CAPACITY) {
           const oldestCwd = lastRefSnapshotDigestByCwd.keys().next().value;
           if (oldestCwd !== undefined) lastRefSnapshotDigestByCwd.delete(oldestCwd);
         }
         yield* invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir));
       }
-      return snapshot;
+      return previousDigest === null ? null : snapshot;
     },
     Effect.orElseSucceed(() => null),
   );
@@ -9283,6 +9308,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             maxOutputBytes: 16 * 1024 * 1024,
             fallbackErrorDetail: "Git ref snapshot enumeration failed.",
           },
+        ).pipe(
+          Effect.tapError((error) =>
+            Effect.sync(() => {
+              // A missing tip can be restored without moving the ref. Every worktree shares
+              // the failed listing, so each needs to reload even if its digest still matches.
+              if (error.exitCode !== 128) return;
+              for (const snapshot of lastRefSnapshotDigestByCwd.values()) {
+                if (snapshot.gitCommonDir === gitCommonDir) snapshot.digest = null;
+              }
+            }),
+          ),
         ),
         executeGit("GitVcsDriver.listRefs.remoteNames", fetchCwd, [...gitDirArgs, "remote"], {
           timeoutMs: 5_000,
@@ -11559,7 +11595,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     statusDetailsLocal,
     statusDetailsRemote,
     readStatusPoll,
-    readStatusRefreshRefs: readBranchPickerRefs,
+    readStatusRefreshRefs: Effect.fnUntraced(function* (cwd) {
+      const refs = yield* readBranchPickerRefs(cwd);
+      // A full refresh skips readRefSnapshot on failure, but the client still reloads the list.
+      if (refs === null) {
+        if (lastRefSnapshotDigestByCwd.get(cwd)?.digest !== null) {
+          lastRefSnapshotDigestByCwd.delete(cwd);
+        }
+        yield* invalidateListRefsSnapshot(cwd).pipe(Effect.ignore);
+      }
+      return refs;
+    }),
     readRefSnapshot,
     prepareCommitContext,
     commit: Effect.fnUntraced(function* (cwd, subject, body, options) {

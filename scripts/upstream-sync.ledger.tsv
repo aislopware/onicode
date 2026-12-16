@@ -10533,3 +10533,4 @@ bb93db04cc	take	preserved Cold Payloads (#1135) in ProjectionStore, EXHAUSTED_US
 b2c44cf425	take	kept Onicode's Intl.Segmenter + graphemeFloor String.ts and adopted upstream's 7-line NON_ASCII fast path in truncate
 e603cf43a5	take	fix(web): screen readers hear why Add provider would not continue (#57809)
 842d323572	take	applied review-index cache preserving .oni-refresh- and onicode-review-indexes-; applied 2 test assertions cleanly without 3-way conflict noise
+036b42fc93	take	kept Onicode's version-independent for-each-ref (refs/heads+remotes+tags+replace with symref/upstream), adopted upstream's stderr warning filter + per-gitCommonDir exit-128 invalidation + readStatusRefreshRefs cleanup
