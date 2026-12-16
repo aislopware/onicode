@@ -10267,3 +10267,4 @@ ed1442d739	take	fix(shared): preview Literate Haskell, PureScript, Lean, Agda, I
 474c51807d	take	fix(web): dropping files on an unsent draft in the sidebar attaches them (#57175)
 ec0e25443b	take	preserved cloudTranscribeClientTimeoutMs and merged 929573e3cfc82ae9 cleanly across 11 web + 11 mobile locales
 09adba8036	take	fix(mobile): model picker names two accounts of one provider apart (#57186)
+18dd1807b2	take	preserved useProjectIconFallbacks and Capy text-sidebar-foreground in SidebarProjectFolderHeader.tsx
