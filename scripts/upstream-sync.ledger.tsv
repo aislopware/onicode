@@ -10321,3 +10321,4 @@ e56df9734e	take	resolved conflict preserving combining-mark apostrophe guard in 
 6993a2a8b8	take	perf(server): cache empty state in TaskFolderStore.findContaining (#57303)
 bbab5b0a36	take	fix(shared): preserve command output after inserting terminal cells (#57301)
 8504d3fb9e	take	fix(server): thread titles use PR links in Markdown table cells (#57318)
+9b35627bae	take	resolved additive conflict keeping SubagentStopButton alongside selectShellTitle
