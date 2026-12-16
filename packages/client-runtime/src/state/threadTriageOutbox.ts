@@ -415,7 +415,8 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
           replayed.delete(environmentId);
         }),
       );
-      const wakeWaiting = Effect.fn("ThreadTriageOutbox.wakeWaiting")(function* (
+      // Untraced: runs on every shell push and merged-snapshot update, usually with nothing waiting.
+      const wakeWaiting = Effect.fnUntraced(function* (
         snapshot: OrchestrationV2ShellSnapshot | null,
         status?: EnvironmentShellState["status"],
       ) {
