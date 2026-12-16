@@ -33,6 +33,7 @@ describe("terminalOutputCollapseRedraws", () => {
     ["\u0301\r\u0302ab\rx", "\u0301\u0302xb"],
     ["\u0301abc\r", "\u0301abc"],
     ["\u0301abc\r\u0302", "\u0301\u0302abc"],
+    ["a\r\nxy\rz\rw\nkeep\nb\rc\r", "a\nwy\nkeep\nc"],
   ])("uses terminal columns for a saved redraw: %j", (input, expected) => {
     expect(terminalOutputCollapseRedraws(input)).toBe(expected);
     expect(terminalOutputPlainText(feed([input]).text)).toBe(expected);

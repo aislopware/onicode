@@ -10540,3 +10540,4 @@ c3a7395a48	take	adopted upstream single-pass ASCII foldSearchField with charMask
 d090ef318b	take	omitted removed client-runtime work-log/threadFeed.ts; preserved Onicode command_execution/dynamic_tool streaming suppression in threadDetail.ts, removed guest field in threadInbox.ts, and merged quietEnvironmentThreadsAtom + O(1) array-replacement fast paths in threadShell.ts
 838689bddb	take	--note Adapted web perf selectors: kept issuePreviewsEnabled, useComposerThreadDraftMeta/Prompt, waitForThreadShell/waitingOpen, PR#1188 capability-free serverBrowser/commandOutputStreaming checks
 26de3a00fe	take	fix(opencode): single-file OpenCode 2 patches report their edit operation (#57877)
+adc1c95697	take	perf(shared): replay only rows with standalone carriage returns (#57839)
