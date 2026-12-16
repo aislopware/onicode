@@ -3,6 +3,7 @@ import * as NodePath from "@effect/platform-node/NodePath";
 import {
   EDITORS,
   ExternalLauncherError,
+  ExternalLauncherBrowserSpawnError,
   ExternalLauncherCommandNotFoundError,
   ExternalLauncherEditorSpawnError,
   ExternalLauncherNoDesktopSessionError,
@@ -32,6 +33,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -88,6 +90,13 @@ const POWERSHELL_ARGUMENTS_PREFIX = [
 
 // Detached Windows PowerShell exits 0 without executing; only WSL interop keeps detached launches.
 const WINDOWS_POWERSHELL_DETACHED = false;
+
+const DETACHED_IGNORE_STDIO_OPTIONS = {
+  detached: true,
+  stdin: "ignore",
+  stdout: "ignore",
+  stderr: "ignore",
+} as const satisfies ChildProcess.CommandOptions;
 
 const compactEnv = (input: Record<string, Option.Option<string>>): NodeJS.ProcessEnv =>
   Object.fromEntries(
@@ -233,6 +242,10 @@ function escapePowerShellStringLiteral(input: string): string {
   return `'${input.replace(/['\u2018-\u201b]/g, "$&$&")}'`;
 }
 
+function resolveWslPowerShellPath(): string {
+  return "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+}
+
 // WSL automount roots vary; resolve PowerShell via PATH to match launchEditor's availability check.
 const WSL_POWERSHELL_COMMAND = "powershell.exe";
 
@@ -247,6 +260,59 @@ function shouldUseWindowsHostFromWsl(
     env.SSH_TTY === undefined &&
     env.container === undefined
   );
+}
+
+function resolveWindowsBrowserLaunch(
+  target: string,
+  command: string,
+  detached: boolean,
+): ProcessLaunch {
+  const encodedCommand = encodeUtf16LeBase64(
+    `$ProgressPreference = 'SilentlyContinue'; Start ${escapePowerShellStringLiteral(target)}`,
+  );
+  return {
+    command,
+    args: [...POWERSHELL_ARGUMENTS_PREFIX, encodedCommand],
+    options: {
+      detached,
+      shell: false,
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    },
+  };
+}
+
+function buildBrowserLaunch(
+  target: string,
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv = {},
+): ProcessLaunch {
+  if (platform === "darwin") {
+    return {
+      command: "open",
+      args: [target],
+      options: DETACHED_IGNORE_STDIO_OPTIONS,
+    };
+  }
+
+  if (platform === "win32") {
+    return resolveWindowsBrowserLaunch(
+      target,
+      windowsPowerShellPath(env),
+      WINDOWS_POWERSHELL_DETACHED,
+    );
+  }
+
+  if (shouldUseWindowsHostFromWsl(platform, env)) {
+    return resolveWindowsBrowserLaunch(target, resolveWslPowerShellPath(), true);
+  }
+
+  return {
+    command: "xdg-open",
+    args: [target],
+    options: DETACHED_IGNORE_STDIO_OPTIONS,
+  };
 }
 
 function hasGraphicalLinuxSession(env: NodeJS.ProcessEnv): boolean {
@@ -451,6 +517,14 @@ const buildAvailableEditors = Effect.fn("externalLauncher.buildAvailableEditors"
   return available;
 });
 
+const resolveBrowserLaunch = Effect.fn("externalLauncher.resolveBrowserLaunch")(function* (
+  target: string,
+) {
+  const platform = yield* HostProcess.Platform;
+  const env = yield* readBrowserLaunchEnv;
+  return { launch: buildBrowserLaunch(target, platform, env), env };
+});
+
 // Editors and the file manager open on the desktop session, so a boot-started
 // server discovers and launches them with that session's display.
 const readEditorEnv = Effect.fn("externalLauncher.readEditorEnv")(function* () {
@@ -485,6 +559,7 @@ export class ExternalLauncher extends Context.Service<
     readonly resolveSettledFileManagerRevealKind: () => Effect.Effect<
       FileManagerRevealKind | undefined
     >;
+    readonly launchBrowser: (target: string) => Effect.Effect<void, ExternalLauncherError>;
     readonly launchEditor: (input: LaunchEditorInput) => Effect.Effect<void, ExternalLauncherError>;
   }
 >()("onicode/process/externalLauncher") {}
@@ -997,6 +1072,38 @@ const launchProcess = Effect.fn("externalLauncher.launchProcess")(function* (
   );
 });
 
+const isSpawnNotFound = (error: ExternalLauncherError) =>
+  error._tag === "ExternalLauncherBrowserSpawnError" &&
+  PlatformError.isPlatformError(error.cause) &&
+  error.cause.reason._tag === "NotFound" &&
+  error.cause.reason.method === "spawn";
+
+const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
+  target: string,
+): Effect.fn.Return<void, ExternalLauncherError, ChildProcessSpawner.ChildProcessSpawner> {
+  const { launch, env } = yield* resolveBrowserLaunch(target);
+  const spawnBrowser = (command: string) =>
+    launchProcess(
+      { ...launch, command },
+      (cause) =>
+        new ExternalLauncherBrowserSpawnError({ target, command, args: launch.args, cause }),
+    );
+  const wslDefault = launch.command === resolveWslPowerShellPath();
+  const firstAttempt = yield* spawnBrowser(launch.command).pipe(Effect.result);
+  if (firstAttempt._tag === "Success") return;
+  if (!wslDefault || !isSpawnNotFound(firstAttempt.failure)) {
+    return yield* firstAttempt.failure;
+  }
+  // Custom automount roots: only wslpath knows where the Windows root is; PATH interop is last.
+  const mounted = yield* toHostDrivePath(windowsPowerShellPath(env));
+  if (mounted.startsWith("/") && mounted !== launch.command) {
+    const mountedAttempt = yield* spawnBrowser(mounted).pipe(Effect.result);
+    if (mountedAttempt._tag === "Success") return;
+    if (!isSpawnNotFound(mountedAttempt.failure)) return yield* mountedAttempt.failure;
+  }
+  return yield* spawnBrowser(WSL_POWERSHELL_COMMAND);
+});
+
 const launchEditorProcess = Effect.fn("externalLauncher.launchEditorProcess")(function* (
   launch: EditorLaunch,
 ): Effect.fn.Return<
@@ -1113,6 +1220,12 @@ export const make = Effect.gen(function* () {
     resolveSettledFileManagerRevealKind: Effect.fnUntraced(function* () {
       return yield* cachedFileManagerRevealKind.settled;
     }),
+    launchBrowser: Effect.fnUntraced(
+      function* (target) {
+        return yield* launchBrowser(target);
+      },
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    ),
     launchEditor: Effect.fnUntraced(
       function* (input) {
         return yield* provideCommandResolutionServices(

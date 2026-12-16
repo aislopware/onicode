@@ -1,7 +1,4 @@
-import {
-  StoredClientSettingsSchema,
-  type StoredClientSettings,
-} from "@onicode/contracts";
+import { StoredClientSettingsSchema, type StoredClientSettings } from "@onicode/contracts";
 import { decodeClientSettingsJson } from "@onicode/shared/clientSettingsFile";
 import { fromLenientJson } from "@onicode/shared/schemaJson";
 import { resolveSymlinkTarget } from "@onicode/shared/symlink";

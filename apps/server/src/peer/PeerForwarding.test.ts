@@ -1267,7 +1267,7 @@ const layerUnusedMcpSignIn = Layer.succeed(
   McpSignIn.McpSignIn.of({
     start: () => Effect.die("unused McpSignIn.start"),
     complete: () => Effect.die("unused McpSignIn.complete"),
-    gatewayServers: Effect.succeed({ enabled: false, servers: [] }),
+    gatewayServers: () => Effect.succeed({ enabled: false, servers: [] }),
     serverIcons: Effect.succeed({ icons: {} }),
     gatewaySignInStart: () => Effect.die("unused McpSignIn.gatewaySignInStart"),
     gatewaySignInComplete: () => Effect.die("unused McpSignIn.gatewaySignInComplete"),

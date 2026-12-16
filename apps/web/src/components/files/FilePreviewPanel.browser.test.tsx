@@ -1682,7 +1682,7 @@ describe("rendered Markdown keyboard scrolling", () => {
   });
 
   it("pages with Space and Shift+Space instead of typing into the composer", async () => {
-    using _settings = setup();
+    await using _settings = setup();
     using _style = withAppCss();
     const typed: string[] = [];
     const redirect = (event: KeyboardEvent) => {

@@ -15,7 +15,7 @@ const quoteShell = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
  * tools shell-split BROWSER.
  */
 export const writeTerminalBrowserCommand = Effect.fn("terminal.writeBrowserCommand")(function* (
-  config: Pick<ServerConfig.ServerConfig["Service"], "baseDir" | "stateDir" | "devUrl">,
+  config: Pick<ServerConfig.ServerConfig["Service"], "baseDir" | "stateDir" | "dev">,
 ) {
   const platform = yield* HostProcess.Platform;
   if (platform === "win32" || platform === "darwin") return undefined;
@@ -23,13 +23,13 @@ export const writeTerminalBrowserCommand = Effect.fn("terminal.writeBrowserComma
   const path = yield* Path.Path;
   const scriptPath = path.join(config.stateDir, "bin", "oni-browser");
   if (/[\s'"\\`$]/.test(scriptPath)) return undefined;
-  // `--base-dir` always resolves to userdata, so a dev server's state is found by its dev URL.
+  // `--base-dir` always resolves to userdata, so a dev server's state is found by `--dev`.
   const location =
     config.stateDir === path.join(config.baseDir, "userdata")
       ? ["--base-dir", config.baseDir]
-      : config.devUrl === undefined
-        ? []
-        : ["--dev-url", config.devUrl.href];
+      : config.dev
+        ? ["--dev"]
+        : [];
   const invocation = yield* resolveSelfInvocation();
   const command = [
     invocation.command,

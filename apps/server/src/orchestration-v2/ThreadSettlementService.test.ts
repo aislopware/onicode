@@ -497,6 +497,8 @@ describe("ThreadSettlementServiceV2 worker", () => {
     summary: () => Effect.die("unused"),
     batchesReads: () => Effect.succeed(false),
     stack: () => Effect.succeed(null),
+    mergeLandsStack: () => Effect.succeed(false),
+    linkStack: () => Effect.die("unused"),
     subscribeMerges: Effect.succeed(Stream.empty),
     subscribeStateChanges: Effect.succeed(Stream.empty),
     reportState: () => Effect.void,
