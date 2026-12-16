@@ -10422,3 +10422,4 @@ d67b622b45	take	fix(server): count a thread once when two links match the same p
 b4eb3c4436	take	fix(shared): preview .bun-version, .deno-version and rust-toolchain as text (#57557)
 62fdaeae18	take	fix(shared): respect inline image zoom in HTML previews (#57575)
 5086b8e146	take	preserved \p{M}* in FILE_PATH_PATTERN alongside hx|
+6cf4df51d7	take	omitted retired attachmentPaths.ts (covered by DocumentText.VERSION=51); merged mathFraction + hasVisibleText into documentTextWorker.ts

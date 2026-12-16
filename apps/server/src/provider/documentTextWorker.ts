@@ -18,7 +18,7 @@ const LINE_START = Symbol("line-start");
 const PRE_START = Symbol("pre-start");
 const PRE_END = Symbol("pre-end");
 const THEMATIC_BREAK = Symbol("thematic-break");
-const OFFICE_MATH_FRACTION_BOUNDARY = Symbol("office-math-fraction-boundary");
+const MATH_FRACTION_BOUNDARY = Symbol("math-fraction-boundary");
 const RTF_NOTE_START = Symbol("rtf-note-start");
 const RTF_NOTE_END = Symbol("rtf-note-end");
 const PRESENTATIONML_NAMESPACES = new Set([
@@ -99,7 +99,7 @@ type TextPart =
   | typeof PRE_START
   | typeof PRE_END
   | typeof THEMATIC_BREAK
-  | typeof OFFICE_MATH_FRACTION_BOUNDARY
+  | typeof MATH_FRACTION_BOUNDARY
   | typeof RTF_NOTE_START
   | typeof RTF_NOTE_END
   | { columnGap: number }
@@ -167,7 +167,8 @@ interface XmlNode {
   hasText?: boolean;
   hasTextChoice?: boolean;
   markupCompatibility?: boolean;
-  officeMath?: "element" | "noBar" | "fraction";
+  officeMath?: "element" | "noBar";
+  mathFraction?: boolean;
   xlsxNamespace?: string | null;
   xlsxColumnAlternateContent?: { branch?: XmlNode };
   hasSelectedChoice?: boolean;
@@ -279,24 +280,27 @@ function omitRepeatedWordDescription(figure: XmlNode | string | undefined, capti
   const parts = [...text(figure)].filter((part) => typeof part !== "string" || part.trim());
   if (
     parts.length === 1 &&
-    picture.imageDescription === [...separateOfficeMathFractions(text(caption))].join("").trim()
+    picture.imageDescription === [...separateMathFractions(text(caption))].join("").trim()
   )
     delete picture.imageDescription;
+}
+
+function groupMathOperand(operand: XmlNode, token: XmlNode | undefined) {
+  const [value] = token?.children ?? [];
+  if (
+    token?.children.length === 1 &&
+    typeof value === "string" &&
+    /^(?:[\p{L}\p{M}]+|\p{Nd}+(?:\.\p{Nd}+)?)$/u.test(value)
+  )
+    return [operand];
+  return ["(", operand, ")"];
 }
 
 function groupOfficeMathOperand(operand: XmlNode) {
   const [run, otherRun] = children(operand).filter((child) => child.hasText);
   const [token, otherToken] = children(run).filter((child) => child.hasText);
-  if (!otherRun && !otherToken && run?.name === "r" && token?.name === "t") {
-    const [value] = token.children;
-    if (
-      token.children.length === 1 &&
-      typeof value === "string" &&
-      /^(?:[\p{L}\p{M}]+|\p{Nd}+(?:\.\p{Nd}+)?)$/u.test(value)
-    )
-      return [operand];
-  }
-  return ["(", operand, ")"];
+  const simpleToken = !otherRun && !otherToken && run?.name === "r" && token?.name === "t";
+  return groupMathOperand(operand, simpleToken ? token : undefined);
 }
 
 function formatOfficeMathFraction(node: XmlNode) {
@@ -312,12 +316,40 @@ function formatOfficeMathFraction(node: XmlNode) {
   if (children(properties).some((child) => child.officeMath === "noBar")) {
     node.children = ["(", numerator, ", ", denominator, ")"];
   } else {
-    node.officeMath = "fraction";
+    node.mathFraction = true;
     node.children = [
       ...groupOfficeMathOperand(numerator),
       "/",
       ...groupOfficeMathOperand(denominator),
     ];
+  }
+}
+
+function formatMathmlFraction(node: XmlNode, thickness: string | undefined) {
+  const [numerator, denominator, extra] = children(node);
+  if (
+    !numerator ||
+    !denominator ||
+    extra ||
+    node.children.some((child) => typeof child === "string" && child.trim()) ||
+    !hasVisibleText(numerator) ||
+    !hasVisibleText(denominator)
+  )
+    return;
+
+  node.mathFraction = true;
+  if (/^[+-]?(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?$/i.test(thickness?.trim() ?? "")) {
+    node.children = [numerator, ", ", denominator];
+  } else {
+    const group = (operand: XmlNode) => {
+      let token: XmlNode | undefined = operand;
+      while (token?.name === "mrow" && token.children.length === 1) token = children(token)[0];
+      return groupMathOperand(
+        operand,
+        token && ["mi", "mn", "mtext"].includes(token.name) ? token : undefined,
+      );
+    };
+    node.children = [...group(numerator), "/", ...group(denominator)];
   }
 }
 
@@ -960,6 +992,12 @@ function xml(
     }
     if (extension === ".epub" && node.name === "ruby" && stack[1]?.name === "html")
       separateRubyReadings(node);
+    if (
+      extension === ".epub" &&
+      node.name === "mfrac" &&
+      namespaceOf(tag.name, [...stack, node]) === MATHML_NS
+    )
+      formatMathmlFraction(node, tag.attributes.linethickness);
     if (office && OFFICE_MATH_FRACTION_ELEMENTS.has(node.name)) {
       const scope = [...stack, node];
       if (OFFICE_MATH_NAMESPACES.has(namespaceOf(tag.name, scope) ?? "")) {
@@ -1194,7 +1232,7 @@ function* text(
     if (inline.seenParagraph) yield "\n";
     inline.seenParagraph = true;
   }
-  if (node.officeMath === "fraction") yield OFFICE_MATH_FRACTION_BOUNDARY;
+  if (node.mathFraction) yield MATH_FRACTION_BOUNDARY;
   if (node.imageDescription !== undefined) {
     yield { imageDescription: node.imageDescription };
     return;
@@ -1245,14 +1283,14 @@ function* text(
       if (typeof child === "string") yield child;
       else yield* text(child, line, inline);
     }
-  if (node.officeMath === "fraction") yield OFFICE_MATH_FRACTION_BOUNDARY;
+  if (node.mathFraction) yield MATH_FRACTION_BOUNDARY;
 }
 
-function* separateOfficeMathFractions(parts: Iterable<TextPart>): Generator<TextPart> {
+function* separateMathFractions(parts: Iterable<TextPart>): Generator<TextPart> {
   let previous = "";
   let boundary = false;
   for (const part of parts) {
-    if (part === OFFICE_MATH_FRACTION_BOUNDARY) {
+    if (part === MATH_FRACTION_BOUNDARY) {
       boundary = true;
       continue;
     }
@@ -1438,7 +1476,7 @@ function wordStyleVisibility(styles: XmlNode): WordStyleRunHidden | undefined {
   };
 }
 
-function hasXhtmlHeadingText(node: XmlNode): boolean {
+function hasVisibleText(node: XmlNode): boolean {
   const visible = /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u;
   return text(node).some((part) => {
     if (typeof part === "string") return visible.test(part);
@@ -1450,7 +1488,7 @@ function hasXhtmlHeadingText(node: XmlNode): boolean {
 
 function* paragraphs(node: XmlNode): Generator<TextPart, void> {
   if (HIDDEN.has(node.name)) return;
-  if (node.imageDescription !== undefined || node.officeMath === "fraction") {
+  if (node.imageDescription !== undefined || node.mathFraction) {
     yield* text(node);
     return;
   }
@@ -1480,7 +1518,7 @@ function* paragraphs(node: XmlNode): Generator<TextPart, void> {
       // Word puts an anchored text box first, so the marker waits for the paragraph's own text;
       // whitespace before that text keeps only its line breaks, ahead of the marker.
       let marker =
-        level && (!xhtmlHeading || hasXhtmlHeadingText(child))
+        level && (!xhtmlHeading || hasVisibleText(child))
           ? `${"#".repeat(Math.min(6, level))} `
           : "";
       let breaks = "";
@@ -2449,7 +2487,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         for (const note of all(notes, kind)) {
           omitWordFieldCodes(note);
           const body = Array.from(wordNoteParagraphs(note), (paragraph) =>
-            [...separateOfficeMathFractions(text(paragraph))]
+            [...separateMathFractions(text(paragraph))]
               .filter((part) => typeof part === "string")
               .join(""),
           )
@@ -2489,7 +2527,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             }
           }
       }
-      yield* separateOfficeMathFractions(paragraphs(doc));
+      yield* separateMathFractions(paragraphs(doc));
       endIfCut(doc);
       if (notesCut) throw new Truncation("XML node limit");
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
@@ -2712,7 +2750,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             for (const run of children(field))
               if (run.name === "t" && run.children.join("") === "<number>")
                 run.children = [String(index + slideNumberOffset)];
-        yield* separateOfficeMathFractions(paragraphs(slidePart));
+        yield* separateMathFractions(paragraphs(slidePart));
         endIfCut(slidePart);
         const slideRels = partRels(name);
         if (!has(slideRels)) continue;
@@ -2729,7 +2767,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           );
           if (!hasCellText(notesPage)) continue;
           yield "Notes:\n";
-          yield* separateOfficeMathFractions(paragraphs(notesPage));
+          yield* separateMathFractions(paragraphs(notesPage));
         }
       }
     } else if (extension === ".epub") {
@@ -2800,7 +2838,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         );
         if (isTextDocument) await loadEpubTextPart(name);
         const chapter = readText(name);
-        yield* paragraphs(chapter);
+        yield* separateMathFractions(paragraphs(chapter));
         endIfCut(chapter);
       }
     } else throw new Error("Unsupported document");
@@ -2865,7 +2903,7 @@ export async function extractDocumentText(path: string, extension: string): Prom
   try {
     // Charge raw text before normalization so repeated whitespace also exhausts the budget.
     for await (let part of document(path, extension)) {
-      if (part === OFFICE_MATH_FRACTION_BOUNDARY) continue;
+      if (part === MATH_FRACTION_BOUNDARY) continue;
       if (part === RTF_NOTE_START) {
         rtfNote = "";
         continue;
