@@ -10330,3 +10330,4 @@ cf4e7236d4	take	fix(web): a C# code block no longer shows C# twice in the langua
 ae5fa3049f	take	fix(shared): find thread titles with decomposed kana in the command palette (#57309)
 2290b3755a	take	fix(web): keep the first duplicate HTML attribute in Markdown links (#57336)
 0c45b40c47	take	adapted: kept Onicode refreshSingleHost and reconcileFibers cleanup in applySettings, wired syncSettings in listHost/retryHost, updated Onicode-only AgentDeviceTarget.test.ts writeAgentDeviceConfig calls, omitted absent SimlockDeviceHost
+d60ff895eb	take	fix(server): diffs show a symlink's new target when it is named like a PDF or image (#57319)
