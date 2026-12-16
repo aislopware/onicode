@@ -867,6 +867,7 @@ it.effect(
       for (const identifier of [
         path.join(cwd, "outside", "new.ts"),
         path.join(workspaceRoot, "notes.md", "child.ts"),
+        "00000000-0000-4000-8000-000000000000",
       ]) {
         const notFound = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
           "start",

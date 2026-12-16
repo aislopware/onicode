@@ -10447,3 +10447,4 @@ bf44fd7f82	take	preserved \p{M}* in FILE_PATH_PATTERN alongside ROUTE_GROUP
 a2b5522963	take	fix(web): avoid Windows device names when saving proposed plans (#57608)
 149510af97	take	perf(web): count directory depth once when saving expanded folders (#57590)
 37a5312ce8	take	keyed Effect services; stripped Relay/DPoP/GuestShare/mobile-nitro; preserved Onicode shell/thread sync, editorUpdates, ClientDiagnostics, notifyInterval, hasUnconfirmedVisitAtom, seenSequence/rowSequence, stopCodeExec/moveQueuedRunFirst/sendSteerNow, and PR #1188 wire contracts
+e9a9c792fd	take	added unknown UUID check to notFound loop
