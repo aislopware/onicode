@@ -10374,3 +10374,4 @@ c13587e6e3	take	omitted 2 removed mobile-nitro files
 61c3e16652	take	fix(server): a thread launched by an older subagent starts ungrouped (#57430)
 34d6e1aea1	take	preserved stdioErrors notification in Pi session_start
 08f223aee2	take	rebranded evals/prompt-suggestions
+10635d1846	take	ported to classic RN apps/mobile/src/lib/threadActivity.{ts,test.ts}
