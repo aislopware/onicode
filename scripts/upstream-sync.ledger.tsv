@@ -10390,3 +10390,4 @@ ad5eacafd5	take	preserved CPU_SAMPLE_MAX_AGE_MS=60s + LOAD_AVERAGE_MS/VOLUME_REF
 0b19fbbdb7	take	omitted retired attachmentPaths.ts (covered by DocumentText.VERSION=51)
 109b4f4f89	take	0a02b408aca (adapted for Onicode CLI/migrations/lazy graphemes)
 78e1243b0f	take	fix(cli): onicode thread list/show --json print every linked pull request (#57502)
+ac0d34ad6c	take	placed fetch stall tests in split GitVcsDriverCore.pullAndErrors.test.ts
