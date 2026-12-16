@@ -7621,6 +7621,7 @@
   "643ce90b70e3e880": "Worktrees",
   "65be55ab7a5695a0": "Labs",
   "c77fb2068a5a56ec": "Providers",
+  "6d0a71d103db9a55": "Account pool",
   "0e41d5b23fff4d46": "Instructions",
   "bc8eac5a8919c85d": "Maintenance",
   "09c824c2dfe2fb8c": "Notifications",
@@ -12505,6 +12506,7 @@
     ["environment"],
     "'s providers but can't change their settings."
   ],
+  "66b5a20ff87bbfd0": "Account pools",
   "f9a768e751e25eae": [
     [
       "count",
@@ -12588,6 +12590,52 @@
     },
     " on the sign-in page."
   ],
+  "bbeaee0fc7ddfbb5": "Could not update account pool",
+  "9631cf8665d3b9e7": ["Drain ", ["account"], " to 100%?"],
+  "33f7f62ca84f9c2d": "Burn First drains this account completely before spilling over to other accounts. Make sure paid overage or pay-as-you-go billing is disabled on this Google account.",
+  "27bf7466ecf859f0": "Set Burn First",
+  "7a5f67f0a5d21dab": "Sign in required",
+  "d0a4b10dfa1114a5": "Checking reset…",
+  "ba0ff579fea4b1bf": "Reset ready · verifying on next turn",
+  "a450e05248d87b47": ["Temporarily paused · ", ["time"]],
+  "0d2a7b7ec315fd17": "Temporarily paused",
+  "f8c14cac0b5ba82d": ["Exhausted · resets in ", ["time"]],
+  "c4ca5ba3bd6676de": "Exhausted",
+  "10ae9b820765fc24": "Burn First",
+  "61918b75e76d6335": "Balanced",
+  "e11b37e6bd5d58b4": "Reserve",
+  "dc096214c9acd5c7": "Account settings",
+  "11a4dfda8a1228f3": "Remove from pool",
+  "2cae5c1ac63aa101": ["5h ", ["percent"], "%"],
+  "6a76aa87db5b8ad9": ["7d ", ["percent"], "%"],
+  "62bdf2efa3c6ccd4": ["Sign in to ", ["account"]],
+  "9753bd69ae2878aa": ["Priority tier for ", ["account"], ": ", ["tier"]],
+  "da9c9b5ffd08926d": [
+    ["label"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " account"],
+        "other": [["count"], " accounts"]
+      }
+    ]
+  ],
+  "3d1597a41bae2638": "Drains Burn First accounts completely, then balances remaining accounts.",
+  "2bf4f0c0dc7e2db4": "Balances new threads, subagents, and failovers automatically across healthy accounts.",
+  "997bf3bcd22f6e86": "Add account to pool",
+  "bea8da9ebd65efe0": "Policy",
+  "98a72bda5f8d979d": "Automatic routing",
+  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
+  "64327ac090326f74": "Auto-failover on quota limit",
+  "d694f241873cd2f2": "Automatically continue Auto threads on the next account when quota runs out.",
+  "10b2164945954689": ["Auto-reclaim Burn First: ", ["mode"]],
+  "d7e65cbe49fc435f": "Allow cross-region spillover",
+  "3dc0792a597f29cf": "Permit failover across different egress regions when all accounts in the current region are exhausted.",
+  "7a5964d0fd3ac0f8": "Wait for cache",
+  "70e2210d46d4b9df": "New threads only",
+  "b8523a306ca4ac34": "This account pool is no longer available on this environment.",
   "6fa3bc4a1dd7206f": "Not joined",
   "776b57ff6b80a04d": "Search settings",
   "b35682794f0edef1": "Connections",
@@ -14964,7 +15012,12 @@
   ],
   "de533f3b7a625f7b": "Model unavailable",
   "a7a253c5faa4cd0d": "Set up this provider on web or desktop, or select another model.",
+  "79b5e076bcc33e3e": ["Auto · ", ["account"]],
   "5b0fafedfe294202": "Account",
+  "b28e537d482b0d09": ["Automatic · ", ["account"]],
+  "e4f818973a36f7cc": "0% left",
+  "dc2dba10a4ff852d": [["percent"], "% left"],
+  "9efba9a9cd8a2ba4": "Configure pool…",
   "e29e9bdea318f13b": "Auto",
   "8f650c2c0ab967fd": "Reasoning controlled by prompt",
   "0492d000917ad57f": "Your prompt contains \"ultrathink\" in the text. Remove it to change this option.",
@@ -15344,6 +15397,11 @@
   "83be7aade7ff6360": "Signed in",
   "2f534072153fe558": "Turned off",
   "ec21b232e0eacd4a": "Sign in",
+  "8178739fd27303e2": "Duplicate account detected",
+  "54e6357a3699021b": "Two accounts in this pool are signed in to the same subscription. Remove or pause the duplicate to avoid double-counting headroom.",
+  "6aae135c26da2db1": "Add account to pool",
+  "9fe183e230468bae": "Auto-reclaim Burn First",
+  "b9049833f410b65a": "Move Auto threads back once a Burn First account recovers quota.",
   "fb0dd04bced1d557": "Show less",
   "44ac2acedecb3119": "Show full script",
   "24eea689f67a94a3": "Workflow started",
@@ -15720,6 +15778,9 @@
   "1d27750e85c2b8dc": "Account",
   "d0fa717d49d42313": "Hide account email",
   "9028c87074e02483": "Reveal account email",
+  "b133f61bb986ae95": "Pool priority: Burn First",
+  "88aecc2ee7942b9b": "Pool priority: Reserve",
+  "1ee892e8b1a39994": "Pool priority: Paused",
   "07937f191225f79b": [
     [
       "count",
@@ -15730,8 +15791,17 @@
       }
     ]
   ],
+  "e60a6b12a5c19df7": [["count"], " · Sign in required"],
+  "320adb83f23032e5": [["count"], " · Burn First: ", ["account"]],
+  "98b7684daf3e191a": [["count"], " · Balanced"],
+  "45e2714fe7151536": [["pool"], ", ", ["detail"]],
   "fb2fe827fc0ce688": "Signed in",
   "689e6589f69aad05": "Source",
+  "f6a8a0a31eb41e8c": "Burn First",
+  "d6bdb17c15012c2a": "Reserve",
+  "6e1cf7870eb5af9c": "Paused",
+  "8bd309fc6f7d4f9e": "Sign in required",
+  "8f889f91be0b7b5d": "Checking reset…",
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -15740,6 +15810,8 @@
     " could not refresh limits. Showing the last known values."
   ],
   "726ece0c7139ce8a": "This account is no longer reporting limits on the selected environments.",
+  "a556928e99f78f84": "Sign in required before this account can serve Auto threads.",
+  "7ee05ea5a25a7f28": "Checking reset on the next turn.",
   "e888395725d21116": [
     {
       "i": 1,

@@ -419,7 +419,6 @@
   "03d3f7ee253e43a3": ["Abrir ", ["issue"], " en ", ["provider"]],
   "03db396549005c5a": "Cámara",
   "03de6915d6392cf4": "Escanear",
-  "03e3e87066d83f04": ["Move ", ["account"], " down"],
   "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",
   "03f150efa96ec728": "Cambiar a Windows",
   "03f491b712fb39ed": "No se pudo deshacer el guardado en memoria",
@@ -474,7 +473,6 @@
       }
     ]
   ],
-  "049eee39f6c7a242": ["Routing mode for ", ["pool"]],
   "04a9baf1812648c5": [
     "Esto aprobará ",
     ["count"],
@@ -577,6 +575,7 @@
   "05c1a270adf3cba8": "Posponer",
   "05c20e07375e8110": "Ruta añadida",
   "05c2fd21900a554a": "Desvincular una issue",
+  "05ca049054aeb614": "Routing",
   "05cca2c86b13b183": "Limita la selección de arriba a un checkout para editar su lista. Añadir una acción aquí la añade a todos los checkouts seleccionados.",
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "05d615e4f0b119d8": "Transmisión de solo lectura",
@@ -903,6 +902,7 @@
     ]
   ],
   "099eef32a2cf82a1": "Plantilla de imagen",
+  "09a4945c35c36ab6": "When a Burn First account recovers quota, return Auto threads at the next cold turn boundary.",
   "09a8d622e10913e3": "No se pudo leer.",
   "09a9981e86938b4b": "Activa el device hub",
   "09ac9dd6becaf880": [
@@ -1150,6 +1150,7 @@
   "0bb229440fb631b5": "Nueva tarea",
   "0bb31efa69b62247": "Ver entorno",
   "0bd010593ad7eac7": "Elige un modelo",
+  "0bd09d089b491a59": "5h",
   "0bd1b8f50cb4b363": "Dar estrella en GitHub",
   "0bdf6ae2117b6c23": "¿No encuentras un ajuste? Mantén este proyecto seleccionado arriba y ve a cualquier otra página de ajustes.",
   "0be3c7e7f5f63f9a": [
@@ -1219,6 +1220,7 @@
   "0c4d2d7a98d21e38": "preguntar antes hilo segundo clic acción en línea",
   "0c4dbea074aef39c": "Hilo vinculado",
   "0c53d0b57b217d4b": [["value"], " min"],
+  "0c558a8fa45cf44b": ["Pinned · ", ["account"]],
   "0c581a229e4b9f18": "Tokens procesados por día",
   "0c5899baa4bdea45": "Obtener el estado de la tarea delegada",
   "0c6d253efeb5dc2d": [
@@ -1302,6 +1304,7 @@
   ],
   "0d15db4c81851479": "Las solicitudes con la misma clave solo se ejecutan una vez en 7 días.",
   "0d28925bafe62ee3": "Abrir original",
+  "0d2a7b7ec315fd17": "Temporarily paused",
   "0d2abe793e7a4c71": "Revisa y confirma tu commit. Deja el mensaje en blanco para generarlo automáticamente.",
   "0d38cd39d91bbb34": ["Mostrar u ocultar detalles de ", ["tracker"]],
   "0d3c18666db35887": ["Acciones del grupo ", ["name"]],
@@ -1667,6 +1670,7 @@
   "10d51e27c7200d31": "Separar en otra ventana",
   "10da7d087cc8511f": "Cerrar",
   "10daa080e8af2b4c": "No se pudo aprobar el comando de diseño de worktrees.",
+  "10dc52b4c8a6bbf2": "Switch this thread back to your Burn First account?",
   "10f12314e3757c24": "Cerrar la vista previa del vídeo",
   "10f133661b6c6ca9": "Copiar enlace: Panel derecho o hilo",
   "10f20fe7ed18a8e2": "Cancelar respuesta",
@@ -2140,6 +2144,7 @@
   "1606ea78606fccb5": "Nunca",
   "160709a0460c0139": "Los encabezados deben ser un objeto JSON con valores de texto.",
   "1620ef339d918f5e": "Cambios confirmados",
+  "163065c8831d053d": "Drains Burn First accounts completely, then balances remaining accounts automatically.",
   "163de303cac06994": "En la barra lateral, elige «Añadir a un grupo…» o «Mover a un grupo…» (en «Organizar» si aparece). Las bifurcaciones y los hilos iniciados por el agente se añaden automáticamente. Los subagentes quedan aparte.",
   "16404f8cc944920b": "Ver SKILL.md",
   "1643933e3ad3ea2c": "Cargar nuevos commits",
@@ -2286,6 +2291,7 @@
   "17465962a6b31078": "No hay hilos archivados que coincidan",
   "1751980789931c79": "Mostrar texto extraído",
   "1751d18a38fa7550": "No se pudo conectar a este dispositivo",
+  "175b3acf45121de0": "Drop here",
   "1764defd1d3b1deb": "Dispositivo",
   "17705d2a5c2f4986": "actualizar disponibilidad versiones estado de autenticación modelos sondeos en segundo plano segundos desactivado",
   "1772cf06f647b1bf": "Se interrumpió la grabación de voz.",
@@ -2571,6 +2577,7 @@
   "1a9acf7d03fd6cc8": "Introduce un valor.",
   "1ab7dd271817a331": "Restablecer la confirmación al eliminar al valor predeterminado",
   "1abe7fdace9bed26": "Añadir filtro",
+  "1ac324813dc25af7": "Exhausted (live refusal)",
   "1ac7f8808875fbe3": "Separar el Magic Keyboard",
   "1aca4122d88cbeb5": "Reemplazar",
   "1acdad1899cb6e45": "Girar a…",
@@ -2670,6 +2677,7 @@
   "1b8cfc667adcf52e": "Restablecer abrir los hilos en tu último mensaje",
   "1b8f492d69c748bf": "No se pudo abrir en el visor de archivos",
   "1b97c33e42a717f1": "El entorno del borrador no está disponible para limpiar la transcripción.",
+  "1b9be90edf1fb054": "Burn First",
   "1ba73c78066f8f9d": "Otros",
   "1ba8526e25ddf11d": "Introduce la ruta de un repositorio y pulsa Enter para buscarlo.",
   "1baa22111971cf0c": "Del proyecto del hilo",
@@ -4307,6 +4315,7 @@
   "2bd886a05f263dc5": "Ejecuta claude mcp login onicode, o /mcp dentro de Claude Code.",
   "2bee8f4618e777e8": "Volver al archivo comprimido",
   "2bf4d5fc40e2f0fa": "No se pudo copiar el comando de reinicio al portapapeles.",
+  "2bf4f0c0dc7e2db4": "Balances new threads, subagents, and failovers automatically across healthy accounts.",
   "2bf54d619b02857b": "No se pudo copiar la imagen",
   "2bf8adcfa47d8d6a": "Abrir una pull request",
   "2bf8fbd744403f7e": "Los chats laterales aún no están listos. Vuelve a intentarlo en un momento.",
@@ -4428,6 +4437,7 @@
   "2d1a5f9429b12bf0": "Ocultar borradores",
   "2d1dde7291f55d13": "Fotogramas por segundo de grabación del navegador",
   "2d1f6668f713dca9": "Añadir acción",
+  "2d26d3637e0f462f": ["Exhausted · auto-reclaiming in ", ["time"]],
   "2d2774cfb87d6171": [
     [
       "count",
@@ -4603,6 +4613,7 @@
   "2e6574ee1fa81515": "Guardar el plan en el espacio de trabajo",
   "2e694fc04d46f45a": "Open VSX devolvió una respuesta ilegible.",
   "2e6b284aee404f34": "La fuente no está disponible.",
+  "2e6b9b3002dc4f66": "Reset window open · ready for next turn",
   "2e6c772c4d4be938": "Actualización disponible lista para descargar",
   "2e7159762b6dec0a": [
     "Aprobador local Touch ID listo",
@@ -4620,7 +4631,6 @@
   "2eb5dc55455e0d27": "(respuesta vacía)",
   "2eb72a7acdbc040b": "La API del portapapeles no está disponible al copiar la URL del navegador.",
   "2eb756ce7da7d95d": "Listo",
-  "2eb76bf319434f25": "Automatically continue Auto threads on the next account when quota runs out. Cross-account failover starts a fresh session with a summary.",
   "2ebc4db0b91b9d71": [
     [
       "count",
@@ -5107,6 +5117,7 @@
   "3276283a85b605cb": "Imagen adjunta",
   "32797e6594b78e39": "La transcripción de voz aún está terminando. Vuelve a intentarlo en breve.",
   "327d060c2cf9c51c": "Enlace de emparejamiento",
+  "328387a5899b71db": ["Automatic routing for ", ["pool"]],
   "3286abe604774ebb": "Esperando una respuesta en el hilo original",
   "328711cef53afae8": [
     "Crea un enlace en ",
@@ -6327,6 +6338,7 @@
     " no está autenticado. Abre Ajustes -> Control de versiones e issues para ver cómo configurarlo."
   ],
   "3dbc99316ad469fa": "La pull request no está disponible en este entorno.",
+  "3dc0792a597f29cf": "Permit failover across different egress regions when all accounts in the current region are exhausted.",
   "3dc32bdc83646cfd": "No se pudo leer este host.",
   "3dc5298b137a9434": [
     "Sesión iniciada como",
@@ -6447,6 +6459,7 @@
   ],
   "3e2e4940c7332c07": "Borrar búsqueda",
   "3e2ebced4e077b5a": "Escribe algunas letras para buscar en carpetas recientes, o ~/ para explorar.",
+  "3e38a1728bc3bed7": "Reasoning",
   "3e3cc42a6d8bb601": "Incluir todos los archivos",
   "3e42814d5a07cf27": "Vincular",
   "3e43ba38dc317506": ["Fusionar esta conversación de vuelta en ", ["parentTitle"]],
@@ -6633,7 +6646,6 @@
   ],
   "3ff3dc70aa94787d": "Modelo para los nuevos hilos de este proyecto.",
   "4002187b09b9de57": "Ni Claude, Codex, Grok Build, Kiro, Antigravity ni fx nombran ninguno en su configuración.",
-  "400497698ae6fe7b": "Choose how Auto threads and delegated subagents pick an account in this pool.",
   "4004d4b5a854dac4": ["En ", ["label"], " a través de ", ["via"], " · Trabajando"],
   "40054beb65cb31c5": "(predeterminada)",
   "40093c0b46900f0d": "Ruta de navegación de uso",
@@ -7182,6 +7194,7 @@
   "4573882893fc6858": "Fusionar de vuelta en la conversación original",
   "457e3363ea87cb16": "Este libro tiene hojas no válidas o demasiadas hojas.",
   "45811c243d5d7bf8": ["No se pudieron guardar las refs de VCS: ", ["cause"]],
+  "4588949a464f302d": "Paused",
   "458fa3d4db5c5285": ["Se alcanzó el límite de frecuencia de ", ["providerName"]],
   "4591b4cd227d043e": "Instalado · a continuación",
   "45971786f38a78a0": ["Se revirtió ", ["item"]],
@@ -8094,6 +8107,7 @@
   "4e75e24839ff0af8": ["Quitar ", ["name"], " del proyecto"],
   "4e7ae2fa84e3341d": "Sidecar",
   "4e7cdd98c9610cee": "Quitar",
+  "4e83b0ecc0a65835": ["Switch to ", ["account"]],
   "4e847c438e6e8535": "Esta hoja está vacía.",
   "4e847f9c1811718f": "Hora",
   "4e9261fd5a8a796f": ["Captura ", ["id"], ": ", ["error"]],
@@ -8457,6 +8471,7 @@
     " comprueba sus reglas antes de fusionarlas o ponerlas en cola, y hace rebase del resto de la pila después de fusionar."
   ],
   "522d9cf03359e241": "Esperando",
+  "5237c62a11ea4f4e": "Auto",
   "5238c68d252eb7bf": ["Instala y gestiona ", ["name"], "."],
   "5244241e89e12045": ["Ofrecer ", ["label"], " al añadir o publicar un proyecto"],
   "5247616dc4bf5c38": "Desactivado",
@@ -8537,6 +8552,7 @@
   "52cc62b0f93983f8": "El host lo rechazó. Comprueba que tienes acceso de escritura en este repositorio y que esas personas siguen teniendo acceso.",
   "52d8225fa570dd7e": "Misma altura",
   "52d8d9d6e2c07f51": "No se pudo conectar con el host SSH.",
+  "52da6e207299292e": "Pick models without managing accounts. Set shared accounts to Burn First, balance personal accounts, and keep backups in Reserve.",
   "52e0f2acd8eefc92": "Imagen adjunta",
   "52e7d684c3a53745": [
     [
@@ -9837,6 +9853,7 @@
   "610ce77f05bd78b8": "No se pudieron leer las pull requests de este proyecto.",
   "6118ca8d94befd26": ["Conectado a ", ["machine"]],
   "6122526b8479a6bd": "No se guardaron las acciones",
+  "612751c2a6f74b75": "Weekly limit reached",
   "6127c8cf5b30f592": "Tarea no disponible",
   "613383a88d730855": "Vincular varios entornos",
   "61387b1a11ef4210": "Aplicar a",
@@ -9941,6 +9958,7 @@
   "6268469827bc3657": "Plan listo",
   "6274c9c302ffafc6": "Barra lateral",
   "627932276546b676": "Salir del perfil",
+  "627dd6e4b14b6d3f": ["Priority tier for ", ["account"]],
   "6281b40ab653c771": [
     ["removed"],
     " quitados, ",
@@ -10019,6 +10037,7 @@
     ]
   ],
   "635dac88b4f0e978": ["Cancelar la descarga de ", ["name"]],
+  "636314faf9f5897e": "Different account",
   "636887a1984f3fcf": [["shown"], " de ", ["count"]],
   "636bd8a40cf879c5": "Hereda",
   "636c62695431ec29": [
@@ -11304,6 +11323,7 @@
     ]
   ],
   "6e121d73fc197357": "Cambiar el tamaño del explorador de archivos",
+  "6e1cf7870eb5af9c": "Paused",
   "6e208356a413a7ee": "Onicode descarga y gestiona Codex por ti.",
   "6e213186f9f6f071": "Abrir el principal",
   "6e22cbe17bed242f": "Soporte de tienda",
@@ -11373,6 +11393,7 @@
   ],
   "6e56a289346003a5": "Búsqueda de archivos",
   "6e597eeb80483dda": "Editar desde aquí",
+  "6e5a46945a7aed3e": ["Weekly limit · auto-reclaiming ", ["time"]],
   "6e6338dff630da85": [
     "¿Responder ",
     {
@@ -11485,6 +11506,11 @@
   "6fc1033f8bf7f4ed": "Intervalo",
   "6fc4482855a523db": "No se pudo copiar la selección de la terminal al portapapeles.",
   "6fca7aec97966725": "Los permisos temporales de secretos de Bitwarden aprobados por hardware se mantienen estrictamente en la RAM del broker. Las claves de bóveda y los secretos en texto plano nunca entran en el contexto del agente o del modelo.",
+  "6fd2754fd821798a": [
+    "Duplicate account detected: ",
+    ["names"],
+    " are signed in to the same account."
+  ],
   "6fe02f72ebeedc56": "Configurar",
   "6fe2a1d2cdd2b639": "Puede que esté sobrecargado, en reposo o fuera de la red.",
   "6fe3385a8943d5ae": [["host"], " se desconectó."],
@@ -11739,6 +11765,7 @@
       }
     ]
   ],
+  "7227fa8bd55c5c1e": "New threads",
   "723d88a5fa7e2fdd": "No hay archivos que coincidan.",
   "72459557623bb3a4": "Restablecer el suavizado de fuentes al valor predeterminado",
   "724c25945d4c04d5": ["El binario configurado de ", ["name"], " no está disponible."],
@@ -12213,6 +12240,7 @@
   "76d8d9d96e5597ac": "Abrir",
   "76db937530aeb1a3": ["Decodificador de vídeo: ", ["message"]],
   "76dc133052545af2": "No se pudo fusionar la pila",
+  "76efc9bea0b4997e": "Dismiss pool tip",
   "76f2993bccd14fef": "Responder preguntas pendientes",
   "76f973099c6a6d74": ["Escenario de replay desconocido \"", ["model"], "\"."],
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter para prompts de varias líneas"],
@@ -12535,6 +12563,7 @@
   "79a016978deafdfc": "Coinciden más personas de las que devolvió el host. Sigue escribiendo para acotarlo.",
   "79a3055f03746fc2": "Se alcanzó el límite de uso de ChatGPT",
   "79b4b9784e2e167c": "No se pudo copiar el enlace al portapapeles.",
+  "79b5e076bcc33e3e": ["Auto · ", ["account"]],
   "79bd76f73cb78738": ["Añadir una palabra o frase a ", ["label"]],
   "79be67c8885af022": "Volver a conectar",
   "79c1175191d93fb9": "El trabajo espera una CPU libre la mayor parte del tiempo, así que los agentes y las compilaciones van lentos.",
@@ -12898,7 +12927,6 @@
   "7caa0727e1cf8198": "Este hilo supera el límite de tamaño de los adjuntos. Prueba con un hilo más corto.",
   "7cbc47dbf1db8280": "Vuelve a conectar para eliminar esta rama",
   "7cbf6648fc51999c": "Equilibrar la carga automáticamente",
-  "7cc152278718aee7": "Auto",
   "7cc75baa727b5891": [
     "Este enlace no apunta a ninguna página de ",
     {
@@ -12912,7 +12940,6 @@
   "7ce4baaec52762dd": "Vuelve a la ventana principal para iniciar un chat lateral.",
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
   "7ce5c72d71db3d27": "Error",
-  "7ce8456b20e8d485": "Combine multiple subscription accounts for parallel subagents, one-click limit switching, and optional automatic failover.",
   "7cf00bd57f039338": "Archivo",
   "7cf85962765685ae": "Se descarga una vez en el entorno seleccionado, que lee las respuestas sin que el texto salga de él.",
   "7d0153532b939385": "agentes externos chatgpt claude codex alojado bot oauth servidor dirección copiar",
@@ -13099,6 +13126,7 @@
   "7e8476e7306acabe": "¿Permitir que este proyecto ejecute sus comandos de worktree?",
   "7e8a1d4610743a59": "Restablecer el espacio de trabajo predeterminado al valor predeterminado",
   "7e902de2e09b5afc": "Reactivar",
+  "7e92ef853cfba0e0": "Tier",
   "7e9ae94b75182a2c": "No hay servidores",
   "7e9bfc5116140d9e": "Usar sin proyecto",
   "7ea2b2ddea55aa92": "Opciones que se muestran en el cuadro de mensaje",
@@ -13108,6 +13136,11 @@
   "7ebb23e6bf9b19e8": "Código de emparejamiento",
   "7ebe7f4ddbea7f6b": "Por ejemplo, onicode o onicode/ produce onicode/add-search. Déjalo vacío para no usar prefijo.",
   "7ec0981306bb10d9": "sin permiso",
+  "7ec37be44fa6eb97": [
+    "Make sure AI-credit overage is off on ",
+    ["account"],
+    ". Burn First drains quota to 100% before spilling over."
+  ],
   "7ecbb6ac7c1ff728": "Leer una issue",
   "7ed26b9d8bbcd20a": "Unicornio",
   "7ee89f8b69b18700": ["No se pudo copiar ", ["target"], " al portapapeles."],
@@ -13284,6 +13317,7 @@
   "80c1884a08d542b2": "interrumpido",
   "80cd3498537b75c5": "Paleta de comandos",
   "80d426b3ede86087": "Clave de solicitud duplicada",
+  "80d4a7fc74ab9d7d": "Pinned account",
   "80d58a3fd4e4212a": "Proyecto",
   "80d6f348b2263cd0": "Ajuste guardado en algunos entornos",
   "80d7f39019e4e48e": "Cronología de recursos",
@@ -13379,6 +13413,7 @@
     ["host"],
     " para actualizarlo."
   ],
+  "81c00d7b43567053": "Could not start sign-in",
   "81c1f92a33fcdda4": [
     [
       "count",
@@ -14025,6 +14060,7 @@
   ],
   "87fb0a5eaba4f3c3": ["En ejecución: ", ["url"]],
   "87fb3f6be3f8e816": ["Revocar la aprobación de ", ["tool"]],
+  "88031d1c9215bac0": "Reserve",
   "880416cf8c4578ec": "No se pudo añadir la carpeta",
   "88097ee30c3ceb3b": "Añadir precio de modelo",
   "880ccf5aa9af9214": "Aún no hay vista previa",
@@ -14588,6 +14624,7 @@
       }
     ]
   ],
+  "8d8c7e56001ffd6d": "Configure pool…",
   "8d8e2265dc1a2795": "Mantener separados",
   "8d8ea0e6429a03f8": ["Fusionar #", ["number"]],
   "8d90767b3ff56ac3": "Anulaciones de configuración específicas del equipo",
@@ -14770,6 +14807,7 @@
     ]
   ],
   "8faa4d870b9d92cd": "Interrumpido",
+  "8fab58c0c2caaa6c": ["Temporarily paused · retrying in ", ["time"]],
   "8fb2556815ae2a75": "Abrir el hilo del subagente",
   "8fb3727695864f33": [
     "En ejecución: desactivado desde",
@@ -14844,10 +14882,10 @@
   ],
   "902921ef8be25448": "macOS puede incluir los agentes locales y sus herramientas en el consumo de memoria de Onicode.",
   "903d91cbbe864b52": "No hay entornos remotos guardados",
-  "90400203484964c0": ["Auto → ", ["account"]],
   "90487122b9954f87": "Ubicación predefinida",
   "904ba7dd648e09c0": "Todas",
   "904fe8fd1930af4f": "Volver a abrirlo",
+  "9052ec822facbcc8": "Sign-in expired",
   "905bbf0eeebb73fd": "Más relevantes",
   "9064800223f7e641": "Generadores de texto",
   "90678cefd1e1704a": "Continuar al inicio de sesión",
@@ -14966,6 +15004,7 @@
     "."
   ],
   "915c92ecde05b381": "Pendiente",
+  "915dd3ea851fc7fd": "7d",
   "9166fb07e13f1ba7": "Cuando vuelvas",
   "916cac37cfe13e64": "Esta acción no se puede deshacer.",
   "916d94493a523a44": "Cancelar la edición del mensaje en cola",
@@ -15012,6 +15051,7 @@
   "9240bd2df689ab30": "Leer proyectos e hilos. No puede iniciar, enviar mensajes ni cambiar nada.",
   "9244ee7f89e09a0a": ["Vincular ", ["targetName"]],
   "924699a1eb7a361b": "La decodificación de imágenes no está disponible.",
+  "924a344c320ff539": [["account"], " recovered (", ["percent"], "%)"],
   "924d45f1b5ad9588": [["error"], " Guárdala para abrirla en otra app."],
   "924e03e2b25540c1": "Restablecer los detalles del hilo al valor predeterminado",
   "925784e5630d12ab": "Esta app no está conectada a ella",
@@ -15658,6 +15698,7 @@
     " de reversión"
   ],
   "989a6088ad746efc": "El almacenamiento del navegador rechazó la eliminación, así que este prompt podría volver a aparecer tras recargar.",
+  "98a72bda5f8d979d": "Automatic routing",
   "98afc858aabb8604": "Se ejecuta cuando se elimina el worktree de un hilo",
   "98bace0bf7a85364": "Importar una skill",
   "98bf1d8f67015315": "No se pudo copiar el ID de traza",
@@ -16120,6 +16161,7 @@
   "9e144716c09c86f4": "¿Cerrar el navegador mientras el agente lo está usando?",
   "9e1ce5b0b20181ef": "desactivado",
   "9e1e62e0dcb6c4a6": "Citar la selección en el cuadro de mensaje",
+  "9e2b8ac8fa97f3d5": ["Allow cross-region spillover for ", ["pool"]],
   "9e2be427e443b069": "Heredar",
   "9e2ee18abaf3ec2a": [
     [
@@ -17365,6 +17407,7 @@
   "a8ecaafbda7d8e05": "Actualizando el mensaje en cola",
   "a8ee96b0bd7d584c": "Un momento.",
   "a8efad3dd1cdad73": "Host de dispositivos",
+  "a8f007e4a1654f13": "Open the account below to finish signing in.",
   "a8f05727e4d69325": "ID de traza copiado",
   "a8f1086a51ee475d": "Quitar variable",
   "a8f30f631e2b010e": "Esperando para sincronizar con su entorno",
@@ -17404,6 +17447,7 @@
       }
     ]
   ],
+  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
   "a9406cb603a18154": "Imágenes adjuntas",
   "a9432f05227b9193": "Expandir diff",
   "a94654682a3c939c": "Las vistas previas de entradas están limitadas a 10 MB.",
@@ -18521,6 +18565,7 @@
   "b3ca03ce18aecae6": ["Reiniciar en ", ["seconds"], " s"],
   "b3cc9547be2143e3": "Nombre o ruta del ejecutable en este entorno.",
   "b3d2b3bd057a5a42": [["language"], " (", ["unavailable"], ")"],
+  "b3d7b114a036cae9": "Balanced",
   "b3ecd2fef85e360b": ["Ocultar cuentas de ", ["label"]],
   "b3ed76a98fa8e927": [
     [
@@ -18867,6 +18912,7 @@
   "b80b9f86f2172c46": "Todos los proyectos",
   "b811b5f23bd8c714": ["Los permisos de ", ["label"], " han cambiado"],
   "b8133cbddabf812f": "Emitir y revocar credenciales para otros clientes.",
+  "b81c375cc5f61794": ["Weekly limit · resets ", ["time"]],
   "b81daff902d87761": "Pregunta anterior",
   "b81e55c9639e976f": "Iniciar un hilo de Onicode",
   "b8202934a70c3f04": "Empareja otro entorno con este cliente.",
@@ -19097,6 +19143,7 @@
   "ba7fdeef79575be4": "Versión con errores conocidos",
   "ba861fd9cbf4595e": "Conecta un entorno para cambiar los atajos de teclado.",
   "ba8b8fb009494fa1": "No se pudo cargar el estado del comando onicode.",
+  "ba8badc3fa93a5cc": ["Reorder ", ["account"], ". Press Space then Arrow keys."],
   "ba96aa0a018ba351": "Suelta carpetas para añadir proyectos",
   "ba9a139e028c8a9c": "Mostrar tabla",
   "ba9fd08b4b063516": [
@@ -19178,6 +19225,7 @@
   ],
   "bb73dd0d9c91a45a": "Actualiza el servidor para asignar modelos",
   "bb74439dfc2567b5": "Fusionar",
+  "bb74984ba24c7da9": "Exhausted · waiting for reset",
   "bb7f9afc193947ad": [["ref"], " ya está sincronizada."],
   "bb8efb117b692fd9": "Actualización descargada",
   "bb8f728be563f991": [
@@ -19233,6 +19281,7 @@
     ]
   ],
   "bbe74fb72b580e54": "No se puede añadir la carpeta",
+  "bbeaee0fc7ddfbb5": "Could not update account pool",
   "bbf04c5214fca9bb": "Entrega",
   "bbf692be592c65d3": [
     "La acción de control de versiones '",
@@ -19615,6 +19664,7 @@
   "bf587ec07350b1ba": "Permitir siempre en esta sesión",
   "bf5ef5a44a36a059": "¿Ejecutar el backend de WSL junto al de Windows, o detener el backend de Windows y usar solo WSL? Puedes cambiarlo más tarde desde Ajustes.",
   "bf63e0d9bf073911": ["El tema \"", ["label"], "\" no está instalado."],
+  "bf74b81e30a94d8a": "Remove from pool",
   "bf893040e7e8c981": "Usar colores de tema avanzados",
   "bf8dc75bfb03ff52": "No se pudo actualizar la instancia del proveedor",
   "bf90eca789f2918e": "No se puede actualizar la vista previa separada",
@@ -19705,6 +19755,7 @@
       }
     ]
   ],
+  "c07a123598e9df86": "Account settings",
   "c07d95e14410bb8b": ["desasignó a ", ["person"]],
   "c0866aaf188ceac1": ["Hoy a las ", ["hour"]],
   "c087e1da0dc9378b": "Utilidad de Electron",
@@ -20034,6 +20085,7 @@
   "c47dc3908b63dd1e": "Ajustar a dos líneas",
   "c4828c33d09ed09c": "Adelante",
   "c48702062a93c624": "Relay cifrado propio",
+  "c48924ae36bfed6c": "Auto-reclaim Burn First",
   "c48c02c043578956": "Sus archivos, sus datos y sus ajustes guardados se eliminan aquí. Grok Build sigue cargando la copia que instaló Cursor.",
   "c48f2bf0d17a0dce": "Superficie sutil",
   "c4974782e5c2b1d0": "Cargando revisores",
@@ -20076,6 +20128,7 @@
       }
     ]
   ],
+  "c4ca5ba3bd6676de": "Exhausted",
   "c4cff8f4d61cd9fd": "Span",
   "c4d6af780a065085": [
     "Esto elimina ",
@@ -20846,6 +20899,7 @@
   "cbd74fb932556cd7": "Revisa el comando y pulsa Enter para ejecutarlo.",
   "cbd76164d9b3af6b": "Actualiza para tener compatibilidad completa.",
   "cbd886a9eb4918dc": "URL de MCP",
+  "cbe219c6fbd3859e": ["Stay on ", ["account"]],
   "cbe7b2d6bc34a814": ["Aún no hay hilos en ", ["project"]],
   "cbe80eca0e698d0a": "Reiniciar y activar",
   "cbe87b0ff0470f8e": "Vincular varias…",
@@ -21385,6 +21439,7 @@
       }
     ]
   ],
+  "d0331cbeb173a4e0": "Set Burn First",
   "d040286bf20644ef": "No se pudo reiniciar el monitor de recursos",
   "d048d81935bf7670": "Se apartó el texto que escribiste",
   "d04a21c084ed59ec": "Últimos fallos",
@@ -21418,6 +21473,7 @@
       }
     ]
   ],
+  "d0a4b10dfa1114a5": "Checking reset…",
   "d0a56145cb89b208": "Esperando a un subagente",
   "d0a666fc240c218c": "El próximo miércoles",
   "d0a704131bf21945": "herramientas tools mcp servidor añadir editar quitar iniciar sesión cerrar sesión oauth gateway conector token revocar",
@@ -21649,6 +21705,7 @@
     ]
   ],
   "d3287679a6193a80": "En ejecución",
+  "d32eca3e5fe3048d": "Next turn",
   "d32ef9a8b21669ae": "No se pudo abrir el selector de imágenes",
   "d331dea228eb839e": "Aceptar cambio actual",
   "d33f7093cbebf21c": "Restablecer el diseño del diff al valor predeterminado",
@@ -21774,6 +21831,11 @@
     ]
   ],
   "d41ca29da08b4323": "Accesibilidad",
+  "d4237bbb57579b33": [
+    "Add a second Antigravity Google account or sync Managed Claude pools on ",
+    ["environment"],
+    " to enable automatic pool routing."
+  ],
   "d42b8c628ac8a27d": "Respuesta de plegado de Android inesperada.",
   "d433b9cbdfdd059a": "Ese paquete de extensión tiene una tasa de compresión insegura.",
   "d434264a12bbb47c": "Otros modelos",
@@ -21876,6 +21938,7 @@
   "d588ba32a73e7116": "latex tex katex ecuaciones fórmulas markdown",
   "d58cd2a76b084587": "Elimina las entradas de checkout de la máquina seleccionada y sus hilos. No se tocan las demás máquinas ni los archivos en disco.",
   "d5955ff43dc976f4": "Ventanas emergentes de hilos",
+  "d596c198c452d1fa": "Pool active (Balanced · Auto-failover). Have a shared account to drain first?",
   "d59d65d9c8639efd": "LAN y tailnet",
   "d59edc0d2a9000c6": [
     "localhost:",
@@ -22000,6 +22063,7 @@
   "d68b45e475008816": [["text"], " Más en el hilo."],
   "d690699f28d1c426": "¿Desactivar el acceso de red?",
   "d69220a359d235f6": "Mostrar diagrama",
+  "d694f241873cd2f2": "Automatically continue Auto threads on the next account when quota runs out.",
   "d69e5091a8dd2cc3": [["skill"], " copiada a Onicode"],
   "d6a3ce01f1a7330f": "Esta app",
   "d6a4c0d3faa2a88f": "Elegir modelos",
@@ -22008,6 +22072,7 @@
   "d6b9cc301cbf178b": "Reducir el intervalo de energía del host activo",
   "d6ba972c07d1dd73": "Activar también en:",
   "d6bc87fc6d14aa0f": "Host y recopilación",
+  "d6bdb17c15012c2a": "Reserve",
   "d6c8fad26b565faa": "Eliminadas",
   "d6d2c6d7f90346d7": [
     "Cierra ",
@@ -22189,6 +22254,7 @@
   "d7df88d3f5e7494c": "Actualizado",
   "d7e20b83b8345d80": "Otro espectador tiene el control",
   "d7e47f109b65f645": "Quitar runtime descargado",
+  "d7e65cbe49fc435f": "Allow cross-region spillover",
   "d7e8ecca12b8195f": "Máquinas vinculadas",
   "d7ed4bbe19b84933": ["Modelo: ", ["name"]],
   "d7ed527e069220cf": "Creada desde este hilo",
@@ -22406,6 +22472,7 @@
   "da7dbb06eb0521bc": "Actualizado",
   "da8a86d407f89058": "Expandir todas las carpetas",
   "da8bd88d16c6e986": "Biblioteca multimedia",
+  "da8e695fa5c95747": "The pool change was reverted.",
   "daaf231245542f3e": "Abrir una página en el navegador de vista previa",
   "daafb41c2b3c066f": "En el archivo del espacio de trabajo",
   "dabb89229d3981c7": "Xcode está instalado, pero no hay ningún simulador de iOS disponible. Instala un runtime en Ajustes de Xcode → Components.",
@@ -22480,7 +22547,6 @@
     ["skipped"],
     " conservadas."
   ],
-  "db89367b182189de": "Priority",
   "db8a12ebaa37d796": "Más de 1 MB",
   "db8f903a7fe7f4bc": "Ese paquete de extensión no coincide con la licencia que anuncia.",
   "db9a5b6f1dab6330": "terminada",
@@ -22529,7 +22595,6 @@
   "dc0bf5383edd3960": "Ninguna etiqueta coincide.",
   "dc0e44a1bcde38ca": ["Buscó archivos ", ["glob"]],
   "dc1ba7aedde3017d": ["Plantilla ", ["name"]],
-  "dc2dba10a4ff852d": [["percent"], "% left"],
   "dc360738243c759c": "Actualizar una pull request",
   "dc3f19f67899c72c": "Pull request cerrado",
   "dc494c6688b58d18": "Mejor valorados",
@@ -23054,6 +23119,7 @@
   "e15d037f0f727ff6": "Onicode · instalada",
   "e15dec65e9af7991": "No hay hilos archivados",
   "e164e8883d084536": "Elige qué enlaces aparecen en la barra lateral. Ajustes siempre permanece visible. Se guarda en este dispositivo.",
+  "e165a84e72919196": ["Burn First (", ["account"], ") resets in ", ["time"]],
   "e1670cb909e66935": ["Se creó ", ["name"]],
   "e16ab9bcf037d0a9": "No se pudieron guardar las instrucciones.",
   "e16c2dd39013fc32": "Predeterminado",
@@ -23238,7 +23304,6 @@
   ],
   "e296d3b314d1ec4c": "Limitado a esta máquina.",
   "e297913b1aae5d3c": "Descargar actualización",
-  "e29e9bdea318f13b": "Auto",
   "e2a136edc524cf3a": "Mantener el entorno",
   "e2a2d76adfa84f8d": [
     [
@@ -23640,17 +23705,13 @@
   "e742dda6f2e965a4": "Nuevo atajo de teclado",
   "e742ddf4b0857961": "Cancelar y borrar la selección",
   "e747678bca485d48": ["Copiar la versión ", ["version"]],
+  "e74a91d57008d3d4": [["account"], " recovered"],
   "e74d12d1f5e705c4": ["No se pudo quitar \"", ["title"], "\""],
   "e7500195a6c38a65": "Usa SSE, que Onicode no admite.",
   "e75032bff0f9f3e0": "Hacer referencia a una issue o solicitud de cambios",
   "e75521c17d51ef09": ["Guardado en ", ["environments"], "."],
   "e7588632064e0364": "Copiado",
   "e75beb9a442dee19": "Restablecer el método de fusión predeterminado al valor predeterminado",
-  "e760b58bbb504975": [
-    "Add a second Antigravity Google account or sync Managed Claude pools on ",
-    ["environment"],
-    " to configure pool routing."
-  ],
   "e76447cde59a33dc": [
     [
       "total",
@@ -24700,6 +24761,7 @@
   ],
   "f0f10661820bdfea": "Copiado",
   "f0f60d747f7bcd07": "No se pudo actualizar la issue",
+  "f1010b856e7a3055": "0%",
   "f1026d907399cab9": "Abrir subagente",
   "f1057208d1899124": "posponer valores predefinidos horas más tarde esta noche mañana la próxima semana recordar",
   "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
@@ -24727,7 +24789,6 @@
   "f174b5d3c91658f9": "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
   "f18898795b277134": "Responde o descarta primero la pregunta y luego añádelo al chat.",
   "f192df1431dc553d": ["visto en ", ["app"]],
-  "f19424feb82adea3": ["Move ", ["account"], " up"],
   "f196ae267ebfc28d": "Rendimiento de lectura",
   "f1a46415b396134e": [
     [
@@ -25205,6 +25266,7 @@
   "f631f3067e75abcb": "Secuencia de escape de bytes de texto enriquecido no válida.",
   "f636a06002e8be68": "Directo",
   "f6386ab1adfc0f0a": "Buscar en el hilo actual",
+  "f63a16cc0fc790ee": "Account",
   "f63f7adfba08c279": "No se pudo abrir Ajustes del Sistema",
   "f63fb71a692af97e": "Contenido del archivo",
   "f64edbc1f7a8bab3": "Vista previa flotante del dispositivo",
@@ -25263,6 +25325,7 @@
   "f6984f01415c7949": "Open VSX devolvió detalles del tema ilegibles.",
   "f6a09d428343a9b9": ["Ver ", ["shortLabel"]],
   "f6a585a2fe150b40": "Resalta los clics y botones mantenidos del ratón en las nuevas grabaciones.",
+  "f6a8a0a31eb41e8c": "Burn First",
   "f6a91589456cca50": "Aprobado",
   "f6aa056be674d440": [
     [
@@ -25442,6 +25505,7 @@
     ["target"],
     " asigna este modelo. Quítalo de \"Aplicar a\" o borra antes su asignación."
   ],
+  "f8c14cac0b5ba82d": ["Exhausted · resets in ", ["time"]],
   "f8c163a469780599": "No se quitó el atajo de teclado.",
   "f8c4463601e2eb2e": "Detalles",
   "f8c4f52c381a3ffa": "Actualizar instrucciones desde otro entorno",
@@ -25821,6 +25885,7 @@
   "fc9af00a3347422a": "HEAD desacoplado: haz checkout de una rama antes de hacer push.",
   "fca3d4d32e9d71cf": "Los archivos de tema necesitan una apariencia \"light\" o \"dark\".",
   "fca4fee455eb9f83": ["Instalado · ", ["version"]],
+  "fcaafd1120c4c4fa": ["Auto-reclaim policy for ", ["pool"]],
   "fcafd534bdeb8f94": [
     {
       "i": 1,

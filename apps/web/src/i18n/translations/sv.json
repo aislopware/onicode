@@ -415,7 +415,6 @@
   "03d3f7ee253e43a3": ["Öppna ", ["issue"], " på ", ["provider"]],
   "03db396549005c5a": "Kamera",
   "03de6915d6392cf4": "Genomsök",
-  "03e3e87066d83f04": ["Move ", ["account"], " down"],
   "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd",
   "03f150efa96ec728": "Byt till Windows",
   "03f491b712fb39ed": "Kunde inte ångra sparningen i minnet",
@@ -470,7 +469,6 @@
       }
     ]
   ],
-  "049eee39f6c7a242": ["Routing mode for ", ["pool"]],
   "04a9baf1812648c5": [
     "Detta godkänner ",
     ["count"],
@@ -574,6 +572,7 @@
   "05c1a270adf3cba8": "Snooza",
   "05c20e07375e8110": "Rutten lades till",
   "05c2fd21900a554a": "Ta bort länk till ett ärende",
+  "05ca049054aeb614": "Routing",
   "05cca2c86b13b183": "Begränsa urvalet ovan till en utcheckning för att redigera dess lista. Om du lägger till en åtgärd här läggs den till i varje vald utcheckning.",
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "05d615e4f0b119d8": "Endast visning",
@@ -900,6 +899,7 @@
     ]
   ],
   "099eef32a2cf82a1": "Bildmall",
+  "09a4945c35c36ab6": "When a Burn First account recovers quota, return Auto threads at the next cold turn boundary.",
   "09a8d622e10913e3": "Det gick inte att läsa.",
   "09a9981e86938b4b": "Aktivera enhetshubben",
   "09ac9dd6becaf880": [
@@ -1141,6 +1141,7 @@
   "0bb229440fb631b5": "Ny uppgift",
   "0bb31efa69b62247": "Visa miljö",
   "0bd010593ad7eac7": "Välj en modell",
+  "0bd09d089b491a59": "5h",
   "0bd1b8f50cb4b363": "Stjärnmärk på GitHub",
   "0bdf6ae2117b6c23": "Hittar du inte en inställning? Behåll projektet valt ovan och gå till valfri annan inställningssida.",
   "0be3c7e7f5f63f9a": [
@@ -1210,6 +1211,7 @@
   "0c4d2d7a98d21e38": "fråga före tråd andra klick inline-åtgärd",
   "0c4dbea074aef39c": "Länkad tråd",
   "0c53d0b57b217d4b": [["value"], " min"],
+  "0c558a8fa45cf44b": ["Pinned · ", ["account"]],
   "0c581a229e4b9f18": "Bearbetade token per dag",
   "0c5899baa4bdea45": "Hämta status för delegerad uppgift",
   "0c6d253efeb5dc2d": [
@@ -1293,6 +1295,7 @@
   ],
   "0d15db4c81851479": "Begäranden med samma nyckel körs bara en gång inom 7 dagar.",
   "0d28925bafe62ee3": "Öppna original",
+  "0d2a7b7ec315fd17": "Temporarily paused",
   "0d2abe793e7a4c71": "Granska och bekräfta din commit. Lämna meddelandet tomt för att generera ett automatiskt.",
   "0d38cd39d91bbb34": ["Visa/dölj detaljer för ", ["tracker"]],
   "0d3c18666db35887": ["Gruppåtgärder för ", ["name"]],
@@ -1660,6 +1663,7 @@
   "10d51e27c7200d31": "Bryt ut till separat fönster",
   "10da7d087cc8511f": "Stäng",
   "10daa080e8af2b4c": "Det gick inte att godkänna layoutkommandot för worktrees.",
+  "10dc52b4c8a6bbf2": "Switch this thread back to your Burn First account?",
   "10f12314e3757c24": "Stäng videoförhandsvisningen",
   "10f133661b6c6ca9": "Kopiera länk: Högerpanel eller tråd",
   "10f20fe7ed18a8e2": "Avbryt svar",
@@ -2131,6 +2135,7 @@
   "1606ea78606fccb5": "Aldrig",
   "160709a0460c0139": "Headers måste vara ett JSON-objekt med strängvärden.",
   "1620ef339d918f5e": "Ändringar committade",
+  "163065c8831d053d": "Drains Burn First accounts completely, then balances remaining accounts automatically.",
   "163de303cac06994": "Välj ”Lägg till i grupp…” eller ”Flytta till grupp…” i sidofältet (under ”Organisera” om det visas). Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "16404f8cc944920b": "Visa SKILL.md",
   "1643933e3ad3ea2c": "Läs in nya commits",
@@ -2273,6 +2278,7 @@
   "17465962a6b31078": "Inga matchande arkiverade trådar",
   "1751980789931c79": "Visa extraherad text",
   "1751d18a38fa7550": "Kunde inte ansluta till den här enheten",
+  "175b3acf45121de0": "Drop here",
   "1764defd1d3b1deb": "Enhet",
   "17705d2a5c2f4986": "uppdatera tillgänglighet versioner autentiseringsstatus modeller bakgrundskontroller sekunder av",
   "1772cf06f647b1bf": "Röstinspelningen avbröts.",
@@ -2558,6 +2564,7 @@
   "1a9acf7d03fd6cc8": "Ange ett värde.",
   "1ab7dd271817a331": "Återställ bekräftelse vid borttagning till standard",
   "1abe7fdace9bed26": "Lägg till filter",
+  "1ac324813dc25af7": "Exhausted (live refusal)",
   "1ac7f8808875fbe3": "Koppla loss Magic Keyboard",
   "1aca4122d88cbeb5": "Ersätt",
   "1acdad1899cb6e45": "Rotera till…",
@@ -2661,6 +2668,7 @@
   "1b8cfc667adcf52e": "Återställ öppna trådar vid ditt senaste meddelande",
   "1b8f492d69c748bf": "Kunde inte öppna i filvisaren",
   "1b97c33e42a717f1": "Utkastets miljö är inte tillgänglig för att städa transkriptionen.",
+  "1b9be90edf1fb054": "Burn First",
   "1ba73c78066f8f9d": "Övrigt",
   "1ba8526e25ddf11d": "Ange en reposökväg och tryck på Enter för att slå upp den.",
   "1baa22111971cf0c": "Från trådens projekt",
@@ -4296,6 +4304,7 @@
   "2bd886a05f263dc5": "Kör claude mcp login onicode, eller /mcp i Claude Code.",
   "2bee8f4618e777e8": "Tillbaka till arkivet",
   "2bf4d5fc40e2f0fa": "Kunde inte kopiera omstartskommandot till urklipp.",
+  "2bf4f0c0dc7e2db4": "Balances new threads, subagents, and failovers automatically across healthy accounts.",
   "2bf54d619b02857b": "Kunde inte kopiera bilden",
   "2bf8adcfa47d8d6a": "Öppna en pull request",
   "2bf8fbd744403f7e": "Sidochattar är inte redo än. Försök igen om en stund.",
@@ -4421,6 +4430,7 @@
   "2d1a5f9429b12bf0": "Dölj utkast",
   "2d1dde7291f55d13": "Bildfrekvens för webbläsarinspelning",
   "2d1f6668f713dca9": "Lägg till åtgärd",
+  "2d26d3637e0f462f": ["Exhausted · auto-reclaiming in ", ["time"]],
   "2d2774cfb87d6171": [
     [
       "count",
@@ -4597,6 +4607,7 @@
   "2e6574ee1fa81515": "Spara planen i arbetsytan",
   "2e694fc04d46f45a": "Open VSX returnerade ett oläsbart svar.",
   "2e6b284aee404f34": "Teckensnittet är inte tillgängligt.",
+  "2e6b9b3002dc4f66": "Reset window open · ready for next turn",
   "2e6c772c4d4be938": "En uppdatering är redo att laddas ned",
   "2e7159762b6dec0a": [
     "Lokal Touch ID-godkännare redo",
@@ -4614,7 +4625,6 @@
   "2eb5dc55455e0d27": "(tomt svar)",
   "2eb72a7acdbc040b": "Urklipps-API är inte tillgängligt när webbläsarens URL kopieras.",
   "2eb756ce7da7d95d": "Redo",
-  "2eb76bf319434f25": "Automatically continue Auto threads on the next account when quota runs out. Cross-account failover starts a fresh session with a summary.",
   "2ebc4db0b91b9d71": [
     [
       "count",
@@ -5098,6 +5108,7 @@
   "3276283a85b605cb": "Bildbilaga",
   "32797e6594b78e39": "Rösttranskriberingen håller fortfarande på att slutföras. Försök igen snart.",
   "327d060c2cf9c51c": "Parkopplingslänk",
+  "328387a5899b71db": ["Automatic routing for ", ["pool"]],
   "3286abe604774ebb": "Väntar på svar i den ursprungliga tråden",
   "328711cef53afae8": [
     "Skapa en länk på ",
@@ -6297,6 +6308,7 @@
     " är inte autentiserad. Öppna Inställningar -> Versionshantering och ärenden för hjälp med konfigurationen."
   ],
   "3dbc99316ad469fa": "Pull requesten är inte tillgänglig i den här miljön.",
+  "3dc0792a597f29cf": "Permit failover across different egress regions when all accounts in the current region are exhausted.",
   "3dc32bdc83646cfd": "Den här värden kunde inte läsas.",
   "3dc5298b137a9434": [
     "Inloggad som",
@@ -6401,6 +6413,7 @@
   ],
   "3e2e4940c7332c07": "Rensa sökning",
   "3e2ebced4e077b5a": "Skriv några bokstäver för att söka bland senaste mappar, eller ~/ för att bläddra.",
+  "3e38a1728bc3bed7": "Reasoning",
   "3e3cc42a6d8bb601": "Ta med alla filer",
   "3e42814d5a07cf27": "Länka",
   "3e43ba38dc317506": ["Merga tillbaka den här konversationen till ", ["parentTitle"]],
@@ -6588,7 +6601,6 @@
   ],
   "3ff3dc70aa94787d": "Modell för nya trådar i det här projektet.",
   "4002187b09b9de57": "Varken Claude, Codex, Grok Build, Kiro, Antigravity eller fx anger någon i sin konfiguration.",
-  "400497698ae6fe7b": "Choose how Auto threads and delegated subagents pick an account in this pool.",
   "4004d4b5a854dac4": ["På ", ["label"], " via ", ["via"], " · Arbetar"],
   "40054beb65cb31c5": "(standard)",
   "40093c0b46900f0d": "Sökväg i användning",
@@ -7135,6 +7147,7 @@
   "4573882893fc6858": "Merga tillbaka till källkonversationen",
   "457e3363ea87cb16": "Den här arbetsboken har ogiltiga eller för många blad.",
   "45811c243d5d7bf8": ["Kunde inte spara VCS-refs: ", ["cause"]],
+  "4588949a464f302d": "Paused",
   "458fa3d4db5c5285": ["Hastighetsgränsen för ", ["providerName"], " har nåtts"],
   "4591b4cd227d043e": "Installerad · näst på tur",
   "45971786f38a78a0": ["Återställde ", ["item"]],
@@ -8045,6 +8058,7 @@
   "4e75e24839ff0af8": ["Ta bort ", ["name"], " från projektet"],
   "4e7ae2fa84e3341d": "Sidecar",
   "4e7cdd98c9610cee": "Ta bort",
+  "4e83b0ecc0a65835": ["Switch to ", ["account"]],
   "4e847c438e6e8535": "Det här bladet är tomt.",
   "4e847f9c1811718f": "Tid",
   "4e9261fd5a8a796f": ["Inspelning ", ["id"], ": ", ["error"]],
@@ -8408,6 +8422,7 @@
     " kontrollerar sina regler innan de mergas eller köas och rebasar resten av stacken efter mergen."
   ],
   "522d9cf03359e241": "Väntar",
+  "5237c62a11ea4f4e": "Auto",
   "5238c68d252eb7bf": ["Installera och hantera ", ["name"], "."],
   "5244241e89e12045": ["Erbjud ", ["label"], " när ett projekt läggs till eller publiceras"],
   "5247616dc4bf5c38": "Av",
@@ -8484,6 +8499,7 @@
   "52cc62b0f93983f8": "Värden nekade. Kontrollera att du har skrivåtkomst till det här repot och att de fortfarande har åtkomst till det.",
   "52d8225fa570dd7e": "Samma höjd",
   "52d8d9d6e2c07f51": "Det gick inte att ansluta SSH-värden.",
+  "52da6e207299292e": "Pick models without managing accounts. Set shared accounts to Burn First, balance personal accounts, and keep backups in Reserve.",
   "52e0f2acd8eefc92": "Bifogad bild",
   "52e7d684c3a53745": [
     [
@@ -9776,6 +9792,7 @@
   "610ce77f05bd78b8": "Pull requests kunde inte läsas för det här projektet.",
   "6118ca8d94befd26": ["Ansluten till ", ["machine"]],
   "6122526b8479a6bd": "Åtgärderna sparades inte",
+  "612751c2a6f74b75": "Weekly limit reached",
   "6127c8cf5b30f592": "Uppgiften är inte tillgänglig",
   "613383a88d730855": "Länka flera miljöer",
   "61387b1a11ef4210": "Tillämpa på",
@@ -9876,6 +9893,7 @@
   "6268469827bc3657": "Planen är klar",
   "6274c9c302ffafc6": "Sidofält",
   "627932276546b676": "Lämna profil",
+  "627dd6e4b14b6d3f": ["Priority tier for ", ["account"]],
   "6281b40ab653c771": [
     ["removed"],
     " borttagna, ",
@@ -9954,6 +9972,7 @@
     ]
   ],
   "635dac88b4f0e978": ["Avbryt nedladdningen av ", ["name"]],
+  "636314faf9f5897e": "Different account",
   "636887a1984f3fcf": [["shown"], " av ", ["count"]],
   "636bd8a40cf879c5": "Ärver",
   "636c62695431ec29": [
@@ -11231,6 +11250,7 @@
     ]
   ],
   "6e121d73fc197357": "Ändra storlek på filutforskaren",
+  "6e1cf7870eb5af9c": "Paused",
   "6e208356a413a7ee": "Onicode laddar ned och hanterar Codex åt dig.",
   "6e213186f9f6f071": "Öppna överordnad",
   "6e22cbe17bed242f": "Tältställ",
@@ -11300,6 +11320,7 @@
   ],
   "6e56a289346003a5": "Filsökning",
   "6e597eeb80483dda": "Redigera härifrån",
+  "6e5a46945a7aed3e": ["Weekly limit · auto-reclaiming ", ["time"]],
   "6e6338dff630da85": [
     "Svara ",
     {
@@ -11412,6 +11433,11 @@
   "6fc1033f8bf7f4ed": "Intervall",
   "6fc4482855a523db": "Kunde inte kopiera terminalmarkeringen till urklipp.",
   "6fca7aec97966725": "Hårdvarugodkända Bitwarden-hemlighetslån hålls strikt i mäklarens RAM. Valvnycklar och klartexthemligheter kommer aldrig in i agentens eller modellens kontext.",
+  "6fd2754fd821798a": [
+    "Duplicate account detected: ",
+    ["names"],
+    " are signed in to the same account."
+  ],
   "6fe02f72ebeedc56": "Konfigurera",
   "6fe2a1d2cdd2b639": "Den kan vara överbelastad, i viloläge eller utanför nätverket.",
   "6fe3385a8943d5ae": [["host"], " kopplades från."],
@@ -11662,6 +11688,7 @@
       }
     ]
   ],
+  "7227fa8bd55c5c1e": "New threads",
   "723d88a5fa7e2fdd": "Inga matchande filer.",
   "72459557623bb3a4": "Återställ typsnittsutjämning till standard",
   "724c25945d4c04d5": ["Den konfigurerade binärfilen för ", ["name"], " är inte tillgänglig."],
@@ -12131,6 +12158,7 @@
   "76d8d9d96e5597ac": "Öppna",
   "76db937530aeb1a3": ["Videoavkodare: ", ["message"]],
   "76dc133052545af2": "Kunde inte merga stacken",
+  "76efc9bea0b4997e": "Dismiss pool tip",
   "76f2993bccd14fef": "Besvara väntande frågor",
   "76f973099c6a6d74": ["Okänt replay-scenario ”", ["model"], "”."],
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter för promptar på flera rader"],
@@ -12454,6 +12482,7 @@
   "79a016978deafdfc": "Fler personer matchar än vad värden returnerade. Fortsätt skriva för att begränsa.",
   "79a3055f03746fc2": "Användningsgränsen för ChatGPT har nåtts",
   "79b4b9784e2e167c": "Kunde inte kopiera länken till urklipp.",
+  "79b5e076bcc33e3e": ["Auto · ", ["account"]],
   "79bd76f73cb78738": ["Lägg till ett ord eller en fras i ", ["label"]],
   "79be67c8885af022": "Återanslut",
   "79c1175191d93fb9": "Arbetet väntar på en ledig processor större delen av tiden, så agenter och byggen går långsamt.",
@@ -12814,7 +12843,6 @@
   "7caa0727e1cf8198": "Den här tråden överskrider storleksgränsen för bilagor. Prova en kortare tråd.",
   "7cbc47dbf1db8280": "Återanslut för att ta bort den här grenen",
   "7cbf6648fc51999c": "Balansera belastningen automatiskt",
-  "7cc152278718aee7": "Auto",
   "7cc75baa727b5891": [
     "Den här länken pekar inte på en sida i ",
     {
@@ -12828,7 +12856,6 @@
   "7ce4baaec52762dd": "Återgå till huvudfönstret för att starta en sidochatt.",
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
   "7ce5c72d71db3d27": "Fel",
-  "7ce8456b20e8d485": "Combine multiple subscription accounts for parallel subagents, one-click limit switching, and optional automatic failover.",
   "7cf00bd57f039338": "Fil",
   "7cf85962765685ae": "Laddas ned en gång till den valda miljön, som läser upp svar utan att texten lämnar den.",
   "7d0153532b939385": "externa agenter chatgpt claude codex molnbaserad bot oauth server adress kopiera",
@@ -13015,6 +13042,7 @@
   "7e8476e7306acabe": "Låta det här projektet köra sina worktree-kommandon?",
   "7e8a1d4610743a59": "Återställ standardarbetsyta till standard",
   "7e902de2e09b5afc": "Väck",
+  "7e92ef853cfba0e0": "Tier",
   "7e9ae94b75182a2c": "Inga servrar",
   "7e9bfc5116140d9e": "Använd utan projekt",
   "7ea2b2ddea55aa92": "Alternativ som visas i inmatningsfältet",
@@ -13024,6 +13052,11 @@
   "7ebb23e6bf9b19e8": "Parkopplingskod",
   "7ebe7f4ddbea7f6b": "Till exempel ger onicode eller onicode/ resultatet onicode/add-search. Lämna tomt för inget prefix.",
   "7ec0981306bb10d9": "ingen behörighet",
+  "7ec37be44fa6eb97": [
+    "Make sure AI-credit overage is off on ",
+    ["account"],
+    ". Burn First drains quota to 100% before spilling over."
+  ],
   "7ecbb6ac7c1ff728": "Läs ett ärende",
   "7ed26b9d8bbcd20a": "Enhörning",
   "7ee89f8b69b18700": ["Det gick inte att kopiera ", ["target"], " till urklipp."],
@@ -13196,6 +13229,7 @@
   "80c1884a08d542b2": "avbruten",
   "80cd3498537b75c5": "Kommandopalett",
   "80d426b3ede86087": "Nyckel för dubblettbegäran",
+  "80d4a7fc74ab9d7d": "Pinned account",
   "80d58a3fd4e4212a": "Projekt",
   "80d6f348b2263cd0": "Inställningen sparades i vissa miljöer",
   "80d7f39019e4e48e": "Resurstidslinje",
@@ -13291,6 +13325,7 @@
     ["host"],
     " för att uppdatera."
   ],
+  "81c00d7b43567053": "Could not start sign-in",
   "81c1f92a33fcdda4": [
     [
       "count",
@@ -13935,6 +13970,7 @@
   ],
   "87fb0a5eaba4f3c3": ["Körs: ", ["url"]],
   "87fb3f6be3f8e816": ["Återkalla godkännandet för ", ["tool"]],
+  "88031d1c9215bac0": "Reserve",
   "880416cf8c4578ec": "Det gick inte att lägga till mappen",
   "88097ee30c3ceb3b": "Lägg till modellpris",
   "880ccf5aa9af9214": "Ingen förhandsvisning än",
@@ -14490,6 +14526,7 @@
       }
     ]
   ],
+  "8d8c7e56001ffd6d": "Configure pool…",
   "8d8e2265dc1a2795": "Håll isär",
   "8d8ea0e6429a03f8": ["Merga #", ["number"]],
   "8d90767b3ff56ac3": "Datorspecifika inställningsåsidosättningar",
@@ -14672,6 +14709,7 @@
     ]
   ],
   "8faa4d870b9d92cd": "Avbruten",
+  "8fab58c0c2caaa6c": ["Temporarily paused · retrying in ", ["time"]],
   "8fb2556815ae2a75": "Öppna subagenttråd",
   "8fb3727695864f33": [
     "Körning: inaktiverad från",
@@ -14746,10 +14784,10 @@
   ],
   "902921ef8be25448": "macOS kan räkna in lokala agenter och deras verktyg i minnesanvändningen för Onicode.",
   "903d91cbbe864b52": "Inga sparade fjärrmiljöer",
-  "90400203484964c0": ["Auto → ", ["account"]],
   "90487122b9954f87": "Platsförval",
   "904ba7dd648e09c0": "Alla",
   "904fe8fd1930af4f": "Öppna den igen",
+  "9052ec822facbcc8": "Sign-in expired",
   "905bbf0eeebb73fd": "Mest relevanta",
   "9064800223f7e641": "Textgeneratorer",
   "90678cefd1e1704a": "Fortsätt till inloggning",
@@ -14869,6 +14907,7 @@
     "."
   ],
   "915c92ecde05b381": "Väntar",
+  "915dd3ea851fc7fd": "7d",
   "9166fb07e13f1ba7": "När du kommer tillbaka",
   "916cac37cfe13e64": "Det går inte att ångra.",
   "916d94493a523a44": "Avbryt redigering av köat meddelande",
@@ -14916,6 +14955,7 @@
   "9240bd2df689ab30": "Läs projekt och trådar. Kan inte starta, skicka meddelanden eller ändra något.",
   "9244ee7f89e09a0a": ["Länka ", ["targetName"]],
   "924699a1eb7a361b": "Bildavkodning är inte tillgänglig.",
+  "924a344c320ff539": [["account"], " recovered (", ["percent"], "%)"],
   "924d45f1b5ad9588": [["error"], " Spara det för att öppna det i en annan app."],
   "924e03e2b25540c1": "Återställ tråddetaljer till standard",
   "925784e5630d12ab": "Den här appen är inte ansluten till den",
@@ -15555,6 +15595,7 @@
     ]
   ],
   "989a6088ad746efc": "Webbläsarens lagring avvisade raderingen, så prompten kan dyka upp igen efter en omladdning.",
+  "98a72bda5f8d979d": "Automatic routing",
   "98afc858aabb8604": "Körs när en tråds worktree tas bort",
   "98bace0bf7a85364": "Importera en skill",
   "98bf1d8f67015315": "Kunde inte kopiera spårnings-id",
@@ -16017,6 +16058,7 @@
   "9e144716c09c86f4": "Stänga webbläsaren medan agenten använder den?",
   "9e1ce5b0b20181ef": "avstängd",
   "9e1e62e0dcb6c4a6": "Citera markeringen i inmatningsfältet",
+  "9e2b8ac8fa97f3d5": ["Allow cross-region spillover for ", ["pool"]],
   "9e2be427e443b069": "Ärv",
   "9e2ee18abaf3ec2a": [
     [
@@ -17264,6 +17306,7 @@
   "a8ecaafbda7d8e05": "Uppdaterar köat meddelande",
   "a8ee96b0bd7d584c": "Ett ögonblick.",
   "a8efad3dd1cdad73": "Enhetsvärd",
+  "a8f007e4a1654f13": "Open the account below to finish signing in.",
   "a8f05727e4d69325": "Spårnings-id kopierat",
   "a8f1086a51ee475d": "Ta bort variabel",
   "a8f30f631e2b010e": "Väntar på synkronisering med sin miljö",
@@ -17303,6 +17346,7 @@
       }
     ]
   ],
+  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
   "a9406cb603a18154": "Bifogade bilder",
   "a9432f05227b9193": "Fäll ut diff",
   "a94654682a3c939c": "Förhandsvisning av poster är begränsad till 10 MB.",
@@ -18400,6 +18444,7 @@
   "b3ca03ce18aecae6": ["Startar om om ", ["seconds"], " s"],
   "b3cc9547be2143e3": "Namn eller sökväg för den körbara filen i den här miljön.",
   "b3d2b3bd057a5a42": [["language"], " (", ["unavailable"], ")"],
+  "b3d7b114a036cae9": "Balanced",
   "b3ecd2fef85e360b": ["Dölj ", ["label"], "-konton"],
   "b3ed76a98fa8e927": [
     [
@@ -18744,6 +18789,7 @@
   "b80b9f86f2172c46": "Alla projekt",
   "b811b5f23bd8c714": ["Behörigheterna har ändrats för ", ["label"]],
   "b8133cbddabf812f": "Utfärda och återkalla autentiseringsuppgifter för andra klienter.",
+  "b81c375cc5f61794": ["Weekly limit · resets ", ["time"]],
   "b81daff902d87761": "Föregående fråga",
   "b81e55c9639e976f": "Starta en Onicode-tråd",
   "b8202934a70c3f04": "Parkoppla en annan miljö med den här klienten.",
@@ -18971,6 +19017,7 @@
   "ba7fdeef79575be4": "Känd trasig version",
   "ba861fd9cbf4595e": "Anslut en miljö för att ändra kortkommandon.",
   "ba8b8fb009494fa1": "Det gick inte att läsa in statusen för kommandot onicode.",
+  "ba8badc3fa93a5cc": ["Reorder ", ["account"], ". Press Space then Arrow keys."],
   "ba96aa0a018ba351": "Släpp mappar för att lägga till projekt",
   "ba9a139e028c8a9c": "Visa tabell",
   "ba9fd08b4b063516": [
@@ -19051,6 +19098,7 @@
   ],
   "bb73dd0d9c91a45a": "Uppdatera servern för att mappa modeller",
   "bb74439dfc2567b5": "Merga",
+  "bb74984ba24c7da9": "Exhausted · waiting for reset",
   "bb7f9afc193947ad": [["ref"], " är redan synkroniserad."],
   "bb8efb117b692fd9": "Uppdateringen har laddats ned",
   "bb8f728be563f991": [
@@ -19106,6 +19154,7 @@
     ]
   ],
   "bbe74fb72b580e54": "Det gick inte att lägga till mappen",
+  "bbeaee0fc7ddfbb5": "Could not update account pool",
   "bbf04c5214fca9bb": "Leverans",
   "bbf692be592c65d3": [
     "Versionshanteringsåtgärden ”",
@@ -19484,6 +19533,7 @@
   "bf587ec07350b1ba": "Tillåt alltid under den här sessionen",
   "bf5ef5a44a36a059": "Köra WSL-backenden parallellt med Windows-backenden, eller stoppa Windows-backenden och bara använda WSL? Du kan ändra det senare i Inställningar.",
   "bf63e0d9bf073911": ["Temat ”", ["label"], "” är inte installerat."],
+  "bf74b81e30a94d8a": "Remove from pool",
   "bf893040e7e8c981": "Använd avancerade temafärger",
   "bf8dc75bfb03ff52": "Kunde inte uppdatera leverantörsinstansen",
   "bf90eca789f2918e": "Det gick inte att uppdatera den utbrutna förhandsvisningen",
@@ -19570,6 +19620,7 @@
       }
     ]
   ],
+  "c07a123598e9df86": "Account settings",
   "c07d95e14410bb8b": ["tog bort tilldelningen av ", ["person"]],
   "c0866aaf188ceac1": [["hour"], " i dag"],
   "c087e1da0dc9378b": "Electrons hjälpprocess",
@@ -19898,6 +19949,7 @@
   "c47dc3908b63dd1e": "Radbryt till två rader",
   "c4828c33d09ed09c": "Gå framåt",
   "c48702062a93c624": "Eget krypterat relä",
+  "c48924ae36bfed6c": "Auto-reclaim Burn First",
   "c48c02c043578956": "Dess filer, data och sparade inställningar raderas här. Grok Build läser fortfarande in kopian som Cursor installerade.",
   "c48f2bf0d17a0dce": "Diskret yta",
   "c4974782e5c2b1d0": "Granskare läses in",
@@ -19940,6 +19992,7 @@
       }
     ]
   ],
+  "c4ca5ba3bd6676de": "Exhausted",
   "c4cff8f4d61cd9fd": "Spann",
   "c4d6af780a065085": [
     "Det här tar bort ",
@@ -20714,6 +20767,7 @@
   "cbd74fb932556cd7": "Granska kommandot och tryck sedan på Enter för att köra det.",
   "cbd76164d9b3af6b": "Uppdatera för fullt stöd.",
   "cbd886a9eb4918dc": "MCP-URL",
+  "cbe219c6fbd3859e": ["Stay on ", ["account"]],
   "cbe7b2d6bc34a814": ["Inga trådar i ", ["project"], " än"],
   "cbe80eca0e698d0a": "Starta om och aktivera",
   "cbe87b0ff0470f8e": "Länka flera…",
@@ -21249,6 +21303,7 @@
       }
     ]
   ],
+  "d0331cbeb173a4e0": "Set Burn First",
   "d040286bf20644ef": "Kunde inte starta om resursövervakaren",
   "d048d81935bf7670": "Din inskrivna text lades åt sidan",
   "d04a21c084ed59ec": "Senaste felen",
@@ -21282,6 +21337,7 @@
       }
     ]
   ],
+  "d0a4b10dfa1114a5": "Checking reset…",
   "d0a56145cb89b208": "Väntar på en subagent",
   "d0a666fc240c218c": "Nästa onsdag",
   "d0a704131bf21945": "verktyg tools mcp server lägg till redigera ta bort logga in logga ut oauth gateway koppling token återkalla",
@@ -21517,6 +21573,7 @@
     ]
   ],
   "d3287679a6193a80": "Körs",
+  "d32eca3e5fe3048d": "Next turn",
   "d32ef9a8b21669ae": "Kunde inte öppna bildväljaren",
   "d331dea228eb839e": "Godta aktuell ändring",
   "d33f7093cbebf21c": "Återställ diff-layout till standard",
@@ -21633,6 +21690,11 @@
     ]
   ],
   "d41ca29da08b4323": "Tillgänglighet",
+  "d4237bbb57579b33": [
+    "Add a second Antigravity Google account or sync Managed Claude pools on ",
+    ["environment"],
+    " to enable automatic pool routing."
+  ],
   "d42b8c628ac8a27d": "Oväntat vikningssvar från Android.",
   "d433b9cbdfdd059a": "Tilläggspaketet har ett osäkert komprimeringsförhållande.",
   "d434264a12bbb47c": "Andra modeller",
@@ -21735,6 +21797,7 @@
   "d588ba32a73e7116": "latex tex katex ekvationer formler markdown",
   "d58cd2a76b084587": "Tar bort den valda datorns utcheckningsposter och deras trådar. Andra datorer och filer på disken berörs inte.",
   "d5955ff43dc976f4": "Fristående trådfönster",
+  "d596c198c452d1fa": "Pool active (Balanced · Auto-failover). Have a shared account to drain first?",
   "d59d65d9c8639efd": "LAN och tailnet",
   "d59edc0d2a9000c6": [
     "localhost:",
@@ -21856,6 +21919,7 @@
   "d68b45e475008816": [["text"], " Mer i tråden."],
   "d690699f28d1c426": "Stänga av nätverksåtkomst?",
   "d69220a359d235f6": "Visa diagram",
+  "d694f241873cd2f2": "Automatically continue Auto threads on the next account when quota runs out.",
   "d69e5091a8dd2cc3": ["Kopierade ", ["skill"], " till Onicode"],
   "d6a3ce01f1a7330f": "Den här appen",
   "d6a4c0d3faa2a88f": "Välj modeller",
@@ -21864,6 +21928,7 @@
   "d6b9cc301cbf178b": "Minska strömintervall för aktiv värd",
   "d6ba972c07d1dd73": "Aktivera även på:",
   "d6bc87fc6d14aa0f": "Värd och insamling",
+  "d6bdb17c15012c2a": "Reserve",
   "d6c8fad26b565faa": "Borttagen",
   "d6d2c6d7f90346d7": [
     "Avsluta ",
@@ -22046,6 +22111,7 @@
   "d7df88d3f5e7494c": "Uppdaterad",
   "d7e20b83b8345d80": "En annan tittare har kontrollen",
   "d7e47f109b65f645": "Ta bort nedladdad körmiljö",
+  "d7e65cbe49fc435f": "Allow cross-region spillover",
   "d7e8ecca12b8195f": "Länkade maskiner",
   "d7ed4bbe19b84933": ["Modell: ", ["name"]],
   "d7ed527e069220cf": "Skapad från den här tråden",
@@ -22266,6 +22332,7 @@
   "da7dbb06eb0521bc": "Uppdaterad",
   "da8a86d407f89058": "Fäll ut alla mappar",
   "da8bd88d16c6e986": "Mediebibliotek",
+  "da8e695fa5c95747": "The pool change was reverted.",
   "daaf231245542f3e": "Öppna en sida i förhandsvisningswebbläsaren",
   "daafb41c2b3c066f": "I arbetsytefilen",
   "dabb89229d3981c7": "Xcode är installerat, men ingen iOS-simulator är tillgänglig. Installera en körmiljö i Xcode-inställningarna → Components.",
@@ -22340,7 +22407,6 @@
     ["skipped"],
     " behållna."
   ],
-  "db89367b182189de": "Priority",
   "db8a12ebaa37d796": "Över 1 MB",
   "db8f903a7fe7f4bc": "Tilläggspaketet matchar inte sin angivna licens.",
   "db9a5b6f1dab6330": "klar",
@@ -22389,7 +22455,6 @@
   "dc0bf5383edd3960": "Ingen etikett matchar det.",
   "dc0e44a1bcde38ca": ["Sökte efter filer ", ["glob"]],
   "dc1ba7aedde3017d": ["Mall för ", ["name"]],
-  "dc2dba10a4ff852d": [["percent"], "% left"],
   "dc360738243c759c": "Uppdatera en pull request",
   "dc3f19f67899c72c": "Stängde en pull request",
   "dc494c6688b58d18": "Högst betyg",
@@ -22914,6 +22979,7 @@
   "e15d037f0f727ff6": "Onicode · installerad",
   "e15dec65e9af7991": "Inga arkiverade trådar",
   "e164e8883d084536": "Välj länkarna i sidofältet. Inställningar visas alltid. Sparas på den här enheten.",
+  "e165a84e72919196": ["Burn First (", ["account"], ") resets in ", ["time"]],
   "e1670cb909e66935": ["Skapade ", ["name"]],
   "e16ab9bcf037d0a9": "Det gick inte att spara instruktionerna.",
   "e16c2dd39013fc32": "Standard",
@@ -23098,7 +23164,6 @@
   ],
   "e296d3b314d1ec4c": "Begränsad till den här datorn.",
   "e297913b1aae5d3c": "Hämta uppdatering",
-  "e29e9bdea318f13b": "Auto",
   "e2a136edc524cf3a": "Underhålla miljö",
   "e2a2d76adfa84f8d": [
     [
@@ -23496,17 +23561,13 @@
   "e742dda6f2e965a4": "Nytt kortkommando",
   "e742ddf4b0857961": "Avbryt och rensa markeringen",
   "e747678bca485d48": ["Kopiera version ", ["version"]],
+  "e74a91d57008d3d4": [["account"], " recovered"],
   "e74d12d1f5e705c4": ["Kunde inte ta bort ”", ["title"], "”"],
   "e7500195a6c38a65": "Använder SSE, som Onicode inte stöder.",
   "e75032bff0f9f3e0": "Referera till ett ärende eller en ändringsbegäran",
   "e75521c17d51ef09": ["Sparat på ", ["environments"], "."],
   "e7588632064e0364": "Kopierat",
   "e75beb9a442dee19": "Återställ standardmetod för merge till standard",
-  "e760b58bbb504975": [
-    "Add a second Antigravity Google account or sync Managed Claude pools on ",
-    ["environment"],
-    " to configure pool routing."
-  ],
   "e76447cde59a33dc": [
     [
       "total",
@@ -24547,6 +24608,7 @@
   ],
   "f0f10661820bdfea": "Kopierat",
   "f0f60d747f7bcd07": "Ärendet kunde inte uppdateras",
+  "f1010b856e7a3055": "0%",
   "f1026d907399cab9": "Öppna subagent",
   "f1057208d1899124": "snooza förval tider senare i kväll i morgon nästa vecka påminn snooze",
   "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
@@ -24570,7 +24632,6 @@
   "f174b5d3c91658f9": "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.",
   "f18898795b277134": "Svara på eller stäng frågan först och lägg sedan till det i chatten.",
   "f192df1431dc553d": ["visade i ", ["app"]],
-  "f19424feb82adea3": ["Move ", ["account"], " up"],
   "f196ae267ebfc28d": "Läsgenomströmning",
   "f1a46415b396134e": [
     [
@@ -25040,6 +25101,7 @@
   "f631f3067e75abcb": "Ogiltig byte-escape i RTF.",
   "f636a06002e8be68": "Direkt",
   "f6386ab1adfc0f0a": "Sök i aktuell tråd",
+  "f63a16cc0fc790ee": "Account",
   "f63f7adfba08c279": "Kunde inte öppna Systeminställningar",
   "f63fb71a692af97e": "Filinnehåll",
   "f64edbc1f7a8bab3": "Svävande enhetsförhandsvisning",
@@ -25098,6 +25160,7 @@
   "f6984f01415c7949": "Open VSX returnerade oläsbar temainformation.",
   "f6a09d428343a9b9": ["Visa ", ["shortLabel"]],
   "f6a585a2fe150b40": "Markera musklick och nedhållna knappar i nya inspelningar.",
+  "f6a8a0a31eb41e8c": "Burn First",
   "f6a91589456cca50": "Godkänt",
   "f6aa056be674d440": [
     [
@@ -25272,6 +25335,7 @@
     ["target"],
     " mappar den här modellen. Ta bort den från ”Tillämpa på” eller rensa dess mappning först."
   ],
+  "f8c14cac0b5ba82d": ["Exhausted · resets in ", ["time"]],
   "f8c163a469780599": "Kortkommandot togs inte bort.",
   "f8c4463601e2eb2e": "Detaljer",
   "f8c4f52c381a3ffa": "Uppdatera instruktioner från en annan miljö",
@@ -25652,6 +25716,7 @@
   "fc9af00a3347422a": "Frånkopplat HEAD: checka ut en gren innan du pushar.",
   "fca3d4d32e9d71cf": "Temafiler behöver utseendet ”light” eller ”dark”.",
   "fca4fee455eb9f83": ["Installerad · ", ["version"]],
+  "fcaafd1120c4c4fa": ["Auto-reclaim policy for ", ["pool"]],
   "fcafd534bdeb8f94": [
     {
       "i": 1,

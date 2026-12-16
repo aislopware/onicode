@@ -7,6 +7,7 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  ProviderPoolId,
   RunId,
   ScheduledTaskError,
   ScheduledTaskId,
@@ -2244,6 +2245,80 @@ it.effect(
           (yield* Ref.get(launched)).map((strategy) => strategy.type),
           ["worktree"],
         );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "keeps modelSelection independent from accountRouting and clears stale routing on instance change",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const layer = makeScheduledTaskServiceLayer({
+        sql,
+        scheduler: { register: () => Effect.void, kick: () => Effect.void },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const taskId = ScheduledTaskId.make("task:routing-independence");
+        const base: ScheduledTaskUpsertInput = {
+          id: taskId,
+          title: "Daily sweep",
+          prompt: "Sweep",
+          enabled: true,
+          schedule: { type: "interval" as const, everyMs: 60_000 },
+          projectId: ProjectId.make("project:test"),
+          threadId: null,
+          threadMode: "new_thread" as const,
+          workspaceStrategy: { type: "root" as const },
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("antigravity"),
+            model: "gemini-4-neon",
+          },
+          accountRouting: {
+            mode: "auto" as const,
+            poolId: ProviderPoolId.make("antigravity-accounts"),
+          },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+        };
+        yield* service.upsert(base);
+
+        // Concurrent Settings edit changes the model while MCP updates only accountRouting.
+        yield* service.upsert({
+          ...base,
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("antigravity"),
+            model: "gemini-4-carbon",
+          },
+        });
+        const { task: routingEdited } = yield* service.upsert(
+          {
+            ...base,
+            accountRouting: {
+              mode: "pinned" as const,
+              poolId: ProviderPoolId.make("antigravity-accounts"),
+            },
+          },
+          { keepModelSelection: true, keepAccountRouting: false },
+        );
+        assert.equal(routingEdited.modelSelection.model, "gemini-4-carbon");
+        assert.deepEqual(routingEdited.accountRouting, {
+          mode: "pinned",
+          poolId: ProviderPoolId.make("antigravity-accounts"),
+        });
+
+        // Changing to a different instanceId without supplying accountRouting clears stale routing.
+        const { accountRouting: _omitted, ...withoutRouting } = base;
+        const { task: switchedProvider } = yield* service.upsert({
+          ...withoutRouting,
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus-5-5",
+          },
+        });
+        assert.equal(switchedProvider.modelSelection.instanceId, "claudeAgent");
+        assert.isNull(switchedProvider.accountRouting ?? null);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

@@ -9,7 +9,16 @@ import {
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@onicode/shared/usageLimits";
-import { resolveLimitRecoveryPoolSuggestion } from "@onicode/shared/providerPools";
+import {
+  earliestPoolResetAt,
+  findPoolForInstance,
+  isProviderEligibleForAutoPool,
+  poolMeterScopeForModel,
+  providerHeadroom,
+  providerSupportsModel,
+  resolveEffectiveProviderPools,
+  resolveLimitRecoveryPoolSuggestion,
+} from "@onicode/shared/providerPools";
 import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
 import { queuedRunEditBlockedReason } from "@onicode/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
@@ -47,7 +56,10 @@ import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
-import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
+import {
+  burnFirstSnapBackBannerItem,
+  useUsageLimitRecoveryBannerItem,
+} from "./chat/UsageLimitRecoveryBanner";
 import {
   isThreadEnvironmentLocked,
   resolveDraftHeroState,
@@ -2139,6 +2151,7 @@ export default function ChatView(props: ChatViewProps) {
     null,
     DismissedFallbackWindowSchema,
   );
+  const [dismissedSnapBackKey, setDismissedSnapBackKey] = useState<string | null>(null);
   const providerStatusDismissalKey = getProviderStatusDismissalKey(
     providerEnvironmentId,
     activeProviderStatus,
@@ -3143,6 +3156,44 @@ export default function ChatView(props: ChatViewProps) {
     );
     return item ? [item] : [];
   });
+  const nowMinuteMs = Date.parse(`${nowMinute}:00Z`);
+  const activeThreadPools = resolveEffectiveProviderPools({
+    settings,
+    providers: providerStatuses,
+    projectId: activeProject?.id ?? null,
+  });
+  const activeThreadPool =
+    activeThreadShell !== null
+      ? ((activeThreadShell.accountRouting?.mode === "auto"
+          ? activeThreadPools.find(
+              (entry) => entry.poolId === activeThreadShell.accountRouting?.poolId,
+            )
+          : undefined) ??
+        findPoolForInstance(
+          activeThreadPools,
+          serverRuntime?.providerInstanceId ?? activeThreadShell.modelSelection.instanceId,
+        ))
+      : undefined;
+  const earliestPoolReset =
+    activeThreadShell?.accountRouting?.mode === "auto" &&
+    activeThreadPool !== undefined &&
+    activeThreadPool.autoFailover
+      ? (earliestPoolResetAt({
+          pool: activeThreadPool,
+          model: activeThreadShell.modelSelection.model,
+          nowMs: nowMinuteMs,
+        })?.resetsAt ?? null)
+      : null;
+  const effectiveLimitResetAt = (() => {
+    const runtimeReset = serverRuntime?.usageLimitResetAt ?? null;
+    if (runtimeReset === null) return earliestPoolReset;
+    if (earliestPoolReset === null) return runtimeReset;
+    const runtimeMs = Date.parse(runtimeReset);
+    const poolMs = Date.parse(earliestPoolReset);
+    if (!Number.isFinite(runtimeMs)) return earliestPoolReset;
+    if (!Number.isFinite(poolMs)) return runtimeReset;
+    return poolMs < runtimeMs ? earliestPoolReset : runtimeReset;
+  })();
   const limitRecoveryPoolSuggestion =
     limitRecoveryRun !== null && activeThreadShell !== null
       ? resolveLimitRecoveryPoolSuggestion({
@@ -3156,7 +3207,7 @@ export default function ChatView(props: ChatViewProps) {
           providers: providerStatuses,
           settings,
           projectId: activeProject?.id ?? null,
-          nowMs: Date.parse(nowMinute),
+          nowMs: nowMinuteMs,
         })
       : null;
   const limitRecoveryBanner = useUsageLimitRecoveryBannerItem(
@@ -3165,6 +3216,7 @@ export default function ChatView(props: ChatViewProps) {
           runId: limitRecoveryRun.runId,
           errorCode: serverRuntime?.lastErrorCode ?? null,
           resetAt: serverRuntime?.usageLimitResetAt ?? null,
+          displayResetAt: effectiveLimitResetAt,
           stoppedAt: limitRecoveryRun.completedAt ?? activeThreadShell.updatedAt,
           settled: activeThreadShell.settledOverride === "settled",
           requestPending: pendingApprovals.length > 0 || pendingUserInputs.length > 0,
@@ -3273,6 +3325,79 @@ export default function ChatView(props: ChatViewProps) {
           ]
         : [];
     const limitRecoveryItems = limitRecoveryBanner === null ? [] : [limitRecoveryBanner];
+    const snapBackBannerItems: ComposerBannerStackItem[] = (() => {
+      if (
+        !isServerThread ||
+        activeThreadShell === null ||
+        serverRuntime === null ||
+        limitRecoveryRun !== null ||
+        activeThreadShell.accountRouting?.mode !== "auto" ||
+        activeThreadPool === undefined ||
+        activeThreadPool.snapBackMode !== "next_turn"
+      ) {
+        return [];
+      }
+      const currentInstanceId =
+        serverRuntime.providerInstanceId ?? activeThreadShell.modelSelection.instanceId;
+      const currentMember = activeThreadPool.members.find(
+        (member) => member.instanceId === currentInstanceId,
+      );
+      if (!currentMember || currentMember.tier === "burn_first") return [];
+      const modelSlug = activeThreadShell.modelSelection.model;
+      const recoveredBurnFirst = activeThreadPool.members.find((member) => {
+        if (member.tier !== "burn_first") return false;
+        if (!isProviderEligibleForAutoPool(member.provider)) return false;
+        if (!providerSupportsModel(member.provider, modelSlug)) return false;
+        const expectedScope = poolMeterScopeForModel(
+          member.provider.driver,
+          member.provider,
+          modelSlug,
+        );
+        const marks = member.provider.poolHealth ?? [];
+        if (
+          marks.some(
+            (mark) =>
+              mark.state === "closed" &&
+              (mark.kind === "auth_broken" ||
+                ((mark.until === undefined || Date.parse(mark.until) > nowMinuteMs) &&
+                  (mark.scope === "*" || expectedScope === null || mark.scope === expectedScope))),
+          )
+        ) {
+          return false;
+        }
+        return !providerHeadroom(member.provider, nowMinuteMs, modelSlug).exhausted;
+      });
+      if (!recoveredBurnFirst) return [];
+      if (composerSelectedModelSelection?.instanceId === recoveredBurnFirst.instanceId) {
+        return [];
+      }
+      const snapBackKey = `${activeThreadShell.id}:${recoveredBurnFirst.instanceId}:${currentInstanceId}`;
+      if (dismissedSnapBackKey === snapBackKey) return [];
+      const headroom = providerHeadroom(recoveredBurnFirst.provider, nowMinuteMs, modelSlug);
+      return [
+        burnFirstSnapBackBannerItem(
+          {
+            id: snapBackKey,
+            targetName: resolveProviderInstanceDisplayName(recoveredBurnFirst.provider),
+            currentName: resolveProviderInstanceDisplayName(currentMember.provider),
+            headroomPercent: headroom.headroomPercent,
+            onSwitch: () => {
+              setDismissedSnapBackKey(snapBackKey);
+              onProviderModelSelectStable(recoveredBurnFirst.instanceId, modelSlug, {
+                accountRouting: { mode: "auto", poolId: activeThreadPool.poolId },
+              });
+            },
+            onDismiss: () => {
+              setDismissedSnapBackKey(snapBackKey);
+              onProviderModelSelectStable(currentInstanceId, modelSlug, {
+                accountRouting: { mode: "pinned", poolId: activeThreadPool.poolId },
+              });
+            },
+          },
+          messages,
+        ),
+      ];
+    })();
     const extensionStatusBanner = extensionStatusBannerItem(
       deriveProviderExtensionStatuses(serverProjection),
     );
@@ -3297,6 +3422,7 @@ export default function ChatView(props: ChatViewProps) {
         ...feedbackBannerItems,
         ...fallbackItems,
         ...limitRecoveryItems,
+        ...snapBackBannerItems,
         ...extensionStatusItems,
         ...usageLimitsItems,
         ...projectCloneItems,
@@ -4834,6 +4960,9 @@ export default function ChatView(props: ChatViewProps) {
                     model: activeUsageModel,
                     providers: providerStatuses,
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
+                    accountRouting: activeThreadShell?.accountRouting ?? null,
+                    settings,
+                    projectId: activeProject?.id ?? null,
                     contextWindow: activeContextWindow,
                   }}
                   taskList={detailsTaskList}

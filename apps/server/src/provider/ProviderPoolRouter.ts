@@ -1184,20 +1184,29 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     const { pools, providers } = yield* loadPools(input.projectId);
     const pool =
-      (input.poolId ? pools.find((entry) => entry.poolId === input.poolId) : undefined) ??
-      (input.accountRouting
+      input.poolId !== undefined
         ? pools.find(
             (entry) =>
-              entry.poolId === input.accountRouting?.poolId &&
+              entry.poolId === input.poolId &&
               (input.driver === undefined || entry.driver === input.driver),
           )
-        : undefined) ??
-      (input.preferredInstanceId
-        ? findPoolForInstance(pools, input.preferredInstanceId)
-        : undefined) ??
-      (input.driver ? pools.find((entry) => entry.driver === input.driver) : undefined);
+        : ((input.accountRouting
+            ? pools.find(
+                (entry) =>
+                  entry.poolId === input.accountRouting?.poolId &&
+                  (input.driver === undefined || entry.driver === input.driver),
+              )
+            : undefined) ??
+          (input.preferredInstanceId
+            ? findPoolForInstance(pools, input.preferredInstanceId)
+            : undefined) ??
+          (input.driver ? pools.find((entry) => entry.driver === input.driver) : undefined));
 
-    if (pool === undefined || pool.members.length < 2) {
+    if (
+      pool === undefined ||
+      pool.members.length === 0 ||
+      (input.poolId === undefined && pool.members.length < 2)
+    ) {
       return null;
     }
     if (input.accountRouting?.mode === "pinned") {
@@ -1934,7 +1943,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
               (currentProvider === undefined || entry.driver === currentProvider.driver),
           )
         : undefined) ?? findPoolForInstance(pools, input.currentInstanceId);
-    if (pool === undefined) return null;
+    if (pool === undefined || !pool.autoFailover) return null;
     const scope = poolMeterScopeForModel(pool.driver, currentProvider, input.model);
     const healthByIdentity = yield* healthTracker.getHealthViewForScope({
       scope,

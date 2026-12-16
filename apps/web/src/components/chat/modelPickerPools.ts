@@ -1,12 +1,14 @@
 import type {
   ProjectId,
   ProviderInstanceId,
+  ProviderOptionSelection,
   ProviderPoolId,
   ServerSettings,
   ThreadAccountRouting,
 } from "@onicode/contracts";
 import {
   isProviderEligibleForAutoPool,
+  poolMeterScopeForModel,
   providerHeadroom,
   providerSupportsModel,
   rankPoolMembers,
@@ -268,8 +270,9 @@ export function resolvePoolTargetInstanceId(input: {
   const isAuto =
     stripChoice === "auto" ||
     (stripChoice === undefined &&
-      accountRouting?.mode === "auto" &&
-      accountRouting.poolId === poolItem.poolId);
+      ((accountRouting?.mode === "auto" && accountRouting.poolId === poolItem.poolId) ||
+        (poolItem.pool.mode !== "manual" &&
+          !(accountRouting?.mode === "pinned" && accountRouting.poolId === poolItem.poolId))));
   if (!isAuto && memberIds.has(activeInstanceId)) {
     return activeInstanceId;
   }
@@ -298,6 +301,23 @@ export function accountStripHeadroom(input: {
   readonly model?: string | undefined;
   readonly nowMs: number;
 }): AccountStripHeadroom {
+  const expectedScope = poolMeterScopeForModel(
+    input.entry.snapshot.driver,
+    input.entry.snapshot,
+    input.model,
+  );
+  const marks = input.entry.snapshot.poolHealth ?? [];
+  const closedRefusal = marks.some(
+    (mark) =>
+      mark.state === "closed" &&
+      (mark.kind === "auth_broken" ||
+        ((mark.kind === "quota_hard" || mark.kind === "quota_soft") &&
+          (mark.until === undefined || Date.parse(mark.until) > input.nowMs) &&
+          (mark.scope === "*" || expectedScope === null || mark.scope === expectedScope))),
+  );
+  if (closedRefusal) {
+    return { percent: 0, exhausted: true, stale: false };
+  }
   const snapshot = providerHeadroom(input.entry.snapshot, input.nowMs, input.model);
   return {
     percent:
@@ -307,4 +327,27 @@ export function accountStripHeadroom(input: {
     exhausted: snapshot.exhausted,
     stale: snapshot.stale,
   };
+}
+
+/**
+ * Resolves remembered sticky model options for `model`, falling back to any sibling account inside
+ * the same provider pool so Auto switches never lose effort or model options.
+ */
+export function resolvePoolStickyModelOptions(input: {
+  readonly stickyOptionsByModelByProvider: Partial<
+    Record<ProviderInstanceId, Partial<Record<string, ReadonlyArray<ProviderOptionSelection>>>>
+  >;
+  readonly instanceId: ProviderInstanceId;
+  readonly model: string;
+  readonly poolMemberInstanceIds?: ReadonlyArray<ProviderInstanceId> | undefined;
+}): ReadonlyArray<ProviderOptionSelection> | undefined {
+  const own = input.stickyOptionsByModelByProvider[input.instanceId]?.[input.model];
+  if (own !== undefined) return own;
+  if (!input.poolMemberInstanceIds) return own;
+  for (const siblingId of input.poolMemberInstanceIds) {
+    if (siblingId === input.instanceId) continue;
+    const sibling = input.stickyOptionsByModelByProvider[siblingId]?.[input.model];
+    if (sibling !== undefined && sibling.length > 0) return sibling;
+  }
+  return own;
 }

@@ -4628,6 +4628,29 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           return withheld;
         });
 
+        let cachedLegacyProviderPools: Record<string, unknown> | null | undefined = undefined;
+        const loadLegacyProviderPools = Effect.fnUntraced(function* () {
+          if (cachedLegacyProviderPools !== undefined) return cachedLegacyProviderPools;
+          const legacyAggregate = yield* ledger
+            .getEntry("settings", "providerPools")
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("checkLegacyProviderPools")));
+          if (
+            legacyAggregate === null ||
+            legacyAggregate.deleted > 0 ||
+            isFutureClockEntry(legacyAggregate, wallNowMs)
+          ) {
+            cachedLegacyProviderPools = null;
+            return null;
+          }
+          const decodedLegacy = decodeEntryJsonPayload(legacyAggregate.value);
+          cachedLegacyProviderPools =
+            typeof decodedLegacy === "object" &&
+            decodedLegacy !== null &&
+            !Array.isArray(decodedLegacy)
+              ? (decodedLegacy as Record<string, unknown>)
+              : null;
+          return cachedLegacyProviderPools;
+        });
         for (const item of extracted) {
           const fullKey = `${item.ns}/${item.key}`;
           extractedKeySet.add(fullKey);
@@ -4643,7 +4666,17 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           const existing = yield* ledger
             .getEntry(item.ns, item.key)
             .pipe(Effect.mapError(mapCauseToProfileSyncError("checkExistingSettingsEntry")));
-          if (input.absentOnly === true && existing !== null) {
+          let resolvedLegacyPool: unknown = undefined;
+          if (item.ns === "provider-pool" && existing === null) {
+            const legacyPools = yield* loadLegacyProviderPools();
+            if (legacyPools !== null && Object.hasOwn(legacyPools, item.key)) {
+              resolvedLegacyPool = legacyPools[item.key];
+            }
+          }
+          if (
+            input.absentOnly === true &&
+            (existing !== null || resolvedLegacyPool !== undefined)
+          ) {
             continue;
           }
           let publishPayload = item.payload;
@@ -4661,12 +4694,41 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 withheldProviderExecIds,
               });
             }
+          } else if (item.ns === "provider-pool") {
+            const withheldProviderExecIds = yield* loadWithheldProviderExecIds();
+            if (withheldProviderExecIds.size > 0) {
+              const sourceLedgerPool =
+                existing !== null && existing.deleted === 0
+                  ? decodeEntryJsonPayload(existing.value)
+                  : existing === null
+                    ? resolvedLegacyPool
+                    : undefined;
+              if (sourceLedgerPool !== undefined) {
+                const mergedSingle = preserveWithheldProviderPoolMembers({
+                  outgoingPools: { [item.key]: item.payload },
+                  existingLedgerPools: { [item.key]: sourceLedgerPool },
+                  withheldProviderExecIds,
+                });
+                if (
+                  typeof mergedSingle === "object" &&
+                  mergedSingle !== null &&
+                  item.key in mergedSingle
+                ) {
+                  publishPayload = (mergedSingle as Record<string, unknown>)[item.key];
+                }
+              }
+            }
           }
           const encoded = encodeEntryJsonPayload(publishPayload);
-          if (existing !== null && existing.deleted === 0) {
-            const existingPayload = decodeEntryJsonPayload(existing.value);
+          const effectiveExistingPayload =
+            existing !== null && existing.deleted === 0
+              ? decodeEntryJsonPayload(existing.value)
+              : existing === null && resolvedLegacyPool !== undefined
+                ? resolvedLegacyPool
+                : undefined;
+          if (effectiveExistingPayload !== undefined) {
             const sameContent =
-              canonicalizeJson(existingPayload) === canonicalizeJson(publishPayload);
+              canonicalizeJson(effectiveExistingPayload) === canonicalizeJson(publishPayload);
             if (input.adoptFleetOnCollision === true) {
               if (!sameContent) {
                 yield* ledger
@@ -4712,7 +4774,18 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 .pipe(
                   Effect.mapError(mapCauseToProfileSyncError("checkExistingSettingsTombstone")),
                 );
-              if (existing === null || existing.deleted > 0) continue;
+              if (existing === null) {
+                // Deleting a pool that still lives only in a pre-existing legacy
+                // `settings/providerPools` row must emit a `provider-pool/<id>` tombstone.
+                if (prevItem.ns === "provider-pool") {
+                  const legacyPools = yield* loadLegacyProviderPools();
+                  if (legacyPools !== null && Object.hasOwn(legacyPools, prevItem.key)) {
+                    batch.push({ ns: prevItem.ns, key: prevItem.key, value: null, deleted: 1 });
+                  }
+                }
+                continue;
+              }
+              if (existing.deleted > 0) continue;
               if (isFutureClockEntry(existing, wallNowMs)) continue;
               const gateNs =
                 prevItem.ns === "mcp-switch"
@@ -4781,6 +4854,39 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             }
             if (shouldDiffSetting("providerModelPreferences")) {
               yield* appendMissingTombstones("model-pref");
+            }
+            if (shouldDiffSetting("providerPools")) {
+              yield* appendMissingTombstones("provider-pool");
+              const legacyPools = yield* loadLegacyProviderPools();
+              if (legacyPools !== null) {
+                const existingPerPool = new Set(
+                  (yield* ledger
+                    .listEntries("provider-pool")
+                    .pipe(
+                      Effect.mapError(mapCauseToProfileSyncError("listEntriesForTombstone")),
+                    )).map((entry) => entry.key),
+                );
+                for (const legacyPoolId of Object.keys(legacyPools)) {
+                  if (existingPerPool.has(legacyPoolId)) continue;
+                  if (extractedKeySet.has(`provider-pool/${legacyPoolId}`)) continue;
+                  if (isEntryMachineOverridden(overrideSet, "provider-pool", legacyPoolId))
+                    continue;
+                  if (
+                    policySummary !== undefined &&
+                    policyPathsForEntry("provider-pool", legacyPoolId).some((p) =>
+                      isManagedSettingPath(policySummary, p),
+                    )
+                  ) {
+                    continue;
+                  }
+                  batch.push({
+                    ns: "provider-pool",
+                    key: legacyPoolId,
+                    value: null,
+                    deleted: 1,
+                  });
+                }
+              }
             }
             if (shouldDiffSetting("textGenerators")) {
               yield* appendMissingTombstones("text-generator");
@@ -5386,6 +5492,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     "settings-exec",
     "provider",
     "provider-exec",
+    "provider-pool",
     "model-favorite",
     "model-pref",
     "repo-settings",

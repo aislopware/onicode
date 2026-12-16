@@ -12,6 +12,7 @@ import {
   hasAutoEligibleModelSupport,
   hasEligibleAutoMember,
   resolveAutoPoolTargetInstanceId,
+  resolvePoolStickyModelOptions,
   resolvePoolTargetInstanceId,
 } from "./modelPickerPools";
 
@@ -256,5 +257,38 @@ describe("modelPickerPools", () => {
         nowMs: NOW,
       }),
     ).toBe(healthyAgy1.instanceId);
+
+    // Live closed refusal overrides stale green headroom in the inline accordion.
+    const refusedEntry = deriveProviderInstanceEntries([
+      {
+        ...healthyAgy2,
+        poolHealth: [
+          {
+            scope: "gemini" as never,
+            state: "closed",
+            kind: "quota_hard",
+            strikes: 1,
+            epoch: 1,
+          },
+        ],
+      },
+    ])[0]!;
+    expect(
+      accountStripHeadroom({ entry: refusedEntry, model: "gemini-4-neon", nowMs: NOW }),
+    ).toEqual({ percent: 0, exhausted: true, stale: false });
+
+    // Sticky effort options are shared across pool sibling accounts.
+    expect(
+      resolvePoolStickyModelOptions({
+        stickyOptionsByModelByProvider: {
+          [healthyAgy1.instanceId]: {
+            "gemini-4-neon": [{ id: "effort", value: "xhigh" }],
+          },
+        },
+        instanceId: healthyAgy2.instanceId,
+        model: "gemini-4-neon",
+        poolMemberInstanceIds: [healthyAgy1.instanceId, healthyAgy2.instanceId],
+      }),
+    ).toEqual([{ id: "effort", value: "xhigh" }]);
   });
 });

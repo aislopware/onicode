@@ -7761,6 +7761,7 @@
   "643ce90b70e3e880": "Worktrees",
   "65be55ab7a5695a0": "Labs",
   "c77fb2068a5a56ec": "Fournisseurs",
+  "6d0a71d103db9a55": "Pool de comptes",
   "0e41d5b23fff4d46": "Instructions",
   "bc8eac5a8919c85d": "Maintenance",
   "09c824c2dfe2fb8c": "Notifications",
@@ -12716,6 +12717,7 @@
     ["environment"],
     " mais pas modifier leurs paramètres."
   ],
+  "66b5a20ff87bbfd0": "Pools de comptes",
   "f9a768e751e25eae": [
     [
       "count",
@@ -12799,6 +12801,52 @@
     },
     " sur la page de connexion."
   ],
+  "bbeaee0fc7ddfbb5": "Impossible de mettre à jour le pool de comptes",
+  "9631cf8665d3b9e7": ["Consommer ", ["account"], " à 100 % ?"],
+  "33f7f62ca84f9c2d": "Consommer en priorité épuise entièrement ce compte avant de basculer vers d’autres comptes. Assurez-vous que le dépassement payant ou la facturation à l’usage est désactivé sur ce compte Google.",
+  "27bf7466ecf859f0": "Définir en priorité",
+  "7a5f67f0a5d21dab": "Connexion requise",
+  "d0a4b10dfa1114a5": "Vérification de la réinitialisation…",
+  "ba0ff579fea4b1bf": "Réinitialisé · vérifié au prochain tour",
+  "a450e05248d87b47": ["En pause temporaire · ", ["time"]],
+  "0d2a7b7ec315fd17": "En pause temporaire",
+  "f8c14cac0b5ba82d": ["Épuisé · réinitialisation dans ", ["time"]],
+  "c4ca5ba3bd6676de": "Épuisé",
+  "10ae9b820765fc24": "Consommer en priorité",
+  "61918b75e76d6335": "Équilibré",
+  "e11b37e6bd5d58b4": "Réserve",
+  "dc096214c9acd5c7": "Paramètres du compte",
+  "11a4dfda8a1228f3": "Retirer du pool",
+  "2cae5c1ac63aa101": ["5 h ", ["percent"], " %"],
+  "6a76aa87db5b8ad9": ["7 j ", ["percent"], " %"],
+  "62bdf2efa3c6ccd4": ["Se connecter à ", ["account"]],
+  "9753bd69ae2878aa": ["Niveau de priorité pour ", ["account"], " : ", ["tier"]],
+  "da9c9b5ffd08926d": [
+    ["label"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " compte"],
+        "other": [["count"], " comptes"]
+      }
+    ]
+  ],
+  "3d1597a41bae2638": "Consomme entièrement les comptes prioritaires puis équilibre les comptes restants.",
+  "2bf4f0c0dc7e2db4": "Équilibre automatiquement les nouveaux fils, sous-agents et basculements entre les comptes disponibles.",
+  "997bf3bcd22f6e86": "Add account to pool",
+  "bea8da9ebd65efe0": "Politique",
+  "98a72bda5f8d979d": "Automatic routing",
+  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
+  "64327ac090326f74": "Basculement automatique en cas de limite de quota",
+  "d694f241873cd2f2": "Poursuit automatiquement les fils Auto sur le compte suivant lorsque le quota est épuisé.",
+  "10b2164945954689": ["Revenir en priorité automatiquement : ", ["mode"]],
+  "d7e65cbe49fc435f": "Autoriser le basculement interrégional",
+  "3dc0792a597f29cf": "Autorise le basculement vers d’autres régions lorsque tous les comptes de la région actuelle sont épuisés.",
+  "7a5964d0fd3ac0f8": "Attendre le cache",
+  "70e2210d46d4b9df": "Nouveaux fils uniquement",
+  "b8523a306ca4ac34": "Ce pool de comptes n’est plus disponible sur cet environnement.",
   "6fa3bc4a1dd7206f": "Non rejoint",
   "776b57ff6b80a04d": "Rechercher dans les paramètres",
   "b35682794f0edef1": "Connexions",
@@ -15226,7 +15274,12 @@
   ],
   "de533f3b7a625f7b": "Modèle indisponible",
   "a7a253c5faa4cd0d": "Configurez ce fournisseur sur le web ou le bureau, ou sélectionnez un autre modèle.",
+  "79b5e076bcc33e3e": ["Auto · ", ["account"]],
   "5b0fafedfe294202": "Account",
+  "b28e537d482b0d09": ["Automatique · ", ["account"]],
+  "e4f818973a36f7cc": "0 % restant",
+  "dc2dba10a4ff852d": [["percent"], " % restant"],
+  "9efba9a9cd8a2ba4": "Configurer le pool…",
   "e29e9bdea318f13b": "Auto",
   "8f650c2c0ab967fd": "Raisonnement contrôlé par le prompt",
   "0492d000917ad57f": "Votre prompt contient « ultrathink ». Retirez-le pour modifier cette option.",
@@ -15618,6 +15671,11 @@
   "83be7aade7ff6360": "Connecté",
   "2f534072153fe558": "Désactivé",
   "ec21b232e0eacd4a": "Se connecter",
+  "8178739fd27303e2": "Compte en double détecté",
+  "54e6357a3699021b": "Deux comptes de ce pool sont connectés au même abonnement. Retirez ou mettez en pause le doublon pour éviter un double comptage.",
+  "6aae135c26da2db1": "Add account to pool",
+  "9fe183e230468bae": "Revenir en priorité automatiquement",
+  "b9049833f410b65a": "Ramène les fils Auto dès qu’un compte prioritaire retrouve du quota.",
   "fb0dd04bced1d557": "Afficher moins",
   "44ac2acedecb3119": "Afficher le script complet",
   "24eea689f67a94a3": "Workflow démarré",
@@ -15994,6 +16052,9 @@
   "1d27750e85c2b8dc": "Compte",
   "d0fa717d49d42313": "Masquer l’e-mail du compte",
   "9028c87074e02483": "Afficher l’e-mail du compte",
+  "b133f61bb986ae95": "Priorité du pool : Consommer en priorité",
+  "88aecc2ee7942b9b": "Priorité du pool : Réserve",
+  "1ee892e8b1a39994": "Priorité du pool : En pause",
   "07937f191225f79b": [
     [
       "count",
@@ -16004,8 +16065,17 @@
       }
     ]
   ],
+  "e60a6b12a5c19df7": [["count"], " · Connexion requise"],
+  "320adb83f23032e5": [["count"], " · Consommer en priorité : ", ["account"]],
+  "98b7684daf3e191a": [["count"], " · Équilibré"],
+  "45e2714fe7151536": [["pool"], ", ", ["detail"]],
   "fb2fe827fc0ce688": "Connecté",
   "689e6589f69aad05": "Source",
+  "f6a8a0a31eb41e8c": "Consommer en priorité",
+  "d6bdb17c15012c2a": "Réserve",
+  "6e1cf7870eb5af9c": "En pause",
+  "8bd309fc6f7d4f9e": "Connexion requise",
+  "8f889f91be0b7b5d": "Vérification de la réinitialisation…",
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -16014,6 +16084,8 @@
     " n’a pas pu actualiser les limites. Affichage des dernières valeurs connues."
   ],
   "726ece0c7139ce8a": "Ce compte ne signale plus de limites dans les environnements sélectionnés.",
+  "a556928e99f78f84": "Connexion requise avant que ce compte puisse servir les fils Auto.",
+  "7ee05ea5a25a7f28": "Vérification de la réinitialisation au prochain tour.",
   "e888395725d21116": [
     {
       "i": 1,

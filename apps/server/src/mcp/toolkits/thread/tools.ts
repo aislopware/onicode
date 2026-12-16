@@ -18,6 +18,7 @@ import {
   OrchestratorMcpModelSelection,
   OrchestrationV2DispatchCommandResult,
   ThreadGroup,
+  ThreadAccountRouting,
   ThreadId,
   RunId,
   NonNegativeInt,
@@ -183,6 +184,7 @@ const toolSwitch = {
 const threadConfiguration = Schema.Struct({
   threadId: ThreadId,
   modelSelection: ModelSelection,
+  accountRouting: Schema.optionalKey(Schema.NullOr(ThreadAccountRouting)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   tools: Schema.Struct({
@@ -204,6 +206,7 @@ const ThreadConfigureTool = Tool.make("oni_thread_configure", {
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
+    accountRouting: Schema.optional(Schema.NullOr(ThreadAccountRouting)),
     toolOverrides: Schema.optional(ThreadToolOverrides),
     revokeServerAllows: Schema.optional(
       Schema.Array(Schema.String).annotate({ description: "Ignored; kept for older callers." }),

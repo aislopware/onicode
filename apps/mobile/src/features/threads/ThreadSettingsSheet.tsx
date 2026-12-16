@@ -28,15 +28,13 @@ import type {
 import {
   findPoolForInstance,
   isProviderEligibleForAutoPool,
+  poolMeterScopeForModel,
   providerHeadroom,
   providerSupportsModel,
   rankPoolMembers,
   resolveEffectiveProviderPools,
 } from "@onicode/shared/providerPools";
-import {
-  normalizeProviderAccentColor,
-  resolveProviderInstanceDisplayName,
-} from "@onicode/client-runtime/state/provider-instance-display";
+import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
 import { useNowMinuteMs } from "../../lib/clock";
 import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -45,7 +43,7 @@ import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
 } from "@onicode/shared/model";
-import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { type NativeStackNavigationProp } from "@react-navigation/native-stack";
 import * as Haptics from "expo-haptics";
 import { AsyncResult } from "effect/reactivity";
@@ -373,6 +371,85 @@ type ThreadSettingsSessionValue = {
 
 const ThreadSettingsSessionContext = createContext<ThreadSettingsSessionValue | null>(null);
 
+function collapsePoolProviderGroups(input: {
+  readonly rawProviderGroups: ReadonlyArray<ProviderGroup>;
+  readonly poolByInstanceId: ReadonlyMap<
+    ProviderInstanceId,
+    ReturnType<typeof resolveEffectiveProviderPools>[number]
+  >;
+  readonly accountRouting: ThreadAccountRouting | null | undefined;
+  readonly selectedModel: ModelSelection | null | undefined;
+  readonly nowMs: number;
+}): ReadonlyArray<ProviderGroup> {
+  const { rawProviderGroups, poolByInstanceId, accountRouting, selectedModel, nowMs } = input;
+  if (poolByInstanceId.size === 0) return rawProviderGroups;
+  const rawGroupByKey = new Map(rawProviderGroups.map((group) => [group.providerKey, group]));
+  const emittedPoolIds = new Set<string>();
+  const collapsed: Array<ProviderGroup> = [];
+  for (const group of rawProviderGroups) {
+    const pool = poolByInstanceId.get(ProviderInstanceId.make(group.providerKey));
+    if (!pool) {
+      collapsed.push(group);
+      continue;
+    }
+    if (emittedPoolIds.has(pool.poolId)) continue;
+    emittedPoolIds.add(pool.poolId);
+    const memberGroups = pool.members
+      .map((member) => rawGroupByKey.get(member.instanceId))
+      .filter((candidate): candidate is ProviderGroup => candidate !== undefined);
+    if (memberGroups.length === 0) continue;
+    const poolIsAuto =
+      (accountRouting?.mode === "auto" && accountRouting.poolId === pool.poolId) ||
+      (pool.mode !== "manual" &&
+        !(accountRouting?.mode === "pinned" && accountRouting.poolId === pool.poolId));
+    const selectedMemberGroup = memberGroups.find(
+      (candidate) => candidate.providerKey === selectedModel?.instanceId,
+    );
+    const ranked = rankPoolMembers({
+      pool,
+      model: selectedModel?.model,
+      nowMs,
+      currentInstanceId: selectedModel?.instanceId,
+      purpose: "new_thread",
+    });
+    const rankedBestId = ranked[0]?.member.instanceId;
+    const primaryGroup =
+      selectedMemberGroup ??
+      (rankedBestId ? rawGroupByKey.get(rankedBestId) : undefined) ??
+      memberGroups[0]!;
+    const orderedGroups = poolIsAuto
+      ? [
+          primaryGroup,
+          ...memberGroups.filter((candidate) => candidate.providerKey !== primaryGroup.providerKey),
+        ]
+      : [primaryGroup];
+    const mergedModels: Array<ModelOption> = [];
+    const seenSlugs = new Set<string>();
+    for (const candidateGroup of orderedGroups) {
+      for (const model of candidateGroup.models) {
+        if (seenSlugs.has(model.slug)) continue;
+        seenSlugs.add(model.slug);
+        mergedModels.push({
+          ...model,
+          providerKey: primaryGroup.providerKey,
+          providerLabel: pool.label,
+          ...(model.providerBadge && poolIsAuto
+            ? { providerBadge: { ...model.providerBadge, showBadge: false } }
+            : {}),
+        });
+      }
+    }
+    collapsed.push({
+      providerKey: primaryGroup.providerKey,
+      providerLabel: pool.label,
+      models: mergedModels,
+      ...(primaryGroup.updateRequired ? { updateRequired: primaryGroup.updateRequired } : {}),
+      ...(primaryGroup.subProviders ? { subProviders: primaryGroup.subProviders } : {}),
+    });
+  }
+  return collapsed;
+}
+
 function ThreadSettingsSessionProvider(
   props: ThreadSettingsSessionProps & { readonly children: ReactNode },
 ) {
@@ -393,9 +470,24 @@ function ThreadSettingsSessionProvider(
   const isApplied = (option: ModelOption) =>
     option.selection.instanceId === props.selectedModel?.instanceId &&
     option.selection.model === props.selectedModel.model;
+  const nowMs = useNowMinuteMs();
+  const catalogProviders = serverConfigForCwd(config, props.cwd)?.providers ?? [];
+  const effectivePools =
+    config !== undefined
+      ? resolveEffectiveProviderPools({
+          settings: config.settings,
+          providers: catalogProviders,
+          projectId: props.projectId,
+        })
+      : [];
+  const poolByInstanceId = new Map(
+    effectivePools
+      .filter((pool) => pool.members.length >= 2)
+      .flatMap((pool) => pool.members.map((member) => [member.instanceId, pool] as const)),
+  );
   const needsHiddenSelection =
     props.selectedModel && !props.providerGroups.some((group) => group.models.some(isApplied));
-  const providerGroups =
+  const rawProviderGroups =
     needsHiddenSelection && config
       ? groupByProvider(
           buildModelOptions(
@@ -407,6 +499,15 @@ function ThreadSettingsSessionProvider(
           ).filter((model) => !model.isHidden || isApplied(model)),
         )
       : props.providerGroups;
+  // Collapse multi-account pools into a single pool group so users pick models without seeing
+  // duplicate provider rows per account.
+  const providerGroups = collapsePoolProviderGroups({
+    rawProviderGroups,
+    poolByInstanceId,
+    accountRouting: props.accountRouting,
+    selectedModel: props.selectedModel,
+    nowMs,
+  });
   const legacyFavorites = AsyncResult.isSuccess(preferences)
     ? (preferences.value.modelFavorites ?? EMPTY_MODEL_FAVORITES)
     : EMPTY_MODEL_FAVORITES;
@@ -438,13 +539,18 @@ function ThreadSettingsSessionProvider(
     saveSettings,
     settings,
   ]);
-  // A favorite saved under an alias sits on its catalog row, in the catalog the rows come from.
-  const catalogProviders = serverConfigForCwd(config, props.cwd)?.providers ?? [];
-  const favoriteKeys = new Set(
-    modelFavorites.map((favorite) =>
-      modelFavoriteKey(favorite.provider, resolveModelFavoriteSlug(catalogProviders, favorite)),
-    ),
-  );
+  // A favorite saved under an alias or sibling pool member sits on its catalog row.
+  const favoriteKeys = new Set<string>();
+  for (const favorite of modelFavorites) {
+    const slug = resolveModelFavoriteSlug(catalogProviders, favorite);
+    favoriteKeys.add(modelFavoriteKey(favorite.provider, slug));
+    const pool = poolByInstanceId.get(favorite.provider);
+    if (pool) {
+      for (const member of pool.members) {
+        favoriteKeys.add(modelFavoriteKey(member.instanceId, slug));
+      }
+    }
+  }
   const [railChoice, setRailChoice] = useState<string>();
   const rail =
     railChoice === FAVORITES_SECTION_KEY ||
@@ -467,6 +573,8 @@ function ThreadSettingsSessionProvider(
     const favorites = resolveModelPreferences(currentSettings, {
       favorites: legacyFavorites,
     }).favorites;
+    const pool = poolByInstanceId.get(row.provider);
+    const poolMemberIds = pool ? new Set(pool.members.map((member) => member.instanceId)) : null;
     const key = JSON.stringify([environmentId, option.selection.instanceId, option.slug]);
     const previous = pendingFavorites.current.get(key);
     const previousFavorite =
@@ -474,18 +582,26 @@ function ThreadSettingsSessionProvider(
         ? previous.favorite
         : favorites.some(
             (favorite) =>
-              favorite.provider === row.provider &&
+              (favorite.provider === row.provider ||
+                (poolMemberIds !== null && poolMemberIds.has(favorite.provider))) &&
               resolveModelFavoriteSlug(providers, favorite) === row.model,
           );
     const pending = { favorite: !previousFavorite, settings: currentSettings, pending: true };
     pendingFavorites.current.set(key, pending);
     setRailChoice(rail);
     void Haptics.selectionAsync();
+    const targetRows =
+      !pending.favorite && poolMemberIds !== null
+        ? [...poolMemberIds].map((providerId) => ({ provider: providerId, model: row.model }))
+        : [row];
+    const setModelFavorites = targetRows.flatMap((targetRow) =>
+      modelFavoriteChanges(providers, favorites, targetRow, pending.favorite),
+    );
     const result = await saveSettings({
       environmentId: environmentId,
       input: {
         patch: {
-          setModelFavorites: modelFavoriteChanges(providers, favorites, row, pending.favorite),
+          setModelFavorites,
           ...(currentSettings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
         },
       },
@@ -854,6 +970,7 @@ function ThreadSettingsOptionsItem(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   const session = useThreadSettingsSession();
   const configs = useAtomValue(environmentServerConfigsAtom);
   const nowMs = useNowMinuteMs();
@@ -873,137 +990,56 @@ function ThreadSettingsOptionsItem(props: {
           session.providerInstanceId,
         )
       : undefined;
-  const showPoolStrip =
+  const showPoolRow =
     activePool !== undefined &&
     activePool.members.length >= 2 &&
     session.onSelectPoolAccount !== undefined &&
     session.lockedProviderInstanceId === undefined;
   const eligibleAutoMembers = activePool
     ? activePool.members.filter(
-        (member) => member.role !== "manual_only" && isProviderEligibleForAutoPool(member.provider),
+        (member) => member.tier !== "paused" && isProviderEligibleForAutoPool(member.provider),
       )
     : [];
   const hasEligibleAutoMember = eligibleAutoMembers.length > 0;
   const isAutoRouting =
-    showPoolStrip &&
+    showPoolRow &&
     hasEligibleAutoMember &&
-    session.accountRouting?.mode === "auto" &&
-    session.accountRouting.poolId === activePool.poolId;
+    ((session.accountRouting?.mode === "auto" &&
+      session.accountRouting.poolId === activePool.poolId) ||
+      (activePool.mode !== "manual" &&
+        !(
+          session.accountRouting?.mode === "pinned" &&
+          session.accountRouting.poolId === activePool.poolId
+        )));
+  const bestAutoMember =
+    activePool && hasEligibleAutoMember
+      ? (rankPoolMembers({
+          pool: activePool,
+          model: session.displayedModelSelection?.model,
+          nowMs,
+          currentInstanceId: session.providerInstanceId,
+          purpose: "new_thread",
+        })[0]?.member ??
+        eligibleAutoMembers.find((member) => member.instanceId === session.providerInstanceId) ??
+        eligibleAutoMembers[0])
+      : undefined;
+  const resolvedAutoName = bestAutoMember
+    ? resolveProviderInstanceDisplayName(bestAutoMember.provider)
+    : undefined;
+  const activeMember = activePool?.members.find(
+    (member) => member.instanceId === session.providerInstanceId,
+  );
+  const accountValueLabel = isAutoRouting
+    ? resolvedAutoName
+      ? gt`Auto · ${{ account: resolvedAutoName }}`
+      : gt({ context: "automatic account routing inside a provider pool" })`Auto`
+    : activeMember
+      ? resolveProviderInstanceDisplayName(activeMember.provider)
+      : resolvedAutoName;
 
   return (
     <View className="px-[10px] pt-[10px] pb-[12px]">
       <ChatGptSharingStatus provider={selectedProvider} />
-      {showPoolStrip ? (
-        <View className="pb-4">
-          <Text className="px-5 pb-2 pt-2 text-sm font-oni-medium text-foreground-muted">
-            {gt({ context: "account selector heading in thread settings" })`Account`}
-          </Text>
-          <ScrollView
-            horizontal
-            accessibilityRole="radiogroup"
-            showsHorizontalScrollIndicator={false}
-            contentContainerClassName="gap-1.5 px-4"
-          >
-            <Pressable
-              accessibilityRole="radio"
-              accessibilityState={{ checked: isAutoRouting, disabled: !hasEligibleAutoMember }}
-              disabled={!hasEligibleAutoMember}
-              onPress={() => {
-                if (!hasEligibleAutoMember) return;
-                void Haptics.selectionAsync();
-                const best = rankPoolMembers({
-                  pool: activePool,
-                  model: session.displayedModelSelection?.model,
-                  nowMs,
-                  currentInstanceId: session.providerInstanceId,
-                  purpose: "new_thread",
-                })[0];
-                const fallbackMember =
-                  eligibleAutoMembers.find((m) => m.instanceId === session.providerInstanceId) ??
-                  eligibleAutoMembers[0];
-                const targetId = best?.member.instanceId ?? fallbackMember?.instanceId;
-                if (!targetId) return;
-                session.onSelectPoolAccount?.(targetId, {
-                  mode: "auto",
-                  poolId: activePool.poolId,
-                });
-              }}
-              className={cn(
-                "min-h-11 flex-row items-center rounded-full border px-3.5 py-2",
-                !hasEligibleAutoMember && "opacity-45",
-                isAutoRouting
-                  ? "border-primary bg-primary/10"
-                  : "border-border-subtle bg-grouped-card",
-              )}
-            >
-              <Text
-                className={cn(
-                  "text-sm font-oni-medium",
-                  isAutoRouting ? "text-primary" : "text-foreground",
-                )}
-              >
-                {gt({ context: "automatic account routing inside a provider pool" })`Auto`}
-              </Text>
-            </Pressable>
-            {activePool.members.map((member) => {
-              const selected = !isAutoRouting && session.providerInstanceId === member.instanceId;
-              const headroom = providerHeadroom(
-                member.provider,
-                nowMs,
-                session.displayedModelSelection?.model,
-              );
-              const accent = normalizeProviderAccentColor(member.provider.accentColor);
-              return (
-                <Pressable
-                  key={member.instanceId}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: selected }}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    session.onSelectPoolAccount?.(member.instanceId, {
-                      mode: "pinned",
-                      poolId: activePool.poolId,
-                    });
-                  }}
-                  className={cn(
-                    "min-h-11 flex-row items-center gap-1.5 rounded-full border px-3.5 py-2",
-                    selected
-                      ? "border-primary bg-primary/10"
-                      : "border-border-subtle bg-grouped-card",
-                  )}
-                >
-                  {accent ? (
-                    <View className="size-2 rounded-full" style={{ backgroundColor: accent }} />
-                  ) : null}
-                  <Text
-                    numberOfLines={1}
-                    className={cn(
-                      "text-sm font-oni-medium",
-                      selected ? "text-primary" : "text-foreground",
-                    )}
-                  >
-                    {resolveProviderInstanceDisplayName(member.provider)}
-                  </Text>
-                  <Text
-                    className={cn(
-                      "text-xs",
-                      headroom.stale || headroom.headroomPercent === null
-                        ? "text-foreground-muted"
-                        : headroom.exhausted
-                          ? "tabular-nums text-warning-foreground"
-                          : "tabular-nums text-foreground-muted",
-                    )}
-                  >
-                    {headroom.stale || headroom.headroomPercent === null
-                      ? "-"
-                      : `${Math.round(headroom.headroomPercent)}%`}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      ) : null}
       <View className="mb-1.5 flex-row items-center gap-1.5 pl-1.5">
         <Text className="text-xs font-oni-semibold text-foreground-muted">
           <T>Options</T>
@@ -1086,7 +1122,7 @@ function ThreadSettingsOptionsItem(props: {
         })}
         <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
           <OptionMenu
-            isLast
+            isLast={!showPoolRow}
             label={gt({ context: "agent permission mode setting" })`Runtime`}
             value={(() => {
               const label = session.runtimeModeChoices.find(
@@ -1104,6 +1140,113 @@ function ThreadSettingsOptionsItem(props: {
             }))}
           />
         </Animated.View>
+        {showPoolRow && activePool ? (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <OptionMenu
+              isLast
+              label={gt({ context: "account selector heading in thread settings" })`Account`}
+              value={accountValueLabel}
+              choices={[
+                {
+                  id: "auto",
+                  label: gt({ context: "automatic account routing inside a provider pool" })`Auto`,
+                  description: resolvedAutoName
+                    ? gt`Automatic · ${{ account: resolvedAutoName }}`
+                    : undefined,
+                  disabled: !hasEligibleAutoMember,
+                  selected: isAutoRouting,
+                  onPress: () => {
+                    if (!hasEligibleAutoMember || !bestAutoMember) return;
+                    session.onSelectPoolAccount?.(bestAutoMember.instanceId, {
+                      mode: "auto",
+                      poolId: activePool.poolId,
+                    });
+                  },
+                },
+                ...activePool.members.map((member) => {
+                  const selected =
+                    !isAutoRouting && session.providerInstanceId === member.instanceId;
+                  const modelSlug = session.displayedModelSelection?.model;
+                  const headroom = providerHeadroom(member.provider, nowMs, modelSlug);
+                  const expectedScope = poolMeterScopeForModel(
+                    member.provider.driver,
+                    member.provider,
+                    modelSlug,
+                  );
+                  const marks = member.provider.poolHealth ?? [];
+                  const authBroken =
+                    marks.some((mark) => mark.kind === "auth_broken" && mark.state === "closed") ||
+                    member.provider.auth.status === "unauthenticated";
+                  const quotaClosed = marks.some(
+                    (mark) =>
+                      mark.state === "closed" &&
+                      (mark.kind === "quota_hard" || mark.kind === "quota_soft") &&
+                      (mark.until === undefined || Date.parse(mark.until) > nowMs) &&
+                      (mark.scope === "*" ||
+                        expectedScope === null ||
+                        mark.scope === expectedScope),
+                  );
+                  const checkingReset = marks.some(
+                    (mark) =>
+                      mark.state === "unproven" &&
+                      (mark.scope === "*" ||
+                        expectedScope === null ||
+                        mark.scope === expectedScope),
+                  );
+                  const tierLabel =
+                    member.tier === "burn_first"
+                      ? gt`Burn First`
+                      : member.tier === "reserve"
+                        ? gt`Reserve`
+                        : member.tier === "paused"
+                          ? gt`Paused`
+                          : null;
+                  const statusLabel = authBroken
+                    ? gt`Sign in required`
+                    : checkingReset
+                      ? gt`Checking reset…`
+                      : quotaClosed || headroom.exhausted
+                        ? gt`0% left`
+                        : headroom.headroomPercent !== null && !headroom.stale
+                          ? gt`${{ percent: Math.round(headroom.headroomPercent) }}% left`
+                          : null;
+                  const description =
+                    [tierLabel, statusLabel].filter(Boolean).join(" · ") || undefined;
+                  return {
+                    id: member.instanceId,
+                    label: resolveProviderInstanceDisplayName(member.provider),
+                    description,
+                    selected,
+                    onPress: () => {
+                      session.onSelectPoolAccount?.(member.instanceId, {
+                        mode: "pinned",
+                        poolId: activePool.poolId,
+                      });
+                    },
+                  };
+                }),
+                ...(session.environmentId
+                  ? [
+                      {
+                        id: "configure-pool",
+                        label: gt`Configure pool…`,
+                        selected: false,
+                        onPress: () => {
+                          if (!session.environmentId) return;
+                          navigation.dispatch(
+                            StackActions.replace("SettingsProviderPool", {
+                              environmentId: session.environmentId,
+                              poolId: activePool.poolId,
+                            }),
+                          );
+                        },
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          </Animated.View>
+        ) : null}
       </Animated.View>
     </View>
   );
@@ -1562,11 +1705,28 @@ export function ExistingThreadSettingsRouteScreen({
           nextPool && nextPool.members.length >= 2
             ? currentRouting?.poolId === nextPool.poolId
               ? currentRouting
-              : { mode: "pinned" as const, poolId: nextPool.poolId }
+              : nextPool.mode !== "manual"
+                ? ({ mode: "auto", poolId: nextPool.poolId } as const)
+                : ({ mode: "pinned", poolId: nextPool.poolId } as const)
             : null;
         updateModelSelection(selection, nextRouting);
       }}
-      restoreSelection={withRememberedModelOptions}
+      restoreSelection={(selection) => {
+        const pool = serverConfig
+          ? findPoolForInstance(
+              resolveEffectiveProviderPools({
+                settings: serverConfig.settings,
+                providers: serverConfig.providers,
+                projectId: selectedThread.projectId,
+              }),
+              selection.instanceId,
+            )
+          : undefined;
+        return withRememberedModelOptions(
+          selection,
+          pool?.members.map((member) => member.instanceId),
+        );
+      }}
       onUpdateOptionSelections={(options) => {
         rememberModelOptions(modelSelection.instanceId, modelSelection.model, options ?? []);
         updateModelSelection({ ...modelSelection, options });
@@ -1581,6 +1741,10 @@ export function ExistingThreadSettingsRouteScreen({
 export function NewTaskThreadSettingsRouteScreen() {
   const flow = useNewTaskFlow();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
+  const configs = useAtomValue(environmentServerConfigsAtom);
+  const serverConfig = flow.selectedEnvironmentId
+    ? configs.get(flow.selectedEnvironmentId)
+    : undefined;
 
   return (
     <ThreadSettingsPickerScreen
@@ -1593,16 +1757,23 @@ export function NewTaskThreadSettingsRouteScreen() {
       selectedModel={flow.selectedModel}
       prompt={flow.prompt}
       onPromptChange={flow.setPrompt}
-      onSelectModel={(option) =>
-        flow.setSelectedModelKey(
-          option.key,
-          option.selection.options,
-          flow.accountRouting && flow.selectedModel?.instanceId !== option.selection.instanceId
-            ? null
-            : undefined,
-        )
-      }
-      restoreSelection={withRememberedModelOptions}
+      onSelectModel={(option) => flow.setSelectedModelKey(option.key, option.selection.options)}
+      restoreSelection={(selection) => {
+        const pool = serverConfig
+          ? findPoolForInstance(
+              resolveEffectiveProviderPools({
+                settings: serverConfig.settings,
+                providers: serverConfig.providers,
+                projectId: flow.selectedProject?.id ?? null,
+              }),
+              selection.instanceId,
+            )
+          : undefined;
+        return withRememberedModelOptions(
+          selection,
+          pool?.members.map((member) => member.instanceId),
+        );
+      }}
       onUpdateOptionSelections={flow.setSelectedModelOptions}
       runtimeMode={flow.runtimeMode}
       onUpdateRuntimeMode={flow.setRuntimeMode}

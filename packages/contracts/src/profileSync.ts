@@ -88,6 +88,7 @@ export const KNOWN_PROFILE_NAMESPACES = [
   "settings-exec",
   "provider",
   "provider-exec",
+  "provider-pool",
   "model-favorite",
   "model-pref",
   "instructions",

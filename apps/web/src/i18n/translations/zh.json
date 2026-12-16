@@ -400,7 +400,6 @@
   "03d3f7ee253e43a3": ["在 ", ["provider"], " 上打开 ", ["issue"]],
   "03db396549005c5a": "相机",
   "03de6915d6392cf4": "扫描",
-  "03e3e87066d83f04": ["Move ", ["account"], " down"],
   "03f05e395eb0ecad": "主动 自动打开 子智能体 智能体 差异 PR pr 右侧面板 完成",
   "03f150efa96ec728": "切换到 Windows",
   "03f491b712fb39ed": "无法撤销记忆保存",
@@ -453,7 +452,6 @@
       }
     ]
   ],
-  "049eee39f6c7a242": ["Routing mode for ", ["pool"]],
   "04a9baf1812648c5": [
     "这将在 ",
     ["machines"],
@@ -545,6 +543,7 @@
   "05c1a270adf3cba8": "稍后处理",
   "05c20e07375e8110": "已添加线路",
   "05c2fd21900a554a": "取消关联 issue",
+  "05ca049054aeb614": "Routing",
   "05cca2c86b13b183": "请在上方选定一个工作副本后编辑其操作列表。在此添加操作会将其加入所有选中的工作副本。",
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "05d615e4f0b119d8": "仅查看流",
@@ -849,6 +848,7 @@
     ]
   ],
   "099eef32a2cf82a1": "图片模板",
+  "09a4945c35c36ab6": "When a Burn First account recovers quota, return Auto threads at the next cold turn boundary.",
   "09a8d622e10913e3": "无法读取。",
   "09a9981e86938b4b": "启用设备中心",
   "09ac9dd6becaf880": [
@@ -1082,6 +1082,7 @@
   "0bb229440fb631b5": "新建任务",
   "0bb31efa69b62247": "查看环境",
   "0bd010593ad7eac7": "选择模型",
+  "0bd09d089b491a59": "5h",
   "0bd1b8f50cb4b363": "在 GitHub 上加星",
   "0bdf6ae2117b6c23": "找不到某项设置？在上方保持选中此项目，然后前往其他设置页面。",
   "0be3c7e7f5f63f9a": [
@@ -1137,6 +1138,7 @@
   "0c4d2d7a98d21e38": "询问 之前 会话 再次点击 行内 操作",
   "0c4dbea074aef39c": "已关联的会话",
   "0c53d0b57b217d4b": [["value"], " 分钟"],
+  "0c558a8fa45cf44b": ["Pinned · ", ["account"]],
   "0c581a229e4b9f18": "每天处理的 token",
   "0c5899baa4bdea45": "获取委派任务状态",
   "0c6d253efeb5dc2d": [
@@ -1213,6 +1215,7 @@
   ],
   "0d15db4c81851479": "键相同的请求在 7 天内只运行一次。",
   "0d28925bafe62ee3": "打开原始链接",
+  "0d2a7b7ec315fd17": "Temporarily paused",
   "0d2abe793e7a4c71": "检查并确认你的提交。留空则将自动生成提交信息。",
   "0d38cd39d91bbb34": ["切换 ", ["tracker"], " 详情"],
   "0d3c18666db35887": ["分组「", ["name"], "」的操作"],
@@ -1554,6 +1557,7 @@
   "10d51e27c7200d31": "弹出到独立窗口",
   "10da7d087cc8511f": "关闭",
   "10daa080e8af2b4c": "无法批准工作树布局命令。",
+  "10dc52b4c8a6bbf2": "Switch this thread back to your Burn First account?",
   "10f12314e3757c24": "关闭视频预览",
   "10f133661b6c6ca9": "复制链接：右侧面板或会话",
   "10f20fe7ed18a8e2": "取消回复",
@@ -2004,6 +2008,7 @@
   "1606ea78606fccb5": "从不",
   "160709a0460c0139": "请求头必须是 JSON 对象，且所有值都是字符串。",
   "1620ef339d918f5e": "已提交更改",
+  "163065c8831d053d": "Drains Burn First accounts completely, then balances remaining accounts automatically.",
   "163de303cac06994": "在侧边栏选择“添加到分组…”或“移至分组…”。如有“整理”子菜单，请在其中选择。分叉和智能体发起的会话会自动加入分组。子智能体保持独立。",
   "16404f8cc944920b": "查看 SKILL.md",
   "1643933e3ad3ea2c": "加载新提交",
@@ -2142,6 +2147,7 @@
   "17465962a6b31078": "没有匹配的已归档会话",
   "1751980789931c79": "显示提取的文字",
   "1751d18a38fa7550": "无法连接此设备",
+  "175b3acf45121de0": "Drop here",
   "1764defd1d3b1deb": "设备",
   "17705d2a5c2f4986": "刷新 可用性 版本 认证状态 模型 后台 探测 秒 关闭",
   "1772cf06f647b1bf": "录音被中断。",
@@ -2409,6 +2415,7 @@
   "1a9acf7d03fd6cc8": "请输入一个值。",
   "1ab7dd271817a331": "重置删除确认为默认值",
   "1abe7fdace9bed26": "添加筛选条件",
+  "1ac324813dc25af7": "Exhausted (live refusal)",
   "1ac7f8808875fbe3": "断开妙控键盘",
   "1aca4122d88cbeb5": "替换",
   "1acdad1899cb6e45": "旋转到…",
@@ -2501,6 +2508,7 @@
   "1b8cfc667adcf52e": "将在最后一条消息处打开线程重置为默认值",
   "1b8f492d69c748bf": "无法在文件查看器中打开",
   "1b97c33e42a717f1": "草稿所在环境不可用，无法整理转写内容。",
+  "1b9be90edf1fb054": "Burn First",
   "1ba73c78066f8f9d": "其他",
   "1ba8526e25ddf11d": "输入仓库路径后按 Enter 查询。",
   "1baa22111971cf0c": "来自会话的项目",
@@ -4051,6 +4059,7 @@
   "2bd886a05f263dc5": "运行 claude mcp login onicode，或在 Claude Code 中运行 /mcp。",
   "2bee8f4618e777e8": "返回压缩包",
   "2bf4d5fc40e2f0fa": "无法将重新启动命令复制到剪贴板。",
+  "2bf4f0c0dc7e2db4": "Balances new threads, subagents, and failovers automatically across healthy accounts.",
   "2bf54d619b02857b": "无法复制图片",
   "2bf8adcfa47d8d6a": "创建 PR",
   "2bf8fbd744403f7e": "侧聊尚未就绪，请稍后重试。",
@@ -4165,6 +4174,7 @@
   "2d1a5f9429b12bf0": "隐藏草稿",
   "2d1dde7291f55d13": "浏览器录屏帧率",
   "2d1f6668f713dca9": "添加操作",
+  "2d26d3637e0f462f": ["Exhausted · auto-reclaiming in ", ["time"]],
   "2d2774cfb87d6171": [
     [
       "count",
@@ -4340,6 +4350,7 @@
   "2e6574ee1fa81515": "将计划保存到工作区",
   "2e694fc04d46f45a": "Open VSX 返回了无法读取的响应。",
   "2e6b284aee404f34": "该字体不可用。",
+  "2e6b9b3002dc4f66": "Reset window open · ready for next turn",
   "2e6c772c4d4be938": "有可下载的更新",
   "2e7159762b6dec0a": [
     "本地 Touch ID 审批器已就绪",
@@ -4357,7 +4368,6 @@
   "2eb5dc55455e0d27": "（空响应）",
   "2eb72a7acdbc040b": "复制浏览器 URL 时剪贴板 API 不可用。",
   "2eb756ce7da7d95d": "就绪",
-  "2eb76bf319434f25": "Automatically continue Auto threads on the next account when quota runs out. Cross-account failover starts a fresh session with a summary.",
   "2ebc4db0b91b9d71": [
     [
       "count",
@@ -4827,6 +4837,7 @@
   "3276283a85b605cb": "图片附件",
   "32797e6594b78e39": "语音转写仍在收尾，请稍后重试。",
   "327d060c2cf9c51c": "配对链接",
+  "328387a5899b71db": ["Automatic routing for ", ["pool"]],
   "3286abe604774ebb": "正在等待原会话中的回答",
   "328711cef53afae8": [
     "在 ",
@@ -5929,6 +5940,7 @@
     " 未通过身份验证。请打开“设置 -> 版本控制与 issue”查看设置指南。"
   ],
   "3dbc99316ad469fa": "此环境中无法使用该 pull request。",
+  "3dc0792a597f29cf": "Permit failover across different egress regions when all accounts in the current region are exhausted.",
   "3dc32bdc83646cfd": "无法读取此托管平台。",
   "3dc5298b137a9434": [
     "已登录为",
@@ -6030,6 +6042,7 @@
   ],
   "3e2e4940c7332c07": "清除搜索",
   "3e2ebced4e077b5a": "输入几个字母以搜索最近的文件夹，或输入 ~/ 进行浏览。",
+  "3e38a1728bc3bed7": "Reasoning",
   "3e3cc42a6d8bb601": "包含所有文件",
   "3e42814d5a07cf27": "关联",
   "3e43ba38dc317506": ["将此对话合并回 ", ["parentTitle"]],
@@ -6196,7 +6209,6 @@
   "3fefb8cc98706b0e": ["其 CPU 过载（", ["cpuCount"], " 核负载 ", ["load"], "）。"],
   "3ff3dc70aa94787d": "此项目新会话使用的模型。",
   "4002187b09b9de57": "Claude、Codex、Grok Build、Kiro、Antigravity 和 fx 的配置中都没有服务器。",
-  "400497698ae6fe7b": "Choose how Auto threads and delegated subagents pick an account in this pool.",
   "4004d4b5a854dac4": ["位于 ", ["label"], "，经由 ", ["via"], " · 运行中"],
   "40054beb65cb31c5": "（默认）",
   "40093c0b46900f0d": "用量导航",
@@ -6704,6 +6716,7 @@
   "4573882893fc6858": "合并回原对话",
   "457e3363ea87cb16": "此工作簿的工作表无效或过多。",
   "45811c243d5d7bf8": ["无法保存 VCS 引用：", ["cause"]],
+  "4588949a464f302d": "Paused",
   "458fa3d4db5c5285": ["已达到 ", ["providerName"], " 速率限制"],
   "4591b4cd227d043e": "已安装 · 下一个",
   "45971786f38a78a0": ["已还原 ", ["item"]],
@@ -7580,6 +7593,7 @@
   "4e75e24839ff0af8": ["从项目中移除 ", ["name"]],
   "4e7ae2fa84e3341d": "辅助进程",
   "4e7cdd98c9610cee": "移除",
+  "4e83b0ecc0a65835": ["Switch to ", ["account"]],
   "4e847c438e6e8535": "此工作表为空。",
   "4e847f9c1811718f": "时间",
   "4e9261fd5a8a796f": ["截取 ", ["id"], "：", ["error"]],
@@ -7909,6 +7923,7 @@
     " 会在合并或排队前检查它们的规则，并在合并后对剩余堆叠执行变基。"
   ],
   "522d9cf03359e241": "等待中",
+  "5237c62a11ea4f4e": "Auto",
   "5238c68d252eb7bf": ["安装和管理 ", ["name"], "。"],
   "5244241e89e12045": ["添加或发布项目时提供 ", ["label"]],
   "5247616dc4bf5c38": "关闭",
@@ -7983,6 +7998,7 @@
   "52cc62b0f93983f8": "托管平台拒绝了该操作。请确认你在此仓库有写入权限，且对方仍有该仓库的访问权限。",
   "52d8225fa570dd7e": "相同高度",
   "52d8d9d6e2c07f51": "无法连接 SSH 主机。",
+  "52da6e207299292e": "Pick models without managing accounts. Set shared accounts to Burn First, balance personal accounts, and keep backups in Reserve.",
   "52e0f2acd8eefc92": "附加的图片",
   "52e7d684c3a53745": [
     [
@@ -9188,6 +9204,7 @@
   "610ce77f05bd78b8": "无法读取这个项目的 pull request。",
   "6118ca8d94befd26": ["已连接到 ", ["machine"]],
   "6122526b8479a6bd": "操作未保存",
+  "612751c2a6f74b75": "Weekly limit reached",
   "6127c8cf5b30f592": "任务不可用",
   "613383a88d730855": "关联多个环境",
   "61387b1a11ef4210": "应用到",
@@ -9282,6 +9299,7 @@
   "6268469827bc3657": "计划已就绪",
   "6274c9c302ffafc6": "侧边栏",
   "627932276546b676": "退出配置文件",
+  "627dd6e4b14b6d3f": ["Priority tier for ", ["account"]],
   "6281b40ab653c771": [
     "已移除 ",
     ["removed"],
@@ -9356,6 +9374,7 @@
     ]
   ],
   "635dac88b4f0e978": ["取消 ", ["name"], " 下载"],
+  "636314faf9f5897e": "Different account",
   "636887a1984f3fcf": [["shown"], " / ", ["count"]],
   "636bd8a40cf879c5": "继承上层设置",
   "636c62695431ec29": ["有权在 ", ["environment"], " 使用听写的人都可以使用此 API 密钥。"],
@@ -10551,6 +10570,7 @@
     ]
   ],
   "6e121d73fc197357": "调整文件浏览器宽度",
+  "6e1cf7870eb5af9c": "Paused",
   "6e208356a413a7ee": "Onicode 会为你下载和管理 Codex。",
   "6e213186f9f6f071": "打开父会话",
   "6e22cbe17bed242f": "帐篷支架",
@@ -10604,6 +10624,7 @@
   ],
   "6e56a289346003a5": "文件搜索",
   "6e597eeb80483dda": "从这里编辑",
+  "6e5a46945a7aed3e": ["Weekly limit · auto-reclaiming ", ["time"]],
   "6e6338dff630da85": [
     "回答 ",
     {
@@ -10714,6 +10735,11 @@
   "6fc1033f8bf7f4ed": "间隔",
   "6fc4482855a523db": "无法将终端所选内容复制到剪贴板。",
   "6fca7aec97966725": "经硬件批准的 Bitwarden 密钥租约仅保存在代理内存中。保管库密钥和明文密钥绝不进入代理或模型上下文。",
+  "6fd2754fd821798a": [
+    "Duplicate account detected: ",
+    ["names"],
+    " are signed in to the same account."
+  ],
   "6fe02f72ebeedc56": "配置",
   "6fe2a1d2cdd2b639": "它可能负载过高、处于睡眠状态或已断网。",
   "6fe3385a8943d5ae": [["host"], " 已断开连接。"],
@@ -10948,6 +10974,7 @@
       }
     ]
   ],
+  "7227fa8bd55c5c1e": "New threads",
   "723d88a5fa7e2fdd": "没有匹配的文件。",
   "72459557623bb3a4": "重置字体平滑为默认值",
   "724c25945d4c04d5": ["配置的 ", ["name"], " 可执行文件不可用。"],
@@ -11400,6 +11427,7 @@
   "76d8d9d96e5597ac": "打开",
   "76db937530aeb1a3": ["视频解码器：", ["message"]],
   "76dc133052545af2": "无法合并堆叠",
+  "76efc9bea0b4997e": "Dismiss pool tip",
   "76f2993bccd14fef": "回答待回答的问题",
   "76f973099c6a6d74": ["未知的回放场景“", ["model"], "”。"],
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter 发送多行提示词"],
@@ -11714,6 +11742,7 @@
   "79a016978deafdfc": "匹配人数超过托管平台返回的数量。继续输入以缩小范围。",
   "79a3055f03746fc2": "已达到 ChatGPT 用量上限",
   "79b4b9784e2e167c": "无法将链接复制到剪贴板。",
+  "79b5e076bcc33e3e": ["Auto · ", ["account"]],
   "79bd76f73cb78738": ["向 ", ["label"], " 添加词语或短语"],
   "79be67c8885af022": "重新连接",
   "79c1175191d93fb9": "大部分时间工作都在等待空闲的 CPU，因此智能体和构建运行缓慢。",
@@ -12064,7 +12093,6 @@
   "7caa0727e1cf8198": "这个会话超出了附件大小限制，请换一个较短的会话。",
   "7cbc47dbf1db8280": "重新连接以删除此分支",
   "7cbf6648fc51999c": "自动均衡负载",
-  "7cc152278718aee7": "Auto",
   "7cc75baa727b5891": [
     "此链接未指向 ",
     {
@@ -12078,7 +12106,6 @@
   "7ce4baaec52762dd": "返回主窗口以开始侧聊。",
   "7ce4f5a680529296": [["title"], "，", ["state"]],
   "7ce5c72d71db3d27": "错误",
-  "7ce8456b20e8d485": "Combine multiple subscription accounts for parallel subagents, one-click limit switching, and optional automatic failover.",
   "7cf00bd57f039338": "文件",
   "7cf85962765685ae": "只需下载一次到所选环境，朗读回复时文本不会离开该环境。",
   "7d0153532b939385": "外部 智能体 chatgpt claude codex 托管 机器人 oauth 服务器 地址 复制",
@@ -12255,6 +12282,7 @@
   "7e8476e7306acabe": "允许此项目运行其工作树命令吗？",
   "7e8a1d4610743a59": "重置默认工作区为默认值",
   "7e902de2e09b5afc": "唤醒",
+  "7e92ef853cfba0e0": "Tier",
   "7e9ae94b75182a2c": "没有服务器",
   "7e9bfc5116140d9e": "不使用项目",
   "7ea2b2ddea55aa92": "输入框中显示的选项",
@@ -12264,6 +12292,11 @@
   "7ebb23e6bf9b19e8": "配对码",
   "7ebe7f4ddbea7f6b": "例如，onicode 或 onicode/ 会生成 onicode/add-search。留空则不添加前缀。",
   "7ec0981306bb10d9": "没有权限",
+  "7ec37be44fa6eb97": [
+    "Make sure AI-credit overage is off on ",
+    ["account"],
+    ". Burn First drains quota to 100% before spilling over."
+  ],
   "7ecbb6ac7c1ff728": "读取 issue",
   "7ed26b9d8bbcd20a": "独角兽",
   "7ee89f8b69b18700": ["无法将 ", ["target"], " 复制到剪贴板。"],
@@ -12429,6 +12462,7 @@
   "80c1884a08d542b2": "已中断",
   "80cd3498537b75c5": "命令面板",
   "80d426b3ede86087": "重复请求键",
+  "80d4a7fc74ab9d7d": "Pinned account",
   "80d58a3fd4e4212a": "项目",
   "80d6f348b2263cd0": "部分环境已保存设置",
   "80d7f39019e4e48e": "资源时间线",
@@ -12518,6 +12552,7 @@
     ["host"],
     " 上运行 `onicode update` 进行更新。"
   ],
+  "81c00d7b43567053": "Could not start sign-in",
   "81c1f92a33fcdda4": [
     [
       "count",
@@ -13121,6 +13156,7 @@
   ],
   "87fb0a5eaba4f3c3": ["运行中：", ["url"]],
   "87fb3f6be3f8e816": ["撤销对 ", ["tool"], " 的批准"],
+  "88031d1c9215bac0": "Reserve",
   "880416cf8c4578ec": "无法添加文件夹",
   "88097ee30c3ceb3b": "添加模型价格",
   "880ccf5aa9af9214": "暂无预览",
@@ -13659,6 +13695,7 @@
       }
     ]
   ],
+  "8d8c7e56001ffd6d": "Configure pool…",
   "8d8e2265dc1a2795": "保持独立",
   "8d8ea0e6429a03f8": ["合并 #", ["number"]],
   "8d90767b3ff56ac3": "单台设备的设置覆盖",
@@ -13838,6 +13875,7 @@
     ]
   ],
   "8faa4d870b9d92cd": "已中断",
+  "8fab58c0c2caaa6c": ["Temporarily paused · retrying in ", ["time"]],
   "8fb2556815ae2a75": "打开子智能体会话",
   "8fb3727695864f33": [
     "运行：已停用，来源",
@@ -13900,10 +13938,10 @@
   "9026f76bd6864dd6": [["name"], " 未随此草稿保存。请重新附加后再发送。"],
   "902921ef8be25448": "macOS 可能会将本地智能体及其工具占用的内存计入 Onicode 的内存总量。",
   "903d91cbbe864b52": "没有已保存的远程环境",
-  "90400203484964c0": ["Auto → ", ["account"]],
   "90487122b9954f87": "位置预设",
   "904ba7dd648e09c0": "全部",
   "904fe8fd1930af4f": "再次打开",
+  "9052ec822facbcc8": "Sign-in expired",
   "905bbf0eeebb73fd": "最相关",
   "9064800223f7e641": "文本生成器",
   "90678cefd1e1704a": "继续登录",
@@ -14012,6 +14050,7 @@
     "。"
   ],
   "915c92ecde05b381": "待同步",
+  "915dd3ea851fc7fd": "7d",
   "9166fb07e13f1ba7": "在你回来后",
   "916cac37cfe13e64": "此操作无法撤销。",
   "916d94493a523a44": "取消编辑排队消息",
@@ -14056,6 +14095,7 @@
   "9240bd2df689ab30": "读取项目和会话，不能启动会话、发送消息或进行任何更改。",
   "9244ee7f89e09a0a": ["关联 ", ["targetName"]],
   "924699a1eb7a361b": "图片解码不可用。",
+  "924a344c320ff539": [["account"], " recovered (", ["percent"], "%)"],
   "924d45f1b5ad9588": [["error"], " 保存后可在其他应用中打开。"],
   "924e03e2b25540c1": "重置会话详情为默认值",
   "925784e5630d12ab": "此应用未连接到该机器",
@@ -14663,6 +14703,7 @@
     ]
   ],
   "989a6088ad746efc": "浏览器存储拒绝了删除操作，所以刷新后这条提示词可能再次出现。",
+  "98a72bda5f8d979d": "Automatic routing",
   "98afc858aabb8604": "在线程的工作树被移除时运行",
   "98bace0bf7a85364": "导入技能",
   "98bf1d8f67015315": "无法复制追踪 ID",
@@ -15108,6 +15149,7 @@
   "9e144716c09c86f4": "关闭智能体正在使用的浏览器？",
   "9e1ce5b0b20181ef": "已关闭",
   "9e1e62e0dcb6c4a6": "在输入框中引用选中内容",
+  "9e2b8ac8fa97f3d5": ["Allow cross-region spillover for ", ["pool"]],
   "9e2be427e443b069": "继承",
   "9e2ee18abaf3ec2a": [
     [
@@ -16281,6 +16323,7 @@
   "a8ecaafbda7d8e05": "正在更新排队消息",
   "a8ee96b0bd7d584c": "请稍候。",
   "a8efad3dd1cdad73": "设备主机",
+  "a8f007e4a1654f13": "Open the account below to finish signing in.",
   "a8f05727e4d69325": "已复制追踪 ID",
   "a8f1086a51ee475d": "移除变量",
   "a8f30f631e2b010e": "正在等待与其环境同步",
@@ -16314,6 +16357,7 @@
       }
     ]
   ],
+  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
   "a9406cb603a18154": "附加的图片",
   "a9432f05227b9193": "展开差异",
   "a94654682a3c939c": "条目预览限制为 10 MB。",
@@ -17333,6 +17377,7 @@
   "b3ca03ce18aecae6": [["seconds"], " 秒后重启"],
   "b3cc9547be2143e3": "此环境中的可执行文件名称或路径。",
   "b3d2b3bd057a5a42": [["language"], "（", ["unavailable"], "）"],
+  "b3d7b114a036cae9": "Balanced",
   "b3ecd2fef85e360b": ["隐藏 ", ["label"], " 账户"],
   "b3ed76a98fa8e927": [
     [
@@ -17653,6 +17698,7 @@
   "b80b9f86f2172c46": "所有项目",
   "b811b5f23bd8c714": [["label"], " 的权限已变更"],
   "b8133cbddabf812f": "为其他客户端发放和撤销凭据。",
+  "b81c375cc5f61794": ["Weekly limit · resets ", ["time"]],
   "b81daff902d87761": "上一题",
   "b81e55c9639e976f": "启动 Onicode 会话",
   "b8202934a70c3f04": "将其他环境与此客户端配对。",
@@ -17876,6 +17922,7 @@
   "ba7fdeef79575be4": "已知有问题的版本",
   "ba861fd9cbf4595e": "请连接一个环境以修改快捷键。",
   "ba8b8fb009494fa1": "无法加载 onicode 命令状态。",
+  "ba8badc3fa93a5cc": ["Reorder ", ["account"], ". Press Space then Arrow keys."],
   "ba96aa0a018ba351": "拖入文件夹以添加项目",
   "ba9a139e028c8a9c": "显示表格",
   "ba9fd08b4b063516": [["providers"], " 更新失败。请检查提供方设置了解详情。"],
@@ -17943,6 +17990,7 @@
   "bb6f80192b9f2ca1": ["排队中的消息无法开始新会话。删除 ", ["command"], " 后即可保存。"],
   "bb73dd0d9c91a45a": "更新服务器后才能映射模型",
   "bb74439dfc2567b5": "合并",
+  "bb74984ba24c7da9": "Exhausted · waiting for reset",
   "bb7f9afc193947ad": [["ref"], " 已同步。"],
   "bb8efb117b692fd9": "已下载更新",
   "bb8f728be563f991": [
@@ -17996,6 +18044,7 @@
     ]
   ],
   "bbe74fb72b580e54": "无法添加文件夹",
+  "bbeaee0fc7ddfbb5": "Could not update account pool",
   "bbf04c5214fca9bb": "发送方式",
   "bbf692be592c65d3": ["版本控制操作“", ["action"], "”在 ", ["phase"], " 阶段失败。"],
   "bbf9419b8e6f5802": "首页",
@@ -18344,6 +18393,7 @@
   "bf587ec07350b1ba": "本次会话始终允许",
   "bf5ef5a44a36a059": "要同时运行 WSL 和 Windows 后端，还是停止 Windows 后端、仅使用 WSL？之后可以在设置中更改。",
   "bf63e0d9bf073911": ["未安装主题“", ["label"], "”。"],
+  "bf74b81e30a94d8a": "Remove from pool",
   "bf893040e7e8c981": "使用高级主题颜色",
   "bf8dc75bfb03ff52": "无法更新提供方实例",
   "bf90eca789f2918e": "无法更新弹出的预览",
@@ -18425,6 +18475,7 @@
       }
     ]
   ],
+  "c07a123598e9df86": "Account settings",
   "c07d95e14410bb8b": ["取消分配了 ", ["person"]],
   "c0866aaf188ceac1": ["今天 ", ["hour"]],
   "c087e1da0dc9378b": "Electron 辅助进程",
@@ -18734,6 +18785,7 @@
   "c47dc3908b63dd1e": "换行至两行",
   "c4828c33d09ed09c": "前进",
   "c48702062a93c624": "自带加密中继（BYO）",
+  "c48924ae36bfed6c": "Auto-reclaim Burn First",
   "c48c02c043578956": "它的文件、数据和已保存的设置会在这里删除。Grok Build 仍会加载 Cursor 安装的副本。",
   "c48f2bf0d17a0dce": "柔和表面",
   "c4974782e5c2b1d0": "正在加载审查者",
@@ -18774,6 +18826,7 @@
       }
     ]
   ],
+  "c4ca5ba3bd6676de": "Exhausted",
   "c4cff8f4d61cd9fd": "Span",
   "c4d6af780a065085": [
     "这会从 ",
@@ -19504,6 +19557,7 @@
   "cbd74fb932556cd7": "检查命令后按 Enter 运行。",
   "cbd76164d9b3af6b": "请更新以获得完整支持。",
   "cbd886a9eb4918dc": "MCP URL",
+  "cbe219c6fbd3859e": ["Stay on ", ["account"]],
   "cbe7b2d6bc34a814": [["project"], " 中暂无会话"],
   "cbe80eca0e698d0a": "重启并启用",
   "cbe87b0ff0470f8e": "链接多台…",
@@ -19999,6 +20053,7 @@
       }
     ]
   ],
+  "d0331cbeb173a4e0": "Set Burn First",
   "d040286bf20644ef": "无法重启资源监测器",
   "d048d81935bf7670": "你输入的文字已暂存",
   "d04a21c084ed59ec": "最近的失败",
@@ -20027,6 +20082,7 @@
       }
     ]
   ],
+  "d0a4b10dfa1114a5": "Checking reset…",
   "d0a56145cb89b208": "正在等待子智能体",
   "d0a666fc240c218c": "下周三",
   "d0a704131bf21945": "工具 tools mcp 服务器 添加 编辑 移除 登录 退出 oauth 网关 连接器 令牌 撤销",
@@ -20246,6 +20302,7 @@
     ]
   ],
   "d3287679a6193a80": "运行中",
+  "d32eca3e5fe3048d": "Next turn",
   "d32ef9a8b21669ae": "无法打开图片选择器",
   "d331dea228eb839e": "采用当前更改",
   "d33f7093cbebf21c": "重置差异布局为默认值",
@@ -20358,6 +20415,11 @@
     ]
   ],
   "d41ca29da08b4323": "辅助功能",
+  "d4237bbb57579b33": [
+    "Add a second Antigravity Google account or sync Managed Claude pools on ",
+    ["environment"],
+    " to enable automatic pool routing."
+  ],
   "d42b8c628ac8a27d": "意外的 Android 折叠响应。",
   "d433b9cbdfdd059a": "该扩展包的压缩比不安全。",
   "d434264a12bbb47c": "其他模型",
@@ -20451,6 +20513,7 @@
   "d588ba32a73e7116": "latex tex katex 方程 公式 markdown",
   "d58cd2a76b084587": "删除所选机器上的工作副本条目及其会话。其他机器和磁盘上的文件不受影响。",
   "d5955ff43dc976f4": "独立会话窗口",
+  "d596c198c452d1fa": "Pool active (Balanced · Auto-failover). Have a shared account to drain first?",
   "d59d65d9c8639efd": "LAN 和 tailnet",
   "d59edc0d2a9000c6": ["localhost:", ["port"], " 运行在另一台机器上，目前无法为它转发端口。"],
   "d59f43c16eeb635a": "应用访问审批",
@@ -20554,6 +20617,7 @@
   "d68b45e475008816": [["text"], " 更多内容见会话。"],
   "d690699f28d1c426": "关闭网络访问？",
   "d69220a359d235f6": "显示图表",
+  "d694f241873cd2f2": "Automatically continue Auto threads on the next account when quota runs out.",
   "d69e5091a8dd2cc3": ["已将 ", ["skill"], " 复制到 Onicode"],
   "d6a3ce01f1a7330f": "此应用",
   "d6a4c0d3faa2a88f": "选择模型",
@@ -20562,6 +20626,7 @@
   "d6b9cc301cbf178b": "减小活跃主机电源检查间隔",
   "d6ba972c07d1dd73": "同时在以下机器启用：",
   "d6bc87fc6d14aa0f": "主机与采集",
+  "d6bdb17c15012c2a": "Reserve",
   "d6c8fad26b565faa": "已删除",
   "d6d2c6d7f90346d7": [
     "退出 ",
@@ -20741,6 +20806,7 @@
   "d7df88d3f5e7494c": "已更新",
   "d7e20b83b8345d80": "其他查看者在操作",
   "d7e47f109b65f645": "移除下载的运行环境",
+  "d7e65cbe49fc435f": "Allow cross-region spillover",
   "d7e8ecca12b8195f": "已关联的机器",
   "d7ed4bbe19b84933": ["模型：", ["name"]],
   "d7ed527e069220cf": "从本会话创建",
@@ -20953,6 +21019,7 @@
   "da7dbb06eb0521bc": "已是最新版本",
   "da8a86d407f89058": "展开全部文件夹",
   "da8bd88d16c6e986": "媒体库",
+  "da8e695fa5c95747": "The pool change was reverted.",
   "daaf231245542f3e": "在预览浏览器中打开页面",
   "daafb41c2b3c066f": "在工作区文件中",
   "dabb89229d3981c7": "已安装 Xcode，但没有可用的 iOS 模拟器。请在 Xcode 设置 → Components 中安装运行时。",
@@ -21018,7 +21085,6 @@
     ["skipped"],
     " 个。"
   ],
-  "db89367b182189de": "Priority",
   "db8a12ebaa37d796": "超过 1 MB",
   "db8f903a7fe7f4bc": "该扩展包与其声明的许可证不匹配。",
   "db9a5b6f1dab6330": "已完成",
@@ -21066,7 +21132,6 @@
   "dc0bf5383edd3960": "没有匹配的标签。",
   "dc0e44a1bcde38ca": ["已搜索文件 ", ["glob"]],
   "dc1ba7aedde3017d": [["name"], " 模板"],
-  "dc2dba10a4ff852d": [["percent"], "% left"],
   "dc360738243c759c": "更新 PR",
   "dc3f19f67899c72c": "已关闭拉取请求",
   "dc494c6688b58d18": "评分最高",
@@ -21560,6 +21625,7 @@
   "e15d037f0f727ff6": "Onicode · 已安装",
   "e15dec65e9af7991": "没有已归档会话",
   "e164e8883d084536": "选择侧边栏中显示的链接。设置始终可见。保存在此设备上。",
+  "e165a84e72919196": ["Burn First (", ["account"], ") resets in ", ["time"]],
   "e1670cb909e66935": ["已创建 ", ["name"]],
   "e16ab9bcf037d0a9": "无法保存指令。",
   "e16c2dd39013fc32": "默认",
@@ -21733,7 +21799,6 @@
   "e2963dc9e5aa5b5d": ["“", ["label"], "”没有深色调色板。创建同名主题即可添加。"],
   "e296d3b314d1ec4c": "仅限本机访问。",
   "e297913b1aae5d3c": "下载更新",
-  "e29e9bdea318f13b": "Auto",
   "e2a136edc524cf3a": "维护环境",
   "e2a2d76adfa84f8d": [
     [
@@ -22115,17 +22180,13 @@
   "e742dda6f2e965a4": "新建快捷键",
   "e742ddf4b0857961": "取消并清除选择",
   "e747678bca485d48": ["复制版本 ", ["version"]],
+  "e74a91d57008d3d4": [["account"], " recovered"],
   "e74d12d1f5e705c4": ["无法移除“", ["title"], "”"],
   "e7500195a6c38a65": "使用 Onicode 不支持的 SSE。",
   "e75032bff0f9f3e0": "引用 issue 或 change request",
   "e75521c17d51ef09": ["已在 ", ["environments"], " 上保存。"],
   "e7588632064e0364": "已复制",
   "e75beb9a442dee19": "重置默认合并方式为默认值",
-  "e760b58bbb504975": [
-    "Add a second Antigravity Google account or sync Managed Claude pools on ",
-    ["environment"],
-    " to configure pool routing."
-  ],
   "e76447cde59a33dc": [
     [
       "total",
@@ -23092,6 +23153,7 @@
   ],
   "f0f10661820bdfea": "已复制",
   "f0f60d747f7bcd07": "无法更新 issue",
+  "f1010b856e7a3055": "0%",
   "f1026d907399cab9": "打开子智能体",
   "f1057208d1899124": "稍后处理 预设 时间 稍后 今晚 明天 下周 提醒",
   "f105ebba00bd4f07": "无法开始生成审查导览",
@@ -23115,7 +23177,6 @@
   "f174b5d3c91658f9": "会话会连同对话和代码一起移动，包括尚未推送的提交和未提交的更改。此副本将变为只读。",
   "f18898795b277134": "先回答或关闭问题，再将其添加到聊天中。",
   "f192df1431dc553d": ["已在 ", ["app"], " 中查看"],
-  "f19424feb82adea3": ["Move ", ["account"], " up"],
   "f196ae267ebfc28d": "读取吞吐量",
   "f1a46415b396134e": [
     [
@@ -23565,6 +23626,7 @@
   "f631f3067e75abcb": "无效的富文本字节转义。",
   "f636a06002e8be68": "直接退出",
   "f6386ab1adfc0f0a": "在当前会话中查找",
+  "f63a16cc0fc790ee": "Account",
   "f63f7adfba08c279": "无法打开系统设置",
   "f63fb71a692af97e": "文件内容",
   "f64edbc1f7a8bab3": "悬浮设备预览",
@@ -23619,6 +23681,7 @@
   "f6984f01415c7949": "Open VSX 返回了无法读取的主题详情。",
   "f6a09d428343a9b9": ["查看 ", ["shortLabel"]],
   "f6a585a2fe150b40": "在新录制的视频中高亮显示鼠标点击和长按。",
+  "f6a8a0a31eb41e8c": "Burn First",
   "f6a91589456cca50": "已批准",
   "f6aa056be674d440": [
     [
@@ -23783,6 +23846,7 @@
     ]
   ],
   "f8bfe6b9e3a7d662": [["target"], " 已映射这个模型。请先在“应用到”中移除它，或清除它的映射。"],
+  "f8c14cac0b5ba82d": ["Exhausted · resets in ", ["time"]],
   "f8c163a469780599": "未能移除快捷键。",
   "f8c4463601e2eb2e": "详情",
   "f8c4f52c381a3ffa": "从另一个环境更新指令",
@@ -24154,6 +24218,7 @@
   "fc9af00a3347422a": "游离 HEAD：请先检出一个分支再推送。",
   "fca3d4d32e9d71cf": "主题文件需要指定外观：“light”或“dark”。",
   "fca4fee455eb9f83": ["已安装 · ", ["version"]],
+  "fcaafd1120c4c4fa": ["Auto-reclaim policy for ", ["pool"]],
   "fcafd534bdeb8f94": [
     {
       "i": 1,

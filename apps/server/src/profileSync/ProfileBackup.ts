@@ -145,6 +145,32 @@ function formatIsoFromMs(ms: number): IsoDateTime {
   return DateTime.formatIso(DateTime.makeUnsafe(ms));
 }
 
+function synthesizeMissingLegacyPoolBackupEntries(
+  legacyValue: Uint8Array,
+  allPerPoolKeys: ReadonlySet<string>,
+): ReadonlyArray<ProfileBackupDocument["entries"][number]> {
+  const entries: Array<ProfileBackupDocument["entries"][number]> = [];
+  try {
+    const decoded = JSON.parse(new TextDecoder().decode(legacyValue));
+    if (typeof decoded === "object" && decoded !== null && !Array.isArray(decoded)) {
+      const encoder = new TextEncoder();
+      for (const [poolId, rawPool] of Object.entries(decoded as Record<string, unknown>)) {
+        if (allPerPoolKeys.has(poolId)) continue;
+        entries.push({
+          ns: "provider-pool",
+          key: poolId,
+          schemaVer: 1,
+          valueB64: bytesToBase64(encoder.encode(JSON.stringify(rawPool))),
+          blobHashes: [],
+        });
+      }
+    }
+  } catch {
+    // Ignore corrupt legacy JSON payload.
+  }
+  return entries;
+}
+
 export const exportProfileBackup = Effect.fn("ProfileSync.exportProfileBackup")(function* (
   ledger: ProfileLedger["Service"],
   passphrase: string,
@@ -187,6 +213,10 @@ export const exportProfileBackup = Effect.fn("ProfileSync.exportProfileBackup")(
     ),
   );
 
+  const allPerPoolKeys = new Set(
+    allEntries.filter((entry) => entry.ns === "provider-pool").map((entry) => entry.key),
+  );
+  const hasPerPoolEntries = allPerPoolKeys.size > 0;
   // Exclude system namespaces, ephemeral member digests, machine-local instructions, encrypted credentials, and tombstones; confirm each entry is not withdrawn via listManifest.
   const candidateNamespaces = new Set<string>();
   for (const entry of allEntries) {
@@ -228,12 +258,33 @@ export const exportProfileBackup = Effect.fn("ProfileSync.exportProfileBackup")(
         entry.ns !== "credential" &&
         entry.ns !== "member-digest" &&
         !(entry.ns === "instructions" && entry.key.startsWith("machine/")) &&
+        !(
+          hasPerPoolEntries &&
+          entry.ns === "settings" &&
+          entry.key === "providerPools" &&
+          entry.schemaVer === 1
+        ) &&
         activeEntryIds.has(entry.entryId),
     )
     .sort((left, right) => compareLex(left.ns, right.ns) || compareLex(left.key, right.key));
 
   const referencedHashes = new Set<string>();
   const exportedEntries: Array<ProfileBackupDocument["entries"][number]> = [];
+  if (hasPerPoolEntries) {
+    const legacyPoolsWinner = allEntries.find(
+      (entry) =>
+        entry.ns === "settings" &&
+        entry.key === "providerPools" &&
+        entry.deleted === 0 &&
+        entry.schemaVer === 1 &&
+        activeEntryIds.has(entry.entryId),
+    );
+    if (legacyPoolsWinner?.value != null) {
+      exportedEntries.push(
+        ...synthesizeMissingLegacyPoolBackupEntries(legacyPoolsWinner.value, allPerPoolKeys),
+      );
+    }
+  }
   for (const entry of liveWinners) {
     const sortedBlobs = [...entry.blobHashes].sort(compareLex);
     for (const hash of sortedBlobs) {
@@ -247,6 +298,9 @@ export const exportProfileBackup = Effect.fn("ProfileSync.exportProfileBackup")(
       blobHashes: sortedBlobs,
     });
   }
+  exportedEntries.sort(
+    (left, right) => compareLex(left.ns, right.ns) || compareLex(left.key, right.key),
+  );
 
   const exportedBlobs: Array<ProfileBackupDocument["blobs"][number]> = [];
   for (const hash of [...referencedHashes].sort(compareLex)) {
