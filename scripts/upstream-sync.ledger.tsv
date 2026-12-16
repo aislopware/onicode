@@ -10272,3 +10272,4 @@ ec0e25443b	take	preserved cloudTranscribeClientTimeoutMs and merged 929573e3cfc8
 fe80ae4e53	take	fix(web): keep HTML checkboxes from toggling Markdown tasks (#57182)
 6782b7d5a6	take	preserved profileSync imports in ScheduledTasksSettings.tsx
 0d33aab4ed	take	fix(server): extract Windows archives with System32 tar (#57188)
+42d8c0373e	take	preserved combining-mark guard \p{M}* before apostrophe in FILE_PATH_PATTERN
