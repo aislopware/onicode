@@ -10485,3 +10485,4 @@ e438c03ebb	take	bumped USAGE_SCAN_CACHE_VERSION=21 & Grok legacy threshold (<21)
 0a5de01db1	take	preserved Onicode stoppedNoteToldAt + endedSince subagent filtering while adding stoppedPullRequestWatches
 7a547e9b70	take	omitted removed apps/mobile-nitro files; adapted WebhookDedupeDraft onto Onicode webhook schema without maxDeliveryAgeMinutes
 0c47cd2b33	take	fix(web): image preview zoom buttons wrap instead of being cut off in a narrow panel (#57720)
+31e5588e9c	skip	PR #1188 strict version sync policy (no older-server wire compat shims) + legacy Grok provider removed in Wave 1 #11 + mobile-nitro removed
