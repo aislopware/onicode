@@ -43,3 +43,25 @@ NodeChildProcess.execFileSync(
     stdio: "inherit",
   },
 );
+
+NodeChildProcess.execFileSync(
+  "swift",
+  [
+    "build",
+    "--manifest-cache",
+    "none",
+    "--package-path",
+    approverPackage,
+    "--product",
+    "onicode-approver",
+  ],
+  {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      MACOSX_DEPLOYMENT_TARGET: "14.0",
+      ONI_VAULT_CORE_LIB_DIR: debugLibDir,
+    },
+    stdio: "inherit",
+  },
+);
