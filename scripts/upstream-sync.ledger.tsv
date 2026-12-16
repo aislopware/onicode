@@ -10343,3 +10343,4 @@ dbb52db1be	take	adapted ClaudeExecutable.test.ts FileSystem + shell.test.ts
 1d09fca790	take	omitted absent Nitro-only threadListLayout.ts
 2cdb5a6a76	take	fix(web): a linked PR comment no longer takes focus from typing in a popped-out thread (#57320)
 52ae0ebe54	take	adapted for PR #1188 strict version sync (no capabilities.htmlPreviewTheme)
+1914586279	take	fix(web): J and K step the PR review guide in a popped-out thread (#57321)
