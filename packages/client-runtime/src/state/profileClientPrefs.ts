@@ -306,6 +306,9 @@ export function reconcileClientPrefs(input: ReconcileClientPrefsInput): Reconcil
             value: false,
             hlcWall: liveProfile?.hlcWall ?? 0,
             hlcCnt: liveProfile?.hlcCnt ?? 0,
+            ...(liveProfile?.originMemberId !== undefined
+              ? { originMemberId: liveProfile.originMemberId }
+              : {}),
             source: "profile",
           };
         } else if (remoteBool !== undefined) {

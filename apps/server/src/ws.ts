@@ -2931,6 +2931,34 @@ export const layerServerConfigWsRpc = (options: {
                     }),
               ),
             );
+          if (Option.isSome(profileSyncOpt) && (yield* profileSyncOpt.value.isActive)) {
+            const exported = yield* environmentTheme.exportSyncableThemes();
+            const saved = exported.find((item) => item.themeId === themeId);
+            if (saved !== undefined) {
+              const cssInput =
+                saved.css !== undefined && saved.css.length > 0
+                  ? saved.css
+                  : canManageProviders
+                    ? null
+                    : undefined;
+              yield* profileSyncOpt.value
+                .publishLocalThemeChange({
+                  themeId: saved.themeId,
+                  theme: saved.theme,
+                  ...(cssInput !== undefined ? { css: cssInput } : {}),
+                  ...(saved.background !== undefined ? { background: saved.background } : {}),
+                })
+                .pipe(
+                  Effect.mapError(
+                    (error) =>
+                      new ServerEnvironmentThemeError({
+                        themeId,
+                        detail: error.message,
+                      }),
+                  ),
+                );
+            }
+          }
           return { themeId, themes };
         }),
         [WS_METHODS.serverRemoveEnvironmentTheme]: Effect.fnUntraced(function* ({ themeId }) {
@@ -2946,6 +2974,24 @@ export const layerServerConfigWsRpc = (options: {
                     }),
               ),
             );
+          if (Option.isSome(profileSyncOpt) && (yield* profileSyncOpt.value.isActive)) {
+            yield* profileSyncOpt.value
+              .publishLocalThemeChange({
+                themeId,
+                theme: null,
+                css: null,
+                background: null,
+              })
+              .pipe(
+                Effect.mapError(
+                  (error) =>
+                    new ServerEnvironmentThemeError({
+                      themeId,
+                      detail: error.message,
+                    }),
+                ),
+              );
+          }
           return { themeId, removed, themes };
         }),
         [WS_METHODS.subscribeServerConfig]: (input) =>

@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import { ClientAppVersion } from "../platform/capabilities.ts";
 import { isEncryptedVoucherOrigin } from "../state/profileSyncHealth.ts";
@@ -107,6 +107,8 @@ export const exchangeProfileSessionVoucher = Effect.fn(
     requestUrl,
     input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
     httpClient.execute(request).pipe(
+      // Signed vouchers and returned bearer tokens must never follow a redirect (e.g. 307 to http://).
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
       Effect.flatMap((response) =>
         Effect.gen(function* () {
           if (response.status >= 200 && response.status < 300) {

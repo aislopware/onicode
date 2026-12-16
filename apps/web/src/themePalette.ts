@@ -273,6 +273,19 @@ export function getCustomThemes(): ReadonlyArray<ThemeDefinition> {
   return snapshot.status === "ready" ? snapshot.themes : EMPTY_CUSTOM_THEMES;
 }
 
+/**
+ * Reads the custom theme library while distinguishing unavailable/malformed storage from a
+ * genuinely empty library so sync mirroring never issues deletions on a storage read failure.
+ */
+export function readCustomThemesAvailability():
+  | { readonly status: "ready"; readonly themes: ReadonlyArray<ThemeDefinition> }
+  | { readonly status: "unavailable" } {
+  const snapshot = getCustomThemeLibrarySnapshot();
+  return snapshot.status === "ready"
+    ? { status: "ready", themes: snapshot.themes }
+    : { status: "unavailable" };
+}
+
 function publishedThemeColors(
   theme: EnvironmentTheme,
   appearance: ThemeAppearance,

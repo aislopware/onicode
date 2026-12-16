@@ -282,11 +282,17 @@ export function startMobileClientPrefsSync(): () => void {
     }
     if (snapshots.length === 0 || disposed) return;
 
+    const baseline = baselineByProfile.get(targetProfileId) ?? null;
+    // Defer first-join migration when any connected profile member failed to answer so an
+    // incomplete read never treats a peer's existing profile preferences as absent.
+    if (baseline === null && snapshots.length < profileMembers.length) {
+      return;
+    }
+
     const merged = mergeClientPrefSnapshots(snapshots);
     const latestPrefsResult = appAtomRegistry.get(mobilePreferencesAtom);
     if (!AsyncResult.isSuccess(latestPrefsResult)) return;
     const extracted = extractMobileSyncedPrefs(latestPrefsResult.value);
-    const baseline = baselineByProfile.get(targetProfileId) ?? null;
     // Never allow pre-join pending writes to bypass first-join non-destructive migration.
     if (baseline === null) {
       pendingWriteKeys = new Set();
@@ -425,6 +431,14 @@ export function startMobileClientPrefsSync(): () => void {
     }
     if (!(await ensureProfileHydrated(targetProfileId)) || disposed) return;
 
+    const existingBaseline = baselineByProfile.get(targetProfileId);
+    // Keep edits queued until first-join reconciliation succeeds so flush cannot bypass
+    // non-destructive first-join migration and overwrite existing profile preferences.
+    if (existingBaseline === undefined) {
+      reconcileNow();
+      return;
+    }
+
     const profileMembers = candidates.filter((c) => c.profileId === targetProfileId);
     const keys = [...pendingWriteKeys];
     pendingWriteKeys = new Set();
@@ -434,7 +448,6 @@ export function startMobileClientPrefsSync(): () => void {
     try {
       const extracted = extractMobileSyncedPrefs(prefsResult.value);
       const profileOverrides = deviceOverridesByProfile.get(targetProfileId) ?? new Set<string>();
-      const existingBaseline = baselineByProfile.get(targetProfileId);
       const items: Array<ProfileSyncWriteClientPrefItem> = [];
       for (const key of keys) {
         if (!Object.hasOwn(extracted.localValues, key)) continue;

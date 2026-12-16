@@ -421,6 +421,50 @@ describe("profileClientPrefs", () => {
     expect(afterUndoReconcile.writeItems).toEqual([]);
     expect(afterUndoReconcile.applyToLocal).toEqual({});
     expect(afterUndoReconcile.activeDeviceOverrideKeys.has("chatWidth")).toBe(true);
+
+    // First-join opt-out preserves the full observed HLC (including originMemberId) so a lagging
+    // replica returning the same old `true` does not sort above the baseline and undo the opt-out.
+    const firstJoinOptOut = reconcileClientPrefs({
+      profileId: PROFILE_A,
+      nowMs: 3300,
+      managedKeys: ["errorReportingEnabled"],
+      localValues: { errorReportingEnabled: false },
+      defaults: { errorReportingEnabled: true },
+      baseline: null,
+      remoteEntries: {
+        errorReportingEnabled: {
+          value: true,
+          hlcWall: 100,
+          hlcCnt: 0,
+          originMemberId: MEMBER_B,
+        },
+      },
+      remoteDeviceOverrides: {},
+    });
+    expect(firstJoinOptOut.writeItems).toEqual([
+      { key: "errorReportingEnabled", value: false, scope: "profile" },
+    ]);
+    expect(firstJoinOptOut.nextBaseline.errorReportingEnabled?.originMemberId).toBe(MEMBER_B);
+
+    const laggingAfterOptOut = reconcileClientPrefs({
+      profileId: PROFILE_A,
+      nowMs: 3400,
+      managedKeys: ["errorReportingEnabled"],
+      localValues: { errorReportingEnabled: false },
+      defaults: { errorReportingEnabled: true },
+      baseline: firstJoinOptOut.nextBaseline,
+      remoteEntries: {
+        errorReportingEnabled: {
+          value: true,
+          hlcWall: 100,
+          hlcCnt: 0,
+          originMemberId: MEMBER_B,
+        },
+      },
+      remoteDeviceOverrides: {},
+    });
+    expect(laggingAfterOptOut.applyToLocal).toEqual({});
+    expect(laggingAfterOptOut.writeItems).toEqual([]);
   });
 
   it("canonicalizes and round-trips appearance identically across Desktop and Mobile shapes", () => {

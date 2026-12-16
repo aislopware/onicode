@@ -58,7 +58,7 @@ import {
   subscribeThemeChanges,
 } from "../hooks/useTheme";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { getCustomThemes, subscribeToCustomThemes } from "../themePalette";
+import { readCustomThemesAvailability, subscribeToCustomThemes } from "../themePalette";
 import { useUiStateStore } from "../uiStateStore";
 import { environmentPresentations } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
@@ -710,10 +710,10 @@ export function startClientPrefsSync(): () => void {
   const clientInstallId = getOrCreateClientInstallId();
   appAtomRegistry.set(clientPrefMigrationBannerAtom, readStoredMigrationRecord(Date.now()));
 
-  const withRemoteApplyGuard = async (work: () => Promise<void> | void) => {
+  const withRemoteApplyGuard = (work: () => void) => {
     applyingRemoteDepth += 1;
     try {
-      await work();
+      work();
     } finally {
       applyingRemoteDepth -= 1;
     }
@@ -726,8 +726,12 @@ export function startClientPrefsSync(): () => void {
     const entries = Object.entries(values);
     if (entries.length === 0) return failedKeys;
 
-    await withRemoteApplyGuard(async () => {
-      const settingsPatch: Record<string, unknown> = {};
+    const settingsPatch: Record<string, unknown> = {};
+    let pendingErrorReporting: boolean | null = null;
+
+    // Keep the apply guard strictly synchronous around localStorage/Zustand/theme mutations so
+    // user edits made during async persistence/IPC waits are never suppressed.
+    withRemoteApplyGuard(() => {
       for (const [key, value] of entries) {
         if (CLIENT_SETTINGS_SYNCED_KEY_SET.has(key)) {
           if (
@@ -831,28 +835,30 @@ export function startClientPrefsSync(): () => void {
         }
 
         if (key === "errorReportingEnabled" && typeof value === "boolean") {
-          const applied = await (window.desktopBridge?.setErrorReportingEnabled
-            ? window.desktopBridge
-                .setErrorReportingEnabled(value)
-                .then(() => true)
-                .catch(() => false)
-            : Promise.resolve(false));
-          if (!applied) {
-            failedKeys.add(key);
-          }
-        }
-      }
-
-      const patchKeys = Object.keys(settingsPatch);
-      if (patchKeys.length > 0) {
-        const persisted = await applySyncedClientSettingsPatch(
-          settingsPatch as ClientSettingsPatch,
-        );
-        if (!persisted) {
-          for (const key of patchKeys) failedKeys.add(key);
+          pendingErrorReporting = value;
         }
       }
     });
+
+    const patchKeys = Object.keys(settingsPatch);
+    if (patchKeys.length > 0) {
+      const persisted = await applySyncedClientSettingsPatch(settingsPatch as ClientSettingsPatch);
+      if (!persisted) {
+        for (const key of patchKeys) failedKeys.add(key);
+      }
+    }
+
+    if (pendingErrorReporting !== null) {
+      const applied = await (window.desktopBridge?.setErrorReportingEnabled
+        ? window.desktopBridge
+            .setErrorReportingEnabled(pendingErrorReporting)
+            .then(() => true)
+            .catch(() => false)
+        : Promise.resolve(false));
+      if (!applied) {
+        failedKeys.add("errorReportingEnabled");
+      }
+    }
     return failedKeys;
   };
 
@@ -920,7 +926,9 @@ export function startClientPrefsSync(): () => void {
   ): Promise<void> => {
     if (typeof window === "undefined") return;
     if (hasMigratedThemesForProfile(targetProfileId)) return;
-    const customThemes = getCustomThemes();
+    const themeLibrary = readCustomThemesAvailability();
+    if (themeLibrary.status !== "ready") return;
+    const customThemes = themeLibrary.themes;
     const gatewayConfig = appAtomRegistry
       .get(environmentServerConfigsAtom)
       .get(gateway.environmentId);
@@ -972,7 +980,10 @@ export function startClientPrefsSync(): () => void {
     const targetProfileId = gateway.profileId;
     const profileMembers = candidates.filter((c) => c.profileId === targetProfileId);
     const confirmedDigests = getConfirmedDigestsForProfile(targetProfileId);
-    const currentThemes = getCustomThemes();
+    const themeLibrary = readCustomThemesAvailability();
+    // Never issue profile theme deletions when local custom-theme storage is unavailable/malformed.
+    if (themeLibrary.status !== "ready") return;
+    const currentThemes = themeLibrary.themes;
     const currentIds = new Set<string>();
     let dirty = false;
     for (const theme of currentThemes) {
@@ -1121,9 +1132,14 @@ export function startClientPrefsSync(): () => void {
     }
     if (successfulSnapshots.length === 0 || disposed) return;
 
+    const baseline = readStoredBaseline(targetProfileId);
+    // Defer first-join migration when any connected profile member failed to answer so an
+    // incomplete read never treats a peer's existing profile preferences as absent.
+    if (baseline === null && successfulSnapshots.length < profileMembers.length) {
+      return;
+    }
     const merged = mergeClientPrefSnapshots(successfulSnapshots);
     const localState = collectLocalClientPrefState();
-    const baseline = readStoredBaseline(targetProfileId);
     const nowMs = Date.now();
 
     // Never allow pre-join pending writes to bypass first-join non-destructive migration.
@@ -1170,6 +1186,13 @@ export function startClientPrefsSync(): () => void {
       Object.keys(safeApplyToLocal).length > 0
         ? await applyPrefMapLocally(safeApplyToLocal)
         : new Set<string>();
+
+    // Any key edited by the user while async local persistence/IPC ran must not advance baseline.
+    for (const key of Object.keys(safeApplyToLocal)) {
+      if (pendingWriteKeys.has(key)) {
+        interveningEditedKeys.add(key);
+      }
+    }
 
     const nextBaseline: Record<string, ClientPrefBaseline[string]> = { ...plan.nextBaseline };
     for (const skippedKey of new Set([...failedApplyKeys, ...interveningEditedKeys])) {
@@ -1257,6 +1280,13 @@ export function startClientPrefsSync(): () => void {
       pendingWriteProfileId = null;
       return;
     }
+    const currentBaseline = readStoredBaseline(targetProfileId);
+    // Keep pending edits queued until first-join reconciliation succeeds so local edits cannot
+    // overwrite existing profile preferences before non-destructive conflict handling runs.
+    if (currentBaseline === null) {
+      reconcileNow(true);
+      return;
+    }
 
     const keysToPush = [...pendingWriteKeys];
     pendingWriteKeys = new Set();
@@ -1289,7 +1319,6 @@ export function startClientPrefsSync(): () => void {
       return;
     }
 
-    const currentBaseline = readStoredBaseline(targetProfileId) ?? {};
     const nextBaseline: Record<string, ClientPrefBaseline[string]> = { ...currentBaseline };
     for (const item of writeItemsBatch) {
       const existing = nextBaseline[item.key];
