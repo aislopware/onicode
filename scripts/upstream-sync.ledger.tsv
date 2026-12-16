@@ -10415,3 +10415,4 @@ d67b622b45	take	fix(server): count a thread once when two links match the same p
 0e60a16384	take	preserved all of PR #1208 (baseDir/ceilingDirectoriesEnv/fingerprints) while layering runGitProbe + RepositoryIdentityUnavailableError
 75b02f0f4f	skip	removed surface only (infra/relay)
 450a86f4f2	take	kept regression comment alongside new Windows drive path test
+0ee5a0a3c9	take	fix(web): keep OpenCode Default off the reasoning bar scale (#57559)
