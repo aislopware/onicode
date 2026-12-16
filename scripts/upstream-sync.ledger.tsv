@@ -10285,3 +10285,4 @@ b52b23d024	skip	Unified Code Mode (#968/#3585) retired deferred tool_call MCP pr
 13373bc8b6	take	resolved conflict (useQuietThreadShell -> useThreadWorkspace)
 a5224cb3c0	take	resolved conflict in FILE_PATH_PATTERN preserving combining-mark apostrophe guard
 3910d5a8e6	take	fix(shared): preview WebVTT and ASS subtitles, calendar and contact files as text (#57223)
+c0d7f9adb2	take	fix(web): keep sidebar status icons the same size across thread rows (#56991)
