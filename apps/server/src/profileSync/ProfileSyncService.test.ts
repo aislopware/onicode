@@ -14,7 +14,8 @@ import {
   MemoryScopeId,
   PROFILE_SYNC_CAPABILITY_PERSISTENT_V1,
   PeerLinkError,
-  type ProfileMemberId,
+  ProfileId,
+  ProfileMemberId,
   ProfileReplicaId,
   ProfileSyncError,
   PluginId,
@@ -5772,19 +5773,20 @@ describe("ProfileSyncService", () => {
         );
 
         // Toggle laptop ON and verify idempotency (no redundant ledger entry when unchanged).
+        const profileId = hubCreated.profileId!;
         const seqBeforeOn = (yield* laptop.sync.status()).feedSeq ?? 0;
         const enabledRes = yield* laptop.sync.setAlwaysOn({ alwaysOn: true });
-        expect(enabledRes).toEqual({ memberId: laptopMemberId, alwaysOn: true });
+        expect(enabledRes).toEqual({ profileId, memberId: laptopMemberId, alwaysOn: true });
         const seqAfterOn = (yield* laptop.sync.status()).feedSeq ?? 0;
         expect(seqAfterOn).toBeGreaterThan(seqBeforeOn);
 
         const idempotentRes = yield* laptop.sync.setAlwaysOn({ alwaysOn: true });
-        expect(idempotentRes).toEqual({ memberId: laptopMemberId, alwaysOn: true });
+        expect(idempotentRes).toEqual({ profileId, memberId: laptopMemberId, alwaysOn: true });
         expect((yield* laptop.sync.status()).feedSeq ?? 0).toBe(seqAfterOn);
 
         // Toggle laptop back OFF -> stays OFF across refreshSelfOrigins and propagates to hub.
         const disabledRes = yield* laptop.sync.setAlwaysOn({ alwaysOn: false });
-        expect(disabledRes).toEqual({ memberId: laptopMemberId, alwaysOn: false });
+        expect(disabledRes).toEqual({ profileId, memberId: laptopMemberId, alwaysOn: false });
         yield* laptop.sync.refreshSelfOrigins({ fullResolve: true });
         expect(
           (yield* laptop.sync.members()).find((m) => m.memberId === laptopMemberId)?.alwaysOn,
@@ -5852,7 +5854,7 @@ describe("ProfileSyncService", () => {
         // yet freezes alwaysOn against subsequent descriptor heuristic changes.
         const seqBeforeLock = (yield* box.sync.status()).feedSeq ?? 0;
         const lockRes = yield* box.sync.setAlwaysOn({ alwaysOn: true });
-        expect(lockRes).toEqual({ memberId, alwaysOn: true });
+        expect(lockRes).toEqual({ profileId: created.profileId!, memberId, alwaysOn: true });
         expect((yield* box.sync.status()).feedSeq ?? 0).toBe(seqBeforeLock);
 
         detectedAlwaysOn = false;
@@ -5917,10 +5919,119 @@ describe("ProfileSyncService", () => {
           { concurrency: "unbounded" },
         );
         expect(epochResult.profileId).toBeTruthy();
-        expect(toggleResult).toEqual({ memberId, alwaysOn: true });
+        expect(toggleResult.memberId).toBe(memberId);
+        expect(toggleResult.alwaysOn).toBe(true);
         expect((yield* node.sync.members()).find((m) => m.memberId === memberId)?.alwaysOn).toBe(
           true,
         );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "reloads explicit alwaysOn decision from persistent ledger on restart without poisoning cache on transient read failure, and enforces pre-write identity guards",
+    () =>
+      Effect.gen(function* () {
+        const first = yield* makeNode({
+          environmentId: "env-restart-always-on",
+          label: "Docked Laptop",
+          descriptorAlwaysOn: true,
+        });
+        const created = yield* first.sync.createProfile({
+          profileName: "Restart Fleet",
+          alwaysOn: false,
+        });
+        const profileId = created.profileId!;
+        const memberId = created.memberId!;
+
+        // Pre-write expectedProfileId / expectedMemberId guards reject stale callers before mutating.
+        const seqBeforeGuard = (yield* first.sync.status()).feedSeq ?? 0;
+        const wrongProfileErr = yield* Effect.flip(
+          first.sync.setAlwaysOn({
+            alwaysOn: true,
+            expectedProfileId: ProfileId.make("prof-stale"),
+            expectedMemberId: memberId,
+          }),
+        );
+        expect(wrongProfileErr.reason).toBe("member_not_found");
+        const wrongMemberErr = yield* Effect.flip(
+          first.sync.setAlwaysOn({
+            alwaysOn: true,
+            expectedProfileId: profileId,
+            expectedMemberId: ProfileMemberId.make("mem-stale"),
+          }),
+        );
+        expect(wrongMemberErr.reason).toBe("member_not_found");
+        expect((yield* first.sync.status()).feedSeq ?? 0).toBe(seqBeforeGuard);
+        expect((yield* first.sync.members()).find((m) => m.memberId === memberId)?.alwaysOn).toBe(
+          false,
+        );
+
+        // Mount a brand-new ProfileSyncService instance over the same ledger + crypto (cold refs)
+        // with a transient getLocalDecision failure followed by recovery and a disagreeing uptime heuristic.
+        let failDecisionRead = true;
+        const wrappedLedger = ProfileLedger.of({
+          ...first.ledger,
+          getLocalDecision: (kind, targetId) =>
+            failDecisionRead && kind === "explicit_always_on"
+              ? Effect.fail(
+                  new ProfileLedgerError({
+                    operation: "getLocalDecision",
+                    detail: "transient sqlite busy",
+                  }),
+                )
+              : first.ledger.getLocalDecision(kind, targetId),
+        });
+        const restartedPolicy = yield* ManagedPolicy.fromDocument(
+          "/test/managed-policy.json",
+          undefined,
+        );
+        const restartedLayer = Layer.mergeAll(
+          Layer.succeed(ProfileLedger, wrappedLedger),
+          Layer.succeed(ProfileCrypto, first.crypto),
+          Layer.succeed(ManagedPolicy.ManagedPolicy, restartedPolicy),
+          Layer.succeed(
+            ServerEnvironment.ServerEnvironment,
+            ServerEnvironment.ServerEnvironment.of({
+              getEnvironmentId: Effect.succeed(EnvironmentId.make("env-restart-always-on")),
+              getDescriptor: Effect.succeed({
+                environmentId: EnvironmentId.make("env-restart-always-on"),
+                label: "Docked Laptop",
+                platform: { os: "darwin", arch: "arm64" },
+                serverVersion: "0.41.1",
+                alwaysOn: true,
+                capabilities: {},
+              }),
+            }),
+          ),
+        );
+        const restarted = yield* makeWithOptions({
+          environmentId: EnvironmentId.make("env-restart-always-on"),
+          label: "Docked Laptop",
+          platform: { os: "darwin", arch: "arm64" },
+        }).pipe(Effect.provide(restartedLayer));
+
+        // During transient storage read failure, refreshSelfOrigins must NOT overwrite alwaysOn
+        // and must NOT cache null into the in-memory ref.
+        yield* restarted.refreshSelfOrigins({ fullResolve: true });
+        expect((yield* restarted.members()).find((m) => m.memberId === memberId)?.alwaysOn).toBe(
+          false,
+        );
+
+        // Once SQLite reads recover, the persisted explicit_always_on=false reloads and blocks
+        // the disagreeing uptime heuristic permanently.
+        failDecisionRead = false;
+        yield* restarted.refreshSelfOrigins({ fullResolve: true });
+        expect((yield* restarted.members()).find((m) => m.memberId === memberId)?.alwaysOn).toBe(
+          false,
+        );
+
+        // Matching expectedProfileId + expectedMemberId succeeds and returns both IDs.
+        const toggled = yield* restarted.setAlwaysOn({
+          alwaysOn: true,
+          expectedProfileId: profileId,
+          expectedMemberId: memberId,
+        });
+        expect(toggled).toEqual({ profileId, memberId, alwaysOn: true });
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

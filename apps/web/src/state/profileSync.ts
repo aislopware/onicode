@@ -227,6 +227,14 @@ const mintProfilePipeUrlCommand = createEnvironmentCommand(connectionAtomRuntime
   ),
 });
 
+/** Refreshes `status` and `members` queries for connected peers so stale peer caches never shadow a freshly reconciled roster. */
+export function refreshProfileSyncPeerQueries(environmentIds: ReadonlyArray<EnvironmentId>): void {
+  for (const environmentId of environmentIds) {
+    appAtomRegistry.refresh(profileSyncEnvironment.status({ environmentId, input: {} }));
+    appAtomRegistry.refresh(profileSyncEnvironment.members({ environmentId, input: {} }));
+  }
+}
+
 /** Mints a short-lived `profile-pipe` WebSocket URL for connecting two same-profile servers through Desktop. */
 export async function mintProfilePipeWebSocketUrl(
   environmentId: EnvironmentId,

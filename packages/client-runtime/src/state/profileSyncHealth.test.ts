@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   EnvironmentId,
   ProfileId,
@@ -9,6 +9,7 @@ import {
 
 import {
   computeFleetDriftSummary,
+  createPendingAlwaysOnStore,
   deriveProfileSyncHealth,
   describeSyncKey,
   discoverUnaddedProfilePeers,
@@ -402,14 +403,87 @@ describe("profileSyncHealth", () => {
     expect(mismatchedProfile.targetConnected).toBe(false);
     expect(mismatchedProfile.memberIdentityMismatch).toBe(true);
 
-    // Disconnected peer cannot be toggled.
+    // Disconnected peer cannot be toggled and ignores selfAlwaysOnByMemberId.
     const disconnected = resolveMemberAlwaysOnState({
       activeEnvironmentId: selfEnvId,
       activeProfileId: profileA,
       member: peer,
       connectedEnvironmentIds: new Set([selfEnvId]),
+      peerStatusByEnvironmentId: new Map([[peerEnvId, peerStatusMatch]]),
+      selfAlwaysOnByMemberId: new Map([[peerMemberId, false]]),
     });
     expect(disconnected.targetConnected).toBe(false);
     expect(disconnected.memberIdentityMismatch).toBe(false);
+    expect(disconnected.authoritativeAlwaysOn).toBe(true);
+
+    // Unloaded peer status does not trust selfAlwaysOnByMemberId until status confirms profile/member.
+    const unloadedPeerStatus = resolveMemberAlwaysOnState({
+      activeEnvironmentId: selfEnvId,
+      activeProfileId: profileA,
+      member: peer,
+      connectedEnvironmentIds: new Set([selfEnvId, peerEnvId]),
+      selfAlwaysOnByMemberId: new Map([[peerMemberId, false]]),
+    });
+    expect(unloadedPeerStatus.authoritativeAlwaysOn).toBe(true);
+
+    // Self row never reads peer selfAlwaysOnByMemberId map.
+    const selfRow = resolveMemberAlwaysOnState({
+      activeEnvironmentId: selfEnvId,
+      activeProfileId: profileA,
+      member: { ...peer, isSelf: true, environmentId: selfEnvId, alwaysOn: true },
+      connectedEnvironmentIds: new Set([selfEnvId]),
+      selfAlwaysOnByMemberId: new Map([[peerMemberId, false]]),
+    });
+    expect(selfRow.authoritativeAlwaysOn).toBe(true);
+  });
+
+  it("clears converged optimistic alwaysOn overrides without resurrection and guards post-unmount timers", () => {
+    vi.useFakeTimers();
+    try {
+      const store = createPendingAlwaysOnStore();
+      const memberId = ProfileMemberId.make("mem-peer");
+      let notifications = 0;
+      const unsubscribe = store.subscribe(() => {
+        notifications += 1;
+      });
+
+      store.set(memberId, false, true, 30_000);
+      const pending = store.getSnapshot().get(memberId);
+      expect(pending?.value).toBe(false);
+      expect(pending?.previousValue).toBe(true);
+      expect(notifications).toBe(1);
+
+      // Mismatched token does not clear the active override.
+      store.clearMatching([[memberId, Symbol("stale")]]);
+      expect(store.getSnapshot().has(memberId)).toBe(true);
+
+      // Matching token clears the override and cancels its fallback timer so a remote flip
+      // back to previousValue within 30s cannot resurrect it.
+      store.clearMatching([[memberId, pending!.token]]);
+      expect(store.getSnapshot().has(memberId)).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Fallback timer expires stale overrides that never converge.
+      store.set(memberId, false, true, 30_000);
+      expect(store.getSnapshot().has(memberId)).toBe(true);
+      vi.advanceTimersByTime(30_000);
+      expect(store.getSnapshot().has(memberId)).toBe(false);
+
+      // dispose() cancels timers and prevents in-flight callbacks from scheduling leaked timers;
+      // activate() restores the store for React StrictMode remounts.
+      store.set(memberId, false, true, 30_000);
+      expect(vi.getTimerCount()).toBe(1);
+      store.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+      store.set(memberId, true, false, 30_000);
+      expect(vi.getTimerCount()).toBe(0);
+      store.activate();
+      store.set(memberId, true, false, 30_000);
+      expect(vi.getTimerCount()).toBe(1);
+      store.dispose();
+      unsubscribe();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

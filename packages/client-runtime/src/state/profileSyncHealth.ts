@@ -703,6 +703,117 @@ export interface PendingAlwaysOnOverride {
   readonly token: symbol;
 }
 
+export interface PendingAlwaysOnStore {
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly getSnapshot: () => ReadonlyMap<ProfileMemberId, PendingAlwaysOnOverride>;
+  readonly activate: () => void;
+  readonly dispose: () => void;
+  readonly isActive: () => boolean;
+  readonly set: (
+    memberId: ProfileMemberId,
+    value: boolean,
+    previousValue: boolean,
+    ttlMs?: number,
+  ) => void;
+  readonly clear: (memberId: ProfileMemberId) => void;
+  readonly clearMatching: (entries: ReadonlyArray<readonly [ProfileMemberId, symbol]>) => void;
+}
+
+const DEFAULT_PENDING_ALWAYS_ON_TTL_MS = 30_000;
+
+/** External store for short-lived optimistic `alwaysOn` overrides and fallback timers. */
+export function createPendingAlwaysOnStore(): PendingAlwaysOnStore {
+  let active = true;
+  let snapshot: ReadonlyMap<ProfileMemberId, PendingAlwaysOnOverride> = new Map();
+  const timers = new Map<ProfileMemberId, ReturnType<typeof setTimeout>>();
+  const listeners = new Set<() => void>();
+
+  const emit = () => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+
+  const cancelTimer = (memberId: ProfileMemberId) => {
+    const existing = timers.get(memberId);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      timers.delete(memberId);
+    }
+  };
+
+  const clear = (memberId: ProfileMemberId) => {
+    cancelTimer(memberId);
+    if (!snapshot.has(memberId)) return;
+    const next = new Map(snapshot);
+    next.delete(memberId);
+    snapshot = next;
+    emit();
+  };
+
+  return {
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => snapshot,
+    activate: () => {
+      active = true;
+    },
+    dispose: () => {
+      active = false;
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+    },
+    isActive: () => active,
+    set: (memberId, value, previousValue, ttlMs = DEFAULT_PENDING_ALWAYS_ON_TTL_MS) => {
+      if (!active) return;
+      cancelTimer(memberId);
+      if (value === previousValue) {
+        clear(memberId);
+        return;
+      }
+      const token = Symbol("alwaysOn");
+      const next = new Map(snapshot);
+      next.set(memberId, { value, previousValue, token });
+      snapshot = next;
+      // oxlint-disable-next-line effecttsgo/global-timers -- External UI store runs in React hooks outside an Effect runtime.
+      const timer = setTimeout(() => {
+        timers.delete(memberId);
+        const pending = snapshot.get(memberId);
+        if (pending === undefined || pending.token !== token) return;
+        const updated = new Map(snapshot);
+        updated.delete(memberId);
+        snapshot = updated;
+        emit();
+      }, ttlMs);
+      timers.set(memberId, timer);
+      emit();
+    },
+    clear,
+    clearMatching: (entries) => {
+      let next: Map<ProfileMemberId, PendingAlwaysOnOverride> | null = null;
+      for (const [memberId, token] of entries) {
+        const pending = snapshot.get(memberId);
+        if (pending === undefined || pending.token !== token) continue;
+        cancelTimer(memberId);
+        if (next === null) {
+          next = new Map(snapshot);
+        }
+        next.delete(memberId);
+      }
+      if (next !== null) {
+        snapshot = next;
+        emit();
+      }
+    },
+  };
+}
+
 export interface ResolvedMemberAlwaysOnState {
   readonly targetEnvironmentId: EnvironmentId;
   readonly targetConnected: boolean;
@@ -712,10 +823,8 @@ export interface ResolvedMemberAlwaysOnState {
 }
 
 /**
- * Resolves the target environment, active membership identity match, and displayed `alwaysOn`
- * state for a roster member row. Prefers a connected peer's own self-record `alwaysOn` value
- * over the viewing host's potentially lagging roster copy, and disables toggling when the
- * connected environment currently belongs to a different profile or member ID.
+ * Resolves the target environment, identity match, and effective `alwaysOn` state for a member.
+ * Uses a connected peer's self-record only when its status confirms the same profile and member ID.
  */
 export function resolveMemberAlwaysOnState(input: {
   readonly activeEnvironmentId: EnvironmentId;
@@ -744,10 +853,15 @@ export function resolveMemberAlwaysOnState(input: {
     (peerStatus.profileId !== input.activeProfileId ||
       peerStatus.memberId !== input.member.memberId);
   const targetConnected = rawConnected && !memberIdentityMismatch;
+  const peerIdentityVerified =
+    !input.member.isSelf &&
+    rawConnected &&
+    peerStatus !== undefined &&
+    peerStatus.profileId === input.activeProfileId &&
+    peerStatus.memberId === input.member.memberId;
   const authoritativeAlwaysOn =
-    (!memberIdentityMismatch
-      ? input.selfAlwaysOnByMemberId?.get(input.member.memberId)
-      : undefined) ?? input.member.alwaysOn;
+    (peerIdentityVerified ? input.selfAlwaysOnByMemberId?.get(input.member.memberId) : undefined) ??
+    input.member.alwaysOn;
   const effectiveAlwaysOn =
     input.pendingOverride !== undefined &&
     authoritativeAlwaysOn === input.pendingOverride.previousValue

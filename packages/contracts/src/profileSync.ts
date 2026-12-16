@@ -1296,10 +1296,13 @@ export type ProfileSyncSetCredentialSyncResult = typeof ProfileSyncSetCredential
 
 export const ProfileSyncSetAlwaysOnInput = Schema.Struct({
   alwaysOn: Schema.Boolean,
+  expectedProfileId: Schema.optionalKey(ProfileId),
+  expectedMemberId: Schema.optionalKey(ProfileMemberId),
 });
 export type ProfileSyncSetAlwaysOnInput = typeof ProfileSyncSetAlwaysOnInput.Type;
 
 export const ProfileSyncSetAlwaysOnResult = Schema.Struct({
+  profileId: ProfileId,
   memberId: ProfileMemberId,
   alwaysOn: Schema.Boolean,
 });

@@ -43,6 +43,7 @@ const mockState = vi.hoisted(() => ({
   importBackup: vi.fn(),
   setCredentialSync: vi.fn(),
   setAlwaysOn: vi.fn(),
+  refreshPeerQueries: vi.fn(),
   resetAllToShared: vi.fn(),
   resetToShared: vi.fn(),
   profileIds: new Map<EnvironmentId, ProfileId | null>(),
@@ -132,20 +133,24 @@ function setup(options: { readonly permitted?: boolean } = {}) {
     _tag: "Success",
     value: { enabled: false, publishedCount: 0 },
   });
-  mockState.setAlwaysOn
-    .mockReset()
-    .mockImplementation(
-      async (args: {
-        readonly environmentId: EnvironmentId;
-        readonly input: { readonly alwaysOn: boolean };
-      }) => ({
-        _tag: "Success",
-        value: {
-          memberId: args.environmentId === newEnvId ? stolenMemberId : selfMemberId,
-          alwaysOn: args.input.alwaysOn,
-        },
-      }),
-    );
+  mockState.setAlwaysOn.mockReset().mockImplementation(
+    async (args: {
+      readonly environmentId: EnvironmentId;
+      readonly input: {
+        readonly alwaysOn: boolean;
+        readonly expectedProfileId?: ProfileId;
+        readonly expectedMemberId?: ProfileMemberId;
+      };
+    }) => ({
+      _tag: "Success",
+      value: {
+        profileId,
+        memberId: args.environmentId === newEnvId ? stolenMemberId : selfMemberId,
+        alwaysOn: args.input.alwaysOn,
+      },
+    }),
+  );
+  mockState.refreshPeerQueries.mockReset();
   mockState.resetAllToShared.mockReset().mockResolvedValue({
     _tag: "Success",
     value: { clearedCount: 2 },
@@ -292,6 +297,7 @@ vi.mock("../../state/profileSync", () => {
       pendingApprovalCount: 0,
       hasCritical: false,
     }),
+    refreshProfileSyncPeerQueries: mockState.refreshPeerQueries,
     profileSyncEnvironment: {
       status: () => ({ kind: "status" }),
       members: () => ({ kind: "members" }),
@@ -726,13 +732,18 @@ describe("SyncedMachinesSettings", () => {
     await userEvent.click(selfSwitch);
     expect(mockState.setAlwaysOn).toHaveBeenCalledWith({
       environmentId: laptopEnvId,
-      input: { alwaysOn: false },
+      input: {
+        alwaysOn: false,
+        expectedProfileId: profileId,
+        expectedMemberId: selfMemberId,
+      },
     });
     expect(mockState.reconcile).not.toHaveBeenCalled();
     await expect.element(selfSwitch).not.toBeChecked();
 
     // Connected peer toggle calls setAlwaysOn on the peer's environmentId, holds optimistic state
     // even if targeted reconcile fails before the viewing host's roster refreshes (no snap-back),
+    // clears on convergence so a subsequent remote flip never resurrects the old override,
     // and then follows authoritative peer self state once refreshed.
     const peerSwitch = screen.getByRole("switch", { name: "Always-on hub for Connected Laptop" });
     await expect.element(peerSwitch).toBeEnabled();
@@ -740,7 +751,11 @@ describe("SyncedMachinesSettings", () => {
     await userEvent.click(peerSwitch);
     expect(mockState.setAlwaysOn).toHaveBeenCalledWith({
       environmentId: newEnvId,
-      input: { alwaysOn: false },
+      input: {
+        alwaysOn: false,
+        expectedProfileId: profileId,
+        expectedMemberId: stolenMemberId,
+      },
     });
     await expect.element(peerSwitch).not.toBeChecked();
     expect(mockState.reconcile).toHaveBeenCalledWith({
@@ -754,24 +769,32 @@ describe("SyncedMachinesSettings", () => {
     await screen.rerender(<SyncedMachinesSettings />);
     await expect.element(peerSwitch).not.toBeChecked();
 
-    // Once mockState.members converges to false, the switch remains unchecked from real server state.
+    // Once mockState.members converges to false, the optimistic entry is cleared.
     mockState.members = mockState.members.map((member) =>
       member.memberId === stolenMemberId ? { ...member, alwaysOn: false } : member,
     );
     await screen.rerender(<SyncedMachinesSettings />);
     await expect.element(peerSwitch).not.toBeChecked();
 
+    // A subsequent remote flip back to true within 30s must reflect immediately (no stale override resurrection).
+    mockState.members = mockState.members.map((member) =>
+      member.memberId === stolenMemberId ? { ...member, alwaysOn: true } : member,
+    );
+    await screen.rerender(<SyncedMachinesSettings />);
+    await expect.element(peerSwitch).toBeChecked();
+
     // Disconnected peer switch stays disabled because only the peer can sign its own member/self record.
     const offlineSwitch = screen.getByRole("switch", { name: "Always-on hub for Offline Laptop" });
     await expect.element(offlineSwitch).toBeDisabled();
   });
 
-  it("prefers connected peer's authoritative self record even when viewing host roster lags", async () => {
+  it("prefers connected peer's authoritative self record only when peer status confirms profile and member", async () => {
     setup({ permitted: true });
     mockState.members = [
       { ...makeMembers()[0]!, alwaysOn: true },
       { ...makeMembers()[1]!, environmentId: newEnvId, label: "Connected Laptop", alwaysOn: true },
     ];
+    mockState.peerStatuses = new Map([[newEnvId, makeStatus({ memberId: stolenMemberId })]]);
     mockState.peerSelfAlwaysOn = new Map([
       [newEnvId, { memberId: stolenMemberId, alwaysOn: false }],
     ]);
@@ -857,12 +880,17 @@ describe("SyncedMachinesSettings", () => {
           },
         ];
         await using screen = await render(<SyncedMachinesSettings />);
+        const mismatchedPeerSwitch = screen.getByRole("switch", {
+          name: "Always-on hub for Connected Laptop",
+        });
+        await expect.element(mismatchedPeerSwitch).toBeDisabled();
+        await userEvent.hover(mismatchedPeerSwitch);
         await expect
-          .element(screen.getByRole("switch", { name: "Always-on hub for Connected Laptop" }))
-          .toBeDisabled();
+          .element(page.getByText("This machine's sync membership changed. Refresh and try again."))
+          .toBeVisible();
       }
 
-      // Mismatched memberId returned by setAlwaysOn and RPC failure both show error toast without flipping.
+      // Mismatched memberId/profileId returned by setAlwaysOn and RPC failure both show error toast without flipping.
       {
         setup({ permitted: true });
         mockState.peerStatuses = new Map([[newEnvId, makeStatus({ memberId: stolenMemberId })]]);
@@ -877,7 +905,11 @@ describe("SyncedMachinesSettings", () => {
         ];
         mockState.setAlwaysOn.mockResolvedValueOnce({
           _tag: "Success",
-          value: { memberId: ProfileMemberId.make("mem-wrong"), alwaysOn: false },
+          value: {
+            profileId,
+            memberId: ProfileMemberId.make("mem-wrong"),
+            alwaysOn: false,
+          },
         });
         await using screen = await render(<SyncedMachinesSettings />);
         const peerSwitch = screen.getByRole("switch", {

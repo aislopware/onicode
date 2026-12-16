@@ -4,12 +4,13 @@ import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import {
   computeFleetDriftSummary,
+  createPendingAlwaysOnStore,
   deriveProfileSyncHealth,
   humanizeMachineOverrideKey,
   isMemberReachable,
   memberTransportDisplayKind,
   resolveMemberAlwaysOnState,
-  type PendingAlwaysOnOverride,
+  type ResolvedMemberAlwaysOnState,
 } from "@onicode/client-runtime/state/profileSyncHealth";
 import {
   isAtomCommandInterrupted,
@@ -28,7 +29,7 @@ import {
 import { useNavigation } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -50,6 +51,7 @@ import {
   profileSyncEnvironment,
   profileSyncMembersListAtom,
   profileSyncStatusesAtom,
+  refreshProfileSyncPeerQueries,
 } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -321,9 +323,9 @@ function EnvironmentSyncSection(props: {
   });
 
   const [profileNameDraft, setProfileNameDraft] = useState("");
-  const [alwaysOnDraft, setAlwaysOnDraft] = useState(
-    () => environment.serverConfig.environment.alwaysOn === true,
-  );
+  const [alwaysOnDraft, setAlwaysOnDraft] = useState<boolean | undefined>(undefined);
+  const effectiveAlwaysOnDraft =
+    alwaysOnDraft ?? environment.serverConfig.environment.alwaysOn === true;
   const reachabilityClockBucket = useSyncExternalStore(
     subscribeReachabilityClock,
     getReachabilityClockBucket,
@@ -331,25 +333,74 @@ function EnvironmentSyncSection(props: {
   );
   const reachabilityNowMs = reachabilityClockBucket * REACHABILITY_TICK_MS;
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [optimisticAlwaysOnByMember, setOptimisticAlwaysOnByMember] = useState<
-    ReadonlyMap<ProfileMemberId, PendingAlwaysOnOverride>
-  >(() => new Map());
-  const optimisticAlwaysOnTimersRef = useRef<Map<ProfileMemberId, ReturnType<typeof setTimeout>>>(
-    new Map(),
+  const [alwaysOnStore] = useState(createPendingAlwaysOnStore);
+  const optimisticAlwaysOnByMember = useSyncExternalStore(
+    alwaysOnStore.subscribe,
+    alwaysOnStore.getSnapshot,
+    alwaysOnStore.getSnapshot,
   );
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- clears pending optimistic always-on fallback timers on unmount
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- disposes pending optimistic always-on fallback timers on unmount
   useEffect(() => {
-    const timers = optimisticAlwaysOnTimersRef.current;
+    alwaysOnStore.activate();
     return () => {
-      for (const timer of timers.values()) {
-        clearTimeout(timer);
-      }
-      timers.clear();
+      alwaysOnStore.dispose();
     };
-  }, []);
+  }, [alwaysOnStore]);
   const [joinProgress, setJoinProgress] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const members = sortProfileSyncMembers(membersQuery.data?.members ?? []);
+  const connectedEnvironmentIds = new Set(allConnected.map((target) => target.environmentId));
+  const connectedEnvById = new Map(allConnected.map((target) => [target.environmentId, target]));
+  const peerStatusByEnvironment = new Map<EnvironmentId, ProfileSyncStatus>();
+  const selfAlwaysOnByMemberId = new Map<ProfileMemberId, boolean>();
+  for (let index = 0; index < otherCapable.length; index += 1) {
+    const otherTarget = otherCapable[index]!;
+    const statusResult = otherStatuses[index];
+    const peerStatus = statusResult ? AsyncResult.getOrElse(statusResult, () => null) : null;
+    if (peerStatus !== null) {
+      peerStatusByEnvironment.set(otherTarget.environmentId, peerStatus);
+    }
+    const membersResult = otherMembersResults[index];
+    const peerMembers = membersResult
+      ? AsyncResult.getOrElse(membersResult, () => null)?.members
+      : undefined;
+    const peerSelf = peerMembers?.find((entry) => entry.isSelf);
+    if (
+      peerSelf !== undefined &&
+      peerStatus !== null &&
+      status?.profileId != null &&
+      peerStatus.profileId === status.profileId &&
+      peerStatus.memberId === peerSelf.memberId
+    ) {
+      selfAlwaysOnByMemberId.set(peerSelf.memberId, peerSelf.alwaysOn);
+    }
+  }
+  const resolvedAlwaysOnByMemberId = new Map<ProfileMemberId, ResolvedMemberAlwaysOnState>();
+  const convergedAlwaysOnList: Array<readonly [ProfileMemberId, symbol]> = [];
+  for (const member of members) {
+    const pendingOverride = optimisticAlwaysOnByMember.get(member.memberId);
+    const resolved = resolveMemberAlwaysOnState({
+      activeEnvironmentId: environmentId,
+      activeProfileId: status?.profileId ?? null,
+      member,
+      connectedEnvironmentIds,
+      peerStatusByEnvironmentId: peerStatusByEnvironment,
+      selfAlwaysOnByMemberId,
+      pendingOverride,
+    });
+    resolvedAlwaysOnByMemberId.set(member.memberId, resolved);
+    if (pendingOverride !== undefined && resolved.authoritativeAlwaysOn === pendingOverride.value) {
+      convergedAlwaysOnList.push([member.memberId, pendingOverride.token]);
+    }
+  }
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- clears converged optimistic always-on overrides and their timers in the external store
+  useEffect(() => {
+    if (convergedAlwaysOnList.length > 0) {
+      alwaysOnStore.clearMatching(convergedAlwaysOnList);
+    }
+  }, [alwaysOnStore, convergedAlwaysOnList]);
 
   const sectionTitle = (label: string) =>
     props.showMachineTitle ? `${environment.label} · ${label}` : label;
@@ -402,7 +453,11 @@ function EnvironmentSyncSection(props: {
     setNotice(null);
     const result = await createCmd({
       environmentId,
-      input: { profileName: trimmed, alwaysOn: alwaysOnDraft, syncCredentials: true },
+      input: {
+        profileName: trimmed,
+        ...(alwaysOnDraft !== undefined ? { alwaysOn: alwaysOnDraft } : {}),
+        syncCredentials: true,
+      },
     });
     setBusyAction(null);
     if (result._tag === "Success") {
@@ -449,7 +504,7 @@ function EnvironmentSyncSection(props: {
       environmentId: admitter.environmentId,
       input: {
         candidate: prepared.value,
-        alwaysOn: alwaysOnDraft,
+        ...(alwaysOnDraft !== undefined ? { alwaysOn: alwaysOnDraft } : {}),
       },
     });
     if (admitted._tag !== "Success") {
@@ -471,7 +526,7 @@ function EnvironmentSyncSection(props: {
       environmentId,
       input: {
         bundle: admitted.value,
-        alwaysOn: alwaysOnDraft,
+        ...(alwaysOnDraft !== undefined ? { alwaysOn: alwaysOnDraft } : {}),
         keepLocalOverrides: false,
         trustAdmitter: trustAdmitterDraft,
       },
@@ -502,6 +557,7 @@ function EnvironmentSyncSection(props: {
     const result = await reconcileCmd({ environmentId, input: { force: true } });
     setBusyAction(null);
     if (result._tag === "Success") {
+      refreshProfileSyncPeerQueries(otherCapable.map((target) => target.environmentId));
       const r = result.value;
       setNotice(
         gt`Synced ${{ peers: r.syncedPeers }} peers, merged ${{ entries: r.mergedEntries }} updates.`,
@@ -650,6 +706,7 @@ function EnvironmentSyncSection(props: {
     authoritativeAlwaysOn: boolean,
   ) => {
     const targetEnvId = member.isSelf ? environmentId : member.environmentId;
+    const activeProfileId = status?.profileId ?? null;
     const allowed = member.isSelf ? canSetAlwaysOn : alwaysOnPermitted.has(targetEnvId);
     if (!allowed || busyAction !== null) return;
     setBusyAction(`always-on:${member.memberId}`);
@@ -657,47 +714,23 @@ function EnvironmentSyncSection(props: {
     setNotice(null);
     const result = await setAlwaysOnCmd({
       environmentId: targetEnvId,
-      input: { alwaysOn },
+      input: {
+        alwaysOn,
+        ...(activeProfileId !== null ? { expectedProfileId: activeProfileId } : {}),
+        expectedMemberId: member.memberId,
+      },
     });
     setBusyAction(null);
     if (result._tag === "Success") {
-      if (result.value.memberId !== member.memberId) {
+      if (
+        result.value.memberId !== member.memberId ||
+        (activeProfileId !== null && result.value.profileId !== activeProfileId)
+      ) {
         membersQuery.refresh();
         setError(gt`This machine's sync membership changed. Refresh and try again.`);
         return;
       }
-      const existingTimer = optimisticAlwaysOnTimersRef.current.get(member.memberId);
-      if (existingTimer !== undefined) {
-        clearTimeout(existingTimer);
-        optimisticAlwaysOnTimersRef.current.delete(member.memberId);
-      }
-      const token = Symbol("alwaysOn");
-      setOptimisticAlwaysOnByMember((prev) => {
-        const next = new Map(prev);
-        if (result.value.alwaysOn === authoritativeAlwaysOn) {
-          next.delete(member.memberId);
-        } else {
-          next.set(member.memberId, {
-            value: result.value.alwaysOn,
-            previousValue: authoritativeAlwaysOn,
-            token,
-          });
-        }
-        return next;
-      });
-      if (result.value.alwaysOn !== authoritativeAlwaysOn) {
-        const timer = setTimeout(() => {
-          optimisticAlwaysOnTimersRef.current.delete(member.memberId);
-          setOptimisticAlwaysOnByMember((prev) => {
-            const pending = prev.get(member.memberId);
-            if (pending === undefined || pending.token !== token) return prev;
-            const next = new Map(prev);
-            next.delete(member.memberId);
-            return next;
-          });
-        }, 30_000);
-        optimisticAlwaysOnTimersRef.current.set(member.memberId, timer);
-      }
+      alwaysOnStore.set(member.memberId, result.value.alwaysOn, authoritativeAlwaysOn);
       if (targetEnvId === environmentId) {
         membersQuery.refresh();
       } else if (canReconcile) {
@@ -839,7 +872,7 @@ function EnvironmentSyncSection(props: {
               icon="server.rack"
               label={gt`Always-on hub machine`}
               subtitle={gt`Turn on for desktops or servers that stay online so laptops sync through them.`}
-              value={alwaysOnDraft}
+              value={effectiveAlwaysOnDraft}
               disabled={busyAction !== null}
               onValueChange={setAlwaysOnDraft}
             />
@@ -898,28 +931,7 @@ function EnvironmentSyncSection(props: {
     );
   }
 
-  const members = sortProfileSyncMembers(membersQuery.data?.members ?? []);
   const selfMember = members.find((member) => member.isSelf) ?? null;
-  const connectedEnvironmentIds = new Set(allConnected.map((target) => target.environmentId));
-  const connectedEnvById = new Map(allConnected.map((target) => [target.environmentId, target]));
-  const peerStatusByEnvironment = new Map<EnvironmentId, ProfileSyncStatus>();
-  const selfAlwaysOnByMemberId = new Map<ProfileMemberId, boolean>();
-  for (let index = 0; index < otherCapable.length; index += 1) {
-    const otherTarget = otherCapable[index]!;
-    const statusResult = otherStatuses[index];
-    const peerStatus = statusResult ? AsyncResult.getOrElse(statusResult, () => null) : null;
-    if (peerStatus !== null) {
-      peerStatusByEnvironment.set(otherTarget.environmentId, peerStatus);
-    }
-    const membersResult = otherMembersResults[index];
-    const peerMembers = membersResult
-      ? AsyncResult.getOrElse(membersResult, () => null)?.members
-      : undefined;
-    const peerSelf = peerMembers?.find((entry) => entry.isSelf);
-    if (peerSelf !== undefined) {
-      selfAlwaysOnByMemberId.set(peerSelf.memberId, peerSelf.alwaysOn);
-    }
-  }
   const relayEnabled = status.relay?.enabled === true && status.relayUsable !== false;
   const syncHealth = deriveProfileSyncHealth(
     status,
@@ -1194,22 +1206,25 @@ function EnvironmentSyncSection(props: {
           </Text>
         ) : (
           members.map((member, index) => {
-            const resolvedAlwaysOn = resolveMemberAlwaysOnState({
-              activeEnvironmentId: environmentId,
-              activeProfileId: status.profileId,
-              member,
-              connectedEnvironmentIds,
-              peerStatusByEnvironmentId: peerStatusByEnvironment,
-              selfAlwaysOnByMemberId,
-              pendingOverride: optimisticAlwaysOnByMember.get(member.memberId),
-            });
+            const resolvedAlwaysOn =
+              resolvedAlwaysOnByMemberId.get(member.memberId) ??
+              resolveMemberAlwaysOnState({
+                activeEnvironmentId: environmentId,
+                activeProfileId: status.profileId,
+                member,
+                connectedEnvironmentIds,
+                peerStatusByEnvironmentId: peerStatusByEnvironment,
+                selfAlwaysOnByMemberId,
+                pendingOverride: optimisticAlwaysOnByMember.get(member.memberId),
+              });
             const targetEnvId = resolvedAlwaysOn.targetEnvironmentId;
             const targetConnected = resolvedAlwaysOn.targetConnected;
             const targetEnv = connectedEnvById.get(targetEnvId);
             const targetSyncPolicyDenial = member.isSelf
               ? (status.policyDeniedReason ??
                 managedCapabilityDenial(environment.serverConfig.managedPolicy, "profileSync"))
-              : managedCapabilityDenial(targetEnv?.serverConfig.managedPolicy, "profileSync");
+              : (peerStatusByEnvironment.get(targetEnvId)?.policyDeniedReason ??
+                managedCapabilityDenial(targetEnv?.serverConfig.managedPolicy, "profileSync"));
             const canToggleAlwaysOnForMember = member.isSelf
               ? canSetAlwaysOn
               : alwaysOnPermitted.has(targetEnvId);
@@ -1345,11 +1360,13 @@ function EnvironmentSyncSection(props: {
                       label={gt`Always-on hub`}
                       subtitle={
                         targetSyncPolicyDenial ??
-                        (!targetConnected
-                          ? gt`Connect to ${{ machine: member.label }} in this app or change Always-on hub on that machine.`
-                          : !canToggleAlwaysOnForMember
-                            ? gt`Your session on ${{ machine: member.label }} does not have permission to update settings.`
-                            : gt`Keep enabled on desktops or servers that stay online for relay heartbeats and background OAuth refreshes.`)
+                        (resolvedAlwaysOn.memberIdentityMismatch
+                          ? gt`This machine's sync membership changed. Refresh and try again.`
+                          : !targetConnected
+                            ? gt`Connect to ${{ machine: member.label }} in this app or change Always-on hub on that machine.`
+                            : !canToggleAlwaysOnForMember
+                              ? gt`Your session on ${{ machine: member.label }} does not have permission to update settings.`
+                              : gt`Keep enabled on desktops or servers that stay online for relay heartbeats and background OAuth refreshes.`)
                       }
                       value={effectiveAlwaysOn}
                       disabled={
