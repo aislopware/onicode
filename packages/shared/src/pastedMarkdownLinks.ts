@@ -7,6 +7,8 @@ export interface PastedTextRun {
   readonly text: string;
   /** The `href` of the anchor this text is the label of, as the clipboard wrote it. */
   readonly href?: string | undefined;
+  /** Nearest enclosing list item, so plain-text list markers are skipped once per item. */
+  readonly listItem?: object | undefined;
 }
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
@@ -192,6 +194,8 @@ function bareWebUrlEndsBefore(following: string): boolean {
   return !suffix || GFM_TRAILING_PUNCTUATION.test(suffix);
 }
 
+const LIST_MARKER = /(?:\d{1,9}[.)]|[•◦▪‣·*+-])(?=\s)/y;
+
 /**
  * Restores link destinations only when the visible runs and the plain clipboard describe the
  * same text. The plain rendition owns line breaks and spacing.
@@ -203,14 +207,25 @@ export function restoreMarkdownLinkRuns(
     readonly isBareWebUrl?: (label: string, href: string, following: () => string) => boolean;
   },
 ): string {
-  const characters = plain.matchAll(/\S/g);
+  const characters = /\S/g;
+  const markedItems = new Set<object>();
   const parts: string[] = [];
   let resultEnd = 0;
   for (const run of runs) {
     let start: number | undefined;
     let end = 0;
     for (const character of run.text.matchAll(/\S/g)) {
-      const match = characters.next().value;
+      let match = characters.exec(plain);
+      // List markers are not HTML text, but some apps write them into the plain text.
+      const item = run.listItem;
+      if (match && match[0] !== character[0] && item && !markedItems.has(item)) {
+        LIST_MARKER.lastIndex = match.index;
+        if (LIST_MARKER.test(plain)) {
+          characters.lastIndex = LIST_MARKER.lastIndex;
+          match = characters.exec(plain);
+        }
+      }
+      if (item) markedItems.add(item);
       if (match?.[0] !== character[0]) return plain;
       start ??= match.index;
       end = match.index + 1;
@@ -242,7 +257,7 @@ export function restoreMarkdownLinkRuns(
     );
     resultEnd = end;
   }
-  if (!characters.next().done || parts.length === 0) return plain;
+  if (characters.exec(plain) || parts.length === 0) return plain;
   return parts.join("") + plain.slice(resultEnd);
 }
 
@@ -273,7 +288,7 @@ interface OpenElement {
   readonly removed: boolean;
   readonly invisible: boolean;
   readonly code: boolean;
-  anchor?: { readonly href: string; text: string };
+  anchor?: { readonly href: string; text: string; readonly listItem?: object | undefined };
 }
 
 // micromark decodes character references; doubling backslashes keeps its escapes from applying.
@@ -319,7 +334,11 @@ function pastedHtmlTextRuns(html: string): PastedTextRun[] {
       const text = decodeHtml(raw);
       const anchor = stack.findLast((element) => element.anchor)?.anchor;
       if (anchor) anchor.text += text;
-      else runs.push({ text });
+      else
+        runs.push({
+          text,
+          listItem: stack.findLast((element) => element.name === "li"),
+        });
       continue;
     }
     const name = rawName.toLowerCase();
@@ -365,7 +384,11 @@ function pastedHtmlTextRuns(html: string): PastedTextRun[] {
     const href = attributes.get("href");
     // Linked identifiers in API docs code samples must stay literal code.
     if (name === "a" && href !== undefined && !element.code && !element.removed)
-      element.anchor = { href, text: "" };
+      element.anchor = {
+        href,
+        text: "",
+        listItem: stack.findLast((open) => open.name === "li"),
+      };
     stack.push(element);
   }
   close(0);
