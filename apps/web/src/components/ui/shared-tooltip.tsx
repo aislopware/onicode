@@ -483,6 +483,7 @@ export function useSharedTooltip(
     const anchor = anchorRef.current;
     if (!api || !anchor) return;
     if (!enabled) {
+      hoveredWhileDisabled.current = anchor.matches(":hover");
       // Only this trigger's own pending open or popup; another trigger's must survive.
       api.release(anchor);
       return;
