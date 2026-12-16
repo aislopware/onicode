@@ -10,7 +10,7 @@ import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";
 import { mergeUsageCopies } from "./usageAggregation.ts";
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
 
-export const USAGE_SCAN_CACHE_VERSION = 20 as const;
+export const USAGE_SCAN_CACHE_VERSION = 21 as const;
 const SPEED_COMPATIBLE_SINCE_VERSION = 4;
 
 /**
@@ -18,8 +18,9 @@ const SPEED_COMPATIBLE_SINCE_VERSION = 4;
  * replace it, dropping saved usage for deleted transcripts. Separate files keep
  * the newer one; older files are removed once it is saved.
  */
-export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v20.json";
+export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v21.json";
 export const LEGACY_SCAN_CACHE_FILE_NAMES = [
+  "usage-scan-cache-v20.json",
   "usage-scan-cache-v19.json",
   "usage-scan-cache-v18.json",
   "usage-scan-cache-v17.json",
@@ -410,11 +411,12 @@ function decodeSerializedFile(
     return null;
   }
   // Keep history for deleted rollouts, but re-parse incompatible reducer state: v13 Claude 1h
-  // cache writes, v17 time-keyed Grok turns, v19 Grok modelCalls, v20 Claude thinking tokens.
+  // cache writes, v17 time-keyed Grok turns, v19 Grok modelCalls, v20 Claude thinking tokens,
+  // v21 Grok negative model costs.
   // A v15 Codex reducer billed re-emitted snapshots twice; v16 and v17 kept its unchanged entries without their state.
   const legacy =
     (entry.p === "claude" && version < 20) ||
-    (entry.p === "grok" && version < 19) ||
+    (entry.p === "grok" && version < 21) ||
     (format.state !== undefined &&
       (version < 6 ||
         (entry.p === "codex" && (version < 16 || (version < 18 && entry.cs === null)))));
