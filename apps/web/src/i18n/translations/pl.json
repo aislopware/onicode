@@ -537,6 +537,7 @@
   "04ea50285b00dcdd": "Przegląd",
   "04f0afcb696860e0": "Zresetuj proaktywne panele do domyślnych",
   "04f54f84318fea01": "albo zaktualizuj ręcznie, używając",
+  "0d5b3b39f92c04e4": "Usuń dostawcę",
   "0500a85e8c05868e": "Wczytywanie grup błędów…",
   "05035d87854acd71": "Nie udało się oznaczyć tego jako gotowy do przeglądu",
   "050b22cc7940fd2c": "Zmień rozmiar plików PR Code",
@@ -7934,6 +7935,7 @@
   "46cff07dcff340b3": "To archiwum nie ma czytelnych wpisów.",
   "46d479d1b152442f": ["Zapisano ", ["server"]],
   "46d65943e4f39c17": ["Włącz ", ["provider"]],
+  "5dd92e994b21313c": ["Usuń instancję ", ["instanceId"]],
   "46db66aa80b96c4f": [
     [
       "count",
@@ -26298,7 +26300,6 @@
   "edd2ca03885c8c63": "Ścieżka jest katalogiem lub plikiem specjalnym, a nie zwykłym plikiem.",
   "edd5611a96a67013": "Odrzucone",
   "ede60430012b40b4": ["Szczyt CPU ", ["percent"], "%"],
-  "edf15df3ca3a5494": ["Usuń instancję ", ["instanceId"]],
   "edf6969e56e3b571": "Nie udało się rozłączyć.",
   "edfb4e1dda239c75": [
     "Ta sesja może wyświetlać dostawców ",

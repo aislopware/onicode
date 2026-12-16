@@ -8,6 +8,7 @@ import {
   TrimmedNonEmptyString,
 } from "@onicode/contracts";
 import type { PoolHealthMemberView } from "@onicode/shared/providerPools";
+import { isUsageWindowExhaustedPercent } from "@onicode/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -175,8 +176,9 @@ export interface PoolHealthTrackerShape {
     readonly nowMs?: number | undefined;
   }) => Effect.Effect<void>;
 
-  /** Clears `auth_broken` and model-unavailable marks after re-authentication or catalog refresh. */
+  /** Clears `auth_broken`, quota, and model-unavailable marks after re-auth, credit redemption, or catalog refresh. */
   readonly clearAuthBroken: (identityKey: string) => Effect.Effect<void>;
+  readonly clearQuotaMarks: (identityKey: string) => Effect.Effect<void>;
   readonly clearUnavailableModels: (identityKey: string) => Effect.Effect<void>;
 
   /** Checks whether `threadId` already performed a voluntary move in `epochKey`. */
@@ -209,6 +211,37 @@ export interface PoolHealthTrackerShape {
 export class PoolHealthTracker extends Context.Service<PoolHealthTracker, PoolHealthTrackerShape>()(
   "onicode/provider/PoolHealthTracker",
 ) {}
+
+function effectiveMarkEpoch(record: PoolHealthMarkRecord | undefined, nowMs: number): number {
+  if (record === undefined) return 0;
+  if (
+    record.state === "closed" &&
+    record.kind !== "quota_hard" &&
+    record.kind !== "auth_broken" &&
+    record.untilMs !== null &&
+    record.untilMs <= nowMs
+  ) {
+    return record.epoch + 1;
+  }
+  return record.epoch;
+}
+
+function compositeEpoch(
+  marks: ReadonlyMap<string, PoolHealthMarkRecord>,
+  identityKey: string,
+  scope: string,
+  nowMs: number,
+): number {
+  const legacyAuth = scope !== "*" ? marks.get(markKey(identityKey, "*")) : undefined;
+  const legacyAuthEpoch = legacyAuth?.kind === "auth_broken" ? legacyAuth.epoch : 0;
+  return (
+    effectiveMarkEpoch(marks.get(markKey(identityKey, scope)), nowMs) +
+    effectiveMarkEpoch(marks.get(markKey(identityKey, SCOPE_AUTH)), nowMs) +
+    legacyAuthEpoch +
+    effectiveMarkEpoch(marks.get(markKey(identityKey, SCOPE_CIRCUIT)), nowMs) +
+    effectiveMarkEpoch(marks.get(markKey(identityKey, SCOPE_CRASH)), nowMs)
+  );
+}
 
 function markKey(identityKey: string, scope: string): string {
   return `${identityKey}\u0000${scope}`;
@@ -372,7 +405,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
       let effectiveState: ProviderPoolMemberHealthState = "open";
       let kind: ProviderPoolHealthMarkKind | undefined = scoped?.kind;
       let untilMs: number | null | undefined = scoped?.untilMs;
-      const epoch = scoped?.epoch ?? 0;
+      const epoch = compositeEpoch(marks, identityKey, scope, nowMs);
 
       if (scoped !== undefined) {
         if (scoped.state === "closed") {
@@ -388,6 +421,11 @@ const makePoolHealthTracker = Effect.gen(function* () {
         }
       }
 
+      const quotaClosed =
+        effectiveState === "closed" &&
+        (scoped?.kind === "quota_hard" || scoped?.kind === "quota_soft");
+      const scopedQuotaUntilMs = quotaClosed ? (scoped?.untilMs ?? null) : null;
+
       if (authBroken) {
         effectiveState = "closed";
         kind = "auth_broken";
@@ -396,7 +434,10 @@ const makePoolHealthTracker = Effect.gen(function* () {
         const dominant = activeCrash ?? activeCircuit!;
         effectiveState = "closed";
         kind = dominant.kind;
-        untilMs = dominant.untilMs;
+        untilMs =
+          dominant.untilMs !== null && scopedQuotaUntilMs !== null
+            ? Math.max(dominant.untilMs, scopedQuotaUntilMs)
+            : (scopedQuotaUntilMs ?? dominant.untilMs);
       }
 
       const rawCanary = canaries.get(markKey(identityKey, scope));
@@ -417,6 +458,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
         ...(effectiveMaxConcurrentRuns === undefined ? {} : { effectiveMaxConcurrentRuns }),
         ...(authBroken ? { authBroken: true } : {}),
         ...(circuitOpen ? { circuitOpen: true } : {}),
+        ...(quotaClosed ? { quotaClosed: true } : {}),
         ...(missingModels && missingModels.size > 0 ? { unavailableModels: missingModels } : {}),
       });
     }
@@ -461,8 +503,8 @@ const makePoolHealthTracker = Effect.gen(function* () {
   });
 
   const getEpoch: PoolHealthTrackerShape["getEpoch"] = (identityKey, scope) =>
-    Ref.get(marksRef).pipe(
-      Effect.map((marks) => marks.get(markKey(identityKey, scope))?.epoch ?? 0),
+    Effect.all([Clock.currentTimeMillis, Ref.get(marksRef)]).pipe(
+      Effect.map(([nowMs, marks]) => compositeEpoch(marks, identityKey, scope, nowMs)),
     );
 
   const recordFailure: PoolHealthTrackerShape["recordFailure"] = Effect.fn(
@@ -571,7 +613,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
           markedAtMs: inWindow ? prev.markedAtMs : nowMs,
           untilMs: openCircuit ? nowMs + openMs : null,
           strikes,
-          epoch: prev?.epoch ?? 0,
+          epoch: effectiveMarkEpoch(prev, nowMs),
           lastProbeStartedAtMs: prev?.lastProbeStartedAtMs ?? null,
           updatedAtMs: nowMs,
         };
@@ -606,12 +648,10 @@ const makePoolHealthTracker = Effect.gen(function* () {
           : null;
       const mark = yield* Ref.modify(marksRef, (current) => {
         const prev = current.get(key);
-        const burstCoalesced =
-          prev !== undefined &&
-          prev.kind === "quota_hard" &&
-          prev.state === "closed" &&
-          nowMs - prev.updatedAtMs <= BURST_COALESCE_MS;
-        const strikes = burstCoalesced
+        // Parallel threads hitting an already-closed refusal share the same outage; only a refusal
+        // after reopening or failing a canary counts as a repeat strike.
+        const alreadyClosedQuota = prev?.kind === "quota_hard" && prev.state === "closed";
+        const strikes = alreadyClosedQuota
           ? prev.strikes
           : prev?.kind === "quota_hard"
             ? prev.strikes + 1
@@ -625,10 +665,10 @@ const makePoolHealthTracker = Effect.gen(function* () {
           scope: input.scope,
           state: "closed",
           kind: "quota_hard",
-          markedAtMs: nowMs,
-          untilMs: fallbackUntil,
+          markedAtMs: alreadyClosedQuota ? prev.markedAtMs : nowMs,
+          untilMs: alreadyClosedQuota ? Math.max(prev.untilMs ?? 0, fallbackUntil) : fallbackUntil,
           strikes,
-          epoch: prev?.epoch ?? 0,
+          epoch: effectiveMarkEpoch(prev, nowMs),
           lastProbeStartedAtMs: prev?.lastProbeStartedAtMs ?? null,
           updatedAtMs: nowMs,
         };
@@ -692,7 +732,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
           (prev.kind === "throttle" || prev.kind === "quota_soft") &&
           nowMs - prev.markedAtMs <= THROTTLE_STRIKE_WINDOW_MS;
         const strikes = burstCoalesced ? prev.strikes : inWindow ? prev.strikes + 1 : 1;
-        const shouldEscalate = strikes >= 2 && activeRuns <= 1;
+        const shouldEscalate = (strikes >= 2 && activeRuns <= 1) || strikes >= 3;
         const nextRecord: PoolHealthMarkRecord = {
           identityKey: input.identityKey,
           scope: input.scope,
@@ -701,7 +741,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
           markedAtMs: inWindow ? prev.markedAtMs : nowMs,
           untilMs: shouldEscalate ? nowMs + QUOTA_SOFT_DURATION_MS : nowMs + AIMD_BACKOFF_MS,
           strikes,
-          epoch: prev?.epoch ?? 0,
+          epoch: effectiveMarkEpoch(prev, nowMs),
           lastProbeStartedAtMs: prev?.lastProbeStartedAtMs ?? null,
           updatedAtMs: nowMs,
         };
@@ -756,22 +796,39 @@ const makePoolHealthTracker = Effect.gen(function* () {
     const nowMs = providedNow ?? (yield* Clock.currentTimeMillis);
     const key = markKey(identityKey, scope);
 
-    // Compute binding used% and shortest-horizon active reset from the fresh reading.
-    // Using the MINIMUM active reset prevents a 7-day resetsAt from falsely rolling over a 5h block!
-    let maxUsed = 0;
+    // Compute binding used%, shortest-horizon active reset, and latest exhausted reset from the
+    // fresh reading. Using the MINIMUM active reset for rollover prevents a 7d resetsAt from
+    // falsely clearing a 5h block, while using the LATEST exhausted reset ensures a 99.x% weekly
+    // cap isn't masked by a shorter non-exhausted 5h reset.
     let allClearBelow90 = windows.length > 0;
     let anyAtOrAbove98 = false;
+    let anyExhausted = false;
     let earliestActiveResetMs: number | null = null;
+    let latestExhaustedResetMs: number | null = null;
+    let latestNearExhaustedResetMs: number | null = null;
     for (const window of windows) {
       const resetMs = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
       const expired = Number.isFinite(resetMs) && resetMs <= nowMs;
       const used = expired ? 0 : window.usedPercent;
-      if (used > maxUsed) maxUsed = used;
+      const windowExhausted = isUsageWindowExhaustedPercent(used);
       if (used > REFUTATION_CLEAN_USED_PCT) allClearBelow90 = false;
       if (used >= REFUTATION_EXHAUSTED_USED_PCT) anyAtOrAbove98 = true;
+      if (windowExhausted) anyExhausted = true;
       if (!expired && Number.isFinite(resetMs)) {
         if (earliestActiveResetMs === null || resetMs < earliestActiveResetMs) {
           earliestActiveResetMs = resetMs;
+        }
+        if (
+          windowExhausted &&
+          (latestExhaustedResetMs === null || resetMs > latestExhaustedResetMs)
+        ) {
+          latestExhaustedResetMs = resetMs;
+        }
+        if (
+          used >= REFUTATION_EXHAUSTED_USED_PCT &&
+          (latestNearExhaustedResetMs === null || resetMs > latestNearExhaustedResetMs)
+        ) {
+          latestNearExhaustedResetMs = resetMs;
         }
       }
     }
@@ -820,24 +877,48 @@ const makePoolHealthTracker = Effect.gen(function* () {
       }
 
       if (prev.kind === "quota_hard") {
-        // Confirmed quota refusal is cleared ONLY when:
-        // - state is `unproven` and a fresher probe shows all windows < 100%, OR
-        // - a fresher probe proves the shortest active window rolled past `prev.untilMs` (or
-        //   `nowMs >= prev.untilMs`) AND all windows are < 100% (never letting a 7d reset clear a 5h block!).
-        const rolledOver =
+        // Historical cleared `quota_hard` rows stay open; periodic usage polls never resurrect them.
+        if (prev.state === "open") {
+          return [null, current] as const;
+        }
+        // If a fresh post-refusal probe confirms a window is still exhausted with a future reset
+        // (e.g. a 99.8% weekly cap behind a shorter 5h/fallback deadline), keep or re-close the
+        // mark until the latest exhausted reset instead of wasting a canary or clearing early.
+        if (
+          anyExhausted &&
+          latestExhaustedResetMs !== null &&
+          latestExhaustedResetMs > nowMs &&
+          (prev.state === "unproven" ||
+            prev.untilMs === null ||
+            latestExhaustedResetMs > prev.untilMs)
+        ) {
+          const nextRecord: PoolHealthMarkRecord = {
+            ...prev,
+            state: "closed",
+            untilMs: Math.max(prev.untilMs ?? 0, latestExhaustedResetMs),
+            lastProbeStartedAtMs: probeStartedAtMs,
+            updatedAtMs: nowMs,
+          };
+          const next = new Map(current);
+          next.set(key, nextRecord);
+          return [nextRecord, next] as const;
+        }
+        // Clear `quota_hard` only after `prev.untilMs` on non-exhausted windows for Strike 1,
+        // keeping `strikes` intact until `recordFirstOutput` proves a real turn succeeded.
+        const confirmedPastReset =
           prev.untilMs !== null &&
-          maxUsed < 100 &&
-          (nowMs >= prev.untilMs ||
-            (earliestActiveResetMs !== null && earliestActiveResetMs > prev.untilMs + 1_000));
-        const unprovenConfirmedOpen = prev.state === "unproven" && maxUsed < 100;
-        if (!rolledOver && !unprovenConfirmedOpen) {
+          nowMs >= prev.untilMs &&
+          prev.strikes <= 1 &&
+          windows.length > 0 &&
+          !anyExhausted;
+        if (!confirmedPastReset) {
           return [null, current] as const;
         }
         const nextRecord: PoolHealthMarkRecord = {
           ...prev,
           state: "open",
           untilMs: null,
-          strikes: 0,
+          strikes: prev.strikes,
           epoch: prev.epoch + 1,
           lastProbeStartedAtMs: probeStartedAtMs,
           updatedAtMs: nowMs,
@@ -848,13 +929,22 @@ const makePoolHealthTracker = Effect.gen(function* () {
       }
 
       if (prev.kind === "throttle" || prev.kind === "quota_soft") {
+        if (prev.state === "open" && prev.strikes === 0) {
+          return [null, current] as const;
+        }
+        const expiredOrStale =
+          (prev.untilMs !== null && nowMs >= prev.untilMs) ||
+          (prev.kind === "throttle" && nowMs - prev.markedAtMs > THROTTLE_STRIKE_WINDOW_MS);
         if (allClearBelow90) {
           const nextRecord: PoolHealthMarkRecord = {
             ...prev,
             state: "open",
             untilMs: null,
             strikes: 0,
-            epoch: prev.state === "closed" ? prev.epoch + 1 : prev.epoch,
+            epoch:
+              prev.state === "closed"
+                ? Math.max(prev.epoch + 1, effectiveMarkEpoch(prev, nowMs))
+                : prev.epoch,
             lastProbeStartedAtMs: probeStartedAtMs,
             updatedAtMs: nowMs,
           };
@@ -862,12 +952,17 @@ const makePoolHealthTracker = Effect.gen(function* () {
           next.set(key, nextRecord);
           return [nextRecord, next] as const;
         }
-        if (anyAtOrAbove98) {
+        if (!expiredOrStale && (anyAtOrAbove98 || anyExhausted)) {
           const nextRecord: PoolHealthMarkRecord = {
             ...prev,
             state: "closed",
             kind: "quota_hard",
-            untilMs: earliestActiveResetMs ?? nowMs + QUOTA_SOFT_DURATION_MS,
+            untilMs:
+              latestExhaustedResetMs ??
+              latestNearExhaustedResetMs ??
+              earliestActiveResetMs ??
+              nowMs + QUOTA_SOFT_DURATION_MS,
+            epoch: effectiveMarkEpoch(prev, nowMs),
             lastProbeStartedAtMs: probeStartedAtMs,
             updatedAtMs: nowMs,
           };
@@ -881,13 +976,15 @@ const makePoolHealthTracker = Effect.gen(function* () {
     });
 
     if (updated === null) return false;
-    if (updated.state === "open") {
-      yield* Ref.update(aimdRef, (current) => {
-        if (!current.has(key)) return current;
-        const next = new Map(current);
-        next.delete(key);
-        return next;
-      });
+    if (updated.state === "open" || updated.state === "closed") {
+      if (updated.state === "open") {
+        yield* Ref.update(aimdRef, (current) => {
+          if (!current.has(key)) return current;
+          const next = new Map(current);
+          next.delete(key);
+          return next;
+        });
+      }
       yield* Ref.update(canariesRef, (current) => {
         if (!current.has(key)) return current;
         const next = new Map(current);
@@ -1045,40 +1142,76 @@ const makePoolHealthTracker = Effect.gen(function* () {
       return false;
     }
 
-    const updated = yield* Ref.modify(marksRef, (current) => {
-      const prev = current.get(key);
-      // ONLY transition `unproven -> open`! A concurrent earlier run finishing on a `closed`
-      // `quota_hard` account must NEVER wipe the quota block and reopen the account.
-      if (prev === undefined || prev.state !== "unproven") {
-        return [null, current] as const;
-      }
-      if (token === undefined && runStartedAtMs !== undefined && runStartedAtMs < prev.markedAtMs) {
-        return [null, current] as const;
-      }
-      const nextRecord: PoolHealthMarkRecord = {
-        ...prev,
-        state: "open",
-        untilMs: null,
-        strikes: 0,
-        epoch: prev.epoch + 1,
-        updatedAtMs: nowMs,
-      };
-      const next = new Map(current);
-      next.set(key, nextRecord);
-      return [nextRecord, next] as const;
-    });
+    const { updated, reopenedFromUnproven } = yield* Ref.modify(
+      marksRef,
+      (
+        current,
+      ): readonly [
+        {
+          readonly updated: PoolHealthMarkRecord | null;
+          readonly reopenedFromUnproven: boolean;
+        },
+        ReadonlyMap<string, PoolHealthMarkRecord>,
+      ] => {
+        const prev = current.get(key);
+        if (prev === undefined) {
+          return [{ updated: null, reopenedFromUnproven: false }, current] as const;
+        }
+        if (
+          token === undefined &&
+          runStartedAtMs !== undefined &&
+          runStartedAtMs < prev.markedAtMs
+        ) {
+          return [{ updated: null, reopenedFromUnproven: false }, current] as const;
+        }
+        // Once a real post-probe turn succeeds on an open `quota_hard` or `throttle` mark, reset strikes.
+        if (prev.state === "open") {
+          if ((prev.kind !== "quota_hard" && prev.kind !== "throttle") || prev.strikes === 0) {
+            return [{ updated: null, reopenedFromUnproven: false }, current] as const;
+          }
+          const nextRecord: PoolHealthMarkRecord = {
+            ...prev,
+            strikes: 0,
+            updatedAtMs: nowMs,
+          };
+          const next = new Map(current);
+          next.set(key, nextRecord);
+          return [{ updated: nextRecord, reopenedFromUnproven: false }, next] as const;
+        }
+        // ONLY transition `unproven -> open`! A concurrent earlier run finishing on a `closed`
+        // `quota_hard` account must NEVER wipe the quota block and reopen the account.
+        if (prev.state !== "unproven") {
+          return [{ updated: null, reopenedFromUnproven: false }, current] as const;
+        }
+        const nextRecord: PoolHealthMarkRecord = {
+          ...prev,
+          state: "open",
+          untilMs: null,
+          strikes: 0,
+          epoch: prev.epoch + 1,
+          updatedAtMs: nowMs,
+        };
+        const next = new Map(current);
+        next.set(key, nextRecord);
+        return [{ updated: nextRecord, reopenedFromUnproven: true }, next] as const;
+      },
+    );
     if (updated === null) return false;
-    yield* Ref.update(canariesRef, (current) => {
-      const existing = current.get(key);
-      if (existing === undefined) return current;
-      if (token !== undefined && existing.token !== token) return current;
-      const next = new Map(current);
-      next.delete(key);
-      return next;
-    });
+    if (reopenedFromUnproven) {
+      yield* Ref.update(canariesRef, (current) => {
+        const existing = current.get(key);
+        if (existing === undefined) return current;
+        if (token !== undefined && existing.token !== token) return current;
+        const next = new Map(current);
+        next.delete(key);
+        return next;
+      });
+    }
     yield* persistMark(updated);
-    yield* notifyChange();
-    return true;
+    if (reopenedFromUnproven) {
+      yield* notifyChange();
+    }
+    return reopenedFromUnproven;
   });
 
   const failCanary: PoolHealthTrackerShape["failCanary"] = Effect.fn(
@@ -1159,6 +1292,63 @@ const makePoolHealthTracker = Effect.gen(function* () {
     }
   });
 
+  const clearQuotaMarks: PoolHealthTrackerShape["clearQuotaMarks"] = Effect.fn(
+    "PoolHealthTracker.clearQuotaMarks",
+  )(function* (identityKey) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const updatedRecords: Array<PoolHealthMarkRecord> = [];
+    const clearedKeys: Array<string> = [];
+    yield* Ref.update(marksRef, (current) => {
+      let next: Map<string, PoolHealthMarkRecord> | null = null;
+      for (const [key, prev] of current) {
+        if (prev.identityKey !== identityKey) continue;
+        if (prev.kind !== "quota_hard" && prev.kind !== "quota_soft" && prev.kind !== "throttle") {
+          continue;
+        }
+        if (prev.state === "open" && prev.strikes === 0) continue;
+        next ??= new Map(current);
+        const nextRecord: PoolHealthMarkRecord = {
+          ...prev,
+          state: "open",
+          untilMs: null,
+          strikes: 0,
+          epoch: prev.state === "open" ? prev.epoch : prev.epoch + 1,
+          updatedAtMs: nowMs,
+        };
+        next.set(key, nextRecord);
+        updatedRecords.push(nextRecord);
+        clearedKeys.push(key);
+      }
+      return next ?? current;
+    });
+    if (clearedKeys.length > 0) {
+      yield* Ref.update(canariesRef, (current) => {
+        let next: Map<string, InFlightCanary> | null = null;
+        for (const key of clearedKeys) {
+          if (!current.has(key)) continue;
+          next ??= new Map(current);
+          next.delete(key);
+        }
+        return next ?? current;
+      });
+      yield* Ref.update(aimdRef, (current) => {
+        let next: Map<string, AimdLimit> | null = null;
+        for (const key of clearedKeys) {
+          if (!current.has(key)) continue;
+          next ??= new Map(current);
+          next.delete(key);
+        }
+        return next ?? current;
+      });
+    }
+    for (const record of updatedRecords) {
+      yield* persistMark(record);
+    }
+    if (updatedRecords.length > 0) {
+      yield* notifyChange();
+    }
+  });
+
   const clearUnavailableModels: PoolHealthTrackerShape["clearUnavailableModels"] = (identityKey) =>
     Ref.update(unavailableModelsRef, (current) => {
       if (!current.has(identityKey)) return current;
@@ -1223,6 +1413,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
     recordFirstOutput,
     failCanary,
     clearAuthBroken,
+    clearQuotaMarks,
     clearUnavailableModels,
     hasThreadMovedInEpoch,
     recordThreadVoluntaryMove,

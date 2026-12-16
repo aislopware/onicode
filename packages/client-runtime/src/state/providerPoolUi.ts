@@ -12,11 +12,13 @@ import {
   applyProviderPoolMutation,
   computeProviderIdentityHash,
   hasResolvedAccountIdentity,
+  isProjectedClosedMarkActive,
   providerAccountIdentityKey,
   providerHeadroom,
   type ResolvedProviderPool,
   type ResolvedProviderPoolMember,
 } from "@onicode/shared/providerPools";
+import { isUsageWindowExhaustedPercent } from "@onicode/shared/usageLimits";
 
 export interface PendingPoolMutation {
   readonly clientOpId: string;
@@ -134,14 +136,12 @@ function windowRemaining(window: ServerProviderUsageWindow, nowMs: number): numb
       return 100;
     }
   }
+  if (isUsageWindowExhaustedPercent(window.usedPercent)) return 0;
   return clampPercent(100 - window.usedPercent);
 }
 
 function isClosedMarkActiveAt(mark: ProviderPoolHealthMarkSummary, nowMs: number): boolean {
-  if (mark.state !== "closed") return false;
-  if (mark.kind === "auth_broken" || mark.until === undefined) return true;
-  const untilMs = Date.parse(mark.until);
-  return !Number.isFinite(untilMs) || untilMs > nowMs;
+  return isProjectedClosedMarkActive(mark, nowMs);
 }
 
 /**
@@ -300,15 +300,18 @@ export function resolveMemberHealthStatus(
 
   if (isExhausted) {
     const markMs = primaryMark?.until ? Date.parse(primaryMark.until) : NaN;
-    const headroomMs = headroom.resetsAt ? Date.parse(headroom.resetsAt) : NaN;
+    const headroomResetIso = headroom.exhausted ? (headroom.unblocksAt ?? headroom.resetsAt) : null;
+    const headroomMs = headroomResetIso ? Date.parse(headroomResetIso) : NaN;
+    const validMarkMs = Number.isFinite(markMs) && markMs > nowMs ? markMs : null;
+    const validHeadroomMs = Number.isFinite(headroomMs) && headroomMs > nowMs ? headroomMs : null;
     let resetsAtMs: number | null = null;
     let resetsAtIso: string | null = null;
-    if (Number.isFinite(markMs) && markMs > nowMs) {
-      resetsAtMs = markMs;
+    if (validMarkMs !== null && (validHeadroomMs === null || validMarkMs >= validHeadroomMs)) {
+      resetsAtMs = validMarkMs;
       resetsAtIso = primaryMark?.until ?? null;
-    } else if (Number.isFinite(headroomMs) && headroomMs > nowMs) {
-      resetsAtMs = headroomMs;
-      resetsAtIso = headroom.resetsAt;
+    } else if (validHeadroomMs !== null) {
+      resetsAtMs = validHeadroomMs;
+      resetsAtIso = headroomResetIso;
     }
     const deltaMs = resetsAtMs !== null ? resetsAtMs - nowMs : null;
     const isWeekly = deltaMs !== null && deltaMs > TWENTY_FOUR_HOURS_MS;

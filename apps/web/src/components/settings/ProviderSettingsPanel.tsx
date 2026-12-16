@@ -22,6 +22,8 @@ import {
   defaultInstanceIdForDriver,
   type EnvironmentId,
   type AcpRegistryUrlAuthAction,
+  isManagedSettingPath,
+  isUnconfiguredDefaultInstanceEnabled,
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   type ProjectId,
@@ -1020,6 +1022,10 @@ export function EnvironmentProviderSettings({
         explicitInstance={row.explicitInstance}
         isDefault={row.isDefault}
         isDirty={row.isDirty === true}
+        isManagedInstanceLocked={isManagedSettingPath(
+          managedPolicy,
+          `providerInstances.${row.instanceId}`,
+        )}
         mode={mode}
         selected={mode === "list" && selectedRow?.instanceId === row.instanceId}
         readOnly={readOnly}
@@ -1353,6 +1359,7 @@ function ProviderInstanceRow({
   explicitInstance,
   isDefault,
   isDirty,
+  isManagedInstanceLocked,
   mode,
   selected,
   readOnly,
@@ -1374,6 +1381,7 @@ function ProviderInstanceRow({
   readonly explicitInstance: ProviderInstanceConfig | undefined;
   readonly isDefault: boolean;
   readonly isDirty: boolean;
+  readonly isManagedInstanceLocked: boolean;
   readonly mode: "list" | "editor";
   readonly selected: boolean;
   readonly readOnly: boolean;
@@ -1429,6 +1437,9 @@ function ProviderInstanceRow({
     Boolean(liveProvider.compatibilityAdvisory?.message) &&
     Boolean(recommendedVersion) &&
     liveProvider.versionAdvisory?.canInstallVersion === true;
+  const isPermanentDefault = isDefault && isUnconfiguredDefaultInstanceEnabled(instanceId);
+  const canDelete =
+    !isPermanentDefault && explicitInstance !== undefined && !isManagedInstanceLocked;
 
   return (
     <ProviderInstanceCard
@@ -1531,12 +1542,12 @@ function ProviderInstanceRow({
       }
       onUpdate={(next) => actions.updateInstance(instanceId, instance, next)}
       onDelete={
-        mode === "editor" && !isDefault
+        mode === "editor" && canDelete
           ? () => actions.deleteInstance(instanceId, instance)
           : undefined
       }
       headerAction={
-        mode === "editor" && isDefault && isDirty ? (
+        mode === "editor" && isPermanentDefault && isDirty ? (
           <SettingResetButton
             ariaLabel={gt`Reset ${{ provider: resetLabel }} provider settings to default`}
             onClick={() => actions.resetDefaultInstance(driver)}

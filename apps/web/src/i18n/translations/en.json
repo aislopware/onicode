@@ -504,6 +504,7 @@
   "04ea50285b00dcdd": "Overview",
   "04f0afcb696860e0": "Reset proactive panels to default",
   "04f54f84318fea01": "or, update manually using",
+  "0d5b3b39f92c04e4": "Remove provider",
   "0500a85e8c05868e": "Loading failure groups…",
   "05035d87854acd71": "Could not mark this ready for review",
   "050b22cc7940fd2c": "Resize PR Code files",
@@ -7315,6 +7316,7 @@
   "46cff07dcff340b3": "This archive has no readable entries.",
   "46d479d1b152442f": ["Saved ", ["server"]],
   "46d65943e4f39c17": ["Enable ", ["provider"]],
+  "5dd92e994b21313c": ["Remove instance ", ["instanceId"]],
   "46db66aa80b96c4f": [
     [
       "count",
@@ -24199,7 +24201,6 @@
   "edd2ca03885c8c63": "The path is a directory or special file, not a regular file.",
   "edd5611a96a67013": "Dismissed",
   "ede60430012b40b4": ["CPU peak ", ["percent"], "%"],
-  "edf15df3ca3a5494": ["Delete instance ", ["instanceId"]],
   "edf6969e56e3b571": "Failed to disconnect.",
   "edfb4e1dda239c75": [
     "This session can view ",

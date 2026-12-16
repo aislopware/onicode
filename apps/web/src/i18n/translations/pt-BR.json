@@ -498,6 +498,7 @@
   "04ea50285b00dcdd": "Visão geral",
   "04f0afcb696860e0": "Redefinir os painéis proativos para o padrão",
   "04f54f84318fea01": "ou atualize manualmente usando",
+  "0d5b3b39f92c04e4": "Remover provedor",
   "0500a85e8c05868e": "Carregando grupos de falhas…",
   "05035d87854acd71": "Não foi possível marcar como pronto para revisão",
   "050b22cc7940fd2c": "Redimensionar arquivos de Código do PR",
@@ -7383,6 +7384,7 @@
   "46cff07dcff340b3": "Este arquivo compactado não tem entradas legíveis.",
   "46d479d1b152442f": [["server"], " salvo"],
   "46d65943e4f39c17": ["Ativar ", ["provider"]],
+  "5dd92e994b21313c": ["Remover instância ", ["instanceId"]],
   "46db66aa80b96c4f": [
     [
       "count",
@@ -24496,7 +24498,6 @@
   "edd2ca03885c8c63": "O caminho é um diretório ou arquivo especial, não um arquivo comum.",
   "edd5611a96a67013": "Dispensado",
   "ede60430012b40b4": ["Pico de CPU ", ["percent"], "%"],
-  "edf15df3ca3a5494": ["Excluir a instância ", ["instanceId"]],
   "edf6969e56e3b571": "Falha ao desconectar.",
   "edfb4e1dda239c75": [
     "Esta sessão pode ver os provedores de ",

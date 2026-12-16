@@ -427,7 +427,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
     await using _screen = await render(panel({ targetInstanceId: instanceId }));
 
     await expect
-      .element(page.getByRole("button", { name: `Delete instance ${instanceId}` }))
+      .element(page.getByRole("button", { name: `Remove instance ${instanceId}` }))
       .toBeVisible();
   });
 
@@ -440,7 +440,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
       },
     };
     await using _screen = await render(panel({ targetInstanceId: customId }));
-    const remove = page.getByRole("button", { name: `Delete instance ${customId}` });
+    const remove = page.getByRole("button", { name: `Remove instance ${customId}` });
     await userEvent.click(remove);
 
     expect(state.mutateProviderInstance).not.toHaveBeenCalled();
@@ -454,6 +454,49 @@ describe("EnvironmentProviderSettings instance removal", () => {
         instanceId: customId,
       }),
     );
+  });
+
+  it("offers delete for an added opt-in default-slot provider like Antigravity while keeping Reset for built-in Codex", async () => {
+    await setup();
+    const antigravityId = ProviderInstanceId.make("antigravity");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [antigravityId]: {
+          driver: ProviderDriverKind.make("antigravity"),
+          enabled: true,
+          displayName: "Antigravity nguyennamagy@",
+        },
+        [codexId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          displayName: "Codex Custom",
+        },
+      },
+    };
+    await using _screen = await render(panel({ targetInstanceId: antigravityId }));
+
+    const removeAntigravity = page.getByRole("button", {
+      name: `Remove instance ${antigravityId}`,
+    });
+    await expect.element(removeAntigravity).toBeVisible();
+    state.confirm.mockResolvedValue(true);
+    await userEvent.click(removeAntigravity);
+    await vi.waitFor(() =>
+      expect(state.mutateProviderInstance).toHaveBeenCalledWith({
+        operation: "remove",
+        instanceId: antigravityId,
+      }),
+    );
+
+    // Built-in Codex remains non-deletable and shows Reset instead.
+    await userEvent.click(page.getByRole("button", { name: "Select Codex Custom" }));
+    expect(
+      page.getByRole("button", { name: `Remove instance ${codexId}` }).elements(),
+    ).toHaveLength(0);
+    await expect
+      .element(page.getByRole("button", { name: "Reset Codex provider settings to default" }))
+      .toBeVisible();
   });
   it("lets a provider manager without settings access turn on automatic CLI updates", async () => {
     await setup();

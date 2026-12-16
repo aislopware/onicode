@@ -26,6 +26,7 @@ import type {
   ThreadId,
 } from "@onicode/contracts";
 import {
+  derivePoolHealthViewFromProvider,
   findPoolForInstance,
   isProviderEligibleForAutoPool,
   poolMeterScopeForModel,
@@ -1173,26 +1174,19 @@ function ThreadSettingsOptionsItem(props: {
                     member.provider,
                     modelSlug,
                   );
-                  const marks = member.provider.poolHealth ?? [];
+                  const health = derivePoolHealthViewFromProvider(
+                    member.provider,
+                    expectedScope,
+                    nowMs,
+                  );
                   const authBroken =
-                    marks.some((mark) => mark.kind === "auth_broken" && mark.state === "closed") ||
+                    health?.authBroken === true ||
                     member.provider.auth.status === "unauthenticated";
-                  const quotaClosed = marks.some(
-                    (mark) =>
-                      mark.state === "closed" &&
-                      (mark.kind === "quota_hard" || mark.kind === "quota_soft") &&
-                      (mark.until === undefined || Date.parse(mark.until) > nowMs) &&
-                      (mark.scope === "*" ||
-                        expectedScope === null ||
-                        mark.scope === expectedScope),
-                  );
-                  const checkingReset = marks.some(
-                    (mark) =>
-                      mark.state === "unproven" &&
-                      (mark.scope === "*" ||
-                        expectedScope === null ||
-                        mark.scope === expectedScope),
-                  );
+                  const quotaClosed =
+                    health?.quotaClosed === true ||
+                    (health?.state === "closed" &&
+                      (health.kind === "quota_hard" || health.kind === "quota_soft"));
+                  const checkingReset = health?.state === "unproven";
                   const tierLabel =
                     member.tier === "burn_first"
                       ? gt`Burn First`

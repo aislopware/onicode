@@ -1,5 +1,8 @@
 import type { ProviderInstanceId } from "@onicode/contracts";
-import { poolMeterScopeForModel } from "@onicode/shared/providerPools";
+import {
+  derivePoolHealthViewFromProvider,
+  poolMeterScopeForModel,
+} from "@onicode/shared/providerPools";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { CheckIcon, ChevronDownIcon, PauseIcon, Settings2Icon, ShieldIcon, ZapIcon } from "~/icons";
@@ -141,15 +144,14 @@ export function ModelPickerAccountAccordion(props: {
               entry.snapshot,
               props.highlightedModelSlug,
             );
-            const marks = entry.snapshot.poolHealth ?? [];
-            const authBroken =
-              marks.some((mark) => mark.kind === "auth_broken" && mark.state === "closed") ||
-              entry.snapshot.auth.status === "unauthenticated";
-            const checkingReset = marks.some(
-              (mark) =>
-                mark.state === "unproven" &&
-                (mark.scope === "*" || expectedScope === null || mark.scope === expectedScope),
+            const health = derivePoolHealthViewFromProvider(
+              entry.snapshot,
+              expectedScope,
+              props.nowMs,
             );
+            const authBroken =
+              health?.authBroken === true || entry.snapshot.auth.status === "unauthenticated";
+            const checkingReset = health?.state === "unproven";
 
             return (
               <button

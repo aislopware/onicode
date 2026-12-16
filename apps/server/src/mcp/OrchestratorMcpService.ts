@@ -83,7 +83,11 @@ import {
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@onicode/shared/model";
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@onicode/shared/orchestrationV2ThreadError";
-import { providerHeadroom, resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
+import {
+  derivePoolHealthViewFromProvider,
+  providerHeadroom,
+  resolveEffectiveProviderPools,
+} from "@onicode/shared/providerPools";
 import { exhaustedUsageWindow } from "@onicode/shared/usageLimits";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import { resolveModelFavoriteSlug } from "@onicode/shared/serverSettings";
@@ -3881,20 +3885,31 @@ const make = Effect.gen(function* () {
               pools: effectivePools.map((pool) => {
                 const members = pool.members.map((member) => {
                   const headroom = providerHeadroom(member.provider, now);
-                  const marks = member.provider.poolHealth ?? [];
-                  const healthState = marks.some(
-                    (mark) =>
-                      mark.state === "closed" &&
-                      (mark.kind === "auth_broken" ||
-                        mark.until === undefined ||
-                        Date.parse(mark.until) > now),
-                  )
-                    ? ("closed" as const)
-                    : marks.some((mark) => mark.state === "unproven")
-                      ? ("unproven" as const)
-                      : ("open" as const);
-                  const markReset = marks.find((mark) => mark.until !== undefined)?.until ?? null;
-                  const resetsAt = markReset ?? headroom.resetsAt;
+                  const health = derivePoolHealthViewFromProvider(member.provider, null, now);
+                  const healthState =
+                    health?.state === "closed"
+                      ? ("closed" as const)
+                      : health?.state === "unproven"
+                        ? ("unproven" as const)
+                        : ("open" as const);
+                  const exhaustedHeadroomReset = headroom.exhausted
+                    ? (headroom.unblocksAt ?? headroom.resetsAt)
+                    : null;
+                  const markMs =
+                    health?.untilMs != null && Number.isFinite(health.untilMs)
+                      ? health.untilMs
+                      : NaN;
+                  const exhaustedHeadroomMs = exhaustedHeadroomReset
+                    ? Date.parse(exhaustedHeadroomReset)
+                    : NaN;
+                  const resetsAt =
+                    Number.isFinite(markMs) && Number.isFinite(exhaustedHeadroomMs)
+                      ? markMs >= exhaustedHeadroomMs
+                        ? DateTime.formatIso(DateTime.makeUnsafe(markMs))
+                        : exhaustedHeadroomReset
+                      : Number.isFinite(markMs)
+                        ? DateTime.formatIso(DateTime.makeUnsafe(markMs))
+                        : (exhaustedHeadroomReset ?? headroom.resetsAt);
                   return {
                     providerInstanceId: member.instanceId,
                     displayName: member.provider.displayName ?? null,

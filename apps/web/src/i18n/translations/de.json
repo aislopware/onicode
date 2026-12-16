@@ -494,6 +494,7 @@
   "04ea50285b00dcdd": "Übersicht",
   "04f0afcb696860e0": "Proaktive Panels auf Standard zurücksetzen",
   "04f54f84318fea01": "oder manuell aktualisieren mit",
+  "0d5b3b39f92c04e4": "Anbieter entfernen",
   "0500a85e8c05868e": "Fehlergruppen werden geladen…",
   "05035d87854acd71": "Konnte nicht als bereit für Review markiert werden",
   "050b22cc7940fd2c": "Größe der PR-Code-Dateien ändern",
@@ -7386,6 +7387,7 @@
   "46cff07dcff340b3": "Dieses Archiv hat keine lesbaren Einträge.",
   "46d479d1b152442f": [["server"], " gespeichert"],
   "46d65943e4f39c17": [["provider"], " aktivieren"],
+  "5dd92e994b21313c": ["Instanz ", ["instanceId"], " entfernen"],
   "46db66aa80b96c4f": [
     [
       "count",
@@ -24521,7 +24523,6 @@
   "edd2ca03885c8c63": "Der Pfad ist ein Verzeichnis oder eine Spezialdatei, keine normale Datei.",
   "edd5611a96a67013": "Verworfen",
   "ede60430012b40b4": ["CPU-Spitze ", ["percent"], " %"],
-  "edf15df3ca3a5494": ["Instanz ", ["instanceId"], " löschen"],
   "edf6969e56e3b571": "Trennen fehlgeschlagen.",
   "edfb4e1dda239c75": [
     "Diese Sitzung kann die Anbieter von ",

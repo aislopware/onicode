@@ -19784,13 +19784,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (item): item is Extract<typeof item, { readonly type: "todo_list" }> =>
                 item.type === "todo_list",
             );
+            const isVerificationRequired =
+              failure?.code === "VALIDATION_REQUIRED" || failure?.verificationUrl !== undefined;
             const continuationText = target.sameAccountResume
               ? "Continue where you left off."
               : buildFailoverContinuationPrompt({
                   failedInstanceId: childControls.thread.modelSelection.instanceId,
                   reason:
                     failureSignal === "auth_broken"
-                      ? "authentication expired"
+                      ? isVerificationRequired
+                        ? "account verification required"
+                        : "authentication expired"
                       : failureSignal === "provider_5xx" || failureSignal === "spawn_crash"
                         ? "provider error"
                         : "usage limit reached",

@@ -12733,6 +12733,12 @@
     ["environment"],
     " vão parar. O histórico das threads é mantido."
   ],
+  "e6899affe854a0ef": [
+    "As configurações salvas serão removidas em ",
+    ["environment"],
+    ". O histórico das threads é mantido."
+  ],
+  "14dbf11403e8fa01": "Provedor excluído, mas os arquivos gerenciados permanecem.",
   "dee7577532a78229": "Trocar de conta",
   "06d3ece653f15dc6": "Documentação",
   "76a590ec14e574b9": "Não foi possível abrir a documentação do provedor.",

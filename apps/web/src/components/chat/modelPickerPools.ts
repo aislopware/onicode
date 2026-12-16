@@ -7,6 +7,7 @@ import type {
   ThreadAccountRouting,
 } from "@onicode/contracts";
 import {
+  derivePoolHealthViewFromProvider,
   isProviderEligibleForAutoPool,
   poolMeterScopeForModel,
   providerHeadroom,
@@ -204,12 +205,25 @@ export function resolveAutoPoolTargetInstanceId(input: {
   const eligibleIds = new Set(eligibleMembers.map((entry) => entry.instanceId));
   if (preserveCurrentWhenHealthy && eligibleIds.has(activeInstanceId)) {
     const activeEntry = eligibleMembers.find((entry) => entry.instanceId === activeInstanceId);
-    if (
-      activeEntry &&
-      (!model || providerSupportsModel(activeEntry.snapshot, model)) &&
-      !providerHeadroom(activeEntry.snapshot, nowMs, model).exhausted
-    ) {
-      return activeInstanceId;
+    if (activeEntry && (!model || providerSupportsModel(activeEntry.snapshot, model))) {
+      const activeScope = poolMeterScopeForModel(
+        activeEntry.snapshot.driver,
+        activeEntry.snapshot,
+        model,
+      );
+      const activeHealth = derivePoolHealthViewFromProvider(
+        activeEntry.snapshot,
+        activeScope,
+        nowMs,
+      );
+      const activeHealthy =
+        activeHealth?.state !== "closed" &&
+        activeHealth?.authBroken !== true &&
+        activeHealth?.circuitOpen !== true &&
+        !providerHeadroom(activeEntry.snapshot, nowMs, model).exhausted;
+      if (activeHealthy) {
+        return activeInstanceId;
+      }
     }
   }
   const ranked = rankPoolMembers({
@@ -306,16 +320,12 @@ export function accountStripHeadroom(input: {
     input.entry.snapshot,
     input.model,
   );
-  const marks = input.entry.snapshot.poolHealth ?? [];
-  const closedRefusal = marks.some(
-    (mark) =>
-      mark.state === "closed" &&
-      (mark.kind === "auth_broken" ||
-        ((mark.kind === "quota_hard" || mark.kind === "quota_soft") &&
-          (mark.until === undefined || Date.parse(mark.until) > input.nowMs) &&
-          (mark.scope === "*" || expectedScope === null || mark.scope === expectedScope))),
-  );
-  if (closedRefusal) {
+  const health = derivePoolHealthViewFromProvider(input.entry.snapshot, expectedScope, input.nowMs);
+  if (
+    health?.quotaClosed === true ||
+    (health?.state === "closed" &&
+      (health.authBroken || health.kind === "quota_hard" || health.kind === "quota_soft"))
+  ) {
     return { percent: 0, exhausted: true, stale: false };
   }
   const snapshot = providerHeadroom(input.entry.snapshot, input.nowMs, input.model);

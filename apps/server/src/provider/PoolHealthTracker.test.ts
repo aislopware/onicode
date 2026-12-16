@@ -460,4 +460,496 @@ describe("PoolHealthTracker", () => {
         ).toBe(false);
       }).pipe(Effect.provide(PoolHealthTrackerModule.layer)),
   );
+
+  it.effect(
+    "never clears quota_hard on near-100% weekly residuals and re-closes unproven marks to the latest exhausted reset",
+    () =>
+      Effect.gen(function* () {
+        const tracker = yield* PoolHealthTracker;
+        const t0 = Date.parse("2026-12-16T10:00:00.000Z");
+        const sessionResetMs = t0 + 60 * 60_000;
+        const weeklyResetMs = t0 + 2 * 24 * 60 * 60_000;
+        const id = "account:antigravity:residual@gmail.com";
+
+        // 1. Account hits quota_hard with shorter fallback deadline (1h) while weekly is at 99.6%.
+        yield* tracker.recordFailure({
+          identityKey: id,
+          scope: "gemini",
+          driver: AGY,
+          kind: "quota_hard",
+          resetAtMs: sessionResetMs,
+          nowMs: t0,
+        });
+        yield* tracker.transitionToUnproven({
+          identityKey: id,
+          scope: "gemini",
+          nowMs: sessionResetMs + 15_000,
+        });
+
+        // 2. Fresh probe after 5h rollover shows 5h=1% but weekly=99.6% (resets in 2d):
+        //    must NOT reopen to `open`; must re-close until the weekly reset!
+        const updated = yield* tracker.recordUsageObservation({
+          identityKey: id,
+          scope: "gemini",
+          probeStartedAtMs: sessionResetMs + 16_000,
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "Session",
+              usedPercent: 1,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(sessionResetMs + 5 * 60 * 60_000)),
+            },
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 99.6,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(weeklyResetMs)),
+            },
+          ],
+          nowMs: sessionResetMs + 20_000,
+        });
+        expect(updated).toBe(true);
+        const view = yield* tracker.getHealthViewForScope({
+          scope: "gemini",
+          driver: AGY,
+          nowMs: sessionResetMs + 21_000,
+        });
+        expect(view.get(id)?.state).toBe("closed");
+        expect(view.get(id)?.kind).toBe("quota_hard");
+        expect(view.get(id)?.untilMs).toBe(weeklyResetMs);
+
+        // 3. Escalating throttle/quota_soft on >=98% weekly uses the weekly reset, not the 1% 5h reset.
+        const id2 = "account:antigravity:escalate@gmail.com";
+        yield* tracker.recordFailure({
+          identityKey: id2,
+          scope: "gemini",
+          driver: AGY,
+          kind: "throttle",
+          activeRuns: 1,
+          nowMs: t0,
+        });
+        const escalated = yield* tracker.recordUsageObservation({
+          identityKey: id2,
+          scope: "gemini",
+          probeStartedAtMs: t0 + 1_000,
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "Session",
+              usedPercent: 2,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(sessionResetMs)),
+            },
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 99.6,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(weeklyResetMs)),
+            },
+          ],
+          nowMs: t0 + 2_000,
+        });
+        expect(escalated).toBe(true);
+        const escalatedView = yield* tracker.getHealthViewForScope({
+          scope: "gemini",
+          driver: AGY,
+          nowMs: t0 + 3_000,
+        });
+        expect(escalatedView.get(id2)?.state).toBe("closed");
+        expect(escalatedView.get(id2)?.kind).toBe("quota_hard");
+        expect(escalatedView.get(id2)?.untilMs).toBe(weeklyResetMs);
+      }).pipe(Effect.provide(PoolHealthTrackerModule.layer)),
+  );
+
+  it.effect(
+    "never clears quota_hard before untilMs or on repeat strikes via usage observation, escalates concurrent 429s on Strike 3, and classifies hard quota messages",
+    () =>
+      Effect.gen(function* () {
+        const tracker = yield* PoolHealthTracker;
+        const t0 = Date.parse("2026-12-16T10:37:00.000Z");
+        const id = "managed:claudeAgent:https://cc.example.com:team";
+
+        // 1. Account hits quota_hard without a resetAt (15m fallback) while pool usage reports 50%
+        //    with a 4h future resetsAt (> untilMs + 1s). Must stay closed until untilMs passes!
+        const rec = yield* tracker.recordFailure({
+          identityKey: id,
+          scope: "claude:opus",
+          driver: CLAUDE,
+          kind: "quota_hard",
+          nowMs: t0,
+        });
+        const untilMs = rec.mark.untilMs!;
+        const premature = yield* tracker.recordUsageObservation({
+          identityKey: id,
+          scope: "claude:opus",
+          probeStartedAtMs: t0 + 1_000,
+          windows: [
+            {
+              id: "five_hour",
+              kind: "session",
+              label: "Session",
+              usedPercent: 50,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(t0 + 4 * 60 * 60_000)),
+            },
+          ],
+          nowMs: t0 + 2_000,
+        });
+        expect(premature).toBe(false);
+        expect(
+          (yield* tracker.getHealthViewForScope({
+            scope: "claude:opus",
+            driver: CLAUDE,
+            nowMs: t0 + 3_000,
+          })).get(id)?.state,
+        ).toBe("closed");
+
+        // 2. After canary fails (strikes=2), even a post-untilMs usage probe showing 50% must NOT
+        //    reopen the account — only a real canary `recordFirstOutput` may flip it open!
+        yield* tracker.transitionToUnproven({
+          identityKey: id,
+          scope: "claude:opus",
+          nowMs: untilMs + 5_000,
+        });
+        expect(
+          yield* tracker.tryClaimCanary({
+            identityKey: id,
+            scope: "claude:opus",
+            token: "canary-fail-1",
+            nowMs: untilMs + 6_000,
+          }),
+        ).toBe(true);
+        yield* tracker.failCanary({
+          identityKey: id,
+          scope: "claude:opus",
+          token: "canary-fail-1",
+          nowMs: untilMs + 7_000,
+        });
+        const afterCanaryBackoffMs = untilMs + 7_000 + 65_000;
+        yield* tracker.transitionToUnproven({
+          identityKey: id,
+          scope: "claude:opus",
+          nowMs: afterCanaryBackoffMs,
+        });
+        const probeAfterRepeat = yield* tracker.recordUsageObservation({
+          identityKey: id,
+          scope: "claude:opus",
+          probeStartedAtMs: afterCanaryBackoffMs + 1_000,
+          windows: [
+            {
+              id: "five_hour",
+              kind: "session",
+              label: "Session",
+              usedPercent: 50,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(t0 + 4 * 60 * 60_000)),
+            },
+          ],
+          nowMs: afterCanaryBackoffMs + 2_000,
+        });
+        expect(probeAfterRepeat).toBe(false);
+        expect(
+          (yield* tracker.getHealthViewForScope({
+            scope: "claude:opus",
+            driver: CLAUDE,
+            nowMs: afterCanaryBackoffMs + 3_000,
+          })).get(id)?.state,
+        ).toBe("unproven");
+
+        // 3. Repeated 429s with >1 concurrent active runs still escalate on Strike 3.
+        const id3 = "account:antigravity:concurrent429@gmail.com";
+        const s1 = yield* tracker.recordFailure({
+          identityKey: id3,
+          scope: "gemini",
+          driver: AGY,
+          kind: "throttle",
+          activeRuns: 3,
+          nowMs: t0,
+        });
+        const s2 = yield* tracker.recordFailure({
+          identityKey: id3,
+          scope: "gemini",
+          driver: AGY,
+          kind: "throttle",
+          activeRuns: 2,
+          nowMs: t0 + 3_000,
+        });
+        const s3 = yield* tracker.recordFailure({
+          identityKey: id3,
+          scope: "gemini",
+          driver: AGY,
+          kind: "throttle",
+          activeRuns: 2,
+          nowMs: t0 + 6_000,
+        });
+        expect(s1.shouldFailover).toBe(false);
+        expect(s2.shouldFailover).toBe(false);
+        expect(s3.shouldFailover).toBe(true);
+        expect(s3.mark.state).toBe("closed");
+
+        // 4. Hard quota messages without explicit limitKind classify as quota_hard, not unknown_limit.
+        expect(
+          classifyPoolFailureSignal({
+            class: "usage_limit",
+            code: "usageLimitExceeded",
+            message: "Plan limit reached.",
+          }),
+        ).toBe("quota_hard");
+        expect(
+          classifyPoolFailureSignal({
+            class: "usage_limit",
+            code: null,
+            message: "Weekly usage limit reached.",
+          }),
+        ).toBe("quota_hard");
+        expect(
+          classifyPoolFailureSignal({
+            class: "usage_limit",
+            code: "api_error_429",
+            message: "Too many requests (rate limit exceeded).",
+          }),
+        ).toBe("unknown_limit");
+        expect(
+          classifyPoolFailureSignal({
+            class: "usage_limit",
+            code: "rate_limit_error",
+            message: "Usage limit exceeded due to rate_limit_exceeded.",
+          }),
+        ).toBe("unknown_limit");
+        expect(
+          classifyPoolFailureSignal({
+            class: "usage_limit",
+            code: "rateLimitExceeded",
+            message: "Plan usage limit hit (rate limited).",
+          }),
+        ).toBe("unknown_limit");
+      }).pipe(Effect.provide(PoolHealthTrackerModule.layer)),
+  );
+
+  it.effect(
+    "separates 98-99.4% weekly from exhausted 5h resets, preserves strikes on parallel refusals, allows 92% weekly post-reset rollover, and clears quota marks on reset credit",
+    () =>
+      Effect.gen(function* () {
+        const tracker = yield* PoolHealthTracker;
+        const t0 = Date.parse("2026-12-16T12:00:00.000Z");
+        const sessionResetMs = t0 + 60 * 60_000;
+        const weeklyResetMs = t0 + 5 * 24 * 60 * 60_000;
+        const id = "account:antigravity:split-window@gmail.com";
+
+        // 1. 5h at 100% (+1h) with weekly at 98.5% (+5d) must NOT turn a 1h block into a 5d block!
+        yield* tracker.recordFailure({
+          identityKey: id,
+          scope: "gemini",
+          driver: AGY,
+          kind: "quota_hard",
+          resetAtMs: t0 + 15 * 60_000,
+          nowMs: t0,
+        });
+        // Parallel thread hitting the same closed quota_hard mark >2s later without resetAtMs
+        // must NOT inflate strikes, shrink a longer deadline (45m -> 15m), or push markedAtMs forward.
+        const initialResetMs = t0 + 45 * 60_000;
+        yield* tracker.recordFailure({
+          identityKey: id,
+          scope: "gemini",
+          driver: AGY,
+          kind: "quota_hard",
+          resetAtMs: initialResetMs,
+          nowMs: t0 + 2_000,
+        });
+        const parallelRefusal = yield* tracker.recordFailure({
+          identityKey: id,
+          scope: "gemini",
+          driver: AGY,
+          kind: "quota_hard",
+          nowMs: t0 + 5_000,
+        });
+        expect(parallelRefusal.mark.strikes).toBe(1);
+        expect(parallelRefusal.mark.untilMs).toBe(initialResetMs);
+        expect(parallelRefusal.mark.markedAtMs).toBe(t0);
+
+        yield* tracker.recordUsageObservation({
+          identityKey: id,
+          scope: "gemini",
+          probeStartedAtMs: t0 + 6_000,
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "5h",
+              usedPercent: 100,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(sessionResetMs)),
+            },
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 98.5,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(weeklyResetMs)),
+            },
+          ],
+          nowMs: t0 + 7_000,
+        });
+        const splitView = yield* tracker.getHealthViewForScope({
+          scope: "gemini",
+          driver: AGY,
+          nowMs: t0 + 8_000,
+        });
+        expect(splitView.get(id)?.state).toBe("closed");
+        expect(splitView.get(id)?.untilMs).toBe(sessionResetMs);
+
+        // 2. After 5h rolls over (5h=0%, weekly=92%), Strike-1 probe reopens to `open` while
+        //    preserving `strikes=1` until a real turn succeeds (`recordFirstOutput`).
+        yield* tracker.transitionToUnproven({
+          identityKey: id,
+          scope: "gemini",
+          nowMs: sessionResetMs + 5_000,
+        });
+        const reopened = yield* tracker.recordUsageObservation({
+          identityKey: id,
+          scope: "gemini",
+          probeStartedAtMs: sessionResetMs + 6_000,
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "5h",
+              usedPercent: 0,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(sessionResetMs + 5 * 60 * 60_000)),
+            },
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 92,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(weeklyResetMs)),
+            },
+          ],
+          nowMs: sessionResetMs + 7_000,
+        });
+        expect(reopened).toBe(true);
+        const afterReopen = yield* tracker.getMark(id, "gemini");
+        expect(afterReopen?.state).toBe("open");
+        expect(afterReopen?.strikes).toBe(1);
+
+        // 3. A historical `open` `quota_hard` row must NEVER be resurrected by periodic usage polls!
+        const noResurrect = yield* tracker.recordUsageObservation({
+          identityKey: id,
+          scope: "gemini",
+          probeStartedAtMs: sessionResetMs + 10_000,
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "5h",
+              usedPercent: 100,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(sessionResetMs + 5 * 60 * 60_000)),
+            },
+          ],
+          nowMs: sessionResetMs + 11_000,
+        });
+        expect(noResurrect).toBe(false);
+        expect((yield* tracker.getMark(id, "gemini"))?.state).toBe("open");
+
+        // 4. If a lagging/pooled meter fails again right after probe-reopen (before recordFirstOutput),
+        //    strikes increments to 2 so future probes cannot bypass canary proof.
+        const secondFail = yield* tracker.recordFailure({
+          identityKey: id,
+          scope: "gemini",
+          driver: AGY,
+          kind: "quota_hard",
+          resetAtMs: sessionResetMs + 15 * 60_000,
+          nowMs: sessionResetMs + 20_000,
+        });
+        expect(secondFail.mark.strikes).toBe(2);
+        const blockedByStrikes = yield* tracker.recordUsageObservation({
+          identityKey: id,
+          scope: "gemini",
+          probeStartedAtMs: sessionResetMs + 16 * 60_000,
+          windows: [
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "5h",
+              usedPercent: 50,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(sessionResetMs + 5 * 60 * 60_000)),
+            },
+          ],
+          nowMs: sessionResetMs + 16 * 60_000 + 1_000,
+        });
+        expect(blockedByStrikes).toBe(false);
+        expect((yield* tracker.getMark(id, "gemini"))?.state).toBe("closed");
+
+        // 5. Manual reset credit redemption (`clearQuotaMarks`) clears closed quota_hard and bumps epoch.
+        const epochBeforeClear = yield* tracker.getEpoch(id, "gemini");
+        yield* tracker.clearQuotaMarks(id);
+        const afterClear = yield* tracker.getMark(id, "gemini");
+        expect(afterClear?.state).toBe("open");
+        expect(afterClear?.strikes).toBe(0);
+        expect(yield* tracker.getEpoch(id, "gemini")).toBe(epochBeforeClear + 1);
+
+        // 6. Real post-probe output (`recordFirstOutput`) resets preserved strikes from 1 -> 0 without spurious recovery signal.
+        yield* tracker.recordFailure({
+          identityKey: id,
+          scope: "gemini",
+          driver: AGY,
+          kind: "quota_hard",
+          resetAtMs: sessionResetMs + 30 * 60_000,
+          nowMs: sessionResetMs + 25 * 60_000,
+        });
+        yield* tracker.recordUsageObservation({
+          identityKey: id,
+          scope: "gemini",
+          probeStartedAtMs: sessionResetMs + 31 * 60_000,
+          windows: [{ id: "gemini-5h", kind: "session", label: "5h", usedPercent: 5 }],
+          nowMs: sessionResetMs + 31 * 60_000 + 500,
+        });
+        expect((yield* tracker.getMark(id, "gemini"))?.strikes).toBe(1);
+        const signaled = yield* tracker.recordFirstOutput({
+          identityKey: id,
+          scope: "gemini",
+          runStartedAtMs: sessionResetMs + 32 * 60_000,
+          nowMs: sessionResetMs + 32 * 60_000 + 1_000,
+        });
+        expect(signaled).toBe(false);
+        expect((yield* tracker.getMark(id, "gemini"))?.strikes).toBe(0);
+
+        // 7. A stale/expired Strike-1 throttle row must NOT escalate to quota_hard hours later at 98.5%,
+        //    and recordFirstOutput clears strikes on an open throttle mark.
+        const idThrottle = "account:antigravity:stale-throttle@gmail.com";
+        yield* tracker.recordFailure({
+          identityKey: idThrottle,
+          scope: "gemini",
+          driver: AGY,
+          kind: "throttle",
+          activeRuns: 2,
+          nowMs: t0,
+        });
+        const staleEscalated = yield* tracker.recordUsageObservation({
+          identityKey: idThrottle,
+          scope: "gemini",
+          probeStartedAtMs: t0 + 2 * 60 * 60_000,
+          windows: [
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 98.5,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(weeklyResetMs)),
+            },
+          ],
+          nowMs: t0 + 2 * 60 * 60_000 + 1_000,
+        });
+        expect(staleEscalated).toBe(false);
+        expect((yield* tracker.getMark(idThrottle, "gemini"))?.state).toBe("open");
+
+        yield* tracker.recordFirstOutput({
+          identityKey: idThrottle,
+          scope: "gemini",
+          runStartedAtMs: t0 + 2 * 60 * 60_000 + 2_000,
+          nowMs: t0 + 2 * 60 * 60_000 + 3_000,
+        });
+        expect((yield* tracker.getMark(idThrottle, "gemini"))?.strikes).toBe(0);
+      }).pipe(Effect.provide(PoolHealthTrackerModule.layer)),
+  );
 });

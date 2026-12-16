@@ -165,11 +165,16 @@ const makeSweep = Effect.gen(function* () {
                 item.type === "todo_list",
             );
             if (failedRunContext !== null) {
+              const isVerificationRequired =
+                candidate.failureCode === "VALIDATION_REQUIRED" ||
+                candidate.failureVerificationUrl !== undefined;
               continuationText = buildFailoverContinuationPrompt({
                 failedInstanceId: candidate.modelSelection.instanceId,
                 reason:
                   failureKind === "auth_broken"
-                    ? "authentication expired"
+                    ? isVerificationRequired
+                      ? "account verification required"
+                      : "authentication expired"
                     : failureKind === "provider_5xx" || failureKind === "spawn_crash"
                       ? "provider error"
                       : "usage limit reached",

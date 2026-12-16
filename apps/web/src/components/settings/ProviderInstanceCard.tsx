@@ -1288,16 +1288,22 @@ export function ProviderInstanceCard({
       >
         {titleTailNode}
         {onDelete ? (
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost-destructive"
-            disabled={readOnly}
-            onClick={onDelete}
-            aria-label={gt`Delete instance ${{ instanceId }}`}
-          >
-            <Trash2Icon />
-          </Button>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost-destructive"
+                disabled={readOnly}
+                onClick={onDelete}
+                aria-label={gt`Remove instance ${{ instanceId }}`}
+              >
+                <Trash2Icon />
+                <T>Remove</T>
+              </Button>
+            }
+            label={<T>Remove provider</T>}
+          />
         ) : null}
       </span>
     </div>

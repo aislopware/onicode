@@ -272,7 +272,10 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
-import { ProviderPoolRouter } from "./provider/ProviderPoolRouter.ts";
+import {
+  ProviderPoolRouter,
+  shouldClearQuotaMarksForResetCreditOutcome,
+} from "./provider/ProviderPoolRouter.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AcpRegistrySupport from "@onicode/provider-acp-registry/server/AcpRegistrySupport";
@@ -5252,6 +5255,14 @@ const layerWsRpc = (
                     }),
                 ),
               );
+              if (
+                shouldClearQuotaMarksForResetCreditOutcome(outcome) &&
+                Option.isSome(providerPoolRouterOption)
+              ) {
+                yield* providerPoolRouterOption.value
+                  .clearQuotaMarks(input.instanceId)
+                  .pipe(Effect.ignore);
+              }
               return { outcome };
             }),
           [WS_METHODS.providerSyncManagedClaudePools]: Effect.fn(

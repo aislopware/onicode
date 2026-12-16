@@ -467,6 +467,24 @@ it.each([
     model: "claude-sonnet-4-6",
     expected: at(1),
   },
+  {
+    name: "a window at 99.6% counts as spent (>= 99.5% exhaustion threshold)",
+    accounts: [
+      {
+        windows: [
+          {
+            id: "five_hour",
+            kind: "session" as const,
+            label: "Session",
+            usedPercent: 99.6,
+            resetsAt: at(2),
+          },
+        ],
+      },
+    ],
+    model: null,
+    expected: at(2),
+  },
 ])("hub pool reset: $name", ({ accounts, model, expected }) => {
   expect(
     UsageLimitSources.hubPoolResetAt(

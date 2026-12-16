@@ -248,4 +248,72 @@ describe("handoffBudget v2.2 upgrades (U0-U4 + side-effect ledger)", () => {
     expect(prompt).toContain("- [running] Run tests");
     expect(prompt).toContain("I updated the router and was about to open the PR...");
   });
+
+  it("unwraps nested failover continuation prompts on multi-hop failovers", () => {
+    const hop1 = buildFailoverContinuationPrompt({
+      failedInstanceId: "antigravity",
+      reason: "usage limit reached",
+      worktreePath: "/tmp/wt/profile-sync",
+      failedRunItems: [
+        {
+          ...baseItem("user-1", 1),
+          type: "user_message",
+          messageId: MessageId.make("msg:user-1"),
+          createdBy: "user",
+          creationSource: "web",
+          inputIntent: "turn_start",
+          text: "Fix always-on toggle in ProfileSync",
+          attachments: [],
+        },
+      ],
+    });
+    const hop2 = buildFailoverContinuationPrompt({
+      failedInstanceId: "antigravity-2",
+      reason: "account verification required",
+      failedRunItems: [
+        {
+          ...baseItem("user-2", 1),
+          type: "user_message",
+          messageId: MessageId.make("msg:user-2"),
+          createdBy: "agent",
+          creationSource: "server",
+          inputIntent: "turn_start",
+          text: hop1,
+          attachments: [],
+        },
+      ],
+    });
+
+    expect(hop2).toContain(
+      "The previous account (antigravity-2) stopped mid-turn (account verification required).",
+    );
+    expect(hop2).toContain("Interrupted request: Fix always-on toggle in ProfileSync");
+    expect(hop2.match(/Interrupted request:/gu)).toHaveLength(1);
+
+    // Hop 1 with no original user prompt (no `Interrupted request:` line) must not be re-wrapped as user request.
+    const hop1NoUser = buildFailoverContinuationPrompt({
+      failedInstanceId: "antigravity",
+      reason: "usage limit reached",
+      worktreePath: "/tmp/wt/demo",
+      failedRunItems: [],
+    });
+    const hop2NoUser = buildFailoverContinuationPrompt({
+      failedInstanceId: "antigravity-2",
+      reason: "account verification required",
+      failedRunItems: [
+        {
+          ...baseItem("user-no-orig", 1),
+          type: "user_message",
+          messageId: MessageId.make("msg:user-no-orig"),
+          createdBy: "agent",
+          creationSource: "server",
+          inputIntent: "turn_start",
+          text: hop1NoUser,
+          attachments: [],
+        },
+      ],
+    });
+    expect(hop2NoUser).not.toContain("Interrupted request:");
+    expect(hop2NoUser).not.toContain("The previous account (antigravity) stopped mid-turn");
+  });
 });

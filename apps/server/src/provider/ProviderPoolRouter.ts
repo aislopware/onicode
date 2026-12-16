@@ -1,6 +1,7 @@
 import {
   type ModelSelection,
   type ProjectId,
+  type ProviderConsumeResetCreditOutcome,
   ProviderDriverKind,
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
@@ -299,6 +300,7 @@ export interface ProviderPoolRouterShape {
   }) => Effect.Effect<void>;
 
   readonly clearAuthBroken: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
+  readonly clearQuotaMarks: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
 
   readonly getPoolHealthSummaries: (
     provider: ServerProvider,
@@ -467,6 +469,13 @@ function binaryPathFromConfig(config: unknown): string {
   return "claude";
 }
 
+/** Only actual credit redemptions clear live quota blocks (`noCredit` / `nothingToReset` stay blocked). */
+export function shouldClearQuotaMarksForResetCreditOutcome(
+  outcome: ProviderConsumeResetCreditOutcome,
+): boolean {
+  return outcome === "reset" || outcome === "alreadyRedeemed";
+}
+
 function scopesForProvider(provider: ServerProvider): ReadonlyArray<string> {
   if (provider.driver === "antigravity") return ["gemini", "3p"];
   if (provider.driver === "claudeAgent")
@@ -510,6 +519,12 @@ function filterWindowsForScope(
       );
     }
     return planOnly.filter((window) => window.id === "five_hour" || window.id === "seven_day");
+  }
+  if (provider.driver === "codex") {
+    const hasPlanWindows = windows.some(
+      (window) => window.id === "primary" || window.id === "secondary",
+    );
+    return hasPlanWindows ? windows.filter((window) => window.id !== "individual") : windows;
   }
   return windows;
 }
@@ -904,8 +919,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       healthByIdentity,
     });
 
-    const best = ranked[0];
-    if (best === undefined) {
+    if (ranked.length === 0) {
       return {
         modelSelection: input.modelSelection,
         accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
@@ -919,6 +933,10 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       (candidate) => candidate.member.instanceId === input.modelSelection.instanceId,
     );
     const currentUnusable = currentCandidate === undefined;
+    // When the current account is healthy, prefer a proven-open target over an unproven canary so
+    // an unproven Burn First #1 never blocks a proven-open #2 or forces a voluntary bounce.
+    const best =
+      (currentUnusable ? ranked[0] : ranked.find((candidate) => !candidate.isCanary)) ?? ranked[0]!;
 
     // Determine prompt cache warmth: Claude provides exact `promptCacheExpiresAtMs`;
     // Antigravity falls back to a fixed idle window from `lastTurnCompletedAtMs`.
@@ -1677,6 +1695,20 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       }
 
       const sameAccountResume = candidate.member.instanceId === input.currentSelection.instanceId;
+      if (
+        !sameAccountResume &&
+        currentIdentity !== undefined &&
+        (currentHealth?.state === "closed" || currentHealth?.state === "unproven")
+      ) {
+        // Record the failed account's composite epoch so `selectForNextTurn` cannot bounce this
+        // thread back onto it before recovery bumps its quota/auth/circuit/crash epoch.
+        const failedEpoch = yield* healthTracker.getEpoch(currentIdentity, scope);
+        yield* healthTracker.recordThreadVoluntaryMove(
+          input.threadId,
+          `${currentIdentity}:${scope}:${failedEpoch}`,
+          reserved.nowMs,
+        );
+      }
       const targetModelSelection = revalidateSelectionForTarget(
         input.currentSelection,
         candidate.member.provider,
@@ -1920,6 +1952,16 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     const provider = providers.find((candidate) => candidate.instanceId === instanceId);
     if (provider === undefined) return;
     yield* healthTracker.clearAuthBroken(providerAccountIdentityKey(provider));
+    yield* kickRecovery();
+  });
+
+  const clearQuotaMarks: ProviderPoolRouterShape["clearQuotaMarks"] = Effect.fn(
+    "ProviderPoolRouter.clearQuotaMarks",
+  )(function* (instanceId) {
+    const providers = yield* providerRegistry.getProviders;
+    const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+    if (provider === undefined) return;
+    yield* healthTracker.clearQuotaMarks(providerAccountIdentityKey(provider));
     yield* kickRecovery();
   });
 
@@ -2303,6 +2345,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     releaseCanary,
     failCanary,
     clearAuthBroken,
+    clearQuotaMarks,
     getPoolHealthSummaries,
     earliestResetForPool,
     syncManagedClaudePools,

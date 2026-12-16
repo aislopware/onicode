@@ -17,6 +17,7 @@ import {
   type ServerProvider,
   defaultInstanceIdForDriver,
   isProviderDriverKind,
+  isUnconfiguredDefaultInstanceEnabled,
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
@@ -224,8 +225,13 @@ export function applyProviderInstanceMutation(
   }
   const driver = providerInstances[mutation.instanceId]?.driver;
   delete providerInstances[mutation.instanceId];
-  // Resetting a built-in default keeps its per-project switches; a custom id may be reused.
-  if (driver === undefined || mutation.instanceId === defaultInstanceIdForDriver(driver)) {
+  // Resetting a built-in default (codex, claudeAgent) keeps its per-project switches;
+  // removing an opt-in default slot or custom instance clears them so it cannot stay zombie-enabled.
+  if (
+    driver === undefined ||
+    (mutation.instanceId === defaultInstanceIdForDriver(driver) &&
+      isUnconfiguredDefaultInstanceEnabled(mutation.instanceId))
+  ) {
     return { ...settings, providerInstances };
   }
   // A new instance given the same id must not inherit the removed one's per-project switch

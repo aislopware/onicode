@@ -495,6 +495,7 @@
   "04ea50285b00dcdd": "Översikt",
   "04f0afcb696860e0": "Återställ proaktiva paneler till standard",
   "04f54f84318fea01": "eller uppdatera manuellt med",
+  "0d5b3b39f92c04e4": "Ta bort leverantör",
   "0500a85e8c05868e": "Läser in felgrupper…",
   "05035d87854acd71": "Kunde inte markera den som redo för granskning",
   "050b22cc7940fd2c": "Ändra storlek på PR-kodfiler",
@@ -7346,6 +7347,7 @@
   "46cff07dcff340b3": "Det här arkivet har inga läsbara poster.",
   "46d479d1b152442f": [["server"], " sparades"],
   "46d65943e4f39c17": ["Aktivera ", ["provider"]],
+  "5dd92e994b21313c": ["Ta bort instans ", ["instanceId"]],
   "46db66aa80b96c4f": [
     [
       "count",
@@ -24350,7 +24352,6 @@
   "edd2ca03885c8c63": "Sökvägen är en katalog eller specialfil, inte en vanlig fil.",
   "edd5611a96a67013": "Avfärdad",
   "ede60430012b40b4": ["CPU topp ", ["percent"], " %"],
-  "edf15df3ca3a5494": ["Ta bort instansen ", ["instanceId"]],
   "edf6969e56e3b571": "Det gick inte att koppla från.",
   "edfb4e1dda239c75": [
     "Den här sessionen kan visa leverantörerna för ",

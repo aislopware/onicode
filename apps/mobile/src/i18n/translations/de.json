@@ -12727,6 +12727,12 @@
     ["environment"],
     " werden beendet. Der Thread-Verlauf bleibt erhalten."
   ],
+  "e6899affe854a0ef": [
+    "Die gespeicherten Einstellungen werden auf ",
+    ["environment"],
+    " entfernt. Der Thread-Verlauf bleibt erhalten."
+  ],
+  "14dbf11403e8fa01": "Anbieter gelöscht, aber verwaltete Dateien bleiben bestehen.",
   "dee7577532a78229": "Konto wechseln",
   "06d3ece653f15dc6": "Doku",
   "76a590ec14e574b9": "Die Anbieter-Dokumentation konnte nicht geöffnet werden.",

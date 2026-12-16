@@ -394,6 +394,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.deepEqual(reset.projectSettingsOverrides[project]?.providerInstances, {
         [builtIn]: { enabled: false },
       });
+
+      const optInDefault = ProviderInstanceId.make("antigravity");
+      const removedOptIn = ServerSettingsModule.applyProviderInstanceMutation(
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [optInDefault]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+          },
+          projectSettingsOverrides: {
+            [project]: {
+              providerInstances: { [optInDefault]: { enabled: true }, [kept]: { enabled: false } },
+            },
+          },
+        },
+        { operation: "remove", instanceId: optInDefault },
+      );
+      assert.deepEqual(removedOptIn.projectSettingsOverrides[project]?.providerInstances, {
+        [kept]: { enabled: false },
+      });
     }),
   );
 
