@@ -10335,3 +10335,4 @@ d60ff895eb	take	fix(server): diffs show a symlink's new target when it is named 
 21848c811e	take	fix(server): No project threads stop using a Git repository around the Onicode home (#57346)
 6ccc39aaae	take	resolved additive test conflict in SnapShotCoordinator.browser.test.ts and mocked useThreadRouteTarget in Onicode deleted-promoted-draft test
 b496a986d6	take	fix(web): a video playing in a popped-out thread pauses Read Aloud (#57292)
+2e7eb94523	take	fix(shared): preview clang-format, clang-tidy, flake8 and htaccess attachments as text (#57348)
