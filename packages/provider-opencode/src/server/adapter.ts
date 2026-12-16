@@ -1279,22 +1279,25 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               },
             }),
           );
-          for (const [name, server] of McpProviderSession.stdioMcpServers(mcpSession)) {
-            yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
-              client.mcp.add({
-                name,
-                config: {
-                  type: "local",
-                  command: [server.command, ...server.args],
-                  environment: { ...server.env },
-                },
-              }),
-            ).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning(`Could not add the ${name} MCP server to OpenCode.`, cause),
+          yield* Effect.forEach(
+            McpProviderSession.stdioMcpServers(mcpSession),
+            ([name, server]) =>
+              OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
+                client.mcp.add({
+                  name,
+                  config: {
+                    type: "local",
+                    command: [server.command, ...server.args],
+                    environment: { ...server.env },
+                  },
+                }),
+              ).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning(`Could not add the ${name} MCP server to OpenCode.`, cause),
+                ),
               ),
-            );
-          }
+            { concurrency: 8, discard: true },
+          );
         }
 
         const now = yield* DateTime.now;
