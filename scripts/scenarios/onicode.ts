@@ -291,7 +291,7 @@ const makeMcpClient = Effect.fn("scenario.makeMcpClient")(function* (
 /** Opens a scoped typed RPC client for `origin` using an already-issued Bearer token. */
 const connectRpc = Effect.fn("scenario.connectRpc")(function* (origin: string, token: string) {
   const { ticket } = yield* HttpClient.execute(
-    HttpClientRequest.post(`${origin}/api/auth/websocket-ticket`).pipe(
+    HttpClientRequest.post(`${origin}/api/auth/websocket-ticket/rpc`).pipe(
       HttpClientRequest.bearerToken(token),
     ),
   ).pipe(

@@ -335,7 +335,15 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     let failNextRead = false;
     const retryStory = Story.make({
       name: "delegated-terminal-retry",
-      providers: { codex: { driver: "codex", scriptEnsureThread: true } },
+      providers: {
+        codex: {
+          driver: "codex",
+          scriptEnsureThread: true,
+          // Keep the immediate post-commit retry from mid-turn steering the still-running parent
+          // so the wake arrives as a new turn once the parent finishes.
+          capabilities: { turns: { supportsActiveSteering: false } },
+        },
+      },
       wrapProjectionStore: (store) => ({
         ...store,
         getThreadRecords: Effect.fn("test.getThreadRecords")(function* (threadId, fields, filter) {

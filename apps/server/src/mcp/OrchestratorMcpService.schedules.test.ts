@@ -157,7 +157,7 @@ it.effect(
       };
       const testLayer = Mcp.layer.pipe(
         Layer.provideMerge(
-          Schedules.layer.pipe(
+          Layer.fresh(Schedules.layer).pipe(
             Layer.provide(
               Layer.effect(
                 Launch.ThreadLaunchService,
@@ -219,7 +219,7 @@ it.effect(
             ),
           ),
         ),
-        Layer.provideMerge(layerCore),
+        Layer.provide(layerCore),
       );
 
       yield* Effect.gen(function* () {

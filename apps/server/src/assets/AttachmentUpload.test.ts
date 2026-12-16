@@ -90,7 +90,8 @@ describe("AttachmentUpload", () => {
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
         const filePath = path.join(config.attachmentsDir, `${issued.attachmentId}.ipynb`);
-        expect(yield* fileSystem.readFileString(`${filePath}.txt`)).toContain("Violet crates: 19");
+        const extractedPath = DocumentText.extractedTextPath(filePath);
+        expect(yield* fileSystem.readFileString(extractedPath)).toContain("Violet crates: 19");
         const replacement = new TextEncoder().encode(
           new TextDecoder().decode(bytes).replace("Violet crates: 19", "Violet crates: 28"),
         );
@@ -99,7 +100,7 @@ describe("AttachmentUpload", () => {
           status: 409,
         });
         expect(yield* fileSystem.readFile(filePath)).toEqual(Buffer.from(bytes));
-        expect(yield* fileSystem.readFileString(`${filePath}.txt`)).toContain("Violet crates: 19");
+        expect(yield* fileSystem.readFileString(extractedPath)).toContain("Violet crates: 19");
         const claimed = yield* claimPendingAttachments({
           threadId: "document-thread",
           attachments: [
@@ -118,7 +119,7 @@ describe("AttachmentUpload", () => {
         );
         yield* deletePendingAttachment(issued.attachmentId);
         expect(yield* fileSystem.exists(filePath)).toBe(false);
-        expect(yield* fileSystem.exists(`${filePath}.txt`)).toBe(false);
+        expect(yield* fileSystem.exists(extractedPath)).toBe(false);
         expect(yield* fileSystem.exists(claimed.claimedPaths[1]!)).toBe(true);
         yield* releaseClaimedAttachments(claimed.claimedPaths);
         expect(yield* fileSystem.exists(claimed.claimedPaths[1]!)).toBe(false);

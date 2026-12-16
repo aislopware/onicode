@@ -200,7 +200,12 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
 
   const prHarness = yield* makePullRequestServiceHarness({
     projects: [makeProject()],
-    onReadCacheInvalidate: () => Ref.update(reads, (calls) => [...calls, "invalidate"]),
+    onReadCacheInvalidate: (scope) =>
+      // PullRequestService.invalidateRefCache clears both the project-scoped ref and the
+      // cross-project repoRef alias for a single PR invalidation; record one entry per call.
+      scope.startsWith('["repoRef",')
+        ? Effect.void
+        : Ref.update(reads, (calls) => [...calls, "invalidate"]),
     providers: [
       fakePullRequestProvider("github", {
         getChangeRequestSummary: ({ number, repository }) =>

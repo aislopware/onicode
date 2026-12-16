@@ -29,6 +29,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { Argument, Command, Flag } from "effect/cli";
 import {
+  CLIENT_VERSION_HEADER,
+  CLIENT_VERSION_QUERY_PARAM,
   CommandId,
   MessageId,
   type OrchestrationV2ThreadStreamItem,
@@ -38,6 +40,7 @@ import {
   ThreadId,
   WsRpcGroup,
 } from "@onicode/contracts";
+import serverPackageJson from "../../../apps/server/package.json" with { type: "json" };
 import {
   HttpClient,
   HttpClientRequest,
@@ -1140,6 +1143,7 @@ const loadShell = Effect.fn("serverMetrics.loadShell")(function* (server: Server
   ).pipe(
     HttpClientRequest.bearerToken(token),
     HttpClientRequest.setHeader(ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION_TEXT),
+    HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, serverPackageJson.version),
   );
   const elapsed: number[] = [];
   let bytes = 0;
@@ -1169,6 +1173,7 @@ const loadThread = Effect.fn("serverMetrics.loadThread")(function* (
   ).pipe(
     HttpClientRequest.bearerToken(token),
     HttpClientRequest.setHeader(ORCHESTRATION_PROTOCOL_HEADER, ORCHESTRATION_PROTOCOL_VERSION_TEXT),
+    HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, serverPackageJson.version),
   );
   const before = yield* server.heapAfterGc;
   const elapsed: number[] = [];
@@ -1240,8 +1245,9 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
   // Headers alone do not finish a request; the deadline covers the body too.
   const ticketBody = yield* http
     .execute(
-      HttpClientRequest.post(`${server.origin}/api/auth/websocket-ticket`).pipe(
+      HttpClientRequest.post(`${server.origin}/api/auth/websocket-ticket/rpc`).pipe(
         HttpClientRequest.bearerToken(token),
+        HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, serverPackageJson.version),
       ),
     )
     .pipe(
@@ -1256,7 +1262,7 @@ const attachClient = Effect.fn("serverMetrics.attachClient")(function* (
     RpcClient.layerProtocolSocket(pingTimeout === undefined ? {} : { pingTimeout }).pipe(
       Layer.provide(
         Socket.layerWebSocket(
-          `${server.origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}`,
+          `${server.origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}&${CLIENT_VERSION_QUERY_PARAM}=${encodeURIComponent(serverPackageJson.version)}`,
         ),
       ),
       Layer.provide(RpcSerialization.layerJson),
