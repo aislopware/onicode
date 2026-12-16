@@ -12,7 +12,8 @@ import {
   getOrCreateComposerDraftPayloads,
 } from "./chat/composerDraftHistoryCache";
 
-import { type ServerProviderSkill } from "@onicode/contracts";
+import { EnvironmentId, MessageId, type ServerProviderSkill, ThreadId } from "@onicode/contracts";
+import { serializeAssistantCitation } from "@onicode/shared/assistantCitations";
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { AllSelection, NodeSelection, TextSelection } from "@tiptap/pm/state";
@@ -1210,3 +1211,32 @@ describe("Backspace at the start of a nested item", () => {
     await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
   });
 });
+
+it.each([
+  ["", "{Meta>}{ArrowRight}{/Meta}", true],
+  [" xyz", "{Meta>}{ArrowRight}{/Meta}", true],
+  [" xyz", "{Shift>}{Meta>}{ArrowRight}{/Meta}{/Shift}", false],
+])(
+  "reaches the line end from before a leading citation chip (after: %j, keys: %s)",
+  async (after, keys, collapsed) => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const citation = serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make("source"),
+      text: "hello",
+      start: 0,
+      end: 5,
+      prefix: "",
+      suffix: "",
+    });
+    await using screen = await mountEditor(`${citation}${after}`);
+    const { editor } = screen;
+    await focusAt(editor, 1);
+    await userEvent.keyboard(keys);
+    const end = TextSelection.atEnd(editor.state.doc).to;
+    expect(editor.state.selection.head).toBe(end);
+    expect(editor.state.selection.anchor).toBe(collapsed ? end : 1);
+  },
+);
