@@ -10368,3 +10368,4 @@ a3529ec2ca	take	perf(client): avoid reparsing winning timestamp in latestProvide
 376fe9bdeb	skip	removed mobile-nitro; classic RN apps/mobile/src/state/queries.ts already has olderSettledBeforeAtom + 2-char search
 d61800e37c	take	TestArchive (fflate)
 cf467214c5	take	fix(shared): saved notebook output shifts text right on character insert (#57436)
+bc7d0937b2	skip	kept Onicode McpSignIn.signedIn: already clears project-scoped startup failures on gatewaySignInComplete (McpSignIn.ts:160-167, McpSignIn.test.ts:1097-1135) plus Code Mode sibling thread scope recovery
