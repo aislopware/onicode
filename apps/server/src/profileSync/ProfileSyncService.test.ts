@@ -4312,6 +4312,31 @@ describe("ProfileSyncService", () => {
         );
         expect(oversizedRes._tag).toBe("Failure");
 
+        // Pre-upgrade on-disk `ns:"client"` shared rows remain readable via readClientPrefs until
+        // superseded or tombstoned in `client-pref`.
+        yield* nodeA.ledger.authorEntry({
+          ns: "client",
+          key: "diffLayout",
+          value: new TextEncoder().encode(JSON.stringify("split")),
+          wallNowMs: 1_760_000_000_100,
+          signPrivDer: (yield* nodeA.crypto.loadMemberKeys()).pipe(Option.getOrThrow).signPrivDer,
+        });
+        const withLegacyFallback = yield* nodeA.sync.readClientPrefs();
+        expect(withLegacyFallback.entries.diffLayout?.value).toBe("split");
+
+        // Credential-bearing browserCustomSearchUrl templates are rejected at the sync boundary.
+        const credSearchRes = yield* Effect.result(
+          nodeA.sync.writeClientPrefs({
+            entries: [
+              {
+                key: "browserCustomSearchUrl",
+                value: "https://user:pass@search.internal/?q=%s",
+              },
+            ],
+          }),
+        );
+        expect(credSearchRes._tag).toBe("Failure");
+
         // Tombstone deletion propagates cleanly in readClientPrefs with deleted: true.
         yield* nodeA.sync.writeClientPrefs({
           entries: [{ key: "appearance", deleted: true }],

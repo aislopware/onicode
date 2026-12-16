@@ -18158,6 +18158,7 @@
   "551ac50634a4b00e": "Nagraj wideo",
   "3191668c53a48a74": "Zatrzymaj nagrywanie wideo",
   "57e42a09e697fb79": "Cel kuponu sesji nie odpowiada wybranej maszynie.",
+  "52b81645cf60a64c": "Automatyczne logowanie wymaga adresu HTTPS. Sparuj ręcznie, aby połączyć się przez zwykły protokół HTTP.",
   "ccc8d63bfe9f3c9f": "Nie rozgłoszono żadnego osiągalnego adresu maszyny dla tego węzła.",
   "d3c89a8dcf1dcc44": "Nie udało się połączyć z tą maszyną pod żadnym z rozgłoszonych adresów.",
   "518fed34a48338a0": ["Wprowadź kod parowania z ", ["machine"], ", aby zakończyć łączenie."],

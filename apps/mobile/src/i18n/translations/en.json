@@ -16559,6 +16559,7 @@
   "551ac50634a4b00e": "Record video",
   "3191668c53a48a74": "Stop recording video",
   "57e42a09e697fb79": "Session voucher target does not match the selected machine.",
+  "52b81645cf60a64c": "Automatic sign-in requires an HTTPS address. Pair manually to connect over plain HTTP.",
   "ccc8d63bfe9f3c9f": "No reachable machine address was advertised for this peer.",
   "d3c89a8dcf1dcc44": "Could not reach this machine on any advertised address.",
   "518fed34a48338a0": ["Enter a pairing code from ", ["machine"], " to finish connecting."],

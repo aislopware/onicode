@@ -258,7 +258,7 @@ function emitLocalClientSettingsPatch(patch: ClientSettingsPatch): void {
 export function applySyncedClientSettingsPatch(
   patch: ClientSettingsPatch,
   persist: (settings: StoredClientSettings) => Promise<void> = defaultClientSettingsPersistence,
-): Promise<void> {
+): Promise<boolean> {
   return persistClientSettingsPatchInternal(patch, persist, false);
 }
 
@@ -266,14 +266,14 @@ export function persistClientSettingsPatch(
   patch: ClientSettingsPatch,
   persist: (settings: StoredClientSettings) => Promise<void> = defaultClientSettingsPersistence,
 ): Promise<void> {
-  return persistClientSettingsPatchInternal(patch, persist, true);
+  return persistClientSettingsPatchInternal(patch, persist, true).then(() => undefined);
 }
 
 function persistClientSettingsPatchInternal(
   patch: ClientSettingsPatch,
   persist: (settings: StoredClientSettings) => Promise<void>,
   notifyLocalSync: boolean,
-): Promise<void> {
+): Promise<boolean> {
   // Patches queued before hydration must publish before newer optimistic patches.
   const deferPatch =
     clientSettingsHydrationStatus !== "ready" || deferredClientSettingsPatchCount > 0;
@@ -305,11 +305,13 @@ function persistClientSettingsPatchInternal(
     if (notifyLocalSync) {
       emitLocalClientSettingsPatch(patch);
     }
+    return true;
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} persist failed`, {
       operation: "persist",
       ...safeErrorLogAttributes(error),
     });
+    return false;
   });
 }
 

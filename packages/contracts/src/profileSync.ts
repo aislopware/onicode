@@ -586,6 +586,32 @@ export function clientPrefScopeForKey(key: string): ClientPrefScopeKind {
     : "local";
 }
 
+const CUSTOM_SEARCH_URL_CREDENTIAL_PARAM_RE =
+  /^(?:token|auth|api[_-]?key|key|secret|password|passwd|pwd|access[_-]?token|session|bearer)$/i;
+
+/**
+ * Returns true when a `browserCustomSearchUrl` template is empty or an HTTP(S) URL with no
+ * embedded userinfo (`user:pass@`) and no credential-like query parameter, keeping authenticated
+ * search templates strictly local across the profile sync boundary.
+ */
+export function isSyncableCustomSearchUrl(value: unknown): boolean {
+  if (value === null || value === undefined || value === "") return true;
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return true;
+  try {
+    const parsed = new URL(trimmed.replaceAll("%s", "query"));
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    if (parsed.username !== "" || parsed.password !== "") return false;
+    for (const key of parsed.searchParams.keys()) {
+      if (CUSTOM_SEARCH_URL_CREDENTIAL_PARAM_RE.test(key)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Dynamic scope authorization for `profileSync.approve` by target namespace and key. */
 export function requiredScopesForProfileSyncApproval(
   ns: string,

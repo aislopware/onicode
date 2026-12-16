@@ -13,6 +13,7 @@ import {
   discoverUnaddedProfilePeers,
   hasMachineOverrideForServerKeys,
   inferMemberTransport,
+  isEncryptedVoucherOrigin,
   isMemberReachable,
   machineOverrideMatchesServerSettingKey,
   memberTransportDisplayKind,
@@ -293,5 +294,13 @@ describe("profileSyncHealth", () => {
     });
     expect(discovered).toHaveLength(1);
     expect(discovered[0]?.origins).toEqual(["https://remote.ts.net", "http://192.168.1.20:3773"]);
+
+    // Plaintext HTTP peers stay visible for manual discovery, but voucher redemption requires TLS.
+    expect(isEncryptedVoucherOrigin("https://remote.ts.net")).toBe(true);
+    expect(isEncryptedVoucherOrigin("wss://remote.ts.net")).toBe(true);
+    expect(isEncryptedVoucherOrigin("http://192.168.1.20:3773")).toBe(false);
+    expect(isEncryptedVoucherOrigin("http://100.64.0.10:3773")).toBe(false);
+    expect(isEncryptedVoucherOrigin("https://user:pass@remote.ts.net")).toBe(false);
+    expect(isEncryptedVoucherOrigin("https://127.0.0.1:8443")).toBe(false);
   });
 });

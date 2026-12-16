@@ -16800,6 +16800,7 @@
   "551ac50634a4b00e": "Grabar vídeo",
   "3191668c53a48a74": "Detener la grabación de vídeo",
   "57e42a09e697fb79": "El destino del vale de sesión no coincide con el equipo seleccionado.",
+  "52b81645cf60a64c": "El inicio de sesión automático requiere una dirección HTTPS. Empareja manualmente para conectarte por HTTP sin cifrar.",
   "ccc8d63bfe9f3c9f": "No se anunció ninguna dirección de máquina accesible para este par.",
   "d3c89a8dcf1dcc44": "No se pudo conectar con esta máquina en ninguna dirección anunciada.",
   "518fed34a48338a0": [

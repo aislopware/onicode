@@ -557,6 +557,25 @@ function rankDiscoveredOrigin(origin: string): number {
 }
 
 /**
+ * Returns true only for TLS-authenticated `https:` origins (after normalizing `wss:` to `https:`)
+ * with no embedded credentials or forbidden hosts, so automatic session voucher redemption never
+ * transmits vouchers or accepts bearer tokens over cleartext HTTP.
+ */
+export function isEncryptedVoucherOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin.trim());
+    if (parsed.protocol === "wss:") {
+      parsed.protocol = "https:";
+    }
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username !== "" || parsed.password !== "") return false;
+    return !isForbiddenPeerHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Validates, deduplicates, ranks (`https://*.ts.net` > `https://` > `http://`), and bounds
  * candidate peer origins, rejecting embedded credentials and loopback/link-local hosts.
  */

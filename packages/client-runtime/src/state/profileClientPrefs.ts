@@ -332,16 +332,18 @@ export function reconcileClientPrefs(input: ReconcileClientPrefsInput): Reconcil
 
       const localChanged = !clientPrefValuesEqual(localBool, baseEntry.value);
       if (liveProfile === undefined || remoteBool === undefined) {
-        if (localChanged || !clientPrefValuesEqual(localBool, defaultValue)) {
+        if (localChanged) {
           writeItems.push({ key, value: localBool, scope: "profile" });
+          nextBaseline[key] = { ...baseEntry, value: localBool, source: "profile" };
+        } else {
+          nextBaseline[key] = baseEntry;
         }
-        nextBaseline[key] = { value: localBool, hlcWall: 0, hlcCnt: 0, source: "profile" };
         continue;
       }
 
       const remoteAdvanced =
         compareClientPrefHlc(liveProfile, baseEntry) > 0 &&
-        !clientPrefValuesEqual(remoteBool, baseEntry.value);
+        (!clientPrefValuesEqual(remoteBool, baseEntry.value) || remoteBool === false);
       if (remoteAdvanced && localChanged) {
         // Concurrent toggle conflict: most-private (`false`) always wins.
         const winner = localBool && remoteBool;
@@ -518,11 +520,21 @@ export function reconcileClientPrefs(input: ReconcileClientPrefsInput): Reconcil
     }
 
     if (liveProfile === undefined) {
-      // No profile entry yet: publish local non-default value (or changed value since baseline).
+      if (baseEntry !== undefined) {
+        // Lagging replica omitted a previously synced entry: preserve accepted baseline HLC
+        // instead of re-publishing untouched values or resetting HLC to 0.
+        const localChangedSinceBase = !clientPrefValuesEqual(localValue, baseEntry.value);
+        if (localChangedSinceBase) {
+          writeItems.push({ key, value: localValue, scope: "profile" });
+          nextBaseline[key] = { ...baseEntry, value: localValue, source: "profile" };
+        } else {
+          nextBaseline[key] = baseEntry;
+        }
+        continue;
+      }
+      // No profile entry yet: publish local non-default value on first join.
       const localAtDefault = clientPrefValuesEqual(localValue, defaultValue);
-      const localChangedSinceBase =
-        baseEntry !== undefined && !clientPrefValuesEqual(localValue, baseEntry.value);
-      if (!localAtDefault || localChangedSinceBase) {
+      if (!localAtDefault) {
         writeItems.push({ key, value: localValue, scope: "profile" });
       }
       nextBaseline[key] = {

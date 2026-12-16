@@ -316,6 +316,111 @@ describe("profileClientPrefs", () => {
     ]);
     expect(localEditOnLagging.nextBaseline.chatWidth?.hlcWall).toBe(600);
     expect(localEditOnLagging.nextBaseline.chatWidth?.hlcCnt).toBe(2);
+
+    // Partial read omitting a previously accepted entry must NOT republish untouched values
+    // or reset baseline HLC to 0.
+    const partialReadUnchanged = reconcileClientPrefs({
+      profileId: PROFILE_A,
+      nowMs: 2900,
+      managedKeys: ["chatWidth", "errorReportingEnabled"],
+      localValues: { chatWidth: "wide", errorReportingEnabled: false },
+      defaults: { chatWidth: "comfortable", errorReportingEnabled: true },
+      baseline: {
+        chatWidth: {
+          value: "wide",
+          hlcWall: 700,
+          hlcCnt: 1,
+          originMemberId: MEMBER_A,
+          source: "profile",
+        },
+        errorReportingEnabled: {
+          value: false,
+          hlcWall: 700,
+          hlcCnt: 1,
+          originMemberId: MEMBER_A,
+          source: "profile",
+        },
+      },
+      remoteEntries: {},
+      remoteDeviceOverrides: {},
+    });
+    expect(partialReadUnchanged.writeItems).toEqual([]);
+    expect(partialReadUnchanged.nextBaseline.chatWidth?.hlcWall).toBe(700);
+    expect(partialReadUnchanged.nextBaseline.errorReportingEnabled?.hlcWall).toBe(700);
+
+    // A newer remote opt-out (`false`) with higher HLC still wins over a concurrent local opt-in
+    // even when the baseline already held an older `false` value.
+    const newerOptOutWins = reconcileClientPrefs({
+      profileId: PROFILE_A,
+      nowMs: 3000,
+      managedKeys: ["errorReportingEnabled"],
+      localValues: { errorReportingEnabled: true },
+      defaults: { errorReportingEnabled: true },
+      baseline: {
+        errorReportingEnabled: {
+          value: false,
+          hlcWall: 100,
+          hlcCnt: 0,
+          originMemberId: MEMBER_A,
+          source: "profile",
+        },
+      },
+      remoteEntries: {
+        errorReportingEnabled: {
+          value: false,
+          hlcWall: 250,
+          hlcCnt: 0,
+          originMemberId: MEMBER_B,
+        },
+      },
+      remoteDeviceOverrides: {},
+    });
+    expect(newerOptOutWins.applyToLocal).toEqual({ errorReportingEnabled: false });
+    expect(newerOptOutWins.writeItems).toEqual([]);
+    expect(newerOptOutWins.nextBaseline.errorReportingEnabled?.hlcWall).toBe(250);
+
+    // Undo after first-join migration writes restored local values as device overrides and
+    // records `source: "device"` in baseline so the next reconciliation emits zero profile writes.
+    const joined = reconcileClientPrefs({
+      profileId: PROFILE_A,
+      nowMs: 3100,
+      managedKeys: ["chatWidth"],
+      localValues: { chatWidth: "comfortable" },
+      defaults: { chatWidth: "comfortable" },
+      baseline: null,
+      remoteEntries: {
+        chatWidth: { value: "wide", hlcWall: 500, hlcCnt: 0, originMemberId: MEMBER_A },
+      },
+      remoteDeviceOverrides: {},
+    });
+    expect(joined.applyToLocal).toEqual({ chatWidth: "wide" });
+    expect(joined.migrationRecord?.previousLocalValues).toEqual({ chatWidth: "comfortable" });
+    const postUndoBaseline = {
+      ...joined.nextBaseline,
+      chatWidth: {
+        value: "comfortable",
+        hlcWall: 500,
+        hlcCnt: 0,
+        source: "device" as const,
+      },
+    };
+    const afterUndoReconcile = reconcileClientPrefs({
+      profileId: PROFILE_A,
+      nowMs: 3200,
+      managedKeys: ["chatWidth"],
+      localValues: { chatWidth: "comfortable" },
+      defaults: { chatWidth: "comfortable" },
+      baseline: postUndoBaseline,
+      remoteEntries: {
+        chatWidth: { value: "wide", hlcWall: 500, hlcCnt: 0, originMemberId: MEMBER_A },
+      },
+      remoteDeviceOverrides: {
+        chatWidth: { value: "comfortable", hlcWall: 510, hlcCnt: 0, originMemberId: MEMBER_B },
+      },
+    });
+    expect(afterUndoReconcile.writeItems).toEqual([]);
+    expect(afterUndoReconcile.applyToLocal).toEqual({});
+    expect(afterUndoReconcile.activeDeviceOverrideKeys.has("chatWidth")).toBe(true);
   });
 
   it("canonicalizes and round-trips appearance identically across Desktop and Mobile shapes", () => {

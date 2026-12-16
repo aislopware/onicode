@@ -17,6 +17,7 @@ import {
   clientPrefScopeForKey,
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentThemeId,
+  isSyncableCustomSearchUrl,
   type ClientSettings,
   type ClientSettingsPatch,
   type EnvironmentId,
@@ -69,6 +70,7 @@ const CLIENT_INSTALL_ID_STORAGE_KEY = "onicode:client-install-id";
 const BASELINE_STORAGE_KEY = "onicode:client-prefs-baseline";
 const MIGRATION_STORAGE_KEY = "onicode:client-prefs-migration";
 const THEME_MIGRATION_PROFILE_KEY = "onicode:themes-migrated-profiles";
+const CONFIRMED_THEME_DIGESTS_KEY = "onicode:confirmed-theme-digests";
 const LOCAL_STORAGE_CHANGE_EVENT = "onicode:local_storage_change";
 const WRITE_DEBOUNCE_MS = 350;
 const SAFETY_PULL_POLL_MS = 5 * 60_000;
@@ -284,6 +286,46 @@ function markThemesMigratedForProfile(profileId: ProfileId): void {
   } catch {}
 }
 
+function readAllConfirmedThemeDigests(): Record<string, Record<string, string>> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(CONFIRMED_THEME_DIGESTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    const result: Record<string, Record<string, string>> = {};
+    for (const [profileId, entries] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof entries !== "object" || entries === null || Array.isArray(entries)) continue;
+      const map: Record<string, string> = {};
+      for (const [themeId, digest] of Object.entries(entries as Record<string, unknown>)) {
+        if (typeof digest === "string") map[themeId] = digest;
+      }
+      result[profileId] = map;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function readConfirmedThemeDigests(profileId: ProfileId): Map<string, string> | null {
+  const all = readAllConfirmedThemeDigests();
+  if (!Object.hasOwn(all, profileId)) return null;
+  return new Map(Object.entries(all[profileId]!));
+}
+
+function writeConfirmedThemeDigests(
+  profileId: ProfileId,
+  digests: ReadonlyMap<string, string>,
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    const all = readAllConfirmedThemeDigests();
+    all[profileId] = Object.fromEntries(digests.entries());
+    window.localStorage.setItem(CONFIRMED_THEME_DIGESTS_KEY, JSON.stringify(all));
+  } catch {}
+}
+
 function readStoredMigrationRecord(nowMs: number): ClientPrefMigrationRecord | null {
   if (typeof window === "undefined") return null;
   try {
@@ -401,24 +443,41 @@ function isDesktopSavedViewRecord(item: unknown): boolean {
 
 function applyLocalAppearancePreference(value: unknown): boolean {
   const resolved = resolveSyncedAppearanceHalves(value);
-  const nextMode = resolved.mode ?? getThemeSnapshot().appearanceMode;
+  const prevSnapshot = getThemeSnapshot();
+  const prevMode = prevSnapshot.appearanceMode;
+  const prevRawTheme = readThemePreferenceRaw();
+  const prevRawHalves = readThemeHalvesRaw();
+  const prevHalvesArg =
+    prevRawHalves.light !== undefined || prevRawHalves.dark !== undefined ? prevRawHalves : null;
+
+  const nextMode = resolved.mode ?? prevMode;
   let ok = true;
   if (resolved.mode !== null) {
     ok = setAppearanceMode(resolved.mode) && ok;
   }
-  if (resolved.light !== null && resolved.dark !== null) {
+  if (ok && resolved.light !== null && resolved.dark !== null) {
     if (resolved.light === resolved.dark) {
       ok = setTheme(resolved.light === BUILT_IN_THEME_ID ? nextMode : resolved.light) && ok;
-      ok = setThemeHalvesRaw(null) && ok;
+      if (ok) {
+        ok = setThemeHalvesRaw(null) && ok;
+      }
     } else {
       const activeHalf = nextMode === "light" ? resolved.light : resolved.dark;
       ok = setTheme(activeHalf === BUILT_IN_THEME_ID ? nextMode : activeHalf) && ok;
-      ok =
-        setThemeHalvesRaw({
-          light: resolved.light === BUILT_IN_THEME_ID ? "light" : resolved.light,
-          dark: resolved.dark === BUILT_IN_THEME_ID ? "dark" : resolved.dark,
-        }) && ok;
+      if (ok) {
+        ok =
+          setThemeHalvesRaw({
+            light: resolved.light === BUILT_IN_THEME_ID ? "light" : resolved.light,
+            dark: resolved.dark === BUILT_IN_THEME_ID ? "dark" : resolved.dark,
+          }) && ok;
+      }
     }
+  }
+  if (!ok) {
+    // Roll back partial storage mutations so a failed apply never turns into a local override.
+    setAppearanceMode(prevMode);
+    setTheme(prevRawTheme);
+    setThemeHalvesRaw(prevHalvesArg);
   }
   return ok;
 }
@@ -443,6 +502,9 @@ function collectLocalClientPrefState(): {
   const defaults: Record<string, unknown> = {};
 
   for (const key of CLIENT_SETTINGS_SYNCED_KEYS) {
+    if (key === "browserCustomSearchUrl" && !isSyncableCustomSearchUrl(settings[key])) {
+      continue;
+    }
     managedKeys.push(key);
     if (key === "pullRequestMergeMethodOverrides") {
       localValues[key] = sanitizePortableMergeMethodOverrides(settings[key]);
@@ -630,12 +692,7 @@ export function startClientPrefsSync(): () => void {
   let activeProfileId: ProfileId | null = null;
   let lastProfileId: ProfileId | null = null;
   let writeTimer: ReturnType<typeof setTimeout> | null = null;
-  const lastCustomThemeSnapshot = new Map<string, string>();
-  if (typeof window !== "undefined") {
-    for (const theme of getCustomThemes()) {
-      lastCustomThemeSnapshot.set(theme.id, canonicalizePrefValue(theme));
-    }
-  }
+  const confirmedThemeDigestsByProfile = new Map<ProfileId, Map<string, string>>();
   let streamGatewayEnvId: EnvironmentId | null = null;
   let unsubscribeStream: (() => void) | null = null;
 
@@ -681,6 +738,8 @@ export function startClientPrefsSync(): () => void {
               if (!k.startsWith("path:")) merged[k] = v;
             }
             settingsPatch[key] = merged;
+          } else if (key === "browserCustomSearchUrl" && !isSyncableCustomSearchUrl(value)) {
+            continue;
           } else {
             settingsPatch[key] = value;
           }
@@ -775,9 +834,10 @@ export function startClientPrefsSync(): () => void {
 
       const patchKeys = Object.keys(settingsPatch);
       if (patchKeys.length > 0) {
-        try {
-          await applySyncedClientSettingsPatch(settingsPatch as ClientSettingsPatch);
-        } catch {
+        const persisted = await applySyncedClientSettingsPatch(
+          settingsPatch as ClientSettingsPatch,
+        );
+        if (!persisted) {
           for (const key of patchKeys) failedKeys.add(key);
         }
       }
@@ -835,6 +895,14 @@ export function startClientPrefsSync(): () => void {
     return null;
   };
 
+  const getConfirmedDigestsForProfile = (profileId: ProfileId): Map<string, string> => {
+    const cached = confirmedThemeDigestsByProfile.get(profileId);
+    if (cached !== undefined) return cached;
+    const loaded = readConfirmedThemeDigests(profileId) ?? new Map<string, string>();
+    confirmedThemeDigestsByProfile.set(profileId, loaded);
+    return loaded;
+  };
+
   const migrateAndMirrorCustomThemes = async (
     targetProfileId: ProfileId,
     gateway: SyncCandidate,
@@ -847,10 +915,18 @@ export function startClientPrefsSync(): () => void {
       .get(gateway.environmentId);
     if (!gatewayConfig) return;
     const publishedIds = new Set((gatewayConfig.environmentThemes ?? []).map((t) => t.id));
+    const confirmedDigests = getConfirmedDigestsForProfile(targetProfileId);
 
     let allSucceeded = true;
+    let dirty = false;
     for (const theme of customThemes) {
-      if (publishedIds.has(theme.id)) continue;
+      if (publishedIds.has(theme.id)) {
+        if (!confirmedDigests.has(theme.id)) {
+          confirmedDigests.set(theme.id, canonicalizePrefValue(theme));
+          dirty = true;
+        }
+        continue;
+      }
       const file = themeDefinitionToEnvironmentThemeFile(theme, gateway.canWriteCss);
       if (file === null) continue;
       const result = await runAtomCommand(
@@ -865,8 +941,12 @@ export function startClientPrefsSync(): () => void {
       if (!AsyncResult.isSuccess(result)) {
         allSucceeded = false;
       } else {
-        lastCustomThemeSnapshot.set(theme.id, canonicalizePrefValue(theme));
+        confirmedDigests.set(theme.id, canonicalizePrefValue(theme));
+        dirty = true;
       }
+    }
+    if (dirty) {
+      writeConfirmedThemeDigests(targetProfileId, confirmedDigests);
     }
     if (allSucceeded) {
       markThemesMigratedForProfile(targetProfileId);
@@ -874,16 +954,20 @@ export function startClientPrefsSync(): () => void {
   };
 
   const syncCustomThemeDiffToGateway = async (): Promise<void> => {
-    if (disposed || applyingRemoteDepth > 0) return;
+    if (disposed || applyingRemoteDepth > 0 || typeof window === "undefined") return;
     const candidates = appAtomRegistry.get(clientPrefsSyncCandidatesAtom);
     const gateway = candidates[0];
     if (!gateway) return;
+    const targetProfileId = gateway.profileId;
+    const profileMembers = candidates.filter((c) => c.profileId === targetProfileId);
+    const confirmedDigests = getConfirmedDigestsForProfile(targetProfileId);
     const currentThemes = getCustomThemes();
     const currentIds = new Set<string>();
+    let dirty = false;
     for (const theme of currentThemes) {
       currentIds.add(theme.id);
       const digest = canonicalizePrefValue(theme);
-      if (lastCustomThemeSnapshot.get(theme.id) !== digest) {
+      if (confirmedDigests.get(theme.id) !== digest) {
         const file = themeDefinitionToEnvironmentThemeFile(theme, gateway.canWriteCss);
         if (file !== null) {
           const result = await runAtomCommand(
@@ -896,30 +980,49 @@ export function startClientPrefsSync(): () => void {
             { reportFailure: false },
           );
           if (AsyncResult.isSuccess(result)) {
-            lastCustomThemeSnapshot.set(theme.id, digest);
+            confirmedDigests.set(theme.id, digest);
+            dirty = true;
           }
         }
       }
     }
-    for (const previousId of lastCustomThemeSnapshot.keys()) {
+    for (const previousId of confirmedDigests.keys()) {
       if (
         !currentIds.has(previousId) &&
         isEnvironmentThemeId(previousId) &&
         !UNPUBLISHABLE_THEME_IDS.has(previousId)
       ) {
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          serverEnvironment.removeEnvironmentTheme,
-          {
-            environmentId: gateway.environmentId,
-            input: { themeId: previousId as EnvironmentThemeId },
-          },
-          { reportFailure: false },
+        // Broadcast deletion across connected profile members so a lagging gateway returning
+        // `removed: false` never silently drops deletion of a theme still held by another peer.
+        const results = await Promise.all(
+          profileMembers.map((member) =>
+            runAtomCommand(
+              appAtomRegistry,
+              serverEnvironment.removeEnvironmentTheme,
+              {
+                environmentId: member.environmentId,
+                input: { themeId: previousId as EnvironmentThemeId },
+              },
+              { reportFailure: false },
+            ),
+          ),
         );
-        if (AsyncResult.isSuccess(result)) {
-          lastCustomThemeSnapshot.delete(previousId);
+        let successCount = 0;
+        let removedOnAny = false;
+        for (const result of results) {
+          if (AsyncResult.isSuccess(result)) {
+            successCount += 1;
+            if (result.value.removed) removedOnAny = true;
+          }
+        }
+        if (successCount > 0 && (removedOnAny || successCount === profileMembers.length)) {
+          confirmedDigests.delete(previousId);
+          dirty = true;
         }
       }
+    }
+    if (dirty) {
+      writeConfirmedThemeDigests(targetProfileId, confirmedDigests);
     }
   };
 
@@ -1033,27 +1136,48 @@ export function startClientPrefsSync(): () => void {
 
     if (plan.writeItems.length > 0) {
       const accepted = await writeItems(profileMembers, plan.writeItems);
-      if (accepted === null) return;
+      if (accepted === null || disposed) return;
+    }
+
+    // Re-check pending/live local edits after async network writes so edits made during
+    // `writeItems` are never overwritten by a stale pull plan.
+    const postWriteLocalState = collectLocalClientPrefState();
+    const interveningEditedKeys = new Set<string>();
+    const safeApplyToLocal: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(plan.applyToLocal)) {
+      if (
+        pendingWriteKeys.has(key) ||
+        !clientPrefValuesEqual(postWriteLocalState.localValues[key], localState.localValues[key])
+      ) {
+        interveningEditedKeys.add(key);
+        continue;
+      }
+      safeApplyToLocal[key] = value;
     }
 
     const failedApplyKeys =
-      Object.keys(plan.applyToLocal).length > 0
-        ? await applyPrefMapLocally(plan.applyToLocal)
+      Object.keys(safeApplyToLocal).length > 0
+        ? await applyPrefMapLocally(safeApplyToLocal)
         : new Set<string>();
 
     const nextBaseline: Record<string, ClientPrefBaseline[string]> = { ...plan.nextBaseline };
-    for (const failedKey of failedApplyKeys) {
-      if (baseline !== null && Object.hasOwn(baseline, failedKey)) {
-        nextBaseline[failedKey] = baseline[failedKey]!;
+    for (const skippedKey of new Set([...failedApplyKeys, ...interveningEditedKeys])) {
+      if (baseline !== null && Object.hasOwn(baseline, skippedKey)) {
+        nextBaseline[skippedKey] = baseline[skippedKey]!;
       } else {
-        delete nextBaseline[failedKey];
+        delete nextBaseline[skippedKey];
       }
     }
 
-    // Preserve device-override membership for keys skipped due to pending local writes.
+    // Preserve device-override membership for keys skipped due to pending or intervening edits.
     const previousOverrides = appAtomRegistry.get(clientDeviceOverridesAtom);
     const nextOverrides = new Set(plan.activeDeviceOverrideKeys);
     for (const skippedKey of pendingWriteKeys) {
+      if (previousOverrides.has(skippedKey)) {
+        nextOverrides.add(skippedKey);
+      }
+    }
+    for (const skippedKey of interveningEditedKeys) {
       if (previousOverrides.has(skippedKey)) {
         nextOverrides.add(skippedKey);
       }
@@ -1075,10 +1199,13 @@ export function startClientPrefsSync(): () => void {
 
     await migrateAndMirrorCustomThemes(targetProfileId, profileMembers[0]!);
     await syncCustomThemeDiffToGateway();
-    if (failedApplyKeys.size === 0) {
+    if (failedApplyKeys.size === 0 && interveningEditedKeys.size === 0) {
       lastReconciledKey = reconcileKey;
     }
 
+    if (interveningEditedKeys.size > 0) {
+      reconcileNow(true);
+    }
     if (pendingWriteKeys.size > 0) {
       scheduleFlushWrites();
     }
@@ -1313,16 +1440,19 @@ export function startClientPrefsSync(): () => void {
         if (accepted === null) return;
       }
 
-      await applyPrefMapLocally(record.previousLocalValues);
+      const failedRestoreKeys = await applyPrefMapLocally(record.previousLocalValues);
       const nextOverrides = new Set(appAtomRegistry.get(clientDeviceOverridesAtom));
       for (const key of deviceOverrideKeysToWrite) {
-        nextOverrides.add(key);
+        if (!failedRestoreKeys.has(key)) {
+          nextOverrides.add(key);
+        }
       }
       appAtomRegistry.set(clientDeviceOverridesAtom, nextOverrides);
 
       const currentBaseline = readStoredBaseline(record.profileId) ?? {};
       const nextBaseline: Record<string, ClientPrefBaseline[string]> = { ...currentBaseline };
       for (const [key, value] of Object.entries(record.previousLocalValues)) {
+        if (failedRestoreKeys.has(key)) continue;
         const existing = nextBaseline[key];
         nextBaseline[key] = {
           value,
@@ -1335,6 +1465,23 @@ export function startClientPrefsSync(): () => void {
         };
       }
       writeStoredBaseline(record.profileId, nextBaseline);
+
+      if (failedRestoreKeys.size > 0) {
+        const remainingLocalValues: Record<string, unknown> = {};
+        for (const key of failedRestoreKeys) {
+          if (Object.hasOwn(record.previousLocalValues, key)) {
+            remainingLocalValues[key] = record.previousLocalValues[key];
+          }
+        }
+        writeStoredMigrationRecord({
+          ...record,
+          previousLocalValues: remainingLocalValues,
+          deviceOverrideKeys: record.deviceOverrideKeys.filter((k) => failedRestoreKeys.has(k)),
+          dismissed: false,
+        });
+        return;
+      }
+
       writeStoredMigrationRecord({ ...record, dismissed: true });
       succeeded = true;
     });

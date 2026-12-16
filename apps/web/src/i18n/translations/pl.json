@@ -4546,6 +4546,7 @@
     ", innej maszyny. Dodaj go zamiast tego jako osobne środowisko."
   ],
   "57e42a09e697fb79": "Cel kuponu sesji nie odpowiada wybranej maszynie.",
+  "52b81645cf60a64c": "Automatyczne logowanie wymaga adresu HTTPS. Sparuj ręcznie, aby połączyć się przez zwykły protokół HTTP.",
   "ccc8d63bfe9f3c9f": "Nie rozgłoszono żadnego osiągalnego adresu maszyny dla tego węzła.",
   "d3c89a8dcf1dcc44": "Nie udało się połączyć z tą maszyną pod żadnym z rozgłoszonych adresów.",
   "9e0bfb0117e752dd": "Adres URL środowiska jest nieprawidłowy.",

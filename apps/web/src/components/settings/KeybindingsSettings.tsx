@@ -1535,7 +1535,11 @@ export function KeybindingsSettingsPanel() {
             envBucket === primaryPlatformBucket
           );
         }) ?? primaryEnvironment);
-  const canWriteSettings = keybindingWriteTargets.length > 0;
+  const displayHasWritableGateway =
+    displayEnvironment !== null &&
+    (writableIds.has(displayEnvironment.environmentId) ||
+      keybindingWriteTargets.includes(displayEnvironment.environmentId));
+  const canWriteSettings = displayHasWritableGateway && keybindingWriteTargets.length > 0;
   const keybindingsConfigPath = primaryEnvironment?.serverConfig?.keybindingsConfigPath ?? null;
   const availableEditors = primaryEnvironment?.serverConfig?.availableEditors ?? [];
   const upsertKeybinding = useAtomCommand(serverEnvironment.upsertKeybinding, {
@@ -1595,6 +1599,7 @@ export function KeybindingsSettingsPanel() {
 
   // Only the new keybinding row's own save closes it; saving another row keeps its draft.
   const saveKeybinding = (input: ServerUpsertKeybindingInput, closesNewRow = false) => {
+    if (!displayHasWritableGateway) return;
     const liveTargets = keybindingWriteTargets.filter((environmentId) =>
       readEnvironmentScope(environmentId, AuthSettingsWriteScope),
     );
@@ -1631,6 +1636,7 @@ export function KeybindingsSettingsPanel() {
   };
 
   const removeKeybinding = (row: KeybindingRow) => {
+    if (!displayHasWritableGateway) return;
     const liveTargets = keybindingWriteTargets.filter((environmentId) =>
       readEnvironmentScope(environmentId, AuthSettingsWriteScope),
     );

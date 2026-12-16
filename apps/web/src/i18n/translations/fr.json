@@ -3705,6 +3705,7 @@
     ", une autre machine. Ajoutez-la plutôt comme environnement distinct."
   ],
   "57e42a09e697fb79": "La cible du bon de session ne correspond pas à la machine sélectionnée.",
+  "52b81645cf60a64c": "La connexion automatique nécessite une adresse HTTPS. Associez manuellement pour vous connecter via HTTP en clair.",
   "ccc8d63bfe9f3c9f": "Aucune adresse de machine accessible n'a été annoncée pour ce pair.",
   "d3c89a8dcf1dcc44": "Impossible de joindre cette machine sur les adresses annoncées.",
   "9e0bfb0117e752dd": "L’URL de l’environnement n’est pas valide.",

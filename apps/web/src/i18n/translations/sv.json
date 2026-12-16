@@ -3685,6 +3685,7 @@
     ", en annan dator. Lägg till den som en egen miljö i stället."
   ],
   "57e42a09e697fb79": "Sessionskupongens mål matchar inte den valda datorn.",
+  "52b81645cf60a64c": "Automatisk inloggning kräver en HTTPS-adress. Parkoppla manuellt för att ansluta via vanlig HTTP.",
   "ccc8d63bfe9f3c9f": "Ingen nåbar maskinadress har annonserats för denna peer.",
   "d3c89a8dcf1dcc44": "Kunde inte nå den här maskinen på någon annonserad adress.",
   "9e0bfb0117e752dd": "Miljöns URL är ogiltig.",

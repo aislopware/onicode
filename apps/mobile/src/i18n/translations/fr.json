@@ -16841,6 +16841,7 @@
   "551ac50634a4b00e": "Enregistrer une vidéo",
   "3191668c53a48a74": "Arrêter l’enregistrement vidéo",
   "57e42a09e697fb79": "La cible du bon de session ne correspond pas à la machine sélectionnée.",
+  "52b81645cf60a64c": "La connexion automatique nécessite une adresse HTTPS. Associez manuellement pour vous connecter via HTTP en clair.",
   "ccc8d63bfe9f3c9f": "Aucune adresse de machine accessible n'a été annoncée pour ce pair.",
   "d3c89a8dcf1dcc44": "Impossible de joindre cette machine sur les adresses annoncées.",
   "518fed34a48338a0": [

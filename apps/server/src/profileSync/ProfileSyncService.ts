@@ -11,6 +11,8 @@ import {
   type AuthClientMetadata,
   type AuthEnvironmentScope,
   AuthStandardClientScopes,
+  clientPrefScopeForKey,
+  isSyncableCustomSearchUrl,
   CommandId,
   EnvironmentId,
   type ExecutionEnvironmentPlatform,
@@ -11575,10 +11577,13 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     const wallNowMs = yield* Clock.currentTimeMillis;
-    const [profileEntries, deviceEntries] = yield* Effect.all([
+    const [profileEntries, legacyClientEntries, deviceEntries] = yield* Effect.all([
       ledger
         .listEntries(CLIENT_PREF_NAMESPACE)
         .pipe(Effect.mapError(mapCauseToProfileSyncError("listClientPrefs"))),
+      ledger
+        .listEntries("client")
+        .pipe(Effect.mapError(mapCauseToProfileSyncError("listLegacyClientPrefs"))),
       clientInstallId !== undefined && clientInstallId.length > 0
         ? ledger
             .listEntries(CLIENT_DEVICE_NAMESPACE)
@@ -11599,9 +11604,48 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         localClockState: ctx.profile.clockState,
       });
       if (evaluated.held !== null) continue;
+      const decodedValue = entry.deleted > 0 ? null : decodeEntryJsonPayload(entry.value);
+      if (
+        entry.deleted === 0 &&
+        entry.key === "browserCustomSearchUrl" &&
+        !isSyncableCustomSearchUrl(decodedValue)
+      ) {
+        continue;
+      }
       setOwnRecordProperty(entries, entry.key, {
-        value: entry.deleted > 0 ? null : decodeEntryJsonPayload(entry.value),
+        value: decodedValue,
         ...(entry.deleted > 0 ? { deleted: true } : {}),
+        hlcWall: entry.hlcWall,
+        hlcCnt: entry.hlcCnt,
+        originMemberId: entry.originMemberId,
+      });
+    }
+    // Safe on-disk SQLite migration fallback: expose pre-upgrade `ns:"client"` shared rows until
+    // superseded or tombstoned in `client-pref`.
+    for (const entry of legacyClientEntries) {
+      if (Object.hasOwn(entries, entry.key)) continue;
+      if (entry.deleted > 0) continue;
+      if (validateClientPrefKey(entry.key) !== null) continue;
+      if (clientPrefScopeForKey(entry.key) !== "shared") continue;
+      const evaluated = evaluateProjectionDetailed({
+        entry,
+        wallNowMs,
+        roster: ctx.roster,
+        duplicateReplicaIds,
+        duplicateMemberIds,
+        managedPolicySummary: policySummary,
+        localClockState: ctx.profile.clockState,
+      });
+      if (evaluated.held !== null) continue;
+      const decodedLegacyValue = decodeEntryJsonPayload(entry.value);
+      if (
+        entry.key === "browserCustomSearchUrl" &&
+        !isSyncableCustomSearchUrl(decodedLegacyValue)
+      ) {
+        continue;
+      }
+      setOwnRecordProperty(entries, entry.key, {
+        value: decodedLegacyValue,
         hlcWall: entry.hlcWall,
         hlcCnt: entry.hlcCnt,
         originMemberId: entry.originMemberId,
@@ -11625,8 +11669,16 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
           localClockState: ctx.profile.clockState,
         });
         if (evaluated.held !== null) continue;
+        const decodedDeviceValue = entry.deleted > 0 ? null : decodeEntryJsonPayload(entry.value);
+        if (
+          entry.deleted === 0 &&
+          prefKey === "browserCustomSearchUrl" &&
+          !isSyncableCustomSearchUrl(decodedDeviceValue)
+        ) {
+          continue;
+        }
         setOwnRecordProperty(deviceOverrides, prefKey, {
-          value: entry.deleted > 0 ? null : decodeEntryJsonPayload(entry.value),
+          value: decodedDeviceValue,
           ...(entry.deleted > 0 ? { deleted: true } : {}),
           hlcWall: entry.hlcWall,
           hlcCnt: entry.hlcCnt,
@@ -11667,10 +11719,13 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     return yield* publishSemaphore.withPermits(1)(
       Effect.gen(function* () {
         const ctx = yield* requireActiveContext();
-        const [existingProfile, existingDevice] = yield* Effect.all([
+        const [existingProfile, existingLegacyClient, existingDevice] = yield* Effect.all([
           ledger
             .listEntries(CLIENT_PREF_NAMESPACE)
             .pipe(Effect.mapError(mapCauseToProfileSyncError("listExistingClientPrefs"))),
+          ledger
+            .listEntries("client")
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("listExistingLegacyClientPrefs"))),
           ledger
             .listEntries(CLIENT_DEVICE_NAMESPACE)
             .pipe(Effect.mapError(mapCauseToProfileSyncError("listExistingClientDevicePrefs"))),
@@ -11683,6 +11738,14 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
             const composite = `${CLIENT_PREF_NAMESPACE}/${entry.key}`;
             projectedSizes.set(composite, entry.value?.byteLength ?? 0);
             existingLiveKeys.add(composite);
+          }
+        }
+        for (const entry of existingLegacyClient) {
+          if (entry.deleted === 0 && clientPrefScopeForKey(entry.key) === "shared") {
+            const composite = `${CLIENT_PREF_NAMESPACE}/${entry.key}`;
+            if (!existingLiveKeys.has(composite)) {
+              existingLiveKeys.add(composite);
+            }
           }
         }
         for (const entry of existingDevice) {
@@ -11732,6 +11795,13 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
               writtenKeys.push(item.key);
             }
           } else {
+            if (item.key === "browserCustomSearchUrl" && !isSyncableCustomSearchUrl(item.value)) {
+              return yield* new ProfileSyncError({
+                reason: "invalid_input",
+                detail:
+                  'Client preference "browserCustomSearchUrl" contains embedded credentials and cannot be synced.',
+              });
+            }
             const encoded = encodeEntryJsonPayload(item.value ?? null);
             if (encoded.byteLength > PROFILE_SYNC_CLIENT_PREF_MAX_VALUE_BYTES) {
               return yield* new ProfileSyncError({

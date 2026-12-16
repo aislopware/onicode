@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import { ClientAppVersion } from "../platform/capabilities.ts";
+import { isEncryptedVoucherOrigin } from "../state/profileSyncHealth.ts";
 import {
   executeEnvironmentHttpRequest,
   hedgeIdempotentRequest,
@@ -89,6 +90,12 @@ export const exchangeProfileSessionVoucher = Effect.fn(
   readonly payload: ProfileSyncVouchExchangeInput;
   readonly timeoutMs?: number;
 }) {
+  if (!isEncryptedVoucherOrigin(input.httpBaseUrl)) {
+    return yield* new RemoteEnvironmentAuthVoucherRejectedError({
+      status: 400,
+      message: "Session voucher exchange requires an encrypted HTTPS origin.",
+    });
+  }
   const httpClient = yield* HttpClient.HttpClient;
   const clientVersion = yield* ClientAppVersion;
   const requestUrl = environmentEndpointUrl(input.httpBaseUrl, "/api/profile-sync/vouch-exchange");

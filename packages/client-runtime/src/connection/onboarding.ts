@@ -20,7 +20,10 @@ import {
   exchangeProfileSessionVoucher,
 } from "../authorization/remote.ts";
 import { deriveWsBaseUrl, normalizeHttpBaseUrl } from "../environment/endpoint.ts";
-import { validateAndRankPeerOrigins } from "../state/profileSyncHealth.ts";
+import {
+  isEncryptedVoucherOrigin,
+  validateAndRankPeerOrigins,
+} from "../state/profileSyncHealth.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
@@ -268,11 +271,18 @@ const registerProfileVoucherConnection = Effect.fn(
       ...translatableDetail(msg("Session voucher target does not match the selected machine.")),
     });
   }
-  const normalizedOrigins = validateAndRankPeerOrigins(input.origins);
+  const rankedOrigins = validateAndRankPeerOrigins(input.origins);
+  const normalizedOrigins = rankedOrigins.filter(isEncryptedVoucherOrigin);
   if (normalizedOrigins.length === 0) {
     return yield* new ConnectionBlockedError({
       reason: "configuration",
-      ...translatableDetail(msg("No reachable machine address was advertised for this peer.")),
+      ...translatableDetail(
+        rankedOrigins.length > 0
+          ? msg(
+              "Automatic sign-in requires an HTTPS address. Pair manually to connect over plain HTTP.",
+            )
+          : msg("No reachable machine address was advertised for this peer."),
+      ),
     });
   }
 

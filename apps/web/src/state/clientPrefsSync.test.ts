@@ -1,3 +1,4 @@
+import { isSyncableCustomSearchUrl } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -25,5 +26,13 @@ describe("portable client pref sanitizers", () => {
     expect(
       mergePortableProjectOrder(["path:/tmp/local", "repo:old/repo"], ["repo:c/d", "repo:a/b"]),
     ).toEqual(["repo:c/d", "repo:a/b", "path:/tmp/local"]);
+  });
+
+  it("keeps credential-bearing browserCustomSearchUrl templates out of profile sync", () => {
+    expect(isSyncableCustomSearchUrl("")).toBe(true);
+    expect(isSyncableCustomSearchUrl("https://kagi.com/search?q=%s")).toBe(true);
+    expect(isSyncableCustomSearchUrl("https://user:pass@search.internal/?q=%s")).toBe(false);
+    expect(isSyncableCustomSearchUrl("https://kagi.com/search?token=secret&q=%s")).toBe(false);
+    expect(isSyncableCustomSearchUrl("https://search.corp/?api_key=abc&q=%s")).toBe(false);
   });
 });

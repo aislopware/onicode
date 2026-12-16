@@ -16812,6 +16812,7 @@
   "551ac50634a4b00e": "Video aufnehmen",
   "3191668c53a48a74": "Videoaufnahme beenden",
   "57e42a09e697fb79": "Das Ziel des Sitzungsgutscheins stimmt nicht mit dem ausgewählten Gerät überein.",
+  "52b81645cf60a64c": "Die automatische Anmeldung erfordert eine HTTPS-Adresse. Koppeln Sie manuell, um über einfaches HTTP zu verbinden.",
   "ccc8d63bfe9f3c9f": "Für diesen Peer wurde keine erreichbare Maschinenadresse bekannt gegeben.",
   "d3c89a8dcf1dcc44": "Diese Maschine konnte unter keiner bekannten Adresse erreicht werden.",
   "518fed34a48338a0": [

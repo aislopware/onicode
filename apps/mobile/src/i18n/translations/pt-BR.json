@@ -16781,6 +16781,7 @@
   "551ac50634a4b00e": "Gravar vídeo",
   "3191668c53a48a74": "Parar de gravar vídeo",
   "57e42a09e697fb79": "O destino do voucher de sessão não corresponde à máquina selecionada.",
+  "52b81645cf60a64c": "O login automático requer um endereço HTTPS. Emparelhe manualmente para conectar via HTTP simples.",
   "ccc8d63bfe9f3c9f": "Nenhum endereço de máquina acessível foi anunciado para este par.",
   "d3c89a8dcf1dcc44": "Não foi possível alcançar esta máquina em nenhum endereço anunciado.",
   "518fed34a48338a0": [
