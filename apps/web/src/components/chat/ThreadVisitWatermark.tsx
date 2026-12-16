@@ -19,6 +19,7 @@ import { useOwnerWindow } from "../../lib/ownerWindow";
 import { userPresentAtom } from "../../lib/userPresence";
 import { useUiStateStore } from "../../uiStateStore";
 import { environmentShell } from "../../state/shell";
+import { threadOpens } from "../../state/threadOpens";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -111,6 +112,7 @@ function threadVisitTrackerFor(view: Window) {
           return isViewed();
         }).pipe(Atom.withLabel("document-viewed"));
   const tracker = createThreadVisitTracker({
+    threadOpens,
     threadShellAtom: (ref) => wakeAwareVisitShell(threadKey(ref)),
     sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
     visit: threadEnvironment.visit,

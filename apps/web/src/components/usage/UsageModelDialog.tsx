@@ -3,7 +3,10 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { formatPercent, formatTokens, formatUsd } from "@onicode/shared/usageFormat";
 import { isModelCostUnknown, type ModelTotals } from "@onicode/shared/usageMerge";
 
-import { mergeAnsweredUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import {
+  mergeAnsweredUsage,
+  type EnvironmentUsageStatus,
+} from "@onicode/client-runtime/state/usage-selection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import {
