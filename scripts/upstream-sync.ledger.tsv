@@ -10354,3 +10354,4 @@ ca9acf868e	take	fix(github): stack rebase no longer fails on signed-commit git c
 48902ba846	take	omitted removed mobile-nitro/src/state/threadRequests.ts
 e27ae497c5	take	perf(server): skip message classification for fewer than two queued runs (#57392)
 b8a813f744	take	preserved inlineContextLength arg
+96c629090b	take	fix(server): Edit from here stales every discarded checkpoint and stops re-warning about restored repositories (#57404)
