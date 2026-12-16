@@ -10472,3 +10472,4 @@ b1e9be6f7c	take	kept mainAppLocationVersion++; omitted removed /connect and GUES
 73639bf150	take	clean port; verified useOlderSettledShelf React Compiler memo guard intact
 6746927518	take	resolved doc comment conflict preserving Onicode non-array undefined behavior
 7aee054b47	take	fix(server): a moved thread's copy no longer lists as active when its continuation is an older settled thread (#57695)
+b5161264fd	take	fix(web): question card shows the next question from the top (#57705)
