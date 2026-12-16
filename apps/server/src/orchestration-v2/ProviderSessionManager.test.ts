@@ -3847,6 +3847,57 @@ it.effect(
 );
 
 it.effect(
+  "ProviderSessionManagerV2 revalidates hasPendingBackgroundWork after the second holdsIdleRelease probe at removal",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const pendingWork = yield* Ref.make(false);
+      const enteredSecondHold = yield* Deferred.make<void>();
+      const releaseSecondHold = yield* Deferred.make<void>();
+      let holdCalls = 0;
+      const holdsIdleRelease = Effect.suspend(() => {
+        holdCalls += 1;
+        if (holdCalls !== 2) return Effect.succeed(false);
+        return Deferred.succeed(enteredSecondHold, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseSecondHold)),
+          Effect.as(false),
+        );
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-second-hold-race");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        // Trigger idle release: 1st holdsIdleRelease returns false, 2nd pauses inside keepIf.
+        const adjustFiber = yield* TestClock.adjust("2 minutes").pipe(Effect.forkChild);
+        yield* Deferred.await(enteredSecondHold);
+        // Background work starts while the 2nd holdsIdleRelease probe is in flight.
+        yield* Ref.set(pendingWork, true);
+        yield* Deferred.succeed(releaseSecondHold, undefined);
+        yield* Fiber.join(adjustFiber);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            hasPendingBackgroundWork: Ref.get(pendingWork),
+            holdsIdleRelease,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
   "ProviderSessionManagerV2 caps holdsIdleRelease at maxIdlePinMs even when backgroundTasksEndWithProcess is true",
   () =>
     Effect.gen(function* () {

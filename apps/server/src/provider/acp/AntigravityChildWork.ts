@@ -2126,19 +2126,13 @@ const decodeInboxPriorityMessage = Schema.decodeUnknownOption(
   }),
 );
 
-interface InboxRecencyWindow {
-  readonly minTimestampMs: number;
-  readonly maxAgeMillis: number;
-  readonly nowMillis: number;
-}
-
 /** Whether a high-priority message waits unread; `undefined` when the inbox cannot be read in full. */
 async function readUnreadWakingInboxMessage(
   profileRoot: string,
   sessionId: string,
   /** Whether a message counts as unread in an inbox with no read.json at all. */
   unreceiptedIsUnread: boolean,
-  recency?: InboxRecencyWindow,
+  collectTimestamps?: Array<number>,
 ): Promise<boolean | undefined> {
   const directory = ["antigravity-acp", "brain", sessionId, ".system_generated", "messages"];
   const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
@@ -2171,16 +2165,13 @@ async function readUnreadWakingInboxMessage(
     }
     if (decoded.value.id !== undefined && readReceipts[decoded.value.id] === true) continue;
     if (!wakesConversation(decoded.value.priority)) continue;
-    if (recency !== undefined) {
+    if (collectTimestamps !== undefined) {
       const parsedTimestamp =
         decoded.value.timestamp === undefined ? Number.NaN : Date.parse(decoded.value.timestamp);
-      if (
-        !Number.isFinite(parsedTimestamp) ||
-        parsedTimestamp < recency.minTimestampMs ||
-        recency.nowMillis - parsedTimestamp >= recency.maxAgeMillis
-      ) {
-        continue;
+      if (Number.isFinite(parsedTimestamp)) {
+        collectTimestamps.push(parsedTimestamp);
       }
+      continue;
     }
     return true;
   }
@@ -2191,11 +2182,21 @@ async function hasUnreadWakingInboxMessage(
   profileRoot: string,
   sessionId: string,
   unreceiptedIsUnread: boolean,
-  recency?: InboxRecencyWindow,
 ): Promise<boolean> {
+  return (await readUnreadWakingInboxMessage(profileRoot, sessionId, unreceiptedIsUnread)) === true;
+}
+
+function isWithinRecencyWindow(
+  timestampMs: number,
+  minTimestampMs: number,
+  nowMillis: number,
+  maxAgeMillis: number,
+): boolean {
   return (
-    (await readUnreadWakingInboxMessage(profileRoot, sessionId, unreceiptedIsUnread, recency)) ===
-    true
+    Number.isFinite(timestampMs) &&
+    timestampMs >= minTimestampMs &&
+    timestampMs <= nowMillis &&
+    nowMillis - timestampMs < maxAgeMillis
   );
 }
 
@@ -2218,23 +2219,27 @@ async function readTrailingTranscriptSteps(
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size === 0) return [];
     for (const byteCap of [PENDING_REPLY_TAIL_BYTES, TRANSCRIPT_BYTE_CAP]) {
-      const start = Math.max(0, stat.size - byteCap);
-      const buffer = Buffer.alloc(stat.size - start);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+      const tailStart = Math.max(0, stat.size - byteCap);
+      // One extra byte tells whether the retained tail starts on a line boundary.
+      const readStart = Math.max(0, tailStart - 1);
+      const buffer = Buffer.alloc(stat.size - readStart);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, readStart);
       let end = bytesRead;
       while (end > 0 && (buffer[end - 1] === 0x0a || buffer[end - 1] === 0x0d)) {
         end -= 1;
       }
       if (end === 0) {
-        if (start === 0) return [];
+        if (tailStart === 0) return [];
         continue;
       }
       const trimmed = buffer.subarray(0, end);
-      const lastNewline = trimmed.lastIndexOf(0x0a);
-      if (lastNewline === -1 && start > 0) continue;
-      // Drop any partial leading line when reading mid-file.
-      const firstNewline = start > 0 ? trimmed.indexOf(0x0a) : -1;
-      const chunk = trimmed.toString("utf8", firstNewline === -1 ? 0 : firstNewline + 1);
+      let lineStart = 0;
+      if (tailStart > 0) {
+        const firstNewline = trimmed.indexOf(0x0a);
+        if (firstNewline === -1) continue;
+        lineStart = firstNewline + 1;
+      }
+      const chunk = trimmed.toString("utf8", lineStart);
       const lines = chunk.split("\n");
       const decoded: Array<TranscriptStep> = [];
       let hitCorruptGap = false;
@@ -2253,7 +2258,12 @@ async function readTrailingTranscriptSteps(
           break;
         }
       }
-      if (!hitCorruptGap && decoded.length < limit && start > 0 && byteCap < TRANSCRIPT_BYTE_CAP) {
+      if (
+        !hitCorruptGap &&
+        decoded.length < limit &&
+        tailStart > 0 &&
+        byteCap < TRANSCRIPT_BYTE_CAP
+      ) {
         continue;
       }
       return decoded.reverse();
@@ -2421,7 +2431,7 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
 /**
  * True when `agy` has a high-priority wake queued or dequeued without a reply yet; when
  * `betweenSteps` is true, also counts a trailing `CHECKPOINT`, non-cancelled tool result, or
- * running/tool-calling `PLANNER_RESPONSE`. Fails closed when records are missing or unreadable.
+ * running/tool-calling `PLANNER_RESPONSE`. Missing/corrupt records fail closed; I/O errors surface.
  */
 export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingReply")(
   function* (input: {
@@ -2444,7 +2454,7 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
     return yield* Effect.tryPromise({
       try: read,
       catch: (cause) => new AntigravityChildWorkReadError({ cause }),
-    }).pipe(Effect.orElseSucceed(() => false));
+    });
   },
 );
 
@@ -2501,29 +2511,50 @@ export const readAntigravityIdleHold = Effect.fn("readAntigravityIdleHold")(func
     input.maxAgeMillis <= 0
   )
     return false;
-  const nowMillis = yield* Clock.currentTimeMillis;
-  const minTimestampMs = Math.floor(input.runtimeStartedAt / 1000) * 1000;
-  const recency: InboxRecencyWindow = {
-    minTimestampMs,
-    maxAgeMillis: input.maxAgeMillis,
-    nowMillis,
-  };
-  const read = async (): Promise<boolean> => {
+  const minInboxTimestampMs = input.runtimeStartedAt;
+  const minStepTimestampMs = Math.floor(input.runtimeStartedAt / 1000) * 1000;
+  const read = async (): Promise<{
+    readonly inboxTimestamps: ReadonlyArray<number>;
+    readonly stepTimestampMs: number | undefined;
+  }> => {
     const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-    if (profileRoot === undefined) return false;
-    if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId, true, recency)) return true;
+    if (profileRoot === undefined) {
+      return { inboxTimestamps: [], stepTimestampMs: undefined };
+    }
+    const inboxTimestamps: Array<number> = [];
+    await readUnreadWakingInboxMessage(profileRoot, input.sessionId, true, inboxTimestamps);
     const steps = await readTrailingTranscriptSteps(profileRoot, input.sessionId);
-    if (!transcriptTailHasPendingReply(steps, true)) return false;
-    const lastStep = steps.at(-1);
-    const stepAt = parseTranscriptTimestamp(lastStep?.created_at);
-    if (stepAt === undefined) return false;
-    const stepMs = DateTime.toEpochMillis(stepAt);
-    return stepMs >= minTimestampMs && nowMillis - stepMs < input.maxAgeMillis;
+    let stepTimestampMs: number | undefined;
+    if (transcriptTailHasPendingReply(steps, true)) {
+      const stepAt = parseTranscriptTimestamp(steps.at(-1)?.created_at);
+      if (stepAt !== undefined) {
+        stepTimestampMs = DateTime.toEpochMillis(stepAt);
+      }
+    }
+    return { inboxTimestamps, stepTimestampMs };
   };
-  return yield* Effect.tryPromise({
+  const snapshot = yield* Effect.tryPromise({
     try: read,
     catch: (cause) => new AntigravityChildWorkReadError({ cause }),
-  }).pipe(Effect.orElseSucceed(() => false));
+  }).pipe(Effect.orElseSucceed(() => undefined));
+  if (snapshot === undefined) return false;
+  const nowMillis = yield* Clock.currentTimeMillis;
+  if (
+    snapshot.inboxTimestamps.some((timestampMs) =>
+      isWithinRecencyWindow(timestampMs, minInboxTimestampMs, nowMillis, input.maxAgeMillis),
+    )
+  ) {
+    return true;
+  }
+  return (
+    snapshot.stepTimestampMs !== undefined &&
+    isWithinRecencyWindow(
+      snapshot.stepTimestampMs,
+      minStepTimestampMs,
+      nowMillis,
+      input.maxAgeMillis,
+    )
+  );
 });
 
 type ChildReportKind = "message" | "idle" | "silent_idle" | "canceled" | "error";

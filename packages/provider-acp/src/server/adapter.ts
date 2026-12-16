@@ -1153,7 +1153,11 @@ export interface AcpAdapterFlavor {
    * `ACP_OPEN_REPLY_QUIET_LIMIT`. `betweenSteps` marks deferred quiet checks where the agent may
    * have gone quiet between a tool step or compaction checkpoint and its next model call.
    */
-  readonly hasPendingReply?: (sessionId: string, betweenSteps?: boolean) => Effect.Effect<boolean>;
+  /** `true` if a reply is pending, `false` if settled, `undefined` if the probe was unavailable. */
+  readonly hasPendingReply?: (
+    sessionId: string,
+    betweenSteps?: boolean,
+  ) => Effect.Effect<boolean | undefined>;
   /**
    * Identifies an unseen native compaction checkpoint (such as Antigravity's trailing `CHECKPOINT`
    * step) whose pre-compaction `usage_update` does not drop context usage and does not close the
@@ -4009,12 +4013,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Ref.update(usageBaselines, (current) => new Map(current).set(sessionId, 0));
           yield* dropDeliveryRecord(sessionId);
         });
-        const readUnseenPendingCompaction = Effect.fnUntraced(function* (sessionId: string) {
+        const readPendingCompaction = Effect.fnUntraced(function* (sessionId: string) {
           if (flavor.readPendingCompaction === undefined) return undefined;
-          const pending = yield* flavor.readPendingCompaction(sessionId).pipe(
+          return yield* flavor.readPendingCompaction(sessionId).pipe(
             Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
             Effect.orElseSucceed(() => undefined),
           );
+        });
+        const readUnseenPendingCompaction = Effect.fnUntraced(function* (sessionId: string) {
+          const pending = yield* readPendingCompaction(sessionId);
           if (pending === undefined) return undefined;
           const key = `${sessionId}\u0000${pending.compactionId}`;
           return (yield* Ref.get(completedCompactionIds)).has(key) ? undefined : pending;
@@ -10667,10 +10674,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 context.sawNewToolCallOrPlanSinceUsage = false;
                 const pendingCompaction =
                   !context.finalized && !hadModelOutput
-                    ? yield* readUnseenPendingCompaction(notification.sessionId)
+                    ? yield* readPendingCompaction(notification.sessionId)
                     : undefined;
                 if (!context.finalized) {
-                  if (pendingCompaction !== undefined) {
+                  const compactionAlreadyRecognized =
+                    pendingCompaction !== undefined &&
+                    (yield* Ref.get(completedCompactionIds)).has(
+                      `${notification.sessionId}\u0000${pendingCompaction.compactionId}`,
+                    );
+                  if (pendingCompaction !== undefined && !compactionAlreadyRecognized) {
                     yield* markSessionCompacted(
                       notification.sessionId,
                       pendingCompaction.compactionId,
@@ -10696,6 +10708,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       yield* rearmDeferredFinalize(context);
                       yield* scheduleUnsettledReplyVerification(context);
                     }
+                  } else if (
+                    pendingCompaction !== undefined &&
+                    compactionAlreadyRecognized &&
+                    context.replyOpen &&
+                    pendingCompaction.continuesReply !== false &&
+                    !isCompactCommand(context.input.message)
+                  ) {
+                    // Duplicate empty usage_update for an already recognized continuing CHECKPOINT:
+                    // keep the open-reply quiet timer and cap deadline untouched.
+                    compactionHandledOnUsage = true;
+                    compactionReplyOpen = true;
                   } else {
                     context.replyOpen = false;
                     context.lastReplyEndedWithoutToolCall =
@@ -14600,7 +14623,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             flavor.hasPendingReply !== undefined ? promptInactivityTimeoutMillis : undefined;
           const openReplyLimitMillis = Duration.toMillis(ACP_OPEN_REPLY_QUIET_LIMIT);
           const debounce: Duration.Input = (() => {
-            if (!replyOpen) return ACP_DEFERRED_FINALIZE_DEBOUNCE;
+            if (!replyOpen) {
+              if (
+                deferredQuietCapMillis === undefined ||
+                context.deferredQuietWaitStartedAt === null
+              ) {
+                return ACP_DEFERRED_FINALIZE_DEBOUNCE;
+              }
+              const remaining =
+                context.deferredQuietWaitStartedAt + deferredQuietCapMillis - nowAtSchedule;
+              return remaining >= Duration.toMillis(ACP_DEFERRED_FINALIZE_DEBOUNCE)
+                ? ACP_DEFERRED_FINALIZE_DEBOUNCE
+                : Duration.millis(Math.max(1, remaining));
+            }
             if (deferredQuietCapMillis === undefined) return ACP_OPEN_REPLY_QUIET_LIMIT;
             const waitOrigin = context.deferredQuietWaitStartedAt ?? nowAtSchedule;
             const remaining = waitOrigin + deferredQuietCapMillis - nowAtSchedule;
@@ -14660,10 +14695,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               !compactTurn &&
               !hasPermissionAbort &&
               (replyOpen || !context.lastReplyEndedWithoutToolCall);
+            const retryUnavailablePendingProbe = replyOpen && deferredQuietCapMillis !== undefined;
             let pendingReply = shouldProbePendingReply
               ? yield* flavor.hasPendingReply!(context.nativeThreadId, probedBetweenSteps).pipe(
-                  Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
-                  Effect.orElseSucceed(() => false),
+                  Effect.timeoutOption(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                  Effect.map((result) =>
+                    Option.match(result, {
+                      onNone: () => retryUnavailablePendingProbe,
+                      onSome: (value) => value ?? retryUnavailablePendingProbe,
+                    }),
+                  ),
                 )
               : false;
             let laggedCompaction: { readonly compactionId: string } | undefined;
@@ -14684,6 +14725,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       false,
                     ).pipe(
                       Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                      Effect.map((value) => value === true),
                       Effect.orElseSucceed(() => false),
                     );
                   }
@@ -14706,8 +14748,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         laggedCompaction.compactionId,
                       );
                     }
+                    const now = yield* Clock.currentTimeMillis;
+                    if (
+                      deferredQuietCapMillis !== undefined &&
+                      context.deferredQuietWaitStartedAt !== null &&
+                      now - context.deferredQuietWaitStartedAt >= deferredQuietCapMillis
+                    ) {
+                      return { _tag: "inactivityCap" as const } as const;
+                    }
                     context.replyOpen = true;
-                    context.deferredQuietWaitStartedAt ??= yield* Clock.currentTimeMillis;
+                    context.deferredQuietWaitStartedAt ??= now;
                     context.steerBoundary?.onReplyResumed?.();
                     yield* scheduleDeferredFinalize(context);
                     return undefined;
@@ -14887,6 +14937,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   });
                   const processConfirmedDead = yield* teardownRuntimeForInactivity(context);
                   const inactivityMessage = `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so Onicode stopped the turn and restarted the agent. Send a message to continue.`;
+                  const teardownFailedMessage = `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, and Onicode could not confirm that the agent process stopped. Send a message to retry once it exits.`;
                   const failure = processConfirmedDead
                     ? makeProviderFailure({
                         class: "transport_error",
@@ -14898,7 +14949,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         class: "provider_error",
                         code: "acp_teardown_failed",
                         retryable: false,
-                        message: inactivityMessage,
+                        message: teardownFailedMessage,
                       });
                   yield* finalizeTurn(context, "failed", failure, {
                     childTurnsContinue: false,
@@ -15189,6 +15240,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     ? false
                     : yield* flavor.hasPendingReply(context.nativeThreadId, false).pipe(
                         Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                        Effect.map((value) => value ?? true),
                         Effect.orElseSucceed(() => true),
                       );
                 if (pendingReply) return "skipped" as const;
@@ -16771,7 +16823,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           status === "completed" &&
                           !context.interrupted &&
                           flavor.hasPendingReply !== undefined
-                            ? yield* flavor.hasPendingReply(context.nativeThreadId, false)
+                            ? yield* flavor.hasPendingReply(context.nativeThreadId, false).pipe(
+                                Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                                Effect.map((value) => value === true),
+                                Effect.orElseSucceed(() => false),
+                              )
                             : false;
                         const pendingSteerReply =
                           !pendingReply &&
@@ -16780,7 +16836,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           !context.interrupted &&
                           context.pendingPromptSteers.length > 0 &&
                           flavor.hasPendingReply !== undefined
-                            ? yield* flavor.hasPendingReply(context.nativeThreadId, false)
+                            ? yield* flavor.hasPendingReply(context.nativeThreadId, false).pipe(
+                                Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                                Effect.map((value) => value === true),
+                                Effect.orElseSucceed(() => false),
+                              )
                             : false;
                         if (context.finalized) return;
                         if (deferredBackgroundWork || pendingReply) {

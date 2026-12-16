@@ -1353,7 +1353,7 @@ export function makeAntigravityAcpAdapterFlavor(
               profileDirectory,
               sessionId,
               betweenSteps,
-            }),
+            }).pipe(Effect.orElseSucceed(() => undefined)),
           readPendingCompaction: (sessionId: string) =>
             readAntigravityPendingCompaction({
               profileDirectory,

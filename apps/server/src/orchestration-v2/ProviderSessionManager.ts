@@ -2651,19 +2651,8 @@ export const layerWithOptions = (
       const hasActiveWork = (entry: LiveSessionEntry) =>
         entry.busyTurns.size > 0 || entry.turnStartHolds.size > 0 || entry.reuseHolds > 0;
 
-      const hasPendingRuntimeBackgroundWork = Effect.fnUntraced(function* (
-        entry: LiveSessionEntry,
-      ) {
+      const hasPendingThreadBackgroundWork = Effect.fnUntraced(function* (entry: LiveSessionEntry) {
         const probedRuntime = entry.runtime;
-        if (probedRuntime.hasPendingBackgroundWork !== undefined) {
-          if (
-            yield* probedRuntime.hasPendingBackgroundWork.pipe(
-              Effect.catchCause(() => Effect.succeed(false)),
-            )
-          ) {
-            return true;
-          }
-        }
         const probeThread = probedRuntime.hasPendingBackgroundWorkForThread;
         if (probeThread === undefined || entry.attachedThreadIds.size === 0) return false;
         const providerSessionId = probedRuntime.providerSessionId;
@@ -2684,6 +2673,34 @@ export const layerWithOptions = (
               Effect.catchCause(() => Effect.succeed(false)),
             ),
           ),
+        );
+      });
+
+      const hasPendingRuntimeBackgroundWork = Effect.fnUntraced(function* (
+        entry: LiveSessionEntry,
+      ) {
+        const probedRuntime = entry.runtime;
+        if (probedRuntime.hasPendingBackgroundWork !== undefined) {
+          if (
+            yield* probedRuntime.hasPendingBackgroundWork.pipe(
+              Effect.catchCause(() => Effect.succeed(false)),
+            )
+          ) {
+            return true;
+          }
+        }
+        return yield* hasPendingThreadBackgroundWork(entry);
+      });
+
+      // Run async thread probes before the in-memory runtime probe so removal revalidates last.
+      const hasPendingRuntimeBackgroundWorkAtRemove = Effect.fnUntraced(function* (
+        entry: LiveSessionEntry,
+      ) {
+        if (yield* hasPendingThreadBackgroundWork(entry)) return true;
+        const probedRuntime = entry.runtime;
+        if (probedRuntime.hasPendingBackgroundWork === undefined) return false;
+        return yield* probedRuntime.hasPendingBackgroundWork.pipe(
+          Effect.catchCause(() => Effect.succeed(false)),
         );
       });
 
@@ -2797,16 +2814,13 @@ export const layerWithOptions = (
               if (latestEntry?.runtime !== probedRuntime) {
                 return Effect.succeed(false);
               }
-              return hasPendingRuntimeBackgroundWork(latestEntry).pipe(
-                Effect.flatMap((hasBackground) =>
-                  hasBackground
-                    ? Effect.succeed(true)
-                    : probedRuntime.holdsIdleRelease === undefined
-                      ? Effect.succeed(false)
-                      : probedRuntime.holdsIdleRelease.pipe(
-                          Effect.catchCause(() => Effect.succeed(false)),
-                        ),
-                ),
+              const checkHold =
+                probedRuntime.holdsIdleRelease === undefined
+                  ? Effect.succeed(false)
+                  : probedRuntime.holdsIdleRelease.pipe(
+                      Effect.catchCause(() => Effect.succeed(false)),
+                    );
+              return checkHold.pipe(
                 Effect.flatMap((held) =>
                   held
                     ? Effect.succeed(true)
@@ -2814,6 +2828,11 @@ export const layerWithOptions = (
                         latestEntry.attachedThreadIds,
                         input.providerSessionId,
                       ),
+                ),
+                Effect.flatMap((hasRequests) =>
+                  hasRequests
+                    ? Effect.succeed(true)
+                    : hasPendingRuntimeBackgroundWorkAtRemove(latestEntry),
                 ),
               );
             }),
@@ -2824,7 +2843,7 @@ export const layerWithOptions = (
               if (latestEntry?.runtime !== probedRuntime) {
                 return Effect.succeed(false);
               }
-              return hasPendingRuntimeBackgroundWork(latestEntry);
+              return hasPendingRuntimeBackgroundWorkAtRemove(latestEntry);
             }),
           );
           const keepIf = pinExpired
@@ -3653,10 +3672,13 @@ export const layerWithOptions = (
           const hasPendingAtRemove =
             entry.runtime.hasPendingBackgroundWork === undefined
               ? hasUnfinishedRecords
-              : entry.runtime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(true)),
-                  Effect.flatMap((pending) =>
-                    pending ? Effect.succeed(true) : hasUnfinishedRecords,
+              : hasUnfinishedRecords.pipe(
+                  Effect.flatMap((hasUnfinished) =>
+                    hasUnfinished
+                      ? Effect.succeed(true)
+                      : entry.runtime.hasPendingBackgroundWork!.pipe(
+                          Effect.catchCause(() => Effect.succeed(true)),
+                        ),
                   ),
                 );
           yield* releaseEntry({

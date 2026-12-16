@@ -5,6 +5,7 @@ import { expect, it } from "@effect/vitest";
 import { extractMcpToolCallIdentity } from "@onicode/provider-acp/server/runtimeModel";
 import { runCodeItemStatus } from "@onicode/shared/toolOutput";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
@@ -4086,6 +4087,40 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       );
       expect(yield* checkBoth()).toEqual([false, false, undefined]);
 
+      // Exact 256 KiB tail boundary: keep a complete terminal PLANNER_RESPONSE before CHECKPOINT.
+      const checkpointRow = `${JSON.stringify({ step_index: 3, type: "CHECKPOINT", status: "DONE" })}\n`;
+      const plannerBase = JSON.stringify({
+        step_index: 2,
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        content: "",
+      });
+      const padBytes =
+        256 * 1024 - Buffer.byteLength(checkpointRow) - Buffer.byteLength(`${plannerBase}\n`);
+      const plannerRow = `${JSON.stringify({
+        step_index: 2,
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        content: "x".repeat(padBytes),
+      })}\n`;
+      expect(Buffer.byteLength(plannerRow) + Buffer.byteLength(checkpointRow)).toBe(256 * 1024);
+      const prefixRow = `${JSON.stringify({ step_index: 1, type: "GENERIC", status: "DONE" })}\n`;
+      yield* fs.writeFileString(transcriptFile, `${prefixRow}${plannerRow}${checkpointRow}`);
+      expect(yield* checkBoth()).toEqual([
+        false,
+        false,
+        { compactionId: "checkpoint:3", continuesReply: false },
+      ]);
+
+      // Unreadable transcript surfaces an I/O error instead of silently returning false.
+      if (process.getuid?.() !== 0) {
+        yield* fs.chmod(transcriptFile, 0o000);
+        const exit = yield* Effect.exit(
+          readAntigravityPendingReply({ profileDirectory, sessionId: ROOT, betweenSteps: true }),
+        ).pipe(Effect.ensuring(fs.chmod(transcriptFile, 0o644).pipe(Effect.ignore)));
+        expect(Exit.isFailure(exit)).toBe(true);
+      }
+
       // Invalid session id and symlinked transcript fail closed.
       const outside = yield* fs.makeTempDirectoryScoped({ prefix: "oni-agy-pending-outside-" });
       const outsideFile = path.join(outside, "transcript.jsonl");
@@ -4171,6 +4206,17 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       ]);
       expect(yield* check()).toBe(false);
 
+      // Future-stamped step (negative age after wall-clock jump back) does NOT hold.
+      yield* writeSteps([
+        {
+          step_index: 2,
+          type: "CHECKPOINT",
+          status: "DONE",
+          created_at: "2026-12-16T10:01:00Z",
+        },
+      ]);
+      expect(yield* check()).toBe(false);
+
       // Untimed step fails closed.
       yield* writeSteps([{ step_index: 2, type: "CHECKPOINT", status: "DONE" }]);
       expect(yield* check()).toBe(false);
@@ -4204,7 +4250,27 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         priority: "MESSAGE_PRIORITY_HIGH",
         timestamp: "2026-12-16T09:59:50Z",
       });
+      // Pre-runtime fractional inbox timestamp within the same second as runtimeStartedAt (.500Z).
+      yield* writeInbox("pre-runtime-same-second.json", {
+        id: "pre-runtime-same-second",
+        priority: "MESSAGE_PRIORITY_HIGH",
+        timestamp: "2026-12-16T10:00:00.120Z",
+      });
+      // Future-stamped inbox message (negative age) must not hold.
+      yield* writeInbox("future.json", {
+        id: "future",
+        priority: "MESSAGE_PRIORITY_HIGH",
+        timestamp: "2026-12-16T10:01:00.000Z",
+      });
       expect(yield* check()).toBe(false);
+      yield* fs.remove(path.join(messagesDir, "future.json"));
+      yield* writeInbox("exact-start.json", {
+        id: "exact-start",
+        priority: "MESSAGE_PRIORITY_HIGH",
+        timestamp: "2026-12-16T10:00:00.500Z",
+      });
+      expect(yield* check()).toBe(true);
+      yield* fs.remove(path.join(messagesDir, "exact-start.json"));
       yield* writeInbox("fresh.json", {
         id: "fresh",
         priority: "MESSAGE_PRIORITY_HIGH",
