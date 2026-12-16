@@ -10458,3 +10458,4 @@ f792db6c0e	take	preserved RTF_CELL/RTF_ROW/RTF_NESTED_ROW/RTF_SOFT_SPACE with Co
 c94f5c7cc2	take	perf(web): check code fence line counts without splitting source and code (#57645)
 9d77f27814	take	perf(shared): normalize the review anchor once when locating comments (#57653)
 bdbcecefbf	take	perf(shared): count pasted code lines without splitting the fence (#57646)
+af7fbbab48	take	perf(shared): read inline file names without splitting every path segment (#57652)
