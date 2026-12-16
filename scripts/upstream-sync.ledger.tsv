@@ -10327,3 +10327,4 @@ fddc7a1017	take	fix(shared): JPEG attachments labelled image/jpg show as images 
 cc551753f2	take	fix(web): Enter keeps the checkbox on a task item with extra spaces after its bullet (#57322)
 56b9adb151	take	adapted: wired getNodeErrorItems into Onicode's rejected/corruptedMedia check in ProviderTurnStartService.ts
 cf4e7236d4	take	fix(web): a C# code block no longer shows C# twice in the language picker (#57316)
+ae5fa3049f	take	fix(shared): find thread titles with decomposed kana in the command palette (#57309)
