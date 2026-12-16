@@ -10337,3 +10337,4 @@ d60ff895eb	take	fix(server): diffs show a symlink's new target when it is named 
 b496a986d6	take	fix(web): a video playing in a popped-out thread pauses Read Aloud (#57292)
 2e7eb94523	take	fix(shared): preview clang-format, clang-tidy, flake8 and htaccess attachments as text (#57348)
 d6088dcbcc	take	perf(web): ChatView no longer re-renders on unrelated parent or host thread shell updates (#57330)
+2ce6647a62	take	adapted OpenCode2 mediaJobs + docs Compaction section
