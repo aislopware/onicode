@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   IssueTrackerKind,
   ORCHESTRATION_PROTOCOL_VERSION,
   ProjectId,
@@ -6,8 +7,14 @@ import {
   type PullRequestRef,
 } from "@onicode/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import { AtomRegistry } from "effect/reactivity";
 
 import { SshConnectionProfile } from "../src/connection/catalog.ts";
+import {
+  pullRequestWatchStarting,
+  pullRequestWatchStartsFor,
+  trackPullRequestWatchStart,
+} from "../src/state/pullRequests.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { PullRequests } = Story;
@@ -1780,5 +1787,57 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         );
       },
     );
+  });
+
+  describe("watch start optimistic tracking", () => {
+    it("marks a PR as starting while watch is in flight and clears immediately on failure or stop", async () => {
+      const environmentId = EnvironmentId.make("env-pr-watch");
+      const threadId = "thread-1";
+      const url = "https://github.com/aislopware/onicode/pull/1196";
+      const registry = AtomRegistry.make();
+      const atom = pullRequestWatchStartsFor(environmentId, threadId);
+
+      let resolvePending!: (value: { readonly _tag: "Failure" }) => void;
+      const pending = new Promise<{ readonly _tag: "Failure" }>((resolve) => {
+        resolvePending = resolve;
+      });
+
+      const tracked = trackPullRequestWatchStart(
+        registry,
+        { environmentId, threadId, url, watching: true },
+        pending,
+      );
+
+      expect(pullRequestWatchStarting(registry.get(atom), { url })).toBe(true);
+      expect(pullRequestWatchStarting(registry.get(atom), { url, watch: { active: true } })).toBe(
+        false,
+      );
+
+      resolvePending({ _tag: "Failure" });
+      await tracked;
+      await Promise.resolve();
+      expect(pullRequestWatchStarting(registry.get(atom), { url })).toBe(false);
+
+      let resolveSecond!: (value: { readonly _tag: "Success" }) => void;
+      const secondPending = new Promise<{ readonly _tag: "Success" }>((resolve) => {
+        resolveSecond = resolve;
+      });
+      const secondTracked = trackPullRequestWatchStart(
+        registry,
+        { environmentId, threadId, url, watching: true },
+        secondPending,
+      );
+      expect(pullRequestWatchStarting(registry.get(atom), { url })).toBe(true);
+
+      await trackPullRequestWatchStart(
+        registry,
+        { environmentId, threadId, url, watching: false },
+        Promise.resolve({ _tag: "Success" as const }),
+      );
+      expect(pullRequestWatchStarting(registry.get(atom), { url })).toBe(false);
+
+      resolveSecond({ _tag: "Success" });
+      await secondTracked;
+    });
   });
 });

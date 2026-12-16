@@ -290,6 +290,7 @@ export interface FakeHostOptions {
   /** Additional HTTP/WS origins routed to this same host (e.g. LAN, tailnet, tunnel). */
   readonly aliasOrigins?: ReadonlyArray<string>;
   readonly serverVersion?: string;
+  readonly minClientVersion?: string;
   readonly orchestrationProtocolVersion?: number;
   readonly alwaysOn?: boolean;
   readonly capabilities?: ExecutionEnvironmentDescriptor["capabilities"];
@@ -528,6 +529,9 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     label: options.label ?? `Host ${options.environmentId}`,
     platform: { os: "darwin", arch: "arm64" },
     serverVersion: options.serverVersion ?? "0.0.0-test",
+    ...(options.minClientVersion === undefined
+      ? {}
+      : { minClientVersion: options.minClientVersion }),
     orchestrationProtocolVersion:
       options.orchestrationProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
     ...(options.alwaysOn === undefined ? {} : { alwaysOn: options.alwaysOn }),
@@ -688,7 +692,9 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
 
       if (
         url.pathname === "/api/auth/websocket-ticket/rpc" ||
-        url.pathname === "/api/auth/websocket-ticket"
+        url.pathname === "/api/auth/websocket-ticket" ||
+        (url.pathname === "/api/auth/websocket-ticket/update" &&
+          descriptor.minClientVersion !== undefined)
       ) {
         if (wsTicketFault !== null) {
           const fault = wsTicketFault;

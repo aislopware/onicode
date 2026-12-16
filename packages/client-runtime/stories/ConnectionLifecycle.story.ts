@@ -1,6 +1,12 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@onicode/contracts";
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import type { ConnectionCatalogEntry } from "../src/connection/catalog.ts";
+import { PrimaryConnectionTarget } from "../src/connection/model.ts";
+import { ClientAppVersion } from "../src/platform/capabilities.ts";
+import type { HostRef } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
@@ -593,6 +599,81 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("4 seconds"),
         Story.Client.awaitConnected(mobileBox, { minGeneration: 2 }),
         Story.Client.expectConnected(mobileBox, { generation: 2 }),
+      );
+    },
+  );
+
+  it.effect(
+    "exempts PrimaryConnectionTarget from a higher minClientVersion floor while enforcing exact parity, gates updateOnly=1, and refuses missing desktop credentials",
+    () => {
+      const modernPrimary = Story.Host.define("env-primary-floor", {
+        label: "Primary Floor",
+        httpBaseUrl: "http://127.0.0.1:3778",
+        serverVersion: "0.40.0",
+        minClientVersion: "0.41.0",
+        capabilities: { serverSelfUpdate: "boot-service" },
+      });
+      const legacyPrimary = Story.Host.define("env-primary-legacy", {
+        label: "Primary Legacy",
+        httpBaseUrl: "http://127.0.0.1:3779",
+        serverVersion: "0.40.0",
+        capabilities: { serverSelfUpdate: "boot-service" },
+      });
+
+      const primaryEntry = (host: HostRef): ConnectionCatalogEntry => ({
+        target: new PrimaryConnectionTarget({
+          environmentId: host.environmentId,
+          label: host.options.label ?? "Primary",
+          httpBaseUrl: host.options.httpBaseUrl,
+          wsBaseUrl: host.options.httpBaseUrl.replace(/^http/, "ws"),
+        }),
+        profile: Option.none(),
+        enabled: true,
+      });
+
+      return Story.make({
+        name: "primary-version-sync-floor-and-update-only",
+        hosts: [modernPrimary, legacyPrimary],
+      })(
+        Story.do(
+          "verify primary floor exemption, exact parity, updateOnly=1, and missing credential refusal",
+          (state) =>
+            Effect.gen(function* () {
+              const resolver = state.resolver();
+              const modern = primaryEntry(modernPrimary);
+              const legacy = primaryEntry(legacyPrimary);
+
+              // Primary target with exact serverVersion parity bypasses minClientVersion floor > serverVersion.
+              const prepared = yield* resolver
+                .prepare(modern)
+                .pipe(Effect.provideService(ClientAppVersion, "0.40.0"));
+              expect(prepared.socketUrl).toContain("clientVersion=0.40.0");
+
+              // Mismatched clientAppVersion is still rejected as client_outdated.
+              const outdated = yield* Effect.flip(
+                resolver.prepare(modern).pipe(Effect.provideService(ClientAppVersion, "0.39.0")),
+              );
+              expect(outdated).toMatchObject({
+                _tag: "ConnectionBlockedError",
+                reason: "unsupported",
+                versionMismatch: { reason: "client_outdated" },
+              });
+
+              // prepareForUpdate appends updateOnly=1 only for version-sync servers advertising minClientVersion.
+              const modernUpdate = yield* resolver.prepareForUpdate(modern);
+              expect(modernUpdate.prepared.socketUrl).toContain("updateOnly=1");
+              const legacyUpdate = yield* resolver.prepareForUpdate(legacy);
+              expect(legacyUpdate.prepared.socketUrl).not.toContain("updateOnly=1");
+
+              // Primary environment without the desktop bearer token is refused with authentication error.
+              state.platform.setPrimaryBearerToken(null);
+              const missingCred = yield* Effect.flip(resolver.prepare(modern));
+              expect(missingCred).toMatchObject({
+                _tag: "ConnectionBlockedError",
+                reason: "authentication",
+              });
+            }),
+        ),
       );
     },
   );

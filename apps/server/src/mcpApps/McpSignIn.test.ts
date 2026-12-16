@@ -1077,3 +1077,80 @@ it.effect(
       assert.deepStrictEqual(remaining, [[otherInstance, "settings", false]]);
     }).pipe(Effect.provide(harness({ codeMode: true }).layer)),
 );
+
+it.effect(
+  "clears only the matching project's startup failures when signing in to a project MCP server from Settings",
+  () =>
+    Effect.gen(function* () {
+      const signIn = yield* McpSignIn.McpSignIn;
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const server = McpServerName.make("logs");
+      const projectA = ProjectId.make("project-a");
+      const projectB = ProjectId.make("project-b");
+      const threadProjectB = ThreadId.make("thread-project-b");
+      const threadEnv = ThreadId.make("thread-env");
+      const serverConfig = {
+        name: server,
+        transport: { type: "http" as const, url: "https://logs.example/mcp", headers: [] },
+      };
+
+      const registerSession = (targetThreadId: ThreadId, projectId?: ProjectId) =>
+        sessions.set({
+          environmentId: EnvironmentId.make("env"),
+          threadId: targetThreadId,
+          providerSessionId: `session-${targetThreadId}`,
+          providerInstanceId: claude,
+          endpoint: "http://127.0.0.1/mcp",
+          authorizationHeader: "Bearer token",
+          browserToolsAvailable: false,
+          ...(projectId === undefined
+            ? {}
+            : { mcpProject: { id: projectId, servers: new Set([server]) } }),
+          tools: { servers: [serverConfig], disabledSkills: [], fingerprint: targetThreadId },
+        });
+
+      yield* registerSession(threadId, projectA);
+      yield* registerSession(threadProjectB, projectB);
+      yield* registerSession(threadEnv);
+
+      yield* sessions.reportStartup(threadId, claude, server, {
+        canDisable: false,
+        signIn: { threadId, providerThreadId },
+      });
+      yield* sessions.reportStartup(threadProjectB, claude, server, {
+        canDisable: false,
+        signIn: { threadId: threadProjectB, providerThreadId: ProviderThreadId.make("pt-b") },
+      });
+      yield* sessions.reportStartup(threadEnv, claude, server, {
+        canDisable: false,
+        signIn: { threadId: threadEnv, providerThreadId: ProviderThreadId.make("pt-env") },
+      });
+
+      yield* signIn.gatewaySignInStart({ server, projectId: projectA });
+      yield* signIn.gatewaySignInComplete({ server, projectId: projectA, callbackUrl });
+
+      const remaining = (yield* sessions.startupFailures).map((entry) => [
+        entry.definedBy,
+        entry.projectId,
+      ]);
+      assert.deepStrictEqual(remaining, [
+        ["project", projectB],
+        ["settings", null],
+      ]);
+    }).pipe(
+      Effect.provide(
+        toolsHarness({
+          projectSettingsOverrides: {
+            [ProjectId.make("project-a")]: {
+              mcpServers: {
+                logs: {
+                  enabled: true,
+                  transport: { type: "http", url: "https://project-a.example/mcp", headers: [] },
+                },
+              },
+            },
+          },
+        }).layer,
+      ),
+    ),
+);

@@ -51,6 +51,11 @@ the previous one on macOS. On Windows and Linux, use `Ctrl+Alt+]` and `Ctrl+Alt+
 wraps through tabs and split panes in the focused drawer or right panel. Rebind these
 shortcuts in Settings > Keybindings.
 
+To paste on desktop, use `Cmd+V` on macOS, `Ctrl+V` on Windows, and `Ctrl+Shift+V` on Linux.
+
+On iPhone and iPad, long-press the terminal to paste or to choose Select Text.
+Select Text shows the visible output, where you can copy text or tap a link.
+
 ## Links that open a browser
 
 When a command in a terminal on a Linux host opens a web page, such as `gh auth login --web` or a dev server's `--open`:
@@ -61,11 +66,6 @@ When a command in a terminal on a Linux host opens a web page, such as `gh auth 
 Pages that aren't `http` or `https`, such as local files, open in the host's default browser. Onicode also prints the URL in the terminal, unless the command hides that output, so you can open it yourself if no page appears.
 
 A `BROWSER` you set is kept, even an empty one. You can set it in your shell profile, in the environment that launches Onicode, or in a provider instance's environment. If a provider instance removes `BROWSER`, it stays removed. Not available on Windows or macOS, or when the Onicode data folder path has spaces or quotes. There, commands open pages as before.
-
-To paste on desktop, use `Cmd+V` on macOS, `Ctrl+V` on Windows, and `Ctrl+Shift+V` on Linux.
-
-On iPhone and iPad, long-press the terminal to paste or to choose Select Text.
-Select Text shows the visible output, where you can copy text or tap a link.
 
 ## fish
 

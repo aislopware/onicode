@@ -38,7 +38,9 @@ it.effect("writes a BROWSER script that reaches this server's own state", () =>
     expect((yield* fs.stat(userdata!)).mode & 0o111).not.toBe(0);
 
     const dev = yield* write({ stateDir: "dev", dev: true });
-    expect(yield* script(dev)).toContain(`'open' '--dev' "$@"`);
+    expect(yield* script(dev)).toBe(
+      `#!/bin/sh\nunset ONICODE_HOME; ELECTRON_RUN_AS_NODE=1 exec '/opt/Onicode/node' '/opt/onicode/bin.mjs' 'browser' 'open' '--dev' "$@"\n`,
+    );
 
     for (const platform of ["win32", "darwin"] as const) {
       expect(yield* write({ stateDir: "userdata", platform }), platform).toBeUndefined();

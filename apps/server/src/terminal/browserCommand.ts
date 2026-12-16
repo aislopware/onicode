@@ -24,10 +24,11 @@ export const writeTerminalBrowserCommand = Effect.fn("terminal.writeBrowserComma
   const scriptPath = path.join(config.stateDir, "bin", "oni-browser");
   if (/[\s'"\\`$]/.test(scriptPath)) return undefined;
   // `--base-dir` always resolves to userdata, so a dev server's state is found by `--dev`.
+  const usesDevFlag = config.stateDir !== path.join(config.baseDir, "userdata") && config.dev;
   const location =
     config.stateDir === path.join(config.baseDir, "userdata")
       ? ["--base-dir", config.baseDir]
-      : config.dev
+      : usesDevFlag
         ? ["--dev"]
         : [];
   const invocation = yield* resolveSelfInvocation();
@@ -37,8 +38,13 @@ export const writeTerminalBrowserCommand = Effect.fn("terminal.writeBrowserComma
   ]
     .map(quoteShell)
     .join(" ");
+  // An exported ONICODE_HOME in the user's shell would force `--dev` to resolve under `userdata`.
+  const prefix = usesDevFlag ? "unset ONICODE_HOME; " : "";
   yield* fs.makeDirectory(path.dirname(scriptPath), { recursive: true });
-  yield* fs.writeFileString(scriptPath, `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${command} "$@"\n`);
+  yield* fs.writeFileString(
+    scriptPath,
+    `#!/bin/sh\n${prefix}ELECTRON_RUN_AS_NODE=1 exec ${command} "$@"\n`,
+  );
   yield* fs.chmod(scriptPath, 0o755);
   return scriptPath;
 });

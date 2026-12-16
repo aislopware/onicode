@@ -154,10 +154,15 @@ const make = Effect.gen(function* () {
         readonly owner: "onicode" | "agent";
         readonly instanceId?: ProviderInstanceId;
       },
+      projectId?: ProjectId,
     ) {
       if (target === undefined) {
         yield* mcpSessions.clearStartupFailures(
-          (entry) => entry.name === server && entry.definedBy === "settings",
+          (entry) =>
+            entry.name === server &&
+            (projectId !== undefined
+              ? entry.definedBy === "project" && entry.projectId === projectId
+              : entry.definedBy === "settings"),
         );
       } else {
         const session = yield* mcpSessions.read(target.threadId);
@@ -557,7 +562,7 @@ const make = Effect.gen(function* () {
     yield* client
       .complete(server, input.callbackUrl)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-    yield* signedIn(input.server);
+    yield* signedIn(input.server, undefined, input.projectId);
     yield* codeModeServerChanged(input.server);
     return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
   });
