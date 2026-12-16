@@ -13,7 +13,7 @@ import {
   toolOutputImages,
 } from "@onicode/shared/toolOutput";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
-import { repeatsAttachmentPrompt } from "@onicode/provider-core/server/promptSuggestion";
+import { offerablePromptSuggestion } from "@onicode/provider-core/server/promptSuggestion";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
   dynamicToolTitle,
@@ -13708,14 +13708,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // Arrives after `result`; offer it only while the completed turn is still the latest.
             // A continuation can settle from buffered frames first, so its suggestion may be a user turn's.
             const settled = settledTurnByNativeThread.get(liveQuery.nativeThreadId);
-            const text = message.suggestion.trim();
             if (
-              settled !== undefined &&
-              !isClaudeProviderContinuationTurn(settled.input) &&
-              text.length > 0 &&
-              !repeatsAttachmentPrompt(settled.input, text) &&
-              (yield* Ref.get(activeTurn)) === null
+              settled === undefined ||
+              isClaudeProviderContinuationTurn(settled.input) ||
+              (yield* Ref.get(activeTurn)) !== null
             ) {
+              return;
+            }
+            const text = offerablePromptSuggestion(settled.input, message.suggestion);
+            if (text !== null) {
               yield* emitProviderEvent({
                 type: "prompt_suggestion.updated",
                 driver: CLAUDE_PROVIDER,
