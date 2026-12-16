@@ -43,18 +43,27 @@ const net = require('node:net');
 const { spawn, spawnSync } = require('node:child_process');
 const base = path.resolve(os.homedir(), '.onicode');
 const root = path.join(base, 'device');
-const state = path.join(root, 'hosts', owner);
+const hostsRoot = path.join(root, 'hosts');
+if (!owner || owner === '.' || owner === '..' || owner.includes('/') || owner.includes('\\') || owner.includes('\0')) {
+  throw Error('Invalid device host owner: ' + owner);
+}
+const state = path.join(hostsRoot, owner);
 // agent-device checks every ancestor. mkdir mode leaves existing directories unchanged.
 const ensureDeviceDirectory = (directory) => {
   const resolved = path.resolve(directory);
-  if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+  if (!resolved.startsWith(root + path.sep)) {
     throw Error('Invalid device state path: ' + directory);
   }
   if (process.platform !== 'win32') {
     try {
       const baseInfo = fs.lstatSync(base);
+      // Symlinked ~/.onicode (e.g. NFS homes) is intentionally allowed and left untouched.
       if (baseInfo.isDirectory() && (baseInfo.mode & 0o022) !== 0) {
-        fs.chmodSync(base, (baseInfo.mode & 0o777) & ~0o022);
+        try {
+          fs.chmodSync(base, (baseInfo.mode & 0o777) & ~0o022);
+        } catch (error) {
+          if (error.code !== 'EPERM' && error.code !== 'EACCES') throw error;
+        }
       }
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
@@ -150,7 +159,25 @@ async function acquireLock(lock, complete = () => false) {
 async function install(name, version, entry) {
   const dir = path.join(root, 'tools', name + '@' + version);
   const file = path.join(dir, 'node_modules', name, entry);
-  const complete = () => fs.existsSync(file) && fs.existsSync(path.join(dir, '.install-complete')) && fs.readFileSync(path.join(dir, '.install-complete'), 'utf8').trim() === version;
+  const complete = () => {
+    try {
+      const info = fs.lstatSync(dir);
+      if (!info.isDirectory()) return false;
+      if (
+        !fs.existsSync(file) ||
+        !fs.existsSync(path.join(dir, '.install-complete')) ||
+        fs.readFileSync(path.join(dir, '.install-complete'), 'utf8').trim() !== version
+      ) {
+        return false;
+      }
+      if (process.platform !== 'win32' && (info.mode & 0o777) !== 0o700) {
+        fs.chmodSync(dir, 0o700);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
   ensureDeviceDirectory(path.dirname(dir));
   if (complete()) return file;
   const lock = dir + '.lock';

@@ -1321,6 +1321,20 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
           "github.com/onicode/home-dotfiles",
         );
 
+        // cwd === baseDir matches Git's ceiling boundary (ceiling applies only to strict ancestors).
+        expect((yield* resolver.resolve(baseDir))?.canonicalKey).toBe(
+          "github.com/onicode/home-dotfiles",
+        );
+
+        // Even if baseDir itself becomes a repository, scratchDir strictly under baseDir stops before baseDir/.git.
+        yield* git(baseDir, ["init"]);
+        yield* git(baseDir, ["remote", "add", "origin", "git@github.com:Onicode/base-repo.git"]);
+        expect(yield* resolver.resolve(scratchDir, { refresh: true })).toBeNull();
+        const callsAfterBaseRepo = gitCalls;
+        yield* TestClock.adjust("2 minutes");
+        expect(yield* resolver.resolve(scratchDir)).toBeNull();
+        expect(gitCalls).toBe(callsAfterBaseRepo);
+
         // Initializing a repository inside the scratch folder invalidates the NotRepository cache.
         yield* git(scratchDir, ["init"]);
         yield* git(scratchDir, [

@@ -450,11 +450,10 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
       }),
     );
 
-    it.effect(
+    it.effect.skipIf(!symlinksSupported)(
       "counts target line changes for symlinks named like images or PDFs while keeping typechanges binary",
       () =>
         Effect.gen(function* () {
-          if (!symlinksSupported) return;
           const tmp = yield* makeTmpDir();
           yield* initRepoWithCommit(tmp);
           const fileSystem = yield* FileSystem.FileSystem;

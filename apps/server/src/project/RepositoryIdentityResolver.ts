@@ -557,11 +557,17 @@ const notRepositoryFingerprint = Effect.fnUntraced(function* (
   const resolvedCwd = yield* fileSystem
     .realPath(cwd)
     .pipe(Effect.orElseSucceed(() => path.resolve(cwd)));
-  const resolvedCeiling = Option.isSome(baseDir)
-    ? yield* fileSystem
-        .realPath(baseDir.value)
-        .pipe(Effect.orElseSucceed(() => path.resolve(baseDir.value)))
-    : null;
+  const ceilingSeparator = platform === "win32" ? ";" : ":";
+  const candidateCeiling =
+    Option.isSome(baseDir) && !baseDir.value.includes(ceilingSeparator)
+      ? yield* fileSystem
+          .realPath(baseDir.value)
+          .pipe(Effect.orElseSucceed(() => path.resolve(baseDir.value)))
+      : null;
+  const resolvedCeiling =
+    candidateCeiling !== null && !candidateCeiling.includes(ceilingSeparator)
+      ? candidateCeiling
+      : null;
   const cwdKind = yield* fileSystem.stat(resolvedCwd).pipe(
     Effect.map((info) => info.type),
     Effect.catch((error) =>
