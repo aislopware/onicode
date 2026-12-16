@@ -10056,3 +10056,4 @@ a3c54203db	take	fix(shared): preview TeX, BibTeX, reStructuredText, AsciiDoc and
 750f5c3dac	take	keep both terminalLabelsFamily and attachedTerminalSessionAtom test suites
 61b81cd22f	take	Onicode's IMPLIED_END/openSibling already handles unclosed table rows before a section; keep the regression test
 f2a767efb4	take	fix(shared): Read Aloud adds no period after Chinese or Japanese closing quotes (#56980)
+c03c926523	take	keep all 4 font extensions alongside new source-extension text preview test
