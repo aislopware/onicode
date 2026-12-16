@@ -7718,10 +7718,6 @@ describe("ClaudeAdapter background wake turns", () => {
             retry_delay_ms: 5_000,
             error_status: 429,
             error: "rate_limit",
-            usage_limit: {
-              rate_limit_type: "five_hour",
-              resets_at: 1_800_000_000,
-            },
             uuid: "00000000-0000-4000-8000-00000000c420",
             session_id: WAKE_NATIVE_SESSION,
           }),
@@ -7732,6 +7728,51 @@ describe("ClaudeAdapter background wake turns", () => {
         if (terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, "usage_limit");
         assert.equal(terminal.failure.code, "api_error_429");
+        assert.equal(terminal.failure.retryable, false);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "classifies statusless api_retry with usage_limit as quota usage_limit with resetAt",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-hang-usage-limit"),
+            text: "Summarize the repo.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "api_retry",
+            attempt: 1,
+            max_retries: 5,
+            retry_delay_ms: 5_000,
+            error_status: null,
+            error: "unknown",
+            usage_limit: {
+              rate_limit_type: "five_hour",
+              resets_at: 1_800_000_000,
+            },
+            uuid: "00000000-0000-4000-8000-00000000c422",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* TestClock.adjust("10 minutes");
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, "usage_limit");
+        assert.equal(terminal.failure.limitKind, "quota");
+        assert.equal(terminal.failure.code, "unknown");
         assert.equal(terminal.failure.retryable, false);
         assert.equal(terminal.failure.resetAt, "2027-01-15T08:00:00.000Z");
       }).pipe(Effect.provide(layerAdapterTest)),

@@ -6614,6 +6614,7 @@ function providerFailureFromResult(
 
 function providerFailureFromApiRetry(message: SDKAPIRetryMessage): OrchestrationV2ProviderFailure {
   const errorName = message.error.replaceAll("_", " ");
+  const hasUsageLimit = message.usage_limit != null;
   const resetAt = claudeUsageLimitResetAt(message.usage_limit?.resets_at);
   return makeProviderFailure({
     message: `Claude API ${errorName}.`,
@@ -6622,11 +6623,12 @@ function providerFailureFromApiRetry(message: SDKAPIRetryMessage): Orchestration
         ? message.error
         : `api_error_${Math.trunc(message.error_status)}`,
     class:
-      message.usage_limit !== undefined || message.error_status === 429
+      hasUsageLimit || message.error_status === 429
         ? "usage_limit"
         : message.error_status === null
           ? "transport_error"
           : "provider_error",
+    limitKind: hasUsageLimit ? "quota" : undefined,
     retryable: true,
     resetAt,
   });
@@ -15045,7 +15047,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             context.networkRetryEvidence.lastRetryErrorStatus = message.error_status;
             context.networkRetryEvidence.modelOutputAfterLastRetry = false;
             if (
-              message.usage_limit !== undefined ||
+              message.usage_limit != null ||
               isClaudeNonNetworkAssistantError(message.error) ||
               message.error_status === 401 ||
               message.error_status === 402 ||

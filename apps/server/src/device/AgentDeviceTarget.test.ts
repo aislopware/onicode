@@ -122,12 +122,15 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
         "-i",
         ...target,
       ]);
-      // Leading value flags (including 0.22.5's --label / --modifiers) do not mask the command.
+      // Leading 0.22.5 value flags (--label / --modifiers) skip their values when locating the command.
+      expect(
+        yield* Effect.promise(() => launch(bound, ["--label", "connect", "alert", "accept"])),
+      ).toEqual(["--label", "connect", "alert", "accept", ...target]);
       expect(
         yield* Effect.promise(() =>
-          launch(bound, ["--label", "help", "alert", "accept", "--modifiers", "command,shift"]),
+          launch(bound, ["--modifiers", "command,shift", "cdp", "target", "list"]),
         ),
-      ).toEqual(["--label", "help", "alert", "accept", "--modifiers", "command,shift", ...target]);
+      ).toEqual(["--modifiers", "command,shift", "cdp", "target", "list"]);
       // A flag the agent passes itself wins over the bound one.
       expect(yield* Effect.promise(() => launch(bound, ["open", "--session", "mine"]))).toEqual([
         "open",
