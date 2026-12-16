@@ -10287,3 +10287,4 @@ a5224cb3c0	take	resolved conflict in FILE_PATH_PATTERN preserving combining-mark
 3910d5a8e6	take	fix(shared): preview WebVTT and ASS subtitles, calendar and contact files as text (#57223)
 c0d7f9adb2	take	fix(web): keep sidebar status icons the same size across thread rows (#56991)
 3a131f958a	take	kept Onicode's IMPLIED_END/openSibling table over upstream loops; added colgroup and caption/colgroup entries
+199e6c6a6e	skip	removed guest links surface (GuestShareControls.tsx absent)
