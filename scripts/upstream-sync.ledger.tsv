@@ -10461,3 +10461,4 @@ bdbcecefbf	take	perf(shared): count pasted code lines without splitting the fenc
 af7fbbab48	take	perf(shared): read inline file names without splitting every path segment (#57652)
 9b4114876b	take	kept PartialFilePreview import alongside countLineBreaks
 e993d85f45	take	skip scan when activeRun is null
+5b4c3bf3ee	take	perf(web): parse each issue timeline date once (#57650)
