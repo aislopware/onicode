@@ -71,7 +71,7 @@ const make = Effect.gen(function* () {
       ...(cause === undefined ? {} : { cause }),
     });
 
-  const adapterFailure = (threadId: ThreadId) => (cause: ProviderAdapter.ProviderAdapterV2Error) =>
+  const adapterFailure = (threadId: ThreadId) => (cause: ProviderAdapter.ProviderAdapterError) =>
     cause._tag === "ProviderAdapterSessionStoppedError"
       ? fail(threadId, "no-session", cause)
       : new ProviderSessionRequestError({

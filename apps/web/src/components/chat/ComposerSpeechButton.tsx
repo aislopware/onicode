@@ -1,13 +1,13 @@
 import type { VoiceInputState } from "@onicode/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@onicode/shared/speech";
-import { msg, useGT, useMessages } from "gt-react";
+import { mSource, msg, useGT, useMessages } from "gt-react";
 import { MicIcon, XIcon } from "~/icons";
 import { useEffect, useEffectEvent, type PointerEvent } from "react";
 
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceLevelLine } from "./VoiceLevelLine";
 import { VoiceInputPill } from "./VoiceInputPill";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { useVoiceTranscriptionDestination } from "~/speech/useEnvironmentSpeechInput";
 import {
@@ -27,7 +27,7 @@ const keepFocus = (event: PointerEvent) => event.preventDefault();
 export function resolveSpeechPresentation(
   state: VoiceInputState,
   progress: DownloadProgress,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { status: string | null; active: boolean } {
   switch (state.phase) {
     case "idle":

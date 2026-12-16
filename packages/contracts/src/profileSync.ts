@@ -208,7 +208,8 @@ export const SERVER_SETTINGS_SYNC = {
   observability: "split",
   storageCleanup: "split",
 
-  // Class C — Machine-local (29 fields)
+  // Class C — Machine-local (30 fields)
+  autoUpdateProviders: "local",
   worktreesDirectory: "local",
   previousWorktreesDirectories: "local",
   keepAwakeWhileAgentsWork: "local",
@@ -306,6 +307,7 @@ export const SERVER_SETTINGS_PATCH_TARGET_KEYS = {
   fastWorktreeCheckout: ["fastWorktreeCheckout"],
   responseStreamingMode: ["responseStreamingMode"],
   enableProviderUpdateChecks: ["enableProviderUpdateChecks"],
+  autoUpdateProviders: ["autoUpdateProviders"],
   continueThreadsAfterServerUpdate: ["continueThreadsAfterServerUpdate"],
   keepAwakeWhileAgentsWork: ["keepAwakeWhileAgentsWork"],
   enableAgentBrowserAccess: ["enableAgentBrowserAccess"],

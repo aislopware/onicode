@@ -63,7 +63,7 @@ import {
   CLAUDE_RUN_CODE_MIN_VERSION,
   claudeCliTooOld,
 } from "../orchestration-v2/Adapters/ClaudeCodeMode.ts";
-import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import type { ProviderWorkspaceSnapshot } from "@onicode/provider-core/server/driver";
 import { makeUnavailableUsageLimits } from "@onicode/provider-core/server/usageLimits";
 import {

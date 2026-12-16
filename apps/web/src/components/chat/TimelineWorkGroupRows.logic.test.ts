@@ -1,7 +1,7 @@
+import { mSource } from "gt-react";
 import { RunId, ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
-import { m } from "~/i18n/messages";
 import type { TimelineWorkEntry } from "./timelineRowContext";
 import {
   computeReasoningDurationMs,
@@ -93,7 +93,7 @@ describe("deriveLiveRecentSteps", () => {
       activeEntry: entry,
       active: true,
       workspaceRoot: undefined,
-      resolve: m,
+      resolve: mSource,
       windowsHost: false,
     });
 
@@ -117,7 +117,7 @@ describe("deriveLiveRecentSteps", () => {
       activeEntry: reasoning,
       active: true,
       workspaceRoot: undefined,
-      resolve: m,
+      resolve: mSource,
       windowsHost: false,
     });
 
@@ -133,7 +133,7 @@ describe("deriveLiveRecentSteps", () => {
     const base = {
       active: true,
       workspaceRoot: undefined,
-      resolve: m,
+      resolve: mSource,
       windowsHost: false,
     } as const;
 
@@ -211,7 +211,7 @@ describe("deriveLiveRecentSteps", () => {
       activeEntry: activeTool,
       active: true,
       workspaceRoot: undefined,
-      resolve: m,
+      resolve: mSource,
       windowsHost: false,
     });
 
@@ -235,7 +235,7 @@ describe("deriveLiveRecentSteps", () => {
       activeEntry: oneHeading,
       active: true,
       workspaceRoot: undefined,
-      resolve: m,
+      resolve: mSource,
       windowsHost: false,
     });
     const after = deriveLiveRecentSteps({
@@ -243,7 +243,7 @@ describe("deriveLiveRecentSteps", () => {
       activeEntry: twoHeadings,
       active: true,
       workspaceRoot: undefined,
-      resolve: m,
+      resolve: mSource,
       windowsHost: false,
     });
 
@@ -266,7 +266,7 @@ describe("computeReasoningDurationMs", () => {
     });
     const durationMs = computeReasoningDurationMs([r1, r2]);
     expect(durationMs).toBe(15_000);
-    expect(formatThoughtDurationLabel(durationMs!, m)).toBe("Thought for 15s");
+    expect(formatThoughtDurationLabel(durationMs!, mSource)).toBe("Thought for 15s");
   });
 
   it("returns null when duration is under 1s or timestamps are absent", () => {

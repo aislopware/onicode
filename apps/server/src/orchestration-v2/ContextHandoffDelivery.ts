@@ -28,7 +28,7 @@ type CommandMessage = {
   readonly attachments?: ReadonlyArray<unknown> | undefined;
 };
 
-type CommandSession = Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "runsAsNativeCommand">;
+type CommandSession = Pick<ProviderAdapter.ProviderAdapterSessionRuntime, "runsAsNativeCommand">;
 
 /** Messages a provider could run as commands open with `/` or `$`, as the projection index reads them. */
 export const mayBeNativeCommandMessage = (message: CommandMessage): boolean => {
@@ -40,7 +40,7 @@ export const mayBeNativeCommandMessage = (message: CommandMessage): boolean => {
 export const isNativeCommandMessage = (
   session: CommandSession,
   message: CommandMessage,
-  context?: ProviderAdapter.ProviderAdapterV2NativeCommandContext,
+  context?: ProviderAdapter.ProviderAdapterNativeCommandContext,
 ): boolean =>
   mayBeNativeCommandMessage(message) &&
   (session.runsAsNativeCommand?.(
@@ -148,7 +148,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     readonly deferInline?: boolean;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
     readonly inject?: (
-      history: ProviderAdapter.ProviderAdapterV2HistoricalContext,
+      history: ProviderAdapter.ProviderAdapterHistoricalContext,
     ) => Effect.Effect<boolean, InjectError>;
     readonly persist: (handoff: OrchestrationV2ContextHandoff) => Effect.Effect<void, PersistError>;
   }) {

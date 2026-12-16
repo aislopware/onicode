@@ -23,10 +23,10 @@ import {
   UserRoundIcon,
   UserRoundXIcon,
 } from "~/icons";
-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Children, type CSSProperties, isValidElement, type ReactNode, useState } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import { type MessageResolver } from "~/i18n/messages";
 import { anchorOpenHandlers, useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -131,7 +131,7 @@ export function resolvePullRequestState(
     readonly state: PullRequestState;
     readonly isDraft: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): PullRequestStatePresentation {
   const key = input.state === "open" && input.isDraft ? "draft" : input.state;
   const presentation = PULL_REQUEST_STATE_PRESENTATION[key];
@@ -279,7 +279,7 @@ function isWorkflowApprovalCheck(check: Pick<PullRequestCheck, "status" | "url">
 
 export function pullRequestCheckStatusLabel(
   check: Pick<PullRequestCheck, "status" | "url">,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return isWorkflowApprovalCheck(check)
     ? resolve(msg("Awaiting approval"))
@@ -319,7 +319,7 @@ const CHECKS_STATE_PRESENTATION = {
 
 export function pullRequestChecksStatePresentation(
   state: PullRequestChecksState,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const presentation = CHECKS_STATE_PRESENTATION[state];
   return { ...presentation, label: resolve(presentation.label) };
@@ -404,7 +404,7 @@ export function pullRequestReviewOutcomeRingClassName(
 
 export function pullRequestReviewOutcomeStaleLabel(
   outcome: PullRequestReviewOutcome,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return resolve(REVIEW_OUTCOME_PRESENTATION[outcome].staleLabel);
 }
@@ -449,7 +449,7 @@ export function PullRequestReviewOutcomeAvatarBadge({
 
 export function pullRequestReviewOutcomeLabel(
   outcome: PullRequestReviewOutcome,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return resolve(REVIEW_OUTCOME_PRESENTATION[outcome].label);
 }
@@ -630,7 +630,7 @@ export function PullRequestMetaLine({
 /** The short label beside the checks icon; null when every check passed. */
 export function pullRequestChecksCountLabel(
   checks: ReadonlyArray<PullRequestCheck>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   const count = (statuses: ReadonlyArray<PullRequestCheckStatus>) =>
     checks.filter((check) => statuses.includes(check.status)).length;
@@ -657,7 +657,7 @@ export function pullRequestChecksCountLabel(
 
 export function summarizePullRequestChecks(
   checks: ReadonlyArray<PullRequestCheck>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (checks.length === 0) return resolve(msg("No checks reported"));
   const actionRequired = checks.filter((check) => check.status === "action-required");

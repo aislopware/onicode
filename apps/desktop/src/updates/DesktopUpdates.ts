@@ -70,7 +70,6 @@ const AUTO_UPDATE_WAKE_DELAY_MS = Duration.toMillis(Duration.seconds(30));
 const AUTO_UPDATE_POLL_TICK = "1 minute";
 const USER_AWAY_IDLE_SECONDS = 15 * 60;
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
-const INSTALL_CHECK_FRESH_MS = 60_000;
 // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
 // an old-version launch in that window is not a failed install.
 const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
@@ -408,13 +407,10 @@ export const make = Effect.gen(function* () {
   const pendingInstallVersionRef = yield* Ref.make(Option.none<string>());
   const pendingInstallWaiterRef = yield* Ref.make(Option.none<Fiber.Fiber<void>>());
   const installRecordGenerationRef = yield* Ref.make(0);
+  let previousInstallTarget: string | undefined;
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
   const lastCheckFailedRef = yield* Ref.make(false);
   const nextPollAtRef = yield* Ref.make(Number.POSITIVE_INFINITY);
-  const downloadCheckRef = yield* Ref.make<{
-    version: string;
-    checkedAt: number;
-  } | null>(null);
   const updateStateRef = yield* Ref.make<DesktopUpdateState>(
     createInitialDesktopUpdateState(environment.appVersion, environment.runtimeInfo),
   );
@@ -604,7 +600,6 @@ export const make = Effect.gen(function* () {
         yield* updateState((current) => reduceDesktopUpdateStateOnCheckStart(current, checkedAt));
       }
       yield* logUpdaterInfo("checking for updates", { reason });
-      yield* Ref.set(downloadCheckRef, null);
 
       return yield* electronUpdater.checkForUpdates(manualInstall).pipe(
         Effect.andThen(Ref.set(lastCheckFailedRef, false)),
@@ -670,7 +665,7 @@ export const make = Effect.gen(function* () {
     yield* logUpdaterWarning(message);
   });
 
-  // Install refreshes before downloading, and a second check could pick a stale, older release.
+  // A poll already checked the feed. Only explicit downloads and missing-file recovery refresh it.
   // With `lost`, the download it names is forgotten only once this download holds the action.
   const downloadAvailableUpdate = Effect.fn("desktop.updates.downloadAvailableUpdate")(function* (
     refresh: boolean,
@@ -689,6 +684,7 @@ export const make = Effect.gen(function* () {
               ? lost
               : undefined;
           if (
+            (yield* Ref.get(desktopState.quitting)) ||
             !state.enabled ||
             !(yield* Ref.get(updaterConfiguredRef)) ||
             (state.status !== "available" && retainedLost === undefined)
@@ -718,7 +714,6 @@ export const make = Effect.gen(function* () {
       if (refresh) {
         // electron-updater downloads what its last check found, which can be hours old.
         yield* logUpdaterInfo("checking for updates", { reason: "download" });
-        yield* Ref.set(downloadCheckRef, null);
         const checked = yield* electronUpdater.checkForUpdates(false).pipe(
           Effect.as(true),
           // A failed check keeps electron-updater's earlier result, so the known offer still downloads.
@@ -730,15 +725,6 @@ export const make = Effect.gen(function* () {
               }).pipe(Effect.as(false)),
           }),
         );
-        if (checked) {
-          const current = yield* Ref.get(updateStateRef);
-          if (current.status === "available" && current.availableVersion !== null) {
-            yield* Ref.set(downloadCheckRef, {
-              version: current.availableVersion,
-              checkedAt: DateTime.toEpochMillis(yield* DateTime.now),
-            });
-          }
-        }
         // That earlier result can be older than the version a recovery must restore.
         if (!checked && minimumVersion !== undefined) {
           yield* failDownload(`Could not check for ${minimumVersion} again.`);
@@ -1092,8 +1078,15 @@ export const make = Effect.gen(function* () {
 
         return yield* Effect.gen(function* () {
           yield* writeUpdateInProgressMarker;
-          const { downloadedVersion } = yield* Ref.get(updateStateRef);
-          if (downloadedVersion !== null) yield* writeInstallRecord(downloadedVersion);
+          const state = yield* Ref.get(updateStateRef);
+          if (state.downloadedVersion !== null) {
+            if (state.message !== null || state.errorContext !== null) {
+              yield* setState(
+                reduceDesktopUpdateStateOnDownloadComplete(state, state.downloadedVersion),
+              );
+            }
+            yield* writeInstallRecord(state.downloadedVersion);
+          }
           // Stop pooled backends and SSH tunnels before quitAndInstall can outrun their scope finalizers.
           const instances = yield* pool.list;
           // stop clears desiredRunning, so retain the recovery set beforehand.
@@ -1217,17 +1210,8 @@ export const make = Effect.gen(function* () {
         state: yield* Ref.get(updateStateRef),
       };
     }
-    let installVersion = expectedVersion;
     const retained = yield* Ref.get(updateStateRef);
     const retainedVersion = retained.downloadedVersion;
-    const check = yield* Ref.get(downloadCheckRef);
-    const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const freshlyChecked =
-      retained.status === "downloaded" &&
-      check !== null &&
-      check.version === retainedVersion &&
-      now >= check.checkedAt &&
-      now - check.checkedAt < INSTALL_CHECK_FRESH_MS;
     const retainsExpectedDownload =
       retainedVersion !== null &&
       (expectedVersion === undefined || retainedVersion === expectedVersion);
@@ -1256,40 +1240,8 @@ export const make = Effect.gen(function* () {
           state: yield* Ref.get(updateStateRef),
         };
       }
-      if (expectedVersion !== undefined) {
-        installVersion = (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
-      }
-    } else if (
-      // A download can be hours old: a release published since replaces it before restarting.
-      !pinned &&
-      retainsExpectedDownload &&
-      !freshlyChecked &&
-      (yield* checkForUpdates("install")) &&
-      (yield* Ref.get(updateStateRef)).status === "available"
-    ) {
-      const refreshed = yield* Ref.get(updateStateRef);
-      // electron-updater compares a stale feed with the running build, not the retained download.
-      if (
-        refreshed.availableVersion === null ||
-        compareSemverVersions(refreshed.availableVersion, retainedVersion) <= 0
-      ) {
-        yield* updateState((current) => withInstallFlags(retained, current));
-      } else {
-        const download = yield* downloadAvailableUpdate(false);
-        if (!download.completed) {
-          return {
-            accepted: download.accepted,
-            completed: false,
-            failed: download.accepted,
-            state: yield* Ref.get(updateStateRef),
-          };
-        }
-        if (expectedVersion !== undefined) {
-          installVersion = (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
-        }
-      }
     }
-    const result = yield* installDownloadedUpdate(installVersion);
+    const result = yield* installDownloadedUpdate(expectedVersion ?? retainedVersion ?? undefined);
     return {
       accepted: result.accepted,
       completed: result.completed,
@@ -1305,14 +1257,22 @@ export const make = Effect.gen(function* () {
   const nowMs = DateTime.now.pipe(Effect.map(DateTime.toEpochMillis));
 
   const pollForUpdates = Effect.fn("desktop.updates.poll")(function* (poller: "startup" | "poll") {
-    yield* Ref.set(lastCheckFailedRef, false);
-    yield* checkForUpdates(poller);
+    const checked = yield* checkForUpdates(poller);
+    if (!checked) {
+      yield* Ref.set(nextPollAtRef, (yield* nowMs) + AUTO_UPDATE_RETRY_INTERVAL_MS);
+      return;
+    }
     const failed = yield* Ref.get(lastCheckFailedRef);
     yield* Ref.set(
       nextPollAtRef,
       (yield* nowMs) + (failed ? AUTO_UPDATE_RETRY_INTERVAL_MS : AUTO_UPDATE_POLL_INTERVAL_MS),
     );
-    if (!failed) yield* downloadFoundUpdate;
+    if (!failed) {
+      const state = yield* Ref.get(updateStateRef);
+      if (state.status === "available" && state.availableVersion !== previousInstallTarget) {
+        yield* downloadFoundUpdate;
+      }
+    }
   });
 
   const reportPollerFailure = (poller: "startup" | "poll") => (cause: Cause.Cause<unknown>) => {
@@ -1392,6 +1352,14 @@ export const make = Effect.gen(function* () {
             (state.requiredReason ?? null) === requiredReason &&
             (state.minimumSupportedVersion ?? null) === minimumSupportedVersion
           ) {
+            return;
+          }
+          // A lagging mirror can offer a build newer than the app but older than its download.
+          if (
+            state.downloadedVersion !== null &&
+            compareSemverVersions(info.version, state.downloadedVersion) < 0
+          ) {
+            yield* setState(reduceDesktopUpdateStateOnNoUpdate(state, yield* currentIsoTimestamp));
             return;
           }
 
@@ -1600,6 +1568,8 @@ export const make = Effect.gen(function* () {
       const notAppliedInstall = yield* installRecordMutex.withPermits(1)(
         readNotAppliedInstallLocked(true),
       );
+      // During the install grace period the old app may still be running.
+      previousInstallTarget = Option.getOrUndefined(notAppliedInstall.version);
       if (Option.isSome(notAppliedInstall.version)) {
         if (notAppliedInstall.pendingMs === 0) {
           yield* flagNotAppliedInstall(notAppliedInstall.version.value);

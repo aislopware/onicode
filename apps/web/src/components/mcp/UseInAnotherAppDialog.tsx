@@ -10,7 +10,7 @@ import {
 import { CheckIcon, CopyIcon } from "~/icons";
 import * as DateTime from "effect/DateTime";
 import * as Redacted from "effect/Redacted";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { type M, msg, T, useGT, useMessages } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import {
@@ -20,7 +20,6 @@ import {
 } from "~/hooks/useCopyToClipboard";
 import { useNowSecond } from "~/hooks/useNowSecond";
 import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
-import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 import { authEnvironment } from "~/state/auth";
 import {
@@ -371,7 +370,7 @@ function TextButton({
   );
 }
 
-function openLink(url: string) {
+function openLink(url: string, m: M) {
   const api = readLocalApi();
   if (api === undefined) {
     window.open(url, "_blank", "noopener,noreferrer");
@@ -406,6 +405,7 @@ function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl:
       </div>
     );
   }
+
   const handOff = async () => {
     if (action.copy !== null) {
       // The app opens only once the copy lands, so it never gets an older clipboard.
@@ -423,7 +423,7 @@ function PrimaryAction({ app, mcpUrl }: { readonly app: McpApp; readonly mcpUrl:
       }
       toastManager.add({ type: "success", title: action.copy.title });
     }
-    openLink(action.link);
+    openLink(action.link, m);
   };
   return (
     <div className="space-y-2">
@@ -514,6 +514,7 @@ function AgentToken({
   readonly mcpUrl: string;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const denied = useGrantableAgentAccess(environment.environmentId, environment.label);
   const [picked, setPicked] = useState<AuthMcpClientAccess | null>(null);
   const access = picked ?? closestGrantable(DEFAULT_AGENT_ACCESS, denied);

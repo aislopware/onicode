@@ -92,8 +92,8 @@ export function updateFeedFileName(platform: NodeJS.Platform, arch: string): str
 }
 
 /** Page until a release matches; prerelease tags can push it past the first page. */
-export function cliReleaseIndexPageUrl(page: number): string {
-  return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=100&page=${page}`;
+export function cliReleaseIndexPageUrl(page: number, pageSize = 100): string {
+  return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=${pageSize}&page=${page}`;
 }
 
 /** Draft assets are not downloadable, and prerelease tags are not releases. */

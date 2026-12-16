@@ -293,7 +293,6 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     ["This thread has no MCP server or skill named ${nex", "not_found"],
     ["The queued message was not found.", "not_found"],
     ["A queued message cannot be edited into a provider ", "invalid_request"],
-    ["snooze requires snoozedUntil.", "invalid_request"],
     ["The agent wrote the value, so it is told what in", "invalid_request"],
     ["group requires `group` with an id and name.", "invalid_request"],
     ['Thread is already in the group "${current.name}" (', "invalid_request"],

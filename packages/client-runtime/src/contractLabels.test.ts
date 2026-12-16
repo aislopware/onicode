@@ -1,11 +1,11 @@
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { expect, it } from "vite-plus/test";
 
 import { managedCapabilityDenial, projectCloneProgressSummary } from "./contractLabels.ts";
 
 it("translates managed policy denial for linked environments", () => {
-  const resolve = ((message, options) => `[fr] ${mFallback(message, options)}`) as M;
+  const resolve = ((message, options) => `[fr] ${mSource(message, options)}`) as M;
   expect(
     managedCapabilityDenial(
       {
@@ -31,7 +31,7 @@ it("translates managed policy denial for linked environments", () => {
 });
 
 it("translates Git LFS clone progress from its bytes, not the server's English detail", () => {
-  const resolve = ((message, options) => `[fr] ${mFallback(message, options)}`) as M;
+  const resolve = ((message, options) => `[fr] ${mSource(message, options)}`) as M;
   const clone = {
     stage: "checkout",
     percent: 50,

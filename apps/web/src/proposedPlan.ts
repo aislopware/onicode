@@ -1,22 +1,21 @@
 import { foldSearchText } from "@onicode/shared/path";
-import type { DisplayedPlan } from "@onicode/shared/proposedPlanText";
-import { msg } from "gt-react";
+import { type DisplayedPlan, planCodeFenceOpenAfterLine } from "@onicode/shared/proposedPlanText";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "./i18n/messages";
+import type { MessageResolver } from "./i18n/messages";
 
 export function buildCollapsedProposedPlanPreviewMarkdown(
   { titleMarkdown, markdown, separatorLine }: DisplayedPlan,
   options?: {
     maxLines?: number;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const maxLines = options?.maxLines ?? 8;
   const lines = markdown.split(/\r?\n/);
   const previewLines: string[] = [];
   let visibleLineCount = 0;
   let hasMoreContent = false;
-  let openFence: { marker: string; indent: string } | null = null;
 
   for (const [index, line] of lines.entries()) {
     const isVisibleLine = index !== separatorLine && line.trim().length > 0;
@@ -28,20 +27,6 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
     if (isVisibleLine) {
       visibleLineCount += 1;
     }
-    const match = /^( {0,3})(?:(`{3,})[^`]*|(~{3,}).*)$/s.exec(line);
-    const fence = match?.[2] ?? match?.[3];
-    if (match === null || fence === undefined) {
-      continue;
-    }
-    if (openFence === null) {
-      openFence = { marker: fence, indent: match[1] ?? "" };
-    } else if (
-      fence[0] === openFence.marker[0] &&
-      fence.length >= openFence.marker.length &&
-      line.trim() === fence
-    ) {
-      openFence = null;
-    }
   }
 
   while (previewLines.length > 0 && previewLines.at(-1)?.trim().length === 0) {
@@ -52,11 +37,11 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
     return titleMarkdown ?? resolve(msg("Plan preview unavailable."));
   }
 
-  if (openFence !== null) {
-    previewLines.push(openFence.indent + openFence.marker);
-  }
-
   if (hasMoreContent) {
+    const closingFence = planCodeFenceOpenAfterLine(markdown, previewLines.length - 1);
+    if (closingFence !== null) {
+      previewLines.push(closingFence);
+    }
     previewLines.push("", "...");
   }
 

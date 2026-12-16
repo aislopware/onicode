@@ -6,10 +6,10 @@ import type {
 } from "@onicode/contracts";
 import type { ServerUpdateState } from "@onicode/client-runtime/state/server";
 import { compareSemverVersions, parseSemver } from "@onicode/shared/semver";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 import { APP_VERSION } from "./branding";
-import { m, type MessageResolver } from "./i18n/messages";
+import type { MessageResolver } from "./i18n/messages";
 
 export interface VersionMismatch {
   readonly clientVersion: string;
@@ -39,7 +39,7 @@ function versionCore(version: string): string {
 export function resolveVersionMismatch(
   serverVersion: string | null | undefined,
   clientVersion: string = APP_VERSION,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): VersionMismatch | null {
   const normalizedClientVersion = normalizeVersion(clientVersion);
   const normalizedServerVersion = normalizeVersion(serverVersion);
@@ -66,7 +66,7 @@ export function resolveVersionMismatch(
 
 export function resolveServerConfigVersionMismatch(
   serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): VersionMismatch | null {
   return resolveVersionMismatch(serverConfig?.environment.serverVersion, APP_VERSION, resolve);
 }
@@ -102,7 +102,7 @@ export function manualServerUpdateCommand(
 
 export function versionMismatchHeadline(
   mismatch: VersionMismatchDetails | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (mismatch?.outdatedSide === "server") {
     return resolve(msg("Server update required"));
@@ -115,7 +115,7 @@ export function versionMismatchHeadline(
 
 export function formatVersionMismatchPair(
   mismatch: VersionMismatchDetails,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (mismatch.reason === "client_below_min_version" && mismatch.minClientVersion !== null) {
     return resolve(

@@ -277,6 +277,7 @@ it.each(["hasPendingApprovals"] as const)(
     await using app = setup();
     app.start();
     state.shells.set("one", shell({ [flag]: true }));
+    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
     expect(state.badge).toHaveBeenLastCalledWith(1);
     const notification = TestNotification.sent[0]!;
     notification.dispatchEvent(new Event("click"));
@@ -306,6 +307,7 @@ it.each(["hasPendingApprovals"] as const)(
     state.shells.set("one", waiting("turn-2", "request-1"));
     state.shells.set("one", waiting("turn-2", "request-2"));
     const title = flag === "hasPendingApprovals" ? "Approval needed" : "Input needed";
+    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([title, title]);
   },
 );
@@ -344,6 +346,7 @@ it.each([false])(
       "one",
       watching("turn", "completed", "2026-09-13T07:00:01.000Z", false, monitor),
     );
+    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
     expect(titles()).toEqual(["Thread completed"]);
 
     state.shells.set("one", watching("wake", "running", null, true, monitor));
@@ -368,6 +371,7 @@ it.each([false])(
     state.shells.set("one", watching("final", "running", null, false, []));
     vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
     state.shells.set("one", watching("final", "completed", "2026-09-13T07:00:11.000Z", false, []));
+    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
     expect(titles()).toEqual(["Thread completed", "Thread completed"]);
     expect(state.sound).toHaveBeenCalledTimes(2);
   },
@@ -405,6 +409,7 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
     });
     state.shells.set("one", shell(completed, asking, offline, done));
 
+    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([
       "Approval needed",
       "Thread completed",
@@ -439,6 +444,7 @@ it("closes a completion notification once the thread is read on another client",
     }),
   });
   state.shells.set("one", completed(null));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   const notification = TestNotification.sent[0]!;
   expect(notification.title).toBe("Thread completed");
   expect(state.badge).toHaveBeenLastCalledWith(1);
@@ -456,6 +462,7 @@ it("gives each Windows notification for a thread its own tag and closes the prev
     shell({ hasPendingApprovals: true, pendingRequestId });
   state.shells.set("one", waiting("request-1"));
   state.shells.set("one", waiting("request-2"));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
   const [first, second] = TestNotification.sent;
   expect(second!.tag).not.toBe(first!.tag);
   expect(first!.close).toHaveBeenCalled();
@@ -473,6 +480,7 @@ it("closes pending notifications and clears dock badge on click, remote approval
 
   // Clicking a notification clears its pending entry and badge immediately even if focus does not fire.
   state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "req-click" }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(state.badge).toHaveBeenLastCalledWith(1);
   const clicked = TestNotification.sent.at(-1)!;
   clicked.dispatchEvent(new Event("click"));
@@ -481,6 +489,7 @@ it("closes pending notifications and clears dock badge on click, remote approval
 
   // Remote approval resolution (without lastVisitedAt advancing) clears pending notification + badge.
   state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "req-remote" }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
   expect(state.badge).toHaveBeenLastCalledWith(1);
   const remoteResolved = TestNotification.sent.at(-1)!;
   state.shells.set("one", shell({ hasPendingApprovals: false }));
@@ -494,6 +503,7 @@ it("closes pending notifications and clears dock badge on click, remote approval
       latestTurn: { turnId: "t-arch", state: "completed", completedAt: "2026-09-13T07:05:00.000Z" },
     }),
   );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
   expect(state.badge).toHaveBeenLastCalledWith(1);
   const archived = TestNotification.sent.at(-1)!;
   state.shells.set(
@@ -512,6 +522,7 @@ it("closes pending notifications and clears dock badge on click, remote approval
     "one",
     shell({ id: "doomed", hasPendingApprovals: true, pendingRequestId: "req-del" }),
   );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(4));
   expect(state.badge).toHaveBeenLastCalledWith(1);
   const deleted = TestNotification.sent.at(-1)!;
   state.shells.set("one", { status: "live", snapshot: Option.some({ threads: [] }) });
@@ -539,6 +550,7 @@ it("follows this tab's project filter without replaying suppressed alerts", asyn
     shell({ latestTurn: { turnId: "next", state: "running", completedAt: null } }),
   );
   state.shells.set("one", completed("next", "2026-09-13T07:00:05.000Z"));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(titles()).toEqual(["Thread completed"]);
 
   useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
@@ -556,6 +568,7 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
       latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
     }),
   );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
 });
 
@@ -569,16 +582,16 @@ it("closes open in-app toasts on remote visit, approval resolution, snooze, and 
 
   // Remote approval resolution closes the open in-app toast.
   state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "req-1" }));
-  expect(state.toast).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
   state.shells.set("one", shell({ hasPendingApprovals: false }));
   expect(state.closeToast).toHaveBeenCalledWith("toast-1");
 
   // A new notification for the same thread replaces the earlier open toast rather than stacking.
   state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "req-2" }));
-  expect(state.toast).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(2));
   state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "req-3" }));
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(3));
   expect(state.closeToast).toHaveBeenCalledWith("toast-2");
-  expect(state.toast).toHaveBeenCalledTimes(3);
 
   // Remote visit closes a completion toast, and remote snooze closes a completion toast too.
   state.shells.set("one", shell({ hasPendingApprovals: false }));
@@ -597,7 +610,7 @@ it("closes open in-app toasts on remote visit, approval resolution, snooze, and 
       ],
     }),
   });
-  expect(state.toast).toHaveBeenCalledTimes(4);
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(4));
   state.shells.set("one", {
     status: "live",
     snapshot: Option.some({
@@ -636,7 +649,7 @@ it("closes open in-app toasts on remote visit, approval resolution, snooze, and 
       ],
     }),
   });
-  expect(state.toast).toHaveBeenCalledTimes(5);
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(5));
   state.shells.set("one", {
     status: "live",
     snapshot: Option.some({
@@ -683,6 +696,7 @@ it("closes a pending OS notification and clears badge on remote snooze or direct
       ],
     }),
   });
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   const snoozedNotification = TestNotification.sent.at(-1)!;
   expect(state.badge).toHaveBeenLastCalledWith(1);
   state.shells.set("one", {
@@ -710,6 +724,7 @@ it("closes a pending OS notification and clears badge on remote snooze or direct
 
   // Navigating to a thread also clears its pending OS notification even without a focus event.
   state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "req-nav" }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
   const navNotification = TestNotification.sent.at(-1)!;
   expect(state.badge).toHaveBeenLastCalledWith(1);
   app.openThread("one", "thread");

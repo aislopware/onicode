@@ -1,4 +1,4 @@
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { OniMcpToolSummaryAction } from "@onicode/shared/oniMcpToolPresentation";
 import { readRunCodeEnvelope, runCodeItemStatus } from "@onicode/shared/toolOutput";
@@ -98,7 +98,7 @@ export function oniToolResultIndicatesFailure(
 export function oniToolOutcomeLabel(
   action: OniMcpToolSummaryAction,
   call: OniToolSummaryCall,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | undefined {
   if (
     action !== "create-pr" &&
@@ -154,7 +154,7 @@ function pullRequestCount(
 export function summarizeOniToolCalls(
   action: OniMcpToolSummaryAction,
   calls: ReadonlyArray<OniToolSummaryCall>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { label: string; failedCount: number } {
   const isRunCode = action === "run-code";
   const results = calls.map((call) => {

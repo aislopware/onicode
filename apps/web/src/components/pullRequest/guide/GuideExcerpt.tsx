@@ -7,7 +7,7 @@ import type {
 import { FileDiff } from "@pierre/diffs/react";
 import type { PullRequestReviewGuideExcerpt, PullRequestReviewPosition } from "@onicode/contracts";
 import { ArrowUpRightIcon } from "~/icons";
-import { T, useGT, Var, plural, part } from "gt-react";
+import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
@@ -241,10 +241,11 @@ function ExcerptDiff({
       range !== null &&
       resolveDiffReviewAnchor(file, range, commenting.rangeComments) === null
     ) {
-      explainUnanchoredReviewSelection();
+      explainUnanchoredReviewSelection(m);
     }
   };
   const gt = useGT();
+  const m = useMessages();
   const interactive = commenting !== null && draft === null;
 
   const options = {

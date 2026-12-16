@@ -10,8 +10,8 @@ import type {
 } from "@onicode/contracts";
 import { imageMimeType } from "@onicode/shared/image";
 import { videoMimeType } from "@onicode/shared/video";
-import { msg } from "gt-react";
-import { m } from "~/i18n/messages";
+import { getMessages, msg } from "gt-react";
+
 import { resolveMediaSource } from "@onicode/client-runtime/media-source";
 import { resolveAssetUrl } from "@onicode/client-runtime/state/assets";
 import {
@@ -58,6 +58,7 @@ export async function resolveMarkdownMediaPreview(input: {
     input: { resource: AssetResource };
   }) => Promise<AtomCommandResult<AssetCreateUrlResult, unknown>>;
 }): Promise<ExpandedImagePreview | null> {
+  const m = await getMessages();
   const media = resolveMediaSource(input.source, {
     threadId: input.threadRef?.threadId,
     workspaceRoot: input.cwd,

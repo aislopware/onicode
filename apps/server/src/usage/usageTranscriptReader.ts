@@ -151,7 +151,7 @@ export async function listTranscriptFiles(
 
 export async function readDirectoryVolumeId(path: string): Promise<string> {
   try {
-    const stats = await NodeFSP.stat(path);
+    const stats = await NodeFS.promises.stat(path);
     return `${stats.dev}:${stats.ino}`;
   } catch {
     return "";

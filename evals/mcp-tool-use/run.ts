@@ -48,6 +48,7 @@ import {
   HttpClientRequest,
 } from "effect/http";
 
+import { SourceControlRateLimitPausedError } from "../../packages/source-control-core/src/server/SourceControlRateLimit.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import {
@@ -144,7 +145,10 @@ import { formatThreadLink } from "@onicode/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
-import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import {
+  scheduledResponseContext,
+  withInlineContext,
+} from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { outputInstructions } from "../../apps/server/src/orchestration-v2/runOutput.ts";
 import { stoppedDelegatedTasksNote } from "../../apps/server/src/orchestration-v2/RestartBackgroundNote.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
@@ -172,7 +176,7 @@ import { WorktreeToolkit } from "../../apps/server/src/mcp/toolkits/worktree/too
 import {
   CLAUDE_PROVIDER,
   makeClaudeQueryOptions,
-} from "../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+} from "../../apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { transportFailure } from "../../apps/server/src/peer/PeerMcpClient.ts";
 import { proxyConfig } from "../shared/proxy.ts";
 import { runAgySample } from "./agyCli.ts";
@@ -368,6 +372,7 @@ const McpToolUseCallsExpect = Schema.Struct({
   /** Each entry matches a different call, and no call matches two entries; tool names are exact. */
   distinctCalls: Schema.optional(Schema.Array(McpToolUseCall)),
   minCalls: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+  /** The "*" key caps all attempted tool calls, including failed ones. */
   maxCalls: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
 });
 
@@ -673,6 +678,7 @@ export const McpToolUseCase = Schema.Struct({
         }),
       ),
     ),
+    precedingScheduledResponse: Schema.optional(Schema.String),
     priorTurns: Schema.optional(
       Schema.Array(
         Schema.Struct({
@@ -869,6 +875,7 @@ const PREVIEW_TOOLS = new Set(
     Object.values(toolkit.tools).map((tool: Tool.Any) => tool.name),
   ),
 );
+const decodeForgePause = Schema.decodeUnknownOption(SourceControlRateLimitPausedError);
 const decodePreviewError = Schema.decodeUnknownOption(PreviewAutomationError);
 const previewFailure = (mock: unknown) => Option.getOrUndefined(decodePreviewError(mock));
 const enabledWhen = (predicate: () => boolean) =>
@@ -2205,11 +2212,13 @@ export const buildMessages = (sample: Sample) => {
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
   const stopped = testCase.setup.stoppedDelegatedTasks;
+  const scheduled = testCase.setup.precedingScheduledResponse;
   const inlineContext = [
     sideChatContext,
     stopped === undefined ? undefined : stoppedDelegatedTasksNote(stopped.map(stoppedSubagent)),
+    scheduled === undefined ? undefined : scheduledResponseContext(scheduled),
   ]
-    .filter((part) => part !== undefined)
+    .filter((part) => part !== undefined && part !== "")
     .join("\n\n");
   const prompt = withInlineContext(inlineContext, userText);
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
@@ -4963,6 +4972,15 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     const result = yield* sample.backgroundWait(input);
     return result.isError ? failed(result.text) : toolResult(call.id, result.text);
   }
+  if (name === "pull_request_read") {
+    const pause = decodeForgePause(mock);
+    if (Option.isSome(pause)) {
+      return failed(
+        new Contracts.PullRequestOperationError({ operation: "detail", detail: pause.value.detail })
+          .message,
+      );
+    }
+  }
   // `{"$peerFailure": "<kind>"}` fails the call as a linked environment's lost transport does.
   if (isRecord(mock) && typeof mock.$peerFailure === "string") {
     const failure = peerFailure(mock.$peerFailure);
@@ -5417,7 +5435,7 @@ export const gradeSample = (
   for (const [t, n] of Object.entries(expect.minCalls ?? {}))
     add(`minCalls ${t} >= ${n}`, count(t) >= n);
   for (const [t, n] of Object.entries(expect.maxCalls ?? {}))
-    add(`maxCalls ${t} <= ${n}`, count(t) <= n);
+    add(`maxCalls ${t} <= ${n}`, (t === "*" ? attempted.length : count(t)) <= n);
   if (expect.newThreads !== undefined) {
     const requests = newThreadRequests(calls);
     add(

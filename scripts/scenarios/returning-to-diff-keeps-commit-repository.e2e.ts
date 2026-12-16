@@ -2,12 +2,11 @@ import { CommandId, EnvironmentHttpApi } from "@onicode/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { FetchHttpClient } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { makeState, runPromise, test, WEB } from "./onicode.ts";
+import { makeState, runPromise, ScenarioHttpClientLayer, test, WEB } from "./onicode.ts";
 
 test(
   "Returning to Diff keeps the selected commit in its repository",
@@ -67,7 +66,7 @@ test(
             trackFolders: [{ path: repository, name: "api" }],
           },
         });
-      }).pipe(Effect.provide(FetchHttpClient.layer)),
+      }).pipe(Effect.provide(ScenarioHttpClientLayer)),
     );
     const thread = await onicode.thread({
       project,

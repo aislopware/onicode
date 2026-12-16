@@ -11,7 +11,6 @@ import { View } from "react-native";
 
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { m } from "../../i18n/messages";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { voiceMessageDuration } from "@onicode/shared/speech";
 import { useAttachmentDocument } from "../../lib/attachmentDocument";
@@ -90,14 +89,14 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     return uri ? { ...base, uri } : null;
   })();
   const handleNativeOpenError = (error: unknown) => {
-    pendingNativeError.current = nativeViewerErrorMessage(error);
+    pendingNativeError.current = nativeViewerErrorMessage(error, messages);
   };
   const handleNativeClose = () => {
     setNativeOpen(false);
     const message = pendingNativeError.current;
     pendingNativeError.current = null;
     if (nativeViewer === null) {
-      if (message) Dialog.alert(m(msg("Could not open document")), message);
+      if (message) Dialog.alert(messages(msg("Could not open document")), message);
       return;
     }
     if (message) {

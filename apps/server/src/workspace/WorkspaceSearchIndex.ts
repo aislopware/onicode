@@ -51,6 +51,13 @@ import {
 const requireForFff = NodeModule.createRequire(import.meta.url);
 const { FileFinder } = requireForFff("@ff-labs/fff-node") as typeof import("@ff-labs/fff-node");
 
+export const FileFinderCreate = Context.Reference<(typeof FileFinder)["create"]>(
+  "onicode/workspace/WorkspaceSearchIndex/FileFinderCreate",
+  {
+    defaultValue: () => (options) => FileFinder.create(options),
+  },
+);
+
 // A glob intersects existing extension constraints; fff ORs bare `*.ext` constraints together.
 const IMAGE_SEARCH_CONSTRAINT = `**/*.{${PROJECT_FAVICON_EXTENSIONS.map((extension) =>
   extension.slice(1).replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`),
@@ -1268,9 +1275,10 @@ const createFinder = Effect.fn("WorkspaceSearchIndex.createFinder")(function* (
   cwd: string,
   variant: WorkspaceSearchIndexVariant,
 ) {
+  const create = yield* FileFinderCreate;
   const result = yield* Effect.try({
     try: () =>
-      FileFinder.create({
+      create({
         basePath: cwd,
         disableMmapCache: true,
         // Content indexing costs CPU/memory; path-only consumers use the lightweight index.

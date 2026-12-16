@@ -1,5 +1,5 @@
 import { type GitRunStackedActionResult, type VcsStatusResult } from "@onicode/contracts";
-import { mFallback, type M } from "gt-i18n";
+import { mSource, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { sourceControlClients } from "../sourceControlClients.ts";
@@ -52,7 +52,7 @@ describe("git action copy", () => {
 
 describe("gitActionResultTitle", () => {
   // Brackets show the title went through the app's resolver rather than coming from the server.
-  const translated = ((message, options) => `[${mFallback(message, options)}]`) as M;
+  const translated = ((message, options) => `[${mSource(message, options)}]`) as M;
   const title = (result: Partial<Pick<GitRunStackedActionResult, "commit" | "push" | "pr">>) =>
     gitActionResultTitle(
       {

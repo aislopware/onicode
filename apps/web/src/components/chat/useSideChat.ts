@@ -1,6 +1,6 @@
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import {
   CommandId,
   type ModelSelection,
@@ -63,6 +63,7 @@ export function useSideChat(input: {
   /** Reports a failed start on the thread it started from, which may no longer be on screen. */
   readonly onError: (message: string, threadRef: ScopedThreadRef) => void;
 }) {
+  const m = useMessages();
   const pendingRef = useRef(false);
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });

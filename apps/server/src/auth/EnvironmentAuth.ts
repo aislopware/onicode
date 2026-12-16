@@ -1253,8 +1253,10 @@ export const layer = Layer.effect(EnvironmentAuth, make).pipe(
 
 const layerStorage = Layer.mergeAll(ServerSecretStore.layer, SqlitePersistence.layerCliConfig);
 
-export const layerRuntime = layer.pipe(
-  Layer.provideMerge(ManagedPolicy.layer),
-  Layer.provideMerge(layerStorage),
-  Layer.provideMerge(ServerEnvironment.layerIdentity),
+export const layerRuntime = Layer.suspend(() =>
+  layer.pipe(
+    Layer.provideMerge(ManagedPolicy.layer),
+    Layer.provideMerge(layerStorage),
+    Layer.provideMerge(ServerEnvironment.layerIdentity),
+  ),
 );

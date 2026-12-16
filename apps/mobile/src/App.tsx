@@ -14,7 +14,7 @@ import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
-import { useLocale } from "gt-react-native";
+import { useLocale, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { AppState, Platform, StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -59,7 +59,6 @@ import type { EnvironmentId, ThreadId } from "@onicode/contracts";
 import { installAgentThreadRowLayout } from "./features/threads/agentThreadRowLayout";
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
 import { I18nProvider, useSettledLocale } from "./i18n/I18nProvider";
-import { DEFAULT_LOCALE } from "./i18n/locales";
 import { appAtomRegistry } from "./state/atom-registry";
 import { environmentCatalog } from "./connection/catalog";
 import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-drafts";
@@ -449,8 +448,7 @@ function SplashScreenCoordinator() {
 
 function QuickActionsLanguage() {
   const locale = useLocale();
-  // Shortcuts published before the catalog loaded are English.
-  const publishedLocale = useRef(DEFAULT_LOCALE);
+  const publishedLocale = useRef<string | undefined>(undefined);
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- the launcher keeps quick action titles from the last publish, so a language switch republishes them
   useEffect(() => {
     if (Platform.OS !== "android" || publishedLocale.current === locale) return;
@@ -463,11 +461,12 @@ function QuickActionsLanguage() {
 function AndroidNotificationLanguage() {
   // Null until the saved language is on screen: native keeps the last one across launches.
   const locale = useSettledLocale();
+  const m = useMessages();
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- publishes the app's language to the native notifications, which Android shows without JS
   useEffect(() => {
     if (Platform.OS === "android" && locale !== null)
-      setAndroidNotificationStrings(androidNotificationStrings(locale));
-  }, [locale]);
+      setAndroidNotificationStrings(androidNotificationStrings(locale, m));
+  }, [locale, m]);
   return null;
 }
 

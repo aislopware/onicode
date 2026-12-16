@@ -1,10 +1,10 @@
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 /** "A, B, and C" in `locale`. Hermes ships without Intl.ListFormat, so it joins with `resolve`. */
 export function formatConjunctionList(
   items: ReadonlyArray<string>,
   locale: string | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (typeof Intl.ListFormat === "function") {
     return new Intl.ListFormat(locale, { type: "conjunction" }).format(items);

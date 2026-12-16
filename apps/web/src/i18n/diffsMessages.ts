@@ -1,7 +1,5 @@
 import { i18n, type DiffsMessageKey } from "@pierre/diffs";
-import { msg, type Msg } from "gt-react";
-
-import { getActiveLocale, m } from "./messages";
+import { getLocale, getMessages, msg, type Msg } from "gt-react";
 
 // Pierre compiles a subset of ICU: `#` in plural branches and no arguments inside them.
 export const DIFFS_MESSAGES = {
@@ -31,8 +29,9 @@ export const DIFFS_MESSAGES = {
 } satisfies Partial<Record<DiffsMessageKey, string | Msg>>;
 
 /** Pierre keeps its strings in a module-level singleton, which every diff and code view reads. */
-export function applyDiffsMessages(): void {
-  const locale = getActiveLocale();
+export async function applyDiffsMessages(): Promise<void> {
+  const m = await getMessages();
+  const locale = getLocale();
   const messages = Object.fromEntries(
     Object.entries(DIFFS_MESSAGES).map(([key, message]) => [key, m(message)]),
   );

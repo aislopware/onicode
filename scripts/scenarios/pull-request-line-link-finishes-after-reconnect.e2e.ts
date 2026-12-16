@@ -10,12 +10,18 @@ import {
 } from "@onicode/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { environmentId, makeState, runPromise, test, WEB } from "./onicode.ts";
+import {
+  environmentId,
+  makeState,
+  runPromise,
+  ScenarioHttpClientLayer,
+  test,
+  WEB,
+} from "./onicode.ts";
 
 test(
   "A pull request line link finishes jumping after the connection returns",
@@ -67,7 +73,7 @@ test(
           headers: { authorization: `Bearer ${stdout.trim()}` },
         });
         return projects.find((project) => project.workspaceRoot === workspace)!;
-      }).pipe(Effect.provide(FetchHttpClient.layer)),
+      }).pipe(Effect.provide(ScenarioHttpClientLayer)),
     );
     const detail = {
       provider: SourceControlProviderKind.make("github"),

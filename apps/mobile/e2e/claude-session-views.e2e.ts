@@ -3,7 +3,7 @@ import { expect } from "e2e";
 import { test } from "./claudeThread.ts";
 
 // Golden paths through the real server, Claude session and app. The decoding, mapping and
-// error cases live in ClaudeSessionSettings.test.ts and ClaudeAdapterV2.test.ts.
+// error cases live in ClaudeSessionSettings.test.ts and ClaudeAdapter.test.ts.
 
 const VIEWS = [
   { command: "context", title: "Context window", loaded: "System prompt" },

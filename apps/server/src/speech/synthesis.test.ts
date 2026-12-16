@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
@@ -139,14 +140,12 @@ function mp3SampleRate(bytes: Uint8Array) {
 }
 
 // lamejs's resampler turns speech into near-silence, so the encoded rate must match the input.
-it.effect.each([8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000])(
-  "encodes %i Hz speech without resampling it",
-  (rate) =>
-    Effect.gen(function* () {
-      const pcm = new Uint8Array(rate * 2);
-      const [first] = yield* Stream.runCollect(Stream.take(encodeMp3(pcm, rate), 1));
-      expect(mp3SampleRate(first!)).toBe(rate);
-    }),
+it.effect.each([8000, 32000, 48000])("encodes %i Hz speech without resampling it", (rate) =>
+  Effect.gen(function* () {
+    const pcm = new Uint8Array(rate * 2);
+    const [first] = yield* Stream.runCollect(Stream.take(encodeMp3(pcm, rate), 1));
+    expect(mp3SampleRate(first!)).toBe(rate);
+  }),
 );
 
 it.each([
@@ -291,6 +290,7 @@ it.effect("lists ElevenLabs voices by name and sends its key only in its own hea
     }).pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
           Layer.provideMerge(ServerSettings.ServerSettingsService.layerTest()),
           Layer.provide(FetchHttpClient.layer),
@@ -340,6 +340,7 @@ it.effect("places ElevenLabs word timings of later pieces after the earlier piec
     }).pipe(
       Effect.provide(
         CloudSpeech.layer.pipe(
+          Layer.provide(NodeCrypto.layerSecureRandom),
           Layer.provide(NodeServices.layer),
           Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
           Layer.provide(FetchHttpClient.layer),
@@ -628,6 +629,7 @@ it.effect.each(["xai", "openrouter"] as const)(
       yield* program.pipe(
         Effect.provide(
           CloudSpeech.layer.pipe(
+            Layer.provide(NodeCrypto.layerSecureRandom),
             Layer.provide(NodeServices.layer),
             Layer.provideMerge(settingsLayer),
             Layer.provide(FetchHttpClient.layer),

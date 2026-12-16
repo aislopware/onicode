@@ -2,9 +2,25 @@
 import * as NodeFSP from "node:fs/promises";
 
 import { isNetworkPath } from "@onicode/shared/path";
+import * as Context from "effect/Context";
 import type * as Path from "effect/Path";
 
 import { isWithinRoot } from "./KnownWorkspaces.ts";
+
+export interface NetworkLinksFs {
+  readonly readlink: typeof NodeFSP.readlink;
+  readonly realpath: typeof NodeFSP.realpath;
+}
+
+export const NetworkLinksFs = Context.Reference<NetworkLinksFs>(
+  "onicode/workspace/networkLinks/NetworkLinksFs",
+  {
+    defaultValue: () => ({
+      readlink: NodeFSP.readlink,
+      realpath: NodeFSP.realpath,
+    }),
+  },
+);
 
 // Real link chains are short; a longer one is refused rather than followed.
 const MAX_LINK_HOPS = 40;
@@ -29,8 +45,14 @@ const fromNtNamespace = (value: string): string | null => {
 export async function networkPathReachedBy(
   path: Path.Path,
   filePath: string,
-  options: { readonly from?: string | undefined; readonly allowedRoot?: string | undefined } = {},
+  options: {
+    readonly from?: string | undefined;
+    readonly allowedRoot?: string | undefined;
+    readonly fs?: Partial<NetworkLinksFs> | undefined;
+  } = {},
 ): Promise<string | null> {
+  const readlink = options.fs?.readlink ?? NodeFSP.readlink;
+  const realpath = options.fs?.realpath ?? NodeFSP.realpath;
   const windows = path.sep === "\\";
   const separators = windows ? /[\\/]+/ : /\/+/;
   const segments = (value: string) => value.split(separators).filter(Boolean).reverse();
@@ -45,7 +67,7 @@ export async function networkPathReachedBy(
     if (isWithinRoot(path, target, path.resolve(allowedRoot))) return false;
     // A local root that is itself a link to a share still allows that share.
     if (isNetworkPath(allowedRoot)) return true;
-    canonicalRoot ??= NodeFSP.realpath(allowedRoot).catch(() => path.resolve(allowedRoot));
+    canonicalRoot ??= realpath(allowedRoot).catch(() => path.resolve(allowedRoot));
     return !isWithinRoot(path, target, await canonicalRoot);
   };
   let current: string;
@@ -75,7 +97,7 @@ export async function networkPathReachedBy(
     const next = path.join(current, name);
     let link: string | null;
     try {
-      link = fromNtNamespace(await NodeFSP.readlink(next));
+      link = fromNtNamespace(await readlink(next));
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       // Nothing past a missing entry can be followed; any other failure means it is no link.
@@ -97,3 +119,10 @@ export async function networkPathReachedBy(
     pending.push(...segments(path.normalize(link.slice(root.length))));
   }
 }
+
+export const NetworkPathReachedBy = Context.Reference<typeof networkPathReachedBy>(
+  "onicode/workspace/networkLinks/NetworkPathReachedBy",
+  {
+    defaultValue: () => networkPathReachedBy,
+  },
+);

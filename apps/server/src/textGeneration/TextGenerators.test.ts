@@ -18,7 +18,7 @@ import * as TextGenerators from "./TextGenerators.ts";
 const ID = ProviderInstanceId.make("router");
 
 const layer = (generator: Partial<TextGeneratorConfig>, policy?: ManagedPolicySummary) =>
-  Layer.effect(TextGenerators.TextGenerators, TextGenerators.make).pipe(
+  TextGenerators.layer.pipe(
     Layer.provideMerge(
       ServerSettings.layerTest(
         {

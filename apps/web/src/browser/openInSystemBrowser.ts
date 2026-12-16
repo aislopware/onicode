@@ -1,8 +1,7 @@
 import { AuthTerminalOperateScope, type EnvironmentId } from "@onicode/contracts";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 
-import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 import { readEnvironment } from "~/state/environments";
 import {
@@ -46,12 +45,13 @@ export async function openInSystemBrowser(
   url: string,
 ): Promise<void> {
   const api = readLocalApi();
-  if (!api) throw new Error(m(msg("Link opening is unavailable.")));
+  if (!api) throw new Error((await getMessages())(msg("Link opening is unavailable.")));
   const port = loopbackWebPort(url);
   if (environmentId === null || port === null) {
     await api.shell.openExternal(url);
     return;
   }
+  const m = await getMessages();
   const environment = readEnvironment(environmentId);
   const forwardable =
     readEnvironmentScope(environmentId, AuthTerminalOperateScope) &&
@@ -64,7 +64,7 @@ export async function openInSystemBrowser(
   const target =
     forwardable && locality !== "local"
       ? // A server the system browser reaches directly still opens when the forward fails.
-        await forwardPort(environmentId, port).then(
+        await forwardPort(environmentId, port, m).then(
           (forward) => forwardedUrl(forward, url),
           (error: unknown) => {
             // The probe had not settled yet: this machine's own loopback already serves it.

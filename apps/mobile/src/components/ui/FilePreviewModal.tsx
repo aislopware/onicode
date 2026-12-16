@@ -1,9 +1,8 @@
 import * as Dialog from "./Dialog";
 import { requireNativeModule } from "expo";
-import { msg, useGT } from "gt-react-native";
+import { type M, useMessages, msg, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
-import { m } from "../../i18n/messages";
 import type {
   FilePreviewImage,
   FilePreviewModalProps,
@@ -48,7 +47,7 @@ const NativeControls = requireNativeModule<{
   isFilePreviewFinished?(identifier: string): boolean;
 }>("OniNativeControls");
 
-function imageViewerLabels() {
+function imageViewerLabels(m: M) {
   return {
     loadFailed: m(msg("This image could not be loaded.")),
     retry: m(msg("Try Again")),
@@ -69,6 +68,8 @@ function imageViewerLabels() {
 const nativeUri = (image: FilePreviewImage) => (image.failed ? null : image.uri);
 
 function NativeFilePreview(props: FilePreviewViewerProps) {
+  const m = useMessages();
+  const readMessages = useEffectEvent(() => m);
   const gt = useGT();
   const identifier = useId();
   // Later URLs reach the native presentation through updateFile instead of presenting again.
@@ -96,12 +97,13 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
       const labels: PresentFilesOptions = !NativeControls.presentFilesTakesLabels
         ? []
         : drawable && NativeControls.presentFilesTakesDrawable && drawableIndexes.length > 0
-          ? [imageViewerLabels(), drawableIndexes]
-          : [imageViewerLabels()];
+          ? [imageViewerLabels(readMessages()), drawableIndexes]
+          : [imageViewerLabels(readMessages())];
       presentation = NativeControls.presentFiles(
         images.map((image) => image.uri ?? null),
         images.map(
-          (image) => image.name ?? m(msg({ context: "noun, preview window title" })`Preview`),
+          (image) =>
+            image.name ?? readMessages()(msg({ context: "noun, preview window title" })`Preview`),
         ),
         selectedIndex,
         images.map((image) => image.sourceIdentifier ?? ""),
@@ -112,7 +114,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
       const { uri, name, sourceIdentifier } = presented;
       presentation = NativeControls.presentFile(
         uri,
-        name ?? m(msg({ context: "noun, preview window title" })`Preview`),
+        name ?? readMessages()(msg({ context: "noun, preview window title" })`Preview`),
         sourceIdentifier ?? "",
         identifier,
       );

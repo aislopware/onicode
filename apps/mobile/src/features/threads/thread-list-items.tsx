@@ -47,7 +47,17 @@ import { shouldRecedeThreadListRow } from "@onicode/client-runtime/state/thread-
 import { threadChipCopyTarget } from "@onicode/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
+import {
+  type M,
+  mSource,
+  msg,
+  T,
+  useGT,
+  useMessages,
+  plural,
+  part,
+  type Msg,
+} from "gt-react-native";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useSystem24HourClock } from "./useMessageTimeFormatter";
 import {
@@ -725,6 +735,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   readonly onToggle: (heading: ThreadListGroupHeading) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { heading } = props;
   const { projectIconSize } = useThreadRowMetrics();
   const sidebarPane = props.pane === "sidebar";
@@ -755,8 +766,8 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
     },
   ];
   const onMenuAction = ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
-    if (nativeEvent.event === GROUP_MENU_ACTION_IDS.rename) renameThreadGroup(heading.group);
-    if (nativeEvent.event === GROUP_MENU_ACTION_IDS.ungroup) ungroupThreadGroup(heading.group);
+    if (nativeEvent.event === GROUP_MENU_ACTION_IDS.rename) renameThreadGroup(heading.group, m);
+    if (nativeEvent.event === GROUP_MENU_ACTION_IDS.ungroup) ungroupThreadGroup(heading.group, m);
   };
   const accessibilityLabel = [
     heading.group.name,
@@ -1949,12 +1960,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         return;
       }
       if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
-      if (nativeEvent.event === "group:new") addThreadToNewGroup(thread);
-      if (nativeEvent.event === "group:remove") removeThreadFromGroup(thread);
+      if (nativeEvent.event === "group:new") addThreadToNewGroup(thread, m);
+      if (nativeEvent.event === "group:remove") removeThreadFromGroup(thread, m);
       if (nativeEvent.event.startsWith("group:join:")) {
         const id = nativeEvent.event.slice("group:join:".length);
         const group = props.threadGroups?.find((candidate) => candidate.id === id);
-        if (group) joinThreadGroup(thread, group);
+        if (group) joinThreadGroup(thread, group, m);
       }
       if (nativeEvent.event === "settle") handleSettle();
       if (nativeEvent.event === "unsettle") handleUnsettle();
@@ -2007,14 +2018,17 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         setCustomSnoozeOpen(true);
         return;
       }
-      const snoozeSelection = resolveThreadListSnoozeMenuSelection({
-        event: nativeEvent.event,
-        displayedPresets: snoozePresets,
-        now: new Date(),
-        presets: props.snoozePresets,
-        locale: formattingLocale,
-        is24Hour,
-      });
+      const snoozeSelection = resolveThreadListSnoozeMenuSelection(
+        {
+          event: nativeEvent.event,
+          displayedPresets: snoozePresets,
+          now: new Date(),
+          presets: props.snoozePresets,
+          locale: formattingLocale,
+          is24Hour,
+        },
+        m,
+      );
       if (snoozeSelection._tag === "selected") {
         handleSnooze(snoozeSelection.preset.snoozedUntil);
       } else if (snoozeSelection._tag === "expired") {
@@ -2588,7 +2602,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             />
           ) : null}
           {showsSlimIssues
-            ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent)
+            ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent, m)
             : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
           {inFolder && statusNode ? (
@@ -2806,6 +2820,7 @@ function ThreadWorktreeSymbol(props: {
 export function threadRowItemNode(
   token: SidebarRowToken,
   content: ThreadRowItemContent,
+  m: M = mSource,
 ): ReactNode {
   const { metrics, tone, project, pr, agents } = content;
   switch (token.id) {
@@ -2915,7 +2930,7 @@ export function threadRowItemNode(
                 ? PullRequestGlyph.stack
                 : pr.state === null
                   ? PullRequestGlyph.pullRequest
-                  : pullRequestStatus({ state: pr.state, isDraft: pr.isDraft }).icon
+                  : pullRequestStatus({ state: pr.state, isDraft: pr.isDraft }, m).icon
             }
             size={12}
             tintColorClassName={
@@ -3024,6 +3039,7 @@ export function ThreadRowLines(props: {
   readonly topTrailing?: ReactNode;
   readonly belowTitle?: ReactNode;
 }) {
+  const m = useMessages();
   const { content, layout } = props;
   const { metrics } = content;
   const status = props.status ?? null;
@@ -3040,7 +3056,7 @@ export function ThreadRowLines(props: {
             props.projectIconReplacement !== undefined &&
             content.project
           ? props.projectIconReplacement
-          : threadRowItemNode(token, content);
+          : threadRowItemNode(token, content, m);
     nodes.set(token, node);
     return node;
   };

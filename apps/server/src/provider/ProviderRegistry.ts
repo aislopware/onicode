@@ -41,6 +41,7 @@ import {
 } from "../skills/providerSkills.ts";
 import * as SkillStore from "../skills/SkillStore.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
+import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import {
@@ -529,6 +530,26 @@ export const layer = Layer.effect(
   ProviderRegistry,
   Effect.gen(function* () {
     const instanceRegistry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    // The gate sits below the instance registry, so the registry tells it which installation an
+    // instance runs; only command installs replace files in place.
+    const installationGate = yield* Effect.serviceOption(
+      ProviderInstallationGate.ProviderInstallationGate,
+    );
+    if (Option.isSome(installationGate)) {
+      yield* installationGate.value.setInstallationResolver((instanceId) =>
+        instanceRegistry
+          .getInstance(instanceId)
+          .pipe(
+            Effect.flatMap((instance) =>
+              instance
+                ? instance.snapshot
+                    .resolveMaintenance()
+                    .pipe(Effect.map(ProviderInstallationGate.launchedInstallation))
+                : Effect.succeed(null),
+            ),
+          ),
+      );
+    }
     const instanceRegistryMutator =
       yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
     const manifestService = yield* ModelManifest.ModelManifest;

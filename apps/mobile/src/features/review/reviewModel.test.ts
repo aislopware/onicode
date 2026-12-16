@@ -1,5 +1,5 @@
 import { type ReviewDiffPreviewSource } from "@onicode/contracts";
-import { mFallback } from "gt-react-native";
+import { mSource } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -78,7 +78,7 @@ describe("resolveReviewSelectedSectionId", () => {
 describe("buildReviewSectionItems", () => {
   it("titles the server's diffs in the app's language", () => {
     // Brackets show the title went through the app's resolver rather than coming from the server.
-    const resolve = ((message, options) => `[${mFallback(message, options)}]`) as MessageResolver;
+    const resolve = ((message, options) => `[${mSource(message, options)}]`) as MessageResolver;
     const source = (
       kind: ReviewDiffPreviewSource["kind"],
       baseRef: string | null,

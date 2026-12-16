@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import type { DesktopWslState } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
-import { mFallback } from "gt-react";
+import { mSource } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -23,7 +23,7 @@ it("lets the display site word a failed load in its own language", async () => {
         { immediate: true },
       );
     });
-    const resolve = ((message, options) => `[${mFallback(message, options)}]`) as MessageResolver;
+    const resolve = ((message, options) => `[${mSource(message, options)}]`) as MessageResolver;
     const error = Cause.squash(failure.cause);
     expect(error instanceof Error && errorDisplayMessage(error, resolve)).toBe(
       "[Failed to load WSL state.]",

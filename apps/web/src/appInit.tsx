@@ -8,7 +8,7 @@ import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ScopedThreadRef } from "@onico
 import type { ClientSettings } from "@onicode/contracts/settings";
 import { createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { msg, onCurrentMessagesChange } from "gt-react";
+import { getMessages, msg, onLocaleChange } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
@@ -20,18 +20,12 @@ import {
   retainThreadOverlaysForThread,
 } from "./components/chat/threadOverlayRetention";
 import { resolveWindowTitleThreadStatus } from "./components/Sidebar.logic";
-import { startBackgroundThreadAnnouncements } from "./components/BackgroundThreadAnnouncer";
 import { startSshPasswordPromptQueue } from "./components/desktop/SshPasswordPromptDialog";
-import { startHostFreezeToasts } from "./components/HostFreezeToastCoordinator";
 import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToast";
-import { startLegacyThreadMigrationToast } from "./components/LegacyThreadMigrationToast";
 import { startGitHubStarPromptSync } from "./components/GitHubStarPrompt";
-import { startPermissionUpdateNotices } from "./components/PermissionUpdateNotice";
 import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
 import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocation";
-import { startDesktopUpdateLaunchNotice } from "./components/sidebar/updateEverythingRun";
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
-import { startGuideRunNotifications } from "./components/pullRequest/guide/PullRequestGuideRunCoordinator";
 import { APP_DISPLAY_NAME } from "./branding";
 import {
   subscribeComposerDraftModelReconciliation,
@@ -64,15 +58,12 @@ import { useThreadPopoutStore } from "./threadPopoutStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
 import { environmentShell } from "./state/shell";
-import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
 import { syncDocumentHiddenAnimationAttribute } from "./lib/visibleAnimation";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
-import { m } from "./i18n/messages";
 import { onUnrestoredQuestionAttachments } from "./questionAttachments";
 import { toastManager } from "./components/ui/toast";
 import { applyDiffsMessages } from "./i18n/diffsMessages";
-import { startI18n } from "./i18n/runtime";
-import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
+import { startI18n, whenLocaleReady } from "./i18n/runtime";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
@@ -149,19 +140,14 @@ function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
   return resolveActiveThreadRouteRef(target, draft);
 }
 
-function windowTitleThreadStatus(
-  thread: Parameters<typeof resolveWindowTitleThreadStatus>[0] | null,
-): string | null {
-  return thread === null ? null : resolveWindowTitleThreadStatus(thread, m);
-}
-
 /**
  * Names the open thread and its project in the window title, or the app when none is open.
  * Screen readers read it on Alt+Tab, so it can lead with the thread and what it's doing.
  */
 function startDocumentTitle(router: AppRouter): void {
   let openThreadRef = readOpenThreadRef(router);
-  const write = () => {
+  const write = async () => {
+    const m = await getMessages();
     const thread =
       openThreadRef === null
         ? null
@@ -178,7 +164,8 @@ function startDocumentTitle(router: AppRouter): void {
     const projectTitle = (project?.isScratch ? m(msg("No project")) : project?.title)?.trim() ?? "";
     // Screen readers read from the start, so that title leads with the status, then the thread.
     const screenReader = getClientSettings().screenReaderWindowTitle;
-    const status = screenReader ? windowTitleThreadStatus(thread) : null;
+    const status =
+      screenReader && thread !== null ? resolveWindowTitleThreadStatus(thread, m) : null;
     // The OS already shows the app name beside a desktop window's title.
     const context =
       threadTitle === ""
@@ -218,7 +205,7 @@ function startDocumentTitle(router: AppRouter): void {
   write();
   appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
   subscribeClientSettings(write);
-  onCurrentMessagesChange(write);
+  onLocaleChange(write);
   router.subscribe("onResolved", updateOpenThread);
   useComposerDraftStore.subscribe(updateOpenThread);
 }
@@ -264,15 +251,17 @@ function startThreadOverlayRetention(router: AppRouter): void {
 }
 
 function startUnrestoredQuestionAttachmentToasts(): void {
-  onUnrestoredQuestionAttachments((names) =>
-    toastManager.add({
-      type: "warning",
-      title: m(msg("Some attachments were not restored")),
-      description: m(
-        msg`${{ names: names.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
-      ),
-    }),
-  );
+  onUnrestoredQuestionAttachments((names) => {
+    void getMessages().then((m) =>
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Some attachments were not restored")),
+        description: m(
+          msg`${{ names: names.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
+        ),
+      }),
+    );
+  });
 }
 
 /**
@@ -292,9 +281,13 @@ export function startAppServices(): AppRouter {
 
   startClientAppearance();
   startI18n();
-  applyDiffsMessages();
-  onCurrentMessagesChange(applyDiffsMessages);
-  startDocumentTitle(router);
+  void whenLocaleReady().then(() => {
+    void applyDiffsMessages();
+    startDocumentTitle(router);
+  });
+  onLocaleChange(() => {
+    void applyDiffsMessages();
+  });
   startHostEnvironmentLookup();
   startDesktopAppActivationReceiver();
   startEnvironmentThemeRepaint();
@@ -309,8 +302,6 @@ export function startAppServices(): AppRouter {
   startElectronBrowserHost();
   startPreviewTitleRecording();
   startBrowserProfileReporting();
-  installChatRouteCommands(router);
-  installCommandPaletteCommands(router);
   registerOpenFavoriteEditorCommand();
   startThreadOverlayRetention(router);
   // Drafts promote as their server threads arrive, wherever the user is.
@@ -328,18 +319,12 @@ export function startAppServices(): AppRouter {
   });
   startMainAppLocationTracking(router);
   startWorkspaceFocus(router);
-  startBackgroundThreadAnnouncements(appAtomRegistry, router);
   startThreadVisitedMigration(appAtomRegistry);
   startSshPasswordPromptQueue();
   startUnrestoredQuestionAttachmentToasts();
 
   startKeybindingsUpdateToasts();
-  startHostFreezeToasts();
-  startLegacyThreadMigrationToast();
-  startPermissionUpdateNotices(router);
   startThreadNotifications(appAtomRegistry, router);
-  startGuideRunNotifications(appAtomRegistry, router);
-  startDesktopUpdateLaunchNotice();
 
   return router;
 }

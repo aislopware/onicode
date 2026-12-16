@@ -1,7 +1,7 @@
 import type { VersionMismatchDetails } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 import {
   ConnectionBlockedError,
@@ -244,7 +244,7 @@ function hopLabel(hop: ConnectionHop, host: string, resolve: M): string {
  */
 export function presentConnectionDiagnosis(
   input: ConnectionDiagnosisInput,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ConnectionDiagnosis | null {
   const failure = resolveEffectiveFailure(input);
   const located = locate(input, failure);

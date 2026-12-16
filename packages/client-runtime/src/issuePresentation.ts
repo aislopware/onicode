@@ -1,5 +1,5 @@
 import type { IssueActor, IssueDetail, IssueEvent } from "@onicode/contracts";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 import { formatConjunctionList } from "./listFormat.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -18,7 +18,7 @@ function issueCloseReasonLabel(reason: string): string {
 export function issueAssigneesLabel(
   assignees: ReadonlyArray<Pick<IssueActor, "login" | "name">>,
   locale: string | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const names = formatConjunctionList(
     assignees.map((assignee) => assignee.name || assignee.login),
@@ -28,7 +28,7 @@ export function issueAssigneesLabel(
   return resolve(msg`Assignees: ${{ names }}`);
 }
 
-export function issueEventSentence(event: IssueEvent, resolve: M = mFallback): string {
+export function issueEventSentence(event: IssueEvent, resolve: M = mSource): string {
   switch (event.kind) {
     case "closed":
       return event.detail
@@ -73,7 +73,7 @@ export function issueEventSentence(event: IssueEvent, resolve: M = mFallback): s
  * What the viewer may do to an issue here: the client's write scope, the issue being inside a
  * project's scope, what the tracker can do at all, and what it grants this account.
  */
-export function issueWriteAccess(detail: IssueDetail, canWrite: boolean, resolve: M = mFallback) {
+export function issueWriteAccess(detail: IssueDetail, canWrite: boolean, resolve: M = mSource) {
   const blocked = !canWrite
     ? resolve(msg("Writing to this tracker needs the source-control write scope."))
     : !detail.writable

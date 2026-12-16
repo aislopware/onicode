@@ -14,8 +14,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
-const normalizePathSeparators = (value: string) => value.replaceAll("\\", "/");
-const normalizeResolvedPath = (value: string) => normalizePathSeparators(value);
+const normalizeResolvedPath = (value: string) => value.replaceAll("\\", "/");
 
 // Windows forbids CR and LF in file names.
 const lineBreakSuffixes = HostProcess.Platform.defaultValue() === "win32" ? [] : ["\r", "\n"];
@@ -1175,7 +1174,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         const existingConfig = yield* fileSystem.readFileString(localConfigPath);
         yield* fileSystem.writeFileString(
           localConfigPath,
-          `${existingConfig}\n[includeIf "onbranch:feature"]\n\tpath = ${normalizePathSeparators(extraConfigPath)}\n`,
+          `${existingConfig}\n[includeIf "onbranch:feature"]\n\tpath = ${extraConfigPath.replaceAll("\\", "/")}\n`,
         );
 
         yield* git(plainRepo, ["init"]);

@@ -1,9 +1,9 @@
 import { errorDisplayMessage, translatableError } from "@onicode/client-runtime/errors";
 import { isZipError } from "@onicode/client-runtime/zip/error";
 import { EPUB_FAILURE_MESSAGES } from "@onicode/client-runtime/preview/epub-failure-messages";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { isPreviewError, type PreviewFailure } from "./previewFailure";
 
@@ -132,7 +132,10 @@ const PREVIEW_FAILURE_MESSAGES = {
 
 export type PreviewFailureCode = keyof typeof PREVIEW_FAILURE_MESSAGES;
 
-export function previewFailureText(failure: PreviewFailure, resolve: MessageResolver = m): string {
+export function previewFailureText(
+  failure: PreviewFailure,
+  resolve: MessageResolver = mSource,
+): string {
   return failure.code ? resolve(PREVIEW_FAILURE_MESSAGES[failure.code]) : failure.message;
 }
 

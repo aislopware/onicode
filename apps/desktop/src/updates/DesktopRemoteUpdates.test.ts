@@ -141,6 +141,54 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
+  it.effect("refreshes a cached download behind a 1.2.5 fleet target", () => {
+    const current = "1.2.3";
+    const cached = "1.2.4";
+    const published = "1.2.5";
+    const harness = makeHarness({
+      appVersion: current,
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: published })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: published })),
+    });
+    return runRemoteUpdatesTest(harness, ({ requests, takeTerminalReport }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          const { changes } = yield* updates.subscribe;
+          harness.emit("update-downloaded", { version: cached });
+          yield* Stream.runHead(changes);
+          yield* Queue.offer(requests, { ...request("newer"), targetVersion: "1.2.5" });
+          yield* TestClock.adjust("1 second");
+          const prepared = yield* takeTerminalReport;
+          assert.equal(prepared.outcome, "ready-to-install");
+          assert.equal(prepared.state.downloadedVersion, published);
+          assert.equal(harness.downloadCount(), 1);
+        }),
+      ),
+    );
+  });
+
+  it.effect("does not reuse a prepared build behind a newer targetVersion", () => {
+    const harness = makeHarness();
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* settle;
+        yield* Queue.offer(requests, { ...request("req-old"), targetVersion: "1.2.4" });
+        yield* settle;
+        assert.equal(terminalReports(reports)[0]?.outcome, "ready-to-install");
+
+        yield* Queue.offer(requests, { ...request("req-newer"), targetVersion: "1.2.5" });
+        yield* settle;
+        const second = terminalReports(reports)[1];
+        assert.equal(second?.requestId, "req-newer");
+        assert.equal(second?.outcome, "failed");
+        assert.equal(second?.reason, "A prepared desktop update is already in progress.");
+      }),
+    );
+  });
+
   it.effect("does not renew the preparation lease when a retry recovers its token", () => {
     const harness = makeHarness();
 

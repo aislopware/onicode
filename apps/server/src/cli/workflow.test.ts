@@ -1,52 +1,27 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { AuthSessionId, type WorkflowRun } from "@onicode/contracts";
+import type { WorkflowRun } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NetService from "@onicode/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import { vi } from "vite-plus/test";
 
-import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
+import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
+import { ThreadToolSessionConnector } from "./thread.ts";
 import { workflowCommand } from "./workflow.ts";
-
-/** The label of each MCP session the CLI opened, in order. */
-const sessionLabels: Array<string> = [];
-
-vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
-  return {
-    ...actual,
-    layerRuntime: Layer.mock(actual.EnvironmentAuth)({
-      issueMcpClientSession: (input) =>
-        Effect.map(
-          DateTime.now,
-          (expiresAt) => (
-            sessionLabels.push(input.label),
-            {
-              sessionId: AuthSessionId.make("test-session"),
-              token: "synthetic-token",
-              expiresAt,
-            }
-          ),
-        ),
-      revokeSession: () => Effect.succeed(true),
-    }),
-  };
-});
 
 const makeRun = (status: WorkflowRun["status"]): WorkflowRun => ({
   runId: "run-1",
@@ -67,16 +42,18 @@ const makeRun = (status: WorkflowRun["status"]): WorkflowRun => ({
 });
 
 /** Runs `onicode workflow <args>` against a live-looking server whose oni_workflow is `call`. */
-const runCli = (
-  args: ReadonlyArray<string>,
-  call: McpBridge.McpToolSession["call"] = () => Effect.die("no tool call expected"),
-  env: NodeJS.ProcessEnv = {},
-) =>
+const runCli = (args: ReadonlyArray<string>, call: McpToolSession["call"]) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-workflow-cli-" });
     const statePath = path.join(baseDir, "userdata", "server-runtime.json");
+    // A live server creates and migrates its SQLite database before holding the ownership lock.
+    yield* Effect.void.pipe(
+      Effect.provide(
+        SqlitePersistence.layerFromPath(path.join(path.dirname(statePath), "statev2.sqlite")),
+      ),
+    );
     yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
       Effect.provide(ProcessRunner.layer),
     );
@@ -91,19 +68,19 @@ const runCli = (
       },
     });
     const calls: Array<Readonly<Record<string, unknown>>> = [];
-    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
-      Effect.succeed({
-        call: (tool, input) => {
-          calls.push(input);
-          return call(tool, input);
-        },
-      }),
-    );
     const error = yield* Command.runWith(workflowCommand, { version: "0.0.0" })([
       ...args,
       "--base-dir",
       baseDir,
     ]).pipe(
+      Effect.provideService(ThreadToolSessionConnector, () =>
+        Effect.succeed({
+          call: (tool, input) => {
+            calls.push(input);
+            return call(tool, input);
+          },
+        }),
+      ),
       Effect.flip,
       Effect.orElseSucceed(() => undefined),
     );
@@ -111,7 +88,7 @@ const runCli = (
   }).pipe(
     Effect.scoped,
     // Not this process's own: a test run inside an agent's thread would answer as that thread.
-    Effect.provideService(HostProcess.Environment, env),
+    Effect.provideService(HostProcess.Environment, {}),
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
@@ -124,7 +101,7 @@ const runCli = (
 
 /** Answers each action with the run in `status`, as the server does. */
 const serving =
-  (status: WorkflowRun["status"]): McpBridge.McpToolSession["call"] =>
+  (status: WorkflowRun["status"]): McpToolSession["call"] =>
   () =>
     Effect.succeed({ structuredContent: { run: makeRun(status), steps: [] } });
 
@@ -183,7 +160,7 @@ it.effect("show reads a queue step as one", () =>
 it.effect("list pages with --limit and --before, and says on stderr when more runs follow", () =>
   Effect.gen(function* () {
     const page =
-      (more: boolean): McpBridge.McpToolSession["call"] =>
+      (more: boolean): McpToolSession["call"] =>
       () =>
         Effect.succeed({ structuredContent: { runs: [makeRun("completed")], more } });
     // Stderr is kept across calls in a test, so the quiet last page goes first.

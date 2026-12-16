@@ -75,7 +75,6 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
   options: {
     readonly outputs?: ReadonlyArray<string>;
     readonly prompt?: (context: PromptContext) => Effect.Effect<AcpSchema.PromptResponse, AcpError>;
-    readonly startError?: AcpError;
     readonly rejectAdmission?: boolean;
     readonly sessionId?: string;
     readonly startupSkills?: boolean;
@@ -208,12 +207,9 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
       return {
         start: () =>
           Effect.gen(function* () {
-            if (options.startError) return yield* options.startError;
             if (options.startupSkills) {
               for (const directory of [".agents", ".gemini"]) {
-                yield* fs
-                  .makeDirectory(path.join(cwd, directory, "skills"), { recursive: true })
-                  .pipe(Effect.orDie);
+                yield* fs.makeDirectory(path.join(cwd, directory, "skills"), { recursive: true });
               }
             }
             yield* fs
@@ -244,7 +240,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
               sessionSetupResult: { sessionId: nativeSessionId },
               modelConfigId: "model",
             };
-          }),
+          }).pipe(Effect.orDie),
         setMode: (mode) =>
           Effect.sync(() => {
             state.selectedModes.push(mode);
@@ -1456,6 +1452,19 @@ it.layer(layer)("AntigravityTextGeneration", (it) => {
         }
         yield* fixture.assertCleaned;
       }),
+  );
+
+  it.effect("closes all helper resources when stopped by caller", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture({ prompt: () => Effect.never });
+      const child = yield* fixture.textGeneration
+        .generateThreadTitle(fixture.titleInput)
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(fixture.enteredPrompt);
+      yield* Fiber.interrupt(child);
+      expect(fixture.state.cancellations).toBe(1);
+      yield* fixture.assertCleaned;
+    }),
   );
 
   it.effect("does not launch during sign-out or before sign-in", () =>

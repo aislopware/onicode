@@ -21,7 +21,7 @@ import {
 import { childThreadInputsTitle } from "@onicode/client-runtime/state/threads";
 import { commandDisplayText } from "@onicode/client-runtime/work-log/command-label";
 import * as DateTime from "effect/DateTime";
-import { msg, T, Var } from "gt-react";
+import { mSource, msg, T, Var } from "gt-react";
 import {
   CircleDashedIcon,
   CircleStopIcon,
@@ -33,7 +33,7 @@ import {
   TriangleAlertIcon,
 } from "~/icons";
 import { Fragment } from "react";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { tickLiveDuration } from "~/lib/tickTextContent";
 import { isMacPlatform } from "~/lib/utils";
 import { BackgroundWorkDetails } from "./BackgroundWorkDetails";
@@ -68,7 +68,7 @@ export function childInputNowItem(
       intent?: SideThreadOpenIntent,
     ) => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): (ThreadNowItem & { readonly waitingLabel: string }) | null {
   const { childThreadInputs, onOpenThread } = input;
   const first = childThreadInputs[0];
@@ -131,7 +131,7 @@ export function goalNowItem(
     readonly isWorking: boolean;
     readonly onSendCommand: (text: string, failureMessage: string) => Promise<void>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ThreadNowItem {
   const { isWorking, onSendCommand } = input;
   const presentation = presentProviderGoal(input.goal, isWorking, resolve);
@@ -188,6 +188,7 @@ export function goalNowItem(
 /** A Stop the provider has not finished; Force stop once it stops answering. */
 export function runStopNowItem(input: {
   readonly environmentId: EnvironmentId;
+  readonly resolve: MessageResolver;
   readonly threadId: ThreadId;
   readonly stop: RunStopPresentation;
   readonly canForceStop: boolean;
@@ -214,7 +215,7 @@ export function runStopNowItem(input: {
     actions: (
       <>
         <span
-          ref={tickLiveDuration(requestedAtMs, m, input.environmentId)}
+          ref={tickLiveDuration(requestedAtMs, input.resolve, input.environmentId)}
           className="tabular-nums"
         />
         {unresponsive && input.canForceStop ? (
@@ -233,7 +234,7 @@ export function runStopNowItem(input: {
  */
 export function backgroundWorkNowItems(
   input: BackgroundWorkNowInput,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { readonly userAction: ThreadNowItem | null; readonly background: ThreadNowItem | null } {
   const forUser = input.tasks.filter((task) => task.needsUserAction === true);
   const background = input.tasks.filter((task) => task.needsUserAction !== true);
@@ -359,7 +360,7 @@ function backgroundWorkNowItem(
       <>
         {startedAtMs === null ? null : (
           <span
-            ref={tickLiveDuration(startedAtMs, m, input.environmentId)}
+            ref={tickLiveDuration(startedAtMs, resolve, input.environmentId)}
             className="tabular-nums"
           />
         )}
@@ -391,7 +392,7 @@ export function branchMismatchBannerItem(
     readonly onRestore: () => void;
     readonly onDismiss: () => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   const { mismatch } = input;
   const branchTooltip = (

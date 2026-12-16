@@ -1,8 +1,8 @@
 import * as Dialog from "../components/ui/Dialog";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
-import { msg } from "gt-react-native";
+import { useMessages, msg } from "gt-react-native";
 import { useRef } from "react";
-import { m } from "../i18n/messages";
+
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ServerConfig } from "@onicode/contracts";
 import { clampFileAttachmentUploadBytes } from "@onicode/client-runtime/state/attachments";
 import { nextPastedTextFileName } from "@onicode/client-runtime/text-paste";
@@ -37,6 +37,7 @@ export function useComposerAttachmentActions(props: {
   /** A queued message being edited keeps its attachments outside the draft. */
   readonly existingAttachmentNames?: ReadonlyArray<string>;
 }) {
+  const m = useMessages();
   const reservedNames = useRef(new Map<string, Set<string>>());
   const capabilities = props.serverConfig?.environment.capabilities;
   const append = async (

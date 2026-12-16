@@ -21,10 +21,9 @@ import {
   type ResolvedProviderPool,
 } from "@onicode/shared/providerPools";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { T, part, plural, useGT } from "gt-react";
+import { T, part, plural, useGT, useMessages } from "gt-react";
 import { useContext, useState } from "react";
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, RefreshCwIcon } from "~/icons";
-import { m as resolveNow } from "~/i18n/messages";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -93,6 +92,7 @@ export function ProviderPoolsSettings(props: {
   readonly onSelectInstance: (instanceId: ProviderInstanceId) => void;
 }) {
   const gt = useGT();
+  const resolveNow = useMessages();
   const registry = useContext(RegistryContext);
   const nowMs = Date.parse(useNowMinute());
   const [syncingManaged, setSyncingManaged] = useState(false);

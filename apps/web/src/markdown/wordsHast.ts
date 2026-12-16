@@ -17,7 +17,8 @@ import {
 } from "@onicode/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@onicode/shared/markdownListIndentation";
 import { GITHUB_ALERT_MARKER } from "@onicode/shared/markdownGithubAlerts";
-import { absoluteFilePathMatches } from "@onicode/shared/markdownLinks";
+import { isWindowsDrivePath } from "@onicode/shared/path";
+import { absoluteFilePathMatches, escapeFileLinkDollars } from "@onicode/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -154,12 +155,12 @@ try {
   initWords(new WebAssembly.Module(wordsWasm));
 } catch {}
 
-function renderToHtml(markdown: string, options: RenderOptions): Uint8Array {
+function renderToHtml(markdown: string, options: RenderOptions, fallback = markdown): Uint8Array {
   try {
     return wordsRenderToHtml(markdown, options);
   } catch {
     return encoder.encode(
-      `<p>${markdown.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll("\n", "<br>")}</p>`,
+      `<p>${fallback.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll("\n", "<br>")}</p>`,
     );
   }
 }
@@ -240,7 +241,9 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     last = match.index + match[0].length;
     const tagName = match[2]?.toLowerCase();
     if (!tagName) continue;
-    if (match[1]) {
+    // An HTML parser reads `</br>` as `<br>`, without its attributes.
+    const endBreak = Boolean(match[1]) && tagName === "br" && svgDepth === 0;
+    if (match[1] && !endBreak) {
       const anchor = tagName === "a" ? popAnchor() : undefined;
       if (tagName === "p" && openSibling(stack, PARAGRAPH, PARAGRAPH_SCOPE) < 0) {
         // A stray `</p>` is an empty paragraph to an HTML parser.
@@ -306,7 +309,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     if (!inSvg && HEADING.test(tagName) && current.type === "element") {
       if (HEADING.test(current.tagName)) stack.length--;
     }
-    const attributed = Boolean(match[3]?.trim());
+    const attributed = !endBreak && Boolean(match[3]?.trim());
     const outer = !inSvg && attributed && tagName === "a" ? (links.pop() ?? -1) : -1;
     if (outer >= 0) {
       // Bare anchors opened inside the attributed one close with it and stay text.
@@ -320,7 +323,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       type: "element",
       // SVG keeps its children's camelCase names; the svg element itself is `svg` in any case.
       tagName: inSvg && tagName !== "svg" ? match[2]! : tagName,
-      properties: properties(match[3], inSvg),
+      properties: properties(endBreak ? undefined : match[3], inSvg),
       children: [],
     };
     const sourcepos = element.properties.dataSourcepos;
@@ -431,25 +434,41 @@ function hasRawHeading(source: string, options: RenderOptions): boolean {
  * HTML escaped, and a range claimed more often than that is trusted for none of its claimants.
  */
 function parse(markdown: string, options: RenderOptions): Root {
-  const offsetOf = utf16Offsets(markdown);
-  const html = (source: string, escapeHtml?: true) =>
+  const original = parseSource(markdown, options);
+  if (!options.math) return original;
+  const escaped = escapeFileLinkDollars(markdown, (links) => mathRanges(original, links));
+  return escaped ? parseSource(markdown, options, escaped) : original;
+}
+
+function parseSource(
+  markdown: string,
+  options: RenderOptions,
+  escaped?: ReturnType<typeof escapeFileLinkDollars>,
+): Root {
+  const source = escaped ? escaped.source : markdown;
+  const utf16 = utf16Offsets(source);
+  const offsetOf = escaped ? (byte: number) => escaped.toOriginal(utf16(byte)) : utf16;
+  const html = (input: string, escapeHtml?: true) =>
     decoder.decode(
-      renderToHtml(source, {
-        ...options,
-        ...(escapeHtml ? { escapeHtml } : {}),
-        sourcePositions: true,
-      }),
+      renderToHtml(
+        input,
+        {
+          ...options,
+          ...(escapeHtml ? { escapeHtml } : {}),
+          sourcePositions: true,
+        },
+        markdown,
+      ),
     );
-  const render = (source: string, escapeHtml?: true) =>
-    tokenize(html(source, escapeHtml), offsetOf);
-  const { root, positioned, paragraphs } = render(markdown);
+  const render = (input: string, escapeHtml?: true) => tokenize(html(input, escapeHtml), offsetOf);
+  const { root, positioned, paragraphs } = render(source);
   if (options.escapeHtml || options.skipHtml) return root;
   // Words writes its own `<p>` in lower case and passes raw HTML on as written, and case never
   // changes how Markdown reads a line. So with each `<p>` in the source upper-cased, the
   // paragraphs pair up with the ones above, and the raw ones are those written `<P>`.
-  if (RAW_PARAGRAPH_TAG.test(markdown) && paragraphs.some(breaksLines)) {
+  if (RAW_PARAGRAPH_TAG.test(source) && paragraphs.some(breaksLines)) {
     const raw: boolean[] = [];
-    for (const match of html(markdown.replace(RAW_PARAGRAPH_TAGS, "<P")).matchAll(TAG)) {
+    for (const match of html(source.replace(RAW_PARAGRAPH_TAGS, "<P")).matchAll(TAG)) {
       if (!match[1] && match[2]?.toLowerCase() === "p") raw.push(match[2] === "P");
     }
     if (raw.length === paragraphs.length) {
@@ -458,9 +477,9 @@ function parse(markdown: string, options: RenderOptions): Root {
       }
     }
   }
-  if (!/data-sourcepos/i.test(markdown)) return root;
+  if (!/data-sourcepos/i.test(source)) return root;
   const generated = new Map<string, number>();
-  for (const node of render(markdown, true).positioned) {
+  for (const node of render(source, true).positioned) {
     const key = positionKey(node);
     generated.set(key, (generated.get(key) ?? 0) + 1);
   }
@@ -532,6 +551,8 @@ const windowsPath = (url: string) => {
   const path = url.replace(/%5C/gi, "\\");
   return /^[A-Za-z]:[\\/]/.test(path) ? path : undefined;
 };
+
+const driveFileUrl = (path: string) => `file:///${path.replaceAll("\\", "/")}`;
 
 const isElement = (node: unknown, tagName?: string): node is Element =>
   (node as Element | undefined)?.type === "element" &&
@@ -885,7 +906,13 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
   let offset = 0;
   for (const { index, path } of absoluteFilePathMatches(value)) {
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
-    parts.push(link(path, path));
+    // A drive path links as a Markdown link to it does; ChatMarkdown keeps it text on a host
+    // that cannot open drive paths.
+    parts.push(
+      isWindowsDrivePath(path)
+        ? link(driveFileUrl(path), path, { dataBareDrivePath: "" })
+        : link(path, path),
+    );
     offset = index + path.length;
   }
   if (offset < value.length) parts.push({ type: "text", value: value.slice(offset) });
@@ -983,7 +1010,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       const href = resolveChangeRequestFileHref(props.href, fileBase) ?? props.href;
       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
       const path = windowsPath(href);
-      props.href = path ? `file:///${path.replaceAll("\\", "/")}` : normalizeUri(href);
+      props.href = path ? driveFileUrl(path) : normalizeUri(href);
     } else if (tagName === "img" && typeof props.src === "string") {
       const changeRequest = walk.options.extensions.changeRequest;
       const src = changeRequest
@@ -1733,10 +1760,15 @@ export function markdownTree(
 /** The formulas Words reads in `text`, as source offsets, for editors that keep math as source. */
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
   if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(text)) return [];
+  return mathRanges(parse(text, { math: true, texDelimiters: true }));
+}
+
+function mathRanges(tree: Root, linkStarts?: Set<number>) {
   const ranges: Array<{ start: number; end: number }> = [];
   const visit = (node: Root | Element) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
+      if (child.tagName === "a" && child.position) linkStarts?.add(child.position.start.offset!);
       if (child.tagName === "svg") {
         if (child.position) {
           ranges.push({ start: child.position.start.offset!, end: child.position.end.offset! });
@@ -1746,7 +1778,7 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
       visit(child);
     }
   };
-  visit(parse(text, { math: true, texDelimiters: true }));
+  visit(tree);
   return ranges;
 }
 

@@ -1,5 +1,5 @@
 import { SecretRequestError } from "@onicode/contracts";
-import { mFallback, type M } from "gt-i18n";
+import { mSource, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -241,7 +241,7 @@ describe("secretRequestFailureMessage", () => {
   });
 
   it("shows an answer's failure in the active language", () => {
-    const resolve = ((message, options) => `[fr] ${mFallback(message, options)}`) as M;
+    const resolve = ((message, options) => `[fr] ${mSource(message, options)}`) as M;
     expect(
       secretRequestFailureMessage(new SecretRequestError({ reason: "agent_stopped" }), resolve),
     ).toBe("[fr] The agent that asked has stopped, so this secret can't be used.");

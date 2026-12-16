@@ -7,6 +7,7 @@ it.each([
   ["Status: waiting\r\u001b[9G\u001b[\0Kdone", "Status: done"],
   ["Status: waiting\u001b[7\0D\u001b[Kdone", "Status: done"],
   ["Status: waiting\r\u001b\0[9G\u001b[Kdone", "Status: done"],
+  ["12 failed | done\rOK\u001b[7X!", "OK!       | done"],
   ["Status: waiting\r\u001b[9G\u001b[Kdone", "Status: done"],
   ["Status: waiting\u001b[7D\u001b[Kdone", "Status: done"],
   ["Status: waiting\u001b[1;9f\u001b[Kdone", "Status: done"],

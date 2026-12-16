@@ -3704,9 +3704,6 @@
     ["host"],
     ", une autre machine. Ajoutez-la plutôt comme environnement distinct."
   ],
-  "57e42a09e697fb79": "La cible du bon de session ne correspond pas à la machine sélectionnée.",
-  "ccc8d63bfe9f3c9f": "Aucune adresse de machine accessible n'a été annoncée pour ce pair.",
-  "d3c89a8dcf1dcc44": "Impossible de joindre cette machine sur les adresses annoncées.",
   "9e0bfb0117e752dd": "L’URL de l’environnement n’est pas valide.",
   "78b74c9039fcde9a": "Seuls les environnements bearer enregistrés peuvent être modifiés.",
   "3aebd53b885b54da": "Les identifiants bearer enregistrés ne sont pas disponibles.",
@@ -9125,18 +9122,6 @@
     },
     " pour en ajouter un."
   ],
-  "518fed34a48338a0": [
-    "Saisissez un code d'appairage depuis ",
-    ["machine"],
-    " pour terminer la connexion."
-  ],
-  "582eb6781e6e2098": [
-    "Connexion automatique impossible. Saisissez un code d'appairage pour ",
-    ["machine"],
-    "."
-  ],
-  "54696ff0d5fe1b8e": "Se connecter",
-  "75ddfd38aa20373e": "Machines dans votre profil de synchronisation",
   "b745d481a18e6108": "Désactivé",
   "c0c0088eed04bdaa": "Garder les requêtes de gestion de versions dans cet environnement.",
   "66767f7dc1521327": "Lire les PR",
@@ -12329,9 +12314,6 @@
   "e36ec1053d6d6d48": "Réorienter",
   "4f45df35356752d3": "Votre message parvient immédiatement à l’agent et modifie ce sur quoi il travaille.",
   "c6b68b5251170cac": "Pendant que l’agent travaille",
-  "3b2d9ef9d4799c03": "Ouverture des fils",
-  "025dcc42eb22e58a": "Ouvrir les fils à votre dernier message",
-  "a4b4399b75cd2179": "Affiche votre dernier message en haut avec la réponse en dessous, au lieu d’aller directement à la fin.",
   "509a461bc24d0107": "Pièces jointes",
   "291741e84bb0c0fd": "Redimensionner les images jointes",
   "602d54948e55dfc7": "Redimensionne les images jointes à 2000px maximum sur le côté le plus long. Désactivez pour conserver les dimensions d’origine jusqu’à 10 Mo ; certains fournisseurs refusent les images trop grandes dans les longs fils.",
@@ -12361,8 +12343,6 @@
   "861572fa2b432c5a": "Essayez de recharger les instructions et de partager à nouveau.",
   "1c0c94b39d9fd27c": "Instructions partagées enregistrées",
   "ce0d7b47f8e060a4": "Les sections ont été déplacées vers Toutes mes machines, mais Cette machine n'a pas pu être nettoyée. Rechargez et supprimez les doublons manuellement.",
-  "ac565f7755ebd323": "Impossible de charger les instructions locales des autres machines.",
-  "8785e963cd335c18": "Réessayez après avoir rechargé.",
   "a90c78326de4d220": "Ce dépôt, toutes les machines",
   "43bf2eed1c7a7a8e": ["Synchronisé sur les checkouts associés de ", ["repo"]],
   "74a9817e4c37c3ff": "Synchronisé sur chaque checkout associé de ce dépôt",
@@ -12370,11 +12350,6 @@
   "a08f0c505329b6d9": "Toutes mes machines",
   "6022b9ce96d36cf3": "Synchronisé dans votre profil",
   "67629e33f06f3e5c": ["Cette machine (", ["environment"], ")"],
-  "e3be2df53ff75347": "Instructions locales des autres machines",
-  "846e64ce0158043e": "Masquer le contexte des machines",
-  "d44c6b0b80e1eac0": "Afficher le contexte des machines",
-  "7b05ebf223e48427": "Charger",
-  "6b95f0e3c0159cd8": "Promouvoir vers Toutes mes machines",
   "862027d9c87bd114": ["Instructions combinées : ", ["size"]],
   "7db859decf5a9d18": [
     "Les instructions combinées dépassent ",
@@ -12411,10 +12386,6 @@
   "8cf90b51307f78af": ["Déplacer ", ["count"], " vers Toutes mes machines"],
   "a33569084da21b6f": "Les agents reçoivent ces instructions au démarrage d’une conversation. Les instructions partagées du profil et du dépôt se combinent avec les instructions locales de cette machine.",
   "2836ae8c45902bde": "Cette connexion ne peut pas modifier les instructions sur cet environnement.",
-  "0014ce0aaf1bd68a": "Lecture seule",
-  "8157842744376fb1": "Chargement des instructions des machines…",
-  "485df6cf1e36df2a": "Aucune autre machine n'a encore publié d'instructions locales.",
-  "a8279b2db73d00c9": "Aucune instruction locale sur cette machine.",
   "dfed3855773ac92f": "Enregistrer un texte vide supprime ces instructions.",
   "91febac179da4bc9": "Ces instructions ont été modifiées ailleurs depuis que vous avez commencé. Rechargez pour les voir et abandonner vos modifications, ou gardez les vôtres pour les enregistrer par-dessus.",
   "82d8bbb25fe5a023": "Choisissez les sections de Cette machine à déplacer vers Toutes mes machines. Les sections mentionnant des noms d'hôte, des adresses IP, ssh ou des chemins locaux sont automatiquement décochées pour rester locales.",
@@ -12805,6 +12776,7 @@
   "59c47b8b26ebf553": ["Options du compte ", ["provider"]],
   "0f76020eb2fe072e": ["Se connecter à ", ["provider"]],
   "6807a49afa0a3a1a": "Se connecter avec",
+  "54696ff0d5fe1b8e": "Se connecter",
   "ee2a86b9e8fc959c": ["Se connecter à ", ["provider"]],
   "19c9f7874920b6af": "Réponse du terminal",
   "589f0207741dde84": "Envoyer la réponse",
@@ -13077,23 +13049,9 @@
   ],
   "6259b6bf43690cf3": "Impossible d’écarter l’entrée future.",
   "b5dfbcaffe0d655a": "Impossible de résoudre le conflit.",
-  "439408409a0e2fd6": [["ok"], " approuvé(s), ", ["failed"], " échec(s)."],
-  "3331790176d6566f": [["ok"], " refusé(s), ", ["failed"], " échec(s)."],
-  "b4733767862ea936": "Impossible de terminer l'action groupée.",
-  "a77c10340fcb9f12": "Approuver toutes les modifications exécutables en attente ?",
-  "bd5adc28ec242627": [
-    "Approuve ",
-    ["count"],
-    " modification(s) exécutable(s) en attente sur ",
-    ["machine"],
-    "."
-  ],
-  "6b1dedda33927008": "Tout approuver",
-  "de4a4a9619fe372d": "Modifications appliquées automatiquement récemment",
+  "91de4f70015eb449": "Mises à jour récentes des skills",
   "28a6f12ccddf0941": "Approbations en attente",
   "2f00cc4d4a0a7695": "Les éléments exécutables synchronisés restent désactivés sur cette machine jusqu’à ce que vous les examiniez et les approuviez.",
-  "e86f2ee9078b83d8": ["Tout approuver (", ["count"], ")"],
-  "1e72f879bb2d76e5": "Tout rejeter",
   "6dc6e15aee107fc5": ["Depuis ", ["origin"]],
   "0475363ab0dea4b0": "Nouveau",
   "6c19320960b44ca7": [["count"], " avertissement"],
@@ -13118,7 +13076,6 @@
   "7a67ba2b824320de": "Autres avis de synchronisation",
   "d5d0078620717ddb": "Reprendre les déclencheurs",
   "89e7a900a3125950": "Impossible de reprendre les déclencheurs de workflow.",
-  "91de4f70015eb449": "Mises à jour récentes des skills",
   "56a820af6908a6dc": "Impossible de révoquer l'acceptation automatique.",
   "60a0c6b435c4e0a2": [
     "Restaure la version approuvée précédente de ce skill sur ",
@@ -13126,19 +13083,10 @@
     " et met en pause les mises à jour automatiques."
   ],
   "2c2613721b3f9d01": "Impossible de restaurer la skill.",
-  "64b22ee90e90f27f": ["Restaurer ", ["item"], " ?"],
-  "b89706d10ee55c06": ["Restaure la valeur précédente sur ", ["machine"], "."],
-  "9138e1b425cc768c": "Restaurer",
-  "ee126b3819362ed4": "Impossible de restaurer la modification.",
-  "08048c49cae7c578": [
-    "Les modifications appliquées automatiquement récemment sur ",
-    ["machine"],
-    " peuvent être restaurées à leur état précédent en un geste."
-  ],
   "4a23617c29ecbe77": "Révoquer l'acceptation automatique",
   "af3b4e84f72a4aa4": "Pas encore rejoint un profil de synchronisation.",
   "4aa0de9665ef4c3d": "Tout est à jour.",
-  "457b4471cec8cdf5": [
+  "d42a7d0c5b1c4412": [
     "S’active à ",
     {
       "i": 1,
@@ -13146,8 +13094,8 @@
     },
     " (",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     },
     ")"
   ],
@@ -13179,9 +13127,6 @@
   "ca639f42b812a6f6": "Profil de synchronisation quitté. Les paramètres locaux ont été conservés.",
   "afe1328f3e38b026": "Impossible de quitter le profil de synchronisation.",
   "0132654708c1d7f8": "Impossible de résoudre le conflit de membre.",
-  "2fa5626141c6ddff": ["Mises à jour automatiques approuvées depuis ", ["machine"], "."],
-  "21def8909d454b1c": ["Mises à jour automatiques révoquées depuis ", ["machine"], "."],
-  "245af8c1140c35e1": "Impossible de mettre à jour la confiance de la machine.",
   "eb971e17da636581": "Impossible de réinitialiser le remplacement au profil partagé.",
   "2a904865d42a9649": "Surcharges locales effacées. Cette machine suit désormais le profil partagé.",
   "b7a8169cea8ad54e": "Impossible d’effacer les surcharges locales.",
@@ -13208,8 +13153,6 @@
   "cf5a1fbcdd0235ac": "Activez sur les ordinateurs de bureau ou serveurs qui restent en ligne afin que les ordinateurs portables se synchronisent via eux.",
   "0daa9dfcca45d0db": "Rejoindre un profil existant",
   "1ed0e93b8fb90060": "L’ajout négocié par le client vérifie directement les deux machines à l’aide des autorisations de votre session.",
-  "518d09bdd13313d5": "Faire confiance à la machine source pour l'application automatique",
-  "ba576a3a31276bb4": "Appliquer automatiquement les skills, plugins, serveurs MCP et workflows de la machine qui admet cet hôte.",
   "d77aea29376a44ec": ["Rejoindre « ", ["profile"], " »"],
   "b1739734ac6db7d9": ["Admettre ", ["target"], " via ", ["admitter"]],
   "6715f88eb49182db": "Nécessite les autorisations d’accès, de paramètres et de fournisseurs sur les deux machines.",
@@ -13245,14 +13188,6 @@
     " · ",
     ["size"],
     " ressources synchronisées"
-  ],
-  "47961551e4a8e574": [
-    ["syncedSettings"],
-    " sur ",
-    ["totalSettings"],
-    " paramètres sync. · ",
-    ["bound"],
-    " dépôts liés"
   ],
   "c26f12142fa586d7": "Synchroniser les identifiants (E2EE)",
   "0a18d6e7fc6c920f": [
@@ -13294,21 +13229,7 @@
   "0e36a73f51f30816": "En conflit",
   "956adcc722552806": "Supprimée",
   "1b67d81c107df16a": "Non validée",
-  "fe715df1d87439f9": "Appliquer automatiquement les modifications approuvées",
-  "db1de292e6a69da4": [
-    "Appliquer les mises à jour exécutables créées par ",
-    ["machine"],
-    " sans confirmation."
-  ],
   "e1a8a1ecfcc84b6b": "Supprimer et révoquer",
-  "7eef35c2bad370a2": "Alignement et disponibilité de la flotte",
-  "d44c9aba982f914f": "Toutes les machines correspondent au profil partagé et les fournisseurs activés sont prêts.",
-  "002865b974643aa6": "Inspectez les différences de paramètres et la disponibilité des fournisseurs par machine.",
-  "72f975ac9d8a4a9f": "Toutes les machines sont alignées",
-  "013612796f138e55": [["count"], " différences trouvées"],
-  "15fba8fb587c62f2": "Aligné",
-  "69a4ae3f3532caab": "Écart",
-  "a9ac84e6248e24af": [["machine"], " : ", ["state"]],
   "70f0668bc1433382": "Relais hors ligne et sauvegarde chiffrée",
   "8d3bcf6c2d3b1552": "Configurez un relais S3 ou de dossier synchronisé et exportez des sauvegardes chiffrées .oniprofile.enc depuis les Paramètres sur ordinateur.",
   "a6f47b15033b4d81": "Aucun relais hors ligne configuré",
@@ -13343,35 +13264,35 @@
   "a743f85130edd983": "Chargement de l’état de synchronisation…",
   "c0cc373effe52208": "Synchronisation désactivée par stratégie",
   "acb97b92bf18b75a": "Aucune autre machine connectée n’appartient encore à un profil de synchronisation. Créez-en un ci-dessus ou connectez une machine déjà synchronisée.",
-  "776cd419f04b4e14": [
+  "04927aa3f1bac276": [
     "Dernière synchronisation ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "0767804d4d298a90": "Pas encore réconcilié",
-  "4d6837c042cf9fd8": [
+  "423b06c27c80dc99": [
     "Vu pour la dernière fois ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "2ad6112356ca5163": "Hôte actuel",
   "1f1e039fb20e2faa": "Jamais synchronisé directement",
-  "3b21fecb0abcb384": [
+  "d463df8214577560": [
     "Dernière sync par relais ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
-  "a73705f5f66aa4a2": [
+  "174fc0be5b71bbfe": [
     "Prochaine ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "982f001ae8ae0e6c": "Ajouter des workflows dynamiques à l’app mobile",
@@ -13476,12 +13397,6 @@
   "4734127778ddb0cd": "Impossible d’approuver.",
   "3b4208416eb49149": "Approuvé, mais impossible d’activer les mises à jour automatiques depuis cette machine.",
   "d559f638d5b7aad2": "Rejeter l’élément synchronisé ?",
-  "af1835388401ba47": [
-    ["key"],
-    " restera désactivé sur ",
-    ["count"],
-    " machines jusqu’à l’arrivée d’une version plus récente."
-  ],
   "7838948890b19f70": [
     ["key"],
     " restera désactivé sur ",
@@ -13519,7 +13434,7 @@
     ". Vous pouvez révoquer ou restaurer à tout moment."
   ],
   "67cfa7877cd088c2": ["Accepter automatiquement les futures mises à jour de ", ["origin"]],
-  "ad79f8be645e3b12": [
+  "05afc406d3c0da1e": [
     "De ",
     {
       "i": 1,
@@ -13528,8 +13443,8 @@
     " ·",
     " ",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     }
   ],
   "957abce073351d18": "Impossible de supprimer et révoquer cette machine.",
@@ -13552,13 +13467,6 @@
     ["purged"],
     " entrées signées par cette machine purgées."
   ],
-  "b1c43095e9e730e5": [
-    " ",
-    ["rolledBack"],
-    " modification(s) exécutable(s) récente(s) annulée(s)."
-  ],
-  "985752667d0b811f": "Jetons statiques et clés API à renouveler",
-  "e267275bee892f51": "Renouvelez ces identifiants directement dans les paramètres de chaque fournisseur.",
   "0e1d2a4d451114ea": "Liste de suivi de sécurité",
   "1f5bc1333664084d": "Suivez ces étapes si l’appareil a été perdu ou volé.",
   "a0f4249606a24098": ["Supprimer et révoquer ", ["machine"]],
@@ -13567,13 +13475,6 @@
   "631f367a96fdd45a": "Également validée par une autre machine active.",
   "ab3ea808966bf752": "Sera rejetée sauf si vous la conservez.",
   "85647f7be1d4807d": ["Aucune autre machine active n’a été admise par ", ["machine"], "."],
-  "369617f1f4ef4694": "Modifications exécutables récentes",
-  "7407c755d8bdac7e": "Annuler les modifications récentes (24 h)",
-  "728bf17640e689b2": [
-    "Annuler les skills, plugins, serveurs MCP et workflows créés par ",
-    ["machine"],
-    " au cours des dernières 24 heures."
-  ],
   "7828e75710f16d8d": "Motif (facultatif)",
   "6b6591e2fe126add": "Motif de suppression de la machine",
   "bfd1d751309ac532": "Ordinateur portable perdu ou volé",
@@ -14439,6 +14340,7 @@
   "96049c45cbd5f0e5": "Impossible de charger les tours précédents. Réessayez.",
   "e9f53146af220eef": "Se connecter pour interagir",
   "46825d7858411a48": [["label"], " n’est pas accessible depuis cet appareil"],
+  "0014ce0aaf1bd68a": "Lecture seule",
   "048b8a737af895ac": "Rien dans ce fil pour l’instant.",
   "d148218513d9950a": "Rejoignez un réseau sur lequel il se trouve, comme son réseau Tailscale, puis réessayez. Vous pouvez continuer à lire ici.",
   "182f9f0359f6e72d": [["denial"], " Changez le mode de ce fil pour continuer."],
@@ -14901,12 +14803,9 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "aa485acaeb072b16": "Faites glisser pour réordonner, épingler ou clore. Les modifications sont enregistrées au dépôt.",
-  "a3a757da09429992": "Travail en arrière-plan",
-  "a97a2bca7216d622": "Ouvrir l’approbation",
-  "820ab9da43259b4a": "Ouvrir la question",
   "c0ba1ec68e4e3faf": "Commande",
+  "a3a757da09429992": "Travail en arrière-plan",
   "5fd3e9d8430ef53c": "En file d’attente",
-  "97979066245a093e": ["Afficher ", ["count"], " de plus"],
   "c3ae82e703d6e80b": "Rien ne s’exécute en arrière-plan.",
   "ece450a743ee54dc": [
     "En attente de toi · ",
@@ -15503,7 +15402,6 @@
   "432b9348e3be0d06": "Le serveur n’a pas pu préparer le tri.",
   "d709f5b9ca38b7d9": "Envoi…",
   "55122b5dbc32e6d1": "La découverte des fournisseurs a échoué.",
-  "9aea90dd2673afd1": "Redimensionner la sortie de la commande",
   "346e42415ac6d374": "Sortie antérieure non affichée",
   "ff8499f923b0d7d6": "Fil déplacé depuis",
   "f58539dda26ef3a3": "Fil déplacé",
@@ -15577,7 +15475,6 @@
       }
     ]
   ],
-  "5ca008b1629ffacb": ["Pull requests : ", ["count"]],
   "3e9a8eef15d24479": "Affiche les fils du groupe.",
   "5de57696f3ecc2e5": "Masque les fils du groupe.",
   "0d3c18666db35887": ["Actions du groupe ", ["name"]],
@@ -16870,6 +16767,7 @@
   "649cf2b56d20bc6c": "Les dépôts apparaissent ici dès que ce fil les modifie.",
   "712008dc3d24f18f": "Ce fil n’a pas encore de worktrees de dépôt.",
   "c40dd083ef2241c1": "Afficher moins",
+  "97979066245a093e": ["Afficher ", ["count"], " de plus"],
   "969c326dfa29e816": "Autres dépôts…",
   "81b1680c7d256484": ["Ajout d’un worktree de ", ["name"], "…"],
   "391e76391af3a049": "Ajouter un dépôt suivi à ce fil",
@@ -16928,5 +16826,113 @@
   "729aee320c60dae6": "Tout masquer",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "025dcc42eb22e58a": "Ouvrir les fils à votre dernier message",
+  "3b2d9ef9d4799c03": "Ouverture des fils",
+  "a4b4399b75cd2179": "Affiche votre dernier message en haut avec la réponse en dessous, au lieu d’aller directement à la fin.",
+  "9aea90dd2673afd1": "Redimensionner la sortie de la commande",
+  "a97a2bca7216d622": "Ouvrir l’approbation",
+  "820ab9da43259b4a": "Ouvrir la question",
+  "5ca008b1629ffacb": ["Pull requests : ", ["count"]],
+  "f18e7c514079a1a3": "Touchez pour prendre une photo ou maintenez pour enregistrer une vidéo avec le son",
+  "48a6fa34da982072": "Autorisez l’accès au microphone dans les réglages pour enregistrer des vidéos avec le son.",
+  "d6515e16e908a762": "Prendre une photo ou une vidéo",
+  "140118abcfb24271": "Enregistrement vidéo en cours",
+  "551ac50634a4b00e": "Enregistrer une vidéo",
+  "3191668c53a48a74": "Arrêter l’enregistrement vidéo",
+  "57e42a09e697fb79": "La cible du bon de session ne correspond pas à la machine sélectionnée.",
+  "ccc8d63bfe9f3c9f": "Aucune adresse de machine accessible n'a été annoncée pour ce pair.",
+  "d3c89a8dcf1dcc44": "Impossible de joindre cette machine sur les adresses annoncées.",
+  "518fed34a48338a0": [
+    "Saisissez un code d'appairage depuis ",
+    ["machine"],
+    " pour terminer la connexion."
+  ],
+  "582eb6781e6e2098": [
+    "Connexion automatique impossible. Saisissez un code d'appairage pour ",
+    ["machine"],
+    "."
+  ],
+  "75ddfd38aa20373e": "Machines dans votre profil de synchronisation",
+  "ac565f7755ebd323": "Impossible de charger les instructions locales des autres machines.",
+  "8785e963cd335c18": "Réessayez après avoir rechargé.",
+  "e3be2df53ff75347": "Instructions locales des autres machines",
+  "846e64ce0158043e": "Masquer le contexte des machines",
+  "d44c6b0b80e1eac0": "Afficher le contexte des machines",
+  "7b05ebf223e48427": "Charger",
+  "6b95f0e3c0159cd8": "Promouvoir vers Toutes mes machines",
+  "8157842744376fb1": "Chargement des instructions des machines…",
+  "485df6cf1e36df2a": "Aucune autre machine n'a encore publié d'instructions locales.",
+  "a8279b2db73d00c9": "Aucune instruction locale sur cette machine.",
+  "439408409a0e2fd6": [["ok"], " approuvé(s), ", ["failed"], " échec(s)."],
+  "3331790176d6566f": [["ok"], " refusé(s), ", ["failed"], " échec(s)."],
+  "b4733767862ea936": "Impossible de terminer l'action groupée.",
+  "a77c10340fcb9f12": "Approuver toutes les modifications exécutables en attente ?",
+  "bd5adc28ec242627": [
+    "Approuve ",
+    ["count"],
+    " modification(s) exécutable(s) en attente sur ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Tout approuver",
+  "de4a4a9619fe372d": "Modifications appliquées automatiquement récemment",
+  "e86f2ee9078b83d8": ["Tout approuver (", ["count"], ")"],
+  "1e72f879bb2d76e5": "Tout rejeter",
+  "64b22ee90e90f27f": ["Restaurer ", ["item"], " ?"],
+  "b89706d10ee55c06": ["Restaure la valeur précédente sur ", ["machine"], "."],
+  "9138e1b425cc768c": "Restaurer",
+  "ee126b3819362ed4": "Impossible de restaurer la modification.",
+  "08048c49cae7c578": [
+    "Les modifications appliquées automatiquement récemment sur ",
+    ["machine"],
+    " peuvent être restaurées à leur état précédent en un geste."
+  ],
+  "2fa5626141c6ddff": ["Mises à jour automatiques approuvées depuis ", ["machine"], "."],
+  "21def8909d454b1c": ["Mises à jour automatiques révoquées depuis ", ["machine"], "."],
+  "245af8c1140c35e1": "Impossible de mettre à jour la confiance de la machine.",
+  "518d09bdd13313d5": "Faire confiance à la machine source pour l'application automatique",
+  "ba576a3a31276bb4": "Appliquer automatiquement les skills, plugins, serveurs MCP et workflows de la machine qui admet cet hôte.",
+  "47961551e4a8e574": [
+    ["syncedSettings"],
+    " sur ",
+    ["totalSettings"],
+    " paramètres sync. · ",
+    ["bound"],
+    " dépôts liés"
+  ],
+  "fe715df1d87439f9": "Appliquer automatiquement les modifications approuvées",
+  "db1de292e6a69da4": [
+    "Appliquer les mises à jour exécutables créées par ",
+    ["machine"],
+    " sans confirmation."
+  ],
+  "7eef35c2bad370a2": "Alignement et disponibilité de la flotte",
+  "d44c9aba982f914f": "Toutes les machines correspondent au profil partagé et les fournisseurs activés sont prêts.",
+  "002865b974643aa6": "Inspectez les différences de paramètres et la disponibilité des fournisseurs par machine.",
+  "72f975ac9d8a4a9f": "Toutes les machines sont alignées",
+  "013612796f138e55": [["count"], " différences trouvées"],
+  "15fba8fb587c62f2": "Aligné",
+  "69a4ae3f3532caab": "Écart",
+  "a9ac84e6248e24af": [["machine"], " : ", ["state"]],
+  "af1835388401ba47": [
+    ["key"],
+    " restera désactivé sur ",
+    ["count"],
+    " machines jusqu’à l’arrivée d’une version plus récente."
+  ],
+  "b1c43095e9e730e5": [
+    " ",
+    ["rolledBack"],
+    " modification(s) exécutable(s) récente(s) annulée(s)."
+  ],
+  "985752667d0b811f": "Jetons statiques et clés API à renouveler",
+  "e267275bee892f51": "Renouvelez ces identifiants directement dans les paramètres de chaque fournisseur.",
+  "369617f1f4ef4694": "Modifications exécutables récentes",
+  "7407c755d8bdac7e": "Annuler les modifications récentes (24 h)",
+  "728bf17640e689b2": [
+    "Annuler les skills, plugins, serveurs MCP et workflows créés par ",
+    ["machine"],
+    " au cours des dernières 24 heures."
+  ]
 }

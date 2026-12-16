@@ -31,7 +31,7 @@ import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
-import { networkPathReachedBy } from "./networkLinks.ts";
+import { NetworkLinksFs, networkPathReachedBy } from "./networkLinks.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 // Reading a file whose bytes never arrive (macOS evicted it to iCloud and the sync is stalled) holds a
@@ -55,6 +55,20 @@ const realpathWithFallback = (target: string) =>
       NodeFS.realpath(target, (cause, resolved) => (cause ? reject(cause) : resolve(resolved))),
     );
   });
+
+export const Realpath = Context.Reference<(target: string) => Promise<string>>(
+  "onicode/workspace/WorkspaceFileSystem/Realpath",
+  {
+    defaultValue: () => realpathWithFallback,
+  },
+);
+
+export const Open = Context.Reference<typeof NodeFSP.open>(
+  "onicode/workspace/WorkspaceFileSystem/Open",
+  {
+    defaultValue: () => NodeFSP.open,
+  },
+);
 
 export class WorkspaceFileSystemOperationError extends Schema.TaggedError<WorkspaceFileSystemOperationError>()(
   "WorkspaceFileSystemOperationError",
@@ -208,10 +222,14 @@ export const make = Effect.gen(function* () {
       yield* toHostPath(requestedPath),
       yield* HostProcess.HomeDirectory,
     );
+    const networkFs = yield* NetworkLinksFs;
+    const openFile = yield* Open;
     // Chips ask as soon as an agent's message renders, and touching a network
     // path makes Windows sign in to its host with the user's NTLM credentials.
     if (!path.isAbsolute(expandedPath) || isNetworkPath(expandedPath)) return null;
-    const reached = yield* Effect.promise(() => networkPathReachedBy(path, expandedPath));
+    const reached = yield* Effect.promise(() =>
+      networkPathReachedBy(path, expandedPath, { fs: networkFs }),
+    );
     if (reached !== null) return null;
     const stat = yield* fileSystem.stat(expandedPath).pipe(Effect.option);
     // Server state files answer like missing paths, as readFile refuses them.
@@ -223,7 +241,7 @@ export const make = Effect.gen(function* () {
       mimeType = yield* inReadLane(
         Effect.tryPromise({
           try: async () => {
-            const handle = await NodeFSP.open(
+            const handle = await openFile(
               expandedPath,
               NodeFS.constants.O_RDONLY | NodeFS.constants.O_NONBLOCK,
             );
@@ -295,6 +313,8 @@ export const make = Effect.gen(function* () {
   const resolveReadTarget = Effect.fn("WorkspaceFileSystem.resolveReadTarget")(function* (
     input: ProjectReadFileInput,
   ) {
+    const resolveRealpath = yield* Realpath;
+    const networkFs = yield* NetworkLinksFs;
     const requestedPath = input.relativePath;
     const hostPath =
       requestedPath.startsWith("~/") || requestedPath.startsWith("~\\")
@@ -316,11 +336,12 @@ export const make = Effect.gen(function* () {
       const reached = yield* Effect.promise(() =>
         networkPathReachedBy(path, path.sep === "\\" ? absolutePath : hostPath, {
           allowedRoot: input.cwd,
+          fs: networkFs,
         }),
       );
       if (reached !== null) return yield* outsideRootError();
       const realTargetPath = yield* Effect.tryPromise({
-        try: () => realpathWithFallback(absolutePath),
+        try: () => resolveRealpath(absolutePath),
         catch: (cause) =>
           new WorkspaceFileSystemOperationError({
             workspaceRoot: input.cwd,
@@ -340,7 +361,7 @@ export const make = Effect.gen(function* () {
       // A mapped drive resolves to its share only here, past the link walk.
       if (realTargetPath !== null && isNetworkPath(realTargetPath)) {
         const realWorkspaceRoot = yield* Effect.promise(() =>
-          NodeFSP.realpath(path.resolve(input.cwd)).catch(() => path.resolve(input.cwd)),
+          resolveRealpath(path.resolve(input.cwd)).catch(() => path.resolve(input.cwd)),
         );
         if (!isInsideRealRoot(realWorkspaceRoot, realTargetPath)) {
           return yield* outsideRootError();
@@ -355,7 +376,7 @@ export const make = Effect.gen(function* () {
     });
 
     const realWorkspaceRoot = yield* Effect.tryPromise({
-      try: () => realpathWithFallback(path.resolve(input.cwd)),
+      try: () => resolveRealpath(path.resolve(input.cwd)),
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,
@@ -380,6 +401,7 @@ export const make = Effect.gen(function* () {
       networkPathReachedBy(path, path.relative(input.cwd, target.absolutePath), {
         from: realWorkspaceRoot,
         allowedRoot: realWorkspaceRoot,
+        fs: networkFs,
       }),
     );
     if (reached !== null) {
@@ -397,7 +419,7 @@ export const make = Effect.gen(function* () {
           try {
             return {
               realTargetPath: path.join(
-                await realpathWithFallback(candidate),
+                await resolveRealpath(candidate),
                 path.relative(candidate, target.absolutePath),
               ),
               exists: candidate === target.absolutePath,
@@ -468,14 +490,12 @@ export const make = Effect.gen(function* () {
       });
     }
 
+    const openFile = yield* Open;
     const read = Effect.acquireUseRelease(
       Effect.tryPromise({
         // Non-blocking opens prevent FIFO hangs before stat rejects them; Windows lacks the flag.
         try: () =>
-          NodeFSP.open(
-            realTargetPath,
-            NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NONBLOCK ?? 0),
-          ),
+          openFile(realTargetPath, NodeFS.constants.O_RDONLY | (NodeFS.constants.O_NONBLOCK ?? 0)),
         catch: (cause) =>
           new WorkspaceFileSystemOperationError({
             workspaceRoot: input.cwd,
@@ -595,13 +615,15 @@ export const make = Effect.gen(function* () {
   const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
     input: ProjectWriteFileInput,
   ) {
+    const resolveRealpath = yield* Realpath;
+    const networkFs = yield* NetworkLinksFs;
     const target = yield* workspacePaths.resolveRelativePathWithinRoot({
       workspaceRoot: input.cwd,
       relativePath: input.relativePath,
     });
     const realWorkspaceRoot = yield* Effect.tryPromise({
       // Resolve `..` in cwd the way the relative path was resolved, before following links.
-      try: () => NodeFSP.realpath(path.resolve(input.cwd)),
+      try: () => resolveRealpath(path.resolve(input.cwd)),
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,
@@ -619,6 +641,7 @@ export const make = Effect.gen(function* () {
       networkPathReachedBy(path, segments.join(path.sep), {
         from: realWorkspaceRoot,
         allowedRoot: realWorkspaceRoot,
+        fs: networkFs,
       }),
     );
     if (reached !== null) {
@@ -634,7 +657,7 @@ export const make = Effect.gen(function* () {
         for (let depth = segments.length; depth > 0; depth--) {
           const candidate = path.join(realWorkspaceRoot, ...segments.slice(0, depth));
           try {
-            return path.join(await NodeFSP.realpath(candidate), ...segments.slice(depth));
+            return path.join(await resolveRealpath(candidate), ...segments.slice(depth));
           } catch (error) {
             // Only a missing entry is skipped; one that exists but cannot resolve is a dangling link.
             const exists = await NodeFSP.lstat(candidate).then(

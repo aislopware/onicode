@@ -7,7 +7,7 @@ import {
   acpClientExecuteDisposition,
   unknownRecord,
 } from "@onicode/provider-acp/server/clientPolicy";
-import type { ProviderAdapterV2RuntimePolicy } from "@onicode/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterRuntimePolicy } from "@onicode/provider-core/server/ProviderAdapter";
 import { CODE_MODE_PULL_REQUEST_LINKING_INSTRUCTIONS } from "@onicode/provider-core/server/runtimeInstructions";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -27,7 +27,7 @@ export const claimsRunCode = (request: EffectAcpSchema.RequestPermissionRequest)
  * them, and an ask with approvals off denies.
  */
 const antigravityRunCodeDisposition = (
-  policy: ProviderAdapterV2RuntimePolicy,
+  policy: ProviderAdapterRuntimePolicy,
 ): "allow" | "ask" | "deny" => {
   const readOnly =
     policy.interactionMode === "plan" || unknownRecord(policy.sandboxPolicy)?.type === "readOnly";
@@ -51,7 +51,7 @@ const unreadScriptCard = (rawInput: unknown) => ({
  */
 export const antigravityRunCodePermission = Effect.fn("AntigravityCodeMode.permission")(
   function* (input: {
-    readonly policy: ProviderAdapterV2RuntimePolicy;
+    readonly policy: ProviderAdapterRuntimePolicy;
     readonly request: EffectAcpSchema.RequestPermissionRequest;
   }) {
     const decoded = yield* decodeRunCodeInput(antigravityOniMcpCall(input.request)?.args).pipe(

@@ -52,13 +52,13 @@ import {
 } from "./AcpSessionRuntime.ts";
 import {
   ACP_MAX_TOTAL_NETWORK_RESUMES_PER_TURN,
-  AcpProviderCapabilitiesV2,
+  AcpProviderCapabilities,
   acpMcpContext,
   acpMidTurnTerminationFailureCode,
   acpToolCallDiffPatch,
   acpUnnamedTextEndsInsideCode,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
   type AcpSubagentTranscriptEntry,
 } from "./adapter.ts";
 
@@ -164,7 +164,7 @@ describe("acpToolCallDiffPatch", () => {
   });
 });
 
-describe("makeAcpAdapterV2 run_code item status", () => {
+describe("makeAcpAdapter run_code item status", () => {
   type UpdateHandler = (
     notification: EffectAcpSchema.SessionNotification,
   ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
@@ -172,7 +172,7 @@ describe("makeAcpAdapterV2 run_code item status", () => {
   const ACP_DRIVER = ProviderDriverKind.make("acp-test");
   const instanceId = ProviderInstanceId.make("acp-test-instance");
   const modelSelection: ModelSelection = { instanceId, model: "default" };
-  const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode: "full-access",
     interactionMode: "default",
     cwd: "/workspace/repo",
@@ -233,7 +233,7 @@ describe("makeAcpAdapterV2 run_code item status", () => {
     readonly ordinal?: number;
     readonly text?: string;
     readonly remainingNetworkRetries?: number;
-  }): ProviderAdapter.ProviderAdapterV2TurnInput => {
+  }): ProviderAdapter.ProviderAdapterTurnInput => {
     const ordinal = input.ordinal ?? 1;
     const suffix = `${input.threadId}:${ordinal}`;
     return {
@@ -369,18 +369,18 @@ describe("makeAcpAdapterV2 run_code item status", () => {
     readonly onCancel?: Effect.Effect<void>;
     readonly terminateProcessGroup?: Effect.Effect<void, AcpProcessGroupTerminationError>;
     readonly onRuntimeInit?: (
-      runtimeInput: Parameters<AcpAdapterV2Flavor["makeRuntime"]>[0],
+      runtimeInput: Parameters<AcpAdapterFlavor["makeRuntime"]>[0],
     ) => Effect.Effect<void, never, Scope.Scope>;
-    readonly flavor?: Partial<AcpAdapterV2Flavor>;
-    readonly testHooks?: Parameters<typeof makeAcpAdapterV2>[0]["testHooks"];
+    readonly flavor?: Partial<AcpAdapterFlavor>;
+    readonly testHooks?: Parameters<typeof makeAcpAdapter>[0]["testHooks"];
   }) {
-    const adapter = yield* makeAcpAdapterV2({
+    const adapter = yield* makeAcpAdapter({
       instanceId,
       selfInvocation: { command: process.execPath, entrypoint: undefined },
       ...(input.testHooks === undefined ? {} : { testHooks: input.testHooks }),
       flavor: {
         driver: ACP_DRIVER,
-        capabilities: AcpProviderCapabilitiesV2,
+        capabilities: AcpProviderCapabilities,
         ...input.flavor,
         makeRuntime: (runtimeInput) =>
           Effect.gen(function* () {
@@ -2688,7 +2688,7 @@ describe("makeAcpAdapterV2 run_code item status", () => {
                 return { stopReason: "end_turn" as const };
               }),
           });
-          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* runtime.events.pipe(
             Stream.runForEach((event) => Queue.offer(events, event)),
             Effect.forkScoped,
@@ -2807,7 +2807,7 @@ describe("makeAcpAdapterV2 run_code item status", () => {
                 return { stopReason: "end_turn" as const };
               }),
           });
-          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* runtime.events.pipe(
             Stream.runForEach((event) => Queue.offer(events, event)),
             Effect.forkScoped,
@@ -2914,7 +2914,7 @@ describe("makeAcpAdapterV2 run_code item status", () => {
                 return { stopReason: "end_turn" as const };
               }),
           });
-          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
           yield* runtime.events.pipe(
             Stream.runForEach((event) => Queue.offer(events, event)),
             Effect.forkScoped,

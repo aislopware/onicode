@@ -1,5 +1,4 @@
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
-import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { useId, useState, type ReactNode } from "react";
 import type {
@@ -14,7 +13,7 @@ import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { XIcon } from "~/icons";
-import { T, useGT, useMessages, plural, part } from "gt-react";
+import { T, type M, useGT, useMessages, plural, part } from "gt-react";
 
 import { deviceFarmDiscoverQuery, deviceFarmIdentityCheck } from "../../state/device";
 import {
@@ -44,7 +43,7 @@ import {
   type FarmTokenEntry,
 } from "./farmDeviceHostsSettings.logic";
 
-const failureMessage = (cause: Cause.Cause<unknown>) => {
+const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
   const error = Cause.squash(cause);
   return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
 };
@@ -408,6 +407,7 @@ function FarmTokenField(props: {
   onChange: (token: FarmTokenEntry) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const id = useId();
   const [inputKey, setInputKey] = useState(0);
   const savedLiteral = props.saved !== "";
@@ -439,7 +439,7 @@ function FarmTokenField(props: {
         <span>{describeIdentity(identity, gt)}</span>
       </span>
     ) : AsyncResult.isFailure(check) ? (
-      <span className="text-destructive">{failureMessage(check.cause)}</span>
+      <span className="text-destructive">{failureMessage(check.cause, messages)}</span>
     ) : null;
   return (
     <div className="space-y-1.5 text-sm">

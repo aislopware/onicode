@@ -1,9 +1,9 @@
 import * as Effect from "effect/Effect";
 
 import { type ExternalContextEntry, renderExternalContextBlocks } from "./externalContext.ts";
-import type { ProviderAdapterV2TurnInput } from "./ProviderAdapter.ts";
+import type { ProviderAdapterTurnInput } from "./ProviderAdapter.ts";
 
-type AppContext = ProviderAdapterV2TurnInput["appContext"];
+type AppContext = ProviderAdapterTurnInput["appContext"];
 type AppContextEntry = NonNullable<AppContext>[number];
 
 const MAX_THREADS = 512;
@@ -113,7 +113,7 @@ export const makeAppContextPrefix = () => {
     take: (
       nativeThreadId: string,
       appContext: AppContext,
-      appContextDelivered?: ProviderAdapterV2TurnInput["appContextDelivered"],
+      appContextDelivered?: ProviderAdapterTurnInput["appContextDelivered"],
     ) => {
       const seen = sent.get(nativeThreadId);
       const unsent = (appContext ?? []).flatMap((entry) => {

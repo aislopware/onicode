@@ -15,9 +15,8 @@ import {
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@onicode/shared/usageLimits";
 import * as Clipboard from "expo-clipboard";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { m } from "../../i18n/messages";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -48,6 +47,7 @@ export function UsageLimitRecoveryCard({
   requestPending?: boolean;
   switchSuggestion?: MobileLimitRecoverySwitchSuggestion | null;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const is24Hour = useSystem24HourClock();
   const locale = useFormattingLocale();

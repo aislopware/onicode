@@ -13,7 +13,7 @@ export function managedUpdateMirror(document: ManagedPolicyDocument | undefined)
 
 /**
  * Why the managed policy refuses an update a user or maintainer asked for, or `undefined` when it
- * allows it. The server never updates on its own, so `auto` allows every explicit request.
+ * allows it. Background downloads follow the same limits as explicit requests.
  */
 export function managedUpdateRefusal(
   document: ManagedPolicyDocument | undefined,

@@ -1,8 +1,8 @@
 import { formatDecimal } from "@onicode/client-runtime/byteSize";
 import type { ResourceTelemetryProcess, ResourceTelemetrySourceStatus } from "@onicode/contracts";
-import { msg, plural, part } from "gt-react";
+import { mSource, msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { getFormattingLocale } from "../../i18n/runtime";
 
 export function processIdentityKey(process: Pick<ResourceTelemetryProcess, "identity">): string {
@@ -93,7 +93,7 @@ export function formatDurationMicros(
 
 export function formatCpuTime(
   seconds: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
   locale: string | undefined = getFormattingLocale(),
 ): string {
   const format = (value: number, digits: number) =>
@@ -121,7 +121,10 @@ export function formatCpuTime(
   );
 }
 
-export function formatHistoryWindowLabel(windowMs: number, resolve: MessageResolver = m): string {
+export function formatHistoryWindowLabel(
+  windowMs: number,
+  resolve: MessageResolver = mSource,
+): string {
   const minutes = Math.round(windowMs / 60_000);
   const hours = Math.round(minutes / 60);
   return minutes < 60
@@ -132,7 +135,7 @@ export function formatHistoryWindowLabel(windowMs: number, resolve: MessageResol
 export function formatSamplingStatus(
   intervalMs: number,
   locale: string | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   // The server reports 0 while the native monitor is idle and samples only on request.
   if (intervalMs <= 0) return resolve(msg("Sampling on demand"));

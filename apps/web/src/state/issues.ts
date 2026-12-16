@@ -110,20 +110,26 @@ export function useSidebarLinkedIssue(
   return useAtomValue(aggregate);
 }
 
-// The atoms keep the failure; hooks word it at render so it follows a language switch.
-const mergedIssueLists = createMergedIssueListAtoms(issueEnvironment, (cause) => cause);
+const mergedIssueLists = createMergedIssueListAtoms(issueEnvironment);
 
 /** The same listing read across every connected environment, as the pull-request page does. */
-export function useIssueList(targets: ReadonlyArray<IssueListTarget>): MergedIssueList & {
+export function useIssueList(targets: ReadonlyArray<IssueListTarget>): Omit<
+  MergedIssueList,
+  "failure"
+> & {
+  readonly error: string | null;
+  readonly readAnswers: () => MergedIssueList["answers"];
   readonly refresh: () => void;
   readonly reload: () => void;
   readonly retry: () => void;
 } {
-  const view = useAtomValue(mergedIssueLists.atom(targets));
-  const messages = useMessages();
+  const list = mergedIssueLists.atom(targets);
+  const { failure, ...view } = useAtomValue(list);
+  const m = useMessages();
   return {
     ...view,
-    error: view.error === null ? null : formatEnvironmentQueryError(view.error, messages),
+    error: failure === null ? null : formatEnvironmentQueryError(failure, m),
+    readAnswers: () => appAtomRegistry.get(list).answers,
     refresh: () => mergedIssueLists.refresh(appAtomRegistry, targets, "manual"),
     reload: () => mergedIssueLists.refresh(appAtomRegistry, targets, "background"),
     retry: () => mergedIssueLists.retry(appAtomRegistry, targets),
@@ -135,17 +141,11 @@ export function refreshIssueLists(environmentId: EnvironmentId) {
   mergedIssueLists.refreshEnvironment(appAtomRegistry, environmentId);
 }
 
-const mergedIssueCandidates = createMergedIssueCandidatesAtoms(
-  issueEnvironment.candidates,
-  (cause) => cause,
-);
+const mergedIssueCandidates = createMergedIssueCandidatesAtoms(issueEnvironment.candidates);
 
 /** The labels and people of every scope a list filter covers; no targets reads nothing. */
 export function useIssueFilterCandidates(targets: ReadonlyArray<IssueCandidatesTarget>) {
-  const view = useAtomValue(mergedIssueCandidates.atom(targets));
-  const messages = useMessages();
-  return {
-    ...view,
-    error: view.error === null ? null : formatEnvironmentQueryError(view.error, messages),
-  };
+  const { failure, ...view } = useAtomValue(mergedIssueCandidates.atom(targets));
+  const m = useMessages();
+  return { ...view, error: failure === null ? null : formatEnvironmentQueryError(failure, m) };
 }

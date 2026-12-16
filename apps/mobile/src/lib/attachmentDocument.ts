@@ -10,7 +10,6 @@ import { Atom, AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import * as Dialog from "../components/ui/Dialog";
 import { msg, useMessages } from "gt-react-native";
-import { m } from "../i18n/messages";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@onicode/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId } from "@onicode/contracts";
 import { readFilePreviewResponse } from "@onicode/client-runtime/file-preview";
@@ -196,8 +195,8 @@ export function useAttachmentDocument(input: {
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
-        m(msg("Could not share file")),
-        errorDisplayMessage(cause, m) ?? m(msg("Please try again.")),
+        resolve(msg("Could not share file")),
+        errorDisplayMessage(cause, resolve) ?? resolve(msg("Please try again.")),
       );
     }
   };

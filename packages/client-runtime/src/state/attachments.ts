@@ -10,7 +10,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { mFallback, msg, plural, part, type M } from "gt-i18n";
+import { mSource, msg, plural, part, type M } from "gt-i18n";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { formatDecimal } from "../byteSize.ts";
@@ -224,7 +224,7 @@ export function directFileAttachmentUploadBytes(
 export function formatAttachmentSize(
   sizeBytes: number,
   locale: string | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (sizeBytes === 0) return resolve(msg("0 bytes"));
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
@@ -237,7 +237,7 @@ export function formatAttachmentSize(
 export function fileAttachmentTooLargeMessage(
   name: string,
   maxUploadBytes: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const size =
     maxUploadBytes >= 1024 * 1024 && maxUploadBytes % (1024 * 1024) === 0

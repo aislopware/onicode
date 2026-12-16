@@ -10,7 +10,7 @@ import {
   type OniMcpToolSummaryAction,
 } from "@onicode/shared/oniMcpToolPresentation";
 import { graphemeFloor } from "@onicode/shared/String";
-import { mFallback, msg, part, select, type M } from "gt-i18n";
+import { mSource, msg, part, select, type M } from "gt-i18n";
 
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { oniToolSentence } from "./oniToolSentences.ts";
@@ -224,7 +224,7 @@ const NON_DELEGABLE_SUMMARY_ACTIONS: ReadonlySet<OniMcpToolSummaryAction> = new 
 function formatCodeModeAction(
   action: CodeModeScriptAction,
   status: CodeModeStatusKey,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): CodeModePresentation | null {
   switch (action.kind) {
     case "oni_op": {
@@ -854,7 +854,7 @@ export function resolveCodeModeWorkPresentation(
   item: OrchestrationV2TurnItem | undefined,
   input: unknown,
   status: string | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): CodeModePresentation | null {
   const statusKey = statusKeyOf(status);
   const dynamicItem = item?.type === "dynamic_tool" ? item : undefined;

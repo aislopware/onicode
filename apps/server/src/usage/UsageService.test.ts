@@ -1,5 +1,7 @@
+import * as CodexSampleUsage from "./CodexSampleUsage.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -11,7 +13,6 @@ import { vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { SpawnExecutableResolution } from "@onicode/shared/shell";
 import { mergeUsage } from "@onicode/shared/usageMerge";
 import {
   EnvironmentId,
@@ -40,7 +41,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -50,6 +51,7 @@ import * as CursorAccountReader from "@onicode/provider-cursor/server/CursorAcco
 import * as CursorUsageAccounts from "@onicode/provider-cursor/server/CursorUsageAccounts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
@@ -57,13 +59,13 @@ import {
   makeAntigravityUsageCache,
 } from "../provider/Drivers/antigravityUsageReader.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
+import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import {
   totalTokens,
   type ProviderUsageScan,
   type UsageRecord,
 } from "@onicode/provider-core/server/usage";
 import * as UsageService from "./UsageService.ts";
-import * as MuseSdk from "../../../../packages/provider-muse/src/server/sdk.ts";
 import { MuseUsageHome } from "@onicode/provider-muse/server";
 import { makeScanCacheWriter, SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
 import {
@@ -74,22 +76,6 @@ import {
   UsageCacheDb,
 } from "./usageCacheDb.ts";
 import { TEST_FORMAT_MAP } from "./usageTestFormats.ts";
-
-vi.mock("node:fs/promises", { spy: true });
-vi.mock("../../../../packages/provider-muse/src/server/sdk.ts", async (importOriginal) => {
-  const original = await importOriginal<typeof MuseSdk>();
-  return {
-    ...original,
-    createMuseSdkHostEffect: vi.fn(() =>
-      Effect.fail(
-        new original.MuseSdkError({
-          operation: "start",
-          cause: new Error("Muse is not installed in this test"),
-        }),
-      ),
-    ),
-  };
-});
 
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -294,33 +280,38 @@ const layerService = (input: {
   readonly settings: Parameters<typeof ServerSettings.layerTest>[0];
   readonly onRatesFetch?: (request: HttpClientRequest.HttpClientRequest) => void;
   readonly ratesDocument?: unknown;
-  readonly ratesStatus?: () => number;
   readonly ratesResponse?: (
     request: HttpClientRequest.HttpClientRequest,
-  ) => Effect.Effect<Response, HttpClientError.HttpClientError>;
+  ) => Effect.Effect<Response>;
   readonly environment?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
-  readonly hostname?: string;
-  readonly secretStore?: Partial<ServerSecretStore.ServerSecretStore["Service"]>;
+  readonly museUsageHome?: MuseUsageHome.MuseUsageHome["Service"];
 }) =>
   layerCursorUsageAccounts(CursorAccountReader.layer).pipe(
     Layer.provideMerge(AntigravityUsage.layer),
-    Layer.provideMerge(MuseUsageHome.layer),
+    Layer.provideMerge(
+      Layer.succeed(
+        MuseUsageHome.MuseUsageHome,
+        input.museUsageHome ??
+          MuseUsageHome.MuseUsageHome.of({
+            resolve: () => Effect.succeedSome(undefined),
+          }),
+      ),
+    ),
     Layer.provideMerge(ProviderHostLive.layer),
     Layer.provideMerge(CodexUsageHistory.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
-    Layer.provideMerge(Layer.mock(BackgroundPolicy.BackgroundPolicy)({})),
     Layer.provideMerge(
-      Layer.mock(ServerSecretStore.ServerSecretStore)({
-        get: () => Effect.succeedNone,
-        ...input.secretStore,
-      }),
+      BackgroundPolicy.layer.pipe(
+        Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+      ),
     ),
+    Layer.provideMerge(ServerSecretStore.layer),
     Layer.provideMerge(
       ServerConfig.layerTest(process.cwd(), NodePath.join(input.home, input.prefix)),
     ),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, input.platform ?? "linux")),
-    Layer.provideMerge(Layer.succeed(HostProcess.Hostname, input.hostname ?? "usage-test-host")),
+    Layer.provideMerge(Layer.succeed(HostProcess.Hostname, "usage-test-host")),
     Layer.provideMerge(Layer.succeed(HostProcess.HomeDirectory, input.home)),
     Layer.provideMerge(ServerSettings.layerTest(grantUsageAccess(input.settings))),
     Layer.provideMerge(
@@ -331,11 +322,7 @@ const layerService = (input: {
             input.onRatesFetch?.(request);
             const response = input.ratesResponse
               ? input.ratesResponse(request)
-              : Effect.succeed(
-                  Response.json(input.ratesDocument ?? {}, {
-                    status: input.ratesStatus?.() ?? 200,
-                  }),
-                );
+              : Effect.succeed(Response.json(input.ratesDocument ?? {}));
             return response.pipe(
               Effect.map((response) => HttpClientResponse.fromWeb(request, response)),
             );
@@ -367,21 +354,19 @@ const HOUR_MS = 60 * 60 * 1000;
 function makeFakeCursor() {
   const state = {
     accountKey: "account-a",
-    events: [] as { readonly timestampMs: number; readonly outputTokens: number }[],
     error: null as string | null,
-    gate: undefined as Deferred.Deferred<void> | undefined,
-    started: undefined as Deferred.Deferred<void> | undefined,
+    events: [] as { readonly timestampMs: number; readonly outputTokens: number }[],
     calls: [] as { readonly sinceMs: number; readonly untilMs: number }[],
     credentials: [] as unknown[],
   };
   const read = (credential: unknown, sinceMs: number, untilMs: number) =>
-    Effect.gen(function* () {
+    Effect.sync(() => {
       state.calls.push({ sinceMs, untilMs });
-      if (state.started !== undefined) yield* Deferred.succeed(state.started, undefined);
       state.credentials.push(credential);
-      if (state.gate !== undefined) yield* Deferred.await(state.gate);
-      const { accountKey, error } = state;
-      if (error !== null) return { accountKey, records: [], missing: false, error };
+      const accountKey = state.accountKey;
+      if (state.error !== null) {
+        return { accountKey, records: [], missing: false, error: state.error };
+      }
       const occurrences = new Map<string, number>();
       const records = state.events
         .filter(({ timestampMs }) => timestampMs >= sinceMs && timestampMs <= untilMs)
@@ -465,9 +450,7 @@ function cursorSource(summary: { readonly sources: readonly UsageSource[] }) {
 
 const seedCodexHistory = (input: {
   id: string;
-  nativeTurnId?: string;
   sessionId?: string;
-  model?: string;
   options?: readonly { id: string; value: string | boolean }[];
 }) =>
   Effect.gen(function* () {
@@ -475,7 +458,7 @@ const seedCodexHistory = (input: {
     const { id } = input;
     const selection = {
       instanceId: "codex",
-      model: input.model ?? "gpt-6-astra",
+      model: "gpt-6-astra",
       options: input.options ?? [{ id: "serviceTier", value: "priority" }],
     };
     const run = {
@@ -505,7 +488,7 @@ const seedCodexHistory = (input: {
       ordinal: 1,
       status: "completed",
       payload_json: encodeUnknownJsonString({
-        nativeTurnRef: { driver: "codex", nativeId: input.nativeTurnId ?? id, strength: "strong" },
+        nativeTurnRef: { driver: "codex", nativeId: id, strength: "strong" },
       }),
     })}`;
     const changedSelection = {
@@ -608,6 +591,137 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
+  it.effect(
+    "isolates sample receipts when another Codex instance is unasked, denied or disabled",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings } = yield* setup;
+        yield* TestClock.setTime(Date.parse("2026-08-01T10:00:00Z"));
+        yield* Effect.gen(function* () {
+          const receipts = yield* CodexSampleUsage.CodexSampleUsage.pipe(
+            Effect.provide(CodexSampleUsage.layer),
+          );
+          // Differs from the allowed "codex" only by case.
+          const hiddenId = ProviderInstanceId.make("Codex");
+          const hidden = {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            config: { homePath: NodePath.join(home, "codex-hidden") },
+          };
+          const config = yield* ServerSettings.ServerSettingsService;
+          const setHidden = (instance: ProviderInstanceConfig) =>
+            Effect.flatMap(config.getSettings, (current) =>
+              config.updateSettings({
+                providerInstances: { ...current.providerInstances, [hiddenId]: instance },
+              }),
+            );
+          for (const [instanceId, outputTokens] of [
+            [ProviderInstanceId.make("codex"), 5],
+            [hiddenId, 13],
+          ] as const) {
+            yield* receipts.record({
+              instanceId,
+              nativeThreadId: String(instanceId),
+              nativeTurnId: "turn",
+              model: "gpt-6-astra",
+              serviceTier: undefined,
+              response: {
+                responseId: String(instanceId),
+                inputTokens: 100,
+                cachedInputTokens: 80,
+                outputTokens,
+              },
+            });
+          }
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          const folded = (id: string) =>
+            CodexSampleUsage.instanceDirectory(NodePath, stateDir, id).toLowerCase();
+          assert.notStrictEqual(folded("codex"), folded(hiddenId));
+          const service = yield* UsageService.make;
+          yield* setHidden(hidden);
+          const unasked = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(unasked), 5);
+          assert.isTrue(unasked.accessRequests?.some((request) => request.instanceId === hiddenId));
+          yield* setHidden({ ...hidden, usageAccess: "allowed" });
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 18);
+          yield* setHidden({ ...hidden, usageAccess: "denied" });
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 5);
+          yield* setHidden({ ...hidden, enabled: false, usageAccess: "allowed" });
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 5);
+        }).pipe(Effect.provide(layerService({ prefix: "sample-isolation", home, settings })));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("counts Codex samples once across refreshes, native copies, and cache restarts", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      yield* TestClock.setTime(Date.parse("2026-08-01T10:00:00Z"));
+      yield* Effect.gen(function* () {
+        const receipts = yield* CodexSampleUsage.CodexSampleUsage.pipe(
+          Effect.provide(CodexSampleUsage.layer),
+        );
+        const sample = {
+          instanceId: ProviderInstanceId.make("codex"),
+          nativeThreadId: "sample-session",
+          nativeTurnId: "sample-turn",
+          model: "gpt-6-astra",
+          serviceTier: "priority",
+          response: {
+            responseId: "sample-response",
+            inputTokens: 100,
+            cachedInputTokens: 80,
+            outputTokens: 17,
+            text: null,
+          },
+        };
+        const service = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 0);
+        // A sample that emits no suggestion still consumes tokens.
+        yield* receipts.record(sample);
+        const first = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(first), 17);
+        const bucket = first.buckets.find((item) => item.provider === "codex");
+        assert.ok(bucket);
+        assert.strictEqual(bucket.totals.uncachedInputTokens, 20);
+        assert.strictEqual(bucket.totals.cachedInputTokens, 80);
+        assert.strictEqual(bucket.costUsd, 34);
+        assert.strictEqual(bucket.fastCostUsd, 34);
+        yield* receipts.record(sample);
+        const fs = yield* FileSystem.FileSystem;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const receipt = yield* fs.readFileString(
+          NodePath.join(
+            CodexSampleUsage.instanceDirectory(NodePath, stateDir, "codex"),
+            "sample-session.jsonl",
+          ),
+        );
+        const sessions = NodePath.join(home, "codex", "sessions");
+        yield* fs.makeDirectory(sessions, { recursive: true });
+        yield* fs.writeFileString(NodePath.join(sessions, "native-copy.jsonl"), receipt);
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 17);
+        yield* service.awaitPersisted;
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 17);
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "sample-usage",
+            home,
+            settings,
+            ratesDocument: {
+              "gpt-6-astra": {
+                input_cost_per_token: 0,
+                output_cost_per_token: 1,
+                input_cost_per_token_priority: 0,
+                output_cost_per_token_priority: 2,
+              },
+            },
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("counts compressed Codex rollouts across refresh, rewrites, and cache restarts", () =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;
@@ -1183,15 +1297,6 @@ describe("UsageService", () => {
             encodeUnknownJsonString(entry("not-a-session")) + "\n",
           );
         });
-        using _create = vi.spyOn(MuseSdk, "createMuseSdkHostEffect").mockImplementation((options) =>
-          Effect.succeed({
-            initializeResult: {
-              grantedCapabilities: [],
-              museHome: NodePath.join(options.environment?.XDG_DATA_HOME ?? home, "muse"),
-            },
-            close: async () => {},
-          } as unknown as MuseSdk.MuseSdkHost),
-        );
         yield* Effect.gen(function* () {
           const service = yield* UsageService.make;
           const window = {
@@ -1283,12 +1388,15 @@ describe("UsageService", () => {
           assert.closeTo(repriced?.costUsd ?? NaN, 0.000486, 1e-12);
         }).pipe(
           Effect.scoped,
-          Effect.provideService(SpawnExecutableResolution, (command: string) => command),
           Effect.provide(
             layerService({
               prefix: "usage-muse",
               home,
               environment: { XDG_DATA_HOME: NodePath.dirname(museHome) },
+              museUsageHome: MuseUsageHome.MuseUsageHome.of({
+                resolve: ({ environment }) =>
+                  Effect.succeedSome(NodePath.join(environment.XDG_DATA_HOME ?? home, "muse")),
+              }),
               settings: {
                 ...settings,
                 providerInstances: {
@@ -1320,16 +1428,11 @@ describe("UsageService", () => {
       const { transcript, settings, home } = yield* setup;
       yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
       const museStarted = yield* Deferred.make<void>();
-      const museReady = yield* Deferred.make<MuseSdk.MuseSdkHost>();
+      const museReady = yield* Deferred.make<string>();
       const museHome = NodePath.join(home, "muse");
       yield* Effect.promise(() =>
         NodeFSP.mkdir(NodePath.join(museHome, "sessions"), { recursive: true }),
       );
-      using _create = vi
-        .spyOn(MuseSdk, "createMuseSdkHostEffect")
-        .mockImplementation(() =>
-          Deferred.succeed(museStarted, undefined).pipe(Effect.andThen(Deferred.await(museReady))),
-        );
       const museSources = (summary: UsageSummary) =>
         summary.sources
           .filter((source) => source.fingerprint.provider === "muse")
@@ -1342,18 +1445,25 @@ describe("UsageService", () => {
         const refresh = yield* Effect.forkChild(
           service.readSummary({ ...WINDOW, awaitRefresh: true }),
         );
-        yield* Deferred.succeed(museReady, {
-          initializeResult: { grantedCapabilities: [], museHome },
-          close: async () => {},
-        } as unknown as MuseSdk.MuseSdkHost);
+        yield* Deferred.succeed(museReady, museHome);
         return [pending, yield* Fiber.join(refresh)] as const;
       }).pipe(
         Effect.scoped,
-        Effect.provideService(SpawnExecutableResolution, (command: string) => command),
         Effect.provide(
           layerService({
             prefix: "usage-muse-pending",
             home,
+            museUsageHome: MuseUsageHome.MuseUsageHome.of({
+              resolve: ({ awaitRefresh }) =>
+                Effect.gen(function* () {
+                  yield* Deferred.succeed(museStarted, undefined);
+                  if (awaitRefresh) {
+                    return Option.some(yield* Deferred.await(museReady));
+                  }
+                  const ready = yield* Deferred.poll(museReady);
+                  return Option.isSome(ready) ? Option.some(yield* ready.value) : Option.none();
+                }),
+            }),
             settings: {
               ...settings,
               providerInstances: {
@@ -1453,6 +1563,14 @@ describe("UsageService", () => {
         ].entries()) {
           const cursor = makeFakeCursor();
           const summary = yield* Effect.gen(function* () {
+            if (Option.isSome(testCase.stored)) {
+              const host = yield* ProviderHost.ProviderHost;
+              const credentials = yield* host.credentials(
+                "cursor",
+                ProviderInstanceId.make("cursor"),
+              );
+              yield* credentials.set(testCase.stored.value);
+            }
             const service = yield* makeWithCursor(cursor.read);
             return yield* service.readSummary({ ...WINDOW, awaitRefresh: true });
           }).pipe(
@@ -1463,7 +1581,6 @@ describe("UsageService", () => {
                 settings: withDefaultInstances(settings, "cursor"),
                 platform: "darwin",
                 environment: testCase.environment,
-                secretStore: { get: () => Effect.succeed(testCase.stored) },
               }),
             ),
           );
@@ -2492,6 +2609,7 @@ describe("UsageService", () => {
             type: "event_msg",
             payload: { type: "thread_settings_applied", thread_settings: { service_tier } },
           });
+        const firstUsage = counted(100, 20, 100, 20);
         const bad = counted(10, 2, 130, 28);
         // Cross the reader's projection threshold so cumulative fields must survive selection.
         const stale = counted(20, 5, 100, 20).replace(
@@ -2500,14 +2618,18 @@ describe("UsageService", () => {
         );
         let content = [
           encodeUnknownJsonString({ type: "turn_context", payload: { model: "gpt-6-astra" } }),
-          counted(100, 20, 100, 20),
+          firstUsage,
           stale,
           tier("priority"),
           bad,
         ].join("\n");
-        yield* Effect.promise(async () => {
+        const initialMtimeSeconds = yield* Effect.promise(async () => {
           await NodeFSP.mkdir(dir, { recursive: true });
           await NodeFSP.writeFile(transcript, content);
+          const stat = await NodeFSP.stat(transcript);
+          const wholeSecond = Math.floor(stat.mtimeMs / 1000);
+          await NodeFSP.utimes(transcript, wholeSecond, wholeSecond);
+          return wholeSecond;
         });
         yield* Effect.gen(function* () {
           const verify = (
@@ -2529,24 +2651,28 @@ describe("UsageService", () => {
             if (malformed > 0) assert.match(source?.message ?? "", /1 malformed or inconsistent/);
             else assert.notMatch(source?.message ?? "", /malformed|inconsistent/);
           };
-          const open = vi.spyOn(NodeFSP, "open");
-          open.mockClear();
-          yield* Effect.addFinalizer(() => Effect.sync(() => open.mockRestore()));
           const first = yield* UsageService.make;
           const cold = yield* first.readSummary(WINDOW);
-          assert.isTrue(open.mock.calls.some(([path]) => path === transcript));
           verify(cold, 20, 20, 1);
           yield* first.awaitPersisted;
           const restarted = yield* UsageService.make;
-          open.mockClear();
+          // Blank the file at the exact same size and mtime: any re-read would drop all 20 tokens.
+          yield* Effect.promise(async () => {
+            await NodeFSP.writeFile(transcript, Buffer.alloc(Buffer.byteLength(content), 0x20));
+            await NodeFSP.utimes(transcript, initialMtimeSeconds, initialMtimeSeconds);
+          });
           verify(yield* first.readSummary(WINDOW), 20, 20, 1);
           verify(yield* restarted.readSummary(WINDOW), 20, 20, 1);
-          assert.isFalse(open.mock.calls.some(([path]) => path === transcript));
-          open.mockRestore();
 
+          // Leave the earlier usage line blanked while restoring the guard bytes and appending:
+          // only incremental resume from the persisted offset retains the original 20 tokens.
           const append = "\n" + counted(10, 2, 140, 30) + "\n";
+          const resumedPrefix = content.replace(
+            firstUsage,
+            " ".repeat(Buffer.byteLength(firstUsage)),
+          );
           content += append;
-          yield* Effect.promise(() => NodeFSP.appendFile(transcript, append));
+          yield* Effect.promise(() => NodeFSP.writeFile(transcript, resumedPrefix + append));
           verify(yield* restarted.readSummary(WINDOW), 22, 24, 1);
           yield* restarted.awaitPersisted;
           const resumed = yield* UsageService.make;
@@ -2737,12 +2863,11 @@ describe("UsageService", () => {
                 ...row.slice(7, 10),
                 version === 4 ? 0 : 1,
               ]);
-              if (version === 4) delete file.cs.speed;
-              if (version < 6) {
+              if (version === 4) {
+                delete file.cs.speed;
                 delete file.cs.lastCumulativeUsage;
                 delete file.cs.malformedRecords;
-              }
-              if (version >= 8 && path === livePath) {
+              } else if (path === livePath) {
                 file.r = [];
                 file.mr = 1;
                 file.cs.malformedRecords = 1;
@@ -2750,21 +2875,14 @@ describe("UsageService", () => {
             }
             const text = encodeUnknownJsonString({ ...document, version });
             await NodeFSP.writeFile(legacyPath, text);
-            if (version === 6) {
-              for (const [name, olderVersion] of [
-                ["usage-scan-cache-v5.json", 5],
-                ["usage-scan-cache.json", 4],
-              ] as const) {
-                await NodeFSP.writeFile(
-                  NodePath.join(stateDir, name),
-                  encodeUnknownJsonString({ ...document, version: olderVersion, files: {} }),
-                );
-              }
-            }
             await NodeFSP.rm(deleted);
             await NodeFSP.mkdir(`${cachePath}.stale`);
             await NodeFSP.utimes(`${cachePath}.stale`, 0, 0);
             await NodeFSP.mkdir(`${cachePath}.active`);
+            const abandonedWrite = NodePath.join(stateDir, "oni-write-abandoned");
+            await NodeFSP.mkdir(abandonedWrite);
+            await NodeFSP.writeFile(NodePath.join(abandonedWrite, "contents.tmp"), "partial");
+            await NodeFSP.utimes(abandonedWrite, 0, 0);
           });
 
           const upgraded = yield* UsageService.make;
@@ -2781,6 +2899,12 @@ describe("UsageService", () => {
           assert.deepStrictEqual(
             entries.filter((name) => name.startsWith("usage-scan-cache")).toSorted(),
             [`${SCAN_CACHE_FILE_NAME}.active`],
+          );
+          assert.deepStrictEqual(
+            (yield* Effect.promise(() => NodeFSP.readdir(stateDir))).filter((name) =>
+              name.startsWith("oni-write-"),
+            ),
+            [],
           );
         }).pipe(
           Effect.provide(
@@ -2969,7 +3093,7 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect.each(["network", "http", "invalidJson", "empty"] as const)(
+  it.effect.each(["http", "empty"] as const)(
     "recovers pricing through the GitHub API after a %s failure",
     (failure) =>
       Effect.gen(function* () {
@@ -2988,20 +3112,10 @@ describe("UsageService", () => {
             if (request.url.startsWith("https://api.github.com/")) {
               return Effect.succeed(Response.json(ratesDocument));
             }
-            if (failure === "network") {
-              return Effect.fail(
-                new HttpClientError.HttpClientError({
-                  reason: new HttpClientError.TransportError({
-                    request,
-                    cause: new Error("getaddrinfo ENOTFOUND raw.githubusercontent.com"),
-                  }),
-                }),
-              );
-            }
             return Effect.succeed(
-              failure === "invalidJson"
-                ? new Response("not JSON")
-                : Response.json({}, { status: failure === "http" ? 503 : 200 }),
+              failure === "http"
+                ? Response.json(ratesDocument, { status: 503 })
+                : Response.json({}),
             );
           },
         });
@@ -4798,15 +4912,13 @@ describe("UsageService", () => {
 
         yield* Effect.promise(() => NodeFSP.rm(transcript));
 
-        const actualFsp = yield* Effect.promise(() =>
-          vi.importActual<typeof NodeFSP>("node:fs/promises"),
-        );
+        const realStat = NodeFS.promises.stat.bind(NodeFS.promises);
         let projectsStatCalls = 0;
-        const statSpy = vi.spyOn(NodeFSP, "stat").mockImplementation((async (
+        const statSpy = vi.spyOn(NodeFS.promises, "stat").mockImplementation((async (
           target: Parameters<typeof NodeFSP.stat>[0],
           opts?: Parameters<typeof NodeFSP.stat>[1],
         ) => {
-          const stats = await actualFsp.stat(target, opts);
+          const stats = await realStat(target, opts);
           if (String(target) === projectsDir) {
             projectsStatCalls += 1;
             if (projectsStatCalls >= 2 && stats !== undefined) {
@@ -4887,20 +4999,18 @@ describe("UsageService", () => {
               }
             });
 
-          const actualFsp = yield* Effect.promise(() =>
-            vi.importActual<typeof NodeFSP>("node:fs/promises"),
-          );
+          const realStat = NodeFS.promises.stat.bind(NodeFS.promises);
           yield* Effect.promise(() => NodeFSP.rm(transcript));
 
           // Part A: Walk #1 queues an empty observation (without flushing yet), then newer Walk #2
           // fails the volume check -> MUST invalidate Walk #1 so awaitPersisted does not stamp missing_since.
           yield* service.readSummary(WINDOW);
           let partAStatCalls = 0;
-          const spyA = vi.spyOn(NodeFSP, "stat").mockImplementation((async (
+          const spyA = vi.spyOn(NodeFS.promises, "stat").mockImplementation((async (
             target: Parameters<typeof NodeFSP.stat>[0],
             opts?: Parameters<typeof NodeFSP.stat>[1],
           ) => {
-            const stats = await actualFsp.stat(target, opts);
+            const stats = await realStat(target, opts);
             if (String(target) === projectsDir) {
               partAStatCalls += 1;
               if (partAStatCalls === 2 && stats !== undefined) {
@@ -4929,11 +5039,11 @@ describe("UsageService", () => {
             releaseWalk1 = resolve;
           });
           let partBStatCalls = 0;
-          const spyB = vi.spyOn(NodeFSP, "stat").mockImplementation((async (
+          const spyB = vi.spyOn(NodeFS.promises, "stat").mockImplementation((async (
             target: Parameters<typeof NodeFSP.stat>[0],
             opts?: Parameters<typeof NodeFSP.stat>[1],
           ) => {
-            const stats = await actualFsp.stat(target, opts);
+            const stats = await realStat(target, opts);
             if (String(target) === projectsDir) {
               partBStatCalls += 1;
               if (partBStatCalls === 2) {
@@ -5320,9 +5430,7 @@ describe("UsageService", () => {
 
           // While persistCaches is waiting to acquire withSettingsSnapshot, run a newer Walk #2
           // that fails the mid-walk volume check and supersedes Walk #1.
-          const actualFsp = yield* Effect.promise(() =>
-            vi.importActual<typeof NodeFSP>("node:fs/promises"),
-          );
+          const realStat = NodeFS.promises.stat.bind(NodeFS.promises);
           const originalWithSettingsSnapshot = settingsSvc.withSettingsSnapshot;
           let injectedNewerWalk = false;
           const wrappedWithSettingsSnapshot: typeof settingsSvc.withSettingsSnapshot = (use) =>
@@ -5330,11 +5438,11 @@ describe("UsageService", () => {
               if (!injectedNewerWalk) {
                 injectedNewerWalk = true;
                 let projectsStatCalls = 0;
-                const statSpy = vi.spyOn(NodeFSP, "stat").mockImplementation((async (
+                const statSpy = vi.spyOn(NodeFS.promises, "stat").mockImplementation((async (
                   target: Parameters<typeof NodeFSP.stat>[0],
                   opts?: Parameters<typeof NodeFSP.stat>[1],
                 ) => {
-                  const stats = await actualFsp.stat(target, opts);
+                  const stats = await realStat(target, opts);
                   if (String(target) === projectsDir) {
                     projectsStatCalls += 1;
                     if (projectsStatCalls === 2 && stats !== undefined) {

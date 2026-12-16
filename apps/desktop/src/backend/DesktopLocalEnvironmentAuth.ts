@@ -72,6 +72,7 @@ export const make = Effect.gen(function* () {
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
   const httpClient = yield* HttpClient.HttpClient;
   const mac = yield* Mac.Mac;
+  const appVersion = yield* ClientCapabilities.ClientAppVersion;
   const tokenRef = yield* Ref.make(Option.none<string>());
   const mutex = yield* Semaphore.make(1);
 
@@ -110,7 +111,6 @@ export const make = Effect.gen(function* () {
           if (!(yield* primary.waitForReady(Duration.infinity))) {
             return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
           }
-          const appVersion = yield* ClientCapabilities.ClientAppVersion;
           return yield* bootstrapRemoteBearerSession({
             httpBaseUrl: config.httpBaseUrl.href,
             credential,
@@ -119,7 +119,10 @@ export const make = Effect.gen(function* () {
               deviceType: "desktop",
               appVersion,
             },
-          }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+          }).pipe(
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+            Effect.provideService(ClientCapabilities.ClientAppVersion, appVersion),
+          );
         });
         const session = yield* exchange.pipe(
           Effect.retry({

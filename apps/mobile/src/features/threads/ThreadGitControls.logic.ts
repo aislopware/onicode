@@ -6,10 +6,10 @@ import {
 } from "@onicode/client-runtime/thread-pull-requests";
 import type { ThreadPullRequestLink, VcsStatusResult } from "@onicode/contracts";
 import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
-import { msg, part, plural } from "gt-react-native";
+import { msg, part, plural, mSource } from "gt-react-native";
 
 import type { AppSymbolName, SFSymbol } from "../../components/ui/AppSymbol";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 
 function truncateMiddle(value: string, maxLength: number): string {
@@ -37,7 +37,7 @@ export function linkedPullRequestMenuIcon(
 
 export function linkedPullRequestMenuSubtitle(
   link: ThreadPullRequestLink,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (link.snapshot === null) {
     return resolve(msg("Waiting for host state"));
@@ -50,7 +50,7 @@ export function linkedPullRequestMenuSubtitle(
 
 export function compactMenuStatus(
   gitStatus: VcsStatusResult | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (!gitStatus) {
     return resolve(msg("Checking status"));

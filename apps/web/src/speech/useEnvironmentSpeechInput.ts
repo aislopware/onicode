@@ -1,3 +1,4 @@
+import { translatableMessage } from "@onicode/client-runtime/errors";
 import {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
@@ -22,12 +23,12 @@ import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import { chooseSetupSpeechModel, encodeSpeechWav } from "@onicode/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { toastManager } from "../components/ui/toast";
-import { m } from "../i18n/messages";
+
 import {
   useClientSettings,
   useClientSettingsHydrated,
@@ -437,6 +438,7 @@ const selectPreview = (activity: VoiceInputSessionActivity) => activity.preview;
 const selectLevel = (activity: VoiceInputSessionActivity) => activity.level;
 
 export function useEnvironmentSpeechInput(input: HookInput) {
+  const m = useStableCallback(useMessages());
   const navigate = useNavigate();
   const [rawAudioChoice, setRawAudioChoice] = useRawAudioChoice();
   const destination = useVoiceTranscriptionDestination();
@@ -654,14 +656,14 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             if (!live() || current.disabled || !current.attachAudio) {
               throw new VoiceTranscriptionError({
                 code: "unavailable",
-                message: m(msg("This draft is no longer available.")),
+                ...translatableMessage(msg("This draft is no longer available.")),
               });
             }
             await current.attachAudio(encodeSpeechWav(samples));
           }
         : null,
       label: latestRef.current.input.label ?? null,
-      persistent: !rawAudio && persistent !== null,
+      persistent: persistent !== null,
       open: persistent?.open ?? null,
       readDraft: () => {
         if (live()) return latestRef.current.input.readDraft();

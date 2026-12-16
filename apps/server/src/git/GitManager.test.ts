@@ -31,7 +31,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Clock from "effect/Clock";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { ChildProcessSpawner } from "effect/process";
-import { expect, vi } from "vite-plus/test";
+import { expect } from "vite-plus/test";
 import type {
   ChangeRequest,
   GitActionProgressEvent,
@@ -86,17 +86,13 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import { pullRequestServiceTestLayer } from "../../testkit/PullRequestFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as NetworkLinks from "../workspace/networkLinks.ts";
 import * as GitManager from "./GitManager.ts";
-
-vi.mock("../workspace/networkLinks.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof NetworkLinks>();
-  return { ...actual, networkPathReachedBy: vi.fn(actual.networkPathReachedBy) };
-});
 
 /** A change request the fake host reports. Omitted fields read as an open, undated request. */
 type FakeChangeRequest = Omit<ChangeRequest, "provider" | "state" | "updatedAt"> & {
@@ -845,12 +841,20 @@ function makeManager(input?: {
     ),
   );
 
+  const layerProviderRegistry = Layer.effect(
+    ProviderRegistry.ProviderRegistry,
+    Effect.map(ProviderRegistry.ProviderRegistry, (empty) =>
+      ProviderRegistry.ProviderRegistry.of({
+        ...empty,
+        getProviders: Effect.succeed(input?.providers ?? []),
+      }),
+    ),
+  ).pipe(Layer.provide(ProviderRegistry.layerEmpty));
+
   const layerManager = Layer.mergeAll(
     Layer.succeed(TextGeneration.TextGeneration, textGeneration),
-    Layer.mock(PullRequestService.PullRequestService)(input?.pullRequests ?? {}),
-    Layer.mock(ProviderRegistry.ProviderRegistry)({
-      getProviders: Effect.succeed(input?.providers ?? []),
-    }),
+    pullRequestServiceTestLayer(input?.pullRequests),
+    layerProviderRegistry,
     Layer.succeed(
       ProjectSetupScriptRunner.ProjectSetupScriptRunner,
       input?.setupScriptRunner ?? {
@@ -918,7 +922,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             Layer.provide(
               GitWorkflowService.layer.pipe(
                 Layer.provide(Layer.succeed(GitManager.GitManager, manager)),
-                Layer.provide(Layer.mock(SharedCheckoutGuard.SharedCheckoutGuard)({})),
+                Layer.provide(SharedCheckoutGuard.layerAllowAll),
                 Layer.provide(
                   VcsDriverRegistry.layer.pipe(
                     Layer.provide(VcsProjectConfig.layer),
@@ -928,9 +932,35 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               ),
             ),
             Layer.provide(
-              Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-                shouldRunScopeWork: () => Effect.succeed(true),
-              }),
+              Layer.succeed(
+                BackgroundPolicy.BackgroundPolicy,
+                BackgroundPolicy.BackgroundPolicy.of({
+                  reportClientActivity: () => Effect.void,
+                  removeRpcClient: () => Effect.void,
+                  snapshot: Effect.succeed({
+                    hostPower: {
+                      source: "unknown" as const,
+                      idle: "unknown" as const,
+                      idleSeconds: null,
+                      locked: "unknown" as const,
+                      suspended: false,
+                      onBattery: "unknown" as const,
+                      lowPowerMode: "unknown" as const,
+                      thermalState: "unknown" as const,
+                      stale: true,
+                      updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+                    },
+                    leases: [],
+                    activeForegroundLeaseCount: 0,
+                    activeScopeKeys: [],
+                    shouldRunOpportunisticWork: false,
+                    updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+                  }),
+                  shouldRunScopeWork: () => Effect.succeed(true),
+                  shouldRunOpportunisticWork: Effect.succeed(true),
+                  shouldRunHostWork: Effect.succeed(true),
+                }),
+              ),
             ),
           ),
         );
@@ -2089,6 +2119,41 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(yield* readHead).toBe(hostHead);
       expect(yield* readHead).toBe(hostHead);
       expect(hostReads).toBe(3);
+    }),
+  );
+
+  it.effect("starts the conversation read early but answers from the read after the detail", () =>
+    Effect.gen(function* () {
+      let detailRead = false;
+      const activityCalls: Array<"before detail" | "after detail"> = [];
+      const conversation = {
+        comments: [],
+        commentCount: 0,
+        commentsTruncated: false,
+        reviewThreads: [],
+        commits: [],
+      };
+      const { manager } = yield* makeManager({
+        pullRequests: {
+          detail: () =>
+            Effect.sync(() => {
+              detailRead = true;
+              return { state: "merged" } as unknown as PullRequestDetail;
+            }),
+          // A read from before a detail refresh may be stale, so the answer must not wait on it.
+          activity: () => {
+            activityCalls.push(detailRead ? "after detail" : "before detail");
+            return detailRead ? Effect.succeed(conversation) : Effect.never;
+          },
+        },
+      });
+      const read = yield* manager.pullRequestRead({
+        cwd: "/unused",
+        reference: { projectId: ProjectId.make("project"), repository: "acme/app", number: 1 },
+        diff: undefined,
+      });
+      expect(read.activity).toBe(conversation);
+      expect(activityCalls).toEqual(["before detail", "after detail"]);
     }),
   );
 
@@ -4628,13 +4693,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(commitInstructions[1]).toContain("Local CLAUDE.md:\nMention the Claude provider.");
 
       // An instruction file a link carries onto a share is never resolved or read.
-      using _share = vi
-        .mocked(NetworkLinks.networkPathReachedBy)
-        .mockImplementation(async (_path, filePath) =>
-          filePath === "CLAUDE.md" ? "\\\\nas\\share\\CLAUDE.md" : null,
-        );
       NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello once more\n");
-      yield* runStackedAction(manager, { cwd: repoDir, action: "commit" });
+      yield* runStackedAction(manager, { cwd: repoDir, action: "commit" }).pipe(
+        Effect.provideService(NetworkLinks.NetworkPathReachedBy, async (_path, filePath) =>
+          filePath === "CLAUDE.md" ? "\\\\nas\\share\\CLAUDE.md" : null,
+        ),
+      );
       expect(commitInstructions[2]).toContain("Local AGENTS.md:\nUse imperative subjects.");
       expect(commitInstructions[2]).not.toContain("Local CLAUDE.md:");
     }),

@@ -24,7 +24,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { FolderIcon } from "~/icons";
 
 import { contextMenuSourceOf, requestContextMenuOnMenuKey } from "../../contextMenuSource";
@@ -111,6 +111,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   children,
 }: MarkdownFileLinkProps) {
   const gt = useGT();
+  const m = useMessages();
   const nativeDrag = useNativeFileDrag(environmentId, resolveDragPath);
   const metadataThreadRef = useContext(FileMetadataThreadContext);
   // Asked when the menu opens, not on render: a chat can hold many file links.
@@ -300,7 +301,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     if (!api) return;
 
     try {
-      const copyItems = markdownFileCopyMenuItems({ targetPath, workspaceRelativePath });
+      const copyItems = markdownFileCopyMenuItems({ targetPath, workspaceRelativePath }, m);
       const isDirectory = onDownload ? await isKnownDirectory() : false;
       const openInDiff = resolveOpenInDiff?.() ?? null;
       const clicked = await api.contextMenu.show(

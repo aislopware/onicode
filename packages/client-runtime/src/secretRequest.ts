@@ -9,7 +9,7 @@ export {
   formatWysiwysGrantView,
   type WysiwysGrantView,
 } from "@onicode/shared/zeroExposure";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type SecretRequestItem = Extract<
@@ -19,7 +19,7 @@ export type SecretRequestItem = Extract<
 
 export const secretRequestPrivacyLabel = (
   item: Pick<SecretRequestItem, "delivery">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) =>
   item.delivery === "file"
     ? resolve(msg("Agent access for 24h"))
@@ -31,7 +31,7 @@ export const secretRequestPrivacyLabel = (
  */
 export const secretRequestPrivacyNote = (
   item: Pick<SecretRequestItem, "delivery" | "fields">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) =>
   item.delivery === "lease"
     ? resolve(msg("Sealed in the zero-exposure broker; never visible to the agent or server"))
@@ -80,7 +80,7 @@ export interface SecretRequestInput {
 
 export function secretRequestInputs(
   item: Pick<SecretRequestItem, "label" | "placeholder" | "fields">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SecretRequestInput> {
   if (item.fields === undefined) {
     return [
@@ -266,7 +266,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
 export function secretRequestDisplay(
   item: Pick<SecretRequestItem, "secretStatus" | "delivery">,
   visibility: "local" | "inherited" | "synthetic",
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): SecretRequestDisplay {
   switch (item.secretStatus) {
     case "pending":
@@ -371,7 +371,7 @@ function answerFailureText(failure: object, resolve: M): string | undefined {
  * Only known server errors pass their message through: anything else (transport or encoding
  * failures) gets the generic copy, so the typed value can never surface in the UI.
  */
-export function secretRequestFailureMessage(failure: unknown, resolve: M = mFallback): string {
+export function secretRequestFailureMessage(failure: unknown, resolve: M = mSource): string {
   if (
     typeof failure === "object" &&
     failure !== null &&

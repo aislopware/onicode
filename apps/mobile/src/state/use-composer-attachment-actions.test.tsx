@@ -83,7 +83,7 @@ it("holds a send while a picked photo lands, and drops it when the pick fails", 
     acceptSelection();
     return { attachments: [], error: "Too large" };
   });
-  await state.actions.onPickDraftMedia({ takePhoto: vi.fn() });
+  await state.actions.onPickDraftMedia({ captureMedia: vi.fn() });
   expect(state.settled).toHaveBeenLastCalledWith(key, true);
   expect(mocks.alert).toHaveBeenCalledOnce();
 });

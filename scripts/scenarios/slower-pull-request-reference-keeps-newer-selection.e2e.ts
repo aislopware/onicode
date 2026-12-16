@@ -8,11 +8,18 @@ import {
 } from "@onicode/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
 import { run } from "./shell.ts";
-import { environmentId, makeState, runPromise, test, WEB } from "./onicode.ts";
+import {
+  environmentId,
+  makeState,
+  runPromise,
+  ScenarioHttpClientLayer,
+  test,
+  WEB,
+} from "./onicode.ts";
 
 test(
   "An earlier pull request lookup leaves the newer link selected",
@@ -43,7 +50,7 @@ test(
           Effect.flatMap(HttpClientResponse.schemaBodyJson(ProjectSnapshot)),
         );
         return projects.find((candidate) => candidate.workspaceRoot === workspace)!;
-      }).pipe(Effect.provide(FetchHttpClient.layer)),
+      }).pipe(Effect.provide(ScenarioHttpClientLayer)),
     );
     const detail = {
       provider: SourceControlProviderKind.make("github"),

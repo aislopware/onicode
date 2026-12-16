@@ -93,7 +93,11 @@ setup prints a recovery command before changing the service.
 macOS starts the service when you log in and stops it when you log out. Keep the
 Mac logged in and awake for unattended remote access. Installing over SSH while
 nobody is logged in at the Mac's screen can fail at the final start step; the
-service is still installed and will start at the next login.
+service is still installed and will start at the next login. If agents can't read
+Desktop/Documents/Downloads, grant Full Disk Access to the `onicode` path in
+`~/Library/LaunchAgents/dev.aislopware.onicode.service.plist`. That path stays the
+same across updates, so the grant carries over; a service installed by an older
+version moves to it on its next update and needs the grant once more.
 
 Windows starts the service when you log in and stops it when you sign out. It
 runs without a window as the `onicode-<domain>-<user name>` task in Task Scheduler, and Task

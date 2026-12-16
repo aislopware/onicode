@@ -41,7 +41,7 @@ export const COMMAND_CODE_SUPPORTED_RUNTIME_MODES = [
  */
 export function commandCodeSessionModeForPolicy(
   policy: Pick<
-    ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+    ProviderAdapter.ProviderAdapterRuntimePolicy,
     "runtimeMode" | "approvalPolicy" | "sandboxPolicy"
   >,
 ): "default" | "auto-accept" | "bypass" {

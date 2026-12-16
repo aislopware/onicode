@@ -120,6 +120,7 @@ import * as ProviderHostLive from "./provider/ProviderHostLive.ts";
 import * as PoolHealthTracker from "./provider/PoolHealthTracker.ts";
 import * as ProviderPoolResetSniper from "./provider/ProviderPoolResetSniper.ts";
 import * as ProviderPoolRouter from "./provider/ProviderPoolRouter.ts";
+import * as ProviderAutoUpdate from "./provider/ProviderAutoUpdate.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as AcpRegistrySupport from "@onicode/provider-acp-registry/server/AcpRegistrySupport";
@@ -1828,8 +1829,8 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerBrowserStream.routeLayer,
     PanelCdpHost.layerBackend,
     PreviewTunnel.routeLayer,
-    // One runner for the server, so installs outlive the connection that started them.
-    Ws.layer.pipe(Layer.provide(ProviderMaintenanceRunner.layer)),
+    // One runner for the server, shared with ProviderAutoUpdate so auto-updates queue behind manual ones.
+    Ws.layer,
     speechStreamRouteLayer,
     SpeechSynthesisStreams.speechSynthesisAudioRouteLayer,
   ),
@@ -1867,8 +1868,11 @@ const layerMakeRoutes = Layer.mergeAll(
       ),
     ),
   ),
+  // Shares the WebSocket's ProviderMaintenanceRunner, so its updates queue behind manual ones.
+  ProviderAutoUpdate.layer,
 )
   .pipe(
+    Layer.provide(ProviderMaintenanceRunner.layer),
     Layer.provide(
       PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
     ),

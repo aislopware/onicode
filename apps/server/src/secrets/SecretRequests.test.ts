@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -29,6 +30,76 @@ const threadId = ThreadId.make("thread-orchestrator");
 const turnItemId = TurnItemId.make("turn-item:secret-request:1");
 const projectId = ProjectId.make("project-1");
 
+const unusedEffect = Effect.die("unused in SecretRequests.test");
+const unusedMethod = () => unusedEffect;
+const unusedStream = Stream.die("unused in SecretRequests.test");
+const unusedStreamMethod = () => unusedStream;
+
+const makeThreadManagementService = (
+  overrides: Partial<ThreadManagementService.ThreadManagementService["Service"]> = {},
+): ThreadManagementService.ThreadManagementService["Service"] =>
+  ThreadManagementService.ThreadManagementService.of({
+    searchThreadStream: unusedStreamMethod,
+    searchThread: unusedMethod,
+    ensureLegacyTranscript: unusedMethod,
+    dispatch: unusedMethod,
+    getThreadHistoryPage: unusedMethod,
+    getTimelinePage: unusedMethod,
+    getMessageCount: unusedMethod,
+    getRunCount: unusedMethod,
+    getMessagesById: unusedMethod,
+    getTurnItem: unusedMethod,
+    getThreadRecords: unusedMethod,
+    getLiveThreadRecords: unusedMethod,
+    getLatestEventSequence: unusedEffect,
+    getWorkspaceMoveBlocker: unusedMethod,
+    hasUnsettledCheckpointCapture: unusedMethod,
+    hasUnreadSteer: unusedMethod,
+    awaitActiveSteerDelivery: unusedMethod,
+    getThreadProjection: unusedMethod,
+    getCheckpointContext: unusedMethod,
+    delegatedTaskAwaitsCapture: unusedMethod,
+    getThreadSnapshot: unusedMethod,
+    getThreadTranscript: unusedMethod,
+    getThreadSnapshotWindow: unusedMethod,
+    getProjectThreadRecords: unusedMethod,
+    getAgentAwarenessSnapshot: unusedMethod,
+    getShellSnapshot: unusedMethod,
+    listActiveSubagentThreadIds: unusedMethod,
+    countThreads: unusedMethod,
+    listActiveShellIndex: unusedMethod,
+    listOlderSettledThreads: unusedMethod,
+    readShellSnapshot: unusedMethod,
+    getThreadShell: unusedMethod,
+    listAppOwnedChildThreadIds: unusedMethod,
+    findAppOwnedTaskThreadId: unusedMethod,
+    getThreadLinkMetadata: unusedMethod,
+    getThreadTitles: unusedMethod,
+    listProjectThreads: unusedMethod,
+    sendToThread: unusedMethod,
+    steerQueuedRun: unusedMethod,
+    submitRunOutput: unusedMethod,
+    assertProviderInstanceEnabled: unusedMethod,
+    isProviderInstanceEnabledForProject: unusedMethod,
+    hasReceipt: unusedMethod,
+    waitForThread: unusedMethod,
+    settleAfterRun: unusedMethod,
+    settleThread: unusedMethod,
+    interruptThread: unusedMethod,
+    stopWorkflow: unusedMethod,
+    forceStopThread: unusedMethod,
+    awaitBackgroundTasks: unusedMethod,
+    stopDelegatedTasks: unusedMethod,
+    getThreadEventSequence: unusedMethod,
+    recoverDelegatedTask: unusedMethod,
+    cancelDelegatedTask: unusedMethod,
+    delegatedTaskResultPending: unusedMethod,
+    streamStoredEvents: unusedStream,
+    streamStoredEventsFrom: unusedStreamMethod,
+    streamDomainEvents: unusedStream,
+    streamDomainEventsFrom: unusedStreamMethod,
+    ...overrides,
+  });
 const withService = <A, E>(
   body: (input: {
     readonly service: SecretRequests.SecretRequests["Service"];
@@ -156,26 +227,29 @@ const withService = <A, E>(
               : Effect.sync(() => void stored.delete(name)),
         }),
       ),
-      Layer.mock(ThreadManagementService.ThreadManagementService)({
-        getThreadRecords: () => readRecords(),
-        getLiveThreadRecords: () =>
-          threadDeleted ? Effect.fail(new Error("thread deleted") as never) : readRecords(),
-        dispatch: (command) => {
-          if (command.type === "secret_request.record" && failedRecords > 0) {
-            failedRecords -= 1;
-            return Effect.fail(new Error("orchestrator unavailable") as never);
-          }
-          return Effect.sync(() => {
-            dispatched.push(command);
-            if (options.closedFirst && command.type === "secret_request.record") {
-              secretStatus = "cancelled";
-            } else if (command.type === "secret_request.record" && secretStatus === "pending") {
-              secretStatus = command.secretStatus;
+      Layer.succeed(
+        ThreadManagementService.ThreadManagementService,
+        makeThreadManagementService({
+          getThreadRecords: () => readRecords(),
+          getLiveThreadRecords: () =>
+            threadDeleted ? Effect.fail(new Error("thread deleted") as never) : readRecords(),
+          dispatch: (command) => {
+            if (command.type === "secret_request.record" && failedRecords > 0) {
+              failedRecords -= 1;
+              return Effect.fail(new Error("orchestrator unavailable") as never);
             }
-            return {} as never;
-          });
-        },
-      }),
+            return Effect.sync(() => {
+              dispatched.push(command);
+              if (options.closedFirst && command.type === "secret_request.record") {
+                secretStatus = "cancelled";
+              } else if (command.type === "secret_request.record" && secretStatus === "pending") {
+                secretStatus = command.secretStatus;
+              }
+              return {} as never;
+            });
+          },
+        }),
+      ),
     );
     const layerDependencies = Layer.mergeAll(
       baseLayer,

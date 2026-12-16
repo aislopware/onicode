@@ -483,6 +483,10 @@ const themeSetCommand = Command.make("set", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workingDirectory = yield* HostProcess.WorkingDirectory;
+      const resolveFromCwd = (filePath: string) =>
+        path.isAbsolute(filePath) ? filePath : path.resolve(workingDirectory, filePath);
       let target = yield* expandHomePath(flags.theme.trim());
       if (target.length === 0) {
         return yield* new ThemeTargetMissingError();
@@ -503,8 +507,12 @@ const themeSetCommand = Command.make("set", {
           (yield* HostProcess.Platform) === "win32" && !expanded.startsWith("\\\\?\\")
             ? expanded.replace(/ +$/, "")
             : expanded;
-        const info = yield* fs.stat(asTyped).pipe(Effect.option);
-        if (Option.isSome(info) && info.value.type === "File") target = asTyped;
+        const resolvedAsTyped = resolveFromCwd(asTyped);
+        const info = yield* fs.stat(resolvedAsTyped).pipe(Effect.option);
+        target =
+          Option.isSome(info) && info.value.type === "File"
+            ? resolvedAsTyped
+            : resolveFromCwd(target);
       }
       const targetIsFile =
         looksLikePath && (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => false)));

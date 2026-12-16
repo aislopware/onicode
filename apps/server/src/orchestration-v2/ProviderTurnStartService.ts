@@ -55,7 +55,7 @@ import * as ServerConfig from "../config.ts";
 import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
-} from "./Adapters/ClaudeAdapterV2.ts";
+} from "./Adapters/ClaudeAdapter.ts";
 import { withTurnStartLease, withTurnStartReservation } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -744,15 +744,15 @@ export const layer: Layer.Layer<
     };
 
     const makeDeliverySession = (
-      session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+      session: ProviderAdapter.ProviderAdapterSessionRuntime,
       startWithHandoffs: (
-        input: Parameters<ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]>[0],
+        input: Parameters<ProviderAdapter.ProviderAdapterSessionRuntime["startTurn"]>[0],
         compact?: boolean,
-      ) => ReturnType<ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]>,
+      ) => ReturnType<ProviderAdapter.ProviderAdapterSessionRuntime["startTurn"]>,
     ) => {
       let deliver: typeof startWithHandoffs | undefined = startWithHandoffs;
       const start = (
-        input: Parameters<ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]>[0],
+        input: Parameters<ProviderAdapter.ProviderAdapterSessionRuntime["startTurn"]>[0],
         compact = false,
       ) =>
         Effect.suspend(() => {
@@ -773,7 +773,7 @@ export const layer: Layer.Layer<
         ...(session.resumeTurn === undefined
           ? {}
           : {
-              resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
+              resumeTurn: (input: ProviderAdapter.ProviderAdapterResumeTurnInput) =>
                 start(ProviderAdapter.resumeTurnInput(input)),
             }),
         ...(session.compactThread === undefined
@@ -902,10 +902,10 @@ export const layer: Layer.Layer<
     )(function* (input: {
       readonly compaction: PreparedBackgroundCompaction;
       readonly applyPreparedCompaction: NonNullable<
-        ProviderAdapter.ProviderAdapterV2SessionRuntime["applyPreparedCompaction"]
+        ProviderAdapter.ProviderAdapterSessionRuntime["applyPreparedCompaction"]
       >;
-      readonly onCommitted?: ProviderAdapter.ProviderAdapterV2SessionRuntime["onPreparedCompactionCommitted"];
-      readonly discard: ProviderAdapter.ProviderAdapterV2SessionRuntime["discardPreparedCompaction"];
+      readonly onCommitted?: ProviderAdapter.ProviderAdapterSessionRuntime["onPreparedCompactionCommitted"];
+      readonly discard: ProviderAdapter.ProviderAdapterSessionRuntime["discardPreparedCompaction"];
       readonly threadTitle?: string | undefined;
       readonly sessionThreshold: number | undefined;
       readonly message: "compaction" | "other_slash" | "normal";
@@ -1964,7 +1964,7 @@ export const layer: Layer.Layer<
         }
       }
       const loadFromProvider = Effect.fn("ProviderTurnStartService.loadFromProvider")(function* (
-        load: Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterV2Error>,
+        load: Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterError>,
       ) {
         const loaded = yield* Effect.result(load);
         if (loaded._tag === "Success") return loaded.success;
@@ -2120,7 +2120,7 @@ export const layer: Layer.Layer<
         );
         stoppedTasks = pendingStoppedDelegatedTasks({ ...history, subagents });
       }
-      const restartNote = [
+      const turnContext = [
         previousTurnInterruptedOnFailure({
           run,
           runs: projection.runs,
@@ -2399,7 +2399,7 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+              userText: turnContext === "" ? userText : `${turnContext}\n\n${userText}`,
               attachments: promptAttachments,
               providerThread:
                 usageEstimated && usage != null
@@ -3594,7 +3594,7 @@ export const layer: Layer.Layer<
               ? {}
               : {
                   // A refused injection wrote nothing, so the history goes inline like unsupported.
-                  inject: (history: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
+                  inject: (history: ProviderAdapter.ProviderAdapterHistoricalContext) =>
                     session.injectHistory!({
                       providerThread: targetThread,
                       ...history,
@@ -3655,7 +3655,7 @@ export const layer: Layer.Layer<
             turnInput.resume === true &&
             delivery.context === "" &&
             sideChatContext === "" &&
-            restartNote === "" &&
+            turnContext === "" &&
             missedAttachments.length === 0;
           const inheritedInstructions =
             forkInheritedInstructions !== undefined &&
@@ -3689,7 +3689,7 @@ export const layer: Layer.Layer<
                   );
           const instructionsPlan = instructionsDelivery?.plan ?? { type: "none" as const };
           const instructionsBlock = instructionsPlan.type === "send" ? instructionsPlan.block : "";
-          const context = [instructionsBlock, delivery.context, sideChatContext, restartNote]
+          const context = [instructionsBlock, delivery.context, sideChatContext, turnContext]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3827,8 +3827,8 @@ export const layer: Layer.Layer<
         "ProviderTurnStartService.recoverLostNativeSession",
       )(
         function* (
-          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
-          error: ProviderAdapter.ProviderAdapterV2Error,
+          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+          error: ProviderAdapter.ProviderAdapterError,
         ) {
           if (
             resumeFellBack ||
@@ -3983,7 +3983,7 @@ export const layer: Layer.Layer<
         retryHandoff.handoffs.length === 0 &&
         retryHandoff.attachments.length === 0 &&
         sideChatHandoff === undefined &&
-        restartNote === "" &&
+        turnContext === "" &&
         !noteContinuation &&
         !instructionsTurn.mayDeliver
           ? session

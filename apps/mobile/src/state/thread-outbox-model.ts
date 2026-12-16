@@ -1,6 +1,5 @@
 import { isTransportConnectionErrorMessage } from "@onicode/client-runtime/errors";
-import { msg } from "gt-react-native";
-import { m, type MessageResolver } from "../i18n/messages";
+import { type M, msg } from "gt-react-native";
 import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
@@ -242,17 +241,14 @@ export type ThreadOutboxDispatchStep =
   | { readonly step: "wait" }
   | { readonly step: "remove" }
   | { readonly step: "retry" }
-  | { readonly step: "restore"; readonly reason: string }
+  | { readonly step: "restore"; readonly reason: (m: M) => string }
   | { readonly step: "send" };
 
-export function resolveThreadOutboxDispatchStep(
-  input: {
-    readonly deliveryAction: ThreadOutboxDeliveryAction;
-    readonly fileAttachments: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
-    readonly serverConfig: { readonly maxFileUploadBytes: number | undefined } | null;
-  },
-  resolve: MessageResolver = m,
-): ThreadOutboxDispatchStep {
+export function resolveThreadOutboxDispatchStep(input: {
+  readonly deliveryAction: ThreadOutboxDeliveryAction;
+  readonly fileAttachments: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
+  readonly serverConfig: { readonly maxFileUploadBytes: number | undefined } | null;
+}): ThreadOutboxDispatchStep {
   if (input.deliveryAction !== "send") {
     return { step: input.deliveryAction };
   }
@@ -266,7 +262,7 @@ export function resolveThreadOutboxDispatchStep(
   if (maxBytes === undefined) {
     return {
       step: "restore",
-      reason: resolve(msg("This server does not support file attachments.")),
+      reason: (m) => m(msg("This server does not support file attachments.")),
     };
   }
   const effectiveMaxBytes = clampFileAttachmentUploadBytes(maxBytes);
@@ -276,7 +272,7 @@ export function resolveThreadOutboxDispatchStep(
   return oversized
     ? {
         step: "restore",
-        reason: fileAttachmentTooLargeMessage(oversized.name, effectiveMaxBytes, resolve),
+        reason: (m) => fileAttachmentTooLargeMessage(oversized.name, effectiveMaxBytes, m),
       }
     : { step: "send" };
 }

@@ -619,6 +619,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       : {}),
   });
   const currentSettingsRef = yield* Ref.make<ServerSettings>(initialSettings);
+  const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
   const writeSemaphore = yield* Semaphore.make(1);
   const hookDispatcher = yield* makeMutationHookDispatcher;
   const registerMutationHook = hookDispatcher.registerMutationHook;
@@ -659,6 +660,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
                 origin: effectiveOrigin,
                 changedTopLevelKeys: keys,
               });
+              yield* PubSub.publish(changesPubSub, resolvedValue);
               return resolvedValue;
             }),
           );
@@ -759,8 +761,14 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
     registerMutationHook,
-    streamChanges: Stream.empty,
-    subscribeChanges: Effect.succeed(Stream.empty),
+    get streamChanges() {
+      return Stream.fromPubSub(changesPubSub);
+    },
+    get subscribeChanges() {
+      return PubSub.subscribe(changesPubSub).pipe(
+        Effect.map((subscription) => Stream.fromSubscription(subscription)),
+      );
+    },
   } satisfies ServerSettingsService["Service"];
 });
 

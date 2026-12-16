@@ -12,8 +12,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import { T, useGT, Var } from "gt-react";
-import { m } from "~/i18n/messages";
+import { T, useGT, Var, useMessages } from "gt-react";
 import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "~/icons";
 import { type MouseEvent, useState } from "react";
 
@@ -58,6 +57,7 @@ export function ThreadServersPanel(props: ThreadServersPanelProps) {
 }
 
 function ThreadServersList(props: ThreadServersPanelProps) {
+  const m = useMessages();
   const gt = useGT();
   const servers = useThreadDiscoveredPorts(props);
   const canOpen = useEnvironmentScope(props.environmentId, AuthPreviewOperateScope);
@@ -111,7 +111,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
       event.preventDefault();
       // A server the system browser reaches directly still opens when the forward fails.
       const url = forwarding
-        ? await forwardPort(props.environmentId, server.port).then(
+        ? await forwardPort(props.environmentId, server.port, m).then(
             (forward) => forwardedUrl(forward, server.url),
             (error: unknown) => {
               if (directUrl === null) {
@@ -154,7 +154,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
     await (
       forwarded
         ? stopPortForward(props.environmentId, server.port)
-        : forwardPort(props.environmentId, server.port)
+        : forwardPort(props.environmentId, server.port, m)
     ).catch((error: unknown) =>
       reportFailure(gt`Could not forward port ${{ port: server.port }}`, error),
     );

@@ -66,6 +66,13 @@ You can also send `/compact` in an existing conversation. Claude Code also
 compacts automatically. To see what fills the context window, see
 [Context, MCP servers and Claude Code settings](#context-mcp-servers-and-claude-code-settings).
 
+**Background compaction** in **Settings > Labs** lets Onicode prepare a summary
+on a copy of the conversation. Each summary
+[counts toward Claude usage](https://code.claude.com/docs/en/settings-reference#precomputecompactionenabled),
+even if you never use it. Set `"precomputeCompactionEnabled": false` in Claude's
+settings to skip background summaries while keeping automatic and manual
+compaction.
+
 When you return to a large thread after Claude's prompt cache expires, a
 **Compact** chip with the thread's token count shows
 next to the send button. While it is on, Enter summarizes the history first, then

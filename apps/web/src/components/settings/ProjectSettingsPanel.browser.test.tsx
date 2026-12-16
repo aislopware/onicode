@@ -23,7 +23,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
-import { getTranslationsSnapshot, GTProvider } from "gt-react";
+import { setLocale } from "gt-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -143,7 +143,6 @@ import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { draftFanoutSelectionsAtom } from "../chat/draftFanoutSelections";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
-import { initializeI18n } from "../../i18n/initializeI18n";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
 import { SettingsScopeProvider } from "./SettingsScopeContext";
@@ -615,27 +614,15 @@ describe("project settings scope", () => {
       return groups.map((group) => <p key={group.projectKey}>{group.displayName}</p>);
     }
 
-    initializeI18n();
-    using _locale = {
-      [Symbol.dispose]() {
-        initializeI18n();
-      },
+    await setLocale("en");
+    await using _locale = {
+      [Symbol.asyncDispose]: () => setLocale("en"),
     };
     const labels = <SettingsGroupLabels />;
-    await using screen = await render(
-      <GTProvider locale="en" translations={{}}>
-        {labels}
-      </GTProvider>,
-      { locale: false },
-    );
+    await using _screen = await render(labels);
     await expect.element(page.getByText("No project")).toBeVisible();
 
-    const deTranslations = await getTranslationsSnapshot("de");
-    await screen.rerender(
-      <GTProvider locale="de" translations={deTranslations}>
-        {labels}
-      </GTProvider>,
-    );
+    await act(() => setLocale("de"));
 
     await expect.element(page.getByText("Kein Projekt")).toBeVisible();
   });

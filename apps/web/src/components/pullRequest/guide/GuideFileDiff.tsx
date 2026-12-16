@@ -6,6 +6,7 @@ import {
   type SelectedLineRange,
 } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
+import { useMessages } from "gt-react";
 import { useState } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
@@ -93,9 +94,10 @@ export function GuideFileDiff({
       range !== null &&
       resolveDiffReviewAnchor(file, range, commenting.rangeComments) === null
     ) {
-      explainUnanchoredReviewSelection();
+      explainUnanchoredReviewSelection(m);
     }
   };
+  const m = useMessages();
   const interactive = commenting !== null && draft === null;
 
   const options = {

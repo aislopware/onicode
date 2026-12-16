@@ -4,7 +4,6 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentThemeFile,
   type ServerSettings,
-  ServerSettingsError,
   type ServerSettingsPatch,
 } from "@onicode/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -20,46 +19,37 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
+import { DirectoryWatchBackend } from "./watchDirectoryReplacements.ts";
 import { DEFAULT_STORED_SIDEBAR_ROW_LAYOUT } from "@onicode/shared/sidebarRowLayout";
 import { symlinksSupported } from "@onicode/shared/testing/symlinks";
 
-// Roots registered here silence native parent watches so poll tests do not rely on OS watch misses.
-const silentNodeWatchRoots = vi.hoisted(() => new Map<string, (watchedDir: string) => void>());
-vi.mock("node:fs", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:fs")>();
+const silentWatchBackendUnder = (
+  root: string,
+  onWatch: (watchedDir: string) => void = () => {},
+) => {
+  const defaultBackend = DirectoryWatchBackend.defaultValue();
   return {
-    ...actual,
-    watch: (...args: Parameters<typeof actual.watch>) => {
-      const target = String(args[0]);
-      for (const [root, onWatch] of silentNodeWatchRoots) {
-        if (target === root || target.startsWith(`${root}/`) || target.startsWith(`${root}\\`)) {
-          onWatch(target);
-          return {
-            on: () => undefined,
-            close: () => undefined,
-          } as unknown as ReturnType<typeof actual.watch>;
-        }
+    ...defaultBackend,
+    watch: (directory: string, listener: (event: string, filename: string | null) => void) => {
+      if (
+        directory === root ||
+        directory.startsWith(`${root}/`) ||
+        directory.startsWith(`${root}\\`)
+      ) {
+        onWatch(directory);
+        return {
+          on: () => undefined,
+          close: () => undefined,
+        };
       }
-      return actual.watch(...args);
+      return defaultBackend.watch(directory, listener);
     },
   };
-});
-
-const silenceNodeWatchesUnder = (root: string, onWatch: (watchedDir: string) => void = () => {}) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      silentNodeWatchRoots.set(root, onWatch);
-    }),
-    () =>
-      Effect.sync(() => {
-        silentNodeWatchRoots.delete(root);
-      }),
-  );
+};
 
 const encodeThemeFile = Schema.encodeSync(Schema.fromJsonString(EnvironmentThemeFile));
 /** Writes non-ASCII characters as `\uXXXX` escapes, as encoders such as Python's json.dumps do. */
@@ -78,9 +68,6 @@ const SHARED_THEME: EnvironmentThemeFile = {
   colors: { canvas: "#eff1f5", accent: "#1e66f5" },
 };
 
-/** The settings mock refuses to make this theme the default, as a managed policy can. */
-const REFUSED_THEME_ID = "refused";
-
 const withEnvironmentThemes = <A, E>(
   seeds: Readonly<Record<string, string>>,
   body: Effect.Effect<
@@ -97,6 +84,7 @@ const withEnvironmentThemes = <A, E>(
     selected?: Array<{ readonly theme?: string; readonly appearance?: string }>;
     patches?: Array<ServerSettingsPatch>;
     settings?: ServerSettings;
+    onSilentWatch?: (watchedDir: string, themesDir: string) => void;
     wrapFileSystem?: (fs: FileSystem.FileSystem, themesDir: string) => FileSystem.FileSystem;
     prepareDir?: (
       themesDir: string,
@@ -118,39 +106,58 @@ const withEnvironmentThemes = <A, E>(
       yield* options.prepareDir(themesDir, fs, baseDir);
     }
 
-    return yield* body.pipe(
-      Effect.provide(
-        EnvironmentTheme.layer.pipe(
-          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
-          Layer.provideMerge(
-            Layer.mock(ServerSettingsService)({
-              getSettings: Effect.succeed(options.settings ?? DEFAULT_SERVER_SETTINGS),
-              updateSettings: (patch) =>
-                patch.defaultTheme === REFUSED_THEME_ID
-                  ? Effect.fail(
-                      new ServerSettingsError({
-                        settingsPath: "settings.json",
-                        operation: "write-managed-setting",
+    const baseSettingsLayer = ServerSettingsService.layerTest(options.settings);
+    const layerSettings =
+      options.selected === undefined && options.patches === undefined
+        ? baseSettingsLayer
+        : Layer.effect(
+            ServerSettingsService,
+            Effect.map(ServerSettingsService, (settings) =>
+              ServerSettingsService.of({
+                ...settings,
+                updateSettings: (patch) =>
+                  settings.updateSettings(patch).pipe(
+                    Effect.tap(() =>
+                      Effect.sync(() => {
+                        options.patches?.push(patch);
+                        options.selected?.push({
+                          ...(patch.defaultTheme === undefined
+                            ? {}
+                            : { theme: patch.defaultTheme }),
+                          ...(patch.defaultAppearance === undefined
+                            ? {}
+                            : { appearance: patch.defaultAppearance }),
+                        });
                       }),
-                    )
-                  : Effect.sync(() => {
-                      options.patches?.push(patch);
-                      options.selected?.push({
-                        ...(patch.defaultTheme === undefined ? {} : { theme: patch.defaultTheme }),
-                        ...(patch.defaultAppearance === undefined
-                          ? {}
-                          : { appearance: patch.defaultAppearance }),
-                      });
-                      return DEFAULT_SERVER_SETTINGS;
-                    }),
-            }),
-          ),
-          Layer.provide(
-            Layer.succeed(FileSystem.FileSystem, options.wrapFileSystem?.(fs, themesDir) ?? fs),
-          ),
-        ),
+                    ),
+                  ),
+              }),
+            ),
+          ).pipe(Layer.provide(baseSettingsLayer));
+
+    const layerThemes = EnvironmentTheme.layer.pipe(
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
+      Layer.provideMerge(layerSettings),
+      Layer.provide(
+        Layer.succeed(FileSystem.FileSystem, options.wrapFileSystem?.(fs, themesDir) ?? fs),
       ),
     );
+
+    const providedThemes =
+      options.onSilentWatch === undefined
+        ? layerThemes
+        : layerThemes.pipe(
+            Layer.provide(
+              Layer.succeed(
+                DirectoryWatchBackend,
+                silentWatchBackendUnder(baseDir, (watchedDir) => {
+                  options.onSilentWatch?.(watchedDir, themesDir);
+                }),
+              ),
+            ),
+          );
+
+    return yield* body.pipe(Effect.provide(providedThemes));
   }).pipe(Effect.provide(NodeServices.layer));
 
 const currentThemes = Effect.gen(function* () {
@@ -412,12 +419,14 @@ describe("environment theme", () => {
             assert.equal(yield* Queue.size(directoryReads), 0);
           }),
           {
+            onSilentWatch: (watchedDir, themesDir) => {
+              if (watchedDir === themesDir.slice(0, themesDir.lastIndexOf("/"))) {
+                parentWatchArms += 1;
+              }
+            },
             prepareDir: (themesDir, fs, baseDir) =>
               Effect.gen(function* () {
                 const path = yield* Path.Path;
-                yield* silenceNodeWatchesUnder(baseDir, (watchedDir) => {
-                  if (watchedDir === path.dirname(themesDir)) parentWatchArms += 1;
-                });
                 yield* fs.remove(themesDir, { recursive: true });
                 yield* fs.symlink(path.join(baseDir, "missing-target"), themesDir);
               }),
@@ -502,12 +511,14 @@ describe("environment theme", () => {
             assert.deepEqual(yield* service.current, []);
           }),
           {
+            onSilentWatch: (watchedDir, themesDir) => {
+              if (watchedDir === themesDir.slice(0, themesDir.lastIndexOf("/"))) {
+                parentWatchArms += 1;
+              }
+            },
             prepareDir: (themesDir, fs, baseDir) =>
               Effect.gen(function* () {
                 const path = yield* Path.Path;
-                yield* silenceNodeWatchesUnder(baseDir, (watchedDir) => {
-                  if (watchedDir === path.dirname(themesDir)) parentWatchArms += 1;
-                });
                 fixture = path.join(baseDir, "fixture");
                 target = path.join(fixture, "active", "themes");
                 replacement = path.join(fixture, "replacement");

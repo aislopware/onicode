@@ -8,11 +8,11 @@ import type {
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import type { ThreadStructureRuntime } from "@onicode/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { type M, mSource, msg } from "gt-react";
 import { refSearchMatches, sanitizeNewRefName } from "@onicode/shared/git";
 import { workspaceRelativeFilePath } from "@onicode/shared/path";
 import { toSortableTimestamp } from "@onicode/client-runtime/state/thread-sort";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { deriveCanInterruptRunningThread } from "../session-logic";
 export { deriveLocalBranchNameFromRemoteRef, sanitizeNewRefName } from "@onicode/shared/git";
 
@@ -30,7 +30,7 @@ export function hasBranchNamed(refs: ReadonlyArray<VcsRef>, name: string): boole
   return refs.some((ref) => ref.name.toLowerCase() === lowered);
 }
 
-export function toBranchActionErrorMessage(error: unknown): string {
+export function toBranchActionErrorMessage(error: unknown, m: M): string {
   return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
 }
 
@@ -64,7 +64,7 @@ export function resolveEnvironmentOptionLabel(
     runtimeLabel?: string | null;
     savedLabel?: string | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const runtimeLabel = normalizeDisplayLabel(input.runtimeLabel);
   const savedLabel = normalizeDisplayLabel(input.savedLabel);
@@ -126,7 +126,7 @@ export function resolveContextStripLabelsCompact(input: {
     : input.neededWidth > input.availableWidth;
 }
 
-export function resolveEnvModeLabel(mode: EnvMode, resolve: MessageResolver = m): string {
+export function resolveEnvModeLabel(mode: EnvMode, resolve: MessageResolver = mSource): string {
   return mode === "worktree" ? resolve(msg("New worktree")) : resolve(msg("Current checkout"));
 }
 
@@ -138,7 +138,7 @@ export const WORKTREE_SUBMODULES_LABELS: Record<WorktreeSubmodules, string> = {
 
 export function resolveCurrentWorkspaceLabel(
   activeWorktreePath: string | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return activeWorktreePath
     ? resolve(msg("Current worktree"))
@@ -148,7 +148,7 @@ export function resolveCurrentWorkspaceLabel(
 export function resolveLockedWorkspaceLabel(
   activeWorktreePath: string | null,
   effectiveEnvMode: EnvMode,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (activeWorktreePath)
     return activeWorktreePath.split(/[\\/]/).findLast(Boolean) ?? resolve(msg("Worktree"));
@@ -197,7 +197,7 @@ export function resolvePreviousWorktreeSeed(input: {
 
 export function resolvePreviousWorktreeLabel(
   seed: PreviousWorktreeSeed,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   return seed.branch
     ? resolve(msg`Previous worktree (${{ branch: seed.branch }})`)
@@ -308,7 +308,7 @@ export function resolveBranchTriggerLabel(
     resolvedActiveBranchIsRemote: boolean | null;
     startFromOrigin: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const {
     activeWorktreePath,

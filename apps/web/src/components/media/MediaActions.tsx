@@ -21,7 +21,7 @@ import {
   type ContextMenuSource,
 } from "@onicode/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react";
+import { getMessages, useMessages, msg } from "gt-react";
 import { useRef, useState, type ReactElement } from "react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -30,7 +30,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { assetEnvironment } from "../../state/assets";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession, readPreparedConnection } from "../../state/session";
-import { m } from "../../i18n/messages";
+
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -74,6 +74,7 @@ async function runWithProgressToast(
     toastManager.close(progressToast);
     return;
   }
+  const m = await getMessages();
   toastManager.update(
     progressToast,
     stackedThreadToast({
@@ -87,8 +88,8 @@ async function runWithProgressToast(
 }
 
 export function useMediaActions(source: MediaActionSource) {
+  const m = useMessages();
   const savesInFlight = useRef(new Set<string>());
-
   const hostEnvironmentId =
     source.asset &&
     (source.asset.resource._tag === "workspace-file" ||
@@ -202,6 +203,7 @@ export function MediaActionsMenu({
   children,
   showTooltip = true,
 }: MediaActionsProps & { actions: ReturnType<typeof useMediaActions> }) {
+  const m = useMessages();
   const { saveWithToasts, canSave, copyImage, canReadMedia, assertCanReadMedia } = actions;
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const menuOpen = useRef(false);

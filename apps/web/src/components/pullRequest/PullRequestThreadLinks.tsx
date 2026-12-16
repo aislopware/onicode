@@ -6,10 +6,9 @@ import { visibleLinkedThreads } from "@onicode/client-runtime/state/threads";
 import { settlePromise, squashAtomCommandFailure } from "@onicode/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestRef, ScopedThreadRef, ThreadId } from "@onicode/contracts";
 import { MessageSquareIcon } from "~/icons";
-import { Select, msg, T, useGT, select, plural, part } from "gt-react";
+import { useMessages, Select, msg, T, useGT, select, plural, part } from "gt-react";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
 import { threadPullRequestLinkMode } from "@onicode/client-runtime/thread-pull-request-compatibility";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 
@@ -62,6 +61,7 @@ function EnabledPullRequestThreadLinks({
   display,
   onPickerOpenChange,
 }: PullRequestThreadLinksProps) {
+  const m = useMessages();
   const parsedUrl = sourceControlClients.parseChangeRequestUrl(url);
   const parsed = parsedUrl?.link ?? null;
   const term = changeRequestTermKind(

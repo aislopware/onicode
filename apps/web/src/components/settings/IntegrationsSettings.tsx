@@ -44,8 +44,8 @@ import { PREVIEW_VIEWPORT_PRESETS } from "@onicode/shared/previewViewport";
 import { MoreVerticalIcon as MoreVertical, PlusIcon, ScreenRotationIcon } from "~/icons";
 import * as Schema from "effect/Schema";
 import { useRef, useState } from "react";
-import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
-import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
+import { getMessages, msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { type MessageResolver } from "../../i18n/messages";
 
 import { previewTunnelLoopbackAtom } from "~/browser/previewWebviewConfigState";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -145,7 +145,7 @@ export async function clearBrowserProfileData(
   const desktopEnvironmentIds = bridge === null ? [] : environmentIds;
   const serverEnvironmentIds = server?.environmentIds ?? [];
   if (desktopEnvironmentIds.length === 0 && serverEnvironmentIds.length === 0) {
-    throw new Error(resolveNow(msg("Browser profile data is not available to clear.")));
+    throw new Error((await getMessages())(msg("Browser profile data is not available to clear.")));
   }
   await Promise.all([
     ...desktopEnvironmentIds.flatMap((environmentId) => [
@@ -933,6 +933,7 @@ function DeviceIntegrationControls({
     }
   };
 
+  const messages = useMessages();
   const [updateError, setUpdateError] = useState<{ tool: "hub" | "agent"; message: string } | null>(
     null,
   );
@@ -954,7 +955,10 @@ function DeviceIntegrationControls({
                 void list({ environmentId, input: { updateTool: tool } })
                   .then((result) => {
                     if (result._tag === "Failure")
-                      setUpdateError({ tool, message: formatEnvironmentQueryError(result.cause) });
+                      setUpdateError({
+                        tool,
+                        message: formatEnvironmentQueryError(result.cause, messages),
+                      });
                   })
                   .finally(() => setPending(null));
               }}
@@ -1406,11 +1410,14 @@ function BrowserProfilesSetting() {
                         setImportSession({
                           source,
                           environmentId: primaryEnvironment.environmentId,
-                          environmentName: resolveEnvironmentOptionLabel({
-                            isPrimary: true,
-                            environmentId: primaryEnvironment.environmentId,
-                            runtimeLabel: primaryEnvironment.label,
-                          }),
+                          environmentName: resolveEnvironmentOptionLabel(
+                            {
+                              isPrimary: true,
+                              environmentId: primaryEnvironment.environmentId,
+                              runtimeLabel: primaryEnvironment.label,
+                            },
+                            messages,
+                          ),
                         });
                       }}
                     >

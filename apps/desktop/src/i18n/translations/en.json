@@ -8,18 +8,6 @@
   "0d4569fb5cff90e0": "Checking for a newer version…",
   "be924a534cb8ecc5": ["Version ", ["version"], " is available. It can contain a fix."],
   "72dea87608e4858d": ["Update to ", ["version"]],
-  "970177486355d2bb": [
-    "Downloading ",
-    ["version"],
-    ". Onicode restarts when the download is done."
-  ],
-  "f3d14c5d0a733228": [
-    "Downloading ",
-    ["version"],
-    " (",
-    ["percent"],
-    "%). Onicode restarts when the download is done."
-  ],
   "542df728e6d87def": "Check the releases page for updates.",
   "c53bda742e62e95f": "Open releases",
   "c81302b093142747": "Your organization's managed policy stopped Onicode from starting. Send the details below to your IT administrator.",
@@ -126,6 +114,8 @@
   "f761e2921bd88c18": "Onicode restarts to install it. Your threads and drafts are saved.",
   "2a756fa33474e953": "Restart",
   "e821adbeb7085e2f": "Later",
+  "048f1619c9b7a71d": "Update failed",
+  "e6a21f05761b4e50": "Could not install the update.",
   "ff98238d55935e08": "Update check failed",
   "fd5639b545281ae6": "Could not check for updates.",
   "1f5f812f6dfbddce": "An unknown error occurred. Please try again later.",
@@ -201,5 +191,7 @@
   "c38ec1ad5100c82e": "Manual update required",
   "48a865d025f0e2fe": ["Onicode ", ["version"], " is available."],
   "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
-  "9836bb67559ddebc": "Open downloads"
+  "9836bb67559ddebc": "Open downloads",
+  "6c20f0e321c37953": ["Downloading ", ["version"], "."],
+  "c94fd55a1205c79a": ["Downloading ", ["version"], " (", ["percent"], "%)."]
 }

@@ -4494,9 +4494,6 @@
     ["host"],
     ", innej maszyny. Dodaj go jako osobne środowisko."
   ],
-  "57e42a09e697fb79": "Cel kuponu sesji nie odpowiada wybranej maszynie.",
-  "ccc8d63bfe9f3c9f": "Nie rozgłoszono żadnego osiągalnego adresu maszyny dla tego węzła.",
-  "d3c89a8dcf1dcc44": "Nie udało się połączyć z tą maszyną pod żadnym z rozgłoszonych adresów.",
   "9e0bfb0117e752dd": "URL środowiska jest nieprawidłowy.",
   "78b74c9039fcde9a": "Edytować można tylko środowiska z zapisanym bearer.",
   "3aebd53b885b54da": "Zapisane poświadczenie bearer jest niedostępne.",
@@ -10177,14 +10174,6 @@
     },
     " aby dodać jedno."
   ],
-  "518fed34a48338a0": ["Wprowadź kod parowania z ", ["machine"], ", aby zakończyć łączenie."],
-  "582eb6781e6e2098": [
-    "Nie udało się połączyć automatycznie. Wprowadź kod parowania dla ",
-    ["machine"],
-    "."
-  ],
-  "54696ff0d5fe1b8e": "Połącz",
-  "75ddfd38aa20373e": "Maszyny w Twoim profilu synchronizacji",
   "b745d481a18e6108": "Wyłączone",
   "c0c0088eed04bdaa": "Zachowuj żądania kontroli wersji na tym środowisku.",
   "66767f7dc1521327": "Czytaj PR-y",
@@ -13545,9 +13534,6 @@
   "e36ec1053d6d6d48": "Steruj",
   "4f45df35356752d3": "Twoja wiadomość dociera do agenta od razu, zmieniając to, nad czym pracuje.",
   "c6b68b5251170cac": "Gdy agent działa",
-  "3b2d9ef9d4799c03": "Otwieranie wątków",
-  "025dcc42eb22e58a": "Otwieraj wątki od ostatniej wiadomości",
-  "a4b4399b75cd2179": "Pokazuje Twoją ostatnią wiadomość u góry, a odpowiedź pod nią, zamiast przewijać na koniec.",
   "509a461bc24d0107": "Załączniki",
   "291741e84bb0c0fd": "Zmieniaj rozmiar załączonych obrazów",
   "602d54948e55dfc7": "Skaluj załączone obrazy do maksymalnie 2000px na dłuższym boku. Wyłącz, aby zachować oryginalne wymiary do 10 MB; niektórzy dostawcy odrzucają zbyt duże obrazy w długich wątkach.",
@@ -13577,8 +13563,6 @@
   "861572fa2b432c5a": "Spróbuj ponownie wczytać instrukcje i udostępnić je jeszcze raz.",
   "1c0c94b39d9fd27c": "Zapisano udostępnione instrukcje",
   "ce0d7b47f8e060a4": "Przeniesiono sekcje do Wszystkie moje maszyny, ale nie udało się przyciąć Ta maszyna. Wczytaj ponownie i ręcznie usuń duplikaty.",
-  "ac565f7755ebd323": "Nie można załadować lokalnych instrukcji innych maszyn.",
-  "8785e963cd335c18": "Spróbuj ponownie po ponownym załadowaniu.",
   "a90c78326de4d220": "To repozytorium, wszystkie komputery",
   "43bf2eed1c7a7a8e": ["Synchronizowane między powiązanymi checkoutami ", ["repo"]],
   "74a9817e4c37c3ff": "Synchronizowane między wszystkimi powiązanymi checkoutami tego repozytorium",
@@ -13586,11 +13570,6 @@
   "a08f0c505329b6d9": "Wszystkie moje komputery",
   "6022b9ce96d36cf3": "Synchronizowane w całym profilu",
   "67629e33f06f3e5c": ["Ten komputer (", ["environment"], ")"],
-  "e3be2df53ff75347": "Lokalne instrukcje innych maszyn",
-  "846e64ce0158043e": "Ukryj kontekst maszyn",
-  "d44c6b0b80e1eac0": "Pokaż kontekst maszyn",
-  "7b05ebf223e48427": "Załaduj",
-  "6b95f0e3c0159cd8": "Przenieś do Wszystkie moje maszyny",
   "862027d9c87bd114": ["Łączne instrukcje: ", ["size"]],
   "7db859decf5a9d18": [
     "Łączne instrukcje przekraczają ",
@@ -13623,10 +13602,6 @@
   "8cf90b51307f78af": ["Przenieś ", ["count"], " do Wszystkie moje maszyny"],
   "a33569084da21b6f": "Agenci otrzymują te instrukcje na początku rozmowy. Współdzielone instrukcje profilu i repozytorium łączą się z lokalnymi instrukcjami tego komputera.",
   "2836ae8c45902bde": "To połączenie nie może zmieniać instrukcji w tym środowisku.",
-  "0014ce0aaf1bd68a": "Tylko do odczytu",
-  "8157842744376fb1": "Ładowanie instrukcji maszyn…",
-  "485df6cf1e36df2a": "Żadne inne maszyny nie opublikowały jeszcze lokalnych instrukcji.",
-  "a8279b2db73d00c9": "Brak lokalnych instrukcji na tej maszynie.",
   "dfed3855773ac92f": "Zapisanie pustego tekstu usuwa te instrukcje.",
   "91febac179da4bc9": "Te instrukcje zmieniły się w innym miejscu, odkąd zacząłeś edycję. Wczytaj je ponownie, aby je zobaczyć i odrzucić swoje zmiany, albo zachowaj swoje, aby je nadpisać.",
   "82d8bbb25fe5a023": "Wybierz sekcje z Ta maszyna do przeniesienia do Wszystkie moje maszyny. Sekcje zawierające nazwy hostów, adresy IP, ssh lub ścieżki lokalne są automatycznie odznaczane, aby pozostały lokalne.",
@@ -14027,6 +14002,7 @@
   "59c47b8b26ebf553": ["Opcje konta ", ["provider"]],
   "0f76020eb2fe072e": ["Zaloguj się do ", ["provider"]],
   "6807a49afa0a3a1a": "Zaloguj się przez",
+  "54696ff0d5fe1b8e": "Połącz",
   "ee2a86b9e8fc959c": ["Połącz z ", ["provider"]],
   "19c9f7874920b6af": "Odpowiedź terminala",
   "589f0207741dde84": "Wyślij odpowiedź",
@@ -14296,23 +14272,9 @@
   ],
   "6259b6bf43690cf3": "Nie udało się odrzucić wpisu z przyszłą datą.",
   "b5dfbcaffe0d655a": "Nie udało się rozwiązać sporu.",
-  "439408409a0e2fd6": ["Zatwierdzono: ", ["ok"], ", niepowodzenia: ", ["failed"], "."],
-  "3331790176d6566f": ["Odrzucono: ", ["ok"], ", niepowodzenia: ", ["failed"], "."],
-  "b4733767862ea936": "Nie udało się ukończyć operacji zbiorczej.",
-  "a77c10340fcb9f12": "Zatwierdzić wszystkie oczekujące zmiany wykonywalne?",
-  "bd5adc28ec242627": [
-    "Zatwierdza ",
-    ["count"],
-    " oczekujących zmian wykonywalnych na ",
-    ["machine"],
-    "."
-  ],
-  "6b1dedda33927008": "Zatwierdź wszystko",
-  "de4a4a9619fe372d": "Ostatnio automatycznie zastosowane zmiany",
+  "91de4f70015eb449": "Ostatnie aktualizacje umiejętności",
   "28a6f12ccddf0941": "Oczekujące zatwierdzenia",
   "2f00cc4d4a0a7695": "Zsynchronizowane elementy wykonywalne pozostają wyłączone na tym komputerze, dopóki ich nie przejrzysz i nie zatwierdzisz.",
-  "e86f2ee9078b83d8": ["Zatwierdź wszystkie (", ["count"], ")"],
-  "1e72f879bb2d76e5": "Odrzuć wszystkie",
   "6dc6e15aee107fc5": ["Z ", ["origin"]],
   "0475363ab0dea4b0": "Nowy",
   "6c19320960b44ca7": ["Ostrzeżenia: ", ["count"]],
@@ -14333,7 +14295,6 @@
   "7a67ba2b824320de": "Inne powiadomienia synchronizacji",
   "d5d0078620717ddb": "Wznów wyzwalacze",
   "89e7a900a3125950": "Nie udało się wznowić wyzwalaczy przepływów pracy.",
-  "91de4f70015eb449": "Ostatnie aktualizacje umiejętności",
   "56a820af6908a6dc": "Nie udało się cofnąć automatycznego akceptowania.",
   "60a0c6b435c4e0a2": [
     "Przywraca poprzednią zatwierdzoną wersję tej umiejętności na ",
@@ -14341,19 +14302,10 @@
     " i wstrzymuje automatyczne aktualizacje."
   ],
   "2c2613721b3f9d01": "Nie udało się wycofać umiejętności.",
-  "64b22ee90e90f27f": ["Przywrócić ", ["item"], "?"],
-  "b89706d10ee55c06": ["Przywraca poprzednią wartość na ", ["machine"], "."],
-  "9138e1b425cc768c": "Przywróć",
-  "ee126b3819362ed4": "Nie udało się przywrócić zmiany.",
-  "08048c49cae7c578": [
-    "Ostatnio automatycznie zastosowane zmiany na ",
-    ["machine"],
-    " można przywrócić do poprzedniego stanu jednym stuknięciem."
-  ],
   "4a23617c29ecbe77": "Cofnij automatyczne akceptowanie",
   "af3b4e84f72a4aa4": "Nie dołączono jeszcze do profilu synchronizacji.",
   "4aa0de9665ef4c3d": "Wszystko jest aktualne.",
-  "457b4471cec8cdf5": [
+  "d42a7d0c5b1c4412": [
     "Aktywuje się o ",
     {
       "i": 1,
@@ -14361,8 +14313,8 @@
     },
     " (",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     },
     ")"
   ],
@@ -14395,9 +14347,6 @@
   "ca639f42b812a6f6": "Opuszczono profil synchronizacji. Ustawienia lokalne zostały zachowane.",
   "afe1328f3e38b026": "Nie udało się opuścić profilu synchronizacji.",
   "0132654708c1d7f8": "Nie udało się rozwiązać sporu członkostwa.",
-  "2fa5626141c6ddff": ["Zaufano automatycznym aktualizacjom z ", ["machine"], "."],
-  "21def8909d454b1c": ["Cofnięto zaufanie dla automatycznych aktualizacji z ", ["machine"], "."],
-  "245af8c1140c35e1": "Nie udało się zaktualizować zaufania maszyny.",
   "eb971e17da636581": "Nie udało się przywrócić nadpisania do wartości wspólnej.",
   "2a904865d42a9649": "Lokalne nadpisania zostały wyczyszczone. Ta maszyna korzysta teraz ze wspólnego profilu.",
   "b7a8169cea8ad54e": "Nie udało się wyczyścić lokalnych nadpisań.",
@@ -14424,8 +14373,6 @@
   "cf5a1fbcdd0235ac": "Włącz na komputerach stacjonarnych lub serwerach działających stale online, aby laptopy mogły synchronizować się przez nie.",
   "0daa9dfcca45d0db": "Dołącz do istniejącego profilu",
   "1ed0e93b8fb90060": "Dołączanie z pośrednictwem klienta bezpośrednio weryfikuje oba komputery na podstawie uprawnień sesji.",
-  "518d09bdd13313d5": "Zaufaj maszynie źródłowej przy automatycznym stosowaniu",
-  "ba576a3a31276bb4": "Automatycznie stosuj skille, wtyczki, serwery MCP i przepływy pracy z maszyny przyjmującej tego hosta.",
   "d77aea29376a44ec": ["Dołącz do \"", ["profile"], "\""],
   "b1739734ac6db7d9": ["Przyjmij ", ["target"], " przez ", ["admitter"]],
   "6715f88eb49182db": "Wymaga uprawnień dostępu, ustawień i dostawców na obu komputerach.",
@@ -14463,14 +14410,6 @@
     " · ",
     ["size"],
     " zsynchronizowanych zasobów"
-  ],
-  "47961551e4a8e574": [
-    ["syncedSettings"],
-    " z ",
-    ["totalSettings"],
-    " ustawień zsynchr. · ",
-    ["bound"],
-    " powiązanych repo"
   ],
   "c26f12142fa586d7": "Synchronizuj poświadczenia (E2EE)",
   "0a18d6e7fc6c920f": [
@@ -14518,21 +14457,7 @@
   "0e36a73f51f30816": "Sporny",
   "956adcc722552806": "Usunięty",
   "1b67d81c107df16a": "Niepotwierdzony",
-  "fe715df1d87439f9": "Automatycznie stosuj zaufane zmiany",
-  "db1de292e6a69da4": [
-    "Stosuj aktualizacje wykonywalne utworzone przez ",
-    ["machine"],
-    " bez pytania."
-  ],
   "e1a8a1ecfcc84b6b": "Usuń i unieważnij",
-  "7eef35c2bad370a2": "Spójność i gotowość floty",
-  "d44c9aba982f914f": "Wszystkie maszyny odpowiadają udostępnionemu profilowi, a włączeni dostawcy są gotowi.",
-  "002865b974643aa6": "Sprawdź różnice ustawień i gotowość dostawców na poszczególnych maszynach.",
-  "72f975ac9d8a4a9f": "Wszystkie maszyny spójne",
-  "013612796f138e55": ["Znaleziono różnice: ", ["count"]],
-  "15fba8fb587c62f2": "Spójne",
-  "69a4ae3f3532caab": "Rozbieżność",
-  "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
   "70f0668bc1433382": "Przekaźnik offline i szyfrowana kopia zapasowa",
   "8d3bcf6c2d3b1552": "Skonfiguruj własny przekaźnik S3 lub folderu synchronizowanego i eksportuj szyfrowane kopie .oniprofile.enc w ustawieniach na komputerze.",
   "a6f47b15033b4d81": "Nie skonfigurowano przekaźnika offline",
@@ -14567,35 +14492,35 @@
   "a743f85130edd983": "Wczytywanie stanu synchronizacji…",
   "c0cc373effe52208": "Synchronizacja wyłączona przez politykę",
   "acb97b92bf18b75a": "Żaden inny połączony komputer nie należy jeszcze do profilu synchronizacji. Utwórz go powyżej lub połącz już zsynchronizowany komputer.",
-  "776cd419f04b4e14": [
+  "04927aa3f1bac276": [
     "Ostatnia synchronizacja ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "0767804d4d298a90": "Jeszcze nie uzgodniono",
-  "4d6837c042cf9fd8": [
+  "423b06c27c80dc99": [
     "Ostatnio widziano ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "2ad6112356ca5163": "Bieżący host",
   "1f1e039fb20e2faa": "Nigdy nie synchronizowano bezpośrednio",
-  "3b21fecb0abcb384": [
+  "d463df8214577560": [
     "Ostatnia synchronizacja przekaźnika ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
-  "a73705f5f66aa4a2": [
+  "174fc0be5b71bbfe": [
     "Następne ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "982f001ae8ae0e6c": "Dodaj dynamiczne przepływy pracy do aplikacji mobilnej",
@@ -14700,12 +14625,6 @@
   "4734127778ddb0cd": "Nie udało się zatwierdzić.",
   "3b4208416eb49149": "Zatwierdzono, ale nie udało się włączyć automatycznych aktualizacji z tego komputera.",
   "d559f638d5b7aad2": "Odrzucić zsynchronizowany element?",
-  "af1835388401ba47": [
-    ["key"],
-    " pozostanie wyłączone na ",
-    ["count"],
-    " maszynach do czasu pojawienia się nowszej wersji."
-  ],
   "7838948890b19f70": [
     ["key"],
     " pozostanie wyłączone na ",
@@ -14743,7 +14662,7 @@
     ". Możesz to w dowolnej chwili cofnąć lub wycofać."
   ],
   "67cfa7877cd088c2": ["Automatycznie akceptuj przyszłe aktualizacje z ", ["origin"]],
-  "ad79f8be645e3b12": [
+  "05afc406d3c0da1e": [
     "Z ",
     {
       "i": 1,
@@ -14751,8 +14670,8 @@
     },
     " · ",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     }
   ],
   "957abce073351d18": "Nie udało się usunąć i unieważnić tego komputera.",
@@ -14776,9 +14695,6 @@
     ["purged"],
     "."
   ],
-  "b1c43095e9e730e5": [" Cofnięto ", ["rolledBack"], " ostatnich zmian wykonywalnych."],
-  "985752667d0b811f": "Statyczne tokeny i klucze API do rotacji",
-  "e267275bee892f51": "Zrotuj te poświadczenia bezpośrednio w ustawieniach każdego dostawcy.",
   "0e1d2a4d451114ea": "Lista kontrolna kroków bezpieczeństwa",
   "1f5bc1333664084d": "Wykonaj te kroki, jeśli urządzenie zostało zgubione lub skradzione.",
   "a0f4249606a24098": ["Usuń i unieważnij ", ["machine"]],
@@ -14790,13 +14706,6 @@
     "Żadne inne aktywne komputery nie zostały przyjęte przez ",
     ["machine"],
     "."
-  ],
-  "369617f1f4ef4694": "Ostatnie zmiany wykonywalne",
-  "7407c755d8bdac7e": "Cofnij ostatnie zmiany (24 godz.)",
-  "728bf17640e689b2": [
-    "Cofnij skille, wtyczki, serwery MCP i przepływy pracy utworzone przez ",
-    ["machine"],
-    " w ciągu ostatnich 24 godzin."
   ],
   "7828e75710f16d8d": "Powód (opcjonalnie)",
   "6b6591e2fe126add": "Powód usunięcia komputera",
@@ -15675,6 +15584,7 @@
   "96049c45cbd5f0e5": "Nie udało się wczytać wcześniejszych wymian. Spróbuj ponownie.",
   "e9f53146af220eef": "Połącz, aby wchodzić w interakcję",
   "46825d7858411a48": ["Nie można uzyskać dostępu do ", ["label"], " z tego urządzenia"],
+  "0014ce0aaf1bd68a": "Tylko do odczytu",
   "048b8a737af895ac": "W tym wątku nie ma jeszcze niczego.",
   "d148218513d9950a": "Dołącz do sieci, w której się znajduje, np. jej sieci Tailscale, i spróbuj ponownie. Tutaj możesz dalej czytać.",
   "182f9f0359f6e72d": [["denial"], " Przełącz tryb tego wątku, aby kontynuować."],
@@ -16142,12 +16052,9 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "aa485acaeb072b16": "Przeciągnij, aby zmienić kolejność, przypiąć lub dokończyć. Zmiany zapisują się po upuszczeniu.",
-  "a3a757da09429992": "Praca w tle",
-  "a97a2bca7216d622": "Otwórz zatwierdzenie",
-  "820ab9da43259b4a": "Otwórz pytanie",
   "c0ba1ec68e4e3faf": "Polecenie",
+  "a3a757da09429992": "Praca w tle",
   "5fd3e9d8430ef53c": "W kolejce",
-  "97979066245a093e": ["Pokaż jeszcze ", ["count"]],
   "c3ae82e703d6e80b": "Nic nie działa w tle.",
   "ece450a743ee54dc": [
     "Czeka na ciebie · ",
@@ -16780,7 +16687,6 @@
   "432b9348e3be0d06": "Serwer nie mógł przygotować triage.",
   "d709f5b9ca38b7d9": "Wysyłanie…",
   "55122b5dbc32e6d1": "Wykrywanie dostawców nie powiodło się.",
-  "9aea90dd2673afd1": "Zmień wysokość danych wyjściowych polecenia",
   "346e42415ac6d374": "Wcześniejsze wyjście niewyświetlone",
   "ff8499f923b0d7d6": "Wątek przeniesiony z",
   "f58539dda26ef3a3": "Wątek przeniesiony",
@@ -16862,7 +16768,6 @@
       }
     ]
   ],
-  "5ca008b1629ffacb": ["Pull requesty: ", ["count"]],
   "3e9a8eef15d24479": "Pokazuje wątki grupy.",
   "5de57696f3ecc2e5": "Ukrywa wątki grupy.",
   "0d3c18666db35887": ["Działania dla grupy ", ["name"]],
@@ -18179,6 +18084,7 @@
   "649cf2b56d20bc6c": "Repozytoria pojawią się tutaj, gdy ten wątek je zmieni.",
   "712008dc3d24f18f": "Ten wątek nie ma jeszcze worktree repozytoriów.",
   "c40dd083ef2241c1": "Pokaż mniej",
+  "97979066245a093e": ["Pokaż jeszcze ", ["count"]],
   "969c326dfa29e816": "Inne repozytoria…",
   "81b1680c7d256484": ["Dodawanie worktree repozytorium ", ["name"], "…"],
   "391e76391af3a049": "Dodaj śledzone repozytorium do tego wątku",
@@ -18237,5 +18143,105 @@
   "729aee320c60dae6": "Ukryj wszystko",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
+  "025dcc42eb22e58a": "Otwieraj wątki od ostatniej wiadomości",
+  "3b2d9ef9d4799c03": "Otwieranie wątków",
+  "a4b4399b75cd2179": "Pokazuje Twoją ostatnią wiadomość u góry, a odpowiedź pod nią, zamiast przewijać na koniec.",
+  "9aea90dd2673afd1": "Zmień wysokość danych wyjściowych polecenia",
+  "a97a2bca7216d622": "Otwórz zatwierdzenie",
+  "820ab9da43259b4a": "Otwórz pytanie",
+  "5ca008b1629ffacb": ["Pull requesty: ", ["count"]],
+  "f18e7c514079a1a3": "Stuknij, aby zrobić zdjęcie, lub przytrzymaj, aby nagrać film z dźwiękiem",
+  "48a6fa34da982072": "Aby nagrywać filmy z dźwiękiem, zezwól na dostęp do mikrofonu w ustawieniach.",
+  "d6515e16e908a762": "Zrób zdjęcie lub nagraj film",
+  "140118abcfb24271": "Nagrywanie wideo",
+  "551ac50634a4b00e": "Nagraj wideo",
+  "3191668c53a48a74": "Zatrzymaj nagrywanie wideo",
+  "57e42a09e697fb79": "Cel kuponu sesji nie odpowiada wybranej maszynie.",
+  "ccc8d63bfe9f3c9f": "Nie rozgłoszono żadnego osiągalnego adresu maszyny dla tego węzła.",
+  "d3c89a8dcf1dcc44": "Nie udało się połączyć z tą maszyną pod żadnym z rozgłoszonych adresów.",
+  "518fed34a48338a0": ["Wprowadź kod parowania z ", ["machine"], ", aby zakończyć łączenie."],
+  "582eb6781e6e2098": [
+    "Nie udało się połączyć automatycznie. Wprowadź kod parowania dla ",
+    ["machine"],
+    "."
+  ],
+  "75ddfd38aa20373e": "Maszyny w Twoim profilu synchronizacji",
+  "ac565f7755ebd323": "Nie można załadować lokalnych instrukcji innych maszyn.",
+  "8785e963cd335c18": "Spróbuj ponownie po ponownym załadowaniu.",
+  "e3be2df53ff75347": "Lokalne instrukcje innych maszyn",
+  "846e64ce0158043e": "Ukryj kontekst maszyn",
+  "d44c6b0b80e1eac0": "Pokaż kontekst maszyn",
+  "7b05ebf223e48427": "Załaduj",
+  "6b95f0e3c0159cd8": "Przenieś do Wszystkie moje maszyny",
+  "8157842744376fb1": "Ładowanie instrukcji maszyn…",
+  "485df6cf1e36df2a": "Żadne inne maszyny nie opublikowały jeszcze lokalnych instrukcji.",
+  "a8279b2db73d00c9": "Brak lokalnych instrukcji na tej maszynie.",
+  "439408409a0e2fd6": ["Zatwierdzono: ", ["ok"], ", niepowodzenia: ", ["failed"], "."],
+  "3331790176d6566f": ["Odrzucono: ", ["ok"], ", niepowodzenia: ", ["failed"], "."],
+  "b4733767862ea936": "Nie udało się ukończyć operacji zbiorczej.",
+  "a77c10340fcb9f12": "Zatwierdzić wszystkie oczekujące zmiany wykonywalne?",
+  "bd5adc28ec242627": [
+    "Zatwierdza ",
+    ["count"],
+    " oczekujących zmian wykonywalnych na ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Zatwierdź wszystko",
+  "de4a4a9619fe372d": "Ostatnio automatycznie zastosowane zmiany",
+  "e86f2ee9078b83d8": ["Zatwierdź wszystkie (", ["count"], ")"],
+  "1e72f879bb2d76e5": "Odrzuć wszystkie",
+  "64b22ee90e90f27f": ["Przywrócić ", ["item"], "?"],
+  "b89706d10ee55c06": ["Przywraca poprzednią wartość na ", ["machine"], "."],
+  "9138e1b425cc768c": "Przywróć",
+  "ee126b3819362ed4": "Nie udało się przywrócić zmiany.",
+  "08048c49cae7c578": [
+    "Ostatnio automatycznie zastosowane zmiany na ",
+    ["machine"],
+    " można przywrócić do poprzedniego stanu jednym stuknięciem."
+  ],
+  "2fa5626141c6ddff": ["Zaufano automatycznym aktualizacjom z ", ["machine"], "."],
+  "21def8909d454b1c": ["Cofnięto zaufanie dla automatycznych aktualizacji z ", ["machine"], "."],
+  "245af8c1140c35e1": "Nie udało się zaktualizować zaufania maszyny.",
+  "518d09bdd13313d5": "Zaufaj maszynie źródłowej przy automatycznym stosowaniu",
+  "ba576a3a31276bb4": "Automatycznie stosuj skille, wtyczki, serwery MCP i przepływy pracy z maszyny przyjmującej tego hosta.",
+  "47961551e4a8e574": [
+    ["syncedSettings"],
+    " z ",
+    ["totalSettings"],
+    " ustawień zsynchr. · ",
+    ["bound"],
+    " powiązanych repo"
+  ],
+  "fe715df1d87439f9": "Automatycznie stosuj zaufane zmiany",
+  "db1de292e6a69da4": [
+    "Stosuj aktualizacje wykonywalne utworzone przez ",
+    ["machine"],
+    " bez pytania."
+  ],
+  "7eef35c2bad370a2": "Spójność i gotowość floty",
+  "d44c9aba982f914f": "Wszystkie maszyny odpowiadają udostępnionemu profilowi, a włączeni dostawcy są gotowi.",
+  "002865b974643aa6": "Sprawdź różnice ustawień i gotowość dostawców na poszczególnych maszynach.",
+  "72f975ac9d8a4a9f": "Wszystkie maszyny spójne",
+  "013612796f138e55": ["Znaleziono różnice: ", ["count"]],
+  "15fba8fb587c62f2": "Spójne",
+  "69a4ae3f3532caab": "Rozbieżność",
+  "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
+  "af1835388401ba47": [
+    ["key"],
+    " pozostanie wyłączone na ",
+    ["count"],
+    " maszynach do czasu pojawienia się nowszej wersji."
+  ],
+  "b1c43095e9e730e5": [" Cofnięto ", ["rolledBack"], " ostatnich zmian wykonywalnych."],
+  "985752667d0b811f": "Statyczne tokeny i klucze API do rotacji",
+  "e267275bee892f51": "Zrotuj te poświadczenia bezpośrednio w ustawieniach każdego dostawcy.",
+  "369617f1f4ef4694": "Ostatnie zmiany wykonywalne",
+  "7407c755d8bdac7e": "Cofnij ostatnie zmiany (24 godz.)",
+  "728bf17640e689b2": [
+    "Cofnij skille, wtyczki, serwery MCP i przepływy pracy utworzone przez ",
+    ["machine"],
+    " w ciągu ostatnich 24 godzin."
+  ]
 }

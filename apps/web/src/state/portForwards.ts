@@ -13,12 +13,16 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { type M, msg } from "gt-react";
 
 import type { ConnectionTarget } from "@onicode/client-runtime/connection";
 
 import { tunnelsEnvironmentLoopback } from "../browser/browserTargetResolver";
-import { m } from "../i18n/messages";
+import {
+  translatableError,
+  markedTextEnglish,
+  type MarkedText,
+} from "@onicode/client-runtime/errors";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentAtomList } from "@onicode/client-runtime/state/environment-atom-list";
 import { environmentSession } from "./session";
@@ -83,10 +87,10 @@ class PortForwardLocalityError extends Schema.TaggedError<PortForwardLocalityErr
   { environmentId: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return m(msg("Could not tell whether this environment runs on this computer."));
+    return markedTextEnglish(this.i18nMessage);
   }
 
-  get i18nMessage(): ReadonlyArray<string> {
+  get i18nMessage(): MarkedText {
     return [msg("Could not tell whether this environment runs on this computer.")];
   }
 }
@@ -165,9 +169,10 @@ export const isSameMachineForwardError = (error: unknown): boolean =>
   error.cause instanceof Error &&
   error.cause.message.includes(SAME_MACHINE_FORWARD);
 
-export function forwardPort(environmentId: EnvironmentId, remotePort: number) {
+export function forwardPort(environmentId: EnvironmentId, remotePort: number, m: M) {
   const bridge = previewBridge();
-  if (!bridge) return Promise.reject(new Error(m(msg("Port forwarding needs the desktop app."))));
+  if (!bridge)
+    return Promise.reject(translatableError(msg("Port forwarding needs the desktop app.")));
   return bridge.forwardPort(environmentId, remotePort).catch((error: unknown) => {
     // Electron flattens main-process errors into "Error invoking remote method '…': Tag: text".
     const raw = error instanceof Error ? error.message : String(error);

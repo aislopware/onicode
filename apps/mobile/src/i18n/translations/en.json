@@ -3633,9 +3633,6 @@
     ["host"],
     ", a different machine. Add it as its own environment instead."
   ],
-  "57e42a09e697fb79": "Session voucher target does not match the selected machine.",
-  "ccc8d63bfe9f3c9f": "No reachable machine address was advertised for this peer.",
-  "d3c89a8dcf1dcc44": "Could not reach this machine on any advertised address.",
   "9e0bfb0117e752dd": "The environment URL is invalid.",
   "78b74c9039fcde9a": "Only saved bearer environments can be edited.",
   "3aebd53b885b54da": "The saved bearer credential is unavailable.",
@@ -8947,14 +8944,6 @@
     },
     " to add one."
   ],
-  "518fed34a48338a0": ["Enter a pairing code from ", ["machine"], " to finish connecting."],
-  "582eb6781e6e2098": [
-    "Could not connect automatically. Enter a pairing code for ",
-    ["machine"],
-    "."
-  ],
-  "54696ff0d5fe1b8e": "Connect",
-  "75ddfd38aa20373e": "Machines in your Sync Profile",
   "b745d481a18e6108": "Off",
   "c0c0088eed04bdaa": "Keep source control requests on this environment.",
   "66767f7dc1521327": "Read PRs",
@@ -12138,9 +12127,6 @@
   "e36ec1053d6d6d48": "Steer",
   "4f45df35356752d3": "Your message reaches the agent right away, changing what it is working on.",
   "c6b68b5251170cac": "While the agent is running",
-  "3b2d9ef9d4799c03": "Opening threads",
-  "025dcc42eb22e58a": "Open threads at your last message",
-  "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",
   "509a461bc24d0107": "Attachments",
   "291741e84bb0c0fd": "Resize image attachments",
   "602d54948e55dfc7": "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.",
@@ -12170,8 +12156,6 @@
   "861572fa2b432c5a": "Try reloading instructions and sharing again.",
   "1c0c94b39d9fd27c": "Shared instructions saved",
   "ce0d7b47f8e060a4": "Moved sections to All my machines, but could not trim This machine. Reload and remove duplicates manually.",
-  "ac565f7755ebd323": "Could not load other machines' local instructions.",
-  "8785e963cd335c18": "Try again after reloading.",
   "a90c78326de4d220": "This repo, all machines",
   "43bf2eed1c7a7a8e": ["Synced across bound checkouts of ", ["repo"]],
   "74a9817e4c37c3ff": "Synced across every bound checkout of this repository",
@@ -12179,11 +12163,6 @@
   "a08f0c505329b6d9": "All my machines",
   "6022b9ce96d36cf3": "Synced across your profile",
   "67629e33f06f3e5c": ["This machine (", ["environment"], ")"],
-  "e3be2df53ff75347": "Other machines' local instructions",
-  "846e64ce0158043e": "Hide machine context",
-  "d44c6b0b80e1eac0": "Show machine context",
-  "7b05ebf223e48427": "Load",
-  "6b95f0e3c0159cd8": "Promote to All my machines",
   "862027d9c87bd114": ["Combined instructions: ", ["size"]],
   "7db859decf5a9d18": [
     "Combined instructions exceed ",
@@ -12216,10 +12195,6 @@
   "8cf90b51307f78af": ["Move ", ["count"], " to All my machines"],
   "a33569084da21b6f": "Agents get these instructions when a conversation starts. Shared profile and repository instructions combine with this machine's local instructions.",
   "2836ae8c45902bde": "This connection cannot change instructions on this environment.",
-  "0014ce0aaf1bd68a": "Read-only",
-  "8157842744376fb1": "Loading machine instructions…",
-  "485df6cf1e36df2a": "No other machines have published local instructions yet.",
-  "a8279b2db73d00c9": "No local instructions on this machine.",
   "dfed3855773ac92f": "Saving an empty text removes these instructions.",
   "91febac179da4bc9": "These instructions changed somewhere else since you started editing. Reload to see them and discard your edits, or keep yours to save over them.",
   "82d8bbb25fe5a023": "Pick which sections from This machine to move into All my machines. Sections mentioning hostnames, IPs, ssh, or local paths are unchecked automatically so they stay local.",
@@ -12590,6 +12565,7 @@
   "59c47b8b26ebf553": [["provider"], " account options"],
   "0f76020eb2fe072e": ["Sign in to ", ["provider"]],
   "6807a49afa0a3a1a": "Sign in with",
+  "54696ff0d5fe1b8e": "Connect",
   "ee2a86b9e8fc959c": ["Connect to ", ["provider"]],
   "19c9f7874920b6af": "Terminal response",
   "589f0207741dde84": "Send response",
@@ -12859,23 +12835,9 @@
   ],
   "6259b6bf43690cf3": "Could not discard future entry.",
   "b5dfbcaffe0d655a": "Could not resolve dispute.",
-  "439408409a0e2fd6": ["Approved ", ["ok"], ", ", ["failed"], " failed."],
-  "3331790176d6566f": ["Rejected ", ["ok"], ", ", ["failed"], " failed."],
-  "b4733767862ea936": "Could not complete batch action.",
-  "a77c10340fcb9f12": "Approve all pending executable changes?",
-  "bd5adc28ec242627": [
-    "Approves ",
-    ["count"],
-    " pending executable change(s) on ",
-    ["machine"],
-    "."
-  ],
-  "6b1dedda33927008": "Approve all",
-  "de4a4a9619fe372d": "Recent auto-applied changes",
+  "91de4f70015eb449": "Recent skill updates",
   "28a6f12ccddf0941": "Pending approvals",
   "2f00cc4d4a0a7695": "Synced executable items stay disabled on this machine until you review and approve them.",
-  "e86f2ee9078b83d8": ["Approve all (", ["count"], ")"],
-  "1e72f879bb2d76e5": "Reject all",
   "6dc6e15aee107fc5": ["From ", ["origin"]],
   "0475363ab0dea4b0": "New",
   "6c19320960b44ca7": [["count"], " warning"],
@@ -12896,7 +12858,6 @@
   "7a67ba2b824320de": "Other sync notices",
   "d5d0078620717ddb": "Resume triggers",
   "89e7a900a3125950": "Could not resume workflow triggers.",
-  "91de4f70015eb449": "Recent skill updates",
   "56a820af6908a6dc": "Could not revoke auto-accept.",
   "60a0c6b435c4e0a2": [
     "Restores the previous approved version of this skill on ",
@@ -12904,19 +12865,10 @@
     " and pauses automatic updates."
   ],
   "2c2613721b3f9d01": "Could not roll back skill.",
-  "64b22ee90e90f27f": ["Revert ", ["item"], "?"],
-  "b89706d10ee55c06": ["Restores the previous value on ", ["machine"], "."],
-  "9138e1b425cc768c": "Revert",
-  "ee126b3819362ed4": "Could not revert change.",
-  "08048c49cae7c578": [
-    "Recently auto-applied changes on ",
-    ["machine"],
-    " can be reverted to their previous state in one tap."
-  ],
   "4a23617c29ecbe77": "Revoke auto-accept",
   "af3b4e84f72a4aa4": "Not joined to a sync profile yet.",
   "4aa0de9665ef4c3d": "Everything is up to date.",
-  "457b4471cec8cdf5": [
+  "d42a7d0c5b1c4412": [
     "Activates at ",
     {
       "i": 1,
@@ -12924,8 +12876,8 @@
     },
     " (",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     },
     ")"
   ],
@@ -12952,9 +12904,6 @@
   "ca639f42b812a6f6": "Left sync profile. Local settings were kept.",
   "afe1328f3e38b026": "Could not leave sync profile.",
   "0132654708c1d7f8": "Could not resolve membership dispute.",
-  "2fa5626141c6ddff": ["Trusted automatic updates from ", ["machine"], "."],
-  "21def8909d454b1c": ["Revoked automatic updates from ", ["machine"], "."],
-  "245af8c1140c35e1": "Could not update machine trust.",
   "eb971e17da636581": "Could not reset override to shared.",
   "2a904865d42a9649": "Local overrides cleared. This machine now follows the shared profile.",
   "b7a8169cea8ad54e": "Could not clear local overrides.",
@@ -12981,8 +12930,6 @@
   "cf5a1fbcdd0235ac": "Turn on for desktops or servers that stay online so laptops sync through them.",
   "0daa9dfcca45d0db": "Join an existing profile",
   "1ed0e93b8fb90060": "Client-brokered join verifies both machines directly using your session permissions.",
-  "518d09bdd13313d5": "Trust source machine for auto-apply",
-  "ba576a3a31276bb4": "Automatically apply skills, plugins, MCP servers, and workflows from the machine that admits this host.",
   "d77aea29376a44ec": ["Join \"", ["profile"], "\""],
   "b1739734ac6db7d9": ["Admit ", ["target"], " via ", ["admitter"]],
   "6715f88eb49182db": "Needs access, settings, and provider permissions on both machines.",
@@ -13018,14 +12965,6 @@
     " · ",
     ["size"],
     " synced assets"
-  ],
-  "47961551e4a8e574": [
-    ["syncedSettings"],
-    " of ",
-    ["totalSettings"],
-    " settings synced · ",
-    ["bound"],
-    " repos linked"
   ],
   "c26f12142fa586d7": "Sync credentials (E2EE)",
   "0a18d6e7fc6c920f": [
@@ -13067,17 +13006,7 @@
   "0e36a73f51f30816": "Disputed",
   "956adcc722552806": "Removed",
   "1b67d81c107df16a": "Unendorsed",
-  "fe715df1d87439f9": "Auto-apply trusted changes",
-  "db1de292e6a69da4": ["Apply executable updates authored by ", ["machine"], " without prompting."],
   "e1a8a1ecfcc84b6b": "Remove & revoke",
-  "7eef35c2bad370a2": "Fleet alignment & readiness",
-  "d44c9aba982f914f": "All machines match the shared profile and enabled providers are ready.",
-  "002865b974643aa6": "Inspect setting differences and per-machine provider readiness.",
-  "72f975ac9d8a4a9f": "All machines aligned",
-  "013612796f138e55": [["count"], " differences found"],
-  "15fba8fb587c62f2": "Aligned",
-  "69a4ae3f3532caab": "Drift",
-  "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
   "70f0668bc1433382": "Offline relay & encrypted backup",
   "8d3bcf6c2d3b1552": "Configure BYO S3 or synced folder relays and export encrypted .oniprofile.enc backups from desktop Settings.",
   "a6f47b15033b4d81": "No offline relay configured",
@@ -13112,35 +13041,35 @@
   "a743f85130edd983": "Loading sync status…",
   "c0cc373effe52208": "Sync disabled by policy",
   "acb97b92bf18b75a": "No other connected machine belongs to a sync profile yet. Create one above, or connect an already-synced machine.",
-  "776cd419f04b4e14": [
+  "04927aa3f1bac276": [
     "Last synced ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "0767804d4d298a90": "Not reconciled yet",
-  "4d6837c042cf9fd8": [
+  "423b06c27c80dc99": [
     "Last seen ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "2ad6112356ca5163": "Current host",
   "1f1e039fb20e2faa": "Never synced directly",
-  "3b21fecb0abcb384": [
+  "d463df8214577560": [
     "Last relay sync ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
-  "a73705f5f66aa4a2": [
+  "174fc0be5b71bbfe": [
     "Next ",
     {
-      "i": 1,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 1
     }
   ],
   "982f001ae8ae0e6c": "Add dynamic workflows to mobile",
@@ -13245,12 +13174,6 @@
   "4734127778ddb0cd": "Could not approve.",
   "3b4208416eb49149": "Approved, but could not enable automatic updates from this machine.",
   "d559f638d5b7aad2": "Reject synced item?",
-  "af1835388401ba47": [
-    ["key"],
-    " will stay disabled on ",
-    ["count"],
-    " machines until a newer version arrives."
-  ],
   "7838948890b19f70": [
     ["key"],
     " will stay disabled on ",
@@ -13288,7 +13211,7 @@
     ". You can revoke or roll back at any time."
   ],
   "67cfa7877cd088c2": ["Auto-accept future updates from ", ["origin"]],
-  "ad79f8be645e3b12": [
+  "05afc406d3c0da1e": [
     "From ",
     {
       "i": 1,
@@ -13297,8 +13220,8 @@
     " ·",
     " ",
     {
-      "i": 2,
-      "v": "rt"
+      "t": "RelativeTime",
+      "i": 2
     }
   ],
   "957abce073351d18": "Could not remove and revoke this machine.",
@@ -13322,9 +13245,6 @@
     ["purged"],
     " entries signed by that machine."
   ],
-  "b1c43095e9e730e5": [" Rolled back ", ["rolledBack"], " recent executable change(s)."],
-  "985752667d0b811f": "Static tokens & API keys to rotate",
-  "e267275bee892f51": "Rotate these credentials directly in each provider's settings.",
   "0e1d2a4d451114ea": "Security follow-up checklist",
   "1f5bc1333664084d": "Complete these steps if the device was lost or stolen.",
   "a0f4249606a24098": ["Remove & revoke ", ["machine"]],
@@ -13333,13 +13253,6 @@
   "631f367a96fdd45a": "Also endorsed by another active machine.",
   "ab3ea808966bf752": "Will be rejected unless you keep it.",
   "85647f7be1d4807d": ["No other active machines were admitted by ", ["machine"], "."],
-  "369617f1f4ef4694": "Recent executable changes",
-  "7407c755d8bdac7e": "Roll back recent changes (24h)",
-  "728bf17640e689b2": [
-    "Revert skills, plugins, MCP servers, and workflows authored by ",
-    ["machine"],
-    " in the last 24 hours."
-  ],
   "7828e75710f16d8d": "Reason (optional)",
   "6b6591e2fe126add": "Reason for removing machine",
   "bfd1d751309ac532": "Lost or stolen laptop",
@@ -14177,6 +14090,7 @@
   "96049c45cbd5f0e5": "Could not load earlier turns. Try again.",
   "e9f53146af220eef": "Connect to interact",
   "46825d7858411a48": [["label"], " is not reachable from this device"],
+  "0014ce0aaf1bd68a": "Read-only",
   "048b8a737af895ac": "Nothing in this thread yet.",
   "d148218513d9950a": "Join a network it is on, such as its Tailscale network, and try again. You can keep reading here.",
   "182f9f0359f6e72d": [["denial"], " Switch this thread's mode to continue."],
@@ -14627,12 +14541,9 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "aa485acaeb072b16": "Drag to reorder, pin, or settle. Changes save when you drop.",
-  "a3a757da09429992": "Background work",
-  "a97a2bca7216d622": "Open approval",
-  "820ab9da43259b4a": "Open question",
   "c0ba1ec68e4e3faf": "Command",
+  "a3a757da09429992": "Background work",
   "5fd3e9d8430ef53c": "Queued",
-  "97979066245a093e": ["Show ", ["count"], " more"],
   "c3ae82e703d6e80b": "Nothing running in the background.",
   "ece450a743ee54dc": [
     "Waiting on you · ",
@@ -15221,7 +15132,6 @@
   "432b9348e3be0d06": "The server could not prepare triage.",
   "d709f5b9ca38b7d9": "Sending…",
   "55122b5dbc32e6d1": "Provider discovery failed.",
-  "9aea90dd2673afd1": "Resize command output",
   "346e42415ac6d374": "Earlier output not shown",
   "ff8499f923b0d7d6": "Thread moved from",
   "f58539dda26ef3a3": "Thread moved",
@@ -15295,7 +15205,6 @@
       }
     ]
   ],
-  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Shows the group's threads.",
   "5de57696f3ecc2e5": "Hides the group's threads.",
   "0d3c18666db35887": ["Group actions for ", ["name"]],
@@ -16576,6 +16485,7 @@
   "649cf2b56d20bc6c": "Repositories appear here once this thread changes them.",
   "712008dc3d24f18f": "This thread has no repository worktrees yet.",
   "c40dd083ef2241c1": "Show fewer",
+  "97979066245a093e": ["Show ", ["count"], " more"],
   "969c326dfa29e816": "Other repositories…",
   "81b1680c7d256484": ["Adding a worktree of ", ["name"], "…"],
   "391e76391af3a049": "Add a tracked repository to this thread",
@@ -16634,5 +16544,101 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "025dcc42eb22e58a": "Open threads at your last message",
+  "3b2d9ef9d4799c03": "Opening threads",
+  "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",
+  "9aea90dd2673afd1": "Resize command output",
+  "a97a2bca7216d622": "Open approval",
+  "820ab9da43259b4a": "Open question",
+  "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
+  "f18e7c514079a1a3": "Tap for a photo or hold to record video with sound",
+  "48a6fa34da982072": "Allow microphone access in Settings to record video with sound.",
+  "d6515e16e908a762": "Take Photo or Video",
+  "140118abcfb24271": "Recording video",
+  "551ac50634a4b00e": "Record video",
+  "3191668c53a48a74": "Stop recording video",
+  "57e42a09e697fb79": "Session voucher target does not match the selected machine.",
+  "ccc8d63bfe9f3c9f": "No reachable machine address was advertised for this peer.",
+  "d3c89a8dcf1dcc44": "Could not reach this machine on any advertised address.",
+  "518fed34a48338a0": ["Enter a pairing code from ", ["machine"], " to finish connecting."],
+  "582eb6781e6e2098": [
+    "Could not connect automatically. Enter a pairing code for ",
+    ["machine"],
+    "."
+  ],
+  "75ddfd38aa20373e": "Machines in your Sync Profile",
+  "ac565f7755ebd323": "Could not load other machines' local instructions.",
+  "8785e963cd335c18": "Try again after reloading.",
+  "e3be2df53ff75347": "Other machines' local instructions",
+  "846e64ce0158043e": "Hide machine context",
+  "d44c6b0b80e1eac0": "Show machine context",
+  "7b05ebf223e48427": "Load",
+  "6b95f0e3c0159cd8": "Promote to All my machines",
+  "8157842744376fb1": "Loading machine instructions…",
+  "485df6cf1e36df2a": "No other machines have published local instructions yet.",
+  "a8279b2db73d00c9": "No local instructions on this machine.",
+  "439408409a0e2fd6": ["Approved ", ["ok"], ", ", ["failed"], " failed."],
+  "3331790176d6566f": ["Rejected ", ["ok"], ", ", ["failed"], " failed."],
+  "b4733767862ea936": "Could not complete batch action.",
+  "a77c10340fcb9f12": "Approve all pending executable changes?",
+  "bd5adc28ec242627": [
+    "Approves ",
+    ["count"],
+    " pending executable change(s) on ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Approve all",
+  "de4a4a9619fe372d": "Recent auto-applied changes",
+  "e86f2ee9078b83d8": ["Approve all (", ["count"], ")"],
+  "1e72f879bb2d76e5": "Reject all",
+  "64b22ee90e90f27f": ["Revert ", ["item"], "?"],
+  "b89706d10ee55c06": ["Restores the previous value on ", ["machine"], "."],
+  "9138e1b425cc768c": "Revert",
+  "ee126b3819362ed4": "Could not revert change.",
+  "08048c49cae7c578": [
+    "Recently auto-applied changes on ",
+    ["machine"],
+    " can be reverted to their previous state in one tap."
+  ],
+  "2fa5626141c6ddff": ["Trusted automatic updates from ", ["machine"], "."],
+  "21def8909d454b1c": ["Revoked automatic updates from ", ["machine"], "."],
+  "245af8c1140c35e1": "Could not update machine trust.",
+  "518d09bdd13313d5": "Trust source machine for auto-apply",
+  "ba576a3a31276bb4": "Automatically apply skills, plugins, MCP servers, and workflows from the machine that admits this host.",
+  "47961551e4a8e574": [
+    ["syncedSettings"],
+    " of ",
+    ["totalSettings"],
+    " settings synced · ",
+    ["bound"],
+    " repos linked"
+  ],
+  "fe715df1d87439f9": "Auto-apply trusted changes",
+  "db1de292e6a69da4": ["Apply executable updates authored by ", ["machine"], " without prompting."],
+  "7eef35c2bad370a2": "Fleet alignment & readiness",
+  "d44c9aba982f914f": "All machines match the shared profile and enabled providers are ready.",
+  "002865b974643aa6": "Inspect setting differences and per-machine provider readiness.",
+  "72f975ac9d8a4a9f": "All machines aligned",
+  "013612796f138e55": [["count"], " differences found"],
+  "15fba8fb587c62f2": "Aligned",
+  "69a4ae3f3532caab": "Drift",
+  "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
+  "af1835388401ba47": [
+    ["key"],
+    " will stay disabled on ",
+    ["count"],
+    " machines until a newer version arrives."
+  ],
+  "b1c43095e9e730e5": [" Rolled back ", ["rolledBack"], " recent executable change(s)."],
+  "985752667d0b811f": "Static tokens & API keys to rotate",
+  "e267275bee892f51": "Rotate these credentials directly in each provider's settings.",
+  "369617f1f4ef4694": "Recent executable changes",
+  "7407c755d8bdac7e": "Roll back recent changes (24h)",
+  "728bf17640e689b2": [
+    "Revert skills, plugins, MCP servers, and workflows authored by ",
+    ["machine"],
+    " in the last 24 hours."
+  ]
 }

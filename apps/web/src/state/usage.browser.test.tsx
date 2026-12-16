@@ -1,10 +1,9 @@
 import { UsageDay, type UsageSummaryInput } from "@onicode/contracts";
-import { getTranslationsSnapshot, GTProvider } from "gt-react";
+import { setLocale } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import { render } from "../../test/render";
-import { initializeI18n } from "../i18n/initializeI18n";
+import { act, render } from "../../test/render";
 
 vi.mock(import("./presentation"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -49,30 +48,15 @@ function EnvironmentErrors() {
   ));
 }
 
-it("resolves environment errors again when the catalog for the same locale arrives", async () => {
-  // A fresh GT cache, so a German catalog an earlier test loaded cannot answer before this one's.
-  initializeI18n();
-  using _locale = {
-    [Symbol.dispose]() {
-      // GTProvider leaves its locale in a cookie; this sets it back to English.
-      initializeI18n();
-    },
+it("resolves environment errors again when the locale switches", async () => {
+  await setLocale("en");
+  await using _locale = {
+    [Symbol.asyncDispose]: () => setLocale("en"),
   };
-  // The runtime publishes the locale before its catalog has loaded.
-  await using screen = await render(
-    <GTProvider locale="de" translations={{}}>
-      <EnvironmentErrors />
-    </GTProvider>,
-    { locale: false },
-  );
+  await using _screen = await render(<EnvironmentErrors />);
   await expect.element(page.getByText("This environment is not connected.")).toBeVisible();
 
-  const translations = await getTranslationsSnapshot("de");
-  await screen.rerender(
-    <GTProvider locale="de" translations={translations}>
-      <EnvironmentErrors />
-    </GTProvider>,
-  );
+  await act(() => setLocale("de"));
 
   await expect.element(page.getByText("Diese Umgebung ist nicht verbunden.")).toBeVisible();
 });

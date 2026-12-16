@@ -1,4 +1,4 @@
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import {
@@ -72,7 +72,8 @@ function ShareSectionsDialogBody({
   }) => Promise<boolean>;
 }) {
   const gt = useGT();
-  const sections = parseInstructionSections(localText);
+  const m = useMessages();
+  const sections = parseInstructionSections(localText, m);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
     () =>
       new Set(sections.filter((section) => section.defaultSelected).map((section) => section.id)),
