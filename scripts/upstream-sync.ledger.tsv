@@ -10214,3 +10214,4 @@ c334674bf9	take	perf(web): collect diff tree directories only once (#57027)
 fde83ccda4	skip	--reason 100% apps/mobile-nitro ArchiveScreen using nitro-ui-renderer (Onicode uses classic React Native apps/mobile)
 5020b12783	take	preserve Onicode rootRef, heading reveal, and inline extraData alongside copyEnclosedMarkdown and useSelectedRowIndices
 8c8060e859	take	fix(web): open Odin terminal diagnostics at the reported line and column (#57029)
+57db2172c1	take	preserve Onicode accountRouting strip alongside upstream group strip in subagentProjection.ts

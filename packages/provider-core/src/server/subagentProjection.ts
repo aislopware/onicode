@@ -59,11 +59,12 @@ export function makeSubagentChildThread(input: {
   readonly creationSource: OrchestrationV2CreationSource;
 }): OrchestrationV2AppThread {
   // The remote parent delegated the parent thread, not its subagents.
-  // Nor does a subagent take part in its parent's move or inherit cross-driver account routing pins.
+  // Nor does a subagent take part in its parent's move, join its group, or inherit cross-driver account routing pins.
   const {
     delegatedFrom: _delegatedFrom,
     handoff: _handoff,
     accountRouting: _accountRouting,
+    group: _group,
     ...inherited
   } = input.parentThread;
   return {
