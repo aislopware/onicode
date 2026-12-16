@@ -11,6 +11,7 @@ import {
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import {
+  canonicalJsonDigest,
   type ChatAttachment,
   CommandId,
   isDelegatedAppThread,
@@ -41,6 +42,7 @@ import {
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   RunId,
+  type RuntimeRequestId,
   type ScheduledTaskId,
   ThreadId,
   type TurnItemId,
@@ -205,6 +207,7 @@ export interface ThreadManagementSendResult {
 }
 
 export interface ThreadManagementWaitInput {
+  readonly questionCursor?: string;
   readonly projectId: ProjectId;
   readonly threadId: ThreadId;
   readonly runId?: RunId;
@@ -225,6 +228,7 @@ export interface ThreadManagementWaitInput {
 }
 
 export interface ThreadManagementWaitResult {
+  readonly pendingQuestionRequestIds?: ReadonlyArray<RuntimeRequestId>;
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run | null;
   readonly timedOut: boolean;
@@ -1473,7 +1477,11 @@ const make = Effect.gen(function* () {
       }
     });
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
-    const readDelegatedWorkResult = Effect.gen(function* () {
+    const readDelegatedWorkResult = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+      // A named run removed before it started has no work; another run's reply is not its answer.
+      if (input.runId !== undefined && neverStarted(run)) {
+        return { resultRun: run, pending: false, droppedSize: 0, runs: [] as ReadonlyArray<OrchestrationV2Run> };
+      }
       const all = yield* getProjectThreadRecords(
         input,
         ["runs", "messages", "subagents", "providerThreads"],
@@ -1544,10 +1552,20 @@ const make = Effect.gen(function* () {
         progress.resultRun === undefined &&
         records.runs.every((run) => isTerminalRunStatus(run.status))
       ) {
-        return { resultRun: latestRun(records), pending: false, droppedSize: dropped.size };
+        return {
+          resultRun: latestRun(records),
+          pending: false,
+          droppedSize: dropped.size,
+          runs: records.runs,
+        };
       }
       if (progress.state !== "result_available" || progress.resultRun === undefined) {
-        return { resultRun: undefined, pending: false, droppedSize: dropped.size };
+        return {
+          resultRun: undefined,
+          pending: false,
+          droppedSize: dropped.size,
+          runs: records.runs,
+        };
       }
       // The thread-wide check would count the runs left out above, so check the kept runs from
       // the result on, as that check does.
@@ -1565,34 +1583,83 @@ const make = Effect.gen(function* () {
         resultRun: pending ? undefined : resultRun,
         pending,
         droppedSize: dropped.size,
+        runs: records.runs,
       };
     });
-    const delegatedWorkResult = Effect.fnUntraced(function* (awaitCapture: boolean) {
-      const read = yield* readDelegatedWorkResult;
-      if (!read.pending || !awaitCapture || read.droppedSize > 0) return read.resultRun;
+    const delegatedWorkResult = Effect.fnUntraced(function* (
+      run: OrchestrationV2Run,
+      awaitCapture: boolean,
+    ) {
+      const read = yield* readDelegatedWorkResult(run);
+      if (!read.pending || !awaitCapture || read.droppedSize > 0) {
+        return { resultRun: read.resultRun, runs: read.runs };
+      }
       // A capture that gives up records no event, so no later event would end the wait.
       yield* orchestrator.awaitLatestRunCapture(input.threadId);
-      return (yield* readDelegatedWorkResult).resultRun;
+      const after = yield* readDelegatedWorkResult(run);
+      return { resultRun: after.resultRun, runs: after.runs };
+    });
+    const blockingQuestions = Effect.fnUntraced(function* (
+      runs: ReadonlyArray<OrchestrationV2Run>,
+    ) {
+      const active = runs.filter(
+        (run) => !isTerminalRunStatus(run.status) && run.status !== "queued",
+      );
+      if (active.length === 0) return [];
+      const { runtimeRequests } = yield* getProjectThreadRecords(input, ["runtimeRequests"], {
+        runtimeRequestStatuses: ["pending"],
+      });
+      const questions = runtimeRequests.filter(
+        (request) => request.kind === "user_input" && request.responseCapability.type === "live",
+      );
+      const ids: RuntimeRequestId[] = [];
+      if (questions.length > 0) {
+        const { nodes } = yield* getProjectThreadRecords(input, ["nodes"], {
+          nodeIds: questions.map((question) => question.nodeId),
+        });
+        const activeNodes = new Set(
+          nodes
+            .filter((node) => active.some((run) => run.id === node.runId))
+            .map((node) => node.id),
+        );
+        for (const question of questions) {
+          if (activeNodes.has(question.nodeId)) ids.push(question.id);
+        }
+      }
+      return ids.toSorted();
     });
     const evaluate = Effect.fn("orchestrationV2.threadManagement.evaluate")(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,
       settleSteer?: boolean,
     ) {
       const current = yield* outcome(runs, settleSteer);
-      if (!current.settled || !untilDelegatedWorkSettled) {
-        return { ...current, resultRun: undefined };
+      // Only the runs whose work holds this wait open can ask its caller a question.
+      const delegated =
+        current.settled && untilDelegatedWorkSettled
+          ? yield* delegatedWorkResult(current.run, settleSteer !== false)
+          : undefined;
+      if (input.questionCursor !== undefined) {
+        const pendingQuestionRequestIds = yield* blockingQuestions(
+          delegated?.runs ?? [current.run],
+        );
+        if (canonicalJsonDigest(pendingQuestionRequestIds) !== input.questionCursor) {
+          return { ...current, settled: true, resultRun: undefined, pendingQuestionRequestIds };
+        }
       }
-      // A named run removed before it started has no work; another run's reply is not its answer.
-      if (input.runId !== undefined && neverStarted(current.run)) {
-        return { ...current, resultRun: current.run };
-      }
-      const resultRun = yield* delegatedWorkResult(settleSteer !== false);
-      return { ...current, settled: resultRun !== undefined, resultRun };
+      if (!delegated) return { ...current, resultRun: undefined };
+      return {
+        ...current,
+        settled: delegated.resultRun !== undefined,
+        resultRun: delegated.resultRun,
+      };
     });
     const settledResult = (current: Effect.Success<ReturnType<typeof evaluate>>) => ({
       threadId: input.threadId,
       run: current.run,
       timedOut: !current.settled,
+      ...("pendingQuestionRequestIds" in current
+        ? { pendingQuestionRequestIds: current.pendingQuestionRequestIds }
+        : {}),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
     });
     // One timeout covers the first read too: it can wait on a steer that is still on its way.
@@ -1607,6 +1674,9 @@ const make = Effect.gen(function* () {
             [
               "run.updated",
               "thread.deleted",
+              ...(input.questionCursor === undefined
+                ? []
+                : (["runtime-request.updated"] as const)),
               ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
               // What delegated work reads besides runs: tasks and their
               // deliveries, and a provider thread's background tasks.
