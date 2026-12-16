@@ -1,4 +1,4 @@
-import { ProjectSnapshot, ProviderInstanceId } from "@onicode/contracts";
+import { ProjectSnapshot, ProviderInstanceId, type ScheduledTaskId } from "@onicode/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -39,6 +39,16 @@ const deliverStraddlingEmoji = Effect.fn("scenario.deliverStraddlingEmoji")(
         HttpClientRequest.bodyJsonUnsafe({ text }),
       ),
     ).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
+    return task.id;
+  },
+  Effect.scoped,
+  Effect.provide(ScenarioHttpClientLayer),
+);
+
+const deleteScheduledTask = Effect.fn("scenario.deleteScheduledTask")(
+  function* (origin: string, id: ScheduledTaskId) {
+    const client = yield* rpcClient(ONICODE_HOME, origin);
+    yield* client["scheduledTasks.delete"]({ id });
   },
   Effect.scoped,
   Effect.provide(ScenarioHttpClientLayer),
@@ -49,27 +59,32 @@ test(
   WEB,
   async ({ onicode, app, browser, screen }) => {
     await onicode.project("webhook-log");
-    await runPromise(deliverStraddlingEmoji(app.baseUrl ?? ""));
+    const origin = app.baseUrl ?? "";
+    const taskId = await runPromise(deliverStraddlingEmoji(origin));
 
-    await onicode.open("/settings/scheduled-tasks");
-    await screen.getByRole("button", "Actions for Webhook log").tap();
-    await screen.getByRole("menuitem", "Deliveries").tap();
-    const dialog = screen.getByRole("dialog");
-    await dialog.getByRole("button", /POST/).tap();
-    const prompt = dialog.getByText(/^<webhook-data-/);
-    await prompt.waitFor();
-    await browser.evaluate(() => {
-      const block = [...document.querySelectorAll("pre")].find((pre) =>
-        pre.textContent?.startsWith("<webhook-data-"),
-      );
-      block?.scrollIntoView({ block: "center" });
-      if (block) block.scrollTop = block.scrollHeight;
-      return null;
-    });
     try {
-      await expect(prompt).not.toContainText("�");
+      await onicode.open("/settings/scheduled-tasks");
+      await screen.getByRole("button", "Actions for Webhook log").tap();
+      await screen.getByRole("menuitem", "Deliveries").tap();
+      const dialog = screen.getByRole("dialog");
+      await dialog.getByRole("button", /POST/).tap();
+      const prompt = dialog.getByText(/^<webhook-data-/);
+      await prompt.waitFor();
+      await browser.evaluate(() => {
+        const block = [...document.querySelectorAll("pre")].find((pre) =>
+          pre.textContent?.startsWith("<webhook-data-"),
+        );
+        block?.scrollIntoView({ block: "center" });
+        if (block) block.scrollTop = block.scrollHeight;
+        return null;
+      });
+      try {
+        await expect(prompt).not.toContainText("�");
+      } finally {
+        await app.screenshot("logged-prompt-end");
+      }
     } finally {
-      await app.screenshot("logged-prompt-end");
+      await runPromise(deleteScheduledTask(origin, taskId).pipe(Effect.ignore));
     }
   },
 );

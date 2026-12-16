@@ -6260,6 +6260,29 @@ describe("OrchestratorMcpService thread stop", () => {
           const childTurn = (yield* orchestrator.getThreadProjection(childThreadId))
             .providerTurns[0]!;
 
+          const scopeOf = (threadId: ThreadId): McpInvocationScope => ({
+            environmentId: defaultEnvDescriptor.environmentId,
+            requestNamespace: `provider-session:${threadId}`,
+            thread: {
+              threadId,
+              providerSessionId: `provider-session:${threadId}`,
+              providerInstanceId: instanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 1,
+          });
+          const owner = scopeOf(parentThreadId);
+          // Queue a follow-up in the child via sendToThread while the parent's run is still active.
+          const sent = yield* service.sendToThread(owner, {
+            threadId: childThreadId,
+            message: "Also check the logs",
+            mode: "queue",
+            clientRequestId: "queue-follow-up",
+          });
+          yield* worker.drain();
+          assert.equal(sent.status, "queued");
+
           // Parent ends its turn while delegate runs: oni_thread_list exposes an id task_status accepts.
           const parent = turns.find((entry) => entry.turn.threadId === parentThreadId)!;
           const parentTurn = (yield* orchestrator.getThreadProjection(parentThreadId))
@@ -6295,19 +6318,6 @@ describe("OrchestratorMcpService thread stop", () => {
           yield* Fiber.join(parentSettled);
           yield* worker.drain();
 
-          const scopeOf = (threadId: ThreadId): McpInvocationScope => ({
-            environmentId: defaultEnvDescriptor.environmentId,
-            requestNamespace: `provider-session:${threadId}`,
-            thread: {
-              threadId,
-              providerSessionId: `provider-session:${threadId}`,
-              providerInstanceId: instanceId,
-            },
-            client: undefined,
-            capabilities: new Set(["orchestration"]),
-            issuedAt: 1,
-          });
-          const owner = scopeOf(parentThreadId);
           const listed = yield* service.listThreads(owner, { allProjects: true });
           const row = (
             listed.threads.find((thread) => thread.threadId === parentThreadId)!
@@ -6324,7 +6334,7 @@ describe("OrchestratorMcpService thread stop", () => {
           assert.equal(wrongOwner.code, "task_not_found");
           assert.include(wrongOwner.message, parentThreadId);
 
-          // Queue a follow-up in the child via sendToThread, then cancel the delegated task.
+          // Cancel the delegated task and verify both its active run and parent-queued follow-up end.
           onInterrupt = Effect.forEach(
             [
               {
@@ -6346,14 +6356,6 @@ describe("OrchestratorMcpService thread stop", () => {
             (event) => Queue.offer(child.events, event),
             { discard: true },
           );
-          const sent = yield* service.sendToThread(owner, {
-            threadId: childThreadId,
-            message: "Also check the logs",
-            mode: "queue",
-            clientRequestId: "queue-follow-up",
-          });
-          yield* worker.drain();
-          assert.equal(sent.status, "queued");
           const cancelled = yield* service.cancelTask(owner, {
             taskId: task.id,
             clientRequestId: "cancel-task",

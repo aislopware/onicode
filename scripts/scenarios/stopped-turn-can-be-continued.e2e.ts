@@ -12,7 +12,7 @@ test(
     const composer = screen.getByTestId("composer-editor");
     await composer.fill("Tour the math module");
     await screen.getByRole("button", "Submit message").tap();
-    await expect(screen.getByText(/Tasks \d\/3/)).toBeVisible();
+    await expect(screen.getByRole("button", /Tasks \d\/3/)).toBeVisible();
     const stop = screen.getByRole("button", "Stop generation");
     await stop.tap();
 
