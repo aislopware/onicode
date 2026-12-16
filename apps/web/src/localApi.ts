@@ -68,13 +68,13 @@ export function createLocalApi(): LocalApi {
         position?: { x: number; y: number },
         source?: ContextMenuSource,
       ): Promise<T | null> => {
-        const m = await getMessages();
         if (window.desktopBridge && window.desktopBridge.getClientPlatform() !== "darwin") {
           const bridge = window.desktopBridge;
           return trackNativeContextMenu(
             () => bridge.showContextMenu(items, position, source) as Promise<T | null>,
           );
         }
+        const m = await getMessages();
         return showContextMenuFallback(items, position, source, m);
       },
       close: async () => {

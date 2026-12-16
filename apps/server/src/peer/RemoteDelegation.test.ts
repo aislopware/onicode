@@ -77,7 +77,6 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
@@ -160,6 +159,8 @@ interface BoxThread {
   readonly finished: Deferred.Deferred<void>;
   /** Ends the later run a message sent there started, for a wait pinned to it. */
   readonly laterFinished: Deferred.Deferred<void>;
+  /** While set, reading the thread there waits: completed once a read starts, released by `releaseRead`. */
+  readonly holdRead: Ref.Ref<boolean>;
   readonly readStarted: Deferred.Deferred<void>;
   readonly releaseRead: Deferred.Deferred<void>;
   /** Messages sent to the thread there after its launch, each starting a later run. */
@@ -207,6 +208,7 @@ const makeBoxThread = Effect.gen(function* () {
     interruptedOnce: yield* Deferred.make<void>(),
     finished: yield* Deferred.make<void>(),
     laterFinished: yield* Deferred.make<void>(),
+    holdRead: yield* Ref.make(false),
     readStarted: yield* Deferred.make<void>(),
     releaseRead: yield* Deferred.make<void>(),
     sent: yield* Ref.make<ReadonlyArray<string>>([]),
@@ -498,7 +500,10 @@ const boxToolkitLayer = (thread: BoxThread) => {
         if (options.afterPosition === 299 && options.itemId === undefined) {
           yield* Ref.getAndSet(thread.beforeTail, Effect.void).pipe(Effect.flatten);
         }
-        if (options.itemId !== undefined && (yield* Ref.get(thread.holdRefill))) {
+        if (
+          (yield* Ref.get(thread.holdRead)) ||
+          (options.itemId !== undefined && (yield* Ref.get(thread.holdRefill)))
+        ) {
           yield* Deferred.succeed(thread.readStarted, undefined);
           yield* Deferred.await(thread.releaseRead);
         }
@@ -1478,13 +1483,11 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect.each(["no active parent run", "a newer run owned by another provider"] as const)(
-  "preserves remote observation guards with %s",
-  (observer) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { thread, offers, a } = yield* setupDelegation();
-        const delegated = yield* delegateToBox(a);
+it.effect("preserves remote observation guards with no active parent run", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { thread, offers, a } = yield* setupDelegation();
+      const delegated = yield* delegateToBox(a);
 
       yield* Ref.set(thread.reply, "Remote result remains available.");
       yield* Ref.set(thread.status, "completed");

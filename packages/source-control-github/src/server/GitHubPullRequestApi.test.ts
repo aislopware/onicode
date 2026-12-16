@@ -1979,11 +1979,22 @@ layer("GitHubPullRequestApi.layer", (it) => {
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));
       mockedExecute.mockReturnValueOnce(
-        Effect.succeed(output(listedPullRequests(3, 1, () => ({ isDraft: true })))),
+        Effect.succeed(
+          output(
+            encodeJson({
+              data: {
+                repository: {
+                  pullRequests: {
+                    pageInfo: { hasNextPage: true, endCursor: "3" },
+                    nodes: rows(3, 1, () => ({ isDraft: true })),
+                  },
+                },
+              },
+            }),
+          ),
+        ),
       );
-      mockedExecute.mockReturnValueOnce(
-        Effect.succeed(output(listedPullRequests(6, 1, (number) => ({ isDraft: number < 4 })))),
-      );
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output(listedPullRequests(3, 4))));
       mockedStackMemberships.mockReturnValueOnce(
         Effect.succeed(
           output(
@@ -2538,51 +2549,51 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("pages the search-free fallback forward with cursors until it fills the filtered page", () =>
-    Effect.gen(function* () {
-      const unrelated = () => ({ reviewRequests: [{ login: "somebody-else" }] });
-      mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));
-      mockedExecute.mockReturnValueOnce(
-        Effect.succeed(
-          output(
-            encodeJson({
-              data: {
-                repository: {
-                  pullRequests: {
-                    pageInfo: { hasNextPage: true, endCursor: "3" },
-                    nodes: rows(3, 1, unrelated),
+  it.effect(
+    "pages the search-free fallback forward with cursors until it fills the filtered page",
+    () =>
+      Effect.gen(function* () {
+        const unrelated = () => ({ reviewRequests: [{ login: "somebody-else" }] });
+        mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              encodeJson({
+                data: {
+                  repository: {
+                    pullRequests: {
+                      pageInfo: { hasNextPage: true, endCursor: "3" },
+                      nodes: rows(3, 1, unrelated),
+                    },
                   },
                 },
-              },
-            }),
+              }),
+            ),
           ),
-        ),
-      );
-      mockedExecute.mockReturnValueOnce(
-        Effect.succeed(
-          output(
-            listedPullRequests(1, 4, () => ({ reviewRequests: [{ login: "bilal" }] })),
+        );
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(
+            output(listedPullRequests(1, 4, () => ({ reviewRequests: [{ login: "bilal" }] }))),
           ),
-        ),
-      );
-      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
-      const batch = yield* cli.listPullRequests({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        state: "open",
-        involvement: "reviewing",
-        viewer: "bilal",
-        limit: 2,
-      });
+        const batch = yield* cli.listPullRequests({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          state: "open",
+          involvement: "reviewing",
+          viewer: "bilal",
+          limit: 2,
+        });
 
-      expect(batch.items.map((item) => item.number)).toEqual([4]);
-      expect(varsAt(1)["first"]).toBe(3);
-      expect(varsAt(1)["after"]).toBeNull();
-      expect(varsAt(2)["after"]).toBe("3");
-      assert.isFalse(batch.truncated);
-    }),
+        expect(batch.items.map((item) => item.number)).toEqual([4]);
+        expect(varsAt(1)["first"]).toBe(3);
+        expect(varsAt(1)["after"]).toBeNull();
+        expect(varsAt(2)["after"]).toBe("3");
+        assert.isFalse(batch.truncated);
+      }),
   );
 
   it.effect("reads each listing row once when the fallback finds no match", () =>

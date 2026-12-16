@@ -41,8 +41,8 @@ export async function runClaudeHistoryWorker(
           ? await deleteSession(sessionId, options).then(() => null)
           : method === "getSubagentMessages" && agentId !== undefined
             ? await getSubagentMessages(sessionId, agentId, options)
-          : (() => {
-              throw new Error("Unknown Claude history operation.");
-            })();
+            : (() => {
+                throw new Error("Unknown Claude history operation.");
+              })();
   process.stdout.write(JSON.stringify(result));
 }

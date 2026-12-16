@@ -100,30 +100,29 @@ it.effect("forks a session stored under the instance's own CLAUDE_CONFIG_DIR", (
       const hostConfigDir = (yield* HostProcess.Environment).CLAUDE_CONFIG_DIR;
       let inProcessForkCalls = 0;
 
-      const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
-        Effect.provide(
-          makeLayerQueryRunner({
-            forkSession: (...args) => {
-              inProcessForkCalls += 1;
-              return Promise.reject(
-                new Error(`Unexpected in-process forkSession call: ${JSON.stringify(args)}`),
-              );
-            },
-          }).pipe(
-            Layer.provide(PortScanner.layerTest),
-            Layer.provide(
-              Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
-            ),
-          ),
+      const runnerLayer = makeLayerQueryRunner({
+        forkSession: (...args) => {
+          inProcessForkCalls += 1;
+          return Promise.reject(
+            new Error(`Unexpected in-process forkSession call: ${JSON.stringify(args)}`),
+          );
+        },
+      }).pipe(
+        Layer.provide(PortScanner.layerTest),
+        Layer.provide(
+          Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
         ),
       );
-      const forked = yield* runner.forkSession({
-        sessionId: FORK_SESSION_ID,
-        options: { dir: "/repo" },
-        environment: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
-        threadId: ThreadId.make("thread-fork-config-dir"),
-        providerSessionId: ProviderSessionId.make("session-fork-config-dir"),
-      });
+      const forked = yield* Effect.gen(function* () {
+        const runner = yield* ClaudeAgentSdkQueryRunner;
+        return yield* runner.forkSession({
+          sessionId: FORK_SESSION_ID,
+          options: { dir: "/repo" },
+          environment: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+          threadId: ThreadId.make("thread-fork-config-dir"),
+          providerSessionId: ProviderSessionId.make("session-fork-config-dir"),
+        });
+      }).pipe(Effect.provide(runnerLayer));
 
       assert.notEqual(forked.sessionId, FORK_SESSION_ID);
       const transcript = yield* fileSystem.readFileString(
@@ -178,62 +177,61 @@ it.effect.each([
         const lateFork = Promise.withResolvers<ClaudeSdk.ForkSessionResult>();
         const deleted = Promise.withResolvers<void>();
         const deleteCalls: Array<Parameters<typeof ClaudeSdk.deleteSession>> = [];
-        const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
-          Effect.provide(
-            makeLayerQueryRunner({
-              forkSession:
-                stalled === "getSessionMessages"
-                  ? async () => ({ sessionId: LATE_FORK_SESSION_ID })
-                  : answers === "never"
-                    ? never
-                    : () => {
-                        stalledCall.resolve();
-                        return lateFork.promise;
-                      },
-              getSessionMessages: never,
-              deleteSession: async (...args) => {
-                deleteCalls.push(args);
-                deleted.resolve();
-              },
-            }).pipe(
-              Layer.provide(PortScanner.layerTest),
-              Layer.provide(
-                Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
-              ),
-            ),
+        const runnerLayer = makeLayerQueryRunner({
+          forkSession:
+            stalled === "getSessionMessages"
+              ? async () => ({ sessionId: LATE_FORK_SESSION_ID })
+              : answers === "never"
+                ? never
+                : () => {
+                    stalledCall.resolve();
+                    return lateFork.promise;
+                  },
+          getSessionMessages: never,
+          deleteSession: async (...args) => {
+            deleteCalls.push(args);
+            deleted.resolve();
+          },
+        }).pipe(
+          Layer.provide(PortScanner.layerTest),
+          Layer.provide(
+            Layer.succeed(ProviderEventLoggers, { native: undefined, canonical: undefined }),
           ),
         );
-        const forking = yield* runner
-          .forkSession({
-            sessionId: FORK_SESSION_ID,
-            options: { dir: "/repo" },
-            environment: yield* HostProcess.Environment,
-            threadId: ThreadId.make("thread-fork-stalled"),
-            providerSessionId: ProviderSessionId.make("session-fork-stalled"),
-          })
-          .pipe(Effect.forkChild);
-        yield* Effect.promise(() => stalledCall.promise);
-        if (expected === "interrupted") yield* Fiber.interrupt(forking);
-        else {
-          yield* TestClock.adjust("30 seconds");
-          const settled = yield* Fiber.join(forking).pipe(
-            Effect.catch((error) =>
-              Effect.succeed({
-                failedWith: Predicate.hasProperty(error.cause, "_tag")
-                  ? error.cause._tag
-                  : undefined,
-              }),
-            ),
-          );
-          assert.deepEqual(settled, expected);
-        }
-        // The copy the caller gave up on would otherwise stay among the user's sessions.
-        const late = answers !== "never";
-        if (late) {
-          lateFork.resolve({ sessionId: LATE_FORK_SESSION_ID });
-          yield* Effect.promise(() => deleted.promise);
-        }
-        assert.deepEqual(deleteCalls, late ? [[LATE_FORK_SESSION_ID, { dir: "/repo" }]] : []);
+        yield* Effect.gen(function* () {
+          const runner = yield* ClaudeAgentSdkQueryRunner;
+          const forking = yield* runner
+            .forkSession({
+              sessionId: FORK_SESSION_ID,
+              options: { dir: "/repo" },
+              environment: yield* HostProcess.Environment,
+              threadId: ThreadId.make("thread-fork-stalled"),
+              providerSessionId: ProviderSessionId.make("session-fork-stalled"),
+            })
+            .pipe(Effect.forkChild);
+          yield* Effect.promise(() => stalledCall.promise);
+          if (expected === "interrupted") yield* Fiber.interrupt(forking);
+          else {
+            yield* TestClock.adjust("30 seconds");
+            const settled = yield* Fiber.join(forking).pipe(
+              Effect.catch((error) =>
+                Effect.succeed({
+                  failedWith: Predicate.hasProperty(error.cause, "_tag")
+                    ? error.cause._tag
+                    : undefined,
+                }),
+              ),
+            );
+            assert.deepEqual(settled, expected);
+          }
+          // The copy the caller gave up on would otherwise stay among the user's sessions.
+          const late = answers !== "never";
+          if (late) {
+            lateFork.resolve({ sessionId: LATE_FORK_SESSION_ID });
+            yield* Effect.promise(() => deleted.promise);
+          }
+          assert.deepEqual(deleteCalls, late ? [[LATE_FORK_SESSION_ID, { dir: "/repo" }]] : []);
+        }).pipe(Effect.provide(runnerLayer));
       }),
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -345,15 +343,17 @@ it.effect("finds a subagent's launch call under the instance's own CLAUDE_CONFIG
         JSON.stringify({ agentType: "general-purpose", toolUseId: "toolu_launch" }),
       );
 
-      const runner = yield* ClaudeAgentSdkQueryRunner.pipe(Effect.provide(makeTestQueryRunner()));
-      const toolUseId = yield* runner.subagentLaunchToolUseId({
-        sessionId: FORK_SESSION_ID,
-        agentId: "a1",
-        dir: "/repo",
-        environment: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
-        threadId: ThreadId.make("thread-subagent-config-dir"),
-        providerSessionId: ProviderSessionId.make("session-subagent-config-dir"),
-      });
+      const toolUseId = yield* Effect.gen(function* () {
+        const runner = yield* ClaudeAgentSdkQueryRunner;
+        return yield* runner.subagentLaunchToolUseId({
+          sessionId: FORK_SESSION_ID,
+          agentId: "a1",
+          dir: "/repo",
+          environment: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+          threadId: ThreadId.make("thread-subagent-config-dir"),
+          providerSessionId: ProviderSessionId.make("session-subagent-config-dir"),
+        });
+      }).pipe(Effect.provide(makeTestQueryRunner()));
 
       assert.equal(toolUseId, "toolu_launch");
     }),

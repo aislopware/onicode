@@ -361,7 +361,12 @@ const addSideChatCommands = Effect.fn("addSideChatCommands")(function* (
   }>,
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
-  const source = yield* store.getThreadRecords(threadId, ["runs", "attempts", "turnItems"]);
+  const source = yield* store.getThreadRecords(threadId, [
+    "runs",
+    "attempts",
+    "turnItems",
+    "providerThreads",
+  ]);
   const template = source.turnItems[0]!;
   if (template.type !== "command_execution") return yield* Effect.die("Expected a command");
   for (const command of commands) {

@@ -1696,7 +1696,7 @@ const layerMakeServer = Layer.unwrap(
 
         // The CLI can read this machine's public address without creating a client session.
         const publicAccess = yield* PublicAccess.PublicAccess;
-        const serverSettings = yield* ServerSettings.ServerSettings;
+        const serverSettings = yield* ServerSettings.ServerSettingsService;
         const publishPublicOrigin = Effect.gen(function* () {
           const [origin, settings] = yield* Effect.all([
             publicAccess.origin,

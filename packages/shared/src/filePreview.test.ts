@@ -128,13 +128,10 @@ describe("workspace file previews", () => {
     "scan.tif",
     "scan.TIFF",
     "spinner.apng",
-  ])(
-    "recognizes image preview path %s",
-    (path) => {
-      expect(isWorkspaceImagePreviewPath(path)).toBe(true);
-      expect(isWorkspacePreviewEntryPath(path)).toBe(true);
-    },
-  );
+  ])("recognizes image preview path %s", (path) => {
+    expect(isWorkspaceImagePreviewPath(path)).toBe(true);
+    expect(isWorkspacePreviewEntryPath(path)).toBe(true);
+  });
 
   it("serves a .jfif photo as JPEG", () => {
     expect(hostPreviewMimeTypeFromExtension(".JFIF")).toBe("image/jpeg");

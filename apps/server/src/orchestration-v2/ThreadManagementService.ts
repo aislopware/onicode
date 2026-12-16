@@ -1480,7 +1480,12 @@ const make = Effect.gen(function* () {
     const readDelegatedWorkResult = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
       // A named run removed before it started has no work; another run's reply is not its answer.
       if (input.runId !== undefined && neverStarted(run)) {
-        return { resultRun: run, pending: false, droppedSize: 0, runs: [] as ReadonlyArray<OrchestrationV2Run> };
+        return {
+          resultRun: run,
+          pending: false,
+          droppedSize: 0,
+          runs: [] as ReadonlyArray<OrchestrationV2Run>,
+        };
       }
       const all = yield* getProjectThreadRecords(
         input,
@@ -1674,9 +1679,7 @@ const make = Effect.gen(function* () {
             [
               "run.updated",
               "thread.deleted",
-              ...(input.questionCursor === undefined
-                ? []
-                : (["runtime-request.updated"] as const)),
+              ...(input.questionCursor === undefined ? [] : (["runtime-request.updated"] as const)),
               ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
               // What delegated work reads besides runs: tasks and their
               // deliveries, and a provider thread's background tasks.
