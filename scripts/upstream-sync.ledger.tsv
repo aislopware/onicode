@@ -10505,3 +10505,4 @@ ab00d615a6	take	fix(web): screen readers hear why the action editor would not sa
 fe37e54b8d	take	kept Onicode's workspaceUsesColumns(tab): single source of truth already enables columns for issues; added upstream regression tests
 52d2a4b6be	take	perf(client-runtime): parse each valid settlement date once (#57769)
 c7a6f43eae	take	fix(web): sent videos keep their thumbnail while uploading (#57782)
+afbc5554d2	take	perf(web): avoid Unicode folding for ASCII search labels (#57758)
