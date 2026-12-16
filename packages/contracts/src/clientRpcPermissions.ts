@@ -51,6 +51,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,
+  [WS_METHODS.serverUpsertEnvironmentTheme]: AuthSettingsWriteScope,
+  [WS_METHODS.serverRemoveEnvironmentTheme]: AuthSettingsWriteScope,
   // Skills steer and execute tools in every agent session, as plugins and instructions do.
   [WS_METHODS.skillsSearch]: AuthProvidersManageScope,
   [WS_METHODS.skillsPreview]: AuthProvidersManageScope,
@@ -287,6 +289,7 @@ const isProfileSyncBatchTargets = Schema.is(
   Schema.Struct({ items: Schema.Array(Schema.Struct({ ns: Schema.String, key: Schema.String })) }),
 );
 const isProfileSyncHistoryKind = Schema.is(Schema.Struct({ kind: Schema.String }));
+const isThemeWithCss = Schema.is(Schema.Struct({ theme: Schema.Struct({ css: Schema.String }) }));
 
 export function clientRpcRequiredScopes(
   method: string,
@@ -371,6 +374,9 @@ export function clientRpcRequiredScopes(
       (payload.action === "create_pr" || payload.action === "commit_push_pr")
     )
       return [AuthSourceControlWriteScope, AuthOrchestrationReadScope];
+  }
+  if (method === WS_METHODS.serverUpsertEnvironmentTheme && isThemeWithCss(input)) {
+    return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
   if (method === WS_METHODS.serverUpdateSettings && input !== undefined) {
     const scopes = requiredScopesForServerSettingsUpdate(

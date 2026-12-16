@@ -97,3 +97,38 @@ export function savedInstructionsEditorState(
     changedElsewhere: false,
   };
 }
+
+/**
+ * Returns lines from `peerText` not already present in `sharedText` (ignoring blank-line noise
+ * and trimming trailing whitespace), and the resulting merged shared text if promoted.
+ */
+export function diffNewInstructionLines(
+  peerText: string,
+  sharedText: string,
+): {
+  readonly newLines: ReadonlyArray<string>;
+  readonly mergedSharedText: string;
+} {
+  const existingLines = new Set(
+    sharedText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0),
+  );
+  const newLines: Array<string> = [];
+  for (const rawLine of peerText.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0 || existingLines.has(trimmed)) continue;
+    existingLines.add(trimmed);
+    newLines.push(rawLine.trimEnd());
+  }
+  const base = sharedText.trimEnd();
+  const addition = newLines.join("\n");
+  const mergedSharedText =
+    addition.length === 0
+      ? sharedText
+      : base.length === 0
+        ? `${addition}\n`
+        : `${base}\n\n${addition}\n`;
+  return { newLines, mergedSharedText };
+}

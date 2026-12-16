@@ -7,11 +7,16 @@ import {
 } from "@onicode/contracts";
 
 import {
+  computeFleetDriftSummary,
   deriveProfileSyncHealth,
+  describeSyncKey,
+  discoverUnaddedProfilePeers,
   hasMachineOverrideForServerKeys,
   inferMemberTransport,
   isMemberReachable,
   machineOverrideMatchesServerSettingKey,
+  memberTransportDisplayKind,
+  selectProfileGatewayEnvironmentId,
 } from "./profileSyncHealth.ts";
 
 const makeMember = (
@@ -158,5 +163,91 @@ describe("profileSyncHealth", () => {
     expect(
       hasMachineOverrideForServerKeys(new Set(["model-pref/claudeAgent"]), ["favorites"]),
     ).toBe(false);
+  });
+
+  it("hides misleading pipe badges on mobile and summarizes fleet drift & peer discovery", () => {
+    expect(describeSyncKey("theme-css", "midnight")).toBe("Theme CSS: midnight");
+    expect(describeSyncKey("workflow", "nightly")).toBe("Workflow: nightly");
+
+    expect(
+      memberTransportDisplayKind(
+        { connected: false, origins: [], transport: "offline" },
+        { relayEnabled: false, connectedToApp: true, canPipeBetweenPeers: false },
+      ),
+    ).toBe("offline");
+    expect(
+      memberTransportDisplayKind(
+        { connected: false, origins: [], transport: "offline" },
+        { relayEnabled: false, connectedToApp: true, canPipeBetweenPeers: true },
+      ),
+    ).toBe("pipe");
+    expect(
+      memberTransportDisplayKind(
+        { connected: true, origins: [], transport: "pipe" },
+        { relayEnabled: true, connectedToApp: true, canPipeBetweenPeers: false },
+      ),
+    ).toBe("relay");
+
+    const drift = computeFleetDriftSummary([
+      {
+        memberId: ProfileMemberId.make("m1"),
+        environmentId: EnvironmentId.make("env-1"),
+        label: "Mac mini",
+        updatedAt: "2026-12-16T00:00:00.000Z",
+        settingsHashes: { "settings/favorites": "aaa", "settings/wordWrap": "bbb" },
+        machineOverrides: [],
+        providers: [{ instanceId: "claudeAgent", desiredEnabled: true, availability: "ready" }],
+      },
+      {
+        memberId: ProfileMemberId.make("m2"),
+        environmentId: EnvironmentId.make("env-2"),
+        label: "MacBook Pro",
+        updatedAt: "2026-12-16T00:00:00.000Z",
+        settingsHashes: { "settings/favorites": "ccc", "settings/wordWrap": "bbb" },
+        machineOverrides: [{ ns: "settings", key: "defaultAutoPull" }],
+        providers: [
+          { instanceId: "claudeAgent", desiredEnabled: true, availability: "needs_sign_in" },
+        ],
+      },
+    ]);
+    expect(drift.isFullyAligned).toBe(false);
+    expect(drift.divergedKeys.map((k) => k.key)).toEqual(["settings/favorites"]);
+    expect(drift.membersWithOverrides).toHaveLength(1);
+    expect(drift.providerReadiness[0]?.hasMismatch).toBe(true);
+
+    const discovered = discoverUnaddedProfilePeers({
+      members: [
+        makeMember({
+          memberId: ProfileMemberId.make("m1"),
+          environmentId: EnvironmentId.make("env-1"),
+          isSelf: true,
+          origins: ["https://mini.ts.net"],
+        }),
+        makeMember({
+          memberId: ProfileMemberId.make("m2"),
+          environmentId: EnvironmentId.make("env-2"),
+          label: "MacBook Pro",
+          origins: ["http://192.168.1.9:3773", "https://mbp.ts.net"],
+          connected: true,
+        }),
+        makeMember({
+          memberId: ProfileMemberId.make("m3"),
+          environmentId: EnvironmentId.make("env-3"),
+          label: "Already Added",
+          origins: ["https://added.ts.net"],
+        }),
+      ],
+      savedEnvironmentIds: new Set([EnvironmentId.make("env-3")]),
+    });
+    expect(discovered).toHaveLength(1);
+    expect(discovered[0]?.preferredOrigin).toBe("https://mbp.ts.net");
+
+    expect(
+      selectProfileGatewayEnvironmentId({
+        localEnvironmentId: null,
+        connectedEnvironmentIds: [EnvironmentId.make("env-b"), EnvironmentId.make("env-a")],
+        profileMemberEnvironmentIds: new Set([EnvironmentId.make("env-b")]),
+      }),
+    ).toBe(EnvironmentId.make("env-b"));
   });
 });

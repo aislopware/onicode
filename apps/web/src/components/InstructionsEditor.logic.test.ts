@@ -2,6 +2,7 @@ import { InstructionsError } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  diffNewInstructionLines,
   initialInstructionsEditorState,
   instructionsDraftStatus,
   instructionsSaveFailure,
@@ -96,5 +97,24 @@ describe("instructions editor state", () => {
     const saved = savedInstructionsEditorState(saving, "Typed", second);
     expect(saved.draft).toBe("Typed more.");
     expect(saved.base).toEqual(second);
+  });
+});
+
+describe("diffNewInstructionLines", () => {
+  it("deduplicates existing lines and merges only genuinely new lines into shared text", () => {
+    const result = diffNewInstructionLines(
+      "Always use bun\n  Use strict TypeScript  \n\nPrefer pure functions\nAlways use bun",
+      "Use strict TypeScript\n",
+    );
+    expect(result.newLines).toEqual(["Always use bun", "Prefer pure functions"]);
+    expect(result.mergedSharedText).toBe(
+      "Use strict TypeScript\n\nAlways use bun\nPrefer pure functions\n",
+    );
+  });
+
+  it("returns unchanged shared text when peer has no new lines", () => {
+    const result = diffNewInstructionLines("Line A\n", "Line A\n");
+    expect(result.newLines).toEqual([]);
+    expect(result.mergedSharedText).toBe("Line A\n");
   });
 });

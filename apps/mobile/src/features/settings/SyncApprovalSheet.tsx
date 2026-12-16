@@ -111,10 +111,11 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
     reportFailure: false,
   });
 
-  // Peers start unchecked so exec-bearing changes are opted into explicitly per machine.
-  const [explicitSelectedPeerIds, setExplicitSelectedPeerIds] = useState<
-    ReadonlySet<EnvironmentId>
-  >(() => new Set());
+  // Eligible peers start selected by default so reviewing once can apply across the fleet;
+  // users can toggle any peer off before approving or rejecting.
+  const [deselectedPeerIds, setDeselectedPeerIds] = useState<ReadonlySet<EnvironmentId>>(
+    () => new Set(),
+  );
   const [autoAcceptUpdates, setAutoAcceptUpdates] = useState(false);
   const [busyAction, setBusyAction] = useState<"approve" | "reject" | "rollback" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -155,14 +156,14 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
   const selectedPeerIds = new Set(
     eligiblePeers
       .map((peer) => peer.environmentId)
-      .filter((peerId) => explicitSelectedPeerIds.has(peerId)),
+      .filter((peerId) => !deselectedPeerIds.has(peerId)),
   );
 
   const togglePeer = (peerId: EnvironmentId, enabled: boolean) => {
-    setExplicitSelectedPeerIds((current) => {
+    setDeselectedPeerIds((current) => {
       const next = new Set(current);
-      if (enabled) next.add(peerId);
-      else next.delete(peerId);
+      if (enabled) next.delete(peerId);
+      else next.add(peerId);
       return next;
     });
   };
@@ -230,23 +231,28 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
         void (async () => {
           setBusyAction("reject");
           setError(null);
-          const result = await rejectCmd({
-            environmentId,
-            input: { ns: approval.ns, key: approval.key },
-          });
+          const targetIds = Array.from(new Set<EnvironmentId>([environmentId, ...selectedPeerIds]));
+          const failures: Array<string> = [];
+          for (const targetEnvId of targetIds) {
+            const result = await rejectCmd({
+              environmentId: targetEnvId,
+              input: { ns: approval.ns, key: approval.key, execHash: approval.execHash },
+            });
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const cause = squashAtomCommandFailure(result);
+              failures.push(
+                cause instanceof Error
+                  ? (errorDisplayMessage(cause, messages) ?? cause.message)
+                  : gt`Could not reject synced item.`,
+              );
+            }
+          }
           setBusyAction(null);
-          if (result._tag === "Success") {
+          if (failures.length === 0) {
             navigation.goBack();
             return;
           }
-          if (!isAtomCommandInterrupted(result)) {
-            const cause = squashAtomCommandFailure(result);
-            setError(
-              cause instanceof Error
-                ? (errorDisplayMessage(cause, messages) ?? cause.message)
-                : gt`Could not reject synced item.`,
-            );
-          }
+          setError(failures.join("\n"));
         })();
       },
     });

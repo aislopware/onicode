@@ -1,9 +1,11 @@
 import {
   STATIC_KEYBINDING_COMMANDS,
   type ClientSettings,
+  type EnvironmentId,
   type KeybindingCommand,
   type KeybindingShortcut,
   type KeybindingWhenNode,
+  type ProfileId,
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
 } from "@onicode/contracts";
@@ -702,4 +704,46 @@ export function keybindingFromKeyboardEvent(
   if (event.shiftKey) parts.push("shift");
   parts.push(keyToken);
   return parts.join("+");
+}
+
+/**
+ * Collapses synced profile members to a single writable gateway per profile so keybindings are
+ * written once into `ns:"keybinding"` instead of racing concurrent fan-out writes or getting
+ * blocked by a read-only peer in the same profile.
+ */
+export function selectKeybindingWriteTargets(input: {
+  readonly connectedEnvironments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly serverConfig: { readonly profileId?: ProfileId | null } | null;
+  }>;
+  readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly profileIdByEnvironment: ReadonlyMap<EnvironmentId, ProfileId | null>;
+  readonly writableIds: ReadonlySet<EnvironmentId>;
+}): ReadonlyArray<EnvironmentId> {
+  const targets: Array<EnvironmentId> = [];
+  const profileBuckets = new Map<ProfileId, Array<EnvironmentId>>();
+  for (const env of input.connectedEnvironments) {
+    const profileId = input.profileIdByEnvironment.has(env.environmentId)
+      ? (input.profileIdByEnvironment.get(env.environmentId) ?? null)
+      : (env.serverConfig?.profileId ?? null);
+    if (profileId === null) {
+      if (input.writableIds.has(env.environmentId)) {
+        targets.push(env.environmentId);
+      }
+      continue;
+    }
+    const list = profileBuckets.get(profileId) ?? [];
+    list.push(env.environmentId);
+    profileBuckets.set(profileId, list);
+  }
+  for (const memberIds of profileBuckets.values()) {
+    const writableMembers = memberIds.filter((id) => input.writableIds.has(id)).toSorted();
+    if (writableMembers.length === 0) continue;
+    const preferred =
+      input.primaryEnvironmentId !== null && writableMembers.includes(input.primaryEnvironmentId)
+        ? input.primaryEnvironmentId
+        : writableMembers[0]!;
+    targets.push(preferred);
+  }
+  return targets;
 }

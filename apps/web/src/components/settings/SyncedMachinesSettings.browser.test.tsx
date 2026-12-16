@@ -234,6 +234,9 @@ vi.mock("../../state/profileSync", () => {
       attention: () => ({ kind: "attention" }),
       repoBindings: () => ({ kind: "repoBindings" }),
       machineOverrides: () => ({ kind: "machineOverrides" }),
+      memberDigests: () => ({ kind: "memberDigests" }),
+      memberExecTrust: () => ({ kind: "memberExecTrust" }),
+      setMemberExecTrust: makeCmd("setMemberExecTrust"),
       history: Object.assign(() => ({ kind: "history" }), {
         permissionAtom: () => (mockState.permitted ? permittedAtom : deniedAtom),
       }),
@@ -368,6 +371,7 @@ describe("SyncedMachinesSettings", () => {
         memberId: stolenMemberId,
         keepAdmitted: [],
         revokeSessions: true,
+        rollbackRecentExecEntries: true,
       },
     });
 
@@ -571,7 +575,11 @@ describe("SyncedMachinesSettings", () => {
 
     // Coverage summary + Review and link action.
     await expect
-      .element(screen.getByText(/12 of 84 repositories linked · 10 of 485 notes synced/))
+      .element(
+        screen.getByText(
+          /12 of 84 repositories linked · .*settings synced · 10 of 485 notes synced/,
+        ),
+      )
       .toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Review and link" })).toBeVisible();
 

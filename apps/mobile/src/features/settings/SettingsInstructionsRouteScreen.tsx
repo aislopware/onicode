@@ -19,6 +19,7 @@ import {
   type EnvironmentId,
   type IsoDateTime,
   type ProfileId,
+  type ProfileSyncMachineInstructionEntry,
   type ProjectId,
   type SyncedInstructionsEntry,
   type SyncedInstructionsScope,
@@ -27,9 +28,10 @@ import * as Schema from "effect/Schema";
 import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useMemo, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -251,6 +253,15 @@ function InstructionsTierGroup(props: {
   );
   const writeSharedCmd = useAtomCommand(instructionsEnvironment.writeShared);
   const writeLocalCmd = useAtomCommand(instructionsEnvironment.write);
+  const listMachineInstructionsCmd = useAtomCommand(
+    profileSyncEnvironment.listMachineInstructions,
+    { reportFailure: false },
+  );
+  const [machineContextOpen, setMachineContextOpen] = useState(false);
+  const [machineEntries, setMachineEntries] =
+    useState<ReadonlyArray<ProfileSyncMachineInstructionEntry> | null>(null);
+  const [loadingMachineEntries, setLoadingMachineEntries] = useState(false);
+  const [promotingMemberId, setPromotingMemberId] = useState<string | null>(null);
   const query = useEnvironmentQuery(
     canWriteLocal || canWriteShared
       ? instructionsEnvironment.read({
@@ -420,6 +431,56 @@ function InstructionsTierGroup(props: {
     return true;
   };
 
+  const handleToggleMachineContext = () => {
+    const nextOpen = !machineContextOpen;
+    setMachineContextOpen(nextOpen);
+    if (nextOpen && machineEntries === null && !loadingMachineEntries) {
+      setLoadingMachineEntries(true);
+      void listMachineInstructionsCmd({ environmentId, input: {} }).then((res) => {
+        setLoadingMachineEntries(false);
+        setMachineEntries(res._tag === "Success" ? res.value.entries : []);
+      });
+    }
+  };
+
+  const handlePromotePeerLines = async (entry: ProfileSyncMachineInstructionEntry) => {
+    if (shownSharedEntry === undefined || promotingMemberId !== null) return;
+    const existing = new Set(
+      shownSharedEntry.text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0),
+    );
+    const addedLines: Array<string> = [];
+    for (const raw of entry.text.split(/\r?\n/)) {
+      const trimmed = raw.trim();
+      if (trimmed.length === 0 || existing.has(trimmed)) continue;
+      existing.add(trimmed);
+      addedLines.push(raw.trimEnd());
+    }
+    if (addedLines.length === 0) return;
+    const base = shownSharedEntry.text.trimEnd();
+    const mergedText =
+      base.length === 0 ? `${addedLines.join("\n")}\n` : `${base}\n\n${addedLines.join("\n")}\n`;
+    setPromotingMemberId(entry.memberId);
+    const res = await writeSharedCmd({
+      environmentId,
+      input: {
+        scope: { type: "shared" },
+        text: mergedText,
+        expectedUpdatedAt: shownSharedEntry.updatedAt,
+      },
+    });
+    setPromotingMemberId(null);
+    if (res._tag === "Success") {
+      props.onDraft(sharedKey, undefined);
+      setSharedWritten({ entry: res.value.entry, over: shownSharedEntry });
+      query.refresh();
+    } else if (!isAtomCommandInterrupted(res)) {
+      Dialog.alert(gt`Could not save shared instructions`, gt`Try again after reloading.`);
+    }
+  };
+
   return (
     <View className="gap-5">
       {isProjectView ? (
@@ -502,6 +563,72 @@ function InstructionsTierGroup(props: {
               onClose={() => setShareSnapshot(null)}
               onApply={handleApplyShareSplit}
             />
+          ) : null}
+          {isJoinedToProfile ? (
+            <SettingsSection title={gt`Other machines' local instructions`}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={handleToggleMachineContext}
+                className="flex-row items-center justify-between px-4 py-3 active:opacity-70"
+              >
+                <Text className="font-oni-medium text-sm text-foreground">
+                  {machineContextOpen ? gt`Hide machine context` : gt`Show machine context`}
+                </Text>
+                <Text className="text-xs text-foreground-muted">
+                  <T>Read-only</T>
+                </Text>
+              </Pressable>
+              {machineContextOpen ? (
+                loadingMachineEntries ? (
+                  <Text className="border-t border-border-subtle px-4 py-3 text-sm text-foreground-muted">
+                    <T>Loading machine instructions…</T>
+                  </Text>
+                ) : (machineEntries ?? []).filter((e) => !e.isSelf).length === 0 ? (
+                  <Text className="border-t border-border-subtle px-4 py-3 text-sm text-foreground-muted">
+                    <T>No other machines have published local instructions yet.</T>
+                  </Text>
+                ) : (
+                  (machineEntries ?? [])
+                    .filter((e) => !e.isSelf)
+                    .map((entry) => (
+                      <View
+                        key={entry.memberId}
+                        className="gap-2 border-t border-border-subtle px-4 py-3"
+                      >
+                        <View className="flex-row items-center justify-between gap-2">
+                          <Text className="font-oni-medium text-sm text-foreground">
+                            {entry.label}
+                          </Text>
+                          <Text className="text-xs text-foreground-muted">
+                            <RelativeTime timestamp={entry.updatedAt} />
+                          </Text>
+                        </View>
+                        {entry.text.trim().length > 0 ? (
+                          <Text className="text-xs text-foreground-muted">{entry.text}</Text>
+                        ) : (
+                          <Text className="text-xs text-foreground-muted">
+                            <T>No local instructions on this machine.</T>
+                          </Text>
+                        )}
+                        {canWriteShared &&
+                        shownSharedEntry !== undefined &&
+                        entry.text.trim().length > 0 ? (
+                          <View className="pt-1">
+                            <Button
+                              label={gt`Promote to All my machines`}
+                              tone="secondary"
+                              size="compact"
+                              disabled={promotingMemberId !== null}
+                              loading={promotingMemberId === entry.memberId}
+                              onPress={() => void handlePromotePeerLines(entry)}
+                            />
+                          </View>
+                        ) : null}
+                      </View>
+                    ))
+                )
+              ) : null}
+            </SettingsSection>
           ) : null}
         </>
       )}

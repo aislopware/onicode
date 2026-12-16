@@ -159,6 +159,7 @@ import {
   SavedBackendListRow,
 } from "./SavedEnvironmentRows";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
+import { RosterDiscoveredPeersSection } from "./RosterDiscoveredPeersSection";
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
@@ -1956,6 +1957,16 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           </>
         )}
       </SettingsSection>
+      <RosterDiscoveredPeersSection
+        onFallbackPair={(peer) => {
+          setAddPrefill({
+            environmentId: peer.environmentId,
+            host: peer.preferredOrigin,
+            label: peer.label,
+          });
+          setAddBackendDialogOpen(true);
+        }}
+      />
       <EnvironmentHardwareSettings environments={loadBalancingEnvironments} />
       {environmentsView === "list"
         ? peerLinkHosts.map((environment, index) => (

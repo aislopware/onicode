@@ -417,7 +417,11 @@ export function serverSettingsKeysForPatch(
   return keys;
 }
 
-export const CLIENT_SETTINGS_SYNC = {
+/** Client preference sync scope: shared, seed-once on join, most-private-wins, or local. */
+export type ClientPrefScopeKind = "shared" | "seed-once" | "most-private-wins" | "local";
+
+/** Classification for every `ClientSettings` key; `CLIENT_SETTINGS_SYNC` is derived from this map. */
+export const CLIENT_SETTINGS_PREF_REGISTRY = {
   // Portable desktop client preferences (synced)
   diffColorScheme: "shared",
   diffFilesCollapsed: "shared",
@@ -430,20 +434,34 @@ export const CLIENT_SETTINGS_SYNC = {
   loadBalancingEnabled: "shared",
   loadBalancingWeights: "shared",
   appearanceContrast: "shared",
+  panelAnimationDurationMs: "shared",
   browserDefaultViewport: "shared",
   browserDefaultAppearance: "shared",
   browserRecordingFrameRate: "shared",
   browserRecordingShowKeyPresses: "shared",
   browserRecordingShowMousePresses: "shared",
   browserLinkTarget: "shared",
+  browserSearchEngine: "shared",
+  browserCustomSearchUrl: "shared",
   browserAutoShowFloatingPreview: "shared",
+  browserProfiles: "shared",
+  browserDefaultProfileId: "shared",
   confirmQuit: "shared",
   confirmThreadArchive: "shared",
   confirmTerminalClose: "shared",
   confirmThreadDelete: "shared",
   confirmThreadUnpin: "shared",
   environmentIdentificationMode: "shared",
+  glassOpacity: "shared",
+  fontFamilyCode: "shared",
+  fontFamilyComposer: "shared",
+  fontFamilySans: "shared",
+  fontFamilyTerminal: "shared",
+  fontSmoothing: "shared",
+  onboardingCompletedAt: "shared",
+  labsWarningAccepted: "shared",
   persistComposerContextStrip: "shared",
+  pullRequestMergeMethodOverrides: "shared",
   pullRequestLinksOpenInApp: "shared",
   composerRichTextEnabled: "shared",
   followUpBehavior: "shared",
@@ -468,6 +486,8 @@ export const CLIENT_SETTINGS_SYNC = {
   sidebarProjectSortOrder: "shared",
   sidebarThreadSortOrder: "shared",
   timestampFormat: "shared",
+  voiceShortcutMode: "shared",
+  readAloud: "shared",
   speechLanguage: "shared",
   speechTranslateToEnglish: "shared",
   speechCustomWords: "shared",
@@ -477,50 +497,97 @@ export const CLIENT_SETTINGS_SYNC = {
   speechPostProcessingPrompt: "shared",
   speechCorrectionWord: "shared",
   language: "shared",
+  snapShotIncludeAccessibility: "shared",
+  snapShotShortcut: "shared",
+  snapShotPlaySound: "shared",
+  snapShotSound: "shared",
+  snapShotFlash: "shared",
+  snapShotAnimations: "shared",
   wordWrap: "shared",
   mathRenderingEnabled: "shared",
   sendShortcut: "shared",
   openThreadsAtLastUserMessage: "shared",
 
-  // Device-local (never synced — 34 fields)
-  // Kept device-local so profile sync cannot remotely toggle outbound IP/weather requests or break older servers.
+  // Seeded once on join when still at default, then stays device-local (display DPI / per-device focus)
+  notificationMode: "seed-once",
+  inAppNotificationsEnabled: "seed-once",
+  browserDefaultZoomFactor: "seed-once",
+  fontSizeInterface: "seed-once",
+  fontSizePrompt: "seed-once",
+  fontSizeCode: "seed-once",
+  fontSizeTerminal: "seed-once",
+
+  // Strictly device-local (hardware IDs, outbound IP/location, Tier C security switches)
   sidebarSkyWeatherEnabled: "local",
   sidebarSkyWeatherLocation: "local",
-  notificationMode: "local",
-  inAppNotificationsEnabled: "local",
-  panelAnimationDurationMs: "local",
-  browserDefaultZoomFactor: "local",
-  browserSearchEngine: "local",
-  browserCustomSearchUrl: "local",
-  // Kept device-local so profile sync cannot remotely enable screen sharing on another host.
   remoteDesktopHostEnabled: "local",
-  browserProfiles: "local",
-  browserDefaultProfileId: "local",
-  glassOpacity: "local",
-  fontSizeInterface: "local",
-  fontSizePrompt: "local",
-  fontSizeCode: "local",
-  fontSizeTerminal: "local",
-  fontFamilyCode: "local",
-  fontFamilyComposer: "local",
-  fontFamilySans: "local",
-  fontFamilyTerminal: "local",
-  fontSmoothing: "local",
-  onboardingCompletedAt: "local",
-  labsWarningAccepted: "local",
-  pullRequestMergeMethodOverrides: "local",
   voiceMicrophone: "local",
   voiceMicrophones: "local",
-  voiceShortcutMode: "local",
-  readAloud: "local",
   snapShotEnabled: "local",
-  snapShotIncludeAccessibility: "local",
-  snapShotShortcut: "local",
-  snapShotPlaySound: "local",
-  snapShotSound: "local",
-  snapShotFlash: "local",
-  snapShotAnimations: "local",
-} as const satisfies { readonly [K in keyof ClientSettings]: "shared" | "local" };
+} as const satisfies { readonly [K in keyof ClientSettings]: ClientPrefScopeKind };
+
+/** Promoted client preferences persisted outside `ClientSettings` (desktop stores & mobile prefs). */
+const STANDALONE_CLIENT_PREF_REGISTRY = {
+  appearance: "shared",
+  hiddenNavigationEntries: "shared",
+  preferredEditor: "shared",
+  projectOrder: "shared",
+  pullRequestSavedViews: "shared",
+  pullRequestListPreferences: "shared",
+  pullRequestCommentFilter: "shared",
+  pullRequestFileTreeOpen: "shared",
+  issueSavedViews: "shared",
+  issueListPreferences: "shared",
+  usagePagePreferences: "shared",
+  diffHideTestFiles: "shared",
+  diffFileTreeOpen: "shared",
+  diffDefaultScope: "shared",
+  fileExplorerOpen: "shared",
+  renderMarkdown: "shared",
+  renderBrowserFile: "shared",
+  renderTable: "shared",
+  renderMermaid: "shared",
+  resizeImageAttachments: "shared",
+  voiceRawAudio: "shared",
+  stickyModelSelectionByProvider: "shared",
+  stickyOptionsByModelByProvider: "shared",
+  stickyActiveProvider: "shared",
+  errorReportingEnabled: "most-private-wins",
+  // Mobile preferences synced via client-pref / client-device
+  "mobile.hapticsEnabled": "shared",
+  "mobile.autoFocusComposer": "shared",
+  "mobile.compactThreads": "shared",
+  "mobile.showToolDetails": "shared",
+  "mobile.showThinkingBlocks": "shared",
+  "mobile.showTimestamps": "shared",
+  "mobile.defaultDiffMode": "shared",
+  "mobile.voiceDictationLanguage": "shared",
+  "mobile.fontScale": "seed-once",
+  "mobile.composerFontSize": "seed-once",
+  "mobile.notificationsEnabled": "seed-once",
+} as const satisfies Record<string, ClientPrefScopeKind>;
+
+/** Single source of truth for all desktop & mobile client preference sync scopes. */
+export const CLIENT_PREF_REGISTRY = {
+  ...CLIENT_SETTINGS_PREF_REGISTRY,
+  ...STANDALONE_CLIENT_PREF_REGISTRY,
+} as const satisfies Record<string, ClientPrefScopeKind>;
+export type ClientPrefKey = keyof typeof CLIENT_PREF_REGISTRY;
+
+/** Returns the declared sync scope for a client preference key, defaulting unknown keys to `"local"`. */
+export function clientPrefScopeForKey(key: string): ClientPrefScopeKind {
+  return Object.hasOwn(CLIENT_PREF_REGISTRY, key)
+    ? CLIENT_PREF_REGISTRY[key as ClientPrefKey]
+    : "local";
+}
+
+export const CLIENT_SETTINGS_SYNC: { readonly [K in keyof ClientSettings]: "shared" | "local" } =
+  Object.fromEntries(
+    (Object.keys(CLIENT_SETTINGS_PREF_REGISTRY) as Array<keyof ClientSettings>).map((key) => [
+      key,
+      CLIENT_SETTINGS_PREF_REGISTRY[key] === "shared" ? "shared" : "local",
+    ]),
+  ) as { readonly [K in keyof ClientSettings]: "shared" | "local" };
 
 /** Dynamic scope authorization for `profileSync.approve` by target namespace and key. */
 export function requiredScopesForProfileSyncApproval(

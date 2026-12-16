@@ -579,6 +579,11 @@ import {
   ServerProcessResourceHistoryResult,
   ServerSignalProcessInput,
   ServerSignalProcessResult,
+  ServerEnvironmentThemeError,
+  ServerUpsertEnvironmentThemeInput,
+  ServerUpsertEnvironmentThemeResult,
+  ServerRemoveEnvironmentThemeInput,
+  ServerRemoveEnvironmentThemeResult,
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
@@ -914,6 +919,8 @@ export const WS_METHODS = {
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
   serverUpdateSettings: "server.updateSettings",
+  serverUpsertEnvironmentTheme: "server.upsertEnvironmentTheme",
+  serverRemoveEnvironmentTheme: "server.removeEnvironmentTheme",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
@@ -1632,6 +1639,18 @@ const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   }),
   success: ServerSettingsUpdateResult,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerUpsertEnvironmentThemeRpc = Rpc.make(WS_METHODS.serverUpsertEnvironmentTheme, {
+  payload: ServerUpsertEnvironmentThemeInput,
+  success: ServerUpsertEnvironmentThemeResult,
+  error: Schema.Union([ServerEnvironmentThemeError, EnvironmentAuthorizationError]),
+});
+
+const WsServerRemoveEnvironmentThemeRpc = Rpc.make(WS_METHODS.serverRemoveEnvironmentTheme, {
+  payload: ServerRemoveEnvironmentThemeInput,
+  success: ServerRemoveEnvironmentThemeResult,
+  error: Schema.Union([ServerEnvironmentThemeError, EnvironmentAuthorizationError]),
 });
 
 const WsServerDiscoverSourceControlRpc = Rpc.make(WS_METHODS.serverDiscoverSourceControl, {
@@ -3880,6 +3899,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetDatabaseStorageRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
+  WsServerUpsertEnvironmentThemeRpc,
+  WsServerRemoveEnvironmentThemeRpc,
   WsPeerLinksListRpc,
   WsTailnetListDevicesRpc,
   WsPeerLinksNamesRpc,

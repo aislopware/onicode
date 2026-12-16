@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useEnvironmentScope } from "../../state/session";
@@ -48,6 +49,7 @@ import { useOpenInPreferredEditor } from "../../editorPreferences";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useClientSettings } from "../../hooks/useSettings";
 import { Badge } from "../ui/badge";
@@ -92,6 +94,7 @@ import {
   keybindingFromKeyboardEvent,
   parseWhenExpressionDraft,
   groupKeybindingRows,
+  selectKeybindingWriteTargets,
   type KeybindingCommandOption,
   type KeybindingGroup,
   type KeybindingRow,
@@ -1493,9 +1496,18 @@ export function KeybindingsSettingsPanel() {
     AuthOrchestrationOperateScope,
   );
   const writableIds = useEnvironmentsWithScope(connectedEnvironments, AuthSettingsWriteScope);
-  const canWriteSettings =
-    connectedEnvironments.length > 0 &&
-    connectedEnvironments.every((target) => writableIds.has(target.environmentId));
+  const profileIdByEnvironment = useAtomValue(
+    profileSyncEnvironment.environmentProfileIdMapAtom(
+      connectedEnvironments.map((target) => target.environmentId),
+    ),
+  );
+  const keybindingWriteTargets = selectKeybindingWriteTargets({
+    connectedEnvironments,
+    primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
+    profileIdByEnvironment,
+    writableIds,
+  });
+  const canWriteSettings = keybindingWriteTargets.length > 0;
   const keybindingsConfigPath = primaryEnvironment?.serverConfig?.keybindingsConfigPath ?? null;
   const availableEditors = primaryEnvironment?.serverConfig?.availableEditors ?? [];
   const upsertKeybinding = useAtomCommand(serverEnvironment.upsertKeybinding, {
@@ -1553,13 +1565,10 @@ export function KeybindingsSettingsPanel() {
 
   // Only the new keybinding row's own save closes it; saving another row keeps its draft.
   const saveKeybinding = (input: ServerUpsertKeybindingInput, closesNewRow = false) => {
-    if (
-      !primaryEnvironment ||
-      !connectedEnvironments.every((target) =>
-        readEnvironmentScope(target.environmentId, AuthSettingsWriteScope),
-      )
-    )
-      return;
+    const liveTargets = keybindingWriteTargets.filter((environmentId) =>
+      readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+    );
+    if (liveTargets.length === 0) return;
     setSavingCommand(input.command);
     const payload: ServerUpsertKeybindingInput = {
       command: input.command,
@@ -1569,9 +1578,7 @@ export function KeybindingsSettingsPanel() {
     };
     void (async () => {
       const results = await Promise.all(
-        connectedEnvironments.map((target) =>
-          upsertKeybinding({ environmentId: target.environmentId, input: payload }),
-        ),
+        liveTargets.map((environmentId) => upsertKeybinding({ environmentId, input: payload })),
       );
       setSavingCommand(null);
       const failed = results.find((result) => result._tag === "Failure");
@@ -1594,19 +1601,16 @@ export function KeybindingsSettingsPanel() {
   };
 
   const removeKeybinding = (row: KeybindingRow) => {
-    if (
-      !primaryEnvironment ||
-      !connectedEnvironments.every((target) =>
-        readEnvironmentScope(target.environmentId, AuthSettingsWriteScope),
-      )
-    )
-      return;
+    const liveTargets = keybindingWriteTargets.filter((environmentId) =>
+      readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+    );
+    if (liveTargets.length === 0) return;
     setSavingCommand(row.command);
     void (async () => {
       const results = await Promise.all(
-        connectedEnvironments.map((target) =>
+        liveTargets.map((environmentId) =>
           removeKeybindingMutation({
-            environmentId: target.environmentId,
+            environmentId,
             input: rowKeybindingTarget(row),
           }),
         ),

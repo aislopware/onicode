@@ -27,8 +27,11 @@ import {
   type MobileFontId,
   type MobileMonoFontId,
 } from "../../../lib/fontFamilies";
+import type { EnvironmentTheme } from "@onicode/contracts";
+import { resolveEnvironmentThemeColors } from "@onicode/shared/themePalettes";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
+import { publishedEnvironmentThemesAtom } from "../../../state/server";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import type { Preferences } from "../../../persistence/mobile-preferences";
 import {
@@ -42,6 +45,7 @@ import type { MobileThemeVariables } from "../../../lib/mobileTheme";
 import {
   createMobileThemePairPatch,
   createMobileThemeSelectionPatch,
+  createMobileThemeVariables,
   normalizeMobileThemeMode,
   resolveMobileThemeIds,
   type MobileThemeAppearance,
@@ -69,6 +73,7 @@ interface AppearancePreferencesContextValue {
     Record<MobileThemeAppearance, MobileThemeVariables>
   >;
   readonly systemColorPalettes: ReturnType<typeof readSystemColorPalettes>;
+  readonly publishedEnvironmentThemes: ReadonlyArray<EnvironmentTheme>;
   readonly isReady: boolean;
   readonly setThemeIdForAppearance: (
     appearance: MobileThemeAppearance,
@@ -125,12 +130,20 @@ const systemColorPalettesAtom = Atom.make((get): MaterialYouPalettes | null => {
 function resolveThemeVariablesByAppearance(
   themeIds: MobileThemeIds,
   palettes: MaterialYouPalettes | null,
+  publishedThemes: ReadonlyArray<EnvironmentTheme>,
 ): Readonly<Record<MobileThemeAppearance, MobileThemeVariables>> {
   const resolve = (appearance: MobileThemeAppearance) => {
     const base = getMobileThemeRuntimeVariables(appearance, Platform.OS);
-    return themeIds[appearance] === "material-you" && palettes
-      ? materialYouPaletteToMobileThemeVariables(palettes[appearance], appearance, base)
-      : base;
+    const selectedId = themeIds[appearance];
+    if (selectedId === "material-you" && palettes) {
+      return materialYouPaletteToMobileThemeVariables(palettes[appearance], appearance, base);
+    }
+    const syncedTheme = publishedThemes.find((candidate) => candidate.id === selectedId);
+    if (syncedTheme !== undefined) {
+      const palette = resolveEnvironmentThemeColors(syncedTheme, appearance);
+      return createMobileThemeVariables(palette, appearance);
+    }
+    return base;
   };
   return { light: resolve("light"), dark: resolve("dark") };
 }
@@ -222,19 +235,25 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     manufacturer,
     process.env.EXPO_PUBLIC_ONI_FLOATING_TABS === "1",
   );
+  const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
+  const publishedEnvironmentThemes = useAtomValue(publishedEnvironmentThemesAtom);
+  const publishedThemeIds = useMemo(
+    () => new Set(publishedEnvironmentThemes.map((theme) => theme.id)),
+    [publishedEnvironmentThemes],
+  );
   const themeMode = normalizeMobileThemeMode(storedPreferences?.themeMode);
   const themeAppearance = themeMode === "system" ? systemColorScheme : themeMode;
-  const resolvedThemeIds = resolveMobileThemeIds(storedPreferences ?? {});
+  const resolvedThemeIds = resolveMobileThemeIds(storedPreferences ?? {}, publishedThemeIds);
   const themeIds = useMemo<MobileThemeIds>(
     () => ({ light: resolvedThemeIds.light, dark: resolvedThemeIds.dark }),
     [resolvedThemeIds.dark, resolvedThemeIds.light],
   );
   const themeId = themeIds[themeAppearance];
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
-  const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
   const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
     themeIds,
     systemColorPalettes,
+    publishedEnvironmentThemes,
   );
   const themeVariables = themeVariablesByAppearance[themeAppearance];
   const { baseFontSize, codeFontSize, codeWordBreak, terminalFontSize } = preferences;
@@ -258,6 +277,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     // the first one's optimistic write.
     const selected = resolveMobileThemeIds(
       storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom)) ?? {},
+      publishedThemeIds,
     );
     updateThemePreferences(
       createMobileThemeSelectionPatch(selected, themeAppearance, appearance, value),
@@ -341,6 +361,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeVariables,
       themeVariablesByAppearance,
       systemColorPalettes,
+      publishedEnvironmentThemes,
       isReady,
       setThemeIdForAppearance,
       setThemeIdForBothAppearances,
@@ -371,6 +392,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       themeVariables,
       themeVariablesByAppearance,
       systemColorPalettes,
+      publishedEnvironmentThemes,
       isReady,
       setThemeIdForAppearance,
       setThemeIdForBothAppearances,

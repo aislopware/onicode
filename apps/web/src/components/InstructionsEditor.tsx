@@ -8,11 +8,18 @@ import {
   instructionsByteLength,
   type AgentInstructionsEntry,
   type EnvironmentId,
+  type ProfileSyncMachineInstructionEntry,
   type ProjectId,
   type SyncedInstructionsEntry,
 } from "@onicode/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { SquareSplitVerticalIcon } from "~/icons";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ServerIcon,
+  SquareSplitVerticalIcon,
+  UploadIcon,
+} from "~/icons";
 import { useId, useState, type ReactNode } from "react";
 
 import { useFormattingLocale } from "../i18n/I18nProvider";
@@ -27,6 +34,7 @@ import { profileSyncEnvironment } from "../state/profileSync";
 import { useEnvironmentQuery } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
 import {
+  diffNewInstructionLines,
   initialInstructionsEditorState,
   instructionsDraftStatus,
   instructionsSaveFailure,
@@ -34,6 +42,7 @@ import {
   savedInstructionsEditorState,
   type InstructionsSaveFailure,
 } from "./InstructionsEditor.logic";
+import { formatRelativeTimeLabel } from "../timestampFormat";
 import { ShareSectionsDialog } from "./ShareSectionsDialog";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "./ui/alert";
 import { Button } from "./ui/button";
@@ -100,6 +109,14 @@ export function TieredInstructionsEditors({
   const sharedHeadingId = useId();
   const localHeadingId = useId();
   const [shareOpen, setShareOpen] = useState(false);
+  const [machineContextOpen, setMachineContextOpen] = useState(false);
+  const [machineEntries, setMachineEntries] =
+    useState<ReadonlyArray<ProfileSyncMachineInstructionEntry> | null>(null);
+  const [loadingMachineEntries, setLoadingMachineEntries] = useState(false);
+  const [promotingMemberId, setPromotingMemberId] = useState<string | null>(null);
+  const listMachineInstructions = useAtomCommand(profileSyncEnvironment.listMachineInstructions, {
+    reportFailure: false,
+  });
 
   const query = useEnvironmentQuery(
     instructionsEnvironment.read({
@@ -215,6 +232,58 @@ export function TieredInstructionsEditors({
     });
     query.refresh();
     return true;
+  };
+
+  const handleToggleMachineContext = () => {
+    const nextOpen = !machineContextOpen;
+    setMachineContextOpen(nextOpen);
+    if (nextOpen && machineEntries === null && !loadingMachineEntries) {
+      setLoadingMachineEntries(true);
+      void listMachineInstructions({ environmentId, input: {} }).then((res) => {
+        setLoadingMachineEntries(false);
+        if (res._tag === "Success") {
+          setMachineEntries(res.value.entries);
+        } else {
+          setMachineEntries([]);
+        }
+      });
+    }
+  };
+
+  const handlePromotePeerLines = async (entry: ProfileSyncMachineInstructionEntry) => {
+    if (!syncedEntry) return;
+    const diff = diffNewInstructionLines(entry.text, syncedEntry.text);
+    if (diff.newLines.length === 0) {
+      toastManager.add({
+        type: "info",
+        title: gt`All lines from ${{ machine: entry.label }} are already in All my machines`,
+      });
+      return;
+    }
+    setPromotingMemberId(entry.memberId);
+    const sharedResult = await writeShared({
+      environmentId,
+      input: {
+        scope: { type: "shared" },
+        text: diff.mergedSharedText,
+        ...(data.shared?.updatedAt !== undefined
+          ? { expectedUpdatedAt: data.shared.updatedAt }
+          : {}),
+      },
+    });
+    setPromotingMemberId(null);
+    if (sharedResult._tag === "Success") {
+      toastManager.add({
+        type: "success",
+        title: gt`Promoted ${{ count: diff.newLines.length }} line(s) from ${{ machine: entry.label }}`,
+      });
+      query.refresh();
+    } else {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not save shared instructions`,
+      });
+    }
   };
 
   return (
@@ -341,6 +410,87 @@ export function TieredInstructionsEditors({
           onClose={() => setShareOpen(false)}
           onApply={handleApplyShareSplit}
         />
+      ) : null}
+
+      {projectId === null && isJoinedToProfile ? (
+        <section className="flex min-w-0 flex-col gap-3 rounded-lg border border-border bg-muted/15 p-3">
+          <button
+            type="button"
+            className="flex w-full items-center justify-between gap-2 text-left text-xs font-medium text-foreground"
+            onClick={handleToggleMachineContext}
+          >
+            <span className="flex items-center gap-1.5">
+              {machineContextOpen ? (
+                <ChevronDownIcon aria-hidden className="size-3.5 text-muted-foreground" />
+              ) : (
+                <ChevronRightIcon aria-hidden className="size-3.5 text-muted-foreground" />
+              )}
+              <ServerIcon aria-hidden className="size-3.5 text-muted-foreground" />
+              <T>Other machines' local instructions</T>
+            </span>
+            <span className="text-2xs text-muted-foreground">
+              <T>Read-only context</T>
+            </span>
+          </button>
+          {machineContextOpen ? (
+            loadingMachineEntries ? (
+              <p className="text-xs text-muted-foreground">
+                <T>Loading machine instructions…</T>
+              </p>
+            ) : (machineEntries ?? []).filter((entry) => !entry.isSelf).length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                <T>No other machines have published local machine instructions yet.</T>
+              </p>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {(machineEntries ?? [])
+                  .filter((entry) => !entry.isSelf)
+                  .map((entry) => {
+                    const diff = syncedEntry
+                      ? diffNewInstructionLines(entry.text, syncedEntry.text)
+                      : { newLines: [], mergedSharedText: "" };
+                    return (
+                      <div
+                        key={entry.memberId}
+                        className="flex flex-col gap-2 rounded-md border border-border bg-background/70 p-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="font-medium text-foreground">{entry.label}</span>
+                            <span className="text-2xs text-muted-foreground tabular-nums">
+                              {formatRelativeTimeLabel(entry.updatedAt, undefined, m)}
+                            </span>
+                          </div>
+                          {canWriteShared &&
+                          syncedEntry !== undefined &&
+                          diff.newLines.length > 0 ? (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={promotingMemberId !== null}
+                              onClick={() => void handlePromotePeerLines(entry)}
+                            >
+                              <UploadIcon aria-hidden className="size-3" />
+                              {gt`Promote ${{ count: diff.newLines.length }} line(s) to All my machines`}
+                            </Button>
+                          ) : null}
+                        </div>
+                        {entry.text.trim().length > 0 ? (
+                          <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded bg-muted/30 p-2 font-mono text-xs text-muted-foreground">
+                            {entry.text}
+                          </pre>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">
+                            <T>No local instructions set on this machine.</T>
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            )
+          ) : null}
+        </section>
       ) : null}
     </div>
   );

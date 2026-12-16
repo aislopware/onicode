@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { computeFleetDriftSummary } from "@onicode/client-runtime/state/profileSyncHealth";
 import {
   environmentAtomList,
   environmentIdsKey,
@@ -42,6 +43,12 @@ import { useRef, useState } from "react";
 
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { readLocalApi } from "../../localApi";
+import {
+  clientPrefMigrationBannerAtom,
+  dismissClientPrefMigrationBanner,
+  resetAllClientDeviceOverrides,
+  undoClientPrefMigration,
+} from "../../state/clientPrefsSync";
 import { useProjects } from "../../state/entities";
 import {
   useEnvironments,
@@ -85,6 +92,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { Tabs, TabsList, TabsTab } from "../ui/tabs";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import {
@@ -230,6 +238,14 @@ function SyncedMachinesBody({
     profileSyncEnvironment.repoBindings({ environmentId, input: {} }),
     messages,
   );
+  const memberDigestsQuery = useEnvironmentQuery(
+    profileSyncEnvironment.memberDigests({ environmentId, input: {} }),
+    messages,
+  );
+  const memberExecTrustQuery = useEnvironmentQuery(
+    profileSyncEnvironment.memberExecTrust({ environmentId, input: {} }),
+    messages,
+  );
 
   const canCreate = useAtomValue(profileSyncEnvironment.create.permissionAtom(environmentId));
   const canReconcile = useAtomValue(profileSyncEnvironment.reconcile.permissionAtom(environmentId));
@@ -255,6 +271,9 @@ function SyncedMachinesBody({
   const canResetAllToShared = useAtomValue(
     profileSyncEnvironment.resetAllToShared.permissionAtom(environmentId),
   );
+  const canSetMemberExecTrust = useAtomValue(
+    profileSyncEnvironment.setMemberExecTrust.permissionAtom(environmentId),
+  );
 
   const reconcileCommand = useAtomCommand(profileSyncEnvironment.reconcile, {
     reportFailure: false,
@@ -278,6 +297,9 @@ function SyncedMachinesBody({
     reportFailure: false,
   });
   const resetToSharedCommand = useAtomCommand(profileSyncEnvironment.resetToShared, {
+    reportFailure: false,
+  });
+  const setMemberExecTrustCommand = useAtomCommand(profileSyncEnvironment.setMemberExecTrust, {
     reportFailure: false,
   });
 
@@ -306,6 +328,23 @@ function SyncedMachinesBody({
   const [removingMember, setRemovingMember] = useState<ProfileSyncMemberSummary | null>(null);
   const [cleanEpochOpen, setCleanEpochOpen] = useState(false);
   const [startingCleanEpoch, setStartingCleanEpoch] = useState(false);
+  const [togglingTrustMemberIds, setTogglingTrustMemberIds] = useState<
+    ReadonlySet<ProfileMemberId>
+  >(() => new Set());
+  const [recentJoinLabels, setRecentJoinLabels] = useState<ReadonlyArray<string>>([]);
+  const [credBannerDismissedProfileId, setCredBannerDismissedProfileId] = useState<string | null>(
+    () => {
+      try {
+        return typeof window !== "undefined"
+          ? window.localStorage.getItem("onicode:sync-cred-optin-dismissed:v1")
+          : null;
+      } catch {
+        return null;
+      }
+    },
+  );
+  const [migrationBusy, setMigrationBusy] = useState(false);
+  const clientPrefMigration = useAtomValue(clientPrefMigrationBannerAtom);
 
   const status = statusQuery.data;
   const members = membersQuery.data?.members ?? [];
@@ -339,6 +378,43 @@ function SyncedMachinesBody({
   const syncBannerState =
     status !== null ? deriveProfileSyncBannerState(status, members, connectedEnvIds) : "none";
   const effectiveRelayEnabled = status?.relay?.enabled === true && status?.relayUsable !== false;
+  const trustedMemberIds = new Set<ProfileMemberId>(
+    (memberExecTrustQuery.data?.grants ?? []).map((grant) => grant.originMemberId),
+  );
+  const trustPolicyDeniedReason = memberExecTrustQuery.data?.policyDeniedReason;
+  const fleetDrift = computeFleetDriftSummary(memberDigestsQuery.data?.digests ?? []);
+
+  const handleToggleMemberExecTrust = async (
+    originMemberId: ProfileMemberId,
+    label: string,
+    enabled: boolean,
+  ) => {
+    setTogglingTrustMemberIds((prev) => new Set([...prev, originMemberId]));
+    const result = await setMemberExecTrustCommand({
+      environmentId,
+      input: { originMemberId, enabled },
+    });
+    setTogglingTrustMemberIds((prev) => {
+      const next = new Set(prev);
+      next.delete(originMemberId);
+      return next;
+    });
+    if (result._tag === "Success") {
+      toastManager.add({
+        type: "success",
+        title: enabled
+          ? gt`Trusted automatic updates from ${{ machine: label }}`
+          : gt`Revoked automatic updates from ${{ machine: label }}`,
+      });
+      memberExecTrustQuery.refresh();
+    } else {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not update machine trust`,
+        description: formatEnvironmentQueryError(result.cause, messages),
+      });
+    }
+  };
   const allProfileIds = useAtomValue(
     profileSyncEnvironment.environmentProfileIdMapAtom(
       allSyncEnvironments.map((env) => env.environmentId),
@@ -889,6 +965,131 @@ function SyncedMachinesBody({
               </Alert>
             ) : null}
 
+            {clientPrefMigration !== null && clientPrefMigration.profileId === status.profileId ? (
+              <Alert variant="info" size="compact" data-slot="client-prefs-migration-banner">
+                <AlertTitle>
+                  <T>Preferences migrated to your Sync Profile</T>
+                </AlertTitle>
+                <AlertDescription>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span>
+                      {clientPrefMigration.conflicts.length > 0
+                        ? gt`${{ count: clientPrefMigration.conflicts.length }} local preference(s) differed from your shared profile and were kept as per-device overrides.`
+                        : gt`Your client preferences now follow this Sync Profile. You can undo this migration within 24 hours.`}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {clientPrefMigration.conflicts.length > 0 ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={migrationBusy}
+                          onClick={() => {
+                            setMigrationBusy(true);
+                            void resetAllClientDeviceOverrides().finally(() =>
+                              setMigrationBusy(false),
+                            );
+                          }}
+                        >
+                          <T>Follow shared profile</T>
+                        </Button>
+                      ) : null}
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={migrationBusy}
+                        onClick={() => {
+                          setMigrationBusy(true);
+                          void undoClientPrefMigration().finally(() => setMigrationBusy(false));
+                        }}
+                      >
+                        <RotateCcwIcon className="size-3" />
+                        <T>Undo migration</T>
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={migrationBusy}
+                        onClick={() => dismissClientPrefMigrationBanner()}
+                      >
+                        <T>Dismiss</T>
+                      </Button>
+                    </div>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
+            {status.syncCredentials !== true &&
+            status.memberCount > 1 &&
+            credentialsPolicyDenial === undefined &&
+            canSetCredentialSync &&
+            credBannerDismissedProfileId !== status.profileId ? (
+              <Alert variant="info" size="compact" data-slot="credential-sync-optin-banner">
+                <AlertTitle>
+                  <T>Sync provider and MCP credentials automatically</T>
+                </AlertTitle>
+                <AlertDescription>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span>
+                      <T>
+                        Keep API keys, MCP OAuth tokens, and Antigravity logins synced end-to-end
+                        encrypted with single-refresher OAuth protection.
+                      </T>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="xs"
+                        disabled={togglingCredentials}
+                        onClick={() => void handleToggleCredentialSync(true)}
+                      >
+                        {togglingCredentials ? (
+                          <Spinner size="sm" />
+                        ) : (
+                          <KeyRoundIcon className="size-3" />
+                        )}
+                        <T>Enable credential sync</T>
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => {
+                          if (status.profileId) {
+                            setCredBannerDismissedProfileId(status.profileId);
+                            try {
+                              window.localStorage.setItem(
+                                "onicode:sync-cred-optin-dismissed:v1",
+                                status.profileId,
+                              );
+                            } catch {}
+                          }
+                        }}
+                      >
+                        <T>Not now</T>
+                      </Button>
+                    </div>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
+            {recentJoinLabels.length > 0 ? (
+              <Alert variant="success" size="compact" data-slot="post-join-bringup-card">
+                <AlertTitle>
+                  <T>Device bring-up complete</T>
+                </AlertTitle>
+                <AlertDescription>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span>
+                      {gt`${{ machines: recentJoinLabels.join(", ") }} joined your profile. Shared settings, themes, and trusted resources are syncing automatically; native skills on the new machine stay read-only until imported in Skills settings.`}
+                    </span>
+                    <Button size="xs" variant="ghost" onClick={() => setRecentJoinLabels([])}>
+                      <T>Dismiss</T>
+                    </Button>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
             <SettingsSection
               id="sync-profile-status"
               title={status.profileName ?? gt`Sync profile`}
@@ -956,8 +1157,13 @@ function SyncedMachinesBody({
                   description={
                     <span className="flex flex-wrap items-center gap-1.5 tabular-nums">
                       <span>
-                        {gt`${{ bound: status.coverage.repos.bound }} of ${{ totalRepos: status.coverage.repos.bound + status.coverage.repos.unbound }} repositories linked · ${{ synced: status.coverage.notes.synced }} of ${{ totalNotes: status.coverage.notes.synced + status.coverage.notes.local + status.coverage.notes.held }} notes synced · ${{ syncedInstructions: status.coverage.instructions.synced }} of ${{ totalInstructions: status.coverage.instructions.synced + status.coverage.instructions.local + status.coverage.instructions.held }} instructions synced`}
+                        {gt`${{ bound: status.coverage.repos.bound }} of ${{ totalRepos: status.coverage.repos.bound + status.coverage.repos.unbound }} repositories linked · ${{ syncedSettings: status.coverage.settings.synced }} of ${{ totalSettings: status.coverage.settings.synced + status.coverage.settings.local + status.coverage.settings.held }} settings synced · ${{ synced: status.coverage.notes.synced }} of ${{ totalNotes: status.coverage.notes.synced + status.coverage.notes.local + status.coverage.notes.held }} notes synced · ${{ syncedInstructions: status.coverage.instructions.synced }} of ${{ totalInstructions: status.coverage.instructions.synced + status.coverage.instructions.local + status.coverage.instructions.held }} instructions synced`}
                       </span>
+                      {status.coverage.settings.held > 0 ? (
+                        <Badge size="sm" variant="warning">
+                          {gt`${{ count: status.coverage.settings.held }} settings held`}
+                        </Badge>
+                      ) : null}
                       {status.coverage.repos.remoteChanged > 0 ? (
                         <Badge size="sm" variant="warning">
                           {gt`${{ count: status.coverage.repos.remoteChanged }} remote changed`}
@@ -1045,6 +1251,16 @@ function SyncedMachinesBody({
                     }
                     canRemove={canRemoveMember && !member.isSelf && member.status !== "removed"}
                     onRemove={() => setRemovingMember(member)}
+                    execTrusted={trustedMemberIds.has(member.memberId)}
+                    execTrustDisabled={
+                      !canSetMemberExecTrust ||
+                      trustPolicyDeniedReason !== undefined ||
+                      togglingTrustMemberIds.has(member.memberId)
+                    }
+                    execTrustDisabledReason={trustPolicyDeniedReason}
+                    onToggleExecTrust={(enabled) =>
+                      void handleToggleMemberExecTrust(member.memberId, member.label, enabled)
+                    }
                   />
                 ))
               )}
@@ -1078,6 +1294,9 @@ function SyncedMachinesBody({
                           onResetSingleOverride={() => undefined}
                           canRemove={false}
                           onRemove={() => undefined}
+                          execTrusted={false}
+                          execTrustDisabled
+                          onToggleExecTrust={() => undefined}
                         />
                       ))}
                     </div>
@@ -1085,6 +1304,89 @@ function SyncedMachinesBody({
                 </div>
               ) : null}
             </SettingsSection>
+
+            {fleetDrift.memberCount > 0 ? (
+              <SettingsSection
+                id="sync-fleet-drift"
+                title={gt`Fleet alignment & readiness`}
+                description={
+                  fleetDrift.isFullyAligned
+                    ? gt`Every machine in this profile matches the shared configuration and enabled providers are ready.`
+                    : gt`Inspect setting differences, per-machine overrides, and provider readiness across your synced machines.`
+                }
+                headerAction={
+                  <Badge size="sm" variant={fleetDrift.isFullyAligned ? "success" : "warning"}>
+                    {fleetDrift.isFullyAligned ? (
+                      <T>All aligned</T>
+                    ) : (
+                      gt`${{ count: fleetDrift.divergedKeys.length + fleetDrift.membersWithOverrides.length }} differences`
+                    )}
+                  </Badge>
+                }
+              >
+                {fleetDrift.divergedKeys.length > 0 ? (
+                  <SettingsRow
+                    title={gt`Diverged settings`}
+                    description={
+                      <span className="flex flex-wrap gap-1.5 pt-0.5">
+                        {fleetDrift.divergedKeys.slice(0, 8).map((item) => (
+                          <Badge key={item.key} size="sm" variant="secondary">
+                            {item.label}
+                          </Badge>
+                        ))}
+                      </span>
+                    }
+                    control={
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={reconciling || !canReconcile}
+                        onClick={() => void handleSyncNow()}
+                      >
+                        <RefreshCwIcon className="size-3" />
+                        <T>Reconcile fleet</T>
+                      </Button>
+                    }
+                  />
+                ) : null}
+                {fleetDrift.providerReadiness.length > 0 ? (
+                  <SettingsRow
+                    title={gt`Provider readiness`}
+                    description={gt`Desired enabled state syncs automatically; availability reflects each machine's local binary and sign-in status.`}
+                  >
+                    <div className="mt-2 mb-3 flex flex-col gap-1.5">
+                      {fleetDrift.providerReadiness.map((provider) => (
+                        <div
+                          key={provider.instanceId}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/15 px-3 py-2 text-xs"
+                        >
+                          <span className="font-mono font-medium text-foreground">
+                            {provider.instanceId}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {provider.members.map((m) => (
+                              <Badge
+                                key={`${provider.instanceId}:${m.memberId}`}
+                                size="sm"
+                                variant={
+                                  m.availability === "ready"
+                                    ? "success"
+                                    : m.availability === "disabled"
+                                      ? "secondary"
+                                      : "warning"
+                                }
+                              >
+                                {gt`${{ machine: m.label }}: ${{ state: m.availability.replaceAll("_", " ") }}`}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </SettingsRow>
+                ) : null}
+              </SettingsSection>
+            ) : null}
 
             <div className="flex flex-col gap-3">
               <button
@@ -1186,7 +1488,10 @@ function SyncedMachinesBody({
             setJoinWizardOpen(false);
             statusQuery.refresh();
             membersQuery.refresh();
+            memberDigestsQuery.refresh();
+            memberExecTrustQuery.refresh();
           }}
+          onJoined={(labels) => setRecentJoinLabels(labels)}
         />
       ) : null}
 
@@ -1302,6 +1607,10 @@ function MemberRosterRow({
   onResetSingleOverride,
   canRemove,
   onRemove,
+  execTrusted,
+  execTrustDisabled,
+  execTrustDisabledReason,
+  onToggleExecTrust,
 }: {
   readonly member: ProfileSyncMemberSummary;
   readonly relayEnabled: boolean;
@@ -1316,6 +1625,10 @@ function MemberRosterRow({
   readonly onResetSingleOverride: (ns: string, key: string) => void;
   readonly canRemove: boolean;
   readonly onRemove: () => void;
+  readonly execTrusted: boolean;
+  readonly execTrustDisabled: boolean;
+  readonly execTrustDisabledReason?: string | undefined;
+  readonly onToggleExecTrust: (enabled: boolean) => void;
 }) {
   const gt = useGT();
   const [expandedOverrides, setExpandedOverrides] = useState(false);
@@ -1413,7 +1726,30 @@ function MemberRosterRow({
         </span>
       }
       control={
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {!member.isSelf && member.status === "active" ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Switch
+                      aria-label={gt`Auto-apply trusted changes from ${{ machine: member.label }}`}
+                      checked={execTrusted}
+                      disabled={execTrustDisabled}
+                      onCheckedChange={(checked) => onToggleExecTrust(checked)}
+                    />
+                    <span>
+                      <T>Auto-apply</T>
+                    </span>
+                  </label>
+                }
+              />
+              <TooltipPopup>
+                {execTrustDisabledReason ??
+                  gt`Automatically apply executable changes (skills, plugins, MCP servers, workflows) authored by this machine.`}
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
           {overrides.length > 0 && canResetOverrides ? (
             <Button
               size="xs"
@@ -1479,9 +1815,11 @@ const canCompleteJoinListAtom = environmentAtomList(
 function JoinProfileWizardDialog({
   environments,
   onClose,
+  onJoined,
 }: {
   readonly environments: ReadonlyArray<EnvironmentPresentation>;
   readonly onClose: () => void;
+  readonly onJoined?: (joinedLabels: ReadonlyArray<string>) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -1513,6 +1851,7 @@ function JoinProfileWizardDialog({
   const [alwaysOn, setAlwaysOn] = useState(false);
   // Default false: drop standalone per-machine profile and cleanly adopt the shared profile.
   const [keepLocalOverrides, setKeepLocalOverrides] = useState(false);
+  const [trustAdmitter, setTrustAdmitter] = useState(true);
   const [step, setStep] = useState<"idle" | "prepare" | "admit" | "complete">("idle");
   const [activeJoinLabel, setActiveJoinLabel] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
@@ -1534,6 +1873,7 @@ function JoinProfileWizardDialog({
     if (admitterId === null || activeJoinerIds.length === 0) return;
     setError(null);
     let succeeded = 0;
+    const joinedLabels: Array<string> = [];
 
     for (const joinerId of activeJoinerIds) {
       const label =
@@ -1561,7 +1901,7 @@ function JoinProfileWizardDialog({
       setStep("complete");
       const completed = await completeJoin({
         environmentId: joinerId,
-        input: { bundle: admitted.value, alwaysOn, keepLocalOverrides },
+        input: { bundle: admitted.value, alwaysOn, keepLocalOverrides, trustAdmitter },
       });
       if (completed._tag !== "Success") {
         setStep("idle");
@@ -1569,6 +1909,7 @@ function JoinProfileWizardDialog({
         return;
       }
       succeeded += 1;
+      joinedLabels.push(label);
       setSelectedJoinerIds((prev) => {
         const next = new Set(prev);
         next.delete(joinerId);
@@ -1584,6 +1925,9 @@ function JoinProfileWizardDialog({
           ? gt`${{ count: succeeded }} machines joined sync profile`
           : gt`Machine joined sync profile`,
     });
+    if (joinedLabels.length > 0) {
+      onJoined?.(joinedLabels);
+    }
     onClose();
   };
 
@@ -1708,6 +2052,24 @@ function JoinProfileWizardDialog({
                 </label>
 
                 <label
+                  htmlFor="join-trust-admitter"
+                  className="flex cursor-pointer items-start gap-2 text-xs text-foreground"
+                >
+                  <Checkbox
+                    id="join-trust-admitter"
+                    checked={trustAdmitter}
+                    disabled={busy}
+                    onCheckedChange={(next) => setTrustAdmitter(next === true)}
+                  />
+                  <span>
+                    <T>
+                      Trust source machine to auto-apply executable changes (skills, plugins, MCP
+                      servers, workflows)
+                    </T>
+                  </span>
+                </label>
+
+                <label
                   htmlFor="join-keep-local-overrides"
                   className="flex cursor-pointer items-start gap-2 text-xs text-muted-foreground"
                 >
@@ -1804,6 +2166,7 @@ function RemoveMemberDialog({
   // Explicitly unchecked by default so stolen-laptop Sybil children are silently rejected unless kept.
   const [keepAdmitted, setKeepAdmitted] = useState<ReadonlySet<ProfileMemberId>>(() => new Set());
   const [revokeSessions, setRevokeSessions] = useState(true);
+  const [rollbackRecentExecEntries, setRollbackRecentExecEntries] = useState(true);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1827,6 +2190,7 @@ function RemoveMemberDialog({
         memberId: target.memberId,
         keepAdmitted: [...keepAdmitted],
         revokeSessions,
+        rollbackRecentExecEntries,
         ...(reason.trim().length > 0 ? { reason: reason.trim() } : {}),
       },
     });
@@ -1878,8 +2242,28 @@ function RemoveMemberDialog({
               <div className="rounded-md border border-border bg-muted/20 p-3 text-xs text-muted-foreground tabular-nums">
                 <p>
                   {gt`Re-authored ${{ reauthored: result.reauthoredCount }} entries · Purged ${{ purged: result.purgedEntries }} entries · Revoked ${{ sessions: result.revokedSessionCount }} session(s)`}
+                  {(result.rolledBackExecCount ?? 0) > 0
+                    ? gt` · Rolled back ${{ rolledBack: result.rolledBackExecCount ?? 0 }} recent exec change(s)`
+                    : ""}
                 </p>
               </div>
+              {(result.staticTokenRevokeChecklist?.length ?? 0) > 0 ? (
+                <Alert variant="warning" size="compact">
+                  <AlertTitle>
+                    <T>Static tokens & API keys to rotate</T>
+                  </AlertTitle>
+                  <AlertDescription>
+                    <ul className="mt-1 list-disc space-y-1 ps-4">
+                      {result.staticTokenRevokeChecklist!.map((item) => (
+                        <li key={`${item.kind}:${item.label}:${item.target ?? ""}`}>
+                          <span className="font-medium">{item.label}</span>
+                          {item.target ? ` (${item.target})` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  </AlertDescription>
+                </Alert>
+              ) : null}
               <Alert variant="warning" size="compact">
                 <AlertTitle>
                   <T>Post-removal security checklist</T>
@@ -1952,6 +2336,21 @@ function RemoveMemberDialog({
                 />
                 <span>
                   <T>Also revoke auth sessions and peer links for this machine</T>
+                </span>
+              </label>
+
+              <label
+                htmlFor="remove-rollback-recent-exec"
+                className="flex cursor-pointer items-start gap-2 text-xs text-foreground"
+              >
+                <Checkbox
+                  id="remove-rollback-recent-exec"
+                  checked={rollbackRecentExecEntries}
+                  disabled={busy}
+                  onCheckedChange={(next) => setRollbackRecentExecEntries(next === true)}
+                />
+                <span>
+                  <T>Roll back executable changes authored by this machine in the last 24 hours</T>
                 </span>
               </label>
 

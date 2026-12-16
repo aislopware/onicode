@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { openBugReport } from "../../bugReportStore";
 import { bugReportsSupported } from "../../observability/crashReportingStartup";
+import { notifyErrorReportingChanged } from "../../state/clientPrefsSync";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -65,6 +66,7 @@ function AppErrorReportingRow() {
           onCheckedChange={async (checked) => {
             setSaving(true);
             await bridge.setErrorReportingEnabled?.(checked).catch(() => undefined);
+            notifyErrorReportingChanged(checked);
             setState(bridge.getErrorReporting?.() ?? null);
             setSaving(false);
           }}

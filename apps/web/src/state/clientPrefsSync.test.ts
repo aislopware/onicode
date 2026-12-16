@@ -1,7 +1,13 @@
 import { ProfileId } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { reconcileMultiWriterReadback, sameClientSyncShadow } from "./clientPrefsSync";
+import {
+  extractPortableProjectOrder,
+  mergePortableProjectOrder,
+  reconcileMultiWriterReadback,
+  sameClientSyncShadow,
+  sanitizePortableMergeMethodOverrides,
+} from "./clientPrefsSync";
 
 describe("sameClientSyncShadow", () => {
   const profileId = ProfileId.make("profile-1");
@@ -87,5 +93,27 @@ describe("reconcileMultiWriterReadback", () => {
     expect(result.concurrentRemotePatch).toEqual({});
     expect(result.nextKeys.wordWrap).toMatchObject({ hlcWall: 1_000, hlcCnt: 1 });
     expect(result.nextKeys.sendShortcut).toMatchObject({ hlcWall: 1_005, hlcCnt: 0 });
+  });
+});
+
+describe("portable client pref sanitizers", () => {
+  it("strips local path: entries from merge overrides and preserves them when merging projectOrder", () => {
+    expect(
+      sanitizePortableMergeMethodOverrides({
+        "repo:github.com/aislopware/onicode": "squash",
+        "path:/Users/alice/scratch": "rebase",
+      }),
+    ).toEqual({
+      "repo:github.com/aislopware/onicode": "squash",
+    });
+
+    expect(extractPortableProjectOrder(["path:/tmp/local", "repo:a/b", "repo:c/d"])).toEqual([
+      "repo:a/b",
+      "repo:c/d",
+    ]);
+
+    expect(
+      mergePortableProjectOrder(["path:/tmp/local", "repo:old/repo"], ["repo:c/d", "repo:a/b"]),
+    ).toEqual(["repo:c/d", "repo:a/b", "path:/tmp/local"]);
   });
 });

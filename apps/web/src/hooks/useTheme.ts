@@ -605,6 +605,36 @@ function clearThemeHalves(): boolean {
   return true;
 }
 
+export function subscribeThemeChanges(listener: () => void): () => void {
+  return subscribe(listener);
+}
+
+export function setThemeHalvesRaw(halves: { light?: string; dark?: string } | null): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    if (halves === null || (halves.light === undefined && halves.dark === undefined)) {
+      window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(THEME_HALVES_STORAGE_KEY, JSON.stringify(halves));
+    }
+  } catch (cause) {
+    const error = new ThemeStorageError({
+      operation: "write",
+      storageKey: THEME_HALVES_STORAGE_KEY,
+      cause,
+    });
+    console.error(error.message, {
+      operation: error.operation,
+      storageKey: error.storageKey,
+      ...safeErrorLogAttributes(error),
+    });
+    return false;
+  }
+  applyTheme(getStored(), { suppressTransitions: true });
+  emitChange();
+  return true;
+}
+
 export function refreshTheme({ preservePreview = false } = {}): void {
   if (typeof window === "undefined") return;
   lastAppliedTheme = null;

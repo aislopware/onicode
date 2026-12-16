@@ -99,6 +99,7 @@ import {
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_SETTINGS_SYNC,
   ProfileSyncError,
+  ServerEnvironmentThemeError,
   type ProfileSyncClientPrefEntry,
   RepoBindingError,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -5198,6 +5199,40 @@ export const layerWsRpc = (
               ? { ...redacted, sparseWire: true as const }
               : redacted;
           }),
+        [WS_METHODS.serverUpsertEnvironmentTheme]: Effect.fnUntraced(function* ({
+          themeId,
+          theme,
+          select,
+        }) {
+          const themes = yield* environmentTheme
+            .upsertTheme({
+              themeId,
+              theme,
+              ...(select !== undefined ? { select } : {}),
+            })
+            .pipe(
+              Effect.mapError(
+                (error) =>
+                  new ServerEnvironmentThemeError({
+                    themeId,
+                    detail: error.message,
+                  }),
+              ),
+            );
+          return { themeId, themes };
+        }),
+        [WS_METHODS.serverRemoveEnvironmentTheme]: Effect.fnUntraced(function* ({ themeId }) {
+          const { removed, themes } = yield* environmentTheme.deleteTheme(themeId).pipe(
+            Effect.mapError(
+              (error) =>
+                new ServerEnvironmentThemeError({
+                  themeId,
+                  detail: error.message,
+                }),
+            ),
+          );
+          return { themeId, removed, themes };
+        }),
         [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
         [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
           TraceDiagnostics.readTraceDiagnostics({

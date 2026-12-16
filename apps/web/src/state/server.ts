@@ -14,6 +14,7 @@ import {
   presentConnectionState,
   type EnvironmentPresentation,
 } from "@onicode/client-runtime/connection";
+import { selectProfileGatewayEnvironmentId } from "@onicode/client-runtime/state/profileSyncHealth";
 import { createServerEnvironmentAtoms } from "@onicode/client-runtime/state/server";
 import { createOutdatedServerUpdateCommand } from "@onicode/client-runtime/state/outdatedServerUpdate";
 import { createEnvironmentServerConfigsAtom } from "@onicode/client-runtime/state/shell";
@@ -183,8 +184,31 @@ export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
   environmentsAtom: environmentConnectionsAtom,
 }).pipe(Atom.withLabel("web-primary-server-keybindings"));
 
+/**
+ * Deterministic gateway environment for profile-scoped data (themes, defaults, client-pref stream).
+ * Falls back cleanly to a connected profile member when Desktop runs in remote-only mode.
+ */
+export const profileGatewayEnvironmentIdAtom = Atom.make((get): EnvironmentId | null => {
+  const localId = get(localEnvironmentIdAtom);
+  const environments = get(environmentConnectionsAtom);
+  const connectedIds: Array<EnvironmentId> = [];
+  const profileMemberIds = new Set<EnvironmentId>();
+  for (const [environmentId, entry] of environments.entries()) {
+    if (entry.connection.phase !== "connected" || entry.serverConfig === null) continue;
+    connectedIds.push(environmentId);
+    if (entry.serverConfig.profileId !== null && entry.serverConfig.profileId !== undefined) {
+      profileMemberIds.add(environmentId);
+    }
+  }
+  return selectProfileGatewayEnvironmentId({
+    localEnvironmentId: localId,
+    connectedEnvironmentIds: connectedIds,
+    profileMemberEnvironmentIds: profileMemberIds,
+  });
+}).pipe(Atom.withLabel("web-profile-gateway-environment-id"));
+
 const themeServerConfigAtom = Atom.make((get): ServerConfig | null => {
-  const environmentId = get(localEnvironmentIdAtom);
+  const environmentId = get(profileGatewayEnvironmentIdAtom);
   return environmentId === null ? null : get(serverEnvironment.configValueAtom(environmentId));
 }).pipe(Atom.withLabel("web-theme-server-config"));
 

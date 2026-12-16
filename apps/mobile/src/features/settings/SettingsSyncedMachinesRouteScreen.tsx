@@ -3,9 +3,11 @@ import { formatBytes } from "@onicode/client-runtime/byteSize";
 import { errorDisplayMessage } from "@onicode/client-runtime/errors";
 import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
 import {
+  computeFleetDriftSummary,
   deriveProfileSyncHealth,
-  inferMemberTransport,
+  humanizeMachineOverrideKey,
   isMemberReachable,
+  memberTransportDisplayKind,
 } from "@onicode/client-runtime/state/profileSyncHealth";
 import {
   isAtomCommandInterrupted,
@@ -211,6 +213,12 @@ function EnvironmentSyncSection(props: {
   const overridesQuery = useEnvironmentQuery(
     joined ? profileSyncEnvironment.machineOverrides({ environmentId, input: {} }) : null,
   );
+  const memberDigestsQuery = useEnvironmentQuery(
+    joined ? profileSyncEnvironment.memberDigests({ environmentId, input: {} }) : null,
+  );
+  const memberExecTrustQuery = useEnvironmentQuery(
+    joined ? profileSyncEnvironment.memberExecTrust({ environmentId, input: {} }) : null,
+  );
   const repoBindingsQuery = useEnvironmentQuery(
     joined ? profileSyncEnvironment.repoBindings({ environmentId, input: {} }) : null,
   );
@@ -255,6 +263,9 @@ function EnvironmentSyncSection(props: {
   const canSetCredentialSync = useAtomValue(
     profileSyncEnvironment.setCredentialSync.permissionAtom(environmentId),
   );
+  const canSetMemberExecTrust = useAtomValue(
+    profileSyncEnvironment.setMemberExecTrust.permissionAtom(environmentId),
+  );
   const canUnlinkRepo = useAtomValue(
     profileSyncEnvironment.unlinkRepo.permissionAtom(environmentId),
   );
@@ -275,6 +286,9 @@ function EnvironmentSyncSection(props: {
   const resetToSharedCmd = useAtomCommand(profileSyncEnvironment.resetToShared, {
     reportFailure: false,
   });
+  const setMemberExecTrustCmd = useAtomCommand(profileSyncEnvironment.setMemberExecTrust, {
+    reportFailure: false,
+  });
   const resetAllToSharedCmd = useAtomCommand(profileSyncEnvironment.resetAllToShared, {
     reportFailure: false,
   });
@@ -293,6 +307,7 @@ function EnvironmentSyncSection(props: {
     getReachabilityClockBucket,
   );
   const reachabilityNowMs = reachabilityClockBucket * REACHABILITY_TICK_MS;
+  const [trustAdmitterDraft, setTrustAdmitterDraft] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [joinProgress, setJoinProgress] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -420,6 +435,7 @@ function EnvironmentSyncSection(props: {
         bundle: admitted.value,
         alwaysOn: alwaysOnDraft,
         keepLocalOverrides: false,
+        trustAdmitter: trustAdmitterDraft,
       },
     });
     setBusyAction(null);
@@ -516,6 +532,38 @@ function EnvironmentSyncSection(props: {
         cause instanceof Error
           ? (errorDisplayMessage(cause, messages) ?? cause.message)
           : gt`Could not resolve membership dispute.`,
+      );
+    }
+  };
+
+  const handleToggleMemberExecTrust = async (
+    originMemberId: ProfileMemberId,
+    label: string,
+    enabled: boolean,
+  ) => {
+    if (!canSetMemberExecTrust || busyAction !== null) return;
+    setBusyAction(`trust:${originMemberId}`);
+    setError(null);
+    const result = await setMemberExecTrustCmd({
+      environmentId,
+      input: { originMemberId, enabled },
+    });
+    setBusyAction(null);
+    if (result._tag === "Success") {
+      setNotice(
+        enabled
+          ? gt`Trusted automatic updates from ${{ machine: label }}.`
+          : gt`Revoked automatic updates from ${{ machine: label }}.`,
+      );
+      memberExecTrustQuery.refresh();
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      const cause = squashAtomCommandFailure(result);
+      setError(
+        cause instanceof Error
+          ? (errorDisplayMessage(cause, messages) ?? cause.message)
+          : gt`Could not update machine trust.`,
       );
     }
   };
@@ -683,6 +731,18 @@ function EnvironmentSyncSection(props: {
           {joinProgress !== null ? (
             <Text className="px-4 py-3 text-sm text-foreground-muted">{joinProgress}</Text>
           ) : null}
+          {joinableAdmitters.length > 0 ? (
+            <View className="border-b border-border-subtle">
+              <SettingsSwitchRow
+                icon="exclamationmark.shield"
+                label={gt`Trust source machine for auto-apply`}
+                subtitle={gt`Automatically apply skills, plugins, MCP servers, and workflows from the machine that admits this host.`}
+                value={trustAdmitterDraft}
+                disabled={busyAction !== null}
+                onValueChange={setTrustAdmitterDraft}
+              />
+            </View>
+          ) : null}
           {joinableAdmitters.length === 0 ? (
             <Text className="px-4 py-3 text-sm text-foreground-muted">
               <T>
@@ -759,6 +819,11 @@ function EnvironmentSyncSection(props: {
   );
   const offersSecretBroker =
     environment.serverConfig?.environment.capabilities.secretBroker === true;
+  const trustedMemberIds = new Set<ProfileMemberId>(
+    (memberExecTrustQuery.data?.grants ?? []).map((grant) => grant.originMemberId),
+  );
+  const trustPolicyDeniedReason = memberExecTrustQuery.data?.policyDeniedReason;
+  const fleetDrift = computeFleetDriftSummary(memberDigestsQuery.data?.digests ?? []);
 
   return (
     <View className="gap-5">
@@ -899,6 +964,11 @@ function EnvironmentSyncSection(props: {
               },
             )} · ${{ size: formatBytes(status.blobBytes, locale, messages) }} synced assets`}
           </Text>
+          {status.coverage !== undefined ? (
+            <Text className="text-xs text-foreground-muted">
+              {gt`${{ syncedSettings: status.coverage.settings.synced }} of ${{ totalSettings: status.coverage.settings.synced + status.coverage.settings.local + status.coverage.settings.held }} settings synced · ${{ bound: status.coverage.repos.bound }} repos linked`}
+            </Text>
+          ) : null}
         </View>
         <View className="border-t border-border-subtle">
           <SettingsSwitchRow
@@ -1024,17 +1094,18 @@ function EnvironmentSyncSection(props: {
                           relayEnabled,
                           reachabilityNowMs,
                         );
-                        const transport = inferMemberTransport(member, relayEnabled);
+                        const transport = memberTransportDisplayKind(member, {
+                          relayEnabled,
+                          connectedToApp: connectedEnvironmentIds.has(member.environmentId),
+                          canPipeBetweenPeers: false,
+                        });
                         const pillLabel = member.connected
                           ? gt`Online`
-                          : reachable
-                            ? transport === "relay"
-                              ? gt`Via relay`
-                              : transport === "pipe" ||
-                                  connectedEnvironmentIds.has(member.environmentId)
-                                ? gt`Via app`
-                                : gt`Recently synced`
-                            : gt`Offline`;
+                          : transport === "relay"
+                            ? gt`Via relay`
+                            : reachable
+                              ? gt`Recently synced`
+                              : gt`Offline`;
                         return (
                           <StatusPill
                             size="compact"
@@ -1105,6 +1176,27 @@ function EnvironmentSyncSection(props: {
                   />
                 </View>
               ) : null}
+              {!member.isSelf && member.status === "active" ? (
+                <View className="rounded-xl border border-border-subtle">
+                  <SettingsSwitchRow
+                    icon="exclamationmark.shield"
+                    label={gt`Auto-apply trusted changes`}
+                    subtitle={
+                      trustPolicyDeniedReason ??
+                      gt`Apply executable updates authored by ${{ machine: member.label }} without prompting.`
+                    }
+                    value={trustedMemberIds.has(member.memberId)}
+                    disabled={
+                      !canSetMemberExecTrust ||
+                      trustPolicyDeniedReason !== undefined ||
+                      busyAction !== null
+                    }
+                    onValueChange={(next) =>
+                      void handleToggleMemberExecTrust(member.memberId, member.label, next)
+                    }
+                  />
+                </View>
+              ) : null}
               {!member.isSelf && member.status !== "removed" && canRemoveMember ? (
                 <Button
                   label={gt`Remove & revoke`}
@@ -1124,6 +1216,77 @@ function EnvironmentSyncSection(props: {
           ))
         )}
       </SettingsSection>
+
+      {fleetDrift.memberCount > 0 ? (
+        <SettingsSection
+          title={sectionTitle(gt`Fleet alignment & readiness`)}
+          footer={
+            fleetDrift.isFullyAligned
+              ? gt`All machines match the shared profile and enabled providers are ready.`
+              : gt`Inspect setting differences and per-machine provider readiness.`
+          }
+        >
+          <View className="gap-2 p-4">
+            <View className="flex-row items-center justify-between gap-2">
+              <Text className="font-oni-medium text-base text-foreground">
+                {fleetDrift.isFullyAligned
+                  ? gt`All machines aligned`
+                  : gt`${{ count: fleetDrift.divergedKeys.length + fleetDrift.membersWithOverrides.length }} differences found`}
+              </Text>
+              <StatusPill
+                size="compact"
+                label={fleetDrift.isFullyAligned ? gt`Aligned` : gt`Drift`}
+                pillClassName={
+                  fleetDrift.isFullyAligned ? "bg-adaptive-emerald-500-a12-a16" : "bg-warning"
+                }
+                textClassName={
+                  fleetDrift.isFullyAligned
+                    ? "text-adaptive-emerald-700-300"
+                    : "text-warning-foreground"
+                }
+              />
+            </View>
+            {fleetDrift.divergedKeys.length > 0 ? (
+              <Text className="text-sm text-foreground-muted">
+                {fleetDrift.divergedKeys
+                  .slice(0, 6)
+                  .map((item) => item.label)
+                  .join(" · ")}
+              </Text>
+            ) : null}
+            {fleetDrift.providerReadiness.map((provider) => (
+              <View key={provider.instanceId} className="gap-1 pt-1">
+                <Text className="font-oni-medium text-xs text-foreground">
+                  {provider.instanceId}
+                </Text>
+                <View className="flex-row flex-wrap gap-1.5">
+                  {provider.members.map((m) => (
+                    <StatusPill
+                      key={`${provider.instanceId}:${m.memberId}`}
+                      size="compact"
+                      label={gt`${{ machine: m.label }}: ${{ state: m.availability.replaceAll("_", " ") }}`}
+                      pillClassName={
+                        m.availability === "ready"
+                          ? "bg-adaptive-emerald-500-a12-a16"
+                          : m.availability === "disabled"
+                            ? "bg-subtle"
+                            : "bg-warning"
+                      }
+                      textClassName={
+                        m.availability === "ready"
+                          ? "text-adaptive-emerald-700-300"
+                          : m.availability === "disabled"
+                            ? "text-foreground-secondary"
+                            : "text-warning-foreground"
+                      }
+                    />
+                  ))}
+                </View>
+              </View>
+            ))}
+          </View>
+        </SettingsSection>
+      ) : null}
 
       <SettingsSection
         title={sectionTitle(gt`Offline relay & encrypted backup`)}
@@ -1169,7 +1332,7 @@ function EnvironmentSyncSection(props: {
       <AutoAcceptedSkillUpdatesSection
         environmentId={environmentId}
         machineLabel={environment.label}
-        title={sectionTitle(gt`Recent skill updates`)}
+        title={sectionTitle(gt`Recent auto-applied changes`)}
         joined={joined}
       />
 
@@ -1200,7 +1363,7 @@ function EnvironmentSyncSection(props: {
             >
               <View className="min-w-0 flex-1 gap-0.5">
                 <Text textRole="body" className="text-foreground" numberOfLines={1}>
-                  {override.key}
+                  {humanizeMachineOverrideKey(override.ns, override.key)}
                 </Text>
                 <Text textRole="footnote" className="text-foreground-muted">
                   {override.ns}

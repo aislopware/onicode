@@ -1,4 +1,5 @@
 import {
+  AuthAccessTokenResult,
   AuthAccessTokenType,
   type AuthClientPresentationMetadata,
   AuthEnvironmentBootstrapTokenType,
@@ -6,10 +7,13 @@ import {
   AuthTokenExchangeGrantType,
   type AuthEnvironmentScope,
   type AuthWebSocketTicketUse,
+  CLIENT_VERSION_HEADER,
+  type ProfileSyncVouchExchangeInput,
 } from "@onicode/contracts";
 import { encodeOAuthScope } from "@onicode/shared/oauthScope";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import { ClientAppVersion } from "../platform/capabilities.ts";
 import {
@@ -66,6 +70,33 @@ export const bootstrapRemoteBearerSession = Effect.fn(
         client_version: clientVersion,
       },
     }),
+  );
+});
+
+/** Exchanges a signed Profile Sync session voucher on a target member for a scoped bearer token. */
+export const exchangeProfileSessionVoucher = Effect.fn(
+  "clientRuntime.authorization.exchangeProfileSessionVoucher",
+)(function* (input: {
+  readonly httpBaseUrl: string;
+  readonly payload: ProfileSyncVouchExchangeInput;
+  readonly timeoutMs?: number;
+}) {
+  const httpClient = yield* HttpClient.HttpClient;
+  const clientVersion = yield* ClientAppVersion;
+  const requestUrl = environmentEndpointUrl(input.httpBaseUrl, "/api/profile-sync/vouch-exchange");
+  const request = HttpClientRequest.post(requestUrl).pipe(
+    HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, clientVersion),
+    HttpClientRequest.bodyJsonUnsafe(input.payload),
+  );
+  return yield* executeEnvironmentHttpRequest(
+    requestUrl,
+    input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
+    httpClient
+      .execute(request)
+      .pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(AuthAccessTokenResult)),
+      ),
   );
 });
 

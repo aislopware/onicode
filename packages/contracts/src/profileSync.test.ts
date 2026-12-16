@@ -16,7 +16,12 @@ import {
   type ManagedPolicySummary,
 } from "./managedPolicy.ts";
 import {
+  CLIENT_PREF_REGISTRY,
+  CLIENT_SETTINGS_PREF_REGISTRY,
   CLIENT_SETTINGS_SYNC,
+  clientPrefScopeForKey,
+  PROFILE_SYNC_CLIENT_PREF_KEY_PATTERN,
+  PROFILE_SYNC_CLIENT_PREF_SECURITY_DENYLIST,
   PROJECT_SCOPED_SYNC_RULES,
   ProfileSyncStatus,
   RepoBindingVia,
@@ -337,12 +342,16 @@ describe("profileSync contracts", () => {
       "boringSidebarEnabled",
       "boringSidebarMultilineRows",
       "browserAutoShowFloatingPreview",
+      "browserCustomSearchUrl",
       "browserDefaultAppearance",
+      "browserDefaultProfileId",
       "browserDefaultViewport",
       "browserLinkTarget",
+      "browserProfiles",
       "browserRecordingFrameRate",
       "browserRecordingShowKeyPresses",
       "browserRecordingShowMousePresses",
+      "browserSearchEngine",
       "chatWidth",
       "composerRichTextEnabled",
       "confirmQuit",
@@ -357,15 +366,26 @@ describe("profileSync contracts", () => {
       "effortDisplay",
       "environmentIdentificationMode",
       "followUpBehavior",
+      "fontFamilyCode",
+      "fontFamilyComposer",
+      "fontFamilySans",
+      "fontFamilyTerminal",
+      "fontSmoothing",
+      "glassOpacity",
       "htmlPreviewWidth",
+      "labsWarningAccepted",
       "language",
       "loadBalancingEnabled",
       "loadBalancingWeights",
       "mathRenderingEnabled",
+      "onboardingCompletedAt",
       "openThreadsAtLastUserMessage",
+      "panelAnimationDurationMs",
       "persistComposerContextStrip",
       "proactivePanelsEnabled",
       "pullRequestLinksOpenInApp",
+      "pullRequestMergeMethodOverrides",
+      "readAloud",
       "screenReaderAnnouncements",
       "screenReaderWindowTitle",
       "sendShortcut",
@@ -379,6 +399,12 @@ describe("profileSync contracts", () => {
       "sidebarThreadGroupTint",
       "sidebarThreadSortOrder",
       "sidebarWorkingShelfEnabled",
+      "snapShotAnimations",
+      "snapShotFlash",
+      "snapShotIncludeAccessibility",
+      "snapShotPlaySound",
+      "snapShotShortcut",
+      "snapShotSound",
       "speechCorrectionWord",
       "speechCustomWords",
       "speechLanguage",
@@ -394,6 +420,7 @@ describe("profileSync contracts", () => {
       "timestampFormat",
       "toolCallVisibility",
       "usageLimitsShowUsed",
+      "voiceShortcutMode",
       "wordWrap",
     ] as const;
 
@@ -409,6 +436,28 @@ describe("profileSync contracts", () => {
         .map(([key]) => key)
         .sort(),
     ).toEqual([...PINNED_SHARED_CLIENT_KEYS].sort());
+  });
+
+  it("keeps CLIENT_PREF_REGISTRY aligned with denylist, key grammar, and scope rules", () => {
+    for (const deniedKey of PROFILE_SYNC_CLIENT_PREF_SECURITY_DENYLIST) {
+      expect(clientPrefScopeForKey(deniedKey)).toBe("local");
+    }
+    for (const [key, scope] of Object.entries(CLIENT_PREF_REGISTRY)) {
+      expect(PROFILE_SYNC_CLIENT_PREF_KEY_PATTERN.test(key), `invalid pref key "${key}"`).toBe(
+        true,
+      );
+      expect(["shared", "seed-once", "most-private-wins", "local"]).toContain(scope);
+    }
+    expect(clientPrefScopeForKey("fontSizeInterface")).toBe("seed-once");
+    expect(clientPrefScopeForKey("notificationMode")).toBe("seed-once");
+    expect(clientPrefScopeForKey("errorReportingEnabled")).toBe("most-private-wins");
+    expect(clientPrefScopeForKey("appearance")).toBe("shared");
+    expect(clientPrefScopeForKey("mobile.hapticsEnabled")).toBe("shared");
+    expect(clientPrefScopeForKey("mobile.fontScale")).toBe("seed-once");
+    expect(clientPrefScopeForKey("unknownKey")).toBe("local");
+    expect(Object.keys(CLIENT_SETTINGS_PREF_REGISTRY).sort()).toEqual(
+      Object.keys(CLIENT_SETTINGS_SYNC).sort(),
+    );
   });
 
   it("keeps server-owned settings out of CLIENT_SETTINGS_SYNC and pins wire-compatible ProfileSyncStatus & RepoBindingVia", () => {

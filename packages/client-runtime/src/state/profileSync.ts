@@ -7,6 +7,7 @@ import {
   createEnvironmentGuardedRpcQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 
 export interface EnvironmentProfileInfo {
@@ -83,6 +84,11 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
   const listMachineInstructions = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:profile-sync:machine-instructions",
     tag: WS_METHODS.profileSyncListMachineInstructions,
+  });
+  const clientPrefsStream = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:profile-sync:client-prefs-stream",
+    tag: WS_METHODS.profileSyncSubscribeClientPrefs,
+    idleTtlMs: 30_000,
   });
 
   // Derives each connected environment's active profileId; omit unsettled/failed entries so callers fall back to serverConfig.
@@ -174,6 +180,7 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
     memberDigests,
     memberExecTrust,
     listMachineInstructions,
+    clientPrefsStream,
     profileSyncStatusAtom: status,
     profileSyncMembersAtom: members,
     profileSyncPendingApprovalsAtom: pendingApprovals,

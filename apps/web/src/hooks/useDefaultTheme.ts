@@ -5,8 +5,11 @@ import {
 import { BUILT_IN_THEME_ID } from "@onicode/shared/themePalettes";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { environmentServerConfigsAtom, themeServerSettingsAtom } from "../state/server";
+import {
+  environmentServerConfigsAtom,
+  profileGatewayEnvironmentIdAtom,
+  themeServerSettingsAtom,
+} from "../state/server";
 import {
   getThemeDefinition,
   singleAppearanceOf,
@@ -83,7 +86,7 @@ function writeAppliedGeneration(storageKey: string, generation: string): boolean
 
 function adoptDefaultTheme(): void {
   if (typeof window === "undefined") return;
-  const environmentId = appAtomRegistry.get(localEnvironmentIdAtom);
+  const environmentId = appAtomRegistry.get(profileGatewayEnvironmentIdAtom);
   if (environmentId === null) return;
   const settings = appAtomRegistry.get(themeServerSettingsAtom);
   const { defaultTheme, defaultThemeSetAt } = settings;
@@ -110,7 +113,7 @@ function adoptDefaultTheme(): void {
 /** Like the theme, the environment's mode applies once per set, then local choices win. */
 function adoptDefaultAppearance(): boolean {
   if (typeof window === "undefined") return true;
-  const environmentId = appAtomRegistry.get(localEnvironmentIdAtom);
+  const environmentId = appAtomRegistry.get(profileGatewayEnvironmentIdAtom);
   const { defaultAppearance, defaultAppearanceSetAt } =
     appAtomRegistry.get(themeServerSettingsAtom);
   const storageKey = `${APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX}${environmentId}`;
@@ -173,7 +176,7 @@ function adoptDefaults(): void {
  */
 export function startDefaultThemeAdoption(): () => void {
   const unsubscribes = [
-    appAtomRegistry.subscribe(localEnvironmentIdAtom, adoptDefaults),
+    appAtomRegistry.subscribe(profileGatewayEnvironmentIdAtom, adoptDefaults),
     appAtomRegistry.subscribe(themeServerSettingsAtom, adoptDefaults),
     subscribeToCustomThemes(adoptDefaults),
     appAtomRegistry.subscribe(environmentServerConfigsAtom, adoptAgentSidebarRowLayout),

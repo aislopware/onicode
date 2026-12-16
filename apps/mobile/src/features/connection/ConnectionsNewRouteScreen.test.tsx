@@ -106,6 +106,7 @@ vi.mock("../layout/workspace/workspace-selection-store", () => ({
   workspaceHasColumns: () => false,
 }));
 vi.mock("./TailnetDevicesSection", () => ({ TailnetDevicesSection: () => null }));
+vi.mock("./ProfileDiscoveredPeersSection", () => ({ ProfileDiscoveredPeersSection: () => null }));
 vi.mock("./devAutoConnect", () => ({
   autoConnectReport: () => ({ connecting: false, error: null }),
   devAutoConnectAttemptAtom: {},
