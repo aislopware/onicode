@@ -10250,3 +10250,4 @@ ffbbc5dfdd	take	fix(client-runtime): prompt suggestion returns after Edit from h
 841c0c3957	take	kept Onicode's hasManagedContent()+sweepStaleStaging() (superset of upstream holdsManagedRuntime) and adopted upstream's 2 regression tests
 0975217a61	take	placed new diagnostic suffix test alongside Onicode ENOTDIR test
 4ae7decdb0	take	fix(web): triple-clicking a paragraph no longer copies the empty block after it (#57126)
+4ce7afa14a	take	fix(desktop): Ctrl+M no longer minimizes the window on Windows and Linux (#57129)
