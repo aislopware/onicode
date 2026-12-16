@@ -3014,10 +3014,10 @@ export const layer: Layer.Layer<
             return { rejected: false, corruptedMedia: false };
           }
           // The native resume RPC can succeed while persisted input still rejects every turn.
-          const previousErrors = (yield* projectionStore.getTurnStartHistory(input.threadId, [
+          const previousErrors = yield* projectionStore.getNodeErrorItems(
+            input.threadId,
             previous.id,
-          ])).flatMap((item) =>
-            item.type === "error" && item.nodeId === previous.rootNodeId ? [item] : [],
+            previous.rootNodeId,
           );
           return {
             rejected: previousErrors.some((item) =>

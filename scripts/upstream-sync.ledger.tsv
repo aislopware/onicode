@@ -10312,3 +10312,28 @@ feb8f0253c	skip	Onicode EffortFrame/EffortSection in ComposerModelEffort.tsx doe
 dcc42cce7a	take	adapted: kept Onicode's ReDoS-safe TAG_ATTRIBUTES and added linear HTML_COMMENT_UNIT prefix
 061c2f5bc0	take	adapted: updated docked side header in ProviderModelPicker.tsx to h-3.5 for inline badge placement, kept border-border in V2LifecycleRow.tsx and h-3.5 in ModelListRow.tsx
 d0f809d4fd	take	fix(shared): preview Fortran 95+, D, Pascal, Ada and COBOL files as text (#57287)
+fd416074f4	take	adapted: omitted removed mobile-nitro; ported apps/mobile and apps/web
+fc6144ae87	take	resolved conflict preserving combining-mark apostrophe guard in FILE_PATH_PATTERN
+e04631d42e	take	fix(web): keep default model options open while changing reasoning and fast mode (#57315)
+fa7951867e	take	perf(shared): defer definition scan and skip phrasing subtrees in markdownListIndentation (#57305)
+9127e03507	take	resolved additive test conflict in ComposerPromptEditorTiptap.input.browser.test.tsx
+e56df9734e	take	resolved conflict preserving combining-mark apostrophe guard in FILE_PATH_PATTERN
+6993a2a8b8	take	perf(server): cache empty state in TaskFolderStore.findContaining (#57303)
+bbab5b0a36	take	fix(shared): preserve command output after inserting terminal cells (#57301)
+8504d3fb9e	take	fix(server): thread titles use PR links in Markdown table cells (#57318)
+9b35627bae	take	resolved additive conflict keeping SubagentStopButton alongside selectShellTitle
+5fea272611	take	resolved conflicts in TimelineMinimap.tsx (kept stripRef), docs/user/keybindings.md, and 11 web i18n JSON files (added only the 2 turn-jump keys)
+fddc7a1017	take	fix(shared): JPEG attachments labelled image/jpg show as images (#57317)
+cc551753f2	take	fix(web): Enter keeps the checkbox on a task item with extra spaces after its bullet (#57322)
+56b9adb151	take	adapted: wired getNodeErrorItems (with sql.withTransaction + hydrateAndDecodeTurnItemRows for cold-compacted errors) into Onicode's rejected/corruptedMedia check in ProviderTurnStartService.ts
+cf4e7236d4	take	fix(web): a C# code block no longer shows C# twice in the language picker (#57316)
+ae5fa3049f	take	fix(shared): find thread titles with decomposed kana in the command palette (#57309)
+2290b3755a	take	fix(web): keep the first duplicate HTML attribute in Markdown links (#57336)
+0c45b40c47	take	adapted: kept Onicode refreshSingleHost and reconcileFibers cleanup in applySettings, wired syncSettings in listHost/retryHost, updated Onicode-only AgentDeviceTarget.test.ts writeAgentDeviceConfig calls, omitted absent SimlockDeviceHost
+d60ff895eb	take	fix(server): diffs show a symlink's new target when it is named like a PDF or image (#57319)
+3f1a010281	take	adapted: omitted removed mobile-nitro; ported threadFeed.ts changes into apps/mobile/src/lib/threadActivity.ts; kept Onicode todo_list, isNotice, and observeLabelCutOff in web/mobile work log rows
+21848c811e	take	fix(server): No project threads stop using a Git repository around the Onicode home (#57346)
+6ccc39aaae	take	resolved additive test conflict in SnapShotCoordinator.browser.test.ts and mocked useThreadRouteTarget in Onicode deleted-promoted-draft test
+b496a986d6	take	fix(web): a video playing in a popped-out thread pauses Read Aloud (#57292)
+2e7eb94523	take	fix(shared): preview clang-format, clang-tidy, flake8 and htaccess attachments as text (#57348)
+d6088dcbcc	take	perf(web): ChatView no longer re-renders on unrelated parent or host thread shell updates (#57330)

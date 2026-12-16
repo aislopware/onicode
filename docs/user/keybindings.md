@@ -210,6 +210,8 @@ press returns to the previous thread; hold Ctrl to see the list, press Tab to
 move, and release to open (`Escape` cancels). A custom binding without Ctrl
 switches straight to the previous thread.
 
+`thread.previousTurn` and `thread.nextTurn` jump to the previous or next prompt in the open thread, like the minimap arrows. Neither has a default shortcut.
+
 `thread.toggleRead` marks the focused thread's latest result read or unread. It has no default
 shortcut.
 

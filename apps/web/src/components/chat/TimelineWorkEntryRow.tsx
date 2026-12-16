@@ -29,7 +29,7 @@ import {
   turnItemNeedsDetailFetch,
 } from "@onicode/client-runtime/work-log/item-detail";
 import { activeCodeExecOfTurnItem } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
-import { claudeSkillInvocation } from "@onicode/shared/toolActivity";
+import { claudeSkillInvocation, commandNotificationLabel } from "@onicode/shared/toolActivity";
 import { T, useGT, useMessages, Var, plural, part as gtPart } from "gt-react";
 import {
   memo,
@@ -655,6 +655,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     setExpanded(next);
     syncLayout();
   };
+  const commandNotice =
+    !wrapLabel && item?.type === "notification" && item.summary === previewText
+      ? commandNotificationLabel(item)
+      : undefined;
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
@@ -957,13 +961,21 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <div className="min-w-0 flex-1 overflow-hidden">
             <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
               <span
-                ref={(node) => {
-                  labelRef.current = node;
-                  return labelOnly || opensFileName ? observeLabelCutOff(node) : undefined;
-                }}
+                ref={
+                  commandNotice
+                    ? undefined
+                    : (node) => {
+                        labelRef.current = node;
+                        return labelOnly || opensFileName ? observeLabelCutOff(node) : undefined;
+                      }
+                }
                 className={cn(
                   answerPreview ? "min-w-0" : "min-w-0 flex-1",
-                  wrapLabel ? "wrap-anywhere whitespace-pre-wrap" : "truncate",
+                  wrapLabel
+                    ? "wrap-anywhere whitespace-pre-wrap"
+                    : commandNotice
+                      ? "flex"
+                      : "truncate",
                   selectableLabel && "select-text!",
                   headingClass,
                 )}
@@ -980,6 +992,19 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                         : thoughtPreviewMarkdown(gt`Thought`)
                     }
                   />
+                ) : commandNotice ? (
+                  <>
+                    <span
+                      ref={(node) => {
+                        labelRef.current = node;
+                        return labelOnly ? observeLabelCutOff(node) : undefined;
+                      }}
+                      className="truncate"
+                    >
+                      {commandNotice.label}
+                    </span>
+                    <span className="shrink-0">{commandNotice.suffix}</span>
+                  </>
                 ) : item?.type === "todo_list" ? (
                   (() => {
                     const todoTotal = item.steps.length;
