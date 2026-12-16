@@ -150,10 +150,13 @@ export interface LaunchSlot {
   readonly setResendWaiting?: (waiting: boolean) => Effect.Effect<void, EffectOutboxError>;
 }
 
+type LaunchDecision = "granted" | { readonly quotaBlocked: true; readonly resetAt: number | null };
+
 interface Job {
   readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly model: string | undefined;
+  readonly failOnQuotaBlock: boolean;
   account: Account;
   readonly attemptId: RunAttemptId;
   readonly slot: LaunchSlot;
@@ -161,7 +164,7 @@ interface Job {
   readonly arrival: number;
   parentTurn: number;
   grantOrder?: number;
-  ready: Deferred.Deferred<void>;
+  ready: Deferred.Deferred<LaunchDecision>;
 }
 interface QuotaHold {
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
@@ -316,19 +319,24 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function modelBlocked({ modelResets }: Account, model: string | undefined) {
-  return (
-    model &&
-    modelResets.size &&
-    (modelResets.has(model) ||
-      modelResets
-        .values()
-        .some(
-          ({ model: window }) =>
-            typeof window === "object" &&
-            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
-        ))
-  );
+function modelBlockedReset({ modelResets }: Account, model: string | undefined): number | null {
+  if (!model || !modelResets.size) return null;
+  const exact = modelResets.get(model);
+  if (exact) return exact.reset;
+  let latest: number | null = null;
+  for (const entry of modelResets.values()) {
+    if (
+      typeof entry.model === "object" &&
+      (entry.model.modelIds?.includes(model) ?? windowLimitsModel(entry.model, model))
+    ) {
+      latest = latest === null ? entry.reset : Math.max(latest, entry.reset);
+    }
+  }
+  return latest;
+}
+
+function modelBlocked(account: Account, model: string | undefined) {
+  return modelBlockedReset(account, model) !== null;
 }
 
 function nextJob(account: Account, waiting: ReadonlySet<string>) {
@@ -364,8 +372,17 @@ export class DelegateLaunches extends Context.Service<
       slot: LaunchSlot,
       model?: string,
       checkout?: string,
+      options?: { readonly failOnQuotaBlock?: boolean },
     ) => Effect.Effect<
-      { valid: Effect.Effect<boolean>; retry: Effect.Effect<void, EffectOutboxError> },
+      {
+        readonly quotaBlocked: boolean;
+        readonly quotaResetAt: number | null;
+        readonly valid: Effect.Effect<boolean>;
+        readonly retry: Effect.Effect<
+          { readonly quotaBlocked: boolean; readonly quotaResetAt: number | null },
+          EffectOutboxError
+        >;
+      },
       EffectOutboxError,
       Scope.Scope
     >;
@@ -683,8 +700,28 @@ const make = Effect.gen(function* () {
           limit(account, now);
         }
       }
+      if (account.modelResets.size > 0) {
+        for (const job of pending) {
+          if (!job.failOnQuotaBlock) continue;
+          const resetAt = modelBlockedReset(account, job.model);
+          if (resetAt !== null && resetAt > now) {
+            pending.delete(job);
+            yield* Deferred.succeed(job.ready, { quotaBlocked: true, resetAt });
+          }
+        }
+      }
       const blockedUntil = quotaDeadline(account.quota);
       if (blockedUntil > now) {
+        if ((account.quota?.reset ?? 0) > now) {
+          for (const job of pending) {
+            if (!job.failOnQuotaBlock) continue;
+            pending.delete(job);
+            yield* Deferred.succeed(job.ready, {
+              quotaBlocked: true,
+              resetAt: account.quota!.reset,
+            });
+          }
+        }
         deadline = Math.min(deadline, blockedUntil);
         continue;
       }
@@ -739,7 +776,7 @@ const make = Effect.gen(function* () {
       if (job.checkout) waiting.add(job.checkout);
       launches.set(job.attemptId, { launchedAt: now, phase: "granted", checkout: job.checkout });
       deadline = Math.min(deadline, now + OBSERVATION_MS);
-      yield* Deferred.succeed(job.ready, undefined);
+      yield* Deferred.succeed(job.ready, "granted");
     }
     if (deadline === Infinity) yield* Queue.take(wake);
     else
@@ -774,8 +811,9 @@ const make = Effect.gen(function* () {
       return blocked;
     }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
-      function* (instanceId, parent, attemptId, slot, model, checkout) {
-        const ready = yield* Deferred.make<void>();
+      function* (instanceId, parent, attemptId, slot, model, checkout, options) {
+        const failOnQuotaBlock = options?.failOnQuotaBlock === true;
+        const ready = yield* Deferred.make<LaunchDecision>();
         const { key, provider } = yield* accountKey(instanceId);
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
@@ -788,6 +826,7 @@ const make = Effect.gen(function* () {
               parentTurn: sequence,
               instanceId,
               model,
+              failOnQuotaBlock,
               account,
               attemptId,
               slot,
@@ -813,19 +852,23 @@ const make = Effect.gen(function* () {
           if (slot.setResendWaiting) yield* slot.setResendWaiting(true);
           yield* slot.release;
           yield* signal;
-          yield* Deferred.await(job.ready);
+          const decision = yield* Deferred.await(job.ready);
           if (slot.setResendWaiting) yield* slot.setResendWaiting(false);
+          return decision;
         });
-        yield* wait;
+        const initial = yield* wait;
         const retry = Effect.gen(function* () {
           const current = yield* accountKey(instanceId);
           // Transfer the grant back into the queue without a gap for a younger sibling.
           job.account.launches.delete(attemptId);
           movePending((id) => (id === instanceId ? current.key : undefined));
           job.account = accountFor(launchKey(current.key, model));
-          job.ready = Deferred.makeUnsafe<void>();
+          job.ready = Deferred.makeUnsafe<LaunchDecision>();
           job.account.pending.add(job);
-          yield* wait;
+          const decision = yield* wait;
+          return decision === "granted"
+            ? { quotaBlocked: false, quotaResetAt: null }
+            : { quotaBlocked: true, quotaResetAt: decision.resetAt };
         });
         const valid = Effect.gen(function* () {
           const current = yield* accountKey(instanceId);
@@ -867,7 +910,12 @@ const make = Effect.gen(function* () {
           yield* signal;
           return true;
         });
-        return { valid, retry };
+        return {
+          quotaBlocked: initial !== "granted",
+          quotaResetAt: initial === "granted" ? null : initial.resetAt,
+          valid,
+          retry,
+        };
       },
     ),
     accepted: Effect.fn("DelegateLaunches.accepted")(function* (attemptId) {

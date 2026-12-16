@@ -15654,10 +15654,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             if (resultResetAt != null) {
               const scoped =
-                message.subtype === "success" &&
-                message.result.startsWith(
-                  "API Error: Request rejected (429) · All credentials for model ",
-                );
+                message.subtype === "success" && CLIPROXY_COOLDOWN.test(message.result);
               limits.push([scoped ? "model" : "unknown", resultResetAt]);
             }
             if (

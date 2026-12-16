@@ -706,7 +706,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       ReadonlyArray<OrchestrationV2ThreadShell>
     > = EMPTY_SIDE_CHATS_BY_PARENT;
     return Atom.make((get) => {
-      const threads = get(environmentThreadsAtom(environmentId));
+      const threads = get(quietEnvironmentThreadsAtom(environmentId));
       if (previousThreads !== undefined) {
         const replacedIndex = getShellArrayReplacementIndex(previousThreads, threads);
         if (
@@ -868,7 +868,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     let previousThreads: ReadonlyArray<OrchestrationV2ThreadShell> | undefined;
     let previous: ReadonlyArray<ScopedThreadRef> = [];
     return Atom.make((get) => {
-      const threads = get(environmentThreadsAtom(environmentId));
+      const threads = get(quietEnvironmentThreadsAtom(environmentId));
       if (previousThreads !== undefined) {
         const replacedIndex = getShellArrayReplacementIndex(previousThreads, threads);
         if (
@@ -902,7 +902,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       ReadonlyArray<ScopedThreadRef>
     > = EMPTY_THREAD_REFS_BY_PROJECT;
     return Atom.make((get) => {
-      const threads = get(environmentThreadsAtom(environmentId));
+      const threads = get(quietEnvironmentThreadsAtom(environmentId));
       if (previousThreads !== undefined) {
         const replacedIndex = getShellArrayReplacementIndex(previousThreads, threads);
         if (

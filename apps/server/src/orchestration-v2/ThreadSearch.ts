@@ -1279,7 +1279,7 @@ export const make = Effect.gen(function* () {
       // tokens are withheld before matching, so a snippet cut inside the URL has none.
       // search_text is already the readable text; streaming rows have none yet.
       const readable = row.hasSearchText === 1 ? row.text : plainSearchText(row.text);
-      const text = readable.includes("/hooks/") ? withoutWebhookUrlToken(readable) : readable;
+      const text = readable.includes("/hooks") ? withoutWebhookUrlToken(readable) : readable;
       const match = matchMessage(text);
       if (match === null) continue;
       const current = best.get(row.threadId);

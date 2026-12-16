@@ -1,4 +1,5 @@
 import { makeTurnItemAttemptResolver } from "@onicode/client-runtime/work-log/turn-item-attempt";
+import { getProjectionArrayReplacementIndex } from "@onicode/client-runtime/state/orchestration-v2-projection";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
@@ -41,6 +42,7 @@ import {
 } from "@onicode/client-runtime/work-log/command-label";
 import {
   commandlessCommandLabel,
+  workEntryCommandDescription,
   contextCompactionLabel,
   isCommandCompletion,
   liveThoughtLine,
@@ -50,6 +52,8 @@ import {
   workEntryIsFoldableTrailingActivity,
   liveActivityToolStatus,
   toolGroupAction,
+  workEntryFileAction,
+  workEntryFileLabel,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolGroupSummaryKind,
@@ -425,6 +429,8 @@ export function workEntryRowLabel(
   }
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (presentation) return presentation.displayName;
+  const description = workEntryCommandDescription(entry, resolve);
+  if (description) return compactWorkEntryText(description);
   if (entry.command?.trim()) return compactWorkEntryText(commandDisplayText(entry.command));
   const commandless = commandlessCommandLabel(
     entry,
@@ -432,6 +438,8 @@ export function workEntryRowLabel(
     resolve,
   );
   if (commandless) return commandless;
+  const fileLabel = workEntryFileLabel(entry, resolve);
+  if (fileLabel) return compactWorkEntryText(fileLabel);
   const action = toolGroupAction(entry);
   const isToolRead = action === "read" && entry.itemType === "dynamic_tool";
   const isSearch = action === "file-search" || action === "code-search" || action === "search";
@@ -1280,8 +1288,12 @@ function singleToolCallLabel(
       resolve(msg("Thought"))
     );
   }
+  const fileLabel = workEntryFileLabel(activity.workEntry, resolve);
+  if (fileLabel) return compactWorkEntryText(fileLabel);
   const presentation = resolveWorkEntryToolPresentation(activity.workEntry, "completed", resolve);
   if (presentation) return presentation.displayName;
+  const description = workEntryCommandDescription(activity.workEntry, resolve);
+  if (description) return compactWorkEntryText(description);
   const command = activity.workEntry.command?.trim();
   return command ? truncate(command, WORK_LOG_LABEL_MAX_LENGTH) : activity.summary;
 }
@@ -3218,7 +3230,8 @@ function appendToolGroupRows(
       ? formatThoughtDurationLabel(pureReasoningDurationMs, resolve)
       : singleActivity !== null &&
           singleActivity.toolLike &&
-          toolGroupAction(singleActivity.workEntry) !== "edit"
+          (toolGroupAction(singleActivity.workEntry) !== "edit" ||
+            workEntryFileAction(singleActivity.workEntry))
         ? singleToolCallLabel(singleActivity, expanded, resolve)
         : singleActivity !== null && !singleActivity.toolLike
           ? singleActivity.workEntry.label
@@ -3329,12 +3342,16 @@ function liveToolActivitySummary(
         (status === "inProgress" ? resolve(msg("Thinking")) : resolve(msg("Thought"))),
     );
   }
+  const fileLabel = workEntryFileLabel(activity.workEntry, resolve);
+  if (fileLabel) return compactWorkEntryText(fileLabel);
   const presentation = resolveWorkEntryToolPresentation(
     { ...activity.workEntry, toolLifecycleStatus: status },
     undefined,
     resolve,
   );
   if (presentation) return presentation.displayName;
+  const description = workEntryCommandDescription(activity.workEntry, resolve);
+  if (description) return compactWorkEntryText(description);
   const command = activity.workEntry.command?.trim();
   if (command) {
     const program = commandProgramName(command, windowsHost);
@@ -3441,27 +3458,57 @@ export function buildThreadFeed(
   const anchoredMessages = options?.anchoredMessages ?? [];
   const resolve = options?.resolve ?? mSource;
   const locale = options?.locale;
+  const cache = options?.cache;
+  const previous = cache?.feedBuild ?? null;
+  if (
+    previous !== null &&
+    previous.rows === visibleTurnItems &&
+    anchoredMessages.length === 0 &&
+    previous.locale === locale &&
+    previous.attempts === options?.attempts &&
+    previous.nodes === options?.nodes &&
+    previous.plans === options?.plans &&
+    previous.restarts.length > 0
+  ) {
+    return previous.feed;
+  }
   const planById = new Map((options?.plans ?? []).map((plan) => [plan.id, plan] as const));
-  const resolveAttempt = makeTurnItemAttemptResolver(options?.attempts ?? [], options?.nodes ?? []);
-  const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null =>
-    resolveAttempt(item)?.id ?? null;
+  const hasAttempts = (options?.attempts?.length ?? 0) > 0;
+  let resolveAttempt: ReturnType<typeof makeTurnItemAttemptResolver> | undefined;
+  const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null => {
+    if (!hasAttempts || item.nodeId === null || item.runId === null) return null;
+    resolveAttempt ??= makeTurnItemAttemptResolver(options?.attempts ?? [], options?.nodes ?? []);
+    return resolveAttempt(item)?.id ?? null;
+  };
   // Thread-wide facts that change rows anywhere in the feed. A cached prefix
   // is reused only while these match the build that produced it.
   // An answer that started a later run stays a normal message at that run's position.
   const foldedAnswerRunIdByMessageId = new Map<string, RunId | null>();
   const delegatedChildrenByRun = new Map<RunId, Set<string>>();
-  for (const { item } of visibleTurnItems) {
+  // A stopped compaction's own row already says it stopped. A `/compact` run stopped
+  // before its provider started has no such row, so it keeps the interrupted one.
+  const compactPromptRunIds = new Set<RunId>();
+  const compactedRunIds = new Set<RunId>();
+  for (let i = 0; i < visibleTurnItems.length; i += 1) {
+    const item = visibleTurnItems[i]!.item;
     if (item.type === "user_input_request" && item.questionAnswer) {
       foldedAnswerRunIdByMessageId.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
     } else if (item.type === "subagent" && item.origin === "app_owned" && item.runId !== null) {
-      const children = delegatedChildrenByRun.get(item.runId) ?? new Set<string>();
-      children.add(item.subagentId);
-      delegatedChildrenByRun.set(item.runId, children);
+      const children = delegatedChildrenByRun.get(item.runId);
+      if (children !== undefined) children.add(item.subagentId);
+      else delegatedChildrenByRun.set(item.runId, new Set([item.subagentId]));
+    } else if (
+      item.type === "user_message" &&
+      item.runId !== null &&
+      item.attachments.length === 0 &&
+      isCompactionCommandMessage({ role: "user", text: item.text, attachments: item.attachments })
+    ) {
+      compactPromptRunIds.add(item.runId);
+    } else if (item.type === "compaction" && item.runId !== null) {
+      compactedRunIds.add(item.runId);
     }
   }
 
-  const cache = options?.cache;
-  const previous = cache?.feedBuild ?? null;
   let restartIndex = -1;
   if (
     previous !== null &&
@@ -3473,7 +3520,9 @@ export function buildThreadFeed(
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
     setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
   ) {
-    const firstChanged = firstChangedIndex(previous.rows, visibleTurnItems);
+    const firstChanged =
+      getProjectionArrayReplacementIndex(previous.rows, visibleTurnItems) ??
+      firstChangedIndex(previous.rows, visibleTurnItems);
     restartIndex = previous.restarts.length - 1;
     while (restartIndex >= 0 && previous.restarts[restartIndex]!.row > firstChanged) {
       restartIndex -= 1;
@@ -3487,18 +3536,6 @@ export function buildThreadFeed(
 
   const entries: RawThreadFeedEntry[] = [];
   const entryRows: number[] = [];
-  // A stopped compaction's own row already says it stopped. A `/compact` run stopped
-  // before its provider started has no such row, so it keeps the interrupted one.
-  const compactPromptRunIds = new Set<RunId>();
-  const compactedRunIds = new Set<RunId>();
-  for (const { item } of visibleTurnItems) {
-    if (item.runId === null) continue;
-    if (item.type === "user_message" && isCompactionCommandMessage({ role: "user", ...item })) {
-      compactPromptRunIds.add(item.runId);
-    } else if (item.type === "compaction") {
-      compactedRunIds.add(item.runId);
-    }
-  }
   for (let index = restart?.row ?? 0; index < visibleTurnItems.length; index += 1) {
     const row: ThreadHistoryRow = visibleTurnItems[index]!;
     const item = row.item;

@@ -214,6 +214,96 @@ it.effect(
     ),
 );
 
+it.effect(
+  "releases auto-routed delegates immediately on quota block while non-auto delegates wait for reset",
+  () =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const instanceA = ProviderInstanceId.make("pool-account-a");
+      const slot = { capacity: 1, release: Effect.void };
+      const now = yield* DateTime.now;
+      const resetAtMs = DateTime.toEpochMillis(now) + 3_600_000;
+      const resetAtIso = DateTime.formatIso(DateTime.makeUnsafe(resetAtMs));
+
+      // First grant on account A, then account A hits a confirmed quota limit before the sibling runs.
+      const granted = yield* launches.acquire(
+        instanceA,
+        threadId,
+        RunAttemptId.make("attempt-1"),
+        slot,
+        "claude-opus-5-5",
+        undefined,
+        { failOnQuotaBlock: true },
+      );
+      assert.isFalse(granted.quotaBlocked);
+
+      const pendingAuto = yield* launches
+        .acquire(
+          instanceA,
+          threadId,
+          RunAttemptId.make("attempt-auto"),
+          slot,
+          "claude-opus-5-5",
+          undefined,
+          { failOnQuotaBlock: true },
+        )
+        .pipe(Effect.scoped, Effect.forkScoped);
+      const pendingPinned = yield* launches
+        .acquire(
+          instanceA,
+          threadId,
+          RunAttemptId.make("attempt-pinned"),
+          slot,
+          "claude-opus-5-5",
+          undefined,
+          { failOnQuotaBlock: false },
+        )
+        .pipe(Effect.scoped, Effect.forkScoped);
+
+      // Account A hits a 1-hour usage limit.
+      yield* launches.observe(
+        instanceA,
+        {
+          id: TurnItemId.make("quota-hit"),
+          providerThreadId,
+          startedAt: now,
+          updatedAt: now,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            code: "rate_limit",
+            message: "Usage limit reached",
+            retryable: false,
+            resetAt: resetAtIso,
+          },
+        },
+        { timedRetries: new Map(), model: "claude-opus-5-5" },
+      );
+
+      // Pending auto-routed sibling wakes immediately as quota-blocked for pool failover.
+      const autoAdmission = yield* Fiber.join(pendingAuto);
+      assert.isTrue(autoAdmission.quotaBlocked);
+      assert.equal(autoAdmission.quotaResetAt, resetAtMs);
+
+      // Already-granted auto-routed launch fails `valid` and `retry` returns quotaBlocked immediately.
+      assert.isFalse(yield* granted.valid);
+      const retried = yield* granted.retry;
+      assert.isTrue(retried.quotaBlocked);
+      assert.equal(retried.quotaResetAt, resetAtMs);
+
+      // Non-auto delegate stays parked until the reset timestamp arrives.
+      assert.isUndefined(pendingPinned.pollUnsafe());
+      yield* TestClock.adjust("1 hour");
+      const pinnedAdmission = yield* Fiber.join(pendingPinned);
+      assert.isFalse(pinnedAdmission.quotaBlocked);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+      ),
+    ),
+);
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");

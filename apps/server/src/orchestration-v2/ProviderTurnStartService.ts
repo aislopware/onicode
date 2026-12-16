@@ -64,6 +64,7 @@ import type * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -614,6 +615,7 @@ export const layer: Layer.Layer<
     const instructions = yield* InstructionsService;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const schedulerOption = yield* Effect.serviceOption(Scheduler.Scheduler);
     const sql = yield* SqlClient.SqlClient;
 
     const loadRemainingNetworkRetries = (
@@ -4159,6 +4161,51 @@ export const layer: Layer.Layer<
         return yield* Effect.gen(function* () {
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
+          const failStartingRunForQuotaBlock = Effect.fn(
+            "ProviderTurnStartService.failStartingRunForQuotaBlock",
+          )(function* (quotaResetAt: number | null) {
+            const projection = yield* projectionStore.getTurnStartContext(
+              input.threadId,
+              input.runId,
+            );
+            const run = projection.runs.find((candidate) => candidate.id === input.runId);
+            if (run === undefined || run.status !== "starting" || run.activeAttemptId === null) {
+              return;
+            }
+            const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
+            const attempt = projection.attempts.find(
+              (candidate) => candidate.id === run.activeAttemptId,
+            );
+            if (rootNode === undefined || attempt === undefined) return;
+            yield* writeBeforeStart({
+              run,
+              rootNode,
+              attempt,
+              turnItems: projection.turnItems,
+              signal: "provider-turn-start-quota-blocked",
+              status: "failed",
+              now: yield* DateTime.now,
+              providerInstanceId: run.providerInstanceId,
+              itemProviderThreadId: run.providerThreadId,
+              item: {
+                type: "error",
+                title: "Usage limit reached",
+                failure: makeProviderFailure({
+                  class: "usage_limit",
+                  limitKind: "quota",
+                  message: "Provider account usage limit reached.",
+                  ...(quotaResetAt !== null
+                    ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(quotaResetAt)) }
+                    : {}),
+                }),
+              },
+            });
+            if (Option.isSome(schedulerOption)) {
+              yield* (schedulerOption.value.kick?.("usage-limit-recovery") ?? Effect.void).pipe(
+                Effect.ignore,
+              );
+            }
+          });
           const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
           let admission;
           if (input.launchSlot && isDelegatedAppThread(thread)) {
@@ -4186,7 +4233,12 @@ export const layer: Layer.Layer<
                 input.launchSlot,
                 run.modelSelection.model,
                 thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
+                { failOnQuotaBlock: thread.accountRouting?.mode === "auto" },
               );
+              if (admission.quotaBlocked) {
+                yield* failStartingRunForQuotaBlock(admission.quotaResetAt);
+                return;
+              }
             }
           }
           const cwd =
@@ -4232,7 +4284,11 @@ export const layer: Layer.Layer<
           ) {
             if (providerTurn === RETRY_ADMISSION) {
               if (!admission) return;
-              yield* admission.retry;
+              const retried = yield* admission.retry;
+              if (retried.quotaBlocked) {
+                yield* failStartingRunForQuotaBlock(retried.quotaResetAt);
+                return;
+              }
             } else if (!(yield* providerTurn.worktreeSetup)) return;
             providerTurn = yield* withLease;
           }

@@ -5135,6 +5135,15 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down (reset after 1h2m3s)",
     },
     {
+      name: "CLIProxyAPI temporary limit prefix scopes cooldown to model",
+      status: 429,
+      cooldown: "1h2m3s",
+      seconds: 3723,
+      proxy: true,
+      result:
+        "API Error: Server is temporarily limiting requests (not your usage limit) · All credentials for model claude-opus-5-5 are cooling down (reset after 1h2m3s)",
+    },
+    {
       name: "direct API-key 429 without cooldown",
       status: 429,
       cooldown: "",

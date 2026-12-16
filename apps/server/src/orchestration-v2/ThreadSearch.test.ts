@@ -23,6 +23,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
+import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
@@ -1025,6 +1026,55 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       assert.lengthOf((yield* search.search({ query: "renam be" })).matches, 1);
       assert.lengthOf((yield* search.search({ query: "renam ab" })).matches, 0);
     }),
+  );
+
+  it.effect(
+    "withholds webhook tokens across percent-encoded suffixes, malformed escapes, and JSON-escaped slashes",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const project = ProjectId.make("project:search-webhook-escapes");
+        const target = ThreadId.make("thread:search-webhook-escapes");
+        const token = "wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY123";
+        const uuid = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+        assert.equal(
+          withoutWebhookUrlToken(`https://oni.example/api/hooks/task-1/${token}%22`),
+          "https://oni.example/api/hooks/task-1/[withheld]%22",
+        );
+        assert.equal(
+          withoutWebhookUrlToken(`https://oni.example/api/hooks/task-1/${token}%0Acurl`),
+          "https://oni.example/api/hooks/task-1/[withheld]%0Acurl",
+        );
+        assert.equal(
+          withoutWebhookUrlToken(`https://oni.example/api/hooks/task-1/${token}%FF`),
+          "https://oni.example/api/hooks/task-1/[withheld]%FF",
+        );
+        assert.equal(
+          withoutWebhookUrlToken(`https://oni.example/api/hooks/task-1/${uuid}%22`),
+          "https://oni.example/api/hooks/task-1/[withheld]%22",
+        );
+
+        yield* createProject(project);
+        yield* Effect.forEach(
+          [
+            thread(target, project),
+            message(
+              target,
+              "escaped-webhook",
+              "assistant",
+              `{"url":"https:\\/\\/oni.example\\/api\\/hooks\\/escaped-task\\/${token}%22"}`,
+            ),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+        const snippet = (yield* search.search({ query: "escaped-task" })).matches[0]?.snippet ?? "";
+        assert.include(snippet, "escaped-task\\/[withheld]%22");
+        assert.notInclude(snippet, "wJalrXUtnFEMI");
+        assert.deepEqual((yield* search.search({ query: "wJalrXUtnFEMI" })).matches, []);
+      }),
   );
 
   it.effect("indexes neither subagent messages nor rewrites that keep the text", () =>
