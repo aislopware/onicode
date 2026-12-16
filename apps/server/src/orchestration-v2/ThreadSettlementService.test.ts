@@ -513,7 +513,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
     checks: () => Effect.succeed(null),
     watchFingerprint: () => Effect.succeed(null),
     activity: () => Effect.die("unused"),
-    changes: () => Stream.empty,
+    changes: () => Effect.succeed(Stream.empty),
     servesProject: () => Effect.succeed(false),
     addressedProject: () => Effect.undefined,
     addressedProjects: Effect.succeed([]),

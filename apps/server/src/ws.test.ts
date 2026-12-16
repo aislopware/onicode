@@ -2837,7 +2837,6 @@ it.effect("a watch started from a client is seeded from a fresh CI read, not the
     const unusedWatchEffect = Effect.die("unused in ws client watch test");
     const unusedWatchMethod = () => unusedWatchEffect;
     const unusedWatchStream = Stream.die("unused in ws client watch test");
-    const unusedWatchStreamMethod = () => unusedWatchStream;
     const watchServices = Layer.mergeAll(
       DocumentText.layer,
       Layer.succeed(
@@ -2909,7 +2908,7 @@ it.effect("a watch started from a client is seeded from a fresh CI read, not the
           checks: unusedWatchMethod,
           watchFingerprint: unusedWatchMethod,
           activity: unusedWatchMethod,
-          changes: unusedWatchStreamMethod,
+          changes: unusedWatchMethod,
           servesProject: unusedWatchMethod,
           addressedProject: unusedWatchMethod,
           addressedProjects: unusedWatchEffect,
