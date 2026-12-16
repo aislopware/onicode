@@ -148,7 +148,7 @@ const resolveTailnetTarget = Effect.fn("clientRuntime.connection.onboarding.reso
   },
 );
 
-export const preparePairingRegistration = Effect.fn(
+const preparePairingRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.preparePairingRegistration",
 )(function* (
   input: PairingConnectionInput | ({ readonly tailnet: true } & TailnetConnectionInput),

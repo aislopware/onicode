@@ -10220,3 +10220,4 @@ fde83ccda4	skip	--reason 100% apps/mobile-nitro ArchiveScreen using nitro-ui-ren
 69321a9b84	take	fix(shared): preview build files when their MIME type is missing or generic (#57034)
 2873b7eea6	take	dedupe existing useComposerDraftStore import in FilePreviewPanel.browser.test.tsx
 12e4167afc	take	keep Onicode SubmissionProbe tests alongside upstream StashComposer tests in useDictationShortcut.browser.test.tsx
+b5c28fa507	take	adapted to Onicode: stripped Relay/DPoP/Connect/cookie/track-mismatch/PR-#1188 legacy-compat paths, aligned FakeHost/FakePlatform/story helpers to Onicode contracts and direct-socket pipelining
