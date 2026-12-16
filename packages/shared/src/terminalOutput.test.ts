@@ -10,6 +10,7 @@ import {
   TERMINAL_PALETTES,
   terminalOutputCollapseRedraws,
   terminalOutputPlainText,
+  terminalOutputReplayLineEdits,
   terminalOutputResumeText,
   terminalOutputSpans,
   type TerminalOutputState,
@@ -170,6 +171,12 @@ describe("appendTerminalOutput under adversarial output", () => {
     }
     expect(feed(["abcdef", "\rX"], 3).text).toBe(feed(["abcdef\rX"], 3).text);
     expect(feed(["a\r\u0301", "a"]).text).toBe("\u0301a");
+  });
+
+  it("moves back one tab stop per backtab count, as saved output does", () => {
+    const line = "0123456789abcdefghij\u001b[ZX\u001b[2ZY\u001b[9ZZ";
+    expect(feed([line]).text).toBe("Z1234567Y9abcdefXhij");
+    expect(feed([line]).text).toBe(terminalOutputReplayLineEdits(line));
   });
 });
 
