@@ -46,7 +46,7 @@ import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
 } from "./shell";
-import { environmentThreadDetails, environmentThreadShells } from "./threads";
+import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
 import { translatableError } from "@onicode/client-runtime/errors";
 
@@ -406,6 +406,13 @@ export function readThreadTurnItems(ref: ScopedThreadRef) {
   return (
     appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))?.projection
       .visibleTurnItems ?? []
+  );
+}
+
+/** An environment's thread shells with `threadId`'s family, which the shell can leave out. */
+export function readEnvironmentThreadsWithFamily(environmentId: EnvironmentId, threadId: ThreadId) {
+  return threadFamilies.readWithFamily(appAtomRegistry, environmentId, threadId, () =>
+    appAtomRegistry.get(environmentThreadShells.environmentThreadsAtom(environmentId)),
   );
 }
 
