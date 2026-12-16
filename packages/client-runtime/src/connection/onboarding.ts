@@ -353,6 +353,7 @@ const registerProfileVoucherConnection = Effect.fn(
       signatureB64: input.signatureB64,
       client: presentation.metadata,
     },
+    ...(matchedDescriptor.minClientVersion === undefined ? { omitClientVersionHeader: true } : {}),
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
 
   const registration = new BearerConnectionRegistration({

@@ -138,9 +138,9 @@ const make = Effect.gen(function* () {
             error._tag === "EnvironmentResourceNotFoundError" ||
             (error._tag === "RemoteEnvironmentAuthUndeclaredStatusError" &&
               (error.status === 400 || error.status === 404))),
-        // Pre-version-sync servers predate `/api/auth/websocket-ticket/update`; fall back to an
-        // `rpc` ticket solely to run the self-update bootstrap on those legacy hosts.
-        () => resolveSocket("rpc", true),
+        // Fall back to `rpc` while preserving the version header since `requestedUse === "update"`
+        // only runs against hosts advertising `minClientVersion`.
+        () => resolveSocket("rpc", false),
       ),
       Effect.mapError(mapRemoteEnvironmentError),
       Effect.provideService(HttpClient.HttpClient, httpClient),

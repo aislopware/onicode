@@ -177,13 +177,13 @@ export const makeEnvironmentHttpApiGroupClient = Effect.fn("makeEnvironmentHttpA
     options?: EnvironmentHttpApiGroupClientOptions,
   ) {
     const httpClient = yield* HttpClient.HttpClient;
-    // `metadata` (`/.well-known/onicode/environment`) is unversioned discovery and must stay a
-    // zero-preflight CORS simple request so older hosts without `x-oni-client-version` in
-    // `Access-Control-Allow-Headers` still answer.
+    // `metadata` (`/.well-known/onicode/environment`) is unversioned discovery and must only send
+    // headers older hosts allow in CORS `Access-Control-Allow-Headers` (`b3`/`traceparent` are
+    // already allowed; `x-oni-client-version` is not).
     const includeVersionHeader = group !== "metadata" && options?.omitClientVersionHeader !== true;
     const clientVersion = includeVersionHeader ? yield* ClientAppVersion : null;
     const baseUrl = remoteApiBaseUrl(httpBaseUrl);
-    const key = `${group} ${baseUrl} ${clientVersion ?? "unversioned"}`;
+    const key = `${group} ${baseUrl} ${clientVersion === null ? "unversioned" : `v:${clientVersion}`}`;
     let clients = groupClients.get(httpClient);
     if (clients === undefined) {
       clients = new Map();

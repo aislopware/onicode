@@ -248,6 +248,29 @@ describe("remote environment authorization", () => {
   it.effect(
     "omits x-oni-client-version on descriptor discovery and legacy pre-version-sync update tickets",
     () => {
+      const sampleVoucher = {
+        voucher: {
+          v: 1 as const,
+          profileId: ProfileId.make("prof-1"),
+          voucherMemberId: ProfileMemberId.make("mem-1"),
+          targetMemberId: ProfileMemberId.make("mem-2"),
+          targetEnvironmentId: EnvironmentId.make("env-legacy"),
+          nonce: "nonce-1234567890",
+          clientLabel: "Desktop",
+          scopes: ["orchestration:read" as const],
+          issuedAtMs: 1_760_000_000_000,
+          expiresAtMs: 1_760_000_300_000,
+        },
+        signatureB64: "sig-b64",
+      };
+      const tokenOk = () =>
+        Response.json({
+          access_token: "token",
+          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+          token_type: "Bearer",
+          expires_in: 3600,
+          scope: "orchestration:read",
+        });
       const fetch = recordedFetch(
         Response.json({
           environmentId: "env-legacy",
@@ -266,13 +289,10 @@ describe("remote environment authorization", () => {
           capabilities: { repositoryIdentity: true },
         }),
         Response.json({ ticket: "update-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
-        Response.json({
-          access_token: "legacy-token",
-          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-          token_type: "Bearer",
-          expires_in: 3600,
-          scope: "orchestration:read",
-        }),
+        tokenOk(),
+        tokenOk(),
+        tokenOk(),
+        tokenOk(),
       );
       return Effect.gen(function* () {
         const auth = yield* RemoteEnvironmentAuthorization;
@@ -298,6 +318,19 @@ describe("remote environment authorization", () => {
           httpBaseUrl: "https://legacy.example.com/",
           credential: "pairing-code",
           omitClientVersionHeader: true,
+        });
+        yield* bootstrapRemoteBearerSession({
+          httpBaseUrl: "https://current.example.com/",
+          credential: "pairing-code",
+        });
+        yield* exchangeProfileSessionVoucher({
+          httpBaseUrl: "https://legacy.example.com/",
+          payload: sampleVoucher,
+          omitClientVersionHeader: true,
+        });
+        yield* exchangeProfileSessionVoucher({
+          httpBaseUrl: "https://current.example.com/",
+          payload: sampleVoucher,
         });
 
         const headerValue = (index: number) =>
@@ -328,6 +361,18 @@ describe("remote environment authorization", () => {
           method: "POST",
           body: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=pairing-code&subject_token_type=urn%3Aonicode%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&client_version=0.41.0",
         });
+
+        expect(String(fetch.calls[5]?.[0])).toBe("https://current.example.com/oauth/token");
+        expect(headerValue(5)).toBe("0.41.0");
+
+        expect(String(fetch.calls[6]?.[0])).toBe(
+          "https://legacy.example.com/api/profile-sync/vouch-exchange",
+        );
+        expect(headerValue(6)).toBeNull();
+        expect(String(fetch.calls[7]?.[0])).toBe(
+          "https://current.example.com/api/profile-sync/vouch-exchange",
+        );
+        expect(headerValue(7)).toBe("0.41.0");
       }).pipe(
         Effect.provide(layerRemoteEnvironmentAuthorization),
         provideRemoteHttp(fetch.fetchFn),
