@@ -10445,3 +10445,4 @@ bf44fd7f82	take	preserved \p{M}* in FILE_PATH_PATTERN alongside ROUTE_GROUP
 59f5783b0d	take	fix(server): keep matching symlinks on multi-word file queries (#57609)
 0cd112c376	take	kept hasPendingRuntimeRequests + decoratedRuntime/nextEntry + viewed exclusive session test
 a2b5522963	take	fix(web): avoid Windows device names when saving proposed plans (#57608)
+149510af97	take	perf(web): count directory depth once when saving expanded folders (#57590)
