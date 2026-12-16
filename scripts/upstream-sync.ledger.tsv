@@ -10451,3 +10451,4 @@ e9a9c792fd	take	added unknown UUID check to notFound loop
 ac646af6b2	skip	adopt-vs-keep: keep Onicode Capy outline-ring-inset focus ring
 59ab550ab7	take	wired lateBackgroundCompaction + defaultCompactLimit into Onicode nativeMcpServers/pinStdioMcpServers
 6d4701dff7	take	fix(desktop): allow window dragging with an image expanded (#57641)
+6a776b9512	take	fix(shared): preview .bash_aliases, .login and .logout attachments as text (#57630)
