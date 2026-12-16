@@ -222,8 +222,8 @@ export function ThreadDetailsIssueRows({
   const hidden = links.length - COLLAPSED_ISSUE_ROWS;
   const row = (link: ThreadIssueLink, index: number) => (
     <LinkedIssueRow
-      // Links made before keys compared case-insensitively may repeat an issue.
-      key={`${threadIssueKeyOf(link)} ${link.key}`}
+      // Legacy threads can hold one issue under two key spellings until it is unlinked.
+      key={`${threadIssueKeyOf(link)}\u0000${link.key}`}
       link={link}
       threadRef={threadRef}
       compact={compact}

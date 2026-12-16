@@ -127,7 +127,8 @@ const make = Effect.gen(function* () {
     });
     return {
       ...scope,
-      key: input.key,
+      // Every tracker's keys are numbers or case-insensitive like ENG-7; links store them canonical.
+      key: input.key.trim().toUpperCase(),
       url: null,
       writable: true,
     } satisfies ResolvedTarget;
