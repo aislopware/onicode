@@ -10456,3 +10456,4 @@ ac646af6b2	skip	adopt-vs-keep: keep Onicode Capy outline-ring-inset focus ring
 f792db6c0e	take	preserved RTF_CELL/RTF_ROW/RTF_NESTED_ROW/RTF_SOFT_SPACE with ColumnGap; omitted retired attachmentPaths.ts
 5f50f1341f	take	ported to apps/mobile/src/features/pull-requests/pullRequestActivityFilter.{ts,test.ts}
 c94f5c7cc2	take	perf(web): check code fence line counts without splitting source and code (#57645)
+9d77f27814	take	perf(shared): normalize the review anchor once when locating comments (#57653)
