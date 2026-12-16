@@ -10040,3 +10040,4 @@ eec74f6354	take	perf(server): cache worktree realPath and skip shell snapshot in
 ec11ec0c7b	take	Ported mobile duplicate PR/issue route push guard
 66b78e1b5a	take	fix(opencode): Go usage warnings say why limits could not be read (#49633)
 c306ab6367	take	fix(client-runtime,web,mobile): resolve relative file chips in delegated child worktrees (#56912) (omitted removed: apps/mobile-nitro/src/features/thread/MessageMarkdown.tsx, apps/mobile-nitro/src/features/thread/Timeline.tsx)
+02b7a756a3	take	fix(shared): link bare TanStack Router optional param route file names (#56927)
