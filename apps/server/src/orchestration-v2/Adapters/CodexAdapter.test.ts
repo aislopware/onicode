@@ -1736,6 +1736,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         assert.equal(config["mcp_servers.switched.enabled"], false);
         assert.equal(config["mcp_servers.remote.enabled"], false);
         assert.isUndefined(config["mcp_servers.envprobe.env.ONICODE_THREAD_ID"]);
+        assert.isUndefined(config["mcp_servers.envprobe.env.ONICODE_MCP_SERVER"]);
         for (const name of ["shared", "managed", "switched", "linear", "gmail"]) {
           assert.isUndefined(config[`mcp_servers.${name}`]);
         }
@@ -1751,7 +1752,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         assert.deepEqual(config["mcp_servers.computer"], {
           command: "cua-driver",
           args: ["mcp"],
-          env: { CUA: "1", ONICODE_THREAD_ID: `thread-${scenario}` },
+          env: {
+            CUA: "1",
+            ONICODE_THREAD_ID: `thread-${scenario}`,
+            ONICODE_MCP_SERVER: "1",
+          },
           default_tools_approval_mode: "approve",
         });
         assert.isUndefined(config["mcp_servers.onicode-direct"]);

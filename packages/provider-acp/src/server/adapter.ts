@@ -842,6 +842,8 @@ export interface AcpAdapterFlavor {
    * is not inferred from the setup result.
    */
   readonly modelOptionArrivesLate?: boolean;
+  /** How long an idle session stays open before Onicode releases the agent process. */
+  readonly idleTimeoutMs?: number;
   readonly getModelContextWindow?: (
     selection: ModelSelection,
     session: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -18351,6 +18353,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return providerSession;
           },
           canResumeAfterRestart: canLoadSession || canResumeSession,
+          ...(flavor.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: flavor.idleTimeoutMs }),
           events: Stream.fromEffectRepeat(Queue.take(events)),
           runsAsNativeCommand: (message, context) => {
             // The adapter compacts the session itself, whatever the agent advertises.

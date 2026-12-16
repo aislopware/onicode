@@ -1393,6 +1393,249 @@ effectIt.effect.each(["linux", "darwin"] as const)(
   },
 );
 
+effectIt.effect.each(
+  (["linux", "darwin", "win32"] as const).flatMap((platform) =>
+    (["binary", "npm launcher"] as const).map((cli) => ({ platform, cli })),
+  ),
+)(
+  "does not pin a session on a stdio MCP server Codex starts outside its group ($platform, $cli)",
+  ({ platform, cli }) => {
+    // `codex app-server` starts each stdio MCP server as the leader of a new process group, with
+    // the thread id Onicode passes in its env. The server opens a loopback port for itself.
+    const thread = ThreadId.make("thread-agent");
+    const missing = FileSystem.makeNoop({});
+    // From npm, `codex` is a Node launcher that runs the binary in its own group.
+    const codexParent = cli === "binary" ? process.pid : 4200;
+    // A dev server an MCP tool starts detached inherits the MCP server's whole environment.
+    const processes = new Map([
+      [4200, { parent: process.pid, group: 4200, command: "node codex.js", marked: false }],
+      [4300, { parent: codexParent, group: codexParent, command: "codex", marked: false }],
+      [4500, { parent: 4300, group: 4500, command: "node firecrawl-local mcp", marked: true }],
+      [4600, { parent: 4500, group: 4600, command: "node vite", marked: true }],
+      // Default spawn options leave a dev server in the MCP server's group.
+      [4700, { parent: 4500, group: 4500, command: "node server.js", marked: true }],
+    ]);
+    const environment = (pid: number) =>
+      processes.get(pid)?.marked
+        ? [`${PortScanner.AGENT_THREAD_ENV}=${thread}`, `${PortScanner.AGENT_MCP_SERVER_ENV}=1`]
+        : ["PATH=/usr/bin"];
+    const requestedRows = (
+      pids: string | undefined,
+      row: (pid: number, found: NonNullable<ReturnType<typeof processes.get>>) => string,
+    ) =>
+      (pids ?? "")
+        .split(",")
+        .map(Number)
+        .flatMap((pid) => {
+          const found = processes.get(pid);
+          return found === undefined ? [] : [row(pid, found)];
+        })
+        .join("\n");
+    let listeners = [4500];
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({
+            readFileString: (path) => {
+              const [, pid, file] = /^\/proc\/(\d+)\/(environ|stat)$/.exec(path) ?? [];
+              const found = processes.get(Number(pid));
+              if (found === undefined) return missing.readFileString(path);
+              return Effect.succeed(
+                file === "environ"
+                  ? `${environment(Number(pid)).join("\0")}\0`
+                  : `${pid} (${found.command}) S ${found.parent} ${found.group} ${found.group} 0`,
+              );
+            },
+          }),
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              if (input.command === "netstat.exe") {
+                return Effect.succeed(
+                  processOutput(
+                    input.args.includes("tcpv6")
+                      ? ""
+                      : listeners
+                          .map((pid) => `  TCP    127.0.0.1:${pid}  0.0.0.0:0  LISTENING  ${pid}`)
+                          .join("\r\n"),
+                  ),
+                );
+              }
+              if (input.command.endsWith("powershell.exe")) {
+                const forMark = Buffer.from(input.args.at(-1) ?? "", "base64")
+                  .toString("utf16le")
+                  .includes(PortScanner.AGENT_MCP_SERVER_ENV);
+                return Effect.succeed(
+                  processOutput(
+                    requestedRows(input.stdin, (pid, found) =>
+                      [
+                        pid,
+                        found.parent,
+                        ...(found.marked ? [1, forMark ? "1" : thread] : [0, ""]),
+                        found.command,
+                      ].join("\t"),
+                    ),
+                  ),
+                );
+              }
+              if (input.command === "lsof") {
+                return Effect.succeed(
+                  processOutput(
+                    listeners.map((pid) => `p${pid}\ncnode\nn127.0.0.1:${pid}\n`).join(""),
+                  ),
+                );
+              }
+              const columns = input.args[input.args.indexOf("-o") + 1];
+              return Effect.succeed(
+                processOutput(
+                  requestedRows(input.args.at(-1), (pid, found) =>
+                    input.args.includes("-E")
+                      ? `${pid} ${found.parent} ${found.group} ${found.command} ${environment(pid).join(" ")}`
+                      : columns === "pid=,ppid="
+                        ? `${pid} ${found.parent}`
+                        : `${pid} ${found.parent} ${found.group}`,
+                  ),
+                ),
+              );
+            },
+          }),
+          Layer.succeed(HostProcess.Platform, platform),
+          Layer.succeed(HostProcess.Environment, {}),
+          FetchHttpClient.layer.pipe(
+            Layer.provide(
+              Layer.succeed(FetchHttpClient.Fetch, () =>
+                Promise.reject(new Error("not an HTTP server")),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      scanner.trackAgent();
+      // A pinned session is never closed, so a pending provider update waits on it forever.
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+      // Windows scans list terminal servers only.
+      if (platform !== "win32") expect(yield* scanner.scan()).toEqual([]);
+
+      listeners = [4500, 4600];
+      if (platform !== "win32") {
+        expect(yield* scanner.scan()).toMatchObject([{ pid: 4600, agent: { threadId: thread } }]);
+      }
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+
+      listeners = [4500, 4700];
+      if (platform !== "win32") {
+        expect(yield* scanner.scan()).toMatchObject([{ pid: 4700, agent: { threadId: thread } }]);
+      }
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+
+      // The MCP server exits. Unix reparents its dev server, here to a user service manager.
+      listeners = [4600];
+      processes.delete(4500);
+      if (platform !== "win32") {
+        processes.set(4600, { ...processes.get(4600)!, parent: 900 });
+        processes.set(900, { parent: 1, group: 900, command: "systemd", marked: false });
+      }
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(WindowsProcessEnvironment.NativeBinding, null),
+      Effect.provideService(WindowsTcpListeners.NativeBinding, null),
+    );
+  },
+);
+
+effectIt.effect(
+  "retries Windows MCP-marker lookup instead of caching an MCP server as a dev server after a transient failure",
+  () => {
+    const thread = ThreadId.make("thread-agent");
+    let markLookups = 0;
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({}),
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              if (input.command === "netstat.exe") {
+                return Effect.succeed(
+                  processOutput(
+                    input.args.includes("tcpv6")
+                      ? ""
+                      : "  TCP    127.0.0.1:4500  0.0.0.0:0  LISTENING  4500",
+                  ),
+                );
+              }
+              if (input.command.endsWith("powershell.exe")) {
+                const forMark = Buffer.from(input.args.at(-1) ?? "", "base64")
+                  .toString("utf16le")
+                  .includes(PortScanner.AGENT_MCP_SERVER_ENV);
+                if (forMark) {
+                  markLookups += 1;
+                  // Fail both initial marker lookup (call 1) and ancestor marker lookup (call 3).
+                  if (markLookups === 1 || markLookups === 3) {
+                    return Effect.fail(
+                      new ProcessRunner.ProcessTimeoutError({
+                        command: input.command,
+                        argumentCount: input.args.length,
+                        timeoutMs: 2_000,
+                      }),
+                    );
+                  }
+                  const pids = (input.stdin ?? "").split(",").map(Number);
+                  return Effect.succeed(
+                    processOutput(
+                      pids
+                        .flatMap((pid) =>
+                          pid === 4500
+                            ? ["4500\t4300\t1\t1\tnode mcp"]
+                            : pid === 4300
+                              ? [`4300\t${process.pid}\t0\t\tcodex`]
+                              : [],
+                        )
+                        .join("\n"),
+                    ),
+                  );
+                }
+                return Effect.succeed(processOutput(`4500\t4300\t1\t${thread}\tnode mcp`));
+              }
+              return Effect.succeed(processOutput(""));
+            },
+          }),
+          Layer.succeed(HostProcess.Platform, "win32"),
+          Layer.succeed(HostProcess.Environment, {}),
+          FetchHttpClient.layer.pipe(
+            Layer.provide(
+              Layer.succeed(FetchHttpClient.Fetch, () =>
+                Promise.reject(new Error("not an HTTP server")),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      scanner.trackAgent();
+      // First lookup fails transiently on initial AGENT_MCP_SERVER_ENV query: must not treat PID 4500 as a dev server.
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+      expect(markLookups).toBe(1);
+      // Second lookup fails transiently on ancestor AGENT_MCP_SERVER_ENV query: must also stay unpinned.
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+      expect(markLookups).toBe(3);
+      // Third lookup succeeds and classifies PID 4500 as Codex's own MCP server.
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+      expect(markLookups).toBe(5);
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(WindowsProcessEnvironment.NativeBinding, null),
+      Effect.provideService(WindowsTcpListeners.NativeBinding, null),
+    );
+  },
+);
+
 effectIt.effect("stops only a job's own process group", () =>
   Effect.sync(() => {
     const serverPid = 100;

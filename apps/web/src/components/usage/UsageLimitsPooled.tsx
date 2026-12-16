@@ -113,7 +113,7 @@ function AccountAvatar({
         showBadge={hasProviderInstanceBadge(displayName, driverLabel, account.accentColor)}
         size="compact"
         indicatorBackground="var(--popover)"
-        className={cn("size-5", className)}
+        className={cn("h-5 min-w-5", className)}
         iconClassName="size-4 text-foreground/80"
       />
     );
@@ -834,7 +834,7 @@ function PoolSection({
             showBadge={showBadge}
             size="compact"
             indicatorBackground="var(--background)"
-            className="size-5"
+            className="h-5 min-w-5"
             iconClassName="size-4 text-foreground/80"
           />
           <span className="truncate">{heading.title}</span>

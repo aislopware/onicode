@@ -10273,3 +10273,42 @@ fe80ae4e53	take	fix(web): keep HTML checkboxes from toggling Markdown tasks (#57
 6782b7d5a6	take	preserved profileSync imports in ScheduledTasksSettings.tsx
 0d33aab4ed	take	fix(server): extract Windows archives with System32 tar (#57188)
 42d8c0373e	take	preserved combining-mark guard \p{M}* before apostrophe in FILE_PATH_PATTERN
+3d457a2c03	take	fix(web): the chat no longer jumps width when the right panel opens or closes (#57215)
+4ba15e7477	take	adapted: desktop has no web-surface useSoftwareKeyboardOpen hook; made hasSoftwareKeyboard optional in composer-logic.ts
+88cc565aed	take	adapted: preserved useStepThread beat.model + threadFamilies fallback via useStepThreadModel with fine-grained useQuietThreadShellSelector
+a45382b280	take	adapted: kept onicode.minimapSystemAudio, Onicode plist usage strings, placed docs under Motion
+2542c82f2b	skip	removed mobile-nitro; classic RN PullRequestRouteScreen/Presentation and reviewModel.ts already have both fixes
+1bfae320d4	skip	removed mobile-nitro; classic RN threadGroupActions.ts already has group explanation and placeholder
+7ca121038b	take	adapted: TestArchive instead of JSZip in FilePreviewPanel.test.ts
+d090570a14	take	adapted: bumped unified DocumentText.ts VERSION 49->50 instead of upstream attachmentPaths.ts
+b52b23d024	skip	Unified Code Mode (#968/#3585) retired deferred tool_call MCP proxy in McpHttpServer.ts
+13373bc8b6	take	resolved conflict (useQuietThreadShell -> useThreadWorkspace)
+a5224cb3c0	take	resolved conflict in FILE_PATH_PATTERN preserving combining-mark apostrophe guard
+3910d5a8e6	take	fix(shared): preview WebVTT and ASS subtitles, calendar and contact files as text (#57223)
+c0d7f9adb2	take	fix(web): keep sidebar status icons the same size across thread rows (#56991)
+3a131f958a	take	kept Onicode's IMPLIED_END/openSibling table over upstream loops; added colgroup and caption/colgroup entries
+199e6c6a6e	skip	removed guest links surface (GuestShareControls.tsx absent)
+6e8f385ae6	take	adapted: ONICODE_MCP_SERVER, preserved IsServerChild/IsCodeModeProcess/leaderLookupFailed retry in PortScanner and unified MCP hub + computer stdio env in CodexAdapter
+45108ffa52	take	adapted: omitted mobile-nitro; preserved currentSubagentModel/remoteChild lookup in SubagentRow, familyReadState empty states and server-clock elapsed timing in ThreadAgentsSheet
+063c2cb62c	take	perf(web): replace O(N) project and provider lookups with Maps in ThreadSubagentsPanel (#56986)
+81e840114f	take	resolved conflict preserving isSettledSubagentStatus
+75558eff28	take	adapted: omitted mobile-nitro; preserved countMovedQuestionImports in pendingDraftWork, configValueAtom mock in mobile test, currency skill tests, desktop/mobile docs, and exact 11-locale i18n deltas
+60fbbc7c8e	take	fix(shared): inline code paths that start at a shell variable stay code (#57244)
+3143d0f57e	take	resolved conflict preserving combining-mark apostrophe guard in FILE_PATH_PATTERN
+b6d8a942b9	take	fix(shared): preview .bazelversion, .php-version and .swift-version as text (#57248)
+e882bc9978	take	resolved trivial conflicts in ChatView.browser.test.tsx and ComposerFooterControls.tsx
+9f08a26fc7	take	adapted: covered by DocumentText.ts VERSION=50; used onRow() and wired both emitByte ASCII fast-path and flushed branch
+b9c4e77a4d	take	fix(shared): preview R Markdown, Quarto, Typst, LaTeX class and POD files as text (#57254)
+e731d9589c	take	kept Onicode's #1173 antigravityViewedIdlePolicy + elevated-pressure release over upstream's flat 30m idleTimeoutMs; ported AcpAdapterFlavor.idleTimeoutMs
+44579fcd04	take	adapted: kept strict PR #1188 version sync (no unknown-event or legacy-owner compat claims); preserved linkedSnapshotHash snapshot reuse
+1c4b7588e8	take	perf(web): queued agent messages no longer re-render on non-title sender updates (#57261)
+cf9548a53d	take	adapted: kept Onicode's useServerConfig selector helper alongside useQuietThreadShellSelector
+c51ff61021	take	resolved conflict preserving combining-mark apostrophe guard in FILE_PATH_PATTERN
+8075880ac8	take	adapted: kept Onicode useServerConfig + findThreadIssueLink workspace/unlinkKey logic via primitive useQuietThreadShellSelector snapshot
+0e374d19a7	take	fix(web): Space scrolls rendered Markdown attachment previews (#57279)
+fc14c98730	take	fix(web): keep mailto links with spaces clickable when pasted into the composer (#57278)
+feb8f0253c	skip	Onicode EffortFrame/EffortSection in ComposerModelEffort.tsx does not display picker.modelLabel in the effort header
+014ece3066	take	resolved import conflict in TimelineUserMessageRow.tsx
+dcc42cce7a	take	adapted: kept Onicode's ReDoS-safe TAG_ATTRIBUTES and added linear HTML_COMMENT_UNIT prefix
+061c2f5bc0	take	adapted: updated docked side header in ProviderModelPicker.tsx to h-3.5 for inline badge placement, kept border-border in V2LifecycleRow.tsx and h-3.5 in ModelListRow.tsx
+d0f809d4fd	take	fix(shared): preview Fortran 95+, D, Pascal, Ada and COBOL files as text (#57287)

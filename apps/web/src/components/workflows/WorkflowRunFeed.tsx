@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@onicode/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
   selectEnvironmentQueryData,
@@ -42,7 +43,7 @@ import {
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
-import { useQuietThreadShell } from "../../state/entities";
+import { useQuietThreadShellSelector } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { type MessageResolver } from "../../i18n/messages";
@@ -88,20 +89,36 @@ import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
 
+const selectShellModelInstanceId = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.instanceId;
+const selectShellModel = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.modelSelection.model;
+
 /**
- * A step thread's shell, and the model it runs. The shell list leaves an idle step's thread out, and
- * the run names the model only for this environment's agents, so a linked one's family read does.
+ * A step thread's model selection, without subscribing to non-displayed shell updates. The shell
+ * list leaves an idle step's thread out, and the run names the model only for this environment's
+ * agents, so a linked one's family read does.
  */
-function useStepThread(ref: ScopedThreadRef | null, known: WorkflowBeat["model"]) {
-  const shell = useQuietThreadShell(ref);
+function useStepThreadModel(
+  ref: ScopedThreadRef | null,
+  known: WorkflowBeat["model"],
+  includeModel: boolean,
+) {
+  const shellInstanceId = useQuietThreadShellSelector(ref, selectShellModelInstanceId);
+  const shellModel = useQuietThreadShellSelector(includeModel ? ref : null, selectShellModel);
   const family = useEnvironmentQuerySelector(
-    ref !== null && shell === null && known === null
+    ref !== null && shellInstanceId === null && known === null
       ? threadFamilies.familyAtom(ref.environmentId, ref.threadId)
       : null,
     selectEnvironmentQueryData,
   );
   const row = family?.threads.find((thread) => thread.id === ref?.threadId);
-  return { shell, modelSelection: shell?.modelSelection ?? known ?? row?.modelSelection ?? null };
+  return {
+    modelInstanceId: shellInstanceId ?? known?.instanceId ?? row?.modelSelection.instanceId ?? null,
+    modelSlug: includeModel
+      ? (shellModel ?? known?.model ?? row?.modelSelection.model ?? null)
+      : null,
+  };
 }
 
 /** An agent's thread, as a step names it: the linked environment it is in, or null for this one. */
@@ -1263,6 +1280,15 @@ function WorkflowTimeline({
   );
 }
 
+const selectWorkflowAgentLiveStatus = (shell: EnvironmentThreadShell | null) => {
+  if (shell?.hasPendingUserInput === true) return "input";
+  if (shell?.hasPendingApprovals === true) return "approval";
+  if (shell?.runtime?.status === "preparing" || shell?.runtime?.status === "starting") {
+    return "starting";
+  }
+  return "working";
+};
+
 function WorkflowBeatRow({
   environmentId,
   beat,
@@ -1294,42 +1320,47 @@ function WorkflowBeatRow({
     beat.thread?.environmentId == null
       ? environmentId
       : EnvironmentId.make(beat.thread.environmentId);
-  const { shell, modelSelection } = useStepThread(
-    beat.thread === null
-      ? null
-      : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId)),
-    beat.model,
-  );
-  const provider = useEnvironmentProviders()
-    .get(threadEnvironmentId)
-    ?.find((candidate) => candidate.instanceId === modelSelection?.instanceId);
   const under = beat.status === "running";
   const failed = beat.status === "failed";
   const said = workflowAgentSummary(beat).said;
+  const threadRef =
+    beat.kind === "agent" && beat.thread !== null
+      ? scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId))
+      : null;
+  const { modelInstanceId, modelSlug } = useStepThreadModel(
+    threadRef,
+    beat.kind === "agent" ? beat.model : null,
+    under || said === null,
+  );
+  const liveStatus = useQuietThreadShellSelector(
+    under ? threadRef : null,
+    selectWorkflowAgentLiveStatus,
+  );
+  const provider = useEnvironmentProviders()
+    .get(threadEnvironmentId)
+    ?.find((candidate) => candidate.instanceId === modelInstanceId);
   const answer = beat.kind === "ask" ? workflowAnswer(beat.result) : null;
   const sessionId = useEnvironmentSessionId(environmentId);
   const wakes = beat.detail === null ? Number.NaN : Date.parse(beat.detail);
   // An agent's own approval or question needs a person as much as the workflow's does.
   const agentAsks =
-    beat.kind === "agent" && under && shell !== null
-      ? shell.hasPendingUserInput
+    beat.kind === "agent" && under
+      ? liveStatus === "input"
         ? gt({ context: "a workflow step waits on a person's answer" })`Asks you`
-        : shell.hasPendingApprovals
+        : liveStatus === "approval"
           ? gt`waits for your approval`
           : null
       : null;
   // A question waits on a person until its step ends, answered or not; the list of open
   // questions drops it a moment before the step reports done.
   const needsYou = (under && (asks || beat.kind === "ask")) || agentAsks !== null;
-  const model = modelSelection === null ? null : formatModelSlugName(modelSelection.model);
+  const model = modelSlug === null ? null : formatModelSlugName(modelSlug);
   const verb = (() => {
     if (!under) return null;
     if (agentAsks !== null) return agentAsks;
     switch (beat.kind) {
       case "agent":
-        return shell?.runtime?.status === "preparing" || shell?.runtime?.status === "starting"
-          ? gt`starting`
-          : gt`working`;
+        return liveStatus === "starting" ? gt`starting` : gt`working`;
       case "ask":
         // Without its question it was just answered, and the step is about to say so.
         return asks
@@ -1775,30 +1806,33 @@ function WorkflowAgentCard({
       ? environmentId
       : EnvironmentId.make(beat.thread.environmentId);
   const threadOpen = useWorkflowThreadOpen(environmentId, threadEnvironmentId);
-  const { shell, modelSelection } = useStepThread(
+  const under = beat.status === "running";
+  const threadRef =
     beat.thread === null
       ? null
-      : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId)),
-    beat.model,
+      : scopeThreadRef(threadEnvironmentId, ThreadId.make(beat.thread.threadId));
+  const { modelInstanceId, modelSlug } = useStepThreadModel(threadRef, beat.model, true);
+  const liveStatus = useQuietThreadShellSelector(
+    under ? threadRef : null,
+    selectWorkflowAgentLiveStatus,
   );
   const provider = useEnvironmentProviders()
     .get(threadEnvironmentId)
-    ?.find((candidate) => candidate.instanceId === modelSelection?.instanceId);
-  const under = beat.status === "running";
+    ?.find((candidate) => candidate.instanceId === modelInstanceId);
   const length = formatDuration(elapsedOf(beat), m);
   const summary = workflowAgentSummary(beat);
   const start = summary.said === null ? null : workflowSaidStart(summary.said, SAID_SHOWN);
   const liveWord = !under
     ? null
-    : shell?.hasPendingUserInput === true
+    : liveStatus === "input"
       ? gt({ context: "a workflow step waits on a person's answer" })`Asks you`
-      : shell?.hasPendingApprovals === true
+      : liveStatus === "approval"
         ? gt`waits for your approval`
-        : shell?.runtime?.status === "preparing" || shell?.runtime?.status === "starting"
+        : liveStatus === "starting"
           ? gt`starting`
           : gt`working`;
   const sub = [
-    modelSelection === null ? null : formatModelSlugName(modelSelection.model),
+    modelSlug === null ? null : formatModelSlugName(modelSlug),
     liveWord,
     length,
     beat.attempts > 1 ? nthTry(beat.attempts, m) : null,

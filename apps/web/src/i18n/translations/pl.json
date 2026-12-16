@@ -3082,6 +3082,7 @@
   ],
   "1d33877ef8ea3559": "Ponów ładowanie klucza API",
   "1d372f6d555dde3c": "Zatrzymaj wszystkie urządzenia",
+  "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "1d3f6fabe9988dd2": "Zadań powiązanych z wątkiem i webhooków nie można przenieść; zamiast tego utwórz tutaj nowe zadanie.",
   "1d45e88138b4a837": "Aktualizacja gotowa do pobrania",
   "1d487dc5b3bc2704": ["Włącz ", ["name"]],
@@ -3219,6 +3220,7 @@
   ],
   "1ec7e7bb272d81c4": "Wyższe wartości czynią menu, okna dialogowe i edytor bardziej nieprzezroczystymi.",
   "1ecf552066a9867c": ["Wyślij ", ["signal"]],
+  "1ed037385c0ab77b": "Serwery tego projektu",
   "1ed74c01ee24f8c4": "Pasek boczny ukryty",
   "1eda8f0046341481": ["Odczytano ", ["path"]],
   "1edeca56924fd717": ["Instalowanie ", ["name"]],
@@ -3463,6 +3465,7 @@
   "2141a2e91982916e": "Kod e-mail",
   "2143520ca11ac13e": ["Utwórz ", ["shortLabel"]],
   "2154e532c4f5d9e7": "Rozpoczynanie triażu…",
+  "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
   "216ab7514aea1d61": "Rozpocznij bez agenta",
   "21737fd15a710fa9": "Otwórz plik",
   "21755d6e9eaa5f1c": "Rozpocznij wprowadzanie głosowe",
@@ -4704,6 +4707,7 @@
   "2c55e87df6e25a97": ["Rozdział ", ["page"], " z ", ["count"]],
   "2c5ad3233c3687d6": "Zalogowano",
   "2c5c798252f91fdc": "Dodaj",
+  "2c61b7165fa9c4bb": "Używa ustawionych tu nagłówków. Każdy agent w tym projekcie go dostaje.",
   "2c6975d322e1d722": ["Sprawdzono ", ["time"]],
   "2c6b81d2ab02f19e": "Nie udało się zweryfikować dostępu przechwytywania",
   "2c720fa3093b1a00": "Nie udało się zapisać wyboru motywu",
@@ -7019,6 +7023,7 @@
       }
     ]
   ],
+  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
   "3f045546196dfa10": [
     "Skopiuj gałąź ",
     [
@@ -16126,6 +16131,7 @@
   "9275be380d3a1adc": "Nie udało się zapisać Twojego skrótu. Przejrzyj zmiany i spróbuj ponownie.",
   "928638086d11a534": "Zużyto",
   "929542200fbf35bf": "Filtruj",
+  "929573e3cfc82ae9": "Jednocześnie można pobierać lub zmieniać tylko jeden model. Poczekaj na zakończenie bieżącej operacji i spróbuj ponownie.",
   "9296fad97c2a6585": "wykryte",
   "92a25b63cc3bf98d": "Środowisko serwera",
   "92b38d7625968c1e": "Nieprawidłowe hasło. Spróbuj ponownie.",
@@ -18737,6 +18743,7 @@
   "a99a4d9b381db58c": "Host Expo nie został zapisany wszędzie",
   "a99ff37ac806ab6e": "Zaimportowany kontekst",
   "a9a2220a7676e90e": "Brak połączonego środowiska",
+  "a9a28873cfcc18bd": "Te serwery dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "a9a7f56f27a80bf6": "Obróć urządzenie",
   "a9a8ae7460482f89": ["Załącznik plikowy, ", ["label"], ", ", ["size"]],
   "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
@@ -21161,6 +21168,7 @@
   "c04fb5fe630921bd": "Wewnątrz archiwum można otwierać tylko tekst UTF-8 i obrazy.",
   "c058cbab7f260701": "Zamknij terminal",
   "c05ccb338ab7c6a5": "Usuwaj worktree bez commitów poza domyślną gałęzią.",
+  "c05d6d0dace18dc4": "Dostają je tylko agenci pracujący w tym projekcie.",
   "c062521c475d6cf9": "Dodaj środowisko",
   "c06519791743846f": "Ładowanie repozytoriów…",
   "c0669001abafbec7": "Niestandardowe instrukcje czyszczenia",
@@ -21972,6 +21980,7 @@
   "c7fc203485504490": ["Kompaktuje automatycznie przy ", ["tokens"], " tokenów."],
   "c800cb87b7a3067d": "Ekran emulatora Android",
   "c805c04e419a7bda": "To, co czytnik ekranu słyszy z otwartego wątku: początek tury, moment, gdy potrzebuje Cię, oraz jej zakończenie. Status i komunikaty dodają to, co agent pisze przed swoją ostatnią wiadomością. Wszystko dodaje każdy krok.",
+  "c81395b5770debd2": "Nie wymaga logowania. Każdy agent w tym projekcie go dostaje.",
   "c81b5fc1ee2bc0e6": ["Tworzenie ", ["shortLabel"], " jest obecnie niedostępne."],
   "c81b748d11429657": "Opublikuj repozytorium",
   "c81c997e722aef52": ["Nie udało się wycofać prośby o przegląd do ", ["logins"]],
@@ -23941,7 +23950,6 @@
     ]
   ],
   "d810ec7c6078968a": ["Usuń ", ["name"]],
-  "929573e3cfc82ae9": "Jednocześnie można pobierać lub zmieniać tylko jeden model. Poczekaj na zakończenie bieżącej operacji i spróbuj ponownie.",
   "d8110806b37e275e": "Nie udało się utworzyć wątku",
   "d818fe0e2e529c56": "Szacunkowe API",
   "d81dc62319ba223e": "Widok główny",
@@ -28091,10 +28099,5 @@
   ],
   "fff45771ca161794": "umiejętność skill skills.sh agent instrukcje SKILL.md włącz wyłącz przełącznik projekt claude codex",
   "fff4e0dabbb7668d": "Nowy wątek w grupie",
-  "fffe0c4762768026": "Zresetuj wszystkie",
-  "1ed037385c0ab77b": "Serwery tego projektu",
-  "c05d6d0dace18dc4": "Dostają je tylko agenci pracujący w tym projekcie.",
-  "a9a28873cfcc18bd": "Te serwery dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
-  "2c61b7165fa9c4bb": "Używa ustawionych tu nagłówków. Każdy agent w tym projekcie go dostaje.",
-  "c81395b5770debd2": "Nie wymaga logowania. Każdy agent w tym projekcie go dostaje."
+  "fffe0c4762768026": "Zresetuj wszystkie"
 }

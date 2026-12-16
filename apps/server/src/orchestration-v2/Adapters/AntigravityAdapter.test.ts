@@ -884,6 +884,15 @@ describe("AntigravityAdapter profile MCP wait", () => {
 });
 
 describe("AntigravityAdapter session open", () => {
+  it.effect(
+    "leaves idleTimeoutMs unset so Onicode's viewedIdlePolicy and pressure hooks apply",
+    () =>
+      Effect.gen(function* () {
+        const agy = yield* openAgyHarness();
+        assert.isUndefined(agy.harness.session.idleTimeoutMs);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect.each([
     {
       name: "browser sign-in",

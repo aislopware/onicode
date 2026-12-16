@@ -100,6 +100,8 @@ describe("pull request body segmentation", () => {
       // A quote opens a value only after `=`.
       `<video data-x=it's src="https://example.org/right.mp4"></video>`,
       "<video title=a'src=https://example.org/wrong.mp4' src=https://example.org/right.mp4></video>",
+      '<video><!--><source src="https://example.org/right.mp4"></video>',
+      '<video><!---><source src="https://example.org/right.mp4"></video>',
     ]) {
       expect(split(body)).toEqual([
         {
@@ -144,6 +146,18 @@ describe("pull request body segmentation", () => {
     const dataSrcOnly = '<video data-src="https://example.org/wrong.mp4"></video>';
     expect(split(dataSrcOnly)).toEqual([
       { id: "markdown:0", kind: "markdown", text: dataSrcOnly, sourceOffset: 0 },
+    ]);
+  });
+
+  it("skips commented-out sources inside a video tag", () => {
+    const hidden = '<source src="https://example.org/before.mp4">';
+    const url = "https://example.org/after.mp4";
+    expect(split(`<video controls><!-- ${hidden} --><source src="${url}"></video>`)).toEqual([
+      { id: "attachment:0", kind: "attachment", url, media: "video" },
+    ]);
+    const body = `<video><!--\n${hidden}\n--></video>`;
+    expect(split(body)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
     ]);
   });
 

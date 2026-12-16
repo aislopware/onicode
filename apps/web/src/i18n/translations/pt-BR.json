@@ -2842,6 +2842,7 @@
   ],
   "1d33877ef8ea3559": "Tentar carregar a chave de API novamente",
   "1d372f6d555dde3c": "Parar todos os dispositivos",
+  "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "1d3f6fabe9988dd2": "Tarefas vinculadas a uma thread e de webhook não podem ser movidas; crie uma nova tarefa aqui.",
   "1d45e88138b4a837": "Atualização pronta para baixar",
   "1d487dc5b3bc2704": ["Ativar ", ["name"]],
@@ -2973,6 +2974,7 @@
   ],
   "1ec7e7bb272d81c4": "Valores mais altos deixam menus, caixas de diálogo e o editor de mensagens mais sólidos.",
   "1ecf552066a9867c": ["Enviar ", ["signal"]],
+  "1ed037385c0ab77b": "Servidores deste projeto",
   "1ed74c01ee24f8c4": "Barra lateral oculta",
   "1eda8f0046341481": ["Leu ", ["path"]],
   "1edeca56924fd717": ["Instalando ", ["name"]],
@@ -3205,6 +3207,7 @@
   "2141a2e91982916e": "Código por e-mail",
   "2143520ca11ac13e": ["Criar ", ["shortLabel"]],
   "2154e532c4f5d9e7": "Iniciando a triagem…",
+  "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
   "216ab7514aea1d61": "Começar sem agente",
   "21737fd15a710fa9": "Abrir arquivo",
   "21755d6e9eaa5f1c": "Iniciar entrada de voz",
@@ -4378,6 +4381,7 @@
   "2c55e87df6e25a97": ["Capítulo ", ["page"], " de ", ["count"]],
   "2c5ad3233c3687d6": "Conectado",
   "2c5c798252f91fdc": "Adicionar",
+  "2c61b7165fa9c4bb": "Usa os cabeçalhos definidos aqui. Todo agente deste projeto o recebe.",
   "2c6975d322e1d722": ["Verificado ", ["time"]],
   "2c6b81d2ab02f19e": "Não foi possível verificar o acesso à captura",
   "2c720fa3093b1a00": "Não foi possível salvar a seleção de tema",
@@ -6537,6 +6541,7 @@
       }
     ]
   ],
+  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho.",
   "3f045546196dfa10": [
     "Copiar o branch ",
     [
@@ -15065,6 +15070,7 @@
   "9275be380d3a1adc": "Não foi possível salvar seu atalho. Revise as alterações e tente novamente.",
   "928638086d11a534": "Consumido",
   "929542200fbf35bf": "Filtrar",
+  "929573e3cfc82ae9": "Só é possível baixar ou alterar um modelo por vez. Aguarde a conclusão do atual e tente novamente.",
   "9296fad97c2a6585": "detectado",
   "92a25b63cc3bf98d": "Ambiente do servidor",
   "92b38d7625968c1e": "Senha incorreta. Tente novamente.",
@@ -17482,6 +17488,7 @@
   "a99a4d9b381db58c": "Host Expo não salvo em todos os ambientes",
   "a99ff37ac806ab6e": "Contexto importado",
   "a9a2220a7676e90e": "Nenhum ambiente conectado",
+  "a9a28873cfcc18bd": "Estes servidores se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los.",
   "a9a7f56f27a80bf6": "Girar o dispositivo",
   "a9a8ae7460482f89": ["Arquivo anexado, ", ["label"], ", ", ["size"]],
   "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
@@ -19723,6 +19730,7 @@
   "c04fb5fe630921bd": "Só texto UTF-8 e imagens podem ser abertos dentro de um arquivo compactado.",
   "c058cbab7f260701": "Fechar terminal",
   "c05ccb338ab7c6a5": "Remove worktrees sem commits além do branch padrão.",
+  "c05d6d0dace18dc4": "Só os agentes que trabalham neste projeto os recebem.",
   "c062521c475d6cf9": "Adicionar ambiente",
   "c06519791743846f": "Carregando repositórios…",
   "c0669001abafbec7": "Instruções de limpeza personalizadas",
@@ -20456,6 +20464,7 @@
   "c7fc203485504490": ["Compacta automaticamente em ", ["tokens"], " tokens."],
   "c800cb87b7a3067d": "Tela do Android Emulator",
   "c805c04e419a7bda": "O que o leitor de tela ouve da thread aberta: um turno começando, precisando de você e terminando. \"Status e mensagens\" adiciona o que o agente escreve antes da última mensagem. \"Tudo\" adiciona cada etapa.",
+  "c81395b5770debd2": "Não precisa de login. Todo agente deste projeto o recebe.",
   "c81b5fc1ee2bc0e6": ["Criar ", ["shortLabel"], " não está disponível no momento."],
   "c81b748d11429657": "Publicar repositório",
   "c81c997e722aef52": ["Não foi possível retirar o pedido de revisão a ", ["logins"]],
@@ -22270,7 +22279,6 @@
     ]
   ],
   "d810ec7c6078968a": ["Excluir ", ["name"]],
-  "929573e3cfc82ae9": "Só é possível baixar ou alterar um modelo por vez. Aguarde a conclusão do atual e tente novamente.",
   "d8110806b37e275e": "Não foi possível criar a thread",
   "d818fe0e2e529c56": "Estimativa da API",
   "d81dc62319ba223e": "Visualização principal",
@@ -26191,10 +26199,5 @@
   ],
   "fff45771ca161794": "skill skills.sh agente instruções SKILL.md ativar desativar chave projeto claude codex",
   "fff4e0dabbb7668d": "Nova thread no grupo",
-  "fffe0c4762768026": "Redefinir tudo",
-  "1ed037385c0ab77b": "Servidores deste projeto",
-  "c05d6d0dace18dc4": "Só os agentes que trabalham neste projeto os recebem.",
-  "a9a28873cfcc18bd": "Estes servidores se aplicam a todo o ambiente. Selecione Todos os projetos para alterá-los.",
-  "2c61b7165fa9c4bb": "Usa os cabeçalhos definidos aqui. Todo agente deste projeto o recebe.",
-  "c81395b5770debd2": "Não precisa de login. Todo agente deste projeto o recebe."
+  "fffe0c4762768026": "Redefinir tudo"
 }
