@@ -985,7 +985,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
   );
 
   it.effect(
-    "drops settled thread backfill immediately when repository identity resolves to null (confirmed non-repo)",
+    "drops settled thread backfill immediately when repository identity resolves to null",
     () =>
       Effect.gen(function* () {
         const thread = makeThread("settled-nonrepo-thread", {

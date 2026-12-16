@@ -207,6 +207,7 @@ import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
   normalizeWindowsClaudeSpawn,
   resolveClaudeSdkExecutablePath,
+  resolveWindowsClaudeNodeExecutable,
 } from "../../provider/Drivers/ClaudeExecutable.ts";
 import {
   claudeOutdatedBuild,
@@ -1886,6 +1887,7 @@ export const makeClaudeQueryRunner = (
         stderrTail = (stderrTail + text).slice(-CLAUDE_STDERR_TAIL_LENGTH);
       };
       let descendants: ReturnType<typeof trackDescendants> | undefined;
+      const windowsNodeExecutable = yield* resolveWindowsClaudeNodeExecutable(queryOptions.env);
       const spawnProcess =
         options.spawnClaudeCodeProcess ??
         ((spawnOptions: ClaudeSpawnOptions): ClaudeSpawnedProcess => {
@@ -1924,7 +1926,11 @@ export const makeClaudeQueryRunner = (
             }
             return child;
           }
-          const normalized = normalizeWindowsClaudeSpawn(spawnOptions.command, spawnOptions.args);
+          const normalized = normalizeWindowsClaudeSpawn(
+            spawnOptions.command,
+            spawnOptions.args,
+            windowsNodeExecutable,
+          );
           const child = SpawnWorker.spawnPiped(normalized.command, normalized.args, {
             cwd: spawnOptions.cwd,
             env: spawnOptions.env,
