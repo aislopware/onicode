@@ -19,10 +19,11 @@ import {
 import {
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "@onicode/client-runtime/state/provider-instance-display";
 
-export { normalizeProviderAccentColor, shouldShowInstanceBadge };
+export { normalizeProviderAccentColor, resolveProviderInstanceInitials, shouldShowInstanceBadge };
 
 /** Placeholder for untargetable drafts. Never persist or dispatch it; disable send until replaced. */
 export const NO_PROVIDER_MODEL_SELECTION: ModelSelection = {

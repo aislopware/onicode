@@ -10396,3 +10396,4 @@ b16f308f1a	skip	adopt-vs-keep: Onicode ExpandedImageDialog.tsx already measures 
 5ef047a83b	take	fix(client): review order puts Go, pytest and RSpec tests after their source (#57485)
 12208e65ba	skip	removed mobile-nitro + nitro-ui-navigation patch only
 fed7e03c69	take	fix(web): match ½ and 1/2 in both directions in PDF find (#57497)
+94d5bd56a3	take	wired badgeTextByInstanceId into Onicode ModelPickerProviderTabs.tsx + ModelPickerContent.tsx (omitted absent ModelPickerSidebar.tsx)

@@ -85,6 +85,7 @@ import { InlineButton } from "../ui/button";
 import {
   isProviderInstancePickerReady,
   isProviderInstancePickerVisible,
+  resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
@@ -1195,6 +1196,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       })
       .map((entry) => entry.instanceId),
   );
+  const badgeTextByInstanceId = new Map(
+    instanceEntries
+      .filter((entry) => badgedInstanceIds.has(entry.instanceId))
+      .map(
+        (entry) =>
+          [entry.instanceId, resolveProviderInstanceInitials(entry, instanceEntries)] as const,
+      ),
+  );
   const highlightRow = (key: string) => {
     pickerContentRef.current
       ?.querySelector(`[data-model-picker-row="${CSS.escape(key)}"]`)
@@ -1227,12 +1236,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       onValueChange={selectTab}
       items={poolIndex.railItems}
       badgedInstanceIds={badgedInstanceIds}
+      badgeTextByInstanceId={badgeTextByInstanceId}
       isLockedOut={(entry) => !matchesLockedProvider(entry)}
       {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
     />
   ) : null;
   const modelListExtraData = {
     badgedInstanceIds,
+    badgeTextByInstanceId,
     favoritesSet,
     modelJumpLabelByKey,
     activeModelKey: displayedActiveModelKey,
@@ -1639,6 +1650,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                           isFavorite={isFavorite(model)}
                           quietFavorite={row.inFavorites}
                           showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
+                          providerBadgeText={badgeTextByInstanceId.get(model.instanceId)}
                           showNewBadge={model.badge === "new"}
                           unavailable={model.isUnavailable === true}
                           jumpLabel={modelJumpLabelByKey.get(row.key) ?? null}
