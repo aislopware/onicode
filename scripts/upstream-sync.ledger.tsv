@@ -10424,3 +10424,4 @@ b4eb3c4436	take	fix(shared): preview .bun-version, .deno-version and rust-toolch
 5086b8e146	take	preserved \p{M}* in FILE_PATH_PATTERN alongside hx|
 6cf4df51d7	take	omitted retired attachmentPaths.ts (covered by DocumentText.VERSION=51); merged mathFraction + hasVisibleText into documentTextWorker.ts
 6b7d1f0f8a	skip	removed mobile-nitro incomingShareRuntime.ts; classic RN IncomingShareInbox already removes drafts on consume() so identical links can be re-shared
+d5c5f5708a	take	kept both limitRecoveryResumeTiming and formatSelectedEffort describes
