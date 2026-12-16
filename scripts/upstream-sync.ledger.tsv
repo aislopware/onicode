@@ -10303,3 +10303,4 @@ e731d9589c	take	adapted: kept Onicode preferSessionResume and added idleTimeoutM
 44579fcd04	take	adapted: kept strict PR #1188 version sync (no unknown-event or legacy-owner compat claims); preserved linkedSnapshotHash snapshot reuse
 1c4b7588e8	take	perf(web): queued agent messages no longer re-render on non-title sender updates (#57261)
 cf9548a53d	take	adapted: kept Onicode's useServerConfig selector helper alongside useQuietThreadShellSelector
+c51ff61021	take	resolved conflict preserving combining-mark apostrophe guard in FILE_PATH_PATTERN
