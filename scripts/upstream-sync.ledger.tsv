@@ -10438,3 +10438,4 @@ ec9a8a2a79	take	perf(web): compute each changed directory depth once per diff (#
 c552dabc40	take	fix(test): desktop frontend test no longer flakes when the server closes mid bundle-state read (#57623)
 90b91e179d	take	perf(shared): only check protected Markdown ranges for possible insight markers (#57594)
 aa017bd7d4	take	perf(web): count file path segments without allocating arrays (#57593)
+de8c47b4c0	take	fix(web): sidebar account badge keeps its outline beside the title (#57610)
