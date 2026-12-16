@@ -1578,6 +1578,20 @@ describe("ProviderPoolRouter", () => {
           expect((yield* healthTracker.getMark(keyCodex, "codex"))?.untilMs).toBe(
             initialCodexDeadline,
           );
+
+          // Reset credit redemption only clears quota marks on actual redemption (`reset` / `alreadyRedeemed`).
+          expect(ProviderPoolRouter.shouldClearQuotaMarksForResetCreditOutcome("reset")).toBe(true);
+          expect(
+            ProviderPoolRouter.shouldClearQuotaMarksForResetCreditOutcome("alreadyRedeemed"),
+          ).toBe(true);
+          expect(ProviderPoolRouter.shouldClearQuotaMarksForResetCreditOutcome("noCredit")).toBe(
+            false,
+          );
+          expect(
+            ProviderPoolRouter.shouldClearQuotaMarksForResetCreditOutcome("nothingToReset"),
+          ).toBe(false);
+          yield* router.clearQuotaMarks(codexA.instanceId);
+          expect((yield* healthTracker.getMark(keyCodex, "codex"))?.state).toBe("open");
         }).pipe(
           Effect.provide(
             makeTestLayer({

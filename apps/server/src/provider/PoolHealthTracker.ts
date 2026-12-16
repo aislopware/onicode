@@ -232,9 +232,12 @@ function compositeEpoch(
   scope: string,
   nowMs: number,
 ): number {
+  const legacyAuth = scope !== "*" ? marks.get(markKey(identityKey, "*")) : undefined;
+  const legacyAuthEpoch = legacyAuth?.kind === "auth_broken" ? legacyAuth.epoch : 0;
   return (
     effectiveMarkEpoch(marks.get(markKey(identityKey, scope)), nowMs) +
     effectiveMarkEpoch(marks.get(markKey(identityKey, SCOPE_AUTH)), nowMs) +
+    legacyAuthEpoch +
     effectiveMarkEpoch(marks.get(markKey(identityKey, SCOPE_CIRCUIT)), nowMs) +
     effectiveMarkEpoch(marks.get(markKey(identityKey, SCOPE_CRASH)), nowMs)
   );
@@ -662,8 +665,8 @@ const makePoolHealthTracker = Effect.gen(function* () {
           scope: input.scope,
           state: "closed",
           kind: "quota_hard",
-          markedAtMs: nowMs,
-          untilMs: fallbackUntil,
+          markedAtMs: alreadyClosedQuota ? prev.markedAtMs : nowMs,
+          untilMs: alreadyClosedQuota ? Math.max(prev.untilMs ?? 0, fallbackUntil) : fallbackUntil,
           strikes,
           epoch: effectiveMarkEpoch(prev, nowMs),
           lastProbeStartedAtMs: prev?.lastProbeStartedAtMs ?? null,
@@ -929,13 +932,19 @@ const makePoolHealthTracker = Effect.gen(function* () {
         if (prev.state === "open" && prev.strikes === 0) {
           return [null, current] as const;
         }
+        const expiredOrStale =
+          (prev.untilMs !== null && nowMs >= prev.untilMs) ||
+          (prev.kind === "throttle" && nowMs - prev.markedAtMs > THROTTLE_STRIKE_WINDOW_MS);
         if (allClearBelow90) {
           const nextRecord: PoolHealthMarkRecord = {
             ...prev,
             state: "open",
             untilMs: null,
             strikes: 0,
-            epoch: prev.state === "closed" ? prev.epoch + 1 : prev.epoch,
+            epoch:
+              prev.state === "closed"
+                ? Math.max(prev.epoch + 1, effectiveMarkEpoch(prev, nowMs))
+                : prev.epoch,
             lastProbeStartedAtMs: probeStartedAtMs,
             updatedAtMs: nowMs,
           };
@@ -943,7 +952,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
           next.set(key, nextRecord);
           return [nextRecord, next] as const;
         }
-        if (anyAtOrAbove98 || anyExhausted) {
+        if (!expiredOrStale && (anyAtOrAbove98 || anyExhausted)) {
           const nextRecord: PoolHealthMarkRecord = {
             ...prev,
             state: "closed",
@@ -953,6 +962,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
               latestNearExhaustedResetMs ??
               earliestActiveResetMs ??
               nowMs + QUOTA_SOFT_DURATION_MS,
+            epoch: effectiveMarkEpoch(prev, nowMs),
             lastProbeStartedAtMs: probeStartedAtMs,
             updatedAtMs: nowMs,
           };
@@ -1154,9 +1164,9 @@ const makePoolHealthTracker = Effect.gen(function* () {
         ) {
           return [{ updated: null, reopenedFromUnproven: false }, current] as const;
         }
-        // Once a real post-probe turn succeeds on a probe-reopened `quota_hard` mark, reset strikes.
+        // Once a real post-probe turn succeeds on an open `quota_hard` or `throttle` mark, reset strikes.
         if (prev.state === "open") {
-          if (prev.kind !== "quota_hard" || prev.strikes === 0) {
+          if ((prev.kind !== "quota_hard" && prev.kind !== "throttle") || prev.strikes === 0) {
             return [{ updated: null, reopenedFromUnproven: false }, current] as const;
           }
           const nextRecord: PoolHealthMarkRecord = {

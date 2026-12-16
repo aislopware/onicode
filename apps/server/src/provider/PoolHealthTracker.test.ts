@@ -746,16 +746,27 @@ describe("PoolHealthTracker", () => {
           resetAtMs: t0 + 15 * 60_000,
           nowMs: t0,
         });
-        // Parallel thread hitting the same closed quota_hard mark >2s later must NOT inflate strikes.
+        // Parallel thread hitting the same closed quota_hard mark >2s later without resetAtMs
+        // must NOT inflate strikes, shrink a longer deadline (45m -> 15m), or push markedAtMs forward.
+        const initialResetMs = t0 + 45 * 60_000;
+        yield* tracker.recordFailure({
+          identityKey: id,
+          scope: "gemini",
+          driver: AGY,
+          kind: "quota_hard",
+          resetAtMs: initialResetMs,
+          nowMs: t0 + 2_000,
+        });
         const parallelRefusal = yield* tracker.recordFailure({
           identityKey: id,
           scope: "gemini",
           driver: AGY,
           kind: "quota_hard",
-          resetAtMs: t0 + 15 * 60_000,
           nowMs: t0 + 5_000,
         });
         expect(parallelRefusal.mark.strikes).toBe(1);
+        expect(parallelRefusal.mark.untilMs).toBe(initialResetMs);
+        expect(parallelRefusal.mark.markedAtMs).toBe(t0);
 
         yield* tracker.recordUsageObservation({
           identityKey: id,
@@ -902,6 +913,43 @@ describe("PoolHealthTracker", () => {
         });
         expect(signaled).toBe(false);
         expect((yield* tracker.getMark(id, "gemini"))?.strikes).toBe(0);
+
+        // 7. A stale/expired Strike-1 throttle row must NOT escalate to quota_hard hours later at 98.5%,
+        //    and recordFirstOutput clears strikes on an open throttle mark.
+        const idThrottle = "account:antigravity:stale-throttle@gmail.com";
+        yield* tracker.recordFailure({
+          identityKey: idThrottle,
+          scope: "gemini",
+          driver: AGY,
+          kind: "throttle",
+          activeRuns: 2,
+          nowMs: t0,
+        });
+        const staleEscalated = yield* tracker.recordUsageObservation({
+          identityKey: idThrottle,
+          scope: "gemini",
+          probeStartedAtMs: t0 + 2 * 60 * 60_000,
+          windows: [
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 98.5,
+              resetsAt: DateTime.formatIso(DateTime.makeUnsafe(weeklyResetMs)),
+            },
+          ],
+          nowMs: t0 + 2 * 60 * 60_000 + 1_000,
+        });
+        expect(staleEscalated).toBe(false);
+        expect((yield* tracker.getMark(idThrottle, "gemini"))?.state).toBe("open");
+
+        yield* tracker.recordFirstOutput({
+          identityKey: idThrottle,
+          scope: "gemini",
+          runStartedAtMs: t0 + 2 * 60 * 60_000 + 2_000,
+          nowMs: t0 + 2 * 60 * 60_000 + 3_000,
+        });
+        expect((yield* tracker.getMark(idThrottle, "gemini"))?.strikes).toBe(0);
       }).pipe(Effect.provide(PoolHealthTrackerModule.layer)),
   );
 });

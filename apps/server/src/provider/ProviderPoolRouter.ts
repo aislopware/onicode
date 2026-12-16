@@ -1,6 +1,7 @@
 import {
   type ModelSelection,
   type ProjectId,
+  type ProviderConsumeResetCreditOutcome,
   ProviderDriverKind,
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
@@ -466,6 +467,13 @@ function binaryPathFromConfig(config: unknown): string {
     if (trimmed.length > 0) return trimmed;
   }
   return "claude";
+}
+
+/** Only actual credit redemptions clear live quota blocks (`noCredit` / `nothingToReset` stay blocked). */
+export function shouldClearQuotaMarksForResetCreditOutcome(
+  outcome: ProviderConsumeResetCreditOutcome,
+): boolean {
+  return outcome === "reset" || outcome === "alreadyRedeemed";
 }
 
 function scopesForProvider(provider: ServerProvider): ReadonlyArray<string> {

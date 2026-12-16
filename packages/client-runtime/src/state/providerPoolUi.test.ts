@@ -410,6 +410,48 @@ describe("providerPoolUi", () => {
     const weeklyStatus = resolveMemberHealthStatus(pool.members[2]!, NOW);
     expect(weeklyStatus.kind).toBe("exhausted_weekly");
     expect(weeklyStatus.resetsAtIso).toBe("2026-12-19T10:00:00.000Z");
+
+    // Non-exhausted 7d resetsAt (5d out) must NOT inflate a short live quota mark to exhausted_weekly.
+    const agShortMarkNonExhaustedWeekly = makeProvider({
+      instanceId: "antigravity-4",
+      auth: { status: "authenticated", type: "oauth-personal", email: "d@gmail.com" },
+      usageLimits: {
+        checkedAt: "2026-12-16T09:59:00.000Z",
+        windows: [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "5h",
+            usedPercent: 40,
+            resetsAt: "2026-12-16T11:00:00.000Z",
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 75,
+            resetsAt: "2026-12-21T10:00:00.000Z",
+          },
+        ],
+      },
+      poolHealth: [
+        {
+          scope: "gemini",
+          kind: "quota_soft" as const,
+          state: "closed" as const,
+          until: "2026-12-16T10:15:00.000Z",
+          strikes: 2,
+          epoch: 1,
+        },
+      ],
+    });
+    const shortPool = resolveEffectiveProviderPools({
+      settings: { ...DEFAULT_SERVER_SETTINGS, providerPools: {} },
+      providers: [agSoft, agShortMarkNonExhaustedWeekly],
+    })[0]!;
+    const shortStatus = resolveMemberHealthStatus(shortPool.members[1]!, NOW);
+    expect(shortStatus.kind).toBe("exhausted_short");
+    expect(shortStatus.resetsAtIso).toBe("2026-12-16T10:15:00.000Z");
   });
 
   it("retains newer settled optimistic ops when an earlier op's server broadcast arrives first", () => {

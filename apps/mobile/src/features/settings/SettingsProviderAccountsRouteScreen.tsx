@@ -691,11 +691,11 @@ function ProviderAccount({
               }).then((cleanup) => {
                 if (cleanup._tag === "Failure" && !isAtomCommandInterrupted(cleanup)) {
                   const failure = squashAtomCommandFailure(cleanup);
-                  setError(
+                  const detail =
                     failure instanceof Error
                       ? (errorDisplayMessage(failure, m) ?? failure.message)
-                      : gt`Provider deleted, but managed files remain.`,
-                  );
+                      : undefined;
+                  Dialog.alert(gt`Provider deleted, but managed files remain.`, detail);
                 }
               });
             });

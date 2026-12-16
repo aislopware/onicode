@@ -300,7 +300,7 @@ export function resolveMemberHealthStatus(
 
   if (isExhausted) {
     const markMs = primaryMark?.until ? Date.parse(primaryMark.until) : NaN;
-    const headroomResetIso = headroom.unblocksAt ?? headroom.resetsAt;
+    const headroomResetIso = headroom.exhausted ? (headroom.unblocksAt ?? headroom.resetsAt) : null;
     const headroomMs = headroomResetIso ? Date.parse(headroomResetIso) : NaN;
     const validMarkMs = Number.isFinite(markMs) && markMs > nowMs ? markMs : null;
     const validHeadroomMs = Number.isFinite(headroomMs) && headroomMs > nowMs ? headroomMs : null;
