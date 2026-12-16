@@ -10074,3 +10074,4 @@ d823d327ae	take	perf(server): fast-path ASCII literal and extension rules in Ign
 2d321e985d	take	perf(server): stop mapping workspace search results after the first extra match (#57023)
 8096a09b2b	take	preserve Cold Payloads options/table guard and migrated-thread legacy prune parity in offline compaction
 c0508c8fc3	take	preserve combining-mark apostrophe lookbehind alongside ShellCheck pattern
+c334674bf9	take	perf(web): collect diff tree directories only once (#57027)
