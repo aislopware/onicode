@@ -10245,3 +10245,4 @@ f39f7ee90f	take	test(web): Shift+Space Markdown paging test no longer needs to l
 7739dae9ae	take	kept Onicode linkLabelDepth, paragraphAround, and autolinksBareWithFollowing
 47bf4984d8	take	kept Onicode projectIconFallbacks and omitted removed hostedPairing import
 0d1192c443	take	fix(shared): preview Godot attachments as text on Linux (#57095)
+05f5f232e6	take	resolved Sidebar.tsx import cleanly
