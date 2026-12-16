@@ -10543,3 +10543,4 @@ d090ef318b	take	omitted removed client-runtime work-log/threadFeed.ts; preserved
 adc1c95697	take	perf(shared): replay only rows with standalone carriage returns (#57839)
 bd709b3f55	take	fix(server): local MCP sign-in links opened on another computer say where to open them (#57756)
 316d2966ea	skip	apps/mobile-nitro removed; classic RN use-thread-composer-state.ts already snapshots edit.runId/messageId before upload
+751f9ef2b4	take	fix(web): tool-call diffs rebuilt from file contents show created and deleted files as such (#57850)
