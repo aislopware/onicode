@@ -10383,3 +10383,4 @@ d7689aad05	take	perf(server): partition recovery projection rows once by section
 d38f7ac52a	take	clean port (generated ACP/Codex protocol docstrings mention telemetry)
 a2f2761bed	take	placed status tests in split GitVcsDriverCore.statusAndWorktrees.test.ts
 2c2a6b2e84	take	fix(shared): search highlights matches in titles with decomposed kana (#57446)
+ad5eacafd5	take	preserved CPU_SAMPLE_MAX_AGE_MS=60s + LOAD_AVERAGE_MS/VOLUME_REFRESH_MS
