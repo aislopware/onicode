@@ -12739,6 +12739,11 @@
     ["environment"],
     ". Se conserva el historial de los hilos."
   ],
+  "e6899affe854a0ef": [
+    "Su configuración guardada se quitará en ",
+    ["environment"],
+    ". Se conserva el historial de los hilos."
+  ],
   "dee7577532a78229": "Cambiar de cuenta",
   "06d3ece653f15dc6": "Documentación",
   "76a590ec14e574b9": "No se pudo abrir la documentación del proveedor.",

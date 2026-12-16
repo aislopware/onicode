@@ -14,6 +14,7 @@ import {
   resolveEffectiveProviderPools,
   stableTieBreakHash,
 } from "@onicode/shared/providerPools";
+import { isUsageWindowExhaustedPercent } from "@onicode/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -348,7 +349,7 @@ export const layer = Layer.effectDiscard(
             const checkedMs = Date.parse(limits.checkedAt);
             const exhaustedWindows = limits.windows.filter(
               (w) =>
-                w.usedPercent >= 100 &&
+                isUsageWindowExhaustedPercent(w.usedPercent) &&
                 w.id !== "monthly_spend" &&
                 w.resetsAt !== undefined &&
                 Number.isFinite(Date.parse(w.resetsAt)) &&

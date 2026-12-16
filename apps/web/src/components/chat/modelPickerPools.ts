@@ -7,6 +7,7 @@ import type {
   ThreadAccountRouting,
 } from "@onicode/contracts";
 import {
+  derivePoolHealthViewFromProvider,
   isProviderEligibleForAutoPool,
   poolMeterScopeForModel,
   providerHeadroom,
@@ -306,16 +307,11 @@ export function accountStripHeadroom(input: {
     input.entry.snapshot,
     input.model,
   );
-  const marks = input.entry.snapshot.poolHealth ?? [];
-  const closedRefusal = marks.some(
-    (mark) =>
-      mark.state === "closed" &&
-      (mark.kind === "auth_broken" ||
-        ((mark.kind === "quota_hard" || mark.kind === "quota_soft") &&
-          (mark.until === undefined || Date.parse(mark.until) > input.nowMs) &&
-          (mark.scope === "*" || expectedScope === null || mark.scope === expectedScope))),
-  );
-  if (closedRefusal) {
+  const health = derivePoolHealthViewFromProvider(input.entry.snapshot, expectedScope, input.nowMs);
+  if (
+    health?.state === "closed" &&
+    (health.authBroken || health.kind === "quota_hard" || health.kind === "quota_soft")
+  ) {
     return { percent: 0, exhausted: true, stale: false };
   }
   const snapshot = providerHeadroom(input.entry.snapshot, input.nowMs, input.model);

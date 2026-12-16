@@ -361,7 +361,22 @@ export function buildFailoverContinuationPrompt(input: {
     `The previous account (${input.failedInstanceId}) stopped mid-turn (${input.reason}). Continue the task seamlessly on this account without repeating completed work or external side effects.`,
   ];
   if (userMessage && userMessage.text.trim().length > 0) {
-    lines.push("", `Interrupted request: ${compactLedgerLabel(userMessage.text, 400)}`);
+    // Unwrap prior failover continuation headers on multi-hop failovers so the original request
+    // stays readable instead of nesting "Interrupted request: The previous account (...) ...".
+    let requestText = userMessage.text.trim();
+    while (requestText.startsWith("The previous account (")) {
+      const marker = "\n\nInterrupted request: ";
+      const idx = requestText.indexOf(marker);
+      if (idx === -1) break;
+      const remainder = requestText.slice(idx + marker.length);
+      const nextSection = remainder.search(
+        /\n(?:Workspace: |\nInterrupted run side-effect|\nLatest plan\/checklist|\nLast partial output)/u,
+      );
+      requestText = (nextSection === -1 ? remainder : remainder.slice(0, nextSection)).trim();
+    }
+    if (requestText.length > 0) {
+      lines.push("", `Interrupted request: ${compactLedgerLabel(requestText, 400)}`);
+    }
   }
   if (input.worktreePath) {
     lines.push(`Workspace: ${input.worktreePath}`);

@@ -12774,6 +12774,11 @@
     ["environment"],
     " s’arrêteront. L’historique des fils est conservé."
   ],
+  "e6899affe854a0ef": [
+    "Ses paramètres enregistrés seront supprimés sur ",
+    ["environment"],
+    ". L’historique des fils est conservé."
+  ],
   "dee7577532a78229": "Changer de compte",
   "06d3ece653f15dc6": "Documentation",
   "76a590ec14e574b9": "Impossible d’ouvrir la documentation du fournisseur.",

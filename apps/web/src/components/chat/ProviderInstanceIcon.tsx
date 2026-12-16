@@ -138,8 +138,9 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   const initialsTab =
     !isCustomEndpoint && props.showBadge && badgeContent === "initials" ? (
       <span
+        data-slot="provider-instance-badge"
         className={cn(
-          "pointer-events-none absolute z-30 flex shrink-0 items-center justify-center font-bold leading-none tracking-wide",
+          "pointer-events-none absolute z-30 flex shrink-0 items-center justify-center whitespace-nowrap wrap-normal font-bold leading-none tracking-wide",
           accentColor
             ? "bg-(--provider-accent) text-(--provider-accent-foreground)"
             : "text-foreground",
@@ -184,7 +185,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
         // The tile is a size container: below ~18px it keeps one letter and drops the mark.
         <span
           className={cn(
-            "@container relative flex size-5 shrink-0 items-center justify-center rounded-md border bg-card text-4xs font-semibold leading-none text-foreground",
+            "@container relative flex size-5 shrink-0 items-center justify-center whitespace-nowrap wrap-normal rounded-md border bg-card text-4xs font-semibold leading-none text-foreground",
             iconClassName,
           )}
           aria-hidden
@@ -212,7 +213,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       ) : (
         <span
           className={cn(
-            "inline-flex items-center justify-center text-3xs font-semibold leading-none",
+            "inline-flex items-center justify-center whitespace-nowrap wrap-normal text-3xs font-semibold leading-none",
             iconClassName,
           )}
         >

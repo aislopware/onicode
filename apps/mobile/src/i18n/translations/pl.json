@@ -14000,6 +14000,11 @@
     ["environment"],
     " zatrzymają się. Historia wątków jest zachowana."
   ],
+  "e6899affe854a0ef": [
+    "Zapisane ustawienia zostaną usunięte na ",
+    ["environment"],
+    ". Historia wątków jest zachowana."
+  ],
   "dee7577532a78229": "Zmień konto",
   "06d3ece653f15dc6": "Dokumentacja",
   "76a590ec14e574b9": "Nie udało się otworzyć dokumentacji dostawcy.",

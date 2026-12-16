@@ -17,6 +17,7 @@ import {
   type ResolvedProviderPool,
   type ResolvedProviderPoolMember,
 } from "@onicode/shared/providerPools";
+import { isUsageWindowExhaustedPercent } from "@onicode/shared/usageLimits";
 
 export interface PendingPoolMutation {
   readonly clientOpId: string;
@@ -134,6 +135,7 @@ function windowRemaining(window: ServerProviderUsageWindow, nowMs: number): numb
       return 100;
     }
   }
+  if (isUsageWindowExhaustedPercent(window.usedPercent)) return 0;
   return clampPercent(100 - window.usedPercent);
 }
 
@@ -300,7 +302,8 @@ export function resolveMemberHealthStatus(
 
   if (isExhausted) {
     const markMs = primaryMark?.until ? Date.parse(primaryMark.until) : NaN;
-    const headroomMs = headroom.resetsAt ? Date.parse(headroom.resetsAt) : NaN;
+    const headroomResetIso = headroom.unblocksAt ?? headroom.resetsAt;
+    const headroomMs = headroomResetIso ? Date.parse(headroomResetIso) : NaN;
     let resetsAtMs: number | null = null;
     let resetsAtIso: string | null = null;
     if (Number.isFinite(markMs) && markMs > nowMs) {
@@ -308,7 +311,7 @@ export function resolveMemberHealthStatus(
       resetsAtIso = primaryMark?.until ?? null;
     } else if (Number.isFinite(headroomMs) && headroomMs > nowMs) {
       resetsAtMs = headroomMs;
-      resetsAtIso = headroom.resetsAt;
+      resetsAtIso = headroomResetIso;
     }
     const deltaMs = resetsAtMs !== null ? resetsAtMs - nowMs : null;
     const isWeekly = deltaMs !== null && deltaMs > TWENTY_FOUR_HOURS_MS;

@@ -14,6 +14,9 @@ const SERVER_5XX_PATTERN =
   /\b(?:500|502|503|504|529|overloaded|service\s+unavailable|bad\s+gateway|internal\s+server\s+error|capacity|temporarily\s+unavailable)\b/iu;
 const SPAWN_CRASH_PATTERN =
   /\b(?:enoent|spawn|process\s+exited|exited\s+unexpectedly|segfault|sigkill|sigterm|crash)\b/iu;
+const HARD_QUOTA_PATTERN =
+  /\b(?:usagelimitexceeded|quota_exhausted|insufficient_quota|quota\s+(?:reached|exceeded|exhausted)|usage\s+limit|plan\s+limit|weekly\s+(?:usage\s+)?limit|session\s+limit|credit(?:s)?\s+(?:exhausted|depleted)|out\s+of\s+(?:quota|credits|tokens)|billing\s+limit)\b/iu;
+const TRANSIENT_RATE_LIMIT_PATTERN = /\b(?:too\s+many\s+requests|rate[_\s-]?limit)\b/iu;
 
 /**
  * Classifies an OrchestrationV2 root provider failure into a `PoolHealthTracker` signal.
@@ -32,13 +35,16 @@ export function classifyPoolFailureSignal(
   if (failure == null) return null;
   if (failure.class === "validation_error") return null;
 
+  const combined = `${failure.code ?? ""} ${failure.message ?? ""}`;
+
   if (failure.class === "usage_limit") {
     if (failure.limitKind === "quota") return "quota_hard";
     if (failure.limitKind === "throttle") return "throttle";
+    if (HARD_QUOTA_PATTERN.test(combined) && !TRANSIENT_RATE_LIMIT_PATTERN.test(combined)) {
+      return "quota_hard";
+    }
     return "unknown_limit";
   }
-
-  const combined = `${failure.code ?? ""} ${failure.message ?? ""}`;
 
   // User-denied tool permission aborts MUST NEVER be treated as broken login credentials.
   if (

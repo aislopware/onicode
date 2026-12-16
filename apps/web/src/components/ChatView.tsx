@@ -12,10 +12,7 @@ import { resolveNewThreadModelSelection } from "@onicode/shared/usageLimits";
 import {
   earliestPoolResetAt,
   findPoolForInstance,
-  isProviderEligibleForAutoPool,
-  poolMeterScopeForModel,
-  providerHeadroom,
-  providerSupportsModel,
+  resolveBurnFirstSnapBackSuggestion,
   resolveEffectiveProviderPools,
   resolveLimitRecoveryPoolSuggestion,
 } from "@onicode/shared/providerPools";
@@ -3367,58 +3364,46 @@ export default function ChatView(props: ChatViewProps) {
         serverRuntime === null ||
         limitRecoveryRun !== null ||
         activeThreadShell.accountRouting?.mode !== "auto" ||
-        activeThreadPool === undefined ||
-        activeThreadPool.snapBackMode !== "next_turn"
+        activeThreadPool === undefined
+      ) {
+        return [];
+      }
+      const pendingSelection = composerModelSelectionApplies
+        ? composerSelectedModelSelection
+        : null;
+      if (
+        pendingSelection !== null &&
+        !activeThreadPool.members.some(
+          (member) => member.instanceId === pendingSelection.instanceId,
+        )
       ) {
         return [];
       }
       const currentInstanceId =
         serverRuntime.providerInstanceId ?? activeThreadShell.modelSelection.instanceId;
-      const currentMember = activeThreadPool.members.find(
-        (member) => member.instanceId === currentInstanceId,
-      );
-      if (!currentMember || currentMember.tier === "burn_first") return [];
-      const modelSlug = activeThreadShell.modelSelection.model;
-      const recoveredBurnFirst = activeThreadPool.members.find((member) => {
-        if (member.tier !== "burn_first") return false;
-        if (!isProviderEligibleForAutoPool(member.provider)) return false;
-        if (!providerSupportsModel(member.provider, modelSlug)) return false;
-        const expectedScope = poolMeterScopeForModel(
-          member.provider.driver,
-          member.provider,
-          modelSlug,
-        );
-        const marks = member.provider.poolHealth ?? [];
-        if (
-          marks.some(
-            (mark) =>
-              mark.state === "closed" &&
-              (mark.kind === "auth_broken" ||
-                ((mark.until === undefined || Date.parse(mark.until) > nowMinuteMs) &&
-                  (mark.scope === "*" || expectedScope === null || mark.scope === expectedScope))),
-          )
-        ) {
-          return false;
-        }
-        return !providerHeadroom(member.provider, nowMinuteMs, modelSlug).exhausted;
+      const modelSlug = pendingSelection?.model ?? activeThreadShell.modelSelection.model;
+      const suggestion = resolveBurnFirstSnapBackSuggestion({
+        pool: activeThreadPool,
+        currentInstanceId,
+        model: modelSlug,
+        nowMs: nowMinuteMs,
       });
-      if (!recoveredBurnFirst) return [];
-      if (composerSelectedModelSelection?.instanceId === recoveredBurnFirst.instanceId) {
+      if (suggestion === null) return [];
+      if (pendingSelection?.instanceId === suggestion.targetMember.instanceId) {
         return [];
       }
-      const snapBackKey = `${activeThreadShell.id}:${recoveredBurnFirst.instanceId}:${currentInstanceId}`;
+      const snapBackKey = `${activeThreadShell.id}:${suggestion.targetMember.instanceId}:${currentInstanceId}`;
       if (dismissedSnapBackKey === snapBackKey) return [];
-      const headroom = providerHeadroom(recoveredBurnFirst.provider, nowMinuteMs, modelSlug);
       return [
         burnFirstSnapBackBannerItem(
           {
             id: snapBackKey,
-            targetName: resolveProviderInstanceDisplayName(recoveredBurnFirst.provider),
-            currentName: resolveProviderInstanceDisplayName(currentMember.provider),
-            headroomPercent: headroom.headroomPercent,
+            targetName: resolveProviderInstanceDisplayName(suggestion.targetMember.provider),
+            currentName: resolveProviderInstanceDisplayName(suggestion.currentMember.provider),
+            headroomPercent: suggestion.headroomPercent,
             onSwitch: () => {
               setDismissedSnapBackKey(snapBackKey);
-              onProviderModelSelectStable(recoveredBurnFirst.instanceId, modelSlug, {
+              onProviderModelSelectStable(suggestion.targetMember.instanceId, modelSlug, {
                 accountRouting: { mode: "auto", poolId: activeThreadPool.poolId },
               });
             },

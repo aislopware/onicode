@@ -26,7 +26,7 @@ import {
   TrimmedNonEmptyString,
 } from "@onicode/contracts";
 
-import { exhaustedUsageWindow } from "./usageLimits.ts";
+import { exhaustedUsageWindow, isUsageWindowExhaustedPercent } from "./usageLimits.ts";
 
 export const IMPLICIT_CLAUDE_MANAGED_POOL_ID = ProviderPoolId.make("claude-managed");
 export const IMPLICIT_CLAUDE_PERSONAL_POOL_ID = ProviderPoolId.make("claude-accounts");
@@ -337,7 +337,7 @@ function relevantWindowsForModel(
 ): ReadonlyArray<ServerProviderUsageWindow> {
   const windows = provider.usageLimits?.windows ?? [];
   if (windows.length === 0) return [];
-  const planWindowsExist =
+  const claudePlanWindowsExist =
     provider.driver === "claudeAgent" &&
     windows.some(
       (window) =>
@@ -347,11 +347,16 @@ function relevantWindowsForModel(
         window.kind === "session" ||
         window.kind === "weekly",
     );
-  const filteredMonthly = planWindowsExist
+  const codexPlanWindowsExist =
+    provider.driver === "codex" &&
+    windows.some((window) => window.id === "primary" || window.id === "secondary");
+  const filteredPlan = claudePlanWindowsExist
     ? windows.filter((window) => window.id !== "monthly_spend")
-    : windows;
-  if (model === undefined) return filteredMonthly;
-  const scoped = filteredMonthly.filter(
+    : codexPlanWindowsExist
+      ? windows.filter((window) => window.id !== "individual")
+      : windows;
+  if (model === undefined) return filteredPlan;
+  const scoped = filteredPlan.filter(
     (window) =>
       (window.modelIds === undefined || window.modelIds.includes(model)) &&
       (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? "")),
@@ -360,14 +365,30 @@ function relevantWindowsForModel(
     const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
     const family = slug.match(/^(gemini|claude|gpt)-/u)?.[1];
     if (family !== undefined) {
-      const familyWindows = scoped.filter((window) => {
+      return scoped.filter((window) => {
         const pool = window.id.match(/^(gemini|3p)-/u)?.[1];
         return pool === undefined || (pool === "gemini") === (family === "gemini");
       });
-      if (familyWindows.length > 0) return familyWindows;
     }
   }
-  return scoped.length > 0 ? scoped : filteredMonthly;
+  if (provider.driver === "opencode") {
+    return scoped.filter(
+      (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
+    );
+  }
+  if (provider.driver === "cursor") {
+    const api = scoped.find((window) => window.id === "apiPercentUsed");
+    const auto = scoped.find((window) => window.id === "autoPercentUsed");
+    if (/^(auto|default|grok|composer)/u.test(model)) {
+      if (auto && api) {
+        return auto.usedPercent <= api.usedPercent ? [auto] : [api];
+      }
+      if (auto || api) return [auto ?? api!];
+    } else if (api) {
+      return [api];
+    }
+  }
+  return scoped;
 }
 
 function windowDurationMs(window: ServerProviderUsageWindow): number {
@@ -486,7 +507,12 @@ export function providerHeadroom(
         }
       }
     }
-    if (!expired && rawUsed >= 100 && window.resetsAt && Number.isFinite(resetMs)) {
+    if (
+      !expired &&
+      isUsageWindowExhaustedPercent(rawUsed) &&
+      window.resetsAt &&
+      Number.isFinite(resetMs)
+    ) {
       if (resetMs > latestExhaustedResetMs) {
         latestExhaustedResetMs = resetMs;
         latestExhaustedReset = window.resetsAt;
@@ -496,7 +522,9 @@ export function providerHeadroom(
 
   const exhausted = exhaustedWin !== undefined;
   return {
-    headroomPercent: Math.max(0, Math.min(100, Math.round((100 - bindingUsed) * 10) / 10)),
+    headroomPercent: exhausted
+      ? 0
+      : Math.max(0, Math.min(100, Math.round((100 - bindingUsed) * 10) / 10)),
     usedPercent: Math.round(bindingUsed * 10) / 10,
     exhausted,
     resetsAt: exhaustedWin?.resetsAt ?? bindingReset,
@@ -577,6 +605,7 @@ export function resolveEffectiveProviderPools(input: {
       const sameDriverMatches = input.providers.filter(
         (candidate) =>
           candidate.driver === driver &&
+          candidate.enabled &&
           projectAllows(candidate.instanceId) &&
           providerIdentityMeta.get(candidate.instanceId)?.identityHash ===
             memberConfig.identityHash,
@@ -593,7 +622,9 @@ export function resolveEffectiveProviderPools(input: {
     // 2. Fallback to `instanceId` only when `identityHash` is unset (legacy) or unresolved;
     // never admit a different verified account into another account's synced slot.
     const byInstance = byId.get(memberConfig.instanceId);
-    if (byInstance === undefined || byInstance.driver !== driver) return undefined;
+    if (byInstance === undefined || byInstance.driver !== driver || !byInstance.enabled) {
+      return undefined;
+    }
     if (!projectAllows(byInstance.instanceId)) return undefined;
     const meta = providerIdentityMeta.get(byInstance.instanceId);
     if (memberConfig.identityHash) {
@@ -940,6 +971,101 @@ function evaluateBalancedBarrier(input: {
   };
 }
 
+function parseMarkUntilMs(until: string | undefined): number | null {
+  if (until === undefined) return null;
+  const parsed = Date.parse(until);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function isProjectedClosedMarkActive(mark: ProviderPoolHealthMarkSummary, nowMs: number): boolean {
+  if (mark.state !== "closed") return false;
+  if (mark.kind === "auth_broken" || mark.until === undefined) return true;
+  const untilMs = parseMarkUntilMs(mark.until);
+  return untilMs === null || untilMs > nowMs;
+}
+
+/**
+ * Projects `ServerProvider.poolHealth` summaries into a `PoolHealthMemberView` matching
+ * `PoolHealthTracker.getHealthViewForScope` so client-side routing, recovery, and banners
+ * stay consistent with server health state (including `*:auth`, `*:circuit`, `*:crash`,
+ * scoped quota marks, and `unproven` canary states).
+ */
+export function derivePoolHealthViewFromProvider(
+  provider: ServerProvider,
+  scope: string | null,
+  nowMs: number,
+): PoolHealthMemberView | undefined {
+  const marks = provider.poolHealth;
+  if (!marks || marks.length === 0) return undefined;
+
+  const authMark = marks.find((mark) => mark.kind === "auth_broken" && mark.state === "closed");
+  const activeCrash = marks.find(
+    (mark) => mark.kind === "spawn_crash" && isProjectedClosedMarkActive(mark, nowMs),
+  );
+  const activeCircuit = marks.find(
+    (mark) => mark.kind === "circuit_open" && isProjectedClosedMarkActive(mark, nowMs),
+  );
+
+  const scopedMarks = marks.filter(
+    (mark) =>
+      mark.kind !== "auth_broken" &&
+      mark.kind !== "spawn_crash" &&
+      mark.kind !== "circuit_open" &&
+      !mark.scope.startsWith("*:") &&
+      (scope === null || mark.scope === "*" || mark.scope === scope),
+  );
+  const activeScopedClosed = scopedMarks.find((mark) => isProjectedClosedMarkActive(mark, nowMs));
+  const activeScopedUnproven = scopedMarks.find((mark) => mark.state === "unproven");
+
+  const authBroken = authMark !== undefined;
+  const circuitOpen = activeCrash !== undefined || activeCircuit !== undefined;
+  const epoch =
+    activeScopedClosed?.epoch ??
+    activeScopedUnproven?.epoch ??
+    authMark?.epoch ??
+    activeCrash?.epoch ??
+    activeCircuit?.epoch ??
+    0;
+
+  if (authBroken) {
+    return {
+      state: "closed",
+      kind: "auth_broken",
+      untilMs: null,
+      epoch,
+      authBroken: true,
+    };
+  }
+  if (circuitOpen) {
+    const dominant = activeCrash ?? activeCircuit!;
+    return {
+      state: "closed",
+      kind: dominant.kind,
+      untilMs: parseMarkUntilMs(dominant.until),
+      epoch,
+      circuitOpen: true,
+    };
+  }
+  if (activeScopedClosed !== undefined) {
+    return {
+      state: "closed",
+      kind: activeScopedClosed.kind,
+      untilMs: parseMarkUntilMs(activeScopedClosed.until),
+      epoch: activeScopedClosed.epoch,
+    };
+  }
+  if (activeScopedUnproven !== undefined) {
+    return {
+      state: "unproven",
+      kind: activeScopedUnproven.kind,
+      untilMs: parseMarkUntilMs(activeScopedUnproven.until),
+      epoch: activeScopedUnproven.epoch,
+      ...(activeScopedUnproven.canaryInFlight ? { canaryInFlight: true } : {}),
+    };
+  }
+  return undefined;
+}
+
 export function rankPoolMembers(input: {
   readonly pool: ResolvedProviderPool;
   readonly model?: string | undefined;
@@ -1017,7 +1143,11 @@ export function rankPoolMembers(input: {
       continue;
     }
 
-    const health = input.healthByIdentity?.get(member.identityKey);
+    const scope = poolMeterScopeForModel(pool.driver, member.provider, model);
+    const health =
+      input.healthByIdentity !== undefined
+        ? input.healthByIdentity.get(member.identityKey)
+        : derivePoolHealthViewFromProvider(member.provider, scope, nowMs);
     if (health !== undefined) {
       if (health.authBroken || health.circuitOpen) continue;
       if (model !== undefined && health.unavailableModels?.has(model)) continue;
@@ -1244,6 +1374,21 @@ export function evaluateVoluntaryThreadMove(input: {
     };
   }
 
+  // Never voluntarily migrate a healthy thread (or suggest a banner) onto an unproven canary or
+  // an account with 0% displayed headroom.
+  if (
+    input.bestCandidate.isCanary ||
+    input.bestCandidate.headroom.exhausted ||
+    (input.bestCandidate.headroom.headroomPercent !== null &&
+      Math.round(input.bestCandidate.headroom.headroomPercent) <= 0)
+  ) {
+    return {
+      shouldMove: false,
+      reasonCode: "warm_cache_kept",
+      suggestBanner: false,
+    };
+  }
+
   // Target is a recovered Burn First account while thread currently sits on Balanced/Reserve.
   const targetIsBurnFirst = input.bestCandidate.tierClass === 0;
   const currentIsBurnFirst = input.currentCandidate.tierClass === 0;
@@ -1362,7 +1507,11 @@ export function earliestPoolResetAt(input: {
     if (enforceZoneFilter && memberZone !== undefined && memberZone !== input.preferredEgressZone) {
       continue;
     }
-    const health = input.healthByIdentity?.get(member.identityKey);
+    const scope = poolMeterScopeForModel(input.pool.driver, member.provider, input.model);
+    const health =
+      input.healthByIdentity !== undefined
+        ? input.healthByIdentity.get(member.identityKey)
+        : derivePoolHealthViewFromProvider(member.provider, scope, input.nowMs);
     if (health?.authBroken) continue;
     const headroom = providerHeadroom(member.provider, input.nowMs, input.model);
     const candidates: Array<number> = [];
@@ -1394,6 +1543,60 @@ export function earliestPoolResetAt(input: {
   return earliest === null
     ? null
     : { resetsAt: earliest.resetsAt, instanceId: earliest.instanceId };
+}
+
+export interface BurnFirstSnapBackSuggestion {
+  readonly targetMember: ResolvedProviderPoolMember;
+  readonly currentMember: ResolvedProviderPoolMember;
+  readonly headroomPercent: number | null;
+  readonly stale: boolean;
+}
+
+/**
+ * Recommends switching an Auto thread back to a recovered Burn First account only when the
+ * target is genuinely open (never `unproven`/closed), non-exhausted with non-zero displayed
+ * headroom, and eligible under the same ranking rules used by `rankPoolMembers`.
+ */
+export function resolveBurnFirstSnapBackSuggestion(input: {
+  readonly pool: ResolvedProviderPool;
+  readonly currentInstanceId: ProviderInstanceId;
+  readonly model?: string | undefined;
+  readonly nowMs: number;
+  readonly healthByIdentity?: ReadonlyMap<string, PoolHealthMemberView> | undefined;
+}): BurnFirstSnapBackSuggestion | null {
+  if (input.pool.snapBackMode !== "next_turn") return null;
+  const currentMember = input.pool.members.find(
+    (member) => member.instanceId === input.currentInstanceId,
+  );
+  if (!currentMember || currentMember.tier === "burn_first") return null;
+
+  const ranked = rankPoolMembers({
+    pool: input.pool,
+    model: input.model,
+    nowMs: input.nowMs,
+    currentInstanceId: input.currentInstanceId,
+    preferredEgressZone: currentMember.provider.managedPool?.egressZone,
+    purpose: "next_turn",
+    healthByIdentity: input.healthByIdentity,
+  });
+
+  const recovered = ranked.find(
+    (candidate) =>
+      candidate.tierClass === 0 &&
+      candidate.member.instanceId !== input.currentInstanceId &&
+      !candidate.isCanary &&
+      !candidate.headroom.exhausted &&
+      (candidate.headroom.headroomPercent === null ||
+        Math.round(candidate.headroom.headroomPercent) > 0),
+  );
+  if (recovered === undefined) return null;
+
+  return {
+    targetMember: recovered.member,
+    currentMember,
+    headroomPercent: recovered.headroom.stale ? null : recovered.headroom.headroomPercent,
+    stale: recovered.headroom.stale,
+  };
 }
 
 export interface LimitRecoveryPoolSuggestion {

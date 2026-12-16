@@ -8,6 +8,7 @@ import {
   TrimmedNonEmptyString,
 } from "@onicode/contracts";
 import type { PoolHealthMemberView } from "@onicode/shared/providerPools";
+import { isUsageWindowExhaustedPercent } from "@onicode/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -692,7 +693,7 @@ const makePoolHealthTracker = Effect.gen(function* () {
           (prev.kind === "throttle" || prev.kind === "quota_soft") &&
           nowMs - prev.markedAtMs <= THROTTLE_STRIKE_WINDOW_MS;
         const strikes = burstCoalesced ? prev.strikes : inWindow ? prev.strikes + 1 : 1;
-        const shouldEscalate = strikes >= 2 && activeRuns <= 1;
+        const shouldEscalate = (strikes >= 2 && activeRuns <= 1) || strikes >= 3;
         const nextRecord: PoolHealthMarkRecord = {
           identityKey: input.identityKey,
           scope: input.scope,
@@ -756,22 +757,32 @@ const makePoolHealthTracker = Effect.gen(function* () {
     const nowMs = providedNow ?? (yield* Clock.currentTimeMillis);
     const key = markKey(identityKey, scope);
 
-    // Compute binding used% and shortest-horizon active reset from the fresh reading.
-    // Using the MINIMUM active reset prevents a 7-day resetsAt from falsely rolling over a 5h block!
-    let maxUsed = 0;
+    // Compute binding used%, shortest-horizon active reset, and latest exhausted reset from the
+    // fresh reading. Using the MINIMUM active reset for rollover prevents a 7d resetsAt from
+    // falsely clearing a 5h block, while using the LATEST exhausted reset ensures a 99.x% weekly
+    // cap isn't masked by a shorter non-exhausted 5h reset.
     let allClearBelow90 = windows.length > 0;
     let anyAtOrAbove98 = false;
+    let anyExhausted = false;
     let earliestActiveResetMs: number | null = null;
+    let latestExhaustedResetMs: number | null = null;
     for (const window of windows) {
       const resetMs = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
       const expired = Number.isFinite(resetMs) && resetMs <= nowMs;
       const used = expired ? 0 : window.usedPercent;
-      if (used > maxUsed) maxUsed = used;
+      const windowExhausted = isUsageWindowExhaustedPercent(used);
       if (used > REFUTATION_CLEAN_USED_PCT) allClearBelow90 = false;
       if (used >= REFUTATION_EXHAUSTED_USED_PCT) anyAtOrAbove98 = true;
+      if (windowExhausted) anyExhausted = true;
       if (!expired && Number.isFinite(resetMs)) {
         if (earliestActiveResetMs === null || resetMs < earliestActiveResetMs) {
           earliestActiveResetMs = resetMs;
+        }
+        if (
+          (used >= REFUTATION_EXHAUSTED_USED_PCT || windowExhausted) &&
+          (latestExhaustedResetMs === null || resetMs > latestExhaustedResetMs)
+        ) {
+          latestExhaustedResetMs = resetMs;
         }
       }
     }
@@ -820,17 +831,38 @@ const makePoolHealthTracker = Effect.gen(function* () {
       }
 
       if (prev.kind === "quota_hard") {
-        // Confirmed quota refusal is cleared ONLY when:
-        // - state is `unproven` and a fresher probe shows all windows < 100%, OR
-        // - a fresher probe proves the shortest active window rolled past `prev.untilMs` (or
-        //   `nowMs >= prev.untilMs`) AND all windows are < 100% (never letting a 7d reset clear a 5h block!).
-        const rolledOver =
+        // If a fresh post-refusal probe confirms a window is still exhausted with a future reset
+        // (e.g. a 99.8% weekly cap behind a shorter 5h/fallback deadline), keep or re-close the
+        // mark until the latest exhausted reset instead of wasting a canary or clearing early.
+        if (
+          anyExhausted &&
+          latestExhaustedResetMs !== null &&
+          latestExhaustedResetMs > nowMs &&
+          (prev.state === "unproven" ||
+            prev.untilMs === null ||
+            latestExhaustedResetMs > prev.untilMs)
+        ) {
+          const nextRecord: PoolHealthMarkRecord = {
+            ...prev,
+            state: "closed",
+            untilMs: Math.max(prev.untilMs ?? 0, latestExhaustedResetMs),
+            lastProbeStartedAtMs: probeStartedAtMs,
+            updatedAtMs: nowMs,
+          };
+          const next = new Map(current);
+          next.set(key, nextRecord);
+          return [nextRecord, next] as const;
+        }
+        // Never clear `quota_hard` before `prev.untilMs` or after repeat strikes/failed canaries
+        // (where the usage meter may lag or average a pool — require a real canary `recordFirstOutput`).
+        const confirmedPastReset =
           prev.untilMs !== null &&
-          maxUsed < 100 &&
-          (nowMs >= prev.untilMs ||
-            (earliestActiveResetMs !== null && earliestActiveResetMs > prev.untilMs + 1_000));
-        const unprovenConfirmedOpen = prev.state === "unproven" && maxUsed < 100;
-        if (!rolledOver && !unprovenConfirmedOpen) {
+          nowMs >= prev.untilMs &&
+          prev.strikes <= 1 &&
+          allClearBelow90 &&
+          !anyAtOrAbove98 &&
+          !anyExhausted;
+        if (!confirmedPastReset) {
           return [null, current] as const;
         }
         const nextRecord: PoolHealthMarkRecord = {
@@ -862,12 +894,13 @@ const makePoolHealthTracker = Effect.gen(function* () {
           next.set(key, nextRecord);
           return [nextRecord, next] as const;
         }
-        if (anyAtOrAbove98) {
+        if (anyAtOrAbove98 || anyExhausted) {
           const nextRecord: PoolHealthMarkRecord = {
             ...prev,
             state: "closed",
             kind: "quota_hard",
-            untilMs: earliestActiveResetMs ?? nowMs + QUOTA_SOFT_DURATION_MS,
+            untilMs:
+              latestExhaustedResetMs ?? earliestActiveResetMs ?? nowMs + QUOTA_SOFT_DURATION_MS,
             lastProbeStartedAtMs: probeStartedAtMs,
             updatedAtMs: nowMs,
           };
@@ -881,13 +914,15 @@ const makePoolHealthTracker = Effect.gen(function* () {
     });
 
     if (updated === null) return false;
-    if (updated.state === "open") {
-      yield* Ref.update(aimdRef, (current) => {
-        if (!current.has(key)) return current;
-        const next = new Map(current);
-        next.delete(key);
-        return next;
-      });
+    if (updated.state === "open" || updated.state === "closed") {
+      if (updated.state === "open") {
+        yield* Ref.update(aimdRef, (current) => {
+          if (!current.has(key)) return current;
+          const next = new Map(current);
+          next.delete(key);
+          return next;
+        });
+      }
       yield* Ref.update(canariesRef, (current) => {
         if (!current.has(key)) return current;
         const next = new Map(current);

@@ -1263,6 +1263,70 @@ describe("ProviderPoolRouter", () => {
           const afterRefute = yield* healthTracker.getMark(keyB, "gemini");
           expect(afterRefute?.strikes).toBe(0);
           expect(afterRefute?.state).toBe("open");
+
+          // 4. After failing over off Burn First A to Balanced B, selectForNextTurn must NOT bounce
+          //    back to A while A is unproven or still in the failed epoch (even with a native thread on A).
+          const bounceThread = ThreadId.make("thread-no-burn-first-bounce");
+          const burnFirstPoolId = ProviderPoolId.make("agy-burn-first-bounce");
+          const settingsSvc = yield* ServerSettingsService;
+          yield* settingsSvc.updateSettings({
+            providerPools: {
+              [burnFirstPoolId]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                label: "Antigravity Bounce Guard",
+                mode: "balanced_headroom",
+                autoFailover: true,
+                snapBackMode: "next_turn",
+                members: [
+                  { instanceId: agyA.instanceId, role: "primary", tier: "burn_first" },
+                  { instanceId: agyB.instanceId, role: "primary", tier: "balanced" },
+                ],
+              },
+            },
+          });
+          const failoverTarget = yield* router.selectFailoverTarget({
+            threadId: bounceThread,
+            currentSelection: { instanceId: agyA.instanceId, model: "gemini-4-neon" },
+            accountRouting: { mode: "auto", poolId: burnFirstPoolId },
+            failureKind: "provider_5xx",
+          });
+          expect(failoverTarget?.targetInstanceId).toBe(agyB.instanceId);
+          // Same epoch (0) -> must stay on B even with cold cache and native thread on A!
+          const sameEpochTurn = yield* router.selectForNextTurn({
+            threadId: bounceThread,
+            modelSelection: { instanceId: agyB.instanceId, model: "gemini-4-neon" },
+            accountRouting: { mode: "auto", poolId: burnFirstPoolId },
+            lastTurnCompletedAtMs: TEST_NOW_MS - 10 * 60_000,
+            nativeThreadInstanceIds: new Set([agyA.instanceId]),
+            contextFitsHandoffBudget: true,
+          });
+          expect(sameEpochTurn.switched).toBe(false);
+          expect(sameEpochTurn.modelSelection.instanceId).toBe(agyB.instanceId);
+
+          // Even if A hits quota_hard and later transitions to unproven (canary), healthy B must NOT snap back!
+          yield* healthTracker.recordFailure({
+            identityKey: keyA,
+            scope: "gemini",
+            driver: ProviderDriverKind.make("antigravity"),
+            kind: "quota_hard",
+            resetAtMs: TEST_NOW_MS + 60_000,
+            nowMs: TEST_NOW_MS,
+          });
+          yield* healthTracker.transitionToUnproven({
+            identityKey: keyA,
+            scope: "gemini",
+            nowMs: TEST_NOW_MS + 75_000,
+          });
+          const unprovenTurn = yield* router.selectForNextTurn({
+            threadId: ThreadId.make("thread-healthy-on-b"),
+            modelSelection: { instanceId: agyB.instanceId, model: "gemini-4-neon" },
+            accountRouting: { mode: "auto", poolId: burnFirstPoolId },
+            lastTurnCompletedAtMs: TEST_NOW_MS - 10 * 60_000,
+            nativeThreadInstanceIds: new Set([agyA.instanceId]),
+            contextFitsHandoffBudget: true,
+          });
+          expect(unprovenTurn.switched).toBe(false);
+          expect(unprovenTurn.modelSelection.instanceId).toBe(agyB.instanceId);
         }).pipe(
           Effect.provide(
             makeTestLayer({

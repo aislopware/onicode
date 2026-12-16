@@ -34,6 +34,21 @@ import {
 
 const MINUTE = 60_000;
 
+/**
+ * Utilization at or above 99.5% leaves under 0.5% remaining (displayed as 0% left / 100% used)
+ * and is treated as exhausted so floating-point residuals (e.g. `remaining_fraction: 0.0004`)
+ * never leave an account stuck in `{ exhausted: false, headroomPercent: 0 }`.
+ */
+const EXHAUSTED_USED_PERCENT = 99.5;
+
+export function isUsageWindowExhaustedPercent(usedPercent: number | null | undefined): boolean {
+  return (
+    typeof usedPercent === "number" &&
+    Number.isFinite(usedPercent) &&
+    usedPercent >= EXHAUSTED_USED_PERCENT
+  );
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
@@ -42,7 +57,7 @@ export function exhaustedUsageWindow(
   const windows = provider?.usageLimits?.windows ?? [];
   const exhausted = windows.filter(
     (window) =>
-      (window.usedPercent ?? 0) >= 100 &&
+      isUsageWindowExhaustedPercent(window.usedPercent) &&
       (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
       (model === undefined ||
         window.providerIds === undefined ||
@@ -1271,7 +1286,7 @@ function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, 
     reported.kind === "session"
       ? account.limits.windows.find(
           (window) =>
-            window.usedPercent >= 100 &&
+            isUsageWindowExhaustedPercent(window.usedPercent) &&
             (account.driver === "claudeAgent"
               ? window.id === "seven_day"
               : account.driver === "codex" && window.kind === "weekly"),
@@ -1294,7 +1309,7 @@ function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, 
     if (sessionReset <= weeklyReset) {
       resetsAt = spentWeekly.resetsAt;
       refillPercent = 100;
-    } else if (reported.usedPercent >= 100) {
+    } else if (isUsageWindowExhaustedPercent(reported.usedPercent)) {
       resetsAt = reported.resetsAt;
       refillPercent = 100;
     } else {
@@ -1429,6 +1444,7 @@ function limitsNotice(limits: ServerProviderUsageLimits): string | null {
 }
 
 export function remainingPercent(window: ServerProviderUsageWindow): number {
+  if (isUsageWindowExhaustedPercent(window.usedPercent)) return 0;
   return Math.round(100 - Math.max(0, Math.min(100, window.usedPercent)));
 }
 

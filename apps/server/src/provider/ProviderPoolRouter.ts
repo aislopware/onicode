@@ -904,8 +904,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       healthByIdentity,
     });
 
-    const best = ranked[0];
-    if (best === undefined) {
+    if (ranked.length === 0) {
       return {
         modelSelection: input.modelSelection,
         accountRouting: input.accountRouting ?? { mode: "auto", poolId: pool.poolId },
@@ -919,6 +918,10 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       (candidate) => candidate.member.instanceId === input.modelSelection.instanceId,
     );
     const currentUnusable = currentCandidate === undefined;
+    // When the current account is healthy, prefer a proven-open target over an unproven canary so
+    // an unproven Burn First #1 never blocks a proven-open #2 or forces a voluntary bounce.
+    const best =
+      (currentUnusable ? ranked[0] : ranked.find((candidate) => !candidate.isCanary)) ?? ranked[0]!;
 
     // Determine prompt cache warmth: Claude provides exact `promptCacheExpiresAtMs`;
     // Antigravity falls back to a fixed idle window from `lastTurnCompletedAtMs`.
@@ -1677,6 +1680,16 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       }
 
       const sameAccountResume = candidate.member.instanceId === input.currentSelection.instanceId;
+      if (!sameAccountResume && currentIdentity !== undefined) {
+        // Record the failed account's current epoch so `selectForNextTurn` cannot voluntarily
+        // bounce this thread back onto it before it genuinely recovers into a newer epoch.
+        const failedEpoch = yield* healthTracker.getEpoch(currentIdentity, scope);
+        yield* healthTracker.recordThreadVoluntaryMove(
+          input.threadId,
+          `${currentIdentity}:${scope}:${failedEpoch}`,
+          reserved.nowMs,
+        );
+      }
       const targetModelSelection = revalidateSelectionForTarget(
         input.currentSelection,
         candidate.member.provider,

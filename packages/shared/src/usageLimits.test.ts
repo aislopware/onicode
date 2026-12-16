@@ -20,10 +20,12 @@ import {
   elapsedShare,
   exhaustedUsageWindow,
   instanceHubs,
+  isUsageWindowExhaustedPercent,
   limitSectionHeading,
   overlayPoolHealthOnUsageLimits,
   paceOf,
   paceRemainingPercent,
+  remainingPercent,
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   sameUsageLimitCommandCoverage,
@@ -2282,5 +2284,47 @@ describe("multi-account pool limit grouping & weighting", () => {
       now,
     });
     expect(unusableFallback.accountRouting).toEqual({ mode: "auto", poolId });
+  });
+
+  it("treats floating-point residuals at or above 99.5% as exhausted and 0% remaining", () => {
+    expect(isUsageWindowExhaustedPercent(99.4)).toBe(false);
+    expect(isUsageWindowExhaustedPercent(99.5)).toBe(true);
+    expect(isUsageWindowExhaustedPercent(99.96)).toBe(true);
+    expect(isUsageWindowExhaustedPercent(100)).toBe(true);
+    expect(
+      remainingPercent({ id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 99.5 }),
+    ).toBe(0);
+    expect(
+      remainingPercent({ id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 99.4 }),
+    ).toBe(1);
+
+    const testProvider: ServerProvider = {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      enabled: true,
+      installed: true,
+      version: "1.5.32",
+      status: "ready",
+      auth: { status: "authenticated", type: "oauth-personal" },
+      checkedAt,
+      models: [
+        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+      ],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt,
+        windows: [
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 99.6,
+            resetsAt: "2026-12-15T12:00:00.000Z",
+          },
+        ],
+      },
+    };
+    expect(exhaustedUsageWindow(testProvider, now, "gemini-4-neon")?.id).toBe("gemini-weekly");
   });
 });
