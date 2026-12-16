@@ -10,6 +10,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { vi } from "vite-plus/test";
 
+import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
@@ -1217,6 +1218,119 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         );
         expect((yield* resolver.resolve(plainRepo))?.canonicalKey).toBe(
           "github.com/onicode/from-global",
+        );
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect(
+    "stops Git repository discovery at ServerConfig.baseDir so No-project folders do not inherit a parent repository",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homeDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-repository-identity-ceiling-",
+        });
+        const baseDir = path.join(homeDir, ".onicode");
+        const scratchDir = path.join(baseDir, "scratch", "note");
+        const nestedProjectDir = path.join(baseDir, "projects", "real-app");
+        const outsideDir = path.join(homeDir, "outside");
+        yield* fileSystem.makeDirectory(scratchDir, { recursive: true });
+        yield* fileSystem.makeDirectory(nestedProjectDir, { recursive: true });
+        yield* fileSystem.makeDirectory(outsideDir, { recursive: true });
+
+        // Simulate `git init ~` with a dotfiles remote above the Onicode home.
+        yield* git(homeDir, ["init"]);
+        yield* git(homeDir, [
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:Onicode/home-dotfiles.git",
+        ]);
+
+        // A real project inside the Onicode home still resolves its own repository.
+        yield* git(nestedProjectDir, ["init"]);
+        yield* git(nestedProjectDir, [
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:Onicode/real-app.git",
+        ]);
+
+        const runner = yield* ProcessRunner.ProcessRunner;
+        let gitCalls = 0;
+        const observedEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provide(ServerConfig.layerTest(homeDir, baseDir)),
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.suspend(() => {
+                if (input.command === "git") {
+                  gitCalls += 1;
+                  observedEnvs.push(input.env);
+                }
+                return runner.run(input);
+              }),
+          }),
+        );
+
+        // Scratch folder inside baseDir stops at the ceiling and does not inherit home-dotfiles.
+        expect(
+          yield* resolver
+            .resolve(scratchDir)
+            .pipe(Effect.provideService(HostProcess.Environment, {})),
+        ).toBeNull();
+        expect(observedEnvs[0]?.GIT_CEILING_DIRECTORIES).toBe(baseDir);
+
+        // Cached as NotRepository (15m TTL), not Unknown (1m TTL), despite homeDir/.git existing.
+        const callsAfterScratch = gitCalls;
+        yield* TestClock.adjust("2 minutes");
+        expect(yield* resolver.resolve(scratchDir)).toBeNull();
+        expect(gitCalls).toBe(callsAfterScratch);
+
+        // Preserves inherited GIT_CEILING_DIRECTORIES on POSIX and Windows (case-insensitive).
+        observedEnvs.length = 0;
+        yield* resolver.resolve(scratchDir, { refresh: true }).pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.Environment, {
+            GIT_CEILING_DIRECTORIES: "/srv/ceiling",
+          }),
+        );
+        expect(observedEnvs[0]?.GIT_CEILING_DIRECTORIES).toBe(`${baseDir}:/srv/ceiling`);
+
+        observedEnvs.length = 0;
+        yield* resolver.resolve(scratchDir, { refresh: true }).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(HostProcess.Environment, {
+            git_ceiling_directories: "C:\\other",
+          }),
+        );
+        expect(observedEnvs[0]?.GIT_CEILING_DIRECTORIES).toBe(`${baseDir};C:\\other`);
+        expect(observedEnvs[0]?.git_ceiling_directories).toBe(`${baseDir};C:\\other`);
+
+        // Re-populate the real-platform NotRepository cache entry before testing cache invalidation.
+        expect(yield* resolver.resolve(scratchDir, { refresh: true })).toBeNull();
+
+        // A nested repository inside baseDir still resolves its own identity.
+        expect((yield* resolver.resolve(nestedProjectDir))?.canonicalKey).toBe(
+          "github.com/onicode/real-app",
+        );
+
+        // Folders outside baseDir still resolve to the parent repository.
+        expect((yield* resolver.resolve(outsideDir))?.canonicalKey).toBe(
+          "github.com/onicode/home-dotfiles",
+        );
+
+        // Initializing a repository inside the scratch folder invalidates the NotRepository cache.
+        yield* git(scratchDir, ["init"]);
+        yield* git(scratchDir, [
+          "remote",
+          "add",
+          "origin",
+          "git@github.com:Onicode/scratch-promoted.git",
+        ]);
+        expect((yield* resolver.resolve(scratchDir))?.canonicalKey).toBe(
+          "github.com/onicode/scratch-promoted",
         );
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );

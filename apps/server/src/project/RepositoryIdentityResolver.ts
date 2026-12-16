@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
   parseConfiguredRemoteUrls,
@@ -23,7 +24,11 @@ import {
   sourceControlDefinitions,
 } from "../sourceControl/sourceControlDefinitions.ts";
 import { gitVersionAtLeast } from "../vcs/GitVcsDriverCore.ts";
-import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
+import {
+  ceilingDirectoriesEnv,
+  explicitBareRepositoryEnv,
+  unsetInheritedRepositoryEnv,
+} from "../vcs/VcsProcess.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 
 const DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY = 512;
@@ -293,7 +298,11 @@ const unsetEnvKey = (
   };
 };
 
-const gitEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): NodeJS.ProcessEnv => ({
+const gitEnv = (
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  baseDir: Option.Option<string>,
+): NodeJS.ProcessEnv => ({
   ...unsetInheritedRepositoryEnv(env, platform),
   // Failures are read by English patterns; LC_ALL overrides LC_MESSAGES, and without LANGUAGE=C
   // Git follows the system language.
@@ -301,6 +310,7 @@ const gitEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): NodeJS.Proce
   LANGUAGE: "C",
   LC_MESSAGES: "C",
   ...explicitBareRepositoryEnv(env, platform),
+  ...(Option.isSome(baseDir) ? ceilingDirectoriesEnv(env, baseDir.value, platform) : {}),
 });
 
 const isNotWorkTreeStderr = (stderr: string): boolean =>
@@ -515,13 +525,23 @@ const noRemoteFingerprint = Effect.fnUntraced(function* (
   ].join("\0");
 });
 
-function ancestorGitPaths(path: Path.Path, dir: string): ReadonlyArray<string> {
+function samePath(left: string, right: string, platform: NodeJS.Platform): boolean {
+  return platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+function ancestorGitPaths(
+  path: Path.Path,
+  dir: string,
+  ceiling: string | null,
+  platform: NodeJS.Platform,
+): ReadonlyArray<string> {
   const paths: Array<string> = [];
   let current = dir;
   for (;;) {
     paths.push(path.join(current, ".git"));
     const parent = path.dirname(current);
     if (parent === current) break;
+    if (ceiling !== null && samePath(parent, ceiling, platform)) break;
     current = parent;
   }
   return paths;
@@ -531,10 +551,17 @@ const notRepositoryFingerprint = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   cwd: string,
+  baseDir: Option.Option<string>,
+  platform: NodeJS.Platform,
 ): Effect.fn.Return<string | null> {
   const resolvedCwd = yield* fileSystem
     .realPath(cwd)
     .pipe(Effect.orElseSucceed(() => path.resolve(cwd)));
+  const resolvedCeiling = Option.isSome(baseDir)
+    ? yield* fileSystem
+        .realPath(baseDir.value)
+        .pipe(Effect.orElseSucceed(() => path.resolve(baseDir.value)))
+    : null;
   const cwdKind = yield* fileSystem.stat(resolvedCwd).pipe(
     Effect.map((info) => info.type),
     Effect.catch((error) =>
@@ -551,7 +578,7 @@ const notRepositoryFingerprint = Effect.fnUntraced(function* (
   // short Unknown TTL so in-place repairs (e.g. fixing .git/HEAD or .git/objects) recover quickly.
   const headSignature = yield* entrySignature(fileSystem, path.join(resolvedCwd, "HEAD"));
   if (headSignature !== "missing") return null;
-  const ancestorPaths = ancestorGitPaths(path, resolvedCwd);
+  const ancestorPaths = ancestorGitPaths(path, resolvedCwd, resolvedCeiling, platform);
   const ancestorSignatures = yield* Effect.forEach(
     ancestorPaths,
     (probePath, index) =>
@@ -565,12 +592,15 @@ const notRepositoryFingerprint = Effect.fnUntraced(function* (
   ) {
     return null;
   }
-  return [resolvedCwd, cwdKind, headSignature, ...ancestorSignatures].join("\0");
+  return [resolvedCwd, resolvedCeiling ?? "", cwdKind, headSignature, ...ancestorSignatures].join(
+    "\0",
+  );
 });
 
 const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.resolveCacheKey")(
   function* (
     cwd: string,
+    baseDir: Option.Option<string>,
   ): Effect.fn.Return<
     RootResolution,
     never,
@@ -581,14 +611,20 @@ const resolveRepositoryIdentityCacheKey = Effect.fn("RepositoryIdentityResolver.
     const path = yield* Path.Path;
     const platform = yield* HostProcess.Platform;
     const inheritedEnv = yield* HostProcess.Environment;
-    const env = gitEnv(inheritedEnv, platform);
+    const env = gitEnv(inheritedEnv, platform, baseDir);
 
     // Capture the negative fingerprint before probing so concurrent git init cannot poison the
     // 15-minute NotRepository cache with a post-mutation fingerprint.
-    const preFingerprint = yield* notRepositoryFingerprint(fileSystem, path, cwd);
+    const preFingerprint = yield* notRepositoryFingerprint(
+      fileSystem,
+      path,
+      cwd,
+      baseDir,
+      platform,
+    );
     const finalizeNotRepository = (): Effect.Effect<RootResolution> => {
       if (preFingerprint === null) return Effect.succeed({ _tag: "Unknown" });
-      return notRepositoryFingerprint(fileSystem, path, cwd).pipe(
+      return notRepositoryFingerprint(fileSystem, path, cwd, baseDir, platform).pipe(
         Effect.map((postFingerprint): RootResolution =>
           postFingerprint !== null && postFingerprint === preFingerprint
             ? { _tag: "NotRepository", fingerprint: preFingerprint }
@@ -697,6 +733,7 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   "RepositoryIdentityResolver.resolveFromCacheKey",
 )(function* (
   cacheKey: RepositoryIdentityCacheKey,
+  baseDir: Option.Option<string>,
 ): Effect.fn.Return<
   IdentityResolution,
   never,
@@ -708,7 +745,7 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
   const platform = yield* HostProcess.Platform;
   const inheritedEnv = yield* HostProcess.Environment;
   const homeDir = yield* HostProcess.HomeDirectory;
-  const env = gitEnv(inheritedEnv, platform);
+  const env = gitEnv(inheritedEnv, platform, baseDir);
 
   // Capture the config fingerprint before probing so a concurrent `git remote add` cannot be
   // absorbed into a 15-minute NoRemote entry.
@@ -800,6 +837,11 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // Optional only so bare RepositoryIdentityResolver test harnesses build; the server always provides it.
+  const baseDir = Option.map(
+    yield* Effect.serviceOption(ServerConfig.ServerConfig),
+    (config) => config.baseDir,
+  );
   const cacheCapacity = options.cacheCapacity ?? DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY;
   const refine = options.refine ?? Effect.succeed;
   const timeToLive = (exit: Exit.Exit<RootResolution | IdentityResolution>) =>
@@ -811,7 +853,7 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
 
   const repositoryRootCache = yield* Cache.makeWith<string, RootResolution>(
     (cwd) =>
-      resolveRepositoryIdentityCacheKey(cwd).pipe(
+      resolveRepositoryIdentityCacheKey(cwd, baseDir).pipe(
         Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -824,7 +866,7 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     IdentityResolution
   >(
     (cacheKey) =>
-      resolveRepositoryIdentityFromCacheKey(cacheKey).pipe(
+      resolveRepositoryIdentityFromCacheKey(cacheKey, baseDir).pipe(
         Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -852,7 +894,13 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     }
     const cached = existing.value;
     if (cached._tag === "NotRepository") {
-      const currentFingerprint = yield* notRepositoryFingerprint(fileSystem, path, cwd);
+      const currentFingerprint = yield* notRepositoryFingerprint(
+        fileSystem,
+        path,
+        cwd,
+        baseDir,
+        yield* HostProcess.Platform,
+      );
       if (currentFingerprint !== cached.fingerprint) {
         yield* Cache.invalidateWhen(repositoryRootCache, cwd, (value) => value === cached);
         return yield* Cache.get(repositoryRootCache, cwd);
