@@ -97,8 +97,7 @@ export function TailnetDevicePicker({
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const supported = environments.filter(
     (environment) =>
-      environment.connection.phase === "connected" &&
-      environment.serverConfig?.environment.capabilities.tailnetDevices === true,
+      environment.connection.phase === "connected" && environment.serverConfig !== null,
   );
   const readable = useEnvironmentsWithScope(supported, AuthAccessReadScope);
   const sources = supported.filter((environment) => readable.has(environment.environmentId));

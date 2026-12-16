@@ -8,12 +8,31 @@ it.each([
   vi.resetModules();
   const supportedLocales = vi.fn<() => Promise<readonly string[] | null>>();
   for (const answer of row.answers) supportedLocales.mockResolvedValueOnce(answer);
-  vi.stubGlobal("window", { desktopBridge: { appleSpeech: { supportedLocales } } });
-  using _window = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "" });
+  vi.stubGlobal("window", {
+    desktopBridge: { appleSpeech: { supportedLocales } },
+    removeEventListener: vi.fn(),
+  });
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
   const speech = await import("./appleSpeech");
   await speech.probeAppleSpeechLocales();
   await speech.probeAppleSpeechLocales();
   await speech.probeAppleSpeechLocales();
   expect(speech.readAppleSpeechLocales()).toEqual(row.locales);
   expect(supportedLocales).toHaveBeenCalledTimes(row.probes);
+});
+
+it("skips probing Apple Speech locales on non-macOS platforms", async () => {
+  vi.resetModules();
+  const supportedLocales = vi.fn<() => Promise<readonly string[] | null>>();
+  vi.stubGlobal("navigator", { platform: "Linux x86_64", userAgent: "" });
+  vi.stubGlobal("window", {
+    desktopBridge: { appleSpeech: { supportedLocales } },
+    removeEventListener: vi.fn(),
+  });
+  using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  const speech = await import("./appleSpeech");
+  await speech.probeAppleSpeechLocales();
+  expect(speech.readAppleSpeechLocales()).toEqual([]);
+  expect(supportedLocales).not.toHaveBeenCalled();
 });

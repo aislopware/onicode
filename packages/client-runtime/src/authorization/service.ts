@@ -1,9 +1,11 @@
 import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@onicode/contracts";
 import { resolveRemoteWebSocketConnectionUrl } from "./remote.ts";
+import { environmentCompatibilityError } from "../connection/compatibility.ts";
 import { environmentMismatchError, mapRemoteEnvironmentError } from "../connection/errors.ts";
 import type { ConnectionAttemptError, PreparedHttpAuthorization } from "../connection/model.ts";
 import { isNearbyAddress } from "../connection/routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import { ClientAppVersion } from "../platform/capabilities.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -18,6 +20,8 @@ export interface AuthorizedRemoteEnvironment {
   readonly socketUrl: string;
   readonly httpAuthorization: PreparedHttpAuthorization;
   readonly descriptor?: ExecutionEnvironmentDescriptor;
+  /** True when an isolated `update` WebSocket ticket was issued for an update-only socket. */
+  readonly updateOnly?: boolean;
 }
 
 export class RemoteEnvironmentAuthorization extends Context.Service<
@@ -30,6 +34,10 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       readonly bearerToken: string;
       /** An SSH forward listens on loopback but reaches a remote host. */
       readonly viaSsh?: true;
+      /** Selects `"update"` when preparing an update-only socket for an outdated server. */
+      readonly ticketUse?: "rpc" | "update";
+      /** Skips feed floor above serverVersion for Desktop's own primary embedded backend while keeping exact parity. */
+      readonly ignoreMinClientFloor?: boolean;
     }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
     /**
      * Lets the next direct authorization of this address skip its own descriptor
@@ -96,11 +104,39 @@ const make = Effect.gen(function* () {
     input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeBearer"]>[0],
   ) {
     const descriptor = yield* verifyDirectEndpoint(input);
-    const socketUrl = yield* resolveRemoteWebSocketConnectionUrl({
-      wsBaseUrl: input.wsBaseUrl,
-      httpBaseUrl: input.httpBaseUrl,
-      bearerToken: input.bearerToken,
-    }).pipe(
+    const clientVersion = yield* ClientAppVersion;
+    if (input.ticketUse !== "update") {
+      const compatibilityError = environmentCompatibilityError(
+        descriptor,
+        clientVersion,
+        input.ignoreMinClientFloor === true ? { ignoreMinClientFloor: true } : undefined,
+      );
+      if (compatibilityError !== null) {
+        return yield* compatibilityError;
+      }
+    }
+    const supportsUpdateTicket =
+      input.ticketUse === "update" && descriptor.minClientVersion !== undefined;
+    const requestedUse: "rpc" | "update" = supportsUpdateTicket ? "update" : "rpc";
+    const resolveSocket = (use: "rpc" | "update") =>
+      resolveRemoteWebSocketConnectionUrl({
+        wsBaseUrl: input.wsBaseUrl,
+        httpBaseUrl: input.httpBaseUrl,
+        bearerToken: input.bearerToken,
+        use,
+      }).pipe(Effect.map((socketUrl) => ({ socketUrl, updateOnly: use === "update" })));
+    const { socketUrl, updateOnly } = yield* resolveSocket(requestedUse).pipe(
+      Effect.catchIf(
+        (error) =>
+          requestedUse === "update" &&
+          (error._tag === "EnvironmentRequestInvalidError" ||
+            error._tag === "EnvironmentResourceNotFoundError" ||
+            (error._tag === "RemoteEnvironmentAuthUndeclaredStatusError" &&
+              (error.status === 400 || error.status === 404))),
+        // Pre-version-sync servers predate `/api/auth/websocket-ticket/update`; fall back to an
+        // `rpc` ticket solely to run the self-update bootstrap on those legacy hosts.
+        () => resolveSocket("rpc"),
+      ),
       Effect.mapError(mapRemoteEnvironmentError),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
@@ -110,6 +146,7 @@ const make = Effect.gen(function* () {
       httpBaseUrl: input.httpBaseUrl,
       socketUrl,
       descriptor,
+      updateOnly,
       httpAuthorization: {
         _tag: "Bearer" as const,
         token: input.bearerToken,

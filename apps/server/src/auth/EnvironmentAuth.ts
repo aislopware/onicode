@@ -14,7 +14,6 @@ import {
   type AuthSessionId,
   type AuthSessionState,
   type ClientSurface,
-  authScopeResponse,
   type ServerAuthDescriptor,
   type AuthWebSocketTicketResult,
   type AuthWebSocketTicketUse,
@@ -445,7 +444,7 @@ export class EnvironmentAuth extends Context.Service<
     ) => Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError>;
     readonly issueWebSocketTicket: (
       session: Pick<AuthenticatedSession, "sessionId">,
-      input?: { readonly use?: AuthWebSocketTicketUse },
+      input: { readonly use: AuthWebSocketTicketUse },
     ) => Effect.Effect<AuthWebSocketTicketResult, ServerAuthInternalError>;
     readonly authenticateMcpClient: (
       request: HttpServerRequest.HttpServerRequest,
@@ -475,6 +474,7 @@ export class EnvironmentAuth extends Context.Service<
       ServerAuthInvalidCredentialError | ServerAuthInternalError
     >;
     /** Spends a code covering all granted scopes. Rejects desktop grants and leaves refused proof-bound codes unspent. */
+    readonly isDesktopBootstrapCredential: (credential: string) => Effect.Effect<boolean>;
     readonly consumeMcpApprovalCode: (
       code: string,
       access: AuthMcpClientAccess,
@@ -616,7 +616,7 @@ export const make = Effect.gen(function* () {
           ({
             authenticated: true,
             auth: descriptor,
-            ...authScopeResponse(session.scopes),
+            scopes: session.scopes,
             sessionId: session.sessionId,
             ...(session.expiresAt ? { expiresAt: DateTime.toUtc(session.expiresAt) } : {}),
           }) satisfies AuthSessionState,
@@ -805,7 +805,6 @@ export const make = Effect.gen(function* () {
               !excludedSubjects.includes(pairingLink.subject) &&
               !pairingLink.subject.startsWith(MCP_APPROVAL_SUBJECT_PREFIX),
           )
-          .map((link) => ({ ...link, ...authScopeResponse(link.scopes) }))
           .toSorted(
             (left, right) => right.createdAt.epochMilliseconds - left.createdAt.epochMilliseconds,
           );
@@ -901,7 +900,6 @@ export const make = Effect.gen(function* () {
       Effect.map((clientSessions) =>
         clientSessions.map((clientSession): AuthClientSession => ({
           ...clientSession,
-          ...authScopeResponse(clientSession.scopes),
           current: clientSession.sessionId === currentSessionId,
         })),
       ),
@@ -935,7 +933,7 @@ export const make = Effect.gen(function* () {
     session,
     input,
   ) =>
-    sessions.issueWebSocketToken(session.sessionId, input?.use ? { audience: input.use } : {}).pipe(
+    sessions.issueWebSocketToken(session.sessionId, { audience: input.use }).pipe(
       Effect.mapError((cause) => new ServerAuthWebSocketTokenIssueError({ cause })),
       Effect.map(
         (issued) =>
@@ -956,16 +954,29 @@ export const make = Effect.gen(function* () {
     Effect.fn("EnvironmentAuth.authenticateWebSocketUpgrade")(function* (request, use) {
       const url = requestUrl(request);
       if (Option.isSome(url)) {
-        const query = yield* decodeWebSocketUpgradeQuery(
-          Object.fromEntries(url.value.searchParams),
-        ).pipe(Effect.orDie);
-        const websocketTicket = query.wsTicket && Redacted.value(query.wsTicket);
-        if (websocketTicket && websocketTicket.trim().length > 0) {
+        const rawTickets = url.value.searchParams.getAll("wsTicket");
+        // Never fall back to Bearer auth if any `wsTicket` parameter was supplied (including blank
+        // or duplicate values); prevents query-parameter pollution from bypassing media version checks.
+        if (rawTickets.length > 0) {
+          if (rawTickets.length !== 1) {
+            return yield* new ServerAuthInvalidCredentialError({
+              diagnostic: "Duplicate wsTicket query parameter.",
+            });
+          }
+          const query = yield* decodeWebSocketUpgradeQuery({
+            wsTicket: rawTickets[0]!,
+          }).pipe(Effect.orDie);
+          const websocketTicket = query.wsTicket && Redacted.value(query.wsTicket);
+          if (!websocketTicket || websocketTicket.trim().length === 0) {
+            return yield* new ServerAuthInvalidCredentialError({
+              diagnostic: "Empty wsTicket query parameter.",
+            });
+          }
           const session = yield* sessions
             .verifyWebSocketToken(websocketTicket)
             .pipe(mapSessionVerificationErrors, Effect.flatMap(rejectMcpClientAudience));
           if (
-            (use === "profile-pipe" && session.audience !== "profile-pipe") ||
+            ((use === "profile-pipe" || use === "update") && session.audience !== use) ||
             (session.audience !== undefined && session.audience !== use)
           ) {
             return yield* new ServerAuthInvalidCredentialError({
@@ -1169,6 +1180,7 @@ export const make = Effect.gen(function* () {
     revokeMcpClientToken,
     otherSessionRevocationCount: Ref.get(otherSessionRevocations),
     issueMcpClientSession,
+    isDesktopBootstrapCredential: bootstrapCredentials.isDesktopBootstrapCredential,
     consumeMcpApprovalCode,
   });
 });
@@ -1176,6 +1188,8 @@ export const make = Effect.gen(function* () {
 const LINK_PAIRED_SUBJECT = "one-time-token";
 /** Followed by the Tailscale node ID of the device a tailnet sign-in session belongs to. */
 export const TAILNET_SESSION_SUBJECT_PREFIX = "tailnet:";
+/** Followed by `<voucherMemberId>[:<sourceSessionId>]` for profile-sync vouched client sessions. */
+export const PROFILE_VOUCH_SESSION_SUBJECT_PREFIX = "profile-vouch:";
 
 /**
  * Revokes sessions and unused links from pairing the policy no longer allows, so a policy rolled
@@ -1196,6 +1210,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
       session.subject === LINK_PAIRED_SUBJECT ||
       session.subject === OUTSIDE_AGENT_SUBJECT ||
       session.subject.startsWith(TAILNET_SESSION_SUBJECT_PREFIX) ||
+      session.subject.startsWith(PROFILE_VOUCH_SESSION_SUBJECT_PREFIX) ||
       // The startup link also pairs clients on this machine; only a device elsewhere goes.
       (session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&
         session.client.ipAddress !== undefined &&

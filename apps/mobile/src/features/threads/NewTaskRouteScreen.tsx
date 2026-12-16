@@ -101,7 +101,7 @@ function deriveProjectEmptyState(
     return {
       title:
         catalogState.connectionState === "unsupported"
-          ? resolve(msg("Client not supported"))
+          ? resolve(msg("Version mismatch"))
           : resolve(msg("Environment unavailable")),
       detail:
         runtimeConnectionErrorText(catalogState, resolve) ??

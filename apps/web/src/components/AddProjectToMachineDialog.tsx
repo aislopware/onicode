@@ -148,9 +148,8 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const [pathOverride, setPathOverride] = useState<string | null>(null);
   const destinationPath = pathOverride ?? defaultPath;
 
-  const capabilities = source?.serverConfig?.environment.capabilities;
-  const canListFiles = capabilities?.ignoredFileListing === true;
-  const canSearchFiles = canListFiles && capabilities?.ignoredFileSearch === true;
+  const canListFiles = source?.serverConfig != null;
+  const canSearchFiles = canListFiles;
   const allIgnoredFiles = useEnvironmentQuery(
     project && canListFiles
       ? projectEnvironment.listIgnoredFiles({

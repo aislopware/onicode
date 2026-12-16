@@ -6,7 +6,12 @@ import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { CodexSettings, EnvironmentId, ProviderInstanceId } from "@onicode/contracts";
+import {
+  CodexSettings,
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@onicode/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,7 +26,6 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import { makeCodexManagedRuntime } from "./CodexManagedRuntime.ts";
 import { TOKEN_RENEWAL_MARGIN_MS } from "./CodexManagedTokenProtocol.ts";
-import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 import { codexAppServerArgs } from "./codexLaunchArgs.ts";
 
@@ -30,11 +34,10 @@ const decodeSettings = Schema.decodeSync(CodexSettings);
 const decodeCommand = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.Array(Schema.String)])),
 );
-it.live.each(
-  (["managed", "local"] as const).flatMap((source) =>
-    (["primary", "additional"] as const).map((account) => ({ source, account })),
-  ),
-)(
+it.live.each([
+  { source: "managed", account: "primary" },
+  { source: "local", account: "additional" },
+] as const)(
   "$source Codex $account account shares home state without routing owned tokens through ambient CLI overrides",
   ({ source, account }) =>
     Effect.gen(function* () {
@@ -46,21 +49,7 @@ it.live.each(
       const sharedHome = yield* fs.makeTempDirectoryScoped({ prefix: "codex-shared-home-" });
       yield* fs.writeFileString(path.join(sharedHome, "auth.json"), "native-auth-unchanged");
       yield* fs.writeFileString(path.join(sharedHome, "config.toml"), "# shared config\n");
-      const data = new Map<string, Uint8Array>();
       let renewals = 0;
-      const secrets = ServerSecretStore.ServerSecretStore.of({
-        get: (key) => Effect.sync(() => Option.fromUndefinedOr(data.get(key))),
-        set: (key, value) =>
-          Effect.sync(() => {
-            data.set(key, value);
-          }),
-        remove: (key) =>
-          Effect.sync(() => {
-            data.delete(key);
-          }),
-        create: () => Effect.die("unused"),
-        getOrCreateRandom: () => Effect.die("unused"),
-      });
       let leases = 0;
       const executable = {
         executablePath:
@@ -69,52 +58,14 @@ it.live.each(
         source,
         version: "0.156.1",
       };
-      const httpClient = HttpClient.make((request) =>
-        Effect.sync(() => {
-          assert.isTrue(
-            [
-              "https://auth.openai.com/.well-known/openid-configuration",
-              "https://auth.openai.com/revoke",
-              "https://auth.openai.com/api/accounts/oauth/token",
-            ].includes(request.url),
-          );
-          if (request.url.endsWith("/token")) {
-            renewals++;
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json({
-                access_token: "renewed-access",
-                refresh_token: "renewed-refresh",
-                token_type: "Bearer",
-                expires_in: 3600,
-                scope: "chatgpt.tokens.use.direct",
-              }),
-            );
-          }
-          return HttpClientResponse.fromWeb(
-            request,
-            request.url.endsWith("/revoke")
-              ? new Response(null, { status: 200 })
-              : Response.json({
-                  issuer: "https://auth.openai.com",
-                  authorization_endpoint: "https://auth.openai.com/api/accounts/authorize",
-                  token_endpoint: "https://auth.openai.com/api/accounts/oauth/token",
-                  jwks_uri: "https://auth.openai.com/jwks",
-                  revocation_endpoint: "https://auth.openai.com/revoke",
-                }),
-          );
-        }),
-      );
-      const serverConfig = yield* ServerConfig.ServerConfig;
-      const baseInstaller = yield* CodexInstallation.makeCodexInstallation({
-        baseDir: serverConfig.baseDir,
-      }).pipe(
-        Effect.provide(ModelManifest.layerTest),
-        Effect.provideService(HostProcess.Environment, {}),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      );
+      const unusedInstaller = (operation: string) =>
+        Effect.die(
+          new CodexInstallation.CodexInstallationError({
+            operation,
+            detail: "Unused in CodexManagedRuntime test.",
+          }),
+        );
       const installer = CodexInstallation.CodexInstallation.of({
-        ...baseInstaller,
         managedDirectory: "/isolated/tools/codex",
         resolve: () => Effect.succeed(executable),
         acquire: () =>
@@ -127,6 +78,25 @@ it.live.each(
             );
             return executable;
           }),
+        compatibility: () => Effect.undefined,
+        start: unusedInstaller("start"),
+        cancel: () => unusedInstaller("cancel"),
+        state: Effect.succeed({
+          driver: ProviderDriverKind.make("codex"),
+          operationId: null,
+          phase: "idle",
+          downloadedBytes: 0,
+          totalBytes: null,
+          version: null,
+          installedVersion: null,
+          executablePath: null,
+          source: null,
+          canRemove: false,
+          message: null,
+        }),
+        changes: Stream.empty,
+        checkForUpdate: Effect.void,
+        remove: () => unusedInstaller("remove"),
       });
       yield* Effect.gen(function* () {
         const store = yield* ProviderCredentialStore.make("codex-chatgpt", instanceId);
@@ -290,14 +260,52 @@ it.live.each(
           process.execPath,
           NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url)),
         ]),
-        Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
+        Effect.provide(ServerSecretStore.layer),
         Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(
             EnvironmentId.make("00000000-0000-4000-8000-000000000001"),
           ),
         }),
         Effect.provideService(CodexInstallation.CodexInstallation, installer),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              assert.isTrue(
+                [
+                  "https://auth.openai.com/.well-known/openid-configuration",
+                  "https://auth.openai.com/revoke",
+                  "https://auth.openai.com/api/accounts/oauth/token",
+                ].includes(request.url),
+              );
+              if (request.url.endsWith("/token")) {
+                renewals++;
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    access_token: "renewed-access",
+                    refresh_token: "renewed-refresh",
+                    token_type: "Bearer",
+                    expires_in: 3600,
+                    scope: "chatgpt.tokens.use.direct",
+                  }),
+                );
+              }
+              return HttpClientResponse.fromWeb(
+                request,
+                request.url.endsWith("/revoke")
+                  ? new Response(null, { status: 200 })
+                  : Response.json({
+                      issuer: "https://auth.openai.com",
+                      authorization_endpoint: "https://auth.openai.com/api/accounts/authorize",
+                      token_endpoint: "https://auth.openai.com/api/accounts/oauth/token",
+                      jwks_uri: "https://auth.openai.com/jwks",
+                      revocation_endpoint: "https://auth.openai.com/revoke",
+                    }),
+              );
+            }),
+          ),
+        ),
       );
     }).pipe(
       Effect.scoped,

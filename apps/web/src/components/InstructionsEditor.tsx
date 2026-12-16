@@ -23,7 +23,7 @@ import {
   type InstructionsAvailability,
 } from "../state/instructions";
 import { environmentPresentations } from "../state/presentation";
-import { offersProfileSync, profileSyncEnvironment } from "../state/profileSync";
+import { profileSyncEnvironment } from "../state/profileSync";
 import { useEnvironmentQuery } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
 import {
@@ -109,7 +109,7 @@ export function TieredInstructionsEditors({
     m,
   );
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
-  const supportsProfileSync = offersProfileSync(presentation?.serverConfig);
+  const supportsProfileSync = presentation?.serverConfig != null;
   const profileSyncStatusQuery = useEnvironmentQuery(
     supportsProfileSync ? profileSyncEnvironment.status({ environmentId, input: {} }) : null,
     m,

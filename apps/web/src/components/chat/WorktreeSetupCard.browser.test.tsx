@@ -85,6 +85,6 @@ it("counts a running stage on the host's clock", async () => {
   );
 
   expect(screen.getByRole("region", { name: "Worktree setup" }).element().textContent).toContain(
-    "Check out files7s",
+    "Check out files7.0s",
   );
 });

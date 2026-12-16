@@ -5,6 +5,10 @@
   "exports": {
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
+    "./zeroExposure": {
+      "types": "./src/zeroExposure.ts",
+      "import": "./src/zeroExposure.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"
@@ -160,6 +164,10 @@
     "./semver": {
       "types": "./src/semver.ts",
       "import": "./src/semver.ts"
+    },
+    "./versionSync": {
+      "types": "./src/versionSync.ts",
+      "import": "./src/versionSync.ts"
     },
     "./Net": {
       "types": "./src/Net.ts",

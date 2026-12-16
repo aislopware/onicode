@@ -1,12 +1,5 @@
 import * as HostProcess from "@onicode/shared/HostProcess";
-import {
-  CLI_RELEASE_BASE_URL_ENV,
-  cliReleaseIndexPageUrl,
-  newestCliReleaseVersion,
-  releaseAssetUrl,
-  updateFeedFileName,
-} from "@onicode/shared/cliRelease";
-import { fromYaml } from "@onicode/shared/schemaYaml";
+import { CLI_RELEASE_BASE_URL_ENV } from "@onicode/shared/cliRelease";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -14,9 +7,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import { Argument, Command, Flag, GlobalFlag, Prompt } from "effect/cli";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../service/bootService.ts";
@@ -46,103 +38,17 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import {
+  CliUpdateError,
+  resolveMirrorVersion,
+  resolveNewestVersion,
+} from "../service/releaseLookup.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { hostShellWord } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 import * as CliService from "./service.ts";
 
-export class CliUpdateError extends Schema.TaggedError<CliUpdateError>()("CliUpdateError", {
-  reason: Schema.String,
-  cause: Schema.optional(Schema.Defect()),
-}) {
-  override get message(): string {
-    return this.reason;
-  }
-}
-
-const ReleaseIndex = Schema.Array(
-  Schema.Struct({
-    tag_name: Schema.String,
-    draft: Schema.optional(Schema.Boolean),
-  }),
-);
-const decodeReleaseIndex = Schema.decodeUnknownEffect(Schema.fromJsonString(ReleaseIndex));
-
-const RELEASE_INDEX_TIMEOUT = Duration.seconds(30);
-const RELEASE_INDEX_MAX_PAGES = 10;
-
-export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(function* () {
-  const httpClient = yield* HttpClient.HttpClient;
-  const environment = yield* HostProcess.Environment;
-  const githubToken = environment.GH_TOKEN?.trim() || environment.GITHUB_TOKEN?.trim() || undefined;
-  // GitHub includes every asset and release note. Try a short first page for frequent
-  // background checks, then restart at page one at full size to avoid skipping releases.
-  for (let page = 0; page <= RELEASE_INDEX_MAX_PAGES; page += 1) {
-    const url = page === 0 ? cliReleaseIndexPageUrl(1, 20) : cliReleaseIndexPageUrl(page);
-    const request = HttpClientRequest.get(url).pipe(
-      HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
-    );
-    const authenticatedRequest =
-      githubToken === undefined
-        ? request
-        : HttpClientRequest.setHeader(request, "Authorization", `Bearer ${githubToken}`);
-    const body = yield* httpClient.execute(authenticatedRequest).pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap((response) => response.text),
-      Effect.mapError(
-        (cause) => new CliUpdateError({ reason: "Could not list onicode releases.", cause }),
-      ),
-      Effect.timeoutOrElse({
-        duration: RELEASE_INDEX_TIMEOUT,
-        orElse: () =>
-          Effect.fail(new CliUpdateError({ reason: "Timed out listing onicode releases." })),
-      }),
-    );
-    const releases = yield* decodeReleaseIndex(body).pipe(
-      Effect.mapError(
-        (cause) =>
-          new CliUpdateError({
-            reason: "The onicode release index had an unexpected shape.",
-            cause,
-          }),
-      ),
-    );
-    const version = newestCliReleaseVersion(releases);
-    if (version !== undefined) return version;
-    if (releases.length === 0) break;
-  }
-  return yield* new CliUpdateError({ reason: "No published release was found." });
-});
-
-/** The version an update mirror's feed file for this platform offers. */
-export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(function* (mirror: {
-  readonly organization: string;
-  readonly feedUrl: string;
-}) {
-  const httpClient = yield* HttpClient.HttpClient;
-  const fileName = updateFeedFileName(yield* HostProcess.Platform, yield* HostProcess.Architecture);
-  const url = releaseAssetUrl(mirror.feedUrl, fileName);
-  // Not the URL, whose query can hold the mirror's access token.
-  const unreadable = new CliUpdateError({
-    reason: `Could not read ${fileName} from ${mirror.organization}'s update mirror.`,
-  });
-  const body = yield* httpClient.get(url).pipe(
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.flatMap((response) => response.text),
-    Effect.mapError(() => unreadable),
-    Effect.timeoutOrElse({
-      duration: RELEASE_INDEX_TIMEOUT,
-      orElse: () => Effect.fail(unreadable),
-    }),
-  );
-  const { version } = yield* Schema.decodeEffect(
-    fromYaml(Schema.Struct({ version: Schema.String })),
-  )(body).pipe(Effect.mapError(() => unreadable));
-  if (!isExactServiceVersion(version)) {
-    return yield* unreadable;
-  }
-  return version;
-});
+export { CliUpdateError, resolveMirrorVersion, resolveNewestVersion };
 
 /**
  * Only a launcher that already points into this home's `runtime/versions` tree is touched; a

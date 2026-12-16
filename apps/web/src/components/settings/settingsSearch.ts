@@ -63,7 +63,7 @@ export interface SettingsSearchItem {
   readonly scope?: SettingsSearchScope;
   readonly macOnly?: boolean;
   readonly windowsOnly?: boolean;
-  readonly secretProvidersOnly?: boolean;
+  readonly secretBrokerOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
   readonly localBackendManagementOnly?: boolean;
@@ -91,7 +91,7 @@ export interface SettingsSearchAvailability {
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
-  readonly hasSecretProvidersEnvironment?: boolean;
+  readonly hasSecretBrokerEnvironment?: boolean;
   readonly showsSidebarScenery?: boolean;
   readonly sidebarSkyWeatherEnabled?: boolean;
 }
@@ -186,9 +186,9 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
 ];
 
-/** Sidebar groups. Secrets shows only when some environment's server enables secret providers. */
-export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
-  return NAV_GROUPS_BY_AVAILABILITY[hasSecretProvidersEnvironment ? "1" : "0"]!;
+/** Sidebar groups. Secrets shows only when some environment's server supports the secret broker. */
+export function settingsNavGroups(hasSecretBrokerEnvironment: boolean) {
+  return NAV_GROUPS_BY_AVAILABILITY[hasSecretBrokerEnvironment ? "1" : "0"]!;
 }
 
 const navGroupsWithout = (hidden: ReadonlySet<string>) =>
@@ -1827,19 +1827,15 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("repo bindings sticky remote bind unlink checkout shared repo")],
   },
   {
-    id: "secret-providers",
-    title: msg("Secret providers"),
+    id: "secret-broker",
+    title: msg("Bitwarden secret broker"),
     to: "/settings/secrets",
-    searchTerms: [msg("1password bitwarden vault bw op credentials api key unlock lock")],
-    secretProvidersOnly: true,
-  },
-  {
-    id: "secret-providers-add",
-    title: msg("Add secret provider"),
-    to: "/settings/secrets",
-    targetId: "secret-providers",
-    searchTerms: [msg("new 1password bitwarden vault bw op cli account server url")],
-    secretProvidersOnly: true,
+    searchTerms: [
+      msg(
+        "bitwarden zero exposure broker vault secrets credentials touch id face id lease overnight pass",
+      ),
+    ],
+    secretBrokerOnly: true,
   },
   {
     id: "memory",
@@ -2036,7 +2032,7 @@ export function filterAvailableSettingsSearchItems(
           availability.hasFastWorktreeCheckoutEnvironment === true) &&
         (!item.publicAccessOnly || availability.hasPublicAccessEnvironment === true) &&
         (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
-        (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
+        (!item.secretBrokerOnly || availability.hasSecretBrokerEnvironment === true),
     )
     .map((item) => {
       if (item.id === "sidebar-sky-weather" && !showsSidebarScenery) {

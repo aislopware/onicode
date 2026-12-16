@@ -9,8 +9,6 @@ import {
   type ProfileSyncClientPrefEntry,
   type ProfileSyncWriteClientPrefItem,
 } from "@onicode/contracts";
-import * as Cause from "effect/Cause";
-import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import {
@@ -26,7 +24,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import type { DesktopClientSyncShadow, DesktopClientSyncShadowEntry } from "../vite-env";
 import { environmentPresentations } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
-import { offersProfileSync, profileSyncEnvironment } from "./profileSync";
+import { profileSyncEnvironment } from "./profileSync";
 import { environmentSession, sessionHasScope } from "./session";
 
 const SHADOW_STORAGE_KEY = "onicode:client-sync-shadow:v1";
@@ -333,7 +331,7 @@ const clientPrefsSyncCandidatesAtom = Atom.make((get): ReadonlyArray<SyncCandida
   const candidates: SyncCandidate[] = [];
   for (const [environmentId, presentation] of presentations.entries()) {
     if (presentation.connection.phase !== "connected") continue;
-    if (!offersProfileSync(presentation.serverConfig)) continue;
+    if (presentation.serverConfig === null) continue;
     const sessionResult = get(environmentSession.sessionStateAtom(environmentId));
     if (!sessionHasScope(sessionResult, AuthSettingsWriteScope)) continue;
     const statusResult = get(profileSyncEnvironment.status({ environmentId, input: {} }));
@@ -355,38 +353,6 @@ const clientPrefsSyncCandidatesAtom = Atom.make((get): ReadonlyArray<SyncCandida
   return candidates.toSorted((left, right) => Number(right.isPrimary) - Number(left.isPrimary));
 }).pipe(Atom.withLabel("web-profile-sync:client-prefs-candidates"));
 
-export function isInvalidClientPrefCause(cause: Cause.Cause<unknown>): boolean {
-  const errOpt = Cause.findErrorOption(cause);
-  if (Option.isSome(errOpt)) {
-    const err = errOpt.value;
-    if (
-      typeof err === "object" &&
-      err !== null &&
-      "_tag" in err &&
-      err._tag === "ProfileSyncError" &&
-      "reason" in err &&
-      err.reason === "invalid_input"
-    ) {
-      return true;
-    }
-    if (
-      typeof err === "object" &&
-      err !== null &&
-      "message" in err &&
-      typeof err.message === "string" &&
-      err.message.includes("is machine-local and cannot be synced")
-    ) {
-      return true;
-    }
-  }
-  const text = String(cause);
-  return (
-    text.includes("is machine-local and cannot be synced") ||
-    text.includes("invalid_input") ||
-    text.includes("is not a shared client setting")
-  );
-}
-
 /** Starts bidirectional Desktop client preference sync with per-key shadow and failover across profile members. */
 export function startClientPrefsSync(): () => void {
   let disposed = false;
@@ -398,81 +364,18 @@ export function startClientPrefsSync(): () => void {
   let syncQueue: Promise<void> = Promise.resolve();
   let pendingWriteKeys = new Set<keyof ClientSettings>();
   let writeTimer: ReturnType<typeof setTimeout> | null = null;
-  // Tracks shared client-pref keys rejected by an older server (e.g. `sendShortcut` on pre-0.41
-  // servers) per `(environmentId@generation)` so unsupported keys never block other keys or loop.
-  const rejectedKeysByWriter = new Map<string, Set<string>>();
 
-  const isInvalidClientPrefError = (result: AsyncResult.AsyncResult<unknown, unknown>): boolean =>
-    AsyncResult.isFailure(result) && isInvalidClientPrefCause(result.cause);
-
-  const writeEntriesCompat = async (
+  const writeEntries = async (
     writer: SyncCandidate,
     entries: ReadonlyArray<ProfileSyncWriteClientPrefItem>,
-  ): Promise<
-    | {
-        readonly status: "ok";
-        readonly wroteEntries: ReadonlyArray<ProfileSyncWriteClientPrefItem>;
-        readonly sawTransientFailure: boolean;
-      }
-    | { readonly status: "rejected_all" }
-    | { readonly status: "failed" }
-  > => {
-    const writerKey = `${writer.environmentId}@${writer.generation}:${writer.profileId}`;
-    const knownRejected = rejectedKeysByWriter.get(writerKey);
-    const eligible =
-      knownRejected !== undefined
-        ? entries.filter((entry) => !knownRejected.has(entry.key))
-        : entries;
-    if (eligible.length === 0) {
-      return { status: "rejected_all" };
-    }
-    const batchResult = await runAtomCommand(
+  ): Promise<boolean> => {
+    const result = await runAtomCommand(
       appAtomRegistry,
       profileSyncEnvironment.writeClientPrefs,
-      { environmentId: writer.environmentId, input: { entries: eligible } },
+      { environmentId: writer.environmentId, input: { entries } },
       { reportFailure: false },
     );
-    if (AsyncResult.isSuccess(batchResult)) {
-      return { status: "ok", wroteEntries: eligible, sawTransientFailure: false };
-    }
-    if (!isInvalidClientPrefError(batchResult)) {
-      return { status: "failed" };
-    }
-    const markRejected = (key: string) => {
-      let set = rejectedKeysByWriter.get(writerKey);
-      if (set === undefined) {
-        set = new Set();
-        rejectedKeysByWriter.set(writerKey, set);
-      }
-      set.add(key);
-    };
-    if (eligible.length === 1) {
-      markRejected(eligible[0]!.key);
-      return { status: "rejected_all" };
-    }
-    // Older server rejected at least one key in the batch; write each key individually so
-    // supported keys (e.g. `wordWrap`) still sync while unsupported ones are remembered.
-    const wroteEntries: Array<ProfileSyncWriteClientPrefItem> = [];
-    let sawTransientFailure = false;
-    for (const item of eligible) {
-      const singleResult = await runAtomCommand(
-        appAtomRegistry,
-        profileSyncEnvironment.writeClientPrefs,
-        { environmentId: writer.environmentId, input: { entries: [item] } },
-        { reportFailure: false },
-      );
-      if (AsyncResult.isSuccess(singleResult)) {
-        wroteEntries.push(item);
-      } else if (isInvalidClientPrefError(singleResult)) {
-        markRejected(item.key);
-      } else {
-        sawTransientFailure = true;
-      }
-    }
-    if (wroteEntries.length > 0) {
-      return { status: "ok", wroteEntries, sawTransientFailure };
-    }
-    return sawTransientFailure ? { status: "failed" } : { status: "rejected_all" };
+    return AsyncResult.isSuccess(result);
   };
 
   const enqueueSyncWork = (work: () => Promise<void>): Promise<void> => {
@@ -546,84 +449,40 @@ export function startClientPrefsSync(): () => void {
 
       let nextShadow = plan.nextShadow;
       if (plan.pushToRemote.length > 0) {
-        const pushedByWriter: Array<{
-          readonly writer: SyncCandidate;
-          readonly entries: ReadonlyArray<ProfileSyncWriteClientPrefItem>;
-        }> = [];
-        const pushedEntries: Array<ProfileSyncWriteClientPrefItem> = [];
-        let remainingToPush: ReadonlyArray<ProfileSyncWriteClientPrefItem> = plan.pushToRemote;
-        let sawTransientFailure = false;
+        let acceptedWriter: SyncCandidate | null = null;
         for (const writer of profileMembers) {
-          if (remainingToPush.length === 0) break;
-          const outcome = await writeEntriesCompat(writer, remainingToPush);
-          if (outcome.status === "ok") {
-            pushedByWriter.push({ writer, entries: outcome.wroteEntries });
-            pushedEntries.push(...outcome.wroteEntries);
-            const wroteSet = new Set(outcome.wroteEntries.map((entry) => entry.key));
-            remainingToPush = remainingToPush.filter((entry) => !wroteSet.has(entry.key));
-            if (outcome.sawTransientFailure) {
-              sawTransientFailure = true;
-            }
-          } else if (outcome.status === "failed") {
-            sawTransientFailure = true;
+          if (await writeEntries(writer, plan.pushToRemote)) {
+            acceptedWriter = writer;
+            break;
           }
         }
-        if (pushedEntries.length === 0 && sawTransientFailure) continue;
+        if (acceptedWriter === null) continue;
 
-        const pushedKeySet = new Set(pushedEntries.map((entry) => entry.key));
-        // Never mark rejected/unpushed keys as synced in the shadow so once an older server
-        // upgrades (or a newer member joins), those keys automatically backfill.
-        const adjustedKeys: Record<string, DesktopClientSyncShadowEntry> = { ...nextShadow.keys };
-        for (const item of plan.pushToRemote) {
-          if (pushedKeySet.has(item.key)) continue;
-          const prevEntry =
-            shadow !== null && shadow.profileId === targetProfileId
-              ? shadow.keys[item.key]
-              : undefined;
-          if (prevEntry !== undefined) {
-            adjustedKeys[item.key] = prevEntry;
-          } else {
-            delete adjustedKeys[item.key];
-          }
+        const readAfter = await runAtomCommand(
+          appAtomRegistry,
+          profileSyncEnvironment.readClientPrefs,
+          { environmentId: acceptedWriter.environmentId, input: {} },
+          { reportFailure: false },
+        );
+        const readback = reconcileMultiWriterReadback({
+          batches: [
+            {
+              pushed: plan.pushToRemote,
+              remoteEntries: AsyncResult.isSuccess(readAfter) ? readAfter.value.entries : null,
+            },
+          ],
+          baseKeys: nextShadow.keys,
+          pendingKeys: pendingWriteKeys,
+          fallbackWall: Date.now(),
+        });
+        if (Object.keys(readback.concurrentRemotePatch).length > 0) {
+          await applySyncedClientSettingsPatch(readback.concurrentRemotePatch);
         }
         nextShadow = {
           version: 1,
           profileId: targetProfileId,
-          keys: adjustedKeys,
+          keys: readback.nextKeys,
         };
-
-        if (pushedByWriter.length > 0) {
-          // Read back each key from the specific writer that accepted it so delayed replication
-          // between mixed-version servers never reverts keys saved by an earlier writer.
-          const readbackBatches = await Promise.all(
-            pushedByWriter.map(async ({ writer, entries: writerEntries }) => {
-              const readAfter = await runAtomCommand(
-                appAtomRegistry,
-                profileSyncEnvironment.readClientPrefs,
-                { environmentId: writer.environmentId, input: {} },
-                { reportFailure: false },
-              );
-              return {
-                pushed: writerEntries,
-                remoteEntries: AsyncResult.isSuccess(readAfter) ? readAfter.value.entries : null,
-              };
-            }),
-          );
-          const readback = reconcileMultiWriterReadback({
-            batches: readbackBatches,
-            baseKeys: nextShadow.keys,
-            pendingKeys: pendingWriteKeys,
-            fallbackWall: Date.now(),
-          });
-          if (Object.keys(readback.concurrentRemotePatch).length > 0) {
-            await applySyncedClientSettingsPatch(readback.concurrentRemotePatch);
-          }
-          nextShadow = {
-            version: 1,
-            profileId: targetProfileId,
-            keys: readback.nextKeys,
-          };
-        }
       }
 
       await writeShadowIfChanged(shadow, nextShadow);
@@ -679,53 +538,33 @@ export function startClientPrefsSync(): () => void {
       value: currentSettings[key],
     }));
 
-    // Fail over across connected members of the profile (critical when localEnvironmentEnabled === false),
-    // carrying any keys rejected by an older server forward to newer connected writers.
-    const pushedByWriter: Array<{
-      readonly writer: SyncCandidate;
-      readonly entries: ReadonlyArray<ProfileSyncWriteClientPrefItem>;
-    }> = [];
-    let remainingEntries: ReadonlyArray<ProfileSyncWriteClientPrefItem> = entries;
-    let sawTransientFailure = false;
+    // Fail over across connected members of the profile (critical when localEnvironmentEnabled === false).
+    let acceptedMember: SyncCandidate | null = null;
     for (const member of profileMembers) {
-      if (remainingEntries.length === 0) break;
-      const outcome = await writeEntriesCompat(member, remainingEntries);
-      if (outcome.status === "failed") {
-        sawTransientFailure = true;
-        continue;
-      }
-      if (outcome.status === "rejected_all") {
-        continue;
-      }
-      pushedByWriter.push({ writer: member, entries: outcome.wroteEntries });
-      const wroteSet = new Set(outcome.wroteEntries.map((entry) => entry.key));
-      remainingEntries = remainingEntries.filter((entry) => !wroteSet.has(entry.key));
-      if (outcome.sawTransientFailure) {
-        sawTransientFailure = true;
+      if (await writeEntries(member, entries)) {
+        acceptedMember = member;
+        break;
       }
     }
 
-    if (pushedByWriter.length > 0) {
-      const readbackBatches = await Promise.all(
-        pushedByWriter.map(async ({ writer, entries: writerEntries }) => {
-          const readAfter = await runAtomCommand(
-            appAtomRegistry,
-            profileSyncEnvironment.readClientPrefs,
-            { environmentId: writer.environmentId, input: {} },
-            { reportFailure: false },
-          );
-          return {
-            pushed: writerEntries,
-            remoteEntries: AsyncResult.isSuccess(readAfter) ? readAfter.value.entries : null,
-          };
-        }),
+    if (acceptedMember !== null) {
+      const readAfter = await runAtomCommand(
+        appAtomRegistry,
+        profileSyncEnvironment.readClientPrefs,
+        { environmentId: acceptedMember.environmentId, input: {} },
+        { reportFailure: false },
       );
       const rawPreviousShadow = await readShadow();
       const previousShadow = rawPreviousShadow ?? emptyShadow(targetProfileId);
       const baseKeys: Record<string, DesktopClientSyncShadowEntry> =
         previousShadow.profileId === targetProfileId ? { ...previousShadow.keys } : {};
       const readback = reconcileMultiWriterReadback({
-        batches: readbackBatches,
+        batches: [
+          {
+            pushed: entries,
+            remoteEntries: AsyncResult.isSuccess(readAfter) ? readAfter.value.entries : null,
+          },
+        ],
         baseKeys,
         pendingKeys: pendingWriteKeys,
         fallbackWall: Date.now(),
@@ -738,12 +577,8 @@ export function startClientPrefsSync(): () => void {
         profileId: targetProfileId,
         keys: readback.nextKeys,
       });
-    }
-
-    // Re-queue remaining keys only on transient failures; keys rejected as unsupported by every
-    // connected older writer stay out of the shadow so they backfill once a server upgrades.
-    if (sawTransientFailure) {
-      for (const entry of remainingEntries) {
+    } else {
+      for (const entry of entries) {
         if (isSharedClientSettingKey(entry.key)) {
           pendingWriteKeys.add(entry.key);
         }

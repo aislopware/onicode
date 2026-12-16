@@ -111,6 +111,9 @@ export const settings = makeProviderSettingsSchema(
         descriptionLink: { label: "Create an API token", href: apiTokenCreationUrl },
       },
     }),
+    credentialRetired: Schema.optionalKey(Schema.Boolean).pipe(
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
   },
   { order: ["accessToken", "email", "apiToken"] },
 );

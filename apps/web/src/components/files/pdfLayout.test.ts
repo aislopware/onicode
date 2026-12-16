@@ -85,4 +85,11 @@ describe("pdfFindMatchRuns", () => {
       false,
     ]);
   });
+
+  it("finds a Turkish dotted capital I typed as a plain i", () => {
+    expect(pdfFindIncludes("İSTANBUL Şubesi", "istanbul")).toBe(true);
+    expect(pdfFindMatchRuns(["Merkez: ", "İzmir"], "izmir")).toEqual([false, true]);
+    expect(pdfFindIncludes("İzmir", "İZMİR")).toBe(true);
+    expect(pdfFindMatchRuns(["I", "\u0307STANBUL"], "İSTANBUL")).toEqual([true, true]);
+  });
 });

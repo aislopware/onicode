@@ -58,13 +58,6 @@
     " tillåter inte projekts layoutkommandon för worktrees."
   ],
   "8c98e3bc48894bde": ["Policyn för ", ["organization"], " tillåter inte länkade miljöer."],
-  "29ca71aaec1a2e0f": [
-    "Förbered kontexten medan agenten arbetar med ",
-    ["providers"],
-    ". För ",
-    ["openCode"],
-    " börjar ändringarna gälla nästa gång Onicode startar servern. I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
-  ],
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",
   "6df173423afc9e8e": "Innan cachen går ut (beta)",
@@ -322,6 +315,12 @@
   "84268b33dd4d6be3": [["used"], " används"],
   "148447d8c7194830": [["capacity"], " tillgängligt"],
   "96ead6e713e45429": [["capacity"], " lagring"],
+  "902921ef8be25448": "macOS kan räkna in lokala agenter och deras verktyg i minnesanvändningen för Onicode.",
+  "548991cdbcfca669": [
+    "Lokala agenter och deras verktyg använder cirka ",
+    ["usage"],
+    ". macOS kan räkna in detta i minnesanvändningen för Onicode."
+  ],
   "0d10fae8b000d03a": ["Tilldelade: ", ["names"]],
   "cd1f04ec5213bc69": ["stängde det här som ", ["reason"]],
   "37e7b53aa3d58048": "stängde det här",
@@ -3376,6 +3375,10 @@
   "ea21c65daf87e2cb": "Ange ett namn för den här vyn.",
   "e904762129dd1de6": ["Använd högst ", ["max"], " tecken."],
   "171d2bd28d10fcc1": "Det finns redan en vy med det här namnet.",
+  "cb6e80b32c4159b4": "Köa",
+  "a49146194dd37d55": "Väntar tills den aktuella omgången är klar och startar sedan en ny omgång.",
+  "db00c929f2ff47c0": "Styr om eller starta",
+  "8f978068b714399f": "Styr om den aktuella omgången när den kan ta emot ny inmatning. Annars fungerar det som ”Köa”, som startar en ny omgång när tråden är inaktiv.",
   "e72bf3694ce42fdd": "är lika med",
   "128f0ff976464016": "är inte lika med",
   "5b87f053a6eade85": "är en av",
@@ -3397,6 +3400,8 @@
     ["number"],
     " behöver en sökväg under body, headers eller query och ett värde."
   ],
+  "ae5217891f33d8de": "Agentåtkomst i 24 h",
+  "e2e8254c030c566c": "Dolt för agenten",
   "333ac55b8a4ef9f7": "Sealed in the zero-exposure broker; never visible to the agent or server",
   "56bee13ecd65205d": "Lagras säkert, visas aldrig för agenten",
   "3818d6407d16a7f9": "Hålls utanför chatten",
@@ -3404,9 +3409,9 @@
   "a378af4be3c2c500": "Hålls utanför chatten, i privata filer som den här agentens kommandon kan läsa i 24 timmar",
   "a5d0450a81e31cfa": "Klistra in hemligheten",
   "dbaa012fb7672193": "Även på din telefon, där din lösenordshanterare kan fylla i det",
+  "280f5129804c69ed": [["label"], " (valfritt)"],
   "2752b194ac7e923b": "Granted via zero-exposure broker",
   "5b9acf8a434c232e": "Sparad säkert och hålls privat",
-  "383ec0d25615ca90": ["Använd en 1Password-referens som ", ["example"], "."],
   "dd1d55ebf9de830c": "Det gick inte att läsa in hemlighetsbegäran.",
   "c4145484dd087511": "Den här hemlighetsbegäran finns inte längre.",
   "8734936c5103fe3d": "Den här hemlighetsbegäran har redan besvarats.",
@@ -3414,12 +3419,6 @@
   "70f4c80811ceb3b1": "Agenten som frågade har stoppats, så den här hemligheten kan inte användas.",
   "0e3767baaf08e8e6": "Det gick inte att lagra hemligheten.",
   "045c9363e47784ef": "Det gick inte att spara hemligheten. Försök igen.",
-  "7c71b1c524a6e02e": [
-    "Det gick inte att läsa hemligheten från hemlighetsleverantören ”",
-    ["provider"],
-    "”. Lås upp den och försök igen, eller ange värdet."
-  ],
-  "23420c58a977996a": "Det gick inte att läsa hemligheten från hemlighetsleverantören.",
   "bfcb7c67650df822": "Agenter läser den via MCP-servern.",
   "f1642d6daf9ca619": ["Läses in av ", ["providers"]],
   "dacd97801a2d6395": ["Onicode ger den till ", ["providers"]],
@@ -3484,6 +3483,63 @@
   "96e261ec462ae465": "Klar",
   "8ba17ef39c0af4ea": "Avslutad i förtid",
   "714fc58594f960e9": [["seconds"], " s"],
+  "df9b3b867df4754e": [
+    ["host"],
+    " kräver Onicode ",
+    ["minVersion"],
+    " eller senare. Uppdatera Onicode för att ansluta."
+  ],
+  "39445d919a0a81c0": [
+    "Onicode ",
+    ["minVersion"],
+    " eller senare krävs. Uppdatera både den här appen (",
+    ["clientVersion"],
+    ") och ",
+    ["host"],
+    " (",
+    ["serverVersion"],
+    ")."
+  ],
+  "8223f836f132c3f9": [
+    "Den här appen (",
+    ["clientVersion"],
+    ") är lägre än minimiversionen (",
+    ["minVersion"],
+    ") som krävs av ",
+    ["host"],
+    ". Uppdatera Onicode för att fortsätta."
+  ],
+  "13ca42245cc2d9f2": [
+    "Den här appen (",
+    ["clientVersion"],
+    ") är äldre än ",
+    ["host"],
+    " (",
+    ["serverVersion"],
+    "). Uppdatera Onicode till ",
+    ["serverVersion"],
+    " för att ansluta."
+  ],
+  "e520087cc45e251c": [
+    ["host"],
+    " (",
+    ["serverVersion"],
+    ") är äldre än den här appen (",
+    ["clientVersion"],
+    "). Uppdatera Onicode på ",
+    ["host"],
+    " för att ansluta."
+  ],
+  "81bb1ba639807dfc": [
+    ["host"],
+    " (",
+    ["serverVersion"],
+    ") är äldre än den här appen (",
+    ["clientVersion"],
+    "). Kör `onicode update` på ",
+    ["host"],
+    " för att uppdatera."
+  ],
   "9c707077ee352c90": [
     "Den här klienten stöds inte av servern. Uppdatera appen eller använd en kompatibel version för att ansluta till ",
     ["host"],
@@ -3496,6 +3552,7 @@
   ],
   "061db4286660c980": "Den här enheten är offline",
   "39815d187e40e09b": [["host"], " kör en äldre Onicode"],
+  "f9a14f31e06c4861": "Den här appen behöver uppdateras för att ansluta",
   "bd4cc54e0b51e479": ["En annan Onicode svarar på adressen till ", ["host"]],
   "4b3c32488aeb6888": ["Den här enhetens session på ", ["host"], " har gått ut"],
   "4f999b756625e3c9": ["Den här enhetens åtkomst till ", ["host"], " har återkallats"],
@@ -3506,7 +3563,20 @@
   "775c496e0a449680": ["Det gick inte att ansluta till Onicode på ", ["host"]],
   "a631a1a00876b7ac": ["Onicode på ", ["host"], " svarade inte"],
   "31fb114fa8f62be6": "Anslut den här enheten till nätverket. Onicode återansluter av sig själv.",
+  "872765d92b7020e9": [
+    "Kör `onicode update` på ",
+    ["host"],
+    " så att den matchar den här appens version."
+  ],
   "990acfb1bf3de54a": ["Uppdatera Onicode på ", ["host"], "."],
+  "95c83fc6c1be7e7a": [
+    "Uppdatera Onicode på den här enheten till ",
+    ["minVersion"],
+    " eller senare och uppdatera sedan ",
+    ["host"],
+    " till samma version."
+  ],
+  "5606cf3721537a42": ["Uppdatera Onicode på den här enheten till ", ["targetVersion"], "."],
   "2368f3326dd38c6d": "Om den här enheten är på ett annat nätverk kan en annan dator ha den adressen där. Onicode försöker igen när nätverket ändras.",
   "602cfc47b0fa27ce": "Starta om Onicode på den här enheten.",
   "1ec004b7f0e7b2fc": [
@@ -3565,6 +3635,7 @@
   "5f9328ee267bd6f3": "Nästa försök",
   "d9f6965d342cec70": "Appversion",
   "575601234743a0b1": "Värdversion",
+  "810c8558b44d63f2": "Minimiversion",
   "7ce5c72d71db3d27": "Fel",
   "66185fb44d236449": "Spårnings-ID",
   "1a0b465bc6ae14a6": [["host"], " svarade inte på någon sparad rutt."],
@@ -3621,6 +3692,8 @@
   "da04bd2d4b29e585": ["Det gick inte att ansluta. Återansluter… Orsak: ", ["error"]],
   "54749e4dbf685fcb": "Återansluter…",
   "3f7a4f552eb9ee75": "Ansluten",
+  "48d819eee122a20e": "Serveruppdatering krävs",
+  "d29ef5e12104c38f": "Appuppdatering krävs",
   "3cfa4620b84de811": "Klienten stöds inte",
   "783fe8721ae775b4": ["Anslutningen misslyckades. Orsak: ", ["error"]],
   "9dbe8b76006179c9": "Anslutningen misslyckades",
@@ -3703,6 +3776,7 @@
   "d35e15e79ab8b8eb": "Namnlös tråd",
   "52e0f2acd8eefc92": "Bifogad bild",
   "a9406cb603a18154": "Bifogade bilder",
+  "c9fdb65e43b1029c": "Röst",
   "d18a37db2d462005": ["Fil: ", ["name"]],
   "cdf83c4264ef2b11": "Kunde inte tolka den här filen.",
   "5de3367a5070f933": "Det här dokumentet innehåller ogiltig XML eller XML som inte stöds.",
@@ -4038,7 +4112,6 @@
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " min"],
   "87bf9917a9349f91": [["hours"], " h ", ["minutes"], " min"],
-  "16fdda75ed209332": "Miljön har ingen session.",
   "73697a9ce78c8797": "Källmiljön är inte ansluten.",
   "a4737907fab5726a": "Mappen för trådar utan projekt har inte nått den här enheten än. Försök igen.",
   "6a34c0d17c259cc9": "Inget projekt",
@@ -4139,6 +4212,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Cachad",
   "37c2334897cd002b": ["Fas ", ["number"]],
   "9549028c19657d3b": "Arbetsflöde",
   "8d8b53f61fcb4f53": [
@@ -4193,6 +4267,7 @@
   "d6e16bc660376879": ["Kör · ", ["label"]],
   "82aeb2358dc16045": ["Väntar på ", ["groups"]],
   "1bd9dfcadea4c554": ["Kör ", ["groups"]],
+  "94d9357656f20c22": ["Väntar på dig · ", ["tasks"]],
   "d0a56145cb89b208": "Väntar på en subagent",
   "b20c254fc4f4c948": "Kör en subagent",
   "70e182db5b885c48": "Väntar på ett kommando",
@@ -7824,7 +7899,10 @@
   "6d29eb163aa86dc7": ["Går ut om ", ["duration"]],
   "33097b99f6ffff3b": "Filen är inte tillgänglig på den här datorn.",
   "5e082ee6394012c0": "Det gick inte att dra filen",
-  "573fb77a899f6463": "Versionerna matchar inte. Försök synka klienten och servern till samma Onicode-version.",
+  "521c37b5ce33bece": "Versionskonflikt. Synkronisera klienten och servern till samma version av Onicode.",
+  "8d70ceebf4477833": "Versionskonflikt",
+  "4b3ad477e9d78930": ["App ", ["clientVersion"], " · Min. ", ["minClientVersion"]],
+  "8cece14c47608c4b": ["App ", ["clientVersion"], " · Server ", ["serverVersion"]],
   "5a9071da109c45cb": "Temafilen är inte giltig JSON.",
   "891e0ec4c7b45484": "VS Code-tema",
   "a7bcc4ed3e4e3383": "VS Code-temat har ingen ”editor.background”-färg, så det finns inget att bygga en palett från.",
@@ -8167,7 +8245,6 @@
   "a3bf0c85c10be78d": "Sidochattar kan inte starta sidochattar.",
   "809d0e3585ae77f9": "Subagenttrådar kan inte starta sidochattar.",
   "2bf8fbd744403f7e": "Sidochattar är inte redo än. Försök igen om en stund.",
-  "9d41bd09a6e0a18a": "Uppdatera den här miljöns Onicode-server för att använda sidochattar.",
   "7ce4baaec52762dd": "Återgå till huvudfönstret för att starta en sidochatt.",
   "04c97ae61f290b83": "Sidochattar startar efter det första meddelandet.",
   "48b6684ebd5e0190": "Tillgängligt när trådens worktree har konfigurerats.",
@@ -8248,6 +8325,9 @@
   "8253bf01dd74b3f5": "Gå till fil",
   "a98430e73239726f": "Lägg till projekt",
   "5e80a98bcdfca4b7": "Öppna WSL-mapp",
+  "36cb362e5532a52c": "Stäng av enkelt sidofält",
+  "2538540e3b2f58ed": "Slå på enkelt sidofält",
+  "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
   "62b66356b58cb841": "Öppna pull requests",
   "6e63446be265174c": "Öppna ärenden",
   "c4a57796810f295b": "Öppna arbetsflöden",
@@ -9468,6 +9548,7 @@
   "0dd9c50df357f591": ["Markera som oläst (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Lossa (", ["count"], ")"],
   "652b166e9c350086": "Väntar på godkännande",
+  "4b4347a583a51a97": "Behöver dig",
   "1fa6718f54a57470": "Väntar på input",
   "81637e5d81ca080e": "Ansluter",
   "290697130e4e1406": "Återansluter",
@@ -9951,6 +10032,40 @@
       }
     ]
   ],
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -9979,6 +10094,7 @@
     },
     " till i Länkade objekt"
   ],
+  "4d6f7abb7c73b034": "Stack",
   "3326a14ee3ac5341": "Lägg till i chatten",
   "54346cbaeca965aa": "Kopiera",
   "e210444d674a40d1": "Klistra in",
@@ -10109,6 +10225,7 @@
   "389ceedaf941ccdd": "Den här Macen har Apple Silicon, men Onicode kör fortfarande Intel-versionen under Rosetta. Ladda ned den tillgängliga uppdateringen för att byta till den inbyggda Apple Silicon-versionen.",
   "c3c283ec505fc00e": "Den här Macen har Apple Silicon, men Onicode kör fortfarande Intel-versionen under Rosetta. Starta om för att installera den nedladdade Apple Silicon-versionen.",
   "8e58216662e6939a": "Den här Macen har Apple Silicon, men Onicode kör fortfarande Intel-versionen under Rosetta. Nästa appuppdatering ersätter den med den inbyggda Apple Silicon-versionen.",
+  "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
   "58403ab5a809153d": [
     "Uppdateringen ",
     ["version"],
@@ -10135,6 +10252,7 @@
     " har laddats ned. Klicka för att starta om och installera."
   ],
   "048f1619c9b7a71d": "Uppdateringen misslyckades",
+  "c38ec1ad5100c82e": "Manuell uppdatering krävs",
   "da7dbb06eb0521bc": "Uppdaterad",
   "1d45e88138b4a837": "Uppdatering redo att laddas ned",
   "f44a122983fb1952": "Uppdatering redo att installeras",
@@ -10498,7 +10616,6 @@
   "8df2dbefb38f01e9": "Inställningen sparades inte",
   "98fbae839ccbf26f": ["Kunde inte spara på ", ["label"], ": ", ["error"]],
   "b17960a16cc445b4": "Det gick inte att spara. Försök att återansluta och spara igen.",
-  "917a4fde1c0f4874": "Uppdatera äldre servrar för att spara den här inställningen.",
   "80d6f348b2263cd0": "Inställningen sparades i vissa miljöer",
   "e75521c17d51ef09": ["Sparat på ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Öppna i sidopanelen",
@@ -10897,6 +11014,8 @@
   "0237efa9069e2814": "Kunde inte ladda ned modellen. Kontrollera den här miljöns anslutning och försök igen.",
   "7e735a3b67b2254b": "Ingen modell matchar ditt språk. Välj en modell eller ändra språket i röstinställningarna.",
   "9fd5212336a33d65": "Kunde inte läsa in transkriberingsmodeller. Kontrollera anslutningen och försök igen.",
+  "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",
+  "86e2b95d33827ca8": "Röstinställningar",
   "9e9ada12d7c7276a": "Röstinmatning är inte tillgänglig",
   "1b2183fa95a0b204": [["provider"], " via ", ["environment"]],
   "f9aca37d9d1c0ab4": "Röstinmatningen har inget utkast att spela in i.",
@@ -10994,7 +11113,6 @@
   "a296bc3c238859b9": "kommando",
   "b6ef047cb7b6c0dd": "övervakare",
   "c3395b0598ed5d35": "bakgrundsuppgift",
-  "9aea90dd2673afd1": "Ändra höjd på kommandots utdata",
   "87d9fff2bd603dde": "Kommando",
   "4dc43b20d105a2d7": "I kö",
   "014fa4b777e09303": "Väntar",
@@ -11284,6 +11402,7 @@
   "50fbd8d1734a2f2a": "Transkriberar…",
   "bcf43ae7b6c16ae5": "Städar upp…",
   "802c2f17566cc3ae": "Försök transkribera igen",
+  "fb3692e31c480e22": "Spela in ljud",
   "21755d6e9eaa5f1c": "Starta röstinmatning",
   "af3f008d527296eb": "Stoppa röstinmatning",
   "6756ae8537340415": "Esc kasserar inspelningen",
@@ -12118,6 +12237,7 @@
   "aae1e87a3919b642": "Den kan ha ont om minne. Tvångsstopp dödar dess processer.",
   "470cef5d9218ea61": "Tvångsstoppar…",
   "b9a547b1936fb658": "Tvångsstoppa",
+  "b1ce6149856a7fd3": "Väntar på dig",
   "3ec95125ff90f5aa": [
     "Väntar · ",
     {
@@ -12415,6 +12535,8 @@
   "552e139c0166cffe": "I takt",
   "e9a32d3bc6c4b17d": "Under takten",
   "0424f7ef1bbd30f8": "Gränser",
+  "1d28859f957f9a4b": "Använt",
+  "b542cf2e60ab1a0a": "Kvar",
   "4dd4656ecbf1e048": "Konfigurera",
   "f70dcd91536eb023": "Kontextfönster",
   "000eb0d8ff801e9b": "Kontext",
@@ -12426,16 +12548,17 @@
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
-  "95937b8d260b6a03": [["timeLeft"], " % av fönstret kvar"],
-  "faee49a94a7f52f7": ["Återställs om ", ["duration"], " · ", ["time"]],
-  "97e259062514b692": [["left"], " % kvar"],
-  "ce5c14971ba74aae": [["label"], ": ", ["used"], " % använt"],
-  "b2623d5adf5b4887": [["label"], ": ", ["left"], " % kvar"],
+  "41f3328940bf1211": ["Konto ", ["initials"]],
   "8e3bdf76bd97ef90": "Inloggade konton",
+  "95937b8d260b6a03": [["timeLeft"], " % av fönstret kvar"],
   "f6729ad1815600e9": ["+", ["percent"], " % om ", ["duration"], " · ", ["time"]],
+  "faee49a94a7f52f7": ["Återställs om ", ["duration"], " · ", ["time"]],
   "cc79e9adf707d227": ["Från ", ["sources"]],
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], " % använt"],
   "bdcef6cf8a531442": [["label"], ": ", ["left"], " % kvar över ", ["accounts"], " konton"],
+  "b2623d5adf5b4887": [["label"], ": ", ["left"], " % kvar"],
+  "97e259062514b692": [["left"], " % kvar"],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "Urklipps-API:t är inte tillgängligt vid kopiering av administratörsbegäran.",
   "2009fe299751c846": "Kunde inte kopiera administratörsbegäran till urklipp.",
@@ -12543,9 +12666,10 @@
   "951e739cd9c63771": "Avarkivera källkonversationen för att merga tillbaka den här",
   "3e43ba38dc317506": ["Merga tillbaka den här konversationen till ", ["parentTitle"]],
   "74a75caba8d196d3": "Merga tillbaka den här konversationen till källan",
+  "dff03ea9a1e7f90c": "Stäng högerpanelen",
+  "06dea1c0b1c820eb": "Öppna subagenter i panelen",
   "010274c4de338057": ["Härkomst · ", ["runningCount"], " körs"],
   "205aebd39280171b": "Härkomst",
-  "06dea1c0b1c820eb": "Öppna subagenter i panelen",
   "e9cc11706d0f04d4": "Fler trådåtgärder",
   "e570baebc968676c": ["Sidochattar · ", ["runningSideChats"], " körs"],
   "f3867dc4375508d8": "Sidochattar",
@@ -13097,7 +13221,6 @@
   "782f53e41d8cb118": "Full åtkomst",
   "6420d1b544e25bc0": "Tillåt kommandon och ändringar utan att fråga.",
   "f3e628efe079a3fc": [["organization"], " begränsar trådar till ", ["mode"], "."],
-  "d7cb45af5c78b157": "Lokal utcheckning eller worktree",
   "4a5b2fa42b4f00e5": "Gren och pull request",
   "aa3c0b142e86e0b7": "Ändringar",
   "89b47ad6c14843e3": "Servrar",
@@ -13208,10 +13331,10 @@
   "0eb20c05c6f7254f": "Gränsen för bilagor har nåtts.",
   "ee0fa654072fd5eb": "Utkastet avvisade den här bilagan (dubblett eller gränsen för bilagor nådd).",
   "9b9e4718603d7ee4": "Byt svarsmodell för den här tråden",
-  "83227f5c789f79cd": "Redigera instruktionerna som varje agent får",
   "7622fc5f36567f48": "Ställ en sidofråga i en ny sidochatt",
   "fc03ea4f0b8998b7": "Samma som /side",
   "cdba0f49a3696806": "Starta en ny session; tidigare meddelanden förblir synliga",
+  "83227f5c789f79cd": "Redigera instruktionerna som varje agent får",
   "5b64e8bec77304dd": "Kör leverantörskommando",
   "e9be2b28ba668425": [["scope"], "-färdighet"],
   "574819fc38a37ad1": "Kör leverantörsfärdighet",
@@ -13416,6 +13539,11 @@
   "bc57fdef2cf44507": ["Servern ", ["environment"]],
   "d900895b786f1032": "server",
   "d64269d2c1506700": "Dölj den här serverns trådar. Slå på den igen under Miljöer.",
+  "37858d5238ee6966": [["environment"], ": ", ["status"]],
+  "2cb5019132df37e7": ["Servern ", ["label"]],
+  "252aed6a2c96d8a8": "Uppdatera server",
+  "4abee348e58b2712": "Starta om för att uppdatera",
+  "ea1bf3217916dcaa": "Uppdatera app",
   "a6528cf818473317": [["environment"], " återansluter"],
   "03f60bfa49fac05f": [["environment"], " är offline"],
   "231ebd12f91c2ba1": "Försök igen nu",
@@ -13759,6 +13887,7 @@
   "844e7289a3f27db4": "Kunde inte spara filen",
   "6c987c36a20ce867": "Försök igen.",
   "516b62bc2668a2d5": "Bilaga",
+  "2d65ecab1d4b2e9e": "Ljudförhandsvisning",
   "2986641f41a54a69": "Inaktivera radbrytning",
   "cd5b9b44450869c0": "Aktivera radbrytning",
   "ee361b7450085f83": "Kopiera förhandsvisning",
@@ -13784,11 +13913,14 @@
     "-filer."
   ],
   "d3170aa2bb08efbd": "Spara den för att öppna den i en app som stöder det här filformatet.",
+  "f79937298ade6b25": "Ljudet är inte tillgängligt. Öppna filen eller försök spela upp igen.",
+  "4da9ab93c5161448": "Pausa inspelningen",
+  "69ec1271f1d3fabd": "Spela upp inspelningen",
+  "ff2669e4562b9ec4": "Uppspelningsposition för inspelningen",
   "1b40370b6fb3115f": ["Ljudet är inte tillgängligt. Öppna ", ["name"]],
   "fd17ae88c25015b1": ["Ljudet är inte tillgängligt. Försök igen med ", ["name"]],
   "e659068c7ee0070c": ["Läser in ", ["name"]],
   "5a75006af1c51b0b": ["Pausa ", ["name"]],
-  "f79937298ade6b25": "Ljudet är inte tillgängligt. Öppna filen eller försök spela upp igen.",
   "21ef54c9ca91c869": ["Försök igen med ", ["name"]],
   "f1b86aebe2e914c8": "Det tog för lång tid att förhandsvisa filen. Stäng den och försök igen.",
   "2b332e4dfe7a1c02": "Kunde inte läsa in filvisaren. Stäng den och försök igen.",
@@ -14430,7 +14562,6 @@
   "2f73fb93ee16e015": "Token",
   "9db33b41d0c1c895": "Rubrik",
   "a25aa3b0fd78e5ae": ["Kopiera ", ["label"]],
-  "b00c1d834ace85c2": "Uppdatera Onicode i den här miljön för att ansluta andra appar.",
   "a4e67a8afed622c8": "Anslut till miljön först.",
   "fb4516dffeebe159": "Klar",
   "82b53d699f86a160": "Vilken app?",
@@ -14707,6 +14838,7 @@
       }
     ]
   ],
+  "3ea437f214bc0c1d": "Tillbaka",
   "216ab7514aea1d61": "Starta utan agent",
   "f77d000c0710f066": "Aktivera",
   "867aad9fa51d58df": "Konfigurera alla",
@@ -14996,7 +15128,6 @@
   "c7d4087c68708029": "Körbar inställning",
   "d0677b546c962bd9": "Reposkript / MCP",
   "7730463d403b8486": "Synkrelä",
-  "d5e1ea1351765b80": "Hemlighetsleverantör",
   "7949e3e9b0d3ddc1": "Textgenerator",
   "e7d3f0c6fd5464a4": "Källa för användningsgräns",
   "c37913ff6c4b61f8": "Versionshanteringsvärd",
@@ -15129,6 +15260,17 @@
   "acd795adf745f820": "Använd en pull request-URL, 123 eller #123.",
   "f0e72f780902f355": "Pull request-URL eller #42",
   "3e42814d5a07cf27": "Länka",
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vill merga in i ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Länka pull request",
   "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
   "df7748381aa2e73b": [
@@ -16188,6 +16330,12 @@
   "4b06ecc433d44388": "Ingen med åtkomst matchar det.",
   "5b111d965d62ac52": "Personerna med åtkomst kunde inte läsas.",
   "6f3a7b3922cc79e5": "Redan tillfrågad",
+  "f123603fdca4349c": "Kontroller misslyckas",
+  "f73f0112ae73e143": "Din granskning",
+  "a96d64f451f486ff": "Kontrollerna körs",
+  "c4da46c1c7f9360f": "Granskning krävs",
+  "8bab2d861adc005b": "Redo att mergas",
+  "6b283ade3bc91978": "Kontroller godkända",
   "3625557b4fc8ba68": "Matchad i beskrivningen",
   "ad822604a0059e71": "matchad i beskrivningen",
   "e11c623ba869d152": "Ingen merge-metod är tillgänglig för det här repot.",
@@ -16803,6 +16951,34 @@
   "4b45e056cfaefaf6": "Avfärda från tråden",
   "5f029a6440de2840": "Länkade objekt är inte tillgängliga",
   "f4c3f09d10b451b3": "Trådens miljö är inte tillgänglig.",
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " länkad"],
+        "other": [["count"], " länkade"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " öppen"],
+        "other": [["count"], " öppna"]
+      }
+    ]
+  ],
+  "a3d03da7c8b9912e": [
+    "länkad",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
   "15a560968264b0ed": "Öppna",
   "a4e0e1e0bad3dcd8": "Inga länkade pull requests",
@@ -17038,11 +17214,6 @@
     ]
   ],
   "095a31bac63ac346": "Det gick inte att uppdatera trådens pull request",
-  "9ac86d9a92dfda2c": "aktuell",
-  "bbfee7d6375fc94b": [["position"], " av ", ["count"]],
-  "f52752fa2ecef485": "Aktuell",
-  "1def7da6605df6de": "Senaste trådar",
-  "8e36744e6d4d7f62": "Släpp för att öppna",
   "8ea93270a64cab1d": "Sök i projektets innehåll…",
   "3a69e037cacc240b": ["Sök i filinnehåll i ", ["project"]],
   "add8167a1410648f": "Matcha versaler/gemener",
@@ -17348,6 +17519,10 @@
   "b248f0d328e78d43": "Läser in arkiverade trådar",
   "27c561953cf60eb0": "Kunde inte läsa in arkiverade trådar",
   "d0091af66f464127": "Kontrollerar anslutna miljöer.",
+  "a1cf50ddc345b7f3": "Sök arkiverade trådar",
+  "7396d44bd1e6a2d7": "Rensa sökning",
+  "17465962a6b31078": "Inga matchande arkiverade trådar",
+  "bf48d23c0e9359d6": "Prova en annan titel, ett annat projekt eller en annan miljö.",
   "5792186af998d39a": [
     "Arkiverad ",
     {
@@ -17744,7 +17919,6 @@
   "d6a83a50104ff552": "Kunde inte spara ändringen. Kontrollera anslutningen och försök igen.",
   "e1a304bf7c2b8eb1": "API-nyckel",
   "4c5ece9751576cc4": ["API-nyckel för ", ["company"]],
-  "0dc44541671c825b": ["Referens till API-nyckel för ", ["company"]],
   "3bb51add3e84fb82": "Ange API-nyckel",
   "715783d9968a9d2d": "Ange en API-nyckel, inte en URL eller en hemlighetsreferens.",
   "8edea18701ee8b41": "Om du uppdaterar nyckeln förblir diktering aktiverad.",
@@ -18331,7 +18505,6 @@
   "b7081d2139dc9690": ["Inloggad som ", ["account"], " med åtkomsttoken som sparats här."],
   "093313bf5d058a1a": ["Inloggad som ", ["account"], " med EXPO_TOKEN på servern."],
   "3c13e8661fe5ee4c": ["Inloggad som ", ["account"], " med serverns eas login."],
-  "5f6aaaac8ca19fe2": "Ange en giltig hemlighetsreferens.",
   "3b5d8e9f36218fc6": "Antalet inaktiva minuter måste vara mindre än sessionsminuterna.",
   "3ef6796d2484c64f": "Ge värden en etikett och gränser inom de visade intervallen.",
   "8b85290a208e569e": "Lägg till Expo-värd",
@@ -18355,7 +18528,6 @@
   "0e195fc3051aab63": "Expo-simulatorer kräver ett betalt Expo-konto. En session körs i upp till 115 minuter och stoppas tidigare om den är inaktiv i det angivna antalet inaktiva minuter, så inaktiva minuter måste vara färre än sessionsminuterna.",
   "51871067d54921fa": "När du sparar startas värden om och dess pågående sessioner stoppas.",
   "df8a8c0bd0a4abb4": ["Användning: ", ["resource"]],
-  "deb64779437b1857": "Uppdatera Onicode på den här datorn för att se dess hårdvara.",
   "8648346e0a4132af": "Läser hårdvara…",
   "36e52cafc2686202": "Anslut till den här miljön för att ändra dess ikon.",
   "3668294eefc55e68": "Din session i den här miljön kan inte ändra dess inställningar.",
@@ -18517,6 +18689,7 @@
   "49176210c2822002": "Avstängda",
   "0fe287ef0e9482b7": "Behöver uppdateras",
   "b3f75956c0383b83": "Har gått ut",
+  "d20c427d4d5907b1": "Versionskonflikt",
   "515e51144f464bb3": "Svarar inte",
   "64cb46f72002c126": "Fungerar inte",
   "b76bd86598f18228": "Nåbar",
@@ -18534,7 +18707,6 @@
   "f72516a40690ca9b": "Läser in länkar…",
   "d3f32dede5097df3": "Länkarna kunde inte läsas in",
   "7ca1a1e2fc0fd299": "Inaktiverat av policy",
-  "f35cf967407cad8c": "Länkade miljöer är avstängt",
   "ace01fdee2b450c6": "Länkade miljöer är inte tillgängligt",
   "106b99257587dee9": "Länkarna kan inte läsas härifrån",
   "0a3b4afb481a9c50": [
@@ -18658,17 +18830,17 @@
   "e39e295ef3422539": "Adresser",
   "cad025754d337625": "Länkad",
   "1348ec7fbac528d1": "Senast nådd",
-  "6292e065e598b63c": [["label"], " stöder inte länkade miljöer. Uppdatera Onicode där."],
-  "d9a46f4bf2c1570d": [
-    "Slå på Länkade miljöer i Labs-inställningarna på ",
-    ["label"],
-    " för att länka därifrån."
-  ],
   "4c4a6b436fa16f34": ["Länkade miljöer är inte tillgängligt på ", ["label"], "."],
   "c1bca9ffd214ed5b": ["Den här appen får inte läsa länkarna som ", ["label"], " har."],
   "33eebd6e0005965c": ["Kunde inte läsa in länkarna som ", ["label"], " har: ", ["error"]],
   "e0817800dcff657b": "Läser in länkade miljöer…",
   "795a90347cecb382": "Har gått ut. Länka den igen med en ny parkopplingskod.",
+  "2a8b23f28889b50c": [
+    "Versionskonflikt (motparten kör ",
+    ["version"],
+    "). Uppdatera båda datorerna till samma version av Onicode."
+  ],
+  "2d2abc54e497d21c": "Versionskonflikt. Uppdatera båda datorerna till samma version av Onicode.",
   "5b60debdda719afc": "Svarar inte just nu.",
   "8814083b2c0276ea": [
     [
@@ -18963,8 +19135,6 @@
   "f86dc7ceaa1160a9": "Kö: redigera senaste köade meddelandet",
   "10f133661b6c6ca9": "Kopiera länk: Högerpanel eller tråd",
   "7becdc6f3255bcdb": "Sidofält: växla",
-  "a18ad75272919742": "Senaste trådar: nästa",
-  "ce5ca2a15e248983": "Senaste trådar: föregående",
   "1f7a97cb2d7aeefd": "Navigering: bakåt",
   "c772c85d5f2f8eea": "Navigering: framåt",
   "4cedf35251137750": "Terminal: växla",
@@ -19084,7 +19254,7 @@
   "7fb7ec3e37bcad13": "Det gick inte att spara. Försök igen.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Gruppera trådar i sidofältet i projektmappar. Fästa trådar ligger överst, och Snoozade och Klara ligger under mapparna.",
-  "ccc1e5c173b087a2": "Enkelt sidofält (gruppera per projekt)",
+  "163de303cac06994": "Välj ”Lägg till i grupp…” eller ”Flytta till grupp…” i sidofältet (under ”Organisera” om det visas). Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
   "2f50aa20dc2b1bf0": "Trådgrupper",
   "d15c3375b72fa1de": "Visa trådar i mappar på två rader: rubriken och därunder de objekt du placerar på sidofältets trådkort under Utseende.",
   "6601877529f4e924": "Mapprader på två rader",
@@ -19328,7 +19498,6 @@
   ],
   "c4119dc5135ee61b": "Sök områden eller anteckningar",
   "30ace1d1f40a393f": "Sök arkiv eller anteckningar…",
-  "7396d44bd1e6a2d7": "Rensa sökning",
   "db54cc84af3c4999": "Aktiva arkiv",
   "7ad760331c9ae2b1": [
     [
@@ -19575,9 +19744,6 @@
   "42477c06fd4c7f42": "Testa mikrofonen",
   "13b2645dcf3f466a": "Spela in tio sekunder och spela upp det. Ljudet stannar på den här enheten.",
   "e4595b357d43aeeb": "Avbryt mikrofontestet",
-  "4da9ab93c5161448": "Pausa inspelningen",
-  "69ec1271f1d3fabd": "Spela upp inspelningen",
-  "ff2669e4562b9ec4": "Uppspelningsposition för inspelningen",
   "7dbd7e8943e8931f": "Öppnar mikrofonen…",
   "efa31f38b611e912": "Kunde inte spela upp inspelningen. Försök spela in igen.",
   "4d8e39af5dac3ee2": "Alla språk",
@@ -19723,8 +19889,6 @@
   "d091099a0d9420a1": ["Importerade ", ["name"]],
   "7ff01e4c69ed605d": ["Från ", ["provider"]],
   "09a8d622e10913e3": "Det gick inte att läsa.",
-  "4d562e8c5d1ace66": "Den här miljöns server är äldre än plugins",
-  "38761e7192893a96": "Uppdatera den för att installera plugins här.",
   "13cf707459294230": "Färdigheter, kommandon, underagenter, hooks, regler och MCP-servrar i ett paket. Varje agent i den här miljön får det som dess leverantör stöder.",
   "607045576d4a95cb": "Lägg till plugin",
   "582e155f909e9bc4": "Läser in plugins…",
@@ -20262,8 +20426,6 @@
   "0cd1d572e8d4d0de": "Extra CLI-argument som skickas till pi --mode rpc när sessionen startar.",
   "5de5b5e2925cbf52": "Begränsad till ett repo, projekt eller en arbetsyta. Skapa den i Bitbucket-inställningarna för det objektet.",
   "9e5b039959e38eb3": "Med en API-token i stället för en åtkomsttoken.",
-  "6a1b4100eb1d93cb": "Når alla repon som ditt Atlassian-konto kan nå.",
-  "f747f15315fb3022": "Skapa en API-token",
   "733db4a56e82c7a4": "En git.cafe-token som används före CAFE_TOKEN och cafe-inloggningen, så att GitCafe fungerar utan att CLI:t är inloggat.",
   "cac6fd72a138de86": "t.ex. --chrome",
   "517b443f80c8d58e": "t.ex. 300000",
@@ -20307,7 +20469,6 @@
   "41cf6b3c3cfad11a": ["Det gick inte att avbryta uppdateringen av ", ["provider"]],
   "424cd65e895f9c3b": "Det gick inte att stoppa leverantörsuppdateringen.",
   "bf8dc75bfb03ff52": "Kunde inte uppdatera leverantörsinstansen",
-  "9ee400bac0aad170": "Miljön stöder inte den här inställningen. Uppdatera Onicode där.",
   "169deb753849aaea": ["Ta bort leverantörsinstansen ", ["provider"], "?"],
   "c7cbf68c5346e288": "Kunde inte ta bort leverantörsinstansen",
   "e2b388715f77b641": "Leverantören togs bort, men hanterade filer finns kvar",
@@ -20546,7 +20707,6 @@
   "15cf1e5f6faf65ee": "Ingen röst matchar.",
   "883989f2f06e8af9": "Återställ skärmdelning till standard",
   "add9fe899cdbb545": "Anslut till den här miljön för att byta namn på den.",
-  "793134829c6e53c1": "Uppdatera Onicode i den här miljön för att byta namn på den.",
   "d9b307729a2ddeaf": "Datornamn",
   "7a5b4572ef7aeae7": "Byt namn på miljö",
   "5316e9d9a5da0eb9": [["value"], " s"],
@@ -20744,7 +20904,6 @@
       }
     ]
   ],
-  "2cb5019132df37e7": ["Servern ", ["label"]],
   "7c16da895b8f6c2a": "Uppdatera",
   "36fe056f9e13d36f": ["Lossa ", ["label"]],
   "b71568956ab7ff02": ["Fäst ", ["label"]],
@@ -20822,6 +20981,7 @@
   "b0526919863fa87e": "Kunde inte uppdatera den schemalagda uppgiften",
   "1c4e8f979f5fe1f0": "Lyssnar",
   "ee29435a561b86a5": "Inte schemalagd",
+  "7434809c62781474": "I kö",
   "9eef6c4b1c023fee": ["Aktivera ", ["title"]],
   "8e922e5211799412": ["Åtgärder för ", ["title"]],
   "8b56e0605e19e3dc": "Schemalagd körning",
@@ -20886,6 +21046,7 @@
   "54a91ff60df73f67": "Körs på",
   "38a217dd7e45602f": "Miljön är inte tillgänglig",
   "7fb7c49543b38696": "t.ex. Leta efter problem i Sentry",
+  "bbf04c5214fca9bb": "Leverans",
   "fcc3128b08de70fe": "Välj ett projekt",
   "855b8ea5de8616f2": "Sökväg till utcheckning",
   "86d681e02962bb29": "Prompt",
@@ -21106,170 +21267,17 @@
   ],
   "defe064067aaf23a": "Sparad hemlighet, ange ett nytt värde för att ersätta den",
   "baae238d32303934": "Inte angiven",
-  "bb2c3ef156125137": "Bitwarden-kontot måste vara en e-postadress eller identifierare utan mellanslag.",
-  "23e35d6114ef4112": "Bitwarden-serverns URL måste vara en giltig http(s)-URL.",
-  "0ea635f97b74400f": "Bitwarden-serverns URL måste använda https:// eller http://.",
-  "5756e93ad20b2b02": "Bitwarden-serverns URL får inte innehålla inbäddade inloggningsuppgifter.",
-  "7b421fa00833aeca": "Ange ett namn.",
-  "75302d75e5939d6a": "Det finns redan en hemlighetsleverantör med det här namnet.",
-  "ee817488b5716bc0": "Ange 1Password-kontot.",
-  "96f46fc6fb6f61f4": ["Redigera ", ["label"]],
-  "aa3d81888488edf0": "Lägg till en Bitwarden-leverantör",
-  "a6163bffd6001d73": "Lägg till en 1Password-leverantör",
-  "e1f5c9a545aa8e5c": "Bitwarden",
-  "bb3d45845cb2f870": "Personlig",
-  "bfea440b9c1f4c9d": "Spara ändringar",
-  "a82722245b133453": [
-    "Leverantörsvariabler, MCP-servrar och reläer på ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " kan läsa hemligheter via referens med hjälp av Bitwarden-CLI på den servern."
-  ],
-  "8fce5b783b71ed3f": [
-    "Leverantörsvariabler på ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " kan läsa värden från den via namn. Värden läses med op-CLI:t på den servern när en leverantör startar."
-  ],
-  "8d1913010b570f2c": "Bitwarden",
-  "3926856e28fe2c79": "Konto (valfritt)",
-  "daf8daec701f0863": "Konto",
-  "b727cbe17f8d34d3": "E-postadress eller identifierare som visas för det här Bitwarden-valvet.",
-  "c3d6c8494c7d4b8f": "Kontots kortnamn, inloggningsadressen utan https:// eller id:t som op account list visar.",
-  "53eb2caf87a62968": "Server-URL (valfritt)",
-  "1da83938f73d1c49": "Lämna tomt för officiella Bitwarden Cloud eller ange URL till en egen Vaultwarden-server.",
-  "455cb08bf8dff9c6": "Värde",
-  "d80eb0fbe8db13df": ["Källa för ", ["label"]],
-  "9e4041c5f501e710": ["Sök valvobjekt för ", ["label"]],
-  "ad6ef4ada3e7db46": "Sök valvobjekt",
-  "74ecc10022591413": "Sök valvobjekt…",
-  "d9f3b43b0caae8f3": "Kunde inte nå servern",
-  "5e1345a5470b935d": "Du kan inte kontrollera hemligheter i den här miljön",
-  "caa8ec64b0e6c62c": "Kontrollera att hemligheten kan lösas",
-  "30450f0f299c8add": "Kontrollerar hemligheten",
-  "924b88b8cbcda59c": "Hemligheten löstes",
-  "b9142ec18aebf60f": [["label"], " misslyckades: ", ["detail"]],
-  "da2f9537da3bbaf5": [["label"], " löstes"],
-  "efb19324bb4104ae": ["Referens för ", ["label"]],
-  "7b4a7b001b62dc5e": ["Kontrollera ", ["label"]],
-  "d05f56d2129e990b": "Sök",
-  "302ac96c2aa12d8a": "Inga matchande objekt hittades. Kontrollera att valvet är upplåst.",
-  "5207923ffaa3ba45": ["Röst · ", ["provider"]],
-  "e9bb575498d34712": "Valvsession:",
-  "f4c41486b4a774b1": "Inga hemlighetsleverantörer konfigurerade.",
-  "ec641c6126181460": "Lägg till ett 1Password- eller Bitwarden-valv och välj det sedan som källa för en leverantörsvariabel eller reläinloggning.",
-  "89f807b5e63060fe": "Växla kontots synlighet",
-  "c65abbd37077ac5b": ["Leverantör som inte stöds (", ["kind"], ")"],
-  "ba78c6716c210007": ["Kunde inte låsa ", ["label"]],
-  "780f93405e758d08": ["Låste ", ["label"]],
-  "5d91deb6e6c5cb88": "Klar",
-  "2da10feda785e931": "Inte inloggad",
-  "bc5b6345bd95438a": "CLI saknas",
-  "921e608e5fef7ef6": "Fel",
-  "ba54cb17e3ff312a": ["Uppdatera status för ", ["label"]],
-  "f1e4a92d9e436e77": "Inloggning med en Bitwarden API-nyckel är inaktiverad över okrypterade anslutningar utanför loopback (ws://).",
-  "40f517ef5fe04349": "Upplåsning med huvudlösenord är inaktiverad över okrypterade anslutningar som inte är loopback (ws://).",
-  "6d44634e5e468243": ["Autentiserade ", ["label"], " på ", ["machine"]],
-  "2bb05936e1f8feac": ["Låste upp ", ["label"], " på ", ["machine"]],
-  "16036967dc7bb4b1": [
-    "Hemlighetsleverantörer är avstängda på ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "72a8f495ae40cd46": [
-    "Uppdatera Onicode på ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " för att hantera dess hemlighetsleverantörer."
-  ],
-  "13d4f258e93f1dc1": "Anslut en miljö för att hantera de hemlighetsleverantörer som dess leverantörsvariabler läser från.",
-  "88466f5a03be2419": "Inställning för hela miljön. Välj en miljö för att ändra den.",
-  "528e51fd629b340f": "Logga in (API-nyckel)",
-  "a62519ce18490905": "Kontrollerar status…",
-  "6000065dab7815ee": "Kontrollera status",
-  "29454fd7ccb6b16b": "Lås",
-  "001b1dd0a82b18d7": [
-    "Inloggning till eller upplåsning av ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " är inaktiverad över okrypterade anslutningar utanför loopback (ws://). Anslut till ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " via HTTPS, Tailscale eller en SSH-tunnel för att fortsätta."
-  ],
-  "100ae635775a379a": [
-    "Logga in på ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "eeafa83cb738f5bb": [
-    "Autentisera headless-versionen av Bitwarden-CLI på ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " med din personliga API-nyckel. Inloggningsuppgifterna skickas direkt till servern och synkas aldrig."
-  ],
-  "a66dcd5fb334e570": "Inloggning med en Bitwarden API-nyckel kräver localhost, HTTPS, Tailscale eller en SSH-tunnel.",
-  "9a55a35bbf505ab4": [
-    "Lås upp ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "f73d994753ddb35d": [
-    "Ange ditt huvudlösenord för Bitwarden för att låsa upp valvsessionen i minnet på",
+  "1bd02019c1ce78a4": "Broker-värd:",
+  "a836dae4eb4b48ea": [
+    "Bitwarden Zero-Exposure Secret Broker är inte tillgänglig på",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Ditt lösenord sparas aldrig på disk."
+    ". Den stöds på macOS- och Linux-(glibc)-värdar."
   ],
-  "52279fbbe27187e4": "Upplåsning med ett Bitwarden-huvudlösenord kräver localhost, HTTPS, Tailscale eller en SSH-tunnel.",
-  "a1d5240b86fa28ba": "Huvudlösenord",
-  "3a1f900f9fb2ab93": "Lås upp valv",
-  "086f5a6d6476d383": [
-    "Ta bort ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "?"
-  ],
-  "0d5b3b39f92c04e4": "Ta bort leverantör",
-  "7702fc857b2ebb7c": [
-    "Inget läser från ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Själva hemligheterna påverkas inte."
-  ],
-  "e01682f8bd5db19f": [
-    "De här läser från ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " och kommer att avmarkeras. Själva hemligheterna påverkas inte."
-  ],
+  "7424bed11fdbed14": "Anslut en miljö för att hantera Bitwarden-hemligheter och zero-exposure-lån.",
   "1c683ad0ce1116f0": "Tillåtet",
   "a7074e485249126d": "Inte beviljat",
   "32659cddbd37d220": "De här behörigheterna gäller din aktiva rutt. Andra rutter kan ha andra behörigheter.",
@@ -21583,6 +21591,7 @@
   "797e1de9bb2deae5": "Se dina agenter och importera projekt.",
   "4caaafb5bd6e5556": "Juridiskt",
   "e5be79f0e6294efc": "Meddelanden för beroenden, resurser och valfria verktyg som Onicode använder.",
+  "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
   "cbf6a6bbc17e75e1": "Visa ett popup-meddelande när en annan tråd blir klar, misslyckas eller behöver indata eller godkännande medan appen har fokus.",
   "83ca942c7163904f": "Slå ihop matchande repon från olika miljöer.",
   "609da998ca13521e": "Ordningen på projekt i sidofältets projektväljare och kommandopaletten.",
@@ -21955,8 +21964,6 @@
   "e15d037f0f727ff6": "Onicode · installerad",
   "0c15e8e82196952a": "Onicode · kopierad",
   "f869a783945c014a": "Onicode",
-  "cbe55120fb4a289d": "Den här miljöns server är äldre än skills",
-  "e412064c312c873e": "Uppdatera den för att hantera skills här.",
   "ce502615776d4075": "Varje agent får varje skill en gång. Brytarna här gäller hela miljön.",
   "43484bcfefb35bfd": "Brytarna här gäller det här projektet och ersätter miljöns.",
   "8ec0442c1c7acd4b": "Lägg till skill",
@@ -21985,6 +21992,7 @@
   "909dedb0e298ed7c": "Från ett git-repo, skills.sh-registret eller en mapp i den här miljön.",
   "c317fa79a76d4963": "Källa",
   "a5898eda29cd6161": "Sök på skills.sh",
+  "d05f56d2129e990b": "Sök",
   "c2012eda0b042861": "Inga skills matchar.",
   "aea955d43377a7fc": "Kontrollerar ögonblicksbilder…",
   "47c140553625f808": "Stöds inte på den här plattformen.",
@@ -22208,6 +22216,7 @@
     "-värd använder, eller stäng av en värd."
   ],
   "9e8b725de0072098": "Inloggad som",
+  "daf8daec701f0863": "Konto",
   "ecb9684abcb07322": [
     "Aktivt ",
     {
@@ -22630,9 +22639,7 @@
   "78b926809086135f": "Tar bort…",
   "13d078f8b571281a": "Ta bort nu",
   "658e08b27c9e0eeb": "Senaste körning",
-  "4b2f52e1b5de48cb": "Uppdatera de valda miljöerna för att använda lagringsrensning, eller välj en dator som stöder det.",
   "322ac4ef68a717f0": "Blandat bland valda datorer",
-  "5fbcb53641bf6fa4": "Uppdatera de valda datorerna för att konfigurera rensning av projektets worktrees.",
   "ad35914203cbbcf8": "Automatisk rensning av worktrees",
   "a086e2c3cf2cb8b4": "Behåll projektets worktrees tills du tar bort dem manuellt.",
   "aefb897336d83a00": "Använd de här reglerna för projektet.",
@@ -22734,6 +22741,7 @@
   ],
   "970b485c0df86bbd": "Profilnamn",
   "455f4c6b1b3f320e": "Visas på varje dator som använder denna profil.",
+  "bb3d45845cb2f870": "Personlig",
   "f2628f7853e3ec0f": "Synkronisera autentiseringsuppgifter",
   "2ed1780299414e17": "Totalsträckskrypterad synkronisering för leverantörers API-nycklar och OAuth-token, MCP-headers/env och OAuth-inloggningar, källkodstoken och röstnycklar.",
   "0771981219f2d8d2": "Alltid aktiv hubb",
@@ -23212,6 +23220,7 @@
   "93bcc448d9f131d0": "Sidofältets kontroller",
   "5351d8c32e601f49": "Sidofältets markering",
   "4206a8260db40259": "Terminalens bakgrund",
+  "921e608e5fef7ef6": "Fel",
   "f9dacebb4b0c056b": [
     "”",
     ["label"],
@@ -23270,6 +23279,7 @@
   "c73043c3d17a89c8": "Minimera temaredigeraren",
   "0a6804469217ea0e": "Stäng temaredigeraren",
   "b1aab7dd48680521": ["Slå ihop med ”", ["label"], "”"],
+  "bfea440b9c1f4c9d": "Spara ändringar",
   "741da9176f6828c5": "Lägg till ljus palett",
   "4ab1ca1cbcc0fcf8": "Lägg till mörk palett",
   "f2ba1c687d850d82": "Temanamn",
@@ -23384,6 +23394,7 @@
   "4b88979cfa4d7ef5": ["Använd temat ", ["label"], ", aktivt nu"],
   "e05b29979ff43021": ["Använd temat ", ["label"]],
   "8dbf2dcb39fe9180": ["Duplicera ", ["label"]],
+  "96f46fc6fb6f61f4": ["Redigera ", ["label"]],
   "8244be81de37ed4b": ["Exportera ", ["label"]],
   "e49961fa6e1aa29c": ["Ta bort teman från ", ["collectionLabel"]],
   "17c9ab9aeaeaba26": ["Ta bort ", ["label"]],
@@ -23572,6 +23583,14 @@
   "2a942f0bc16dcc63": "HTTP-källa för kvoter",
   "d0c48c036ea14b08": [["name"], " · Inaktiverad"],
   "c792e744936dbe1b": "Lägg till HTTP-källa",
+  "086f5a6d6476d383": [
+    "Ta bort ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
   "4032a03ee5301037": "Den sparade anslutningen och dess autentiseringsuppgifter tas bort från den här miljön.",
   "d4d5c3f7ad6081dc": "Auto",
   "48127190ce8060ad": "Tryck för att växla, håll ned för att prata",
@@ -23633,6 +23652,7 @@
   "466fedece1f482ae": "Modell",
   "49948e775d2c43a0": ["Miljön kan inte transkribera ljud: ", ["reason"], "."],
   "a00f790f49e96b07": "Inte nedladdad",
+  "5d91deb6e6c5cb88": "Klar",
   "75aebd806f505fd2": "Kunde inte ladda ned modellen",
   "2a1064967909956d": "Kunde inte välja modellen",
   "7093490e3e3d7f13": "Mest exakt",
@@ -23673,6 +23693,8 @@
   "4aff6a945816a99f": "Namn och termer som ska stavas på ditt sätt, sparade på den här enheten.",
   "745975a3581da25c": "Rensa transkriptioner",
   "5d9225bd1bc83965": "Av som standard. Skickar transkriptionen och närliggande utkasttext, aldrig ljud, till rensningsmodellen.",
+  "e5b62c3f63ffccc9": "Bifoga inspelningen utan att transkribera den när modellen stöder ljud.",
+  "50b334d6f70f8d11": "Originalljud",
   "c24ee4d1a8a1787a": "Röstinmatning använder den första anslutna mikrofonen i listan.",
   "6b881c141776e1a9": "Kortkommando för diktering",
   "e8cf331376ab432d": "Läge för dikteringskortkommando",
@@ -23986,7 +24008,6 @@
   "bc8eac5a8919c85d": "Underhåll",
   "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "Om",
-  "c9fdb65e43b1029c": "Röst",
   "b9bb3d505fb6423f": "Versioner och ärenden",
   "b5833e5aa46f8faa": "Delning och åtkomst",
   "aba29d437ae25c42": "Inställningar",
@@ -24041,6 +24062,7 @@
   "97159b8f9c3349a4": "användning kvot hastighetsbegränsning återställning återhämta fortsätt",
   "cac7d70a0cd22347": "dölj fäll ihop pågående bevakning trådar inkorg sidofält hylla",
   "743dda5e37bdd614": "beta mappar projektträd klassiskt sidofält",
+  "5e44213d3518a6cd": "beta grupp relaterade trådar sidofält datorer lägg till i grupp flytta till grupp organisera efter ämne projekt förgreningar subagenter",
   "43eeee8c6cc810b8": "beta enkelt sidofält mapprader flera rader gren pull request detaljer",
   "0419a86dcbff1088": "beta popout lossa flytande fristående tråd fönster",
   "87826b0c9c56666e": "dölj verktygsanrop kommandon redigeringar sökningar arbetslogg aktivitet tyst chatt zen bara slutliga svar",
@@ -24210,10 +24232,8 @@
   "dcb869c6a04805cc": "export import oniprofile enc lösenfras återställning ren epok",
   "7d3bbd58b76cb2b1": "Repokopplingar för synk",
   "ccaacda7beae9ba4": "repokopplingar fast fjärr koppla koppla bort utcheckning delat repo",
-  "f820aa6f07a35735": "Hemlighetsleverantörer",
-  "0742fdf920a460db": "1password bitwarden valv bw op inloggningsuppgifter api nyckel lås upp lås",
-  "1530004d22f67c92": "Lägg till hemlighetsleverantör",
-  "497f762abd2a7481": "ny 1password bitwarden valv bw op cli konto server url",
+  "821a333f0704b54c": "Bitwarden-hemlighetsbroker",
+  "0872167d584e5fc2": "bitwarden zero exposure broker valv hemligheter inloggningsuppgifter touch id face id lån nattpass",
   "32649709cb8bbe90": "anteckningar kom ihåg agenter sparade preferenser feedback claude code codex minne import",
   "9a4d81660c8f61be": "konsolidera slå ihop dubbletter inaktuella anteckningar schemalagd uppgift",
   "3ef2f40a87c9dfca": "Arkiverade trådar",
@@ -24240,14 +24260,32 @@
   "5d79960ab601b701": "Välj kortkommando",
   "f57d2947f511bc06": ["Startar om om ", ["seconds"], " s"],
   "25aa1120cc50b690": ["Laddar ned … ", ["percent"], " %"],
+  "8b67e81535ca6857": "Automatiska uppdateringar är inte tillgängliga i den här versionen.",
   "d2cd8705701f6722": "Uppdateringen installerades inte.",
+  "e94ebf8be024a77d": "Kunde inte hitta den nödvändiga uppdateringen ännu.",
   "8ab8ab83a9415c6d": "Uppdateringen kunde inte laddas ned.",
-  "854b8ecc38cdb235": "Dags att uppdatera",
   "c89853235391b9f6": "En Onicode-uppdatering har väntat i två dagar. Installera den för att fortsätta arbeta.",
   "237b20452a3b1394": [
     "Onicode ",
     ["version"],
     " har väntat i två dagar. Installera den för att fortsätta arbeta."
+  ],
+  "0b57d4de9f8a6b1d": [
+    ["host"],
+    " kräver Onicode ",
+    ["minVersion"],
+    " eller senare, och den här appen kör ",
+    ["clientVersion"],
+    ". Uppdatera Onicode för att återansluta."
+  ],
+  "e20885dc695e4aa6": "Den här servern",
+  "22593437d6e40672": [
+    ["host"],
+    " kör Onicode ",
+    ["serverVersion"],
+    ", och den här appen kör ",
+    ["clientVersion"],
+    ". Båda måste köra samma version för att ansluta."
   ],
   "217cf339cb57b5e5": "Den här versionen av Onicode stöds inte längre. Installera uppdateringen för att fortsätta arbeta.",
   "ed78e27fbe85cb0f": [
@@ -24255,8 +24293,9 @@
     ["version"],
     " för att fortsätta arbeta."
   ],
-  "4abee348e58b2712": "Starta om för att uppdatera",
+  "854b8ecc38cdb235": "Dags att uppdatera",
   "bc03a28db28170a4": "Starta om nu",
+  "e297913b1aae5d3c": "Hämta uppdatering",
   "2fbd421139ce3c29": "Gå tillbaka",
   "c4828c33d09ed09c": "Gå framåt",
   "aba2fe3ecdb4e1ed": [
@@ -24334,6 +24373,17 @@
     " väntande"
   ],
   "0d3c18666db35887": ["Gruppåtgärder för ", ["name"]],
+  "9440a93941cd8f94": "Konfigurerar",
+  "9d97a7f9e1151ede": "Mål",
+  "a64bf8a49e0b84ca": "Arbetar",
+  "9842880493c5d4b3": "Väntar",
+  "4e36ecfa529e06a6": "Godkännande",
+  "853f8ef3cf7eddc8": "Indata",
+  "2b33fbdee40824e8": "Behöver dig",
+  "4e2cda7e59c8b279": "Begränsad",
+  "f2c2d92538d121a6": "Misslyckades",
+  "615d2fdc0a93bb24": "Väckt",
+  "3289313a9cc92802": "Klar",
   "fff4e0dabbb7668d": "Ny tråd i gruppen",
   "e63f39d2dec63ede": "Lossa grupp",
   "9f574222c0dc9b59": "Fäst grupp",
@@ -24368,16 +24418,6 @@
   ],
   "5b43574dce682f85": "Ett fel uppstod",
   "f923e3ed6cf7fd31": "Snooza tråd",
-  "9440a93941cd8f94": "Konfigurerar",
-  "9d97a7f9e1151ede": "Mål",
-  "a64bf8a49e0b84ca": "Arbetar",
-  "9842880493c5d4b3": "Väntar",
-  "4e36ecfa529e06a6": "Godkännande",
-  "853f8ef3cf7eddc8": "Indata",
-  "4e2cda7e59c8b279": "Begränsad",
-  "f2c2d92538d121a6": "Misslyckades",
-  "615d2fdc0a93bb24": "Väckt",
-  "3289313a9cc92802": "Klar",
   "915c92ecde05b381": "Väntar",
   "5d951bbad16901a1": "Fäst",
   "3c63a2b469ed60dc": [
@@ -24482,6 +24522,7 @@
   "c6463f8a590d28c9": ["Onicode ", ["version"], " är redo"],
   "14eb31f3eb6dda11": "Uppdatera",
   "c6e4645356d7463a": "Om du låter den vara startar Onicode om och uppdateras medan du är borta.",
+  "430e1cb20d083490": ["Uppdatera Onicode till ", ["version"], " manuellt på den här datorn."],
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "Versionsinformation för uppdateringen",
   "9dd53d8800e2c835": "Intel-version på Apple Silicon",
@@ -24909,12 +24950,9 @@
   "59e6cdf357f52c19": "Linjen visar var jämn förbrukning skulle ligga.",
   "82f94ffdb2c10992": "Använda en återställningskredit?",
   "2ddc8e12899a5f25": "Använd kredit",
-  "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Abonnemang",
   "424d7c2e4a55f637": "Pool",
   "542b6cc324265cb6": "Via",
-  "1d28859f957f9a4b": "Använt",
-  "b542cf2e60ab1a0a": "Kvar",
   "d842db45f35ec58e": "Återställs",
   "e686e0ac1986b577": "Jämn takt",
   "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
@@ -25118,6 +25156,7 @@
   "8a51da6d48b38844": "Cacheskrivning",
   "0d0ebe731397aaf5": "Utdata",
   "1ba73c78066f8f9d": "Övrigt",
+  "df402692553d8fd4": "Övriga utdata",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Snabb",
   "b451c62a2d45932a": "Ultrasnabb",
@@ -25759,127 +25798,24 @@
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
   "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
-  "36cb362e5532a52c": "Stäng av enkelt sidofält",
-  "2538540e3b2f58ed": "Slå på enkelt sidofält",
-  "f123603fdca4349c": "Kontroller misslyckas",
-  "f73f0112ae73e143": "Din granskning",
-  "a96d64f451f486ff": "Kontrollerna körs",
-  "c4da46c1c7f9360f": "Granskning krävs",
-  "8bab2d861adc005b": "Redo att mergas",
-  "6b283ade3bc91978": "Kontroller godkända",
-  "a3d03da7c8b9912e": [
-    "länkad",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+  "29ca71aaec1a2e0f": [
+    "Förbered kontexten medan agenten arbetar med ",
+    ["providers"],
+    ". För ",
+    ["openCode"],
+    " börjar ändringarna gälla nästa gång Onicode startar servern. I Codex-tester minskade pauserna från 7–8 sekunder till cirka 20 ms. Codex kräver fjärrkomprimering v2 och tillämpar ändringar nästa tur."
   ],
-  "d2645d42c8609ac7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " länkad"],
-        "other": [["count"], " länkade"]
-      }
-    ]
-  ],
-  "5b244ccb8a5d771e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " öppen"],
-        "other": [["count"], " öppna"]
-      }
-    ]
-  ],
-  "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " vill merga in i ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "4d6f7abb7c73b034": "Stack",
-  "0c48e9d021669ff5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["count"],
-          " ",
-          [
-            "term",
-            "select",
-            {
-              "cr": "ändringsbegäran",
-              "mr": "merge request",
-              "other": "pull request"
-            }
-          ]
-        ],
-        "other": [
-          ["count"],
-          " ",
-          [
-            "term",
-            "select",
-            {
-              "cr": "ändringsbegäranden",
-              "mr": "merge requests",
-              "other": "pull requests"
-            }
-          ]
-        ]
-      }
-    ]
-  ],
-  "df402692553d8fd4": "Övriga utdata",
-  "163de303cac06994": "Välj ”Lägg till i grupp…” eller ”Flytta till grupp…” i sidofältet (under ”Organisera” om det visas). Förgreningar och trådar som agenten startar läggs till automatiskt. Subagenter hålls åtskilda.",
-  "5e44213d3518a6cd": "beta grupp relaterade trådar sidofält datorer lägg till i grupp flytta till grupp organisera efter ämne projekt förgreningar subagenter",
-  "ae5217891f33d8de": "Agentåtkomst i 24 h",
-  "e2e8254c030c566c": "Dolt för agenten",
-  "a1cf50ddc345b7f3": "Sök arkiverade trådar",
-  "17465962a6b31078": "Inga matchande arkiverade trådar",
-  "bf48d23c0e9359d6": "Prova en annan titel, ett annat projekt eller en annan miljö.",
-  "dff03ea9a1e7f90c": "Stäng högerpanelen",
-  "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
-  "c38ec1ad5100c82e": "Manuell uppdatering krävs",
-  "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
-  "430e1cb20d083490": ["Uppdatera Onicode till ", ["version"], " manuellt på den här datorn."],
-  "902921ef8be25448": "macOS kan räkna in lokala agenter och deras verktyg i minnesanvändningen för Onicode.",
-  "548991cdbcfca669": [
-    "Lokala agenter och deras verktyg använder cirka ",
-    ["usage"],
-    ". macOS kan räkna in detta i minnesanvändningen för Onicode."
-  ],
-  "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",
-  "86e2b95d33827ca8": "Röstinställningar",
-  "fb3692e31c480e22": "Spela in ljud",
-  "2d65ecab1d4b2e9e": "Ljudförhandsvisning",
-  "e5b62c3f63ffccc9": "Bifoga inspelningen utan att transkribera den när modellen stöder ljud.",
-  "50b334d6f70f8d11": "Originalljud",
-  "3ea437f214bc0c1d": "Tillbaka",
-  "dc82fe53ac351523": "Den här inställningen finns inte längre i den Onicode-version som den här miljön kör.",
-  "cb0cedce492117a7": "Cachad",
-  "280f5129804c69ed": [["label"], " (valfritt)"],
-  "cb6e80b32c4159b4": "Köa",
-  "a49146194dd37d55": "Väntar tills den aktuella omgången är klar och startar sedan en ny omgång.",
-  "db00c929f2ff47c0": "Styr om eller starta",
-  "8f978068b714399f": "Styr om den aktuella omgången när den kan ta emot ny inmatning. Annars fungerar det som ”Köa”, som startar en ny omgång när tråden är inaktiv.",
-  "7434809c62781474": "I kö",
-  "bbf04c5214fca9bb": "Leverans",
-  "4b4347a583a51a97": "Behöver dig",
-  "2b33fbdee40824e8": "Behöver dig",
-  "94d9357656f20c22": ["Väntar på dig · ", ["tasks"]],
-  "b1ce6149856a7fd3": "Väntar på dig",
+  "9aea90dd2673afd1": "Ändra höjd på kommandots utdata",
+  "d7cb45af5c78b157": "Lokal utcheckning eller worktree",
+  "9ac86d9a92dfda2c": "aktuell",
+  "bbfee7d6375fc94b": [["position"], " av ", ["count"]],
+  "f52752fa2ecef485": "Aktuell",
+  "1def7da6605df6de": "Senaste trådar",
+  "8e36744e6d4d7f62": "Släpp för att öppna",
+  "a18ad75272919742": "Senaste trådar: nästa",
+  "ce5ca2a15e248983": "Senaste trådar: föregående",
+  "6a1b4100eb1d93cb": "Når alla repon som ditt Atlassian-konto kan nå.",
+  "f747f15315fb3022": "Skapa en API-token",
   "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
   "3b2d9ef9d4799c03": "Öppna trådar",
   "a4b4399b75cd2179": "Visar ditt senaste meddelande överst med svaret under, i stället för att hoppa till slutet.",

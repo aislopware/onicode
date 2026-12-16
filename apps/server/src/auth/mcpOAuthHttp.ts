@@ -4,6 +4,7 @@ import {
   AuthMcpClientRegistration,
   AuthMcpRegistrationError,
   EnvironmentHttpApi,
+  MCP_PEER_LINK_SOFTWARE_ID,
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -14,6 +15,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as McpOAuth from "./McpOAuth.ts";
+import * as ServerVersionPolicy from "../versionPolicy.ts";
 import {
   consentPath,
   PAGE_HEADERS,
@@ -73,6 +75,7 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const oauth = yield* McpOAuth.McpOAuth;
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    const versionPolicy = yield* ServerVersionPolicy.resolveVersionPolicy;
     const protectedResource = () =>
       requestUrls.pipe(Effect.map(McpOAuth.protectedResourceMetadata));
 
@@ -92,6 +95,11 @@ export const layer = HttpApiBuilder.group(
                 error: "invalid_client_metadata",
                 error_description: `Invalid client metadata: ${cause.message}`,
               }),
+          ),
+          Effect.tap((metadata) =>
+            metadata.software_id === MCP_PEER_LINK_SOFTWARE_ID
+              ? versionPolicy.checkClientRequest({ request, surface: "peer_in", mode: "normal" })
+              : Effect.void,
           ),
           Effect.flatMap(oauth.register),
           Effect.map((client) => ({
@@ -173,7 +181,7 @@ export const layer = HttpApiBuilder.group(
           );
         }),
       )
-      .handle("decision", ({ payload }) =>
+      .handle("decision", ({ payload, request }) =>
         Effect.gen(function* () {
           const urls = yield* requestUrls;
           yield* noStore;
@@ -190,6 +198,13 @@ export const layer = HttpApiBuilder.group(
               }),
             );
           if ("redirectTo" in authorization) return authorization;
+          if (authorization.client.peerLink) {
+            yield* versionPolicy.checkClientRequest({
+              request,
+              surface: "peer_in",
+              mode: "normal",
+            });
+          }
           return yield* oauth.approve({ authorization, decision: payload.decision }).pipe(
             Effect.map((redirectTo) => ({ redirectTo })),
             Effect.mapError((error) => new AuthMcpApprovalError({ message: error.message })),
@@ -199,6 +214,13 @@ export const layer = HttpApiBuilder.group(
       .handle("token", ({ payload, request }) =>
         Effect.gen(function* () {
           yield* noStore;
+          if (yield* oauth.isPeerLinkClientId(payload.client_id)) {
+            yield* versionPolicy.checkClientRequest({
+              request,
+              surface: "peer_in",
+              mode: "normal",
+            });
+          }
           return yield* oauth.exchangeCode({ request, urls: yield* requestUrls, token: payload });
         }),
       )

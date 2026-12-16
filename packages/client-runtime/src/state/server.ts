@@ -12,7 +12,6 @@ import {
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
   type ServerConfigStreamEvent,
-  type ServerFeatureFlags,
   type ServerLifecycleLegacyThreadMigrationPayload,
   type ServerLifecycleReadyPayload,
   type ServerLifecycleWelcomePayload,
@@ -885,11 +884,6 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
           if (Option.isNone(next) || next.value === Option.getOrUndefined(current)) {
             return;
           }
-          reconcileAgentMcpServersOff(
-            supervisor.target.environmentId,
-            Option.getOrUndefined(current)?.config.settings.disabledAgentMcpServers,
-            next.value.config.settings.disabledAgentMcpServers,
-          );
           yield* Ref.set(pendingPersistence, Option.some(next.value.config));
           yield* SubscriptionRef.set(state, next);
           yield* Queue.offer(persistence, next.value.config);
@@ -1082,14 +1076,6 @@ function mapLifecycleResult<A, E>(
   });
 }
 
-/** Whether an environment's server turned on a feature flag; unset flags and unloaded configs are off. */
-export function hasFeatureFlag(
-  config: Pick<ServerConfig, "featureFlags"> | null | undefined,
-  flag: keyof ServerFeatureFlags,
-): boolean {
-  return config?.featureFlags?.[flag] === true;
-}
-
 export function resolveServerConfigValue(
   projection: ServerConfigProjection | null,
   initialConfig: ServerConfig | null,
@@ -1131,18 +1117,14 @@ interface FetchedWorkspaceSnapshot {
 const MAX_FETCHED_WORKSPACE_SNAPSHOTS = 32;
 
 /**
- * Servers with `providerWorkspaceSnapshotsOnDemand` leave per-cwd snapshots out of the config,
- * so the ones this client fetched are merged back in. Older servers send every snapshot and
- * their drops, so their config is used as is.
+ * Servers leave per-cwd snapshots out of the config stream, so the ones this client fetched
+ * on demand are merged back in.
  */
 export function withFetchedWorkspaceSnapshots(
   config: ServerConfig,
   fetched: ReadonlyArray<FetchedWorkspaceSnapshot>,
 ): ServerConfig {
-  if (
-    fetched.length === 0 ||
-    config.environment.capabilities.providerWorkspaceSnapshotsOnDemand !== true
-  ) {
+  if (fetched.length === 0) {
     return config;
   }
   return {
@@ -1229,209 +1211,14 @@ export type AgentMcpServerOffPatch = Pick<
   "setDisabledAgentMcpServers" | "disabledAgentMcpServers"
 >;
 
-interface AgentMcpServersOffPending {
-  confirmed?: ReadonlyArray<string> | undefined;
-  activeWriteKey?: string | undefined;
-  activeWriteStreamSeen: boolean;
-  readonly staleKeys: Set<string>;
-  readonly expectedStreamKeys: Array<string>;
-  inFlight: number;
-}
-
-const agentMcpServersOffPending = new Map<EnvironmentId, AgentMcpServersOffPending>();
-const agentMcpServersOffQueue = new Map<EnvironmentId, Promise<void>>();
-
-function serverSetKey(servers: ReadonlyArray<string>): string {
-  return JSON.stringify(Array.from(new Set(servers)).sort());
-}
-
-function isCommandFailureResult(result: unknown): boolean {
-  return (
-    result !== null && typeof result === "object" && "_tag" in result && result._tag === "Failure"
-  );
-}
-
-function extractReturnedDisabledAgentMcpServers(
-  result: unknown,
-): ReadonlyArray<string> | undefined {
-  if (result === null || typeof result !== "object") return undefined;
-  const candidate =
-    "_tag" in result && result._tag === "Success" && "value" in result ? result.value : result;
-  if (
-    candidate !== null &&
-    typeof candidate === "object" &&
-    "disabledAgentMcpServers" in candidate &&
-    Array.isArray(candidate.disabledAgentMcpServers) &&
-    candidate.disabledAgentMcpServers.every((entry): entry is string => typeof entry === "string")
-  ) {
-    return candidate.disabledAgentMcpServers;
-  }
-  return undefined;
-}
-
-function reconcileAgentMcpServersOff(
-  environmentId: EnvironmentId,
-  previous: ReadonlyArray<string> | undefined,
-  next: ReadonlyArray<string> | undefined,
-): void {
-  if (next === undefined) return;
-  const pending = agentMcpServersOffPending.get(environmentId);
-  if (pending === undefined) return;
-  const nextKey = serverSetKey(next);
-  if (previous !== undefined && serverSetKey(previous) === nextKey) return;
-  if (pending.activeWriteKey === nextKey) {
-    // The server emits `settingsUpdated` before returning the RPC reply.
-    if (previous !== undefined) {
-      const previousKey = serverSetKey(previous);
-      if (previousKey !== nextKey) pending.staleKeys.add(previousKey);
-    }
-    if (pending.confirmed !== undefined) {
-      const confirmedKey = serverSetKey(pending.confirmed);
-      if (confirmedKey !== nextKey) pending.staleKeys.add(confirmedKey);
-    }
-    pending.activeWriteStreamSeen = true;
-    pending.expectedStreamKeys.length = 0;
-    pending.confirmed = Array.from(new Set(next));
-    return;
-  }
-  const matchIndex = pending.expectedStreamKeys.indexOf(nextKey);
-  if (matchIndex >= 0) {
-    pending.expectedStreamKeys.splice(0, matchIndex + 1);
-    if (pending.inFlight === 0 && pending.expectedStreamKeys.length === 0) {
-      agentMcpServersOffPending.delete(environmentId);
-    }
-    return;
-  }
-  if (pending.staleKeys.has(nextKey)) return;
-  // External server change supersedes our pending legacy snapshots.
-  if (pending.inFlight === 0) {
-    agentMcpServersOffPending.delete(environmentId);
-  } else {
-    if (previous !== undefined) {
-      const previousKey = serverSetKey(previous);
-      if (previousKey !== nextKey) pending.staleKeys.add(previousKey);
-    }
-    if (pending.confirmed !== undefined) {
-      const confirmedKey = serverSetKey(pending.confirmed);
-      if (confirmedKey !== nextKey) pending.staleKeys.add(confirmedKey);
-    }
-    pending.expectedStreamKeys.length = 0;
-    pending.confirmed = Array.from(new Set(next));
-  }
-}
-
-/**
- * Uses atomic `setDisabledAgentMcpServers` when supported; for older servers, serializes
- * full-array writes per environment and keeps confirmed state until the settings stream catches up.
- */
+/** Sends an atomic `setDisabledAgentMcpServers` settings patch. */
 export async function writeAgentMcpServerOff<A>(
-  environmentId: EnvironmentId,
-  current: ReadonlyArray<string>,
+  _environmentId: EnvironmentId,
+  _current: ReadonlyArray<string>,
   change: { readonly server: string; readonly off: boolean },
   write: (patch: AgentMcpServerOffPatch) => Promise<A>,
-  options?: { readonly supportsAtomicChanges?: boolean },
 ): Promise<A> {
-  if (options?.supportsAtomicChanges === true) {
-    const pending = agentMcpServersOffPending.get(environmentId);
-    if (pending !== undefined && pending.inFlight === 0) {
-      agentMcpServersOffPending.delete(environmentId);
-    }
-    return await write(
-      agentMcpServerOffPatch({
-        server: change.server,
-        off: change.off,
-        currentOff: current,
-        supportsAtomicChanges: true,
-      }),
-    );
-  }
-
-  let pending = agentMcpServersOffPending.get(environmentId);
-  if (pending === undefined) {
-    pending = {
-      activeWriteStreamSeen: false,
-      staleKeys: new Set(),
-      expectedStreamKeys: [],
-      inFlight: 0,
-    };
-    agentMcpServersOffPending.set(environmentId, pending);
-  }
-  pending.inFlight += 1;
-
-  const previousTail = agentMcpServersOffQueue.get(environmentId) ?? Promise.resolve();
-  let releaseTurn!: () => void;
-  const currentTail = new Promise<void>((resolve) => {
-    releaseTurn = resolve;
-  });
-  const chainedTail = previousTail.then(() => currentTail);
-  agentMcpServersOffQueue.set(environmentId, chainedTail);
-
-  await previousTail;
-  try {
-    const currentKey = serverSetKey(current);
-    let base: ReadonlyArray<string> = current;
-    if (pending.confirmed !== undefined) {
-      if (pending.staleKeys.has(currentKey)) {
-        base = pending.confirmed;
-      } else {
-        pending.confirmed = undefined;
-        pending.staleKeys.clear();
-        pending.expectedStreamKeys.length = 0;
-      }
-    }
-    const patch = agentMcpServerOffPatch({
-      server: change.server,
-      off: change.off,
-      currentOff: base,
-      supportsAtomicChanges: false,
-    });
-    const next = patch.disabledAgentMcpServers ?? [];
-    const targetKey = serverSetKey(next);
-    pending.activeWriteKey = targetKey;
-    pending.activeWriteStreamSeen = false;
-    const result = await write(patch);
-    if (!isCommandFailureResult(result)) {
-      const confirmed = Array.from(new Set(extractReturnedDisabledAgentMcpServers(result) ?? next));
-      const confirmedKey = serverSetKey(confirmed);
-      const streamAlreadyDelivered = pending.activeWriteStreamSeen && confirmedKey === targetKey;
-      if (pending.confirmed === undefined) {
-        if (confirmedKey !== currentKey) {
-          pending.staleKeys.add(currentKey);
-          pending.confirmed = confirmed;
-          if (!streamAlreadyDelivered) {
-            pending.expectedStreamKeys.push(confirmedKey);
-          }
-        }
-      } else {
-        if (currentKey !== confirmedKey) {
-          pending.staleKeys.add(currentKey);
-        }
-        const previousConfirmedKey = serverSetKey(pending.confirmed);
-        if (confirmedKey !== previousConfirmedKey) {
-          pending.staleKeys.add(previousConfirmedKey);
-          pending.confirmed = confirmed;
-          if (!streamAlreadyDelivered) {
-            pending.expectedStreamKeys.push(confirmedKey);
-          }
-        }
-      }
-    }
-    return result;
-  } finally {
-    pending.activeWriteKey = undefined;
-    pending.activeWriteStreamSeen = false;
-    pending.inFlight -= 1;
-    if (
-      pending.inFlight === 0 &&
-      (pending.confirmed === undefined || pending.expectedStreamKeys.length === 0)
-    ) {
-      agentMcpServersOffPending.delete(environmentId);
-    }
-    releaseTurn();
-    if (agentMcpServersOffQueue.get(environmentId) === chainedTail) {
-      agentMcpServersOffQueue.delete(environmentId);
-    }
-  }
+  return await write(agentMcpServerOffPatch({ server: change.server, off: change.off }));
 }
 
 export function createServerEnvironmentAtoms<R, E>(
@@ -1979,9 +1766,7 @@ export function createServerEnvironmentAtoms<R, E>(
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
       return {
-        enabled: settings?.mcpGatewayEnabled ?? false,
         mcpServers: settings?.mcpServers ?? null,
-        secretProviders: settings?.secretProviders ?? null,
         revision: get(mcpGatewayRevision(environmentId)),
       };
     }).pipe(Atom.withEquality(sameData)),
@@ -2078,9 +1863,8 @@ export function createServerEnvironmentAtoms<R, E>(
   });
   const workflowsLive = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:server:workflows:live",
-    // Asks for what changed after the first list; a server older than `diff` sends whole lists.
     subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.workflowsSubscribe>) =>
-      subscribe(WS_METHODS.workflowsSubscribe, { ...input, diff: true }).pipe(
+      subscribe(WS_METHODS.workflowsSubscribe, input).pipe(
         Stream.mapAccum(
           (): WorkflowRunsSnapshot | undefined => undefined,
           (snapshot, update) => {
@@ -2675,6 +2459,11 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => environmentId,
       },
     }),
+    mutateProviderPool: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mutate-provider-pool",
+      tag: WS_METHODS.providerMutatePool,
+      concurrency: configConcurrency,
+    }),
     refreshProviders: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-providers",
       tag: WS_METHODS.serverRefreshProviders,
@@ -3107,10 +2896,6 @@ export function createServerEnvironmentAtoms<R, E>(
     checkOtlpEndpoint: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,
-    }),
-    checkSecretSource: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:check-secret-source",
-      tag: WS_METHODS.serverCheckSecretSource,
     }),
     listTextGeneratorModels: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:list-text-generator-models",

@@ -460,23 +460,17 @@ export function waitForThreadShellRemoval(
 }
 
 export function useEnvironmentSupportsServerBrowser(environmentId: EnvironmentId | null): boolean {
-  return useServerConfig(
-    environmentId,
-    (config) => config?.environment.capabilities.serverBrowser === true,
-  );
+  return useServerConfig(environmentId, (config) => config != null);
 }
 
 export function readEnvironmentSupportsServerBrowser(environmentId: EnvironmentId): boolean {
-  return (
-    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-      .serverBrowser === true
-  );
+  return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
 }
 
 /** The host serves the tunnel: it has one, and neither its setting nor a policy turns it off. */
 export function readEnvironmentSupportsPreviewTunnel(environmentId: EnvironmentId): boolean {
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
-  return config?.environment.capabilities.previewTunnel === true && allowsPreviewTunnel(config);
+  return config !== undefined && allowsPreviewTunnel(config);
 }
 
 export function readEnvironmentServerConfigLoaded(environmentId: EnvironmentId): boolean {
@@ -484,10 +478,7 @@ export function readEnvironmentServerConfigLoaded(environmentId: EnvironmentId):
 }
 
 export function readEnvironmentSupportsAutoSettleOptOut(environmentId: EnvironmentId): boolean {
-  return (
-    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-      .threadAutoSettleOptOut === true
-  );
+  return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
 }
 
 /** Whether the environment's Labs → Thread groups setting is on. */

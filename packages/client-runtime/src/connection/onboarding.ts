@@ -35,7 +35,7 @@ import {
 } from "./model.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentRegistry from "./registry.ts";
-import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
+import { environmentCompatibilityError } from "./compatibility.ts";
 import {
   connectionRouteId,
   connectionRoutes,
@@ -193,8 +193,9 @@ export const preparePairingRegistration = Effect.fn(
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     yield* registry.assertKnownAddress({ ...route, profile: Option.some(route.profile) });
   }
-  const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
-  // An outdated server is still saved so it can be updated from this client.
+  const clientVersion = yield* ClientCapabilities.ClientAppVersion;
+  const compatibilityError = environmentCompatibilityError(descriptor, clientVersion);
+  // An outdated server that can self-update is still saved so it can be updated from this client.
   if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
     return yield* compatibilityError;
   }

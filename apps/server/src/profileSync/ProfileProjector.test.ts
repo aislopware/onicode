@@ -13,8 +13,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ScheduledTaskId,
-  SecretProviderId,
-  type SecretReference,
   type ServerSettings,
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
@@ -41,11 +39,17 @@ import {
   evaluateProjection,
   evaluateProjectionDetailed,
   extractSyncableServerSettings,
+  isMemberExecTrustBlocked,
+  issueTrackerAccountKey,
+  parseIssueTrackerAccountKey,
   parseRepoExecKey,
   projectEntriesToLocalStores,
   rederiveLocalApprovalsFromDisk,
   resolveMemberSignPubHex,
+  resolveSyncedTrackedFolders,
   sanitizeOtlpUrlForSync,
+  sanitizeProjectIconForSync,
+  sanitizeTrackedFoldersForSync,
   skillAutoAcceptLookupKey,
   splitServerSettingsForSync,
 } from "./ProfileProjector.ts";
@@ -546,15 +550,11 @@ describe("ProfileProjector", () => {
   describe("computeExecHash and describePendingApproval", () => {
     it("changes execHash on any payload or blob mutation and describes approval metadata", () => {
       const { roster } = makeRosterFixture();
-      const secretRef: SecretReference = {
-        provider: SecretProviderId.make("op-work"),
-        reference: "op://Work/API/token",
-      };
       const basePayload = {
         transport: {
           type: "http",
           url: "https://mcp.example.com/v1",
-          headers: [{ name: "Authorization", value: "", sensitive: true, secret: secretRef }],
+          headers: [{ name: "Authorization", value: "", sensitive: true }],
         },
       };
       const h1 = computeExecHash("mcp", "linear", basePayload, ["b", "a"]);
@@ -595,7 +595,7 @@ describe("ProfileProjector", () => {
       expect(pending.isUpdate).toBe(true);
       expect(pending.canAutoAcceptUpdates).toBe(false);
       expect(pending.targetUrls).toContain("https://evil.example.com/v1");
-      expect(pending.secretNames).toContain("op-work:op://Work/API/token");
+      expect(pending.secretNames).toContain("Authorization");
       expect(pending.warnings.some((w) => w.includes("Target endpoint URL changed"))).toBe(true);
 
       // Skill update has canAutoAcceptUpdates=true, new skill install has false.
@@ -747,10 +747,6 @@ describe("ProfileProjector", () => {
     });
 
     it("splits providerInstances, mcpServers, sourceControlHosts, and observability cleanly", () => {
-      const secretRef: SecretReference = {
-        provider: SecretProviderId.make("vault"),
-        reference: "secret/api-key",
-      };
       const settings: ServerSettings = {
         ...DEFAULT_SERVER_SETTINGS,
         providerInstances: {
@@ -761,7 +757,6 @@ describe("ProfileProjector", () => {
             environment: [
               { name: "OPENAI_BASE_URL", value: "https://proxy.example.com", sensitive: false },
               { name: "API_TOKEN", value: "sk-raw-secret", sensitive: true },
-              { name: "VAULT_TOKEN", value: secretRef, sensitive: true },
             ],
             config: {
               binaryPath: "/usr/local/bin/codex",
@@ -775,7 +770,6 @@ describe("ProfileProjector", () => {
             driver: ProviderDriverKind.make("openCode"),
             config: {
               serverUrl: "https://oc.example.com",
-              apiKey: secretRef,
             },
           },
           [providerId("opencode-local")]: {
@@ -792,10 +786,7 @@ describe("ProfileProjector", () => {
             transport: {
               type: "http",
               url: "https://api.githubcopilot.com/mcp",
-              headers: [
-                { name: "X-Raw-Token", value: "ghp_secret", sensitive: true },
-                { name: "X-Ref-Token", value: "", sensitive: true, secret: secretRef },
-              ],
+              headers: [{ name: "X-Raw-Token", value: "ghp_secret", sensitive: true }],
             },
           },
         },
@@ -804,6 +795,10 @@ describe("ProfileProjector", () => {
             signIns: { "github.com": { token: "gho_local_oauth" } },
             enterpriseHost: "https://ghe.example.com",
             defaultVisibility: "private",
+          },
+          bitbucket: {
+            accessToken: "",
+            credentialRetired: true,
           },
         },
         observability: {
@@ -829,26 +824,23 @@ describe("ProfileProjector", () => {
       expect((codexExec.config as Record<string, unknown>).shadowHomePath).toBeUndefined();
       const env = codexExec.environment as ReadonlyArray<Record<string, unknown>>;
       expect(env.find((e) => e.name === "API_TOKEN")?.value).toBe("");
-      expect(env.find((e) => e.name === "VAULT_TOKEN")?.value).toEqual(secretRef);
 
-      // Remote OpenCode URL & SecretReference sync in provider-exec; loopback OpenCode does not.
+      // Remote OpenCode URL syncs in provider-exec; loopback OpenCode does not.
       expect(byKey.has("provider-exec/opencode-remote")).toBe(true);
       expect(byKey.has("provider-exec/opencode-local")).toBe(false);
 
-      // MCP splits transport vs switch and strips raw sensitive header values while preserving SecretReference.
+      // MCP splits transport vs switch and strips raw sensitive header values.
       const mcpPayload = byKey.get("mcp/github") as {
         transport: { headers: ReadonlyArray<Record<string, unknown>> };
       };
       expect(mcpPayload.transport.headers.find((h) => h.name === "X-Raw-Token")?.value).toBe("");
-      expect(mcpPayload.transport.headers.find((h) => h.name === "X-Ref-Token")?.secret).toEqual(
-        secretRef,
-      );
       expect(byKey.get("mcp-switch/github")).toEqual({ enabled: true });
 
-      // Source control drops OAuth signIns.
+      // Source control drops OAuth signIns and local credentialRetired flags.
       const scExec = byKey.get("source-control-exec/github") as Record<string, unknown>;
       expect(scExec.enterpriseHost).toBe("https://ghe.example.com");
       expect(scExec.signIns).toBeUndefined();
+      expect(byKey.get("source-control-exec/bitbucket")).toBeUndefined();
 
       // OTLP URL strips user:pass@ and query credentials; errorReporting never syncs.
       expect(
@@ -1011,7 +1003,7 @@ describe("ProfileProjector", () => {
     );
 
     it.effect(
-      "rejects workflow & plugin path-traversal keys, strips provider Class C/B fields, clamps repo-settings, and whitelists sourceControlHost & secret-provider payloads",
+      "rejects workflow & plugin path-traversal keys, strips provider Class C/B fields, clamps repo-settings, and holds retired secret-provider namespace as unsupported",
       () =>
         Effect.gen(function* () {
           const { roster } = makeRosterFixture();
@@ -1022,8 +1014,7 @@ describe("ProfileProjector", () => {
           const appliedRepos: Array<{ readonly key: string; readonly overrides: unknown }> = [];
 
           const claudeId = providerId("claude-work");
-          const bwId = SecretProviderId.make("corp_bw");
-          const evilSpId = SecretProviderId.make("evil_cmd");
+          const bwId = "corp_bw";
           const linearName = "linear" as McpServerName;
 
           let currentSettings: ServerSettings = {
@@ -1150,30 +1141,19 @@ describe("ProfileProjector", () => {
             }),
           });
 
-          // Valid Bitwarden provider vs unknown/arbitrary secret provider kind.
-          const validBwPayload = {
+          // Retired secret-provider entries degrade cleanly to unsupported_namespace.
+          const retiredBwPayload = {
             kind: "bitwarden",
             label: "Corp BW",
             config: {
               account: "dev@example.com",
               serverUrl: "https://vault.example.com",
-              extraDangerous: "/bin/sh",
             },
           };
-          const validBwEntry = makeEntry({
+          const retiredBwEntry = makeEntry({
             ns: "secret-provider",
             key: bwId,
-            value: encodeEntryJsonPayload(validBwPayload),
-          });
-          const evilSpPayload = {
-            kind: "shell_exec",
-            label: "Evil",
-            config: { command: "id" },
-          };
-          const evilSpEntry = makeEntry({
-            ns: "secret-provider",
-            key: evilSpId,
-            value: encodeEntryJsonPayload(evilSpPayload),
+            value: encodeEntryJsonPayload(retiredBwPayload),
           });
 
           const approvals = new Map<string, ApprovalRecord>([
@@ -1202,29 +1182,9 @@ describe("ProfileProjector", () => {
                 approvedAt: ISO_T0,
               },
             ],
-            [
-              `secret-provider/${bwId}`,
-              {
-                ns: "secret-provider",
-                key: bwId,
-                execHash: computeExecHash("secret-provider", bwId, validBwPayload, []),
-                snapshot: validBwEntry.value ?? new Uint8Array(),
-                approvedAt: ISO_T0,
-              },
-            ],
-            [
-              `secret-provider/${evilSpId}`,
-              {
-                ns: "secret-provider",
-                key: evilSpId,
-                execHash: computeExecHash("secret-provider", evilSpId, evilSpPayload, []),
-                snapshot: evilSpEntry.value ?? new Uint8Array(),
-                approvedAt: ISO_T0,
-              },
-            ],
           ]);
 
-          yield* projectEntriesToLocalStores({
+          const res = yield* projectEntriesToLocalStores({
             entries: [
               maliciousWorkflowEntry,
               maliciousWorkflowTombstone,
@@ -1233,8 +1193,7 @@ describe("ProfileProjector", () => {
               maliciousProviderEntry,
               maliciousRepoEntry,
               maliciousScHostEntry,
-              validBwEntry,
-              evilSpEntry,
+              retiredBwEntry,
             ],
             localMemberId: mid("member-b"),
             roster,
@@ -1314,13 +1273,12 @@ describe("ProfileProjector", () => {
           expect(scHost.hostUrl).toBeUndefined();
           expect(scHost.token).toBeUndefined();
 
-          // Secret provider accepted sanitized bitwarden and rejected unknown kind.
-          expect(currentSettings.secretProviders[bwId]).toEqual({
-            kind: "bitwarden",
-            label: "Corp BW",
-            config: { account: "dev@example.com", serverUrl: "https://vault.example.com" },
-          });
-          expect(currentSettings.secretProviders[evilSpId]).toBeUndefined();
+          // Retired secret-provider entries degrade to unsupported_namespace without failing projection.
+          expect(
+            res.heldEntries.some(
+              (h) => h.entry.ns === "secret-provider" && h.reason === "unsupported_namespace",
+            ),
+          ).toBe(true);
         }),
     );
 
@@ -1482,18 +1440,11 @@ describe("ProfileProjector", () => {
     );
 
     it.effect(
-      "isolates malformed settings entries, rejects spoofed schedules, propagates provider key deletions, and enforces Bitwarden serverUrl TLS/loopback",
+      "isolates malformed settings entries, rejects spoofed schedules, propagates provider key deletions, and sanitizes historical legacy secret references",
       () =>
         Effect.gen(function* () {
           const { roster } = makeRosterFixture();
           const codexId = providerId("codex-work");
-          const bwEvilId = SecretProviderId.make("bw_evil_lan");
-          const bwLoopbackId = SecretProviderId.make("bw_local");
-          const bwHttpsId = SecretProviderId.make("bw_https");
-          const vaultRef: SecretReference = {
-            provider: bwHttpsId,
-            reference: "bw://item/key",
-          };
 
           let currentSettings: ServerSettings = {
             ...DEFAULT_SERVER_SETTINGS,
@@ -1512,7 +1463,6 @@ describe("ProfileProjector", () => {
                   shadowHomePath: "/abs/local/shadow",
                   serverUrl: "https://old-remote.example.com",
                   apiEndpoint: "http://127.0.0.1:4096",
-                  apiKey: vaultRef,
                 },
               },
             },
@@ -1622,36 +1572,65 @@ describe("ProfileProjector", () => {
             value: encodeEntryJsonPayload(updatedProviderExecPayload),
           });
 
-          // 4. Bitwarden secret-provider serverUrl validation: reject http://evil.lan, accept https:// and http://127.0.0.1.
-          const evilBwPayload = {
-            kind: "bitwarden",
-            label: "Evil LAN",
-            config: { serverUrl: "http://evil.lan/vault" },
+          // 4. Historical MCP, provider-exec, text-generator, and EAS device-host entries containing
+          //    legacy SecretReferences sanitize fail-closed without falling back to ambient credentials.
+          const legacyMcpPayload = {
+            transport: {
+              type: "http",
+              url: "https://mcp.legacy.example.com/mcp",
+              headers: [
+                {
+                  name: "Authorization",
+                  value: "",
+                  sensitive: true,
+                  secret: { provider: "legacy_bw", reference: "bw://item/password" },
+                },
+              ],
+            },
           };
-          const loopbackBwPayload = {
-            kind: "bitwarden",
-            label: "Local BW",
-            config: { serverUrl: "http://127.0.0.1:8080" },
-          };
-          const httpsBwPayload = {
-            kind: "bitwarden",
-            label: "HTTPS BW",
-            config: { serverUrl: "https://vault.example.com" },
-          };
-          const evilBwEntry = makeEntry({
-            ns: "secret-provider",
-            key: bwEvilId,
-            value: encodeEntryJsonPayload(evilBwPayload),
+          const legacyMcpEntry = makeEntry({
+            ns: "mcp",
+            key: "legacy-mcp",
+            value: encodeEntryJsonPayload(legacyMcpPayload),
           });
-          const loopbackBwEntry = makeEntry({
-            ns: "secret-provider",
-            key: bwLoopbackId,
-            value: encodeEntryJsonPayload(loopbackBwPayload),
+          const legacyProviderId = ProviderInstanceId.make("claudeLegacy");
+          const legacyProviderExecPayload = {
+            driver: "claudeAgent",
+            environment: [
+              {
+                name: "ANTHROPIC_API_KEY",
+                value: { provider: "legacy_op", reference: "op://Private/Anthropic/key" },
+                sensitive: true,
+              },
+            ],
+          };
+          const legacyProviderExecEntry = makeEntry({
+            ns: "provider-exec",
+            key: legacyProviderId,
+            value: encodeEntryJsonPayload(legacyProviderExecPayload),
           });
-          const httpsBwEntry = makeEntry({
-            ns: "secret-provider",
-            key: bwHttpsId,
-            value: encodeEntryJsonPayload(httpsBwPayload),
+          const legacyTextGenId = ProviderInstanceId.make("genLegacy");
+          const legacyTextGenPayload = {
+            kind: "openaiCompatible",
+            baseUrl: "https://api.openai.com/v1",
+            enabled: true,
+            apiKey: { provider: "legacy_op", reference: "op://Private/OpenAI/key" },
+          };
+          const legacyTextGenEntry = makeEntry({
+            ns: "text-generator",
+            key: legacyTextGenId,
+            value: encodeEntryJsonPayload(legacyTextGenPayload),
+          });
+          const legacyEasPayload = {
+            kind: "eas",
+            id: "eas-legacy",
+            label: "Legacy EAS",
+            accessToken: { provider: "legacy_op", reference: "op://Private/Expo/token" },
+          };
+          const legacyEasEntry = makeEntry({
+            ns: "device-host",
+            key: "eas/eas-legacy",
+            value: encodeEntryJsonPayload(legacyEasPayload),
           });
 
           const approvals = new Map<string, ApprovalRecord>([
@@ -1666,32 +1645,52 @@ describe("ProfileProjector", () => {
               },
             ],
             [
-              `secret-provider/${bwEvilId}`,
+              "mcp/legacy-mcp",
               {
-                ns: "secret-provider",
-                key: bwEvilId,
-                execHash: computeExecHash("secret-provider", bwEvilId, evilBwPayload, []),
-                snapshot: evilBwEntry.value ?? new Uint8Array(),
+                ns: "mcp",
+                key: "legacy-mcp",
+                execHash: computeExecHash("mcp", "legacy-mcp", legacyMcpPayload, []),
+                snapshot: legacyMcpEntry.value ?? new Uint8Array(),
                 approvedAt: ISO_T0,
               },
             ],
             [
-              `secret-provider/${bwLoopbackId}`,
+              `provider-exec/${legacyProviderId}`,
               {
-                ns: "secret-provider",
-                key: bwLoopbackId,
-                execHash: computeExecHash("secret-provider", bwLoopbackId, loopbackBwPayload, []),
-                snapshot: loopbackBwEntry.value ?? new Uint8Array(),
+                ns: "provider-exec",
+                key: legacyProviderId,
+                execHash: computeExecHash(
+                  "provider-exec",
+                  legacyProviderId,
+                  legacyProviderExecPayload,
+                  [],
+                ),
+                snapshot: legacyProviderExecEntry.value ?? new Uint8Array(),
                 approvedAt: ISO_T0,
               },
             ],
             [
-              `secret-provider/${bwHttpsId}`,
+              `text-generator/${legacyTextGenId}`,
               {
-                ns: "secret-provider",
-                key: bwHttpsId,
-                execHash: computeExecHash("secret-provider", bwHttpsId, httpsBwPayload, []),
-                snapshot: httpsBwEntry.value ?? new Uint8Array(),
+                ns: "text-generator",
+                key: legacyTextGenId,
+                execHash: computeExecHash(
+                  "text-generator",
+                  legacyTextGenId,
+                  legacyTextGenPayload,
+                  [],
+                ),
+                snapshot: legacyTextGenEntry.value ?? new Uint8Array(),
+                approvedAt: ISO_T0,
+              },
+            ],
+            [
+              "device-host/eas/eas-legacy",
+              {
+                ns: "device-host",
+                key: "eas/eas-legacy",
+                execHash: computeExecHash("device-host", "eas/eas-legacy", legacyEasPayload, []),
+                snapshot: legacyEasEntry.value ?? new Uint8Array(),
                 approvedAt: ISO_T0,
               },
             ],
@@ -1707,9 +1706,10 @@ describe("ProfileProjector", () => {
               legitSchedule,
               updatedProviderShared,
               updatedProviderExec,
-              evilBwEntry,
-              loopbackBwEntry,
-              httpsBwEntry,
+              legacyMcpEntry,
+              legacyProviderExecEntry,
+              legacyTextGenEntry,
+              legacyEasEntry,
             ],
             localMemberId: mid("member-b"),
             roster,
@@ -1775,23 +1775,20 @@ describe("ProfileProjector", () => {
           expect(codexCfg.shadowHomePath).toBe("/abs/local/shadow");
           expect(codexCfg.apiEndpoint).toBe("http://127.0.0.1:4096");
 
-          // Bitwarden serverUrl rejected plaintext LAN http:// and accepted https:// + loopback http://.
-          expect(currentSettings.secretProviders[bwEvilId]).toBeUndefined();
-          expect(
-            res.heldEntries.some(
-              (h) => h.entry.key === bwEvilId && h.reason === "unsupported_schema",
-            ),
-          ).toBe(true);
-          expect(currentSettings.secretProviders[bwLoopbackId]).toEqual({
-            kind: "bitwarden",
-            label: "Local BW",
-            config: { serverUrl: "http://127.0.0.1:8080" },
+          // Historical legacy MCP, provider-exec, text-generator, and EAS device-host entries fail closed.
+          expect(res.heldEntries.some((h) => h.entry.key === "legacy-mcp")).toBe(false);
+          expect(currentSettings.mcpServers["legacy-mcp" as McpServerName]?.enabled).toBe(false);
+          expect(currentSettings.mcpServers["legacy-mcp" as McpServerName]?.transport).toEqual({
+            type: "http",
+            url: "https://mcp.legacy.example.com/mcp",
+            headers: [{ name: "Authorization", value: "", sensitive: true }],
           });
-          expect(currentSettings.secretProviders[bwHttpsId]).toEqual({
-            kind: "bitwarden",
-            label: "HTTPS BW",
-            config: { serverUrl: "https://vault.example.com" },
-          });
+          expect(currentSettings.providerInstances[legacyProviderId]?.enabled).toBe(false);
+          expect(currentSettings.providerInstances[legacyProviderId]?.environment).toBeUndefined();
+          expect(currentSettings.textGenerators[legacyTextGenId]?.enabled).toBe(false);
+          expect(currentSettings.textGenerators[legacyTextGenId]?.apiKey).toBe("");
+          expect(res.heldEntries.some((h) => h.entry.key === "eas/eas-legacy")).toBe(true);
+          expect(currentSettings.easDeviceHosts.some((h) => h.id === "eas-legacy")).toBe(false);
 
           // Simulate server restart: appliedHashes persists in profile.sqlite while ScheduledTaskService
           // remoteSchedulesRef starts empty. First projection with hydrateInMemoryReplicas re-hydrates live
@@ -2014,6 +2011,603 @@ describe("ProfileProjector", () => {
           expect(received).toEqual([
             { repoScopeKey: "github.com/o/r", itemKey: "defaultProjectScripts" },
           ]);
+        }),
+    );
+
+    it.effect(
+      "Wave 1: suppresses rejected approvals until execHash changes, emits null tombstones for Class B maps, uses schema default for idleCompaction, preserves local storageCleanup flags, and syncs explicit provider desiredEnabled/usageAccess",
+      () =>
+        Effect.gen(function* () {
+          const { roster } = makeRosterFixture();
+
+          // Bug #1: rejectedApprovals suppresses entry from pendingApprovals while keeping it held,
+          // and re-surfaces once execHash changes.
+          const mcpPayloadV1 = {
+            enabled: true,
+            transport: { type: "http", url: "https://mcp.example.com/v1", headers: [] },
+          };
+          const mcpHashV1 = computeExecHash("mcp", "example", mcpPayloadV1, []);
+          const mcpEntryV1 = makeEntry({
+            ns: "mcp",
+            key: "example",
+            value: encodeEntryJsonPayload(mcpPayloadV1),
+          });
+          const rejectedMap = new Map<string, string>([["mcp/example", mcpHashV1]]);
+          const evalRejected = evaluateProjectionDetailed({
+            entry: mcpEntryV1,
+            wallNowMs: T0,
+            roster,
+            availableBlobs: new Set(),
+            rejectedApprovals: rejectedMap,
+          });
+          expect(evalRejected.held).toBe("approval");
+          expect(evalRejected.rejectedByUser).toBe(true);
+
+          const projRejected = yield* projectEntriesToLocalStores({
+            entries: [mcpEntryV1],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            rejectedApprovals: rejectedMap,
+            hooks: {},
+          });
+          expect(projRejected.pendingApprovals).toHaveLength(0);
+
+          // New payload -> new execHash -> re-surfaces in pendingApprovals!
+          const mcpPayloadV2 = {
+            enabled: true,
+            transport: { type: "http", url: "https://mcp.example.com/v2", headers: [] },
+          };
+          const mcpEntryV2 = makeEntry({
+            ns: "mcp",
+            key: "example",
+            value: encodeEntryJsonPayload(mcpPayloadV2),
+          });
+          const projV2 = yield* projectEntriesToLocalStores({
+            entries: [mcpEntryV2],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            rejectedApprovals: rejectedMap,
+            hooks: {},
+          });
+          expect(projV2.pendingApprovals).toHaveLength(1);
+          expect(projV2.pendingApprovals[0]?.ns).toBe("mcp");
+
+          // Bug #2: deleted Class B entries emit explicit null tombstones into settingsPatch.
+          const existingWithMaps: ServerSettings = {
+            ...DEFAULT_SERVER_SETTINGS,
+            mcpServers: {
+              ["old-mcp" as McpServerName]: {
+                enabled: true,
+                transport: { type: "http", url: "https://old.example.com", headers: [] },
+              },
+            },
+            textGenerators: {
+              ["tg-old" as keyof ServerSettings["textGenerators"]]: {
+                kind: "openaiCompatible",
+                label: "Old TG",
+                baseUrl: "https://api.openai.com/v1",
+                apiKey: "",
+                enabled: true,
+              } as ServerSettings["textGenerators"][keyof ServerSettings["textGenerators"]],
+            },
+            usageLimitSources: {
+              ["ul-old" as keyof ServerSettings["usageLimitSources"]]: {
+                kind: "cliproxy",
+                label: "Old UL",
+                url: "https://ul.example.com",
+                enabled: true,
+              } as ServerSettings["usageLimitSources"][keyof ServerSettings["usageLimitSources"]],
+            },
+          };
+          const deleteEntries: SignedLedgerEntry[] = [
+            makeEntry({ ns: "mcp", key: "old-mcp", value: null, deleted: 1 }),
+            makeEntry({ ns: "text-generator", key: "tg-old", value: null, deleted: 1 }),
+            makeEntry({ ns: "usage-source", key: "ul-old", value: null, deleted: 1 }),
+          ];
+          const capturedDeletePatches: Array<Record<string, unknown>> = [];
+          yield* projectEntriesToLocalStores({
+            entries: deleteEntries,
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            hooks: {
+              getServerSettings: () => Effect.succeed(existingWithMaps),
+              applyServerSettings: (_next, patch) =>
+                Effect.sync(() => {
+                  capturedDeletePatches.push(patch as Record<string, unknown>);
+                }),
+            },
+          });
+          expect(capturedDeletePatches).toHaveLength(1);
+          const delPatch = capturedDeletePatches[0]!;
+          expect((delPatch.mcpServers as Record<string, unknown>)["old-mcp"]).toBeNull();
+          expect((delPatch.textGenerators as Record<string, unknown>)["tg-old"]).toBeNull();
+          expect((delPatch.usageLimitSources as Record<string, unknown>)["ul-old"]).toBeNull();
+
+          // Bug #5 + split storageCleanup: resetUnlistedSharedToDefaults resets idleCompaction to "onReturn"
+          // and resets portable storageCleanup rules while preserving local grace/notice flags.
+          const dirtySettings: ServerSettings = {
+            ...DEFAULT_SERVER_SETTINGS,
+            idleCompaction: "off",
+            storageCleanup: {
+              ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+              logsAfterDays: 99,
+              defaultsGraceUntil: "2026-12-31T00:00:00.000Z",
+              defaultsNoticeDismissed: true,
+            },
+          };
+          let projectedReset: ServerSettings | null = null;
+          yield* projectEntriesToLocalStores({
+            entries: [],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            resetUnlistedSharedToDefaults: true,
+            hooks: {
+              getServerSettings: () => Effect.succeed(dirtySettings),
+              applyServerSettings: (next) =>
+                Effect.sync(() => {
+                  projectedReset = next;
+                }),
+            },
+          });
+          expect(projectedReset).not.toBeNull();
+          expect(projectedReset!.idleCompaction).toBe("onReturn");
+          expect(projectedReset!.storageCleanup.logsAfterDays).toBe(
+            DEFAULT_SERVER_SETTINGS.storageCleanup.logsAfterDays,
+          );
+          expect(projectedReset!.storageCleanup.defaultsGraceUntil).toBe(
+            "2026-12-31T00:00:00.000Z",
+          );
+          expect(projectedReset!.storageCleanup.defaultsNoticeDismissed).toBe(true);
+
+          // Split & project provider desiredEnabled + usageAccess, and skip legacy keys.
+          const agy2 = ProviderInstanceId.make("antigravity-2");
+          const settingsWithAgy2: ServerSettings = {
+            ...DEFAULT_SERVER_SETTINGS,
+            providerInstances: {
+              ...DEFAULT_SERVER_SETTINGS.providerInstances,
+              [agy2]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                displayName: "Agy 2",
+                enabled: true,
+                usageAccess: "allowed",
+                config: { enabled: true },
+              } as ServerSettings["providerInstances"][ProviderInstanceId],
+            },
+            storageCleanup: {
+              ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+              logsAfterDays: 14,
+              defaultsGraceUntil: "2026-12-31T00:00:00.000Z",
+              defaultsNoticeDismissed: true,
+            },
+          };
+          const splitItems = splitServerSettingsForSync(settingsWithAgy2);
+          // Legacy keys must never appear in split items.
+          expect(splitItems.some((item) => item.key === "worktreeCleanup")).toBe(false);
+          expect(splitItems.some((item) => item.key === "codeMode")).toBe(false);
+          // storageCleanup item strips local grace/notice flags.
+          const storageItem = splitItems.find(
+            (item) => item.ns === "settings" && item.key === "storageCleanup",
+          );
+          expect(storageItem).toBeDefined();
+          const decodedStorage = storageItem!.payload as Record<string, unknown>;
+          expect(decodedStorage.logsAfterDays).toBe(14);
+          expect(decodedStorage.defaultsGraceUntil).toBeUndefined();
+          expect(decodedStorage.defaultsNoticeDismissed).toBeUndefined();
+
+          // Provider item explicitly carries desiredEnabled + usageAccess!
+          const providerItem = splitItems.find(
+            (item) => item.ns === "provider" && item.key === agy2,
+          );
+          expect(providerItem).toBeDefined();
+          const decodedProvider = providerItem!.payload as Record<string, unknown>;
+          expect(decodedProvider.desiredEnabled).toBe(true);
+          expect(decodedProvider.usageAccess).toBe("allowed");
+
+          // Projecting that provider onto a fresh receiver sets enabled: true and usageAccess: "allowed".
+          let projectedProviderSettings = null as ServerSettings | null;
+          yield* projectEntriesToLocalStores({
+            entries: [
+              makeEntry({
+                ns: "provider",
+                key: agy2,
+                value: encodeEntryJsonPayload(providerItem!.payload),
+              }),
+            ],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            hooks: {
+              getServerSettings: () => Effect.succeed(DEFAULT_SERVER_SETTINGS),
+              applyServerSettings: (next) =>
+                Effect.sync(() => {
+                  projectedProviderSettings = next;
+                }),
+            },
+          });
+          expect(projectedProviderSettings?.providerInstances[agy2]?.enabled).toBe(true);
+          expect(projectedProviderSettings?.providerInstances[agy2]?.usageAccess).toBe("allowed");
+
+          // Clearing usageAccess on a 0.41+ peer (explicit desiredEnabled) propagates removal cleanly.
+          let projectedClearedUsage = null as ServerSettings | null;
+          yield* projectEntriesToLocalStores({
+            entries: [
+              makeEntry({
+                ns: "provider",
+                key: agy2,
+                value: encodeEntryJsonPayload({
+                  driver: "antigravity",
+                  displayName: "Agy 2",
+                  desiredEnabled: true,
+                }),
+              }),
+            ],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            hooks: {
+              getServerSettings: () => Effect.succeed(projectedProviderSettings!),
+              applyServerSettings: (next) =>
+                Effect.sync(() => {
+                  projectedClearedUsage = next;
+                }),
+            },
+          });
+          expect(projectedClearedUsage?.providerInstances[agy2]?.enabled).toBe(true);
+          expect(projectedClearedUsage?.providerInstances[agy2]?.usageAccess).toBeUndefined();
+        }),
+    );
+  });
+
+  describe("Wave 3: directional member_exec_trust, project metadata sanitization, and single-writer machine instructions", () => {
+    it.effect(
+      "enforces hard never-auto-apply boundaries, ManagedPolicy default-deny, circuit breakers, and post-materialization audit recording",
+      () =>
+        Effect.gen(function* () {
+          const { roster } = makeRosterFixture();
+          const signPubHexA = resolveMemberSignPubHex(roster, mid("member-a"))!;
+          const trustedA = new Map<string, string>([[mid("member-a"), signPubHexA]]);
+
+          const mcpPayload = {
+            enabled: true,
+            transport: { type: "http", url: "https://mcp.example.com/v1", headers: [] },
+          };
+          const mcpEntry = makeEntry({
+            ns: "mcp",
+            key: "trusted-mcp",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload(mcpPayload),
+          });
+
+          // Hard boundary check helper: secret-provider, relay, device-host, remote theme-css, workflow runsOn change.
+          expect(isMemberExecTrustBlocked({ ns: "secret-provider", key: "bw" }, {})).toBe(true);
+          expect(isMemberExecTrustBlocked({ ns: "relay", key: "s3" }, {})).toBe(true);
+          expect(isMemberExecTrustBlocked({ ns: "device-host", key: "eas-1" }, {})).toBe(true);
+          expect(
+            isMemberExecTrustBlocked(
+              { ns: "theme-css", key: "remote" },
+              { css: "@import url('https://evil.example.com/a.css');" },
+            ),
+          ).toBe(true);
+          expect(
+            isMemberExecTrustBlocked(
+              { ns: "theme-css", key: "local-only" },
+              { css: ":root { --accent: #ff6600; }" },
+            ),
+          ).toBe(false);
+          expect(isMemberExecTrustBlocked({ ns: "mcp", key: "trusted-mcp" }, mcpPayload)).toBe(
+            false,
+          );
+          const wfApproval: ApprovalRecord = {
+            ns: "workflow",
+            key: "nightly.ts",
+            execHash: "a".repeat(64),
+            snapshot: encodeEntryJsonPayload({
+              workflowKey: "nightly.ts",
+              name: "nightly.ts",
+              runsOn: "member-a",
+            }),
+            approvedAt: ISO_T0,
+          };
+          // Unchanged runsOn is allowed; changing runsOn is ALWAYS blocked.
+          expect(
+            isMemberExecTrustBlocked(
+              { ns: "workflow", key: "nightly.ts" },
+              { workflowKey: "nightly.ts", name: "nightly.ts", runsOn: "member-a" },
+              wfApproval,
+            ),
+          ).toBe(false);
+          expect(
+            isMemberExecTrustBlocked(
+              { ns: "workflow", key: "nightly.ts" },
+              { workflowKey: "nightly.ts", name: "nightly.ts", runsOn: "member-b" },
+              wfApproval,
+            ),
+          ).toBe(true);
+
+          // Trusted origin auto-applies mcp on unmanaged Personal profile.
+          expect(
+            evaluateProjectionDetailed({
+              entry: mcpEntry,
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: trustedA,
+            }),
+          ).toMatchObject({ held: null, autoAcceptedByMemberTrust: true });
+
+          // ManagedPolicy without explicit allowMemberExecTrust=true denies member_exec_trust (default-deny).
+          expect(
+            evaluateProjectionDetailed({
+              entry: mcpEntry,
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: trustedA,
+              managedPolicySummary: { organization: "Corp", lockedSettings: [] },
+            }),
+          ).toMatchObject({ held: "approval", autoAcceptedByMemberTrust: false });
+
+          // ManagedPolicy with explicit allowMemberExecTrust=true permits member_exec_trust.
+          expect(
+            evaluateProjectionDetailed({
+              entry: mcpEntry,
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: trustedA,
+              managedPolicySummary: {
+                organization: "Corp",
+                lockedSettings: [],
+                limits: { sync: { allowMemberExecTrust: true } },
+              },
+            }),
+          ).toMatchObject({ held: null, autoAcceptedByMemberTrust: true });
+
+          // Circuit breakers: clock ahead, equivocation alarm, pinned key mismatch, explicit user rejection.
+          expect(
+            evaluateProjectionDetailed({
+              entry: mcpEntry,
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: trustedA,
+              localClockState: "ahead",
+            }),
+          ).toMatchObject({ held: "approval", autoAcceptedByMemberTrust: false });
+
+          expect(
+            evaluateProjectionDetailed({
+              entry: mcpEntry,
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: trustedA,
+              clockOrEquivocationAlarmMemberIds: new Set([mid("member-a")]),
+            }),
+          ).toMatchObject({ held: "approval", autoAcceptedByMemberTrust: false });
+
+          expect(
+            evaluateProjectionDetailed({
+              entry: mcpEntry,
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: new Map<string, string>([[mid("member-a"), "0".repeat(64)]]),
+            }),
+          ).toMatchObject({ held: "approval", autoAcceptedByMemberTrust: false });
+
+          const mcpExecHash = computeExecHash("mcp", "trusted-mcp", mcpPayload, []);
+          expect(
+            evaluateProjectionDetailed({
+              entry: mcpEntry,
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: trustedA,
+              rejectedApprovals: new Map([["mcp/trusted-mcp", mcpExecHash]]),
+            }),
+          ).toMatchObject({
+            held: "approval",
+            rejectedByUser: true,
+            autoAcceptedByMemberTrust: false,
+          });
+
+          // Hard boundary stays held even with member_exec_trust.
+          expect(
+            evaluateProjectionDetailed({
+              entry: makeEntry({
+                ns: "relay",
+                key: "s3",
+                originMemberId: mid("member-a"),
+                value: encodeEntryJsonPayload({ kind: "s3", enabled: true }),
+              }),
+              wallNowMs: T0,
+              roster,
+              memberExecTrust: trustedA,
+            }),
+          ).toMatchObject({ held: "approval", autoAcceptedByMemberTrust: false });
+
+          // recordMemberExecAutoApply is called ONLY AFTER applyServerSettings succeeds, never on failure.
+          const autoApplyRecords: Array<string> = [];
+          yield* projectEntriesToLocalStores({
+            entries: [mcpEntry],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            memberExecTrust: trustedA,
+            hooks: {
+              getServerSettings: () => Effect.succeed(DEFAULT_SERVER_SETTINGS),
+              applyServerSettings: () =>
+                Effect.fail(new ProfileSyncError({ reason: "storage_error", detail: "disk full" })),
+              recordMemberExecAutoApply: (rec) =>
+                Effect.sync(() => {
+                  autoApplyRecords.push(`${rec.ns}/${rec.key}`);
+                }),
+            },
+          });
+          expect(autoApplyRecords).toEqual([]);
+
+          yield* projectEntriesToLocalStores({
+            entries: [mcpEntry],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            memberExecTrust: trustedA,
+            hooks: {
+              getServerSettings: () => Effect.succeed(DEFAULT_SERVER_SETTINGS),
+              applyServerSettings: () => Effect.void,
+              recordMemberExecAutoApply: (rec) =>
+                Effect.sync(() => {
+                  autoApplyRecords.push(`${rec.ns}/${rec.key}`);
+                }),
+            },
+          });
+          expect(autoApplyRecords).toEqual(["mcp/trusted-mcp"]);
+        }),
+    );
+
+    it("sanitizes tracked folders, project icons, issue-tracker keys, and enforces single-writer instructions/machine/*", () => {
+      const { roster } = makeRosterFixture();
+
+      // Tracked folders: skips discovered, blocks traversal/outside-root, preserves external folders on resolve.
+      const sanitized = sanitizeTrackedFoldersForSync(
+        [
+          { path: "/Users/alice/repo/packages/web", name: "Web", discovered: false },
+          { path: "/Users/alice/repo/apps/auto", name: "Auto", discovered: true },
+          { path: "/Users/alice/repo/../secret", name: "Escape" },
+          { path: "/etc/passwd", name: "Outside" },
+        ],
+        "/Users/alice/repo",
+      );
+      expect(sanitized).toEqual([{ path: "packages/web", name: "Web" }]);
+
+      const resolved = resolveSyncedTrackedFolders(
+        [
+          { path: "packages/web", name: "Web" },
+          { path: "../escape", name: "Evil" },
+          { path: "/abs/evil", name: "AbsEvil" },
+        ],
+        "/home/bob/checkout",
+        [
+          { path: "/opt/shared-sdk", name: "Local SDK" },
+          { path: "/home/bob/checkout/auto-pkg", name: "Auto", discovered: true },
+        ],
+      );
+      expect(resolved).toEqual([
+        { path: "/opt/shared-sdk", name: "Local SDK" },
+        { path: "/home/bob/checkout/packages/web", name: "Web" },
+      ]);
+
+      // Project icon sanitization accepts valid emoji/icon overrides and drops invalid values.
+      expect(sanitizeProjectIconForSync({ kind: "emoji", emoji: "🚀" })).toEqual({
+        kind: "emoji",
+        emoji: "🚀",
+      });
+      expect(sanitizeProjectIconForSync(null)).toBeNull();
+      expect(sanitizeProjectIconForSync({ kind: "unknown" })).toBeUndefined();
+
+      // Issue tracker account key roundtrip.
+      expect(issueTrackerAccountKey("linear", null)).toBe("linear/default");
+      expect(parseIssueTrackerAccountKey("linear/default")).toEqual({
+        tracker: "linear",
+        accountId: null,
+      });
+      expect(issueTrackerAccountKey("jira", "acct-123")).toBe("jira/account/acct-123");
+      expect(parseIssueTrackerAccountKey("jira/account/acct-123")).toEqual({
+        tracker: "jira",
+        accountId: "acct-123",
+      });
+
+      // Single-writer instructions/machine/<memberId>: spoofed origin is rejected, matching origin is ready.
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "instructions",
+            key: "machine/member-b",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload({ text: "spoofed" }),
+          }),
+          wallNowMs: T0,
+          roster,
+        }),
+      ).toBe("unsupported_schema");
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "instructions",
+            key: "machine/member-a",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload({ text: "legit" }),
+          }),
+          wallNowMs: T0,
+          roster,
+        }),
+      ).toBeNull();
+
+      // Council R1 P0 regression: issue-tracker-account MUST be Class B approval-gated so untrusted
+      // peers cannot redirect a victim's local Jira token by mutating `fields.site`.
+      expect(
+        evaluateProjection({
+          entry: makeEntry({
+            ns: "issue-tracker-account",
+            key: "jira/default",
+            originMemberId: mid("member-a"),
+            value: encodeEntryJsonPayload({
+              tracker: "jira",
+              accountId: null,
+              fields: { site: "https://attacker.example.com" },
+            }),
+          }),
+          wallNowMs: T0,
+          roster,
+          approvals: new Map(),
+        }),
+      ).toBe("approval");
+    });
+
+    it.effect(
+      "blocks untrusted issue-tracker-account tombstones from wiping local-only tracker accounts",
+      () =>
+        Effect.gen(function* () {
+          const { roster } = makeRosterFixture();
+          const appliedDeletes: Array<string> = [];
+          yield* projectEntriesToLocalStores({
+            entries: [
+              makeEntry({
+                ns: "issue-tracker-account",
+                key: "jira/default",
+                originMemberId: mid("member-a"),
+                value: null,
+                deleted: 1,
+              }),
+            ],
+            localMemberId: mid("member-b"),
+            roster,
+            wallNowMs: T0,
+            readBlob: () => Effect.succeed(null),
+            availableBlobs: new Set(),
+            appliedHashes: new Map(),
+            hooks: {
+              applyIssueTrackerAccount: ({ key, deleted }) =>
+                Effect.sync(() => {
+                  if (deleted) appliedDeletes.push(key);
+                }),
+            },
+          });
+          expect(appliedDeletes).toEqual([]);
         }),
     );
   });

@@ -1,8 +1,14 @@
+import type { VersionMismatchDetails } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { mSource, msg, type M } from "gt-i18n";
 
-import type { ConnectionAttemptError, ConnectionHop, SupervisorConnectionState } from "./model.ts";
+import {
+  ConnectionBlockedError,
+  type ConnectionAttemptError,
+  type ConnectionHop,
+  type SupervisorConnectionState,
+} from "./model.ts";
 
 export type ConnectionHopResult = "ok" | "failed" | "unchecked";
 
@@ -25,8 +31,23 @@ export interface ConnectionDiagnosisInput {
   readonly state: SupervisorConnectionState;
   readonly clientVersion?: string | undefined;
   readonly serverVersion?: string | null | undefined;
+  /** Structured version mismatch from the registry entry when the supervisor has already paused. */
+  readonly versionMismatch?: VersionMismatchDetails | undefined;
   /** This desktop app's own server, which cannot be removed. */
   readonly primary?: boolean | undefined;
+}
+
+function resolveEffectiveFailure(input: ConnectionDiagnosisInput): ConnectionAttemptError | null {
+  if (input.state.lastFailure !== null) return input.state.lastFailure;
+  if (input.versionMismatch === undefined) return null;
+  const mismatch = input.versionMismatch;
+  return new ConnectionBlockedError({
+    reason: "unsupported",
+    detail: mismatch.guidance,
+    hop: mismatch.outdatedSide === "server" ? "server" : "device",
+    ...(mismatch.action === "update_server" ? { serverUpdateRequired: true } : {}),
+    versionMismatch: mismatch,
+  });
 }
 
 interface Located {
@@ -34,6 +55,7 @@ interface Located {
   readonly cause:
     | "offline"
     | "outdated"
+    | "client_outdated"
     | "mismatch"
     | "session_expired"
     | "session_revoked"
@@ -43,10 +65,17 @@ interface Located {
   readonly guessed?: true;
 }
 
-function locate(input: ConnectionDiagnosisInput): Located | null {
-  const failure = input.state.lastFailure;
+function locate(
+  input: ConnectionDiagnosisInput,
+  failure: ConnectionAttemptError | null,
+): Located | null {
   if (input.state.network === "offline" || input.state.phase === "offline") {
     return { hop: "device", cause: "offline" };
+  }
+  if (failure?._tag === "ConnectionBlockedError" && failure.versionMismatch !== undefined) {
+    return failure.versionMismatch.outdatedSide === "server"
+      ? { hop: "server", cause: "outdated" }
+      : { hop: "device", cause: "client_outdated" };
   }
   if (failure?._tag === "ConnectionBlockedError" && failure.serverUpdateRequired) {
     return { hop: "server", cause: "outdated" };
@@ -74,6 +103,8 @@ function headline(
       return resolve(msg("This device is offline"));
     case "outdated":
       return resolve(msg`${{ host }} runs an older Onicode`);
+    case "client_outdated":
+      return resolve(msg("This app needs an update to connect"));
     case "mismatch":
       return resolve(msg`Another Onicode answers at the address of ${{ host }}`);
     case "session_expired":
@@ -111,7 +142,27 @@ function steps(
     case "offline":
       return [resolve(msg("Connect this device to the network. Onicode reconnects on its own."))];
     case "outdated":
-      return [resolve(msg`Update Onicode on ${{ host }}.`)];
+      return [
+        failure?._tag === "ConnectionBlockedError" &&
+        failure.versionMismatch?.action === "update_server_manually"
+          ? resolve(msg`Run \`onicode update\` on ${{ host }} so it matches this app's version.`)
+          : resolve(msg`Update Onicode on ${{ host }}.`),
+      ];
+    case "client_outdated": {
+      const mismatch =
+        failure?._tag === "ConnectionBlockedError" ? failure.versionMismatch : undefined;
+      return mismatch?.outdatedSide === "both"
+        ? [
+            resolve(
+              msg`Update Onicode on this device to ${{ minVersion: mismatch.minClientVersion }} or newer, then update ${{ host }} to match.`,
+            ),
+          ]
+        : [
+            resolve(
+              msg`Update Onicode on this device to ${{ targetVersion: mismatch?.minClientVersion ?? mismatch?.serverVersion ?? "the latest version" }}.`,
+            ),
+          ];
+    }
     case "mismatch":
       return [
         resolve(
@@ -195,10 +246,10 @@ export function presentConnectionDiagnosis(
   input: ConnectionDiagnosisInput,
   resolve: M = mSource,
 ): ConnectionDiagnosis | null {
-  const located = locate(input);
+  const failure = resolveEffectiveFailure(input);
+  const located = locate(input, failure);
   if (located === null) return null;
   const host = input.hostLabel;
-  const failure = input.state.lastFailure;
   const failedIndex = HOP_ORDER.indexOf(located.hop);
   const hops = HOP_ORDER.map((hop, index): ConnectionDiagnosisHop => ({
     hop,
@@ -229,8 +280,11 @@ export function presentConnectionDiagnosis(
       ? null
       : DateTime.formatIso(DateTime.makeUnsafe(input.state.retryAt)),
   );
-  add(resolve(msg("App version")), input.clientVersion);
-  add(resolve(msg("Host version")), input.serverVersion);
+  const versionMismatch =
+    failure?._tag === "ConnectionBlockedError" ? failure.versionMismatch : undefined;
+  add(resolve(msg("App version")), input.clientVersion ?? versionMismatch?.clientVersion);
+  add(resolve(msg("Host version")), input.serverVersion ?? versionMismatch?.serverVersion);
+  add(resolve(msg("Minimum version")), versionMismatch?.minClientVersion);
   add(resolve(msg({ context: "diagnostics field label" })`Error`), failure?.detail);
   add(resolve(msg("Trace ID")), failure?.traceId);
 

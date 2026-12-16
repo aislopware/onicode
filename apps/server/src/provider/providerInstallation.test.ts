@@ -1,4 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -17,18 +16,16 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import * as HttpClient from "effect/http/HttpClient";
 
-import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
-import * as ModelManifest from "./ModelManifest.ts";
 import { ProviderDriverError } from "@onicode/provider-core/server/errors";
 import type { ProviderInstance } from "@onicode/provider-core/server/driver";
 import * as ProviderInstallation from "./providerInstallation.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
+import * as ProviderRegistryMock from "./testUtils/providerRegistryMock.ts";
 import * as VendorCliInstallation from "./VendorCliInstallation.ts";
 
 const instanceId = ProviderInstanceId.make("antigravity");
@@ -94,16 +91,6 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
   const refreshedInstances: ProviderInstanceId[] = [];
   let watches = 0;
   let operations = 0;
-  const installationInfra = Layer.mergeAll(
-    ServerConfig.layerTest(process.cwd(), { prefix: "oni-provider-install-route-test-" }),
-    ModelManifest.layerTest,
-    Layer.succeed(HostProcess.Environment, {}),
-    Layer.succeed(
-      HttpClient.HttpClient,
-      HttpClient.make(() => Effect.die("Installation routing tests must not make HTTP requests.")),
-    ),
-    NodeCrypto.layer,
-  );
   const dependencies = Layer.mergeAll(
     ServerSettings.layerTest(input.settings),
     Layer.effect(
@@ -136,7 +123,7 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
             ),
         });
       }),
-    ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
+    ).pipe(Layer.provide(ProviderRegistryMock.layer())),
     Layer.succeed(
       VendorCliInstallation.VendorCliInstallation,
       VendorCliInstallation.VendorCliInstallation.of({
@@ -169,75 +156,85 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
           Stream.succeed({ ...state, driver: ProviderDriverKind.make(vendorDriver) }),
       }),
     ),
-    Layer.effect(
+    Layer.succeed(
       CodexInstallation.CodexInstallation,
-      Effect.gen(function* () {
-        const config = yield* ServerConfig.ServerConfig;
-        const base = yield* CodexInstallation.makeCodexInstallation({ baseDir: config.baseDir });
-        return CodexInstallation.CodexInstallation.of({
-          ...base,
-          start: Effect.sync(() => {
-            calls.push("codex-start");
-            return { ...state, driver: ProviderDriverKind.make("codex") };
+      CodexInstallation.CodexInstallation.of({
+        managedDirectory: "/unused-managed-codex",
+        resolve: () => Effect.die("unused"),
+        acquire: () => Effect.die("unused"),
+        compatibility: () => Effect.undefined,
+        start: Effect.sync(() => {
+          calls.push("codex-start");
+          return { ...state, driver: ProviderDriverKind.make("codex") };
+        }),
+        cancel: () => Effect.die("unused"),
+        state: Effect.succeed({ ...state, driver: ProviderDriverKind.make("codex") }),
+        changes: Stream.succeed({ ...state, driver: ProviderDriverKind.make("codex") }),
+        checkForUpdate: Effect.void,
+        remove: (paths) =>
+          Effect.sync(() => {
+            protectedPaths = paths ?? [];
+            calls.push("codex-remove");
           }),
-          cancel: () =>
-            Effect.sync(() => {
-              calls.push("codex-cancel");
-              return { ...state, driver: ProviderDriverKind.make("codex") };
-            }),
-          state: Effect.succeed({ ...state, driver: ProviderDriverKind.make("codex") }),
-          changes: Stream.succeed({ ...state, driver: ProviderDriverKind.make("codex") }),
-          remove: (paths) =>
-            Effect.sync(() => {
-              protectedPaths = paths ?? [];
-              calls.push("codex-remove");
-            }),
-        });
       }),
-    ).pipe(Layer.provide(installationInfra)),
-    Layer.effect(
+    ),
+    Layer.succeed(
       AntigravityInstallation.AntigravityInstallation,
-      Effect.gen(function* () {
-        const config = yield* ServerConfig.ServerConfig;
-        const base = yield* AntigravityInstallation.makeAntigravityInstallation({
-          baseDir: config.baseDir,
-          updateChecksEnabled: Effect.succeed(false),
-        });
-        return AntigravityInstallation.AntigravityInstallation.of({
-          ...base,
-          supported: true,
-          // A start during a running install joins it; a later one starts the next operation.
-          start: SubscriptionRef.modify(installationState, (current) => {
-            calls.push("start");
-            const started =
-              current.phase === "downloading"
-                ? current
-                : {
-                    ...state,
-                    operationId: `install-${++operations}`,
-                    phase: "downloading" as const,
-                  };
-            return [started, started];
+      AntigravityInstallation.AntigravityInstallation.of({
+        managedDirectory: "/unused-managed-runtime",
+        supported: true,
+        resolve: () => Effect.die("unused"),
+        acquire: () => Effect.die("unused"),
+        acquireInstall: Effect.die("unused"),
+        compatibility: () => Effect.undefined,
+        latestVersion: Effect.succeed(null),
+        latestVersionChanges: Stream.succeed(null),
+        checkForUpdate: Effect.void,
+        fetchChannelVersion: Effect.succeed(null),
+        invalidateUpdateCheck: Effect.void,
+        // A start during a running install joins it; a later one starts the next operation.
+        start: SubscriptionRef.modify(installationState, (current) => {
+          calls.push("start");
+          const started =
+            current.phase === "downloading"
+              ? current
+              : {
+                  ...state,
+                  operationId: `install-${++operations}`,
+                  phase: "downloading" as const,
+                };
+          return [started, started];
+        }),
+        cancel: () =>
+          Effect.sync(() => {
+            calls.push("cancel");
+            return state;
           }),
-          cancel: () =>
-            Effect.sync(() => {
-              calls.push("cancel");
-              return state;
-            }),
-          state: Effect.succeed({ ...state, canRemove: input.managedRuntime ?? false }),
-          resolveCompatiblePath: () =>
-            Effect.succeed(
-              input.agyOnPath
-                ? {
-                    executablePath: "/usr/local/bin/agy",
-                    source: "path" as const,
-                    version: "1.0.0",
-                    managedVersionDirectory: null,
-                  }
-                : null,
-            ),
-          changes: input.installStates
-            ? Stream.fromIterable(input.installStates).pipe(
+        state: Effect.succeed({ ...state, canRemove: input.managedRuntime ?? false }),
+        resolveCompatiblePath: () =>
+          Effect.succeed(
+            input.agyOnPath
+              ? {
+                  executablePath: "/usr/local/bin/agy",
+                  source: "path" as const,
+                  version: "1.0.0",
+                  managedVersionDirectory: null,
+                }
+              : null,
+          ),
+        // Ends after its last state is handled, so `observed` marks the end of the service's watch.
+        changes: input.installStates
+          ? Stream.fromIterable(input.installStates).pipe(
+              Stream.onStart(
+                Effect.sync(() => {
+                  watches++;
+                }),
+              ),
+              Stream.tap(() => Deferred.succeed(listening, undefined)),
+              Stream.ensuring(Deferred.succeed(observed, undefined)),
+            )
+          : all.some((entry) => entry.refreshModels)
+            ? SubscriptionRef.changes(installationState).pipe(
                 Stream.onStart(
                   Effect.sync(() => {
                     watches++;
@@ -246,25 +243,14 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
                 Stream.tap(() => Deferred.succeed(listening, undefined)),
                 Stream.ensuring(Deferred.succeed(observed, undefined)),
               )
-            : all.some((entry) => entry.refreshModels)
-              ? SubscriptionRef.changes(installationState).pipe(
-                  Stream.onStart(
-                    Effect.sync(() => {
-                      watches++;
-                    }),
-                  ),
-                  Stream.tap(() => Deferred.succeed(listening, undefined)),
-                  Stream.ensuring(Deferred.succeed(observed, undefined)),
-                )
-              : Stream.succeed(state).pipe(Stream.ensuring(Deferred.succeed(observed, undefined))),
-          remove: (paths) =>
-            Effect.sync(() => {
-              protectedPaths = paths ?? [];
-              calls.push("remove");
-            }),
-        });
+            : Stream.succeed(state).pipe(Stream.ensuring(Deferred.succeed(observed, undefined))),
+        remove: (paths) =>
+          Effect.sync(() => {
+            protectedPaths = paths ?? [];
+            calls.push("remove");
+          }),
       }),
-    ).pipe(Layer.provide(installationInfra)),
+    ),
   );
   const context = yield* Layer.build(ProviderInstallation.layer.pipe(Layer.provide(dependencies)));
   const connect = Effect.service(ProviderInstallation.ProviderInstallation).pipe(
@@ -302,7 +288,7 @@ describe("provider installation routing", () => {
     { phase: "cancelled", enabled: true, checkFails: false, expectedChecks: 0 },
     { phase: "failed", enabled: true, checkFails: false, expectedChecks: 0 },
   ] as const)(
-    "checks account access once after an installation is $phase, enabled=$enabled, checkFails=$checkFails",
+    "checks account access once after an installation is $phase, checkFails=$checkFails",
     ({ phase, enabled, checkFails, expectedChecks }) =>
       Effect.gen(function* () {
         let checks = 0;

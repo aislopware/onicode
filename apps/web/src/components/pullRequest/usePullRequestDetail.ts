@@ -89,10 +89,7 @@ export function usePullRequestDetail(
   const activityQuery = useEnvironmentQuery(
     loadActivity ? pullRequestEnvironment.activity({ environmentId, input: reference }) : null,
   );
-  const supportsChecks = useServerConfig(
-    environmentId,
-    (config) => config?.environment.capabilities.pullRequestChecks === true,
-  );
+  const supportsChecks = useServerConfig(environmentId, (config) => config != null);
   const checksQuery = useEnvironmentQuery(
     supportsChecks && detailQuery.data !== null
       ? pullRequestEnvironment.checks({ environmentId, input: reference })

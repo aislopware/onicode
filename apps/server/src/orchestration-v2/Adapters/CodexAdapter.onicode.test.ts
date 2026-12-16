@@ -447,10 +447,7 @@ describe("CodexAdapter Onicode thread load key", () => {
       "mcp_servers.onicode": { url: "http://127.0.0.1/mcp" },
     };
     const key = CodexAdapter.codexThreadLoadKey(base);
-    assert.equal(
-      CodexAdapter.codexThreadLoadKey({ ...base, model_reasoning_effort: "low" }),
-      key,
-    );
+    assert.equal(CodexAdapter.codexThreadLoadKey({ ...base, model_reasoning_effort: "low" }), key);
     for (const changed of [
       { ...base, "mcp_servers.docs.enabled": true },
       { ...base, skills: { config: [{ name: "review", enabled: false }] } },
@@ -552,6 +549,7 @@ describe("CodexAdapter Onicode session initialize", () => {
         instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
         settings: DEFAULT_CODEX_SETTINGS,
         environment: {},
+        sampleUsage: { record: () => Effect.void },
         ...(compatibility === undefined ? {} : { compatibility }),
         clientFactory: {
           open: (openInput) =>
@@ -918,6 +916,7 @@ describe("CodexAdapter Onicode replay regressions", () => {
         instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
         settings: DEFAULT_CODEX_SETTINGS,
         environment: {},
+        sampleUsage: { record: () => Effect.void },
         clientFactory,
         ...(onUsageLimits ? { onUsageLimits } : {}),
         ...(models ? { models } : {}),
@@ -984,10 +983,8 @@ describe("CodexAdapter Onicode replay regressions", () => {
         events.filter(
           (
             event,
-          ): event is Extract<
-            ProviderAdapter.ProviderAdapterEvent,
-            { type: "subagent.updated" }
-          > => event.type === "subagent.updated",
+          ): event is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "subagent.updated" }> =>
+            event.type === "subagent.updated",
         );
       return {
         runtime,
@@ -1336,6 +1333,7 @@ describe("CodexAdapter Onicode replay regressions", () => {
           instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
           settings: DEFAULT_CODEX_SETTINGS,
           environment: {},
+          sampleUsage: { record: () => Effect.void },
           clientFactory: { open: () => Effect.succeed(client) },
           digest: yield* Digest.Digest,
           fileSystem: yield* FileSystem.FileSystem,
@@ -1505,6 +1503,7 @@ describe("CodexAdapter Onicode replay regressions", () => {
           instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
           settings: DEFAULT_CODEX_SETTINGS,
           environment: {},
+          sampleUsage: { record: () => Effect.void },
           clientFactory: { open: () => Effect.succeed(client) },
           digest: yield* Digest.Digest,
           fileSystem: yield* FileSystem.FileSystem,

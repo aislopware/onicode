@@ -118,6 +118,11 @@ describe("profileSync contracts", () => {
       AuthProvidersManageScope,
       AuthSettingsWriteScope,
     ]);
+    expect(requiredScopesForProfileSyncApproval("relay", "s3")).toEqual([
+      AuthAccessWriteScope,
+      AuthProvidersManageScope,
+      AuthSettingsWriteScope,
+    ]);
   });
 
   it("computes monorepo-safe repoScopeKeyOf", () => {
@@ -177,6 +182,39 @@ describe("profileSync contracts", () => {
       limits: { clients: ["desktop", "local"] },
     };
     expect(managedCapabilityDenial(localOnlySummary, "profileSync")).toContain("Example Corp");
+
+    // `profileSyncMemberExecTrust` is strictly default-deny on ANY managed profile (even with no limits),
+    // allowed on unmanaged profiles, and allowed on managed profiles only when explicitly granted.
+    expect(managedCapabilityDenial(undefined, "profileSyncMemberExecTrust")).toBeUndefined();
+    expect(
+      managedCapabilityDenial(
+        { organization: "Example Corp", lockedSettings: [] },
+        "profileSyncMemberExecTrust",
+      ),
+    ).toContain("Example Corp");
+    expect(managedCapabilityDenial(summary, "profileSyncMemberExecTrust")).toContain(
+      "Example Corp",
+    );
+    expect(
+      managedCapabilityDenial(
+        {
+          organization: "Example Corp",
+          lockedSettings: [],
+          limits: { sync: { allowMemberExecTrust: true } },
+        },
+        "profileSyncMemberExecTrust",
+      ),
+    ).toBeUndefined();
+    expect(
+      managedCapabilityDenial(
+        {
+          organization: "Example Corp",
+          lockedSettings: [],
+          limits: { clients: ["desktop", "local"], sync: { allowMemberExecTrust: true } },
+        },
+        "profileSyncMemberExecTrust",
+      ),
+    ).toContain("Example Corp");
   });
 
   // Never change an existing Class A ("shared") key's sync class in place (to "approval", "split", or "local"):
@@ -188,7 +226,6 @@ describe("profileSync contracts", () => {
       "branchNameInstructions",
       "branchNamePrefix",
       "branchNamingMode",
-      "compactIdleThreads",
       "continueThreadsAfterServerUpdate",
       "defaultAppearance",
       "defaultAppearanceSetAt",
@@ -199,9 +236,11 @@ describe("profileSync contracts", () => {
       "defaultTheme",
       "defaultThemeSetAt",
       "defaultThreadEnvMode",
+      "disabledAgentMcpServers",
       "disabledSkills",
       "enableProviderUpdateChecks",
       "fallbackModelSelection",
+      "fastWorktreeCheckout",
       "favorites",
       "ghqCloneLayout",
       "githubStarPromptDismissed",
@@ -237,6 +276,7 @@ describe("profileSync contracts", () => {
       "usageModelFilter",
       "usagePriceOverrides",
       "workflowSkippedRunsKept",
+      "workflowsEnabled",
       "worktreeSubmodules",
     ] as const;
 
@@ -379,6 +419,15 @@ describe("profileSync contracts", () => {
     expect(SERVER_SETTINGS_SYNC.favorites).toBe("shared");
     expect(SERVER_SETTINGS_SYNC.githubStarPromptDismissed).toBe("shared");
     expect(SERVER_SETTINGS_SYNC.providerModelPreferences).toBe("shared");
+    expect(SERVER_SETTINGS_SYNC.storageCleanup).toBe("split");
+    for (const legacyKey of [
+      "worktreeCleanup",
+      "automaticGitFetchInterval",
+      "providerHealthRefreshInterval",
+      "backgroundActivityProfile",
+    ] as const) {
+      expect(SERVER_SETTINGS_SYNC[legacyKey]).toBe("legacy");
+    }
     expect(SERVER_SETTINGS_PATCH_TARGET_KEYS.setModelFavorites).toEqual(["favorites"]);
     expect(SERVER_SETTINGS_PATCH_TARGET_KEYS.setModelsHidden).toEqual(["providerModelPreferences"]);
     expect(SERVER_SETTINGS_PATCH_TARGET_KEYS.setProviderModelOrder).toEqual([

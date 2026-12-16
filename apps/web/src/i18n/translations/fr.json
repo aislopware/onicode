@@ -66,13 +66,6 @@
     ["organization"],
     " n’autorise pas les environnements associés."
   ],
-  "29ca71aaec1a2e0f": [
-    "Prépare le contexte pendant que l’agent travaille avec ",
-    ["providers"],
-    ". Pour ",
-    ["openCode"],
-    ", les changements prennent effet au prochain démarrage du serveur par Onicode. Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
-  ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
   "6df173423afc9e8e": "Avant l’expiration du cache (bêta)",
@@ -330,6 +323,12 @@
   "84268b33dd4d6be3": [["used"], " utilisés"],
   "148447d8c7194830": [["capacity"], " disponibles"],
   "96ead6e713e45429": [["capacity"], " de stockage"],
+  "902921ef8be25448": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de Onicode.",
+  "548991cdbcfca669": [
+    "Les agents locaux et leurs outils utilisent environ ",
+    ["usage"],
+    ". macOS peut inclure cette mémoire dans le total de Onicode."
+  ],
   "0d10fae8b000d03a": ["Assignés : ", ["names"]],
   "cd1f04ec5213bc69": ["a fermé ce ticket comme ", ["reason"]],
   "37e7b53aa3d58048": "a fermé ce ticket",
@@ -3396,6 +3395,10 @@
   "ea21c65daf87e2cb": "Saisissez un nom pour cette vue.",
   "e904762129dd1de6": ["Utilisez ", ["max"], " caractères au maximum."],
   "171d2bd28d10fcc1": "Une vue portant ce nom existe déjà.",
+  "cb6e80b32c4159b4": "File d’attente",
+  "a49146194dd37d55": "Attend la fin du tour en cours, puis démarre un nouveau tour.",
+  "db00c929f2ff47c0": "Réorienter ou démarrer",
+  "8f978068b714399f": "Réoriente le tour en cours lorsqu’il peut recevoir de nouvelles instructions. Sinon, fonctionne comme « File d’attente », qui démarre un nouveau tour lorsque le fil est inactif.",
   "e72bf3694ce42fdd": "est égal à",
   "128f0ff976464016": "est différent de",
   "5b87f053a6eade85": "fait partie de",
@@ -3417,6 +3420,8 @@
     ["number"],
     " a besoin d’un chemin sous body, headers ou query, et d’une valeur."
   ],
+  "ae5217891f33d8de": "Accès agent 24 h",
+  "e2e8254c030c566c": "Masqué pour l’agent",
   "333ac55b8a4ef9f7": "Sealed in the zero-exposure broker; never visible to the agent or server",
   "56bee13ecd65205d": "Stocké de façon sécurisée, jamais montré à l’agent",
   "3818d6407d16a7f9": "Hors de la discussion",
@@ -3424,9 +3429,9 @@
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
   "a5d0450a81e31cfa": "Collez le secret",
   "dbaa012fb7672193": "Aussi sur votre téléphone, où votre gestionnaire de mots de passe peut le remplir",
+  "280f5129804c69ed": [["label"], " (facultatif)"],
   "2752b194ac7e923b": "Granted via zero-exposure broker",
   "5b9acf8a434c232e": "Enregistré de façon sécurisée et gardé privé",
-  "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
   "dd1d55ebf9de830c": "Impossible de charger la demande de secret.",
   "c4145484dd087511": "Cette demande de secret n’existe plus.",
   "8734936c5103fe3d": "Cette demande de secret a déjà reçu une réponse.",
@@ -3434,12 +3439,6 @@
   "70f4c80811ceb3b1": "L’agent qui l’a demandé s’est arrêté, ce secret ne peut donc pas être utilisé.",
   "0e3767baaf08e8e6": "Impossible d’enregistrer le secret.",
   "045c9363e47784ef": "Impossible d’enregistrer le secret. Réessayez.",
-  "7c71b1c524a6e02e": [
-    "Impossible de lire le secret depuis le fournisseur de secrets « ",
-    ["provider"],
-    " ». Déverrouillez-le et réessayez, ou saisissez la valeur."
-  ],
-  "23420c58a977996a": "Impossible de lire le secret depuis le fournisseur de secrets.",
   "bfcb7c67650df822": "Les agents le lisent via le serveur MCP.",
   "f1642d6daf9ca619": ["Chargé par ", ["providers"]],
   "dacd97801a2d6395": ["Onicode le fournit à ", ["providers"]],
@@ -3504,6 +3503,63 @@
   "96e261ec462ae465": "Terminée",
   "8ba17ef39c0af4ea": "Terminée prématurément",
   "714fc58594f960e9": [["seconds"], " s"],
+  "df9b3b867df4754e": [
+    ["host"],
+    " nécessite Onicode ",
+    ["minVersion"],
+    " ou ultérieur. Mettez à jour Onicode pour vous connecter."
+  ],
+  "39445d919a0a81c0": [
+    "Onicode ",
+    ["minVersion"],
+    " ou ultérieur est requis. Mettez à jour cette application (",
+    ["clientVersion"],
+    ") ainsi que ",
+    ["host"],
+    " (",
+    ["serverVersion"],
+    ")."
+  ],
+  "8223f836f132c3f9": [
+    "Cette application (",
+    ["clientVersion"],
+    ") est inférieure à la version minimale (",
+    ["minVersion"],
+    ") requise par ",
+    ["host"],
+    ". Mettez à jour Onicode pour continuer."
+  ],
+  "13ca42245cc2d9f2": [
+    "Cette application (",
+    ["clientVersion"],
+    ") est plus ancienne que ",
+    ["host"],
+    " (",
+    ["serverVersion"],
+    "). Mettez à jour Onicode vers ",
+    ["serverVersion"],
+    " pour vous connecter."
+  ],
+  "e520087cc45e251c": [
+    ["host"],
+    " (",
+    ["serverVersion"],
+    ") est plus ancien que cette application (",
+    ["clientVersion"],
+    "). Mettez à jour Onicode sur ",
+    ["host"],
+    " pour vous connecter."
+  ],
+  "81bb1ba639807dfc": [
+    ["host"],
+    " (",
+    ["serverVersion"],
+    ") est plus ancien que cette application (",
+    ["clientVersion"],
+    "). Exécutez `onicode update` sur ",
+    ["host"],
+    " pour le mettre à jour."
+  ],
   "9c707077ee352c90": [
     "Ce client n’est pas pris en charge par ce serveur. Mettez à jour votre app ou utilisez une version compatible pour vous connecter à ",
     ["host"],
@@ -3516,6 +3572,7 @@
   ],
   "061db4286660c980": "Cet appareil est hors ligne",
   "39815d187e40e09b": [["host"], " utilise une ancienne version de Onicode"],
+  "f9a14f31e06c4861": "Cette application doit être mise à jour pour se connecter",
   "bd4cc54e0b51e479": ["Un autre Onicode répond à l’adresse de ", ["host"]],
   "4b3c32488aeb6888": ["La session de cet appareil sur ", ["host"], " a expiré"],
   "4f999b756625e3c9": ["L’accès de cet appareil à ", ["host"], " a été révoqué"],
@@ -3526,7 +3583,20 @@
   "775c496e0a449680": ["Impossible de se connecter à Onicode sur ", ["host"]],
   "a631a1a00876b7ac": ["Onicode sur ", ["host"], " n’a pas répondu"],
   "31fb114fa8f62be6": "Connectez cet appareil au réseau. Onicode se reconnecte tout seul.",
+  "872765d92b7020e9": [
+    "Exécutez `onicode update` sur ",
+    ["host"],
+    " pour qu'il corresponde à la version de cette application."
+  ],
   "990acfb1bf3de54a": ["Mettez à jour Onicode sur ", ["host"], "."],
+  "95c83fc6c1be7e7a": [
+    "Mettez à jour Onicode sur cet appareil vers ",
+    ["minVersion"],
+    " ou ultérieur, puis mettez à jour ",
+    ["host"],
+    " à la même version."
+  ],
+  "5606cf3721537a42": ["Mettez à jour Onicode sur cet appareil vers ", ["targetVersion"], "."],
   "2368f3326dd38c6d": "Si cet appareil est sur un autre réseau, une autre machine peut y avoir cette adresse. Onicode réessaie quand le réseau change.",
   "602cfc47b0fa27ce": "Redémarrez Onicode sur cet appareil.",
   "1ec004b7f0e7b2fc": [
@@ -3585,6 +3655,7 @@
   "5f9328ee267bd6f3": "Prochaine tentative",
   "d9f6965d342cec70": "Version de l’app",
   "575601234743a0b1": "Version de l’hôte",
+  "810c8558b44d63f2": "Version minimale",
   "7ce5c72d71db3d27": "Erreur",
   "66185fb44d236449": "ID de trace",
   "1a0b465bc6ae14a6": [["host"], " n’a répondu sur aucune route enregistrée."],
@@ -3641,6 +3712,8 @@
   "da04bd2d4b29e585": ["Échec de la connexion. Reconnexion… Raison : ", ["error"]],
   "54749e4dbf685fcb": "Reconnexion…",
   "3f7a4f552eb9ee75": "Connecté",
+  "48d819eee122a20e": "Mise à jour du serveur requise",
+  "d29ef5e12104c38f": "Mise à jour de l'application requise",
   "3cfa4620b84de811": "Client non pris en charge",
   "783fe8721ae775b4": ["Échec de la connexion. Raison : ", ["error"]],
   "9dbe8b76006179c9": "Échec de la connexion",
@@ -3735,6 +3808,7 @@
   "d35e15e79ab8b8eb": "Fil sans titre",
   "52e0f2acd8eefc92": "Image jointe",
   "a9406cb603a18154": "Images jointes",
+  "c9fdb65e43b1029c": "Voix",
   "d18a37db2d462005": ["Fichier : ", ["name"]],
   "cdf83c4264ef2b11": "Impossible d’analyser ce fichier.",
   "5de3367a5070f933": "Ce document contient du XML non valide ou non pris en charge.",
@@ -4093,7 +4167,6 @@
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " min"],
   "87bf9917a9349f91": [["hours"], " h ", ["minutes"], " min"],
-  "16fdda75ed209332": "L’environnement n’a pas de session.",
   "73697a9ce78c8797": "L’environnement source n’est pas connecté.",
   "a4737907fab5726a": "Le dossier des fils sans projet n’est pas encore arrivé sur cet appareil. Réessayez.",
   "6a34c0d17c259cc9": "Aucun projet",
@@ -4194,6 +4267,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "En cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
@@ -4248,6 +4322,7 @@
   "d6e16bc660376879": ["En cours · ", ["label"]],
   "82aeb2358dc16045": ["En attente de ", ["groups"]],
   "1bd9dfcadea4c554": ["Exécution de ", ["groups"]],
+  "94d9357656f20c22": ["En attente de toi · ", ["tasks"]],
   "d0a56145cb89b208": "En attente d’un sous-agent",
   "b20c254fc4f4c948": "Exécution d’un sous-agent",
   "70e182db5b885c48": "En attente d’une commande",
@@ -7907,7 +7982,10 @@
   "6d29eb163aa86dc7": ["Expire dans ", ["duration"]],
   "33097b99f6ffff3b": "Le fichier n’est pas disponible sur cet ordinateur.",
   "5e082ee6394012c0": "Impossible de faire glisser le fichier",
-  "573fb77a899f6463": "Versions incompatibles. Essayez d’aligner le client et le serveur sur la même version de Onicode.",
+  "521c37b5ce33bece": "Versions incompatibles. Synchronisez le client et le serveur sur la même version d'Onicode.",
+  "8d70ceebf4477833": "Versions incompatibles",
+  "4b3ad477e9d78930": ["App ", ["clientVersion"], " · Min. ", ["minClientVersion"]],
+  "8cece14c47608c4b": ["App ", ["clientVersion"], " · Serveur ", ["serverVersion"]],
   "5a9071da109c45cb": "Ce fichier de thème n’est pas un JSON valide.",
   "891e0ec4c7b45484": "Thème VS Code",
   "a7bcc4ed3e4e3383": "Ce thème VS Code n’a pas de couleur « editor.background » ; impossible d’en dériver une palette.",
@@ -8260,7 +8338,6 @@
   "a3bf0c85c10be78d": "Les discussions annexes ne peuvent pas lancer de discussions annexes.",
   "809d0e3585ae77f9": "Les fils de sous-agents ne peuvent pas lancer de discussions annexes.",
   "2bf8fbd744403f7e": "Les discussions annexes ne sont pas encore prêtes. Réessayez dans un instant.",
-  "9d41bd09a6e0a18a": "Mettez à jour le serveur Onicode de cet environnement pour utiliser les discussions annexes.",
   "7ce4baaec52762dd": "Revenez à la fenêtre principale pour lancer une discussion annexe.",
   "04c97ae61f290b83": "Les discussions annexes sont disponibles après le premier message.",
   "48b6684ebd5e0190": "Disponible une fois le worktree du fil configuré.",
@@ -8341,6 +8418,9 @@
   "8253bf01dd74b3f5": "Aller au fichier",
   "a98430e73239726f": "Ajouter un projet",
   "5e80a98bcdfca4b7": "Ouvrir un dossier WSL",
+  "36cb362e5532a52c": "Désactiver la barre latérale classique",
+  "2538540e3b2f58ed": "Activer la barre latérale classique",
+  "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
   "62b66356b58cb841": "Ouvrir les pull requests",
   "6e63446be265174c": "Ouvrir les tickets",
   "c4a57796810f295b": "Ouvrir les workflows",
@@ -9561,6 +9641,7 @@
   "0dd9c50df357f591": ["Marquer comme non lu (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Désépingler (", ["count"], ")"],
   "652b166e9c350086": "Approbation en attente",
+  "4b4347a583a51a97": "Attend ton action",
   "1fa6718f54a57470": "Réponse attendue",
   "81637e5d81ca080e": "Connexion",
   "290697130e4e1406": "Reconnexion",
@@ -10044,6 +10125,40 @@
       }
     ]
   ],
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -10072,6 +10187,7 @@
     },
     " de plus dans Éléments associés"
   ],
+  "4d6f7abb7c73b034": "Pile",
   "3326a14ee3ac5341": "Ajouter à la discussion",
   "54346cbaeca965aa": "Copier",
   "e210444d674a40d1": "Coller",
@@ -10202,6 +10318,7 @@
   "389ceedaf941ccdd": "Ce Mac est équipé d’Apple Silicon, mais Onicode exécute encore la version Intel sous Rosetta. Téléchargez la mise à jour disponible pour passer à la version native Apple Silicon.",
   "c3c283ec505fc00e": "Ce Mac est équipé d’Apple Silicon, mais Onicode exécute encore la version Intel sous Rosetta. Redémarrez pour installer la version Apple Silicon téléchargée.",
   "8e58216662e6939a": "Ce Mac est équipé d’Apple Silicon, mais Onicode exécute encore la version Intel sous Rosetta. La prochaine mise à jour de l’app la remplacera par la version native Apple Silicon.",
+  "50423d47fe8e463f": "Cette copie ne peut pas installer les mises à jour. Lancez directement l’AppImage ou installez le paquet .deb sous Ubuntu ou Debian.",
   "58403ab5a809153d": [
     "La mise à jour ",
     ["version"],
@@ -10220,6 +10337,7 @@
     " téléchargée. Cliquez pour redémarrer et l’installer."
   ],
   "048f1619c9b7a71d": "Échec de la mise à jour",
+  "c38ec1ad5100c82e": "Mise à jour manuelle requise",
   "da7dbb06eb0521bc": "À jour",
   "1d45e88138b4a837": "Mise à jour prête à être téléchargée",
   "f44a122983fb1952": "Mise à jour prête à être installée",
@@ -10585,7 +10703,6 @@
   "8df2dbefb38f01e9": "Paramètre non enregistré",
   "98fbae839ccbf26f": ["Impossible d’enregistrer sur ", ["label"], " : ", ["error"]],
   "b17960a16cc445b4": "L’enregistrement a échoué. Essayez de vous reconnecter puis d’enregistrer à nouveau.",
-  "917a4fde1c0f4874": "Mettez à jour les anciens serveurs pour enregistrer ce paramètre.",
   "80d6f348b2263cd0": "Paramètre enregistré sur certains environnements",
   "e75521c17d51ef09": ["Enregistré sur ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Ouvrir dans le panneau latéral",
@@ -10987,6 +11104,8 @@
   "0237efa9069e2814": "Impossible de télécharger le modèle. Vérifiez la connexion de cet environnement et réessayez.",
   "7e735a3b67b2254b": "Aucun modèle ne correspond à votre langue. Choisissez un modèle ou changez de langue dans les paramètres Voix.",
   "9fd5212336a33d65": "Impossible de charger les modèles de transcription. Vérifiez la connexion et réessayez.",
+  "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
+  "86e2b95d33827ca8": "Paramètres vocaux",
   "9e9ada12d7c7276a": "La saisie vocale n’est pas disponible",
   "1b2183fa95a0b204": [["provider"], " via ", ["environment"]],
   "f9aca37d9d1c0ab4": "La saisie vocale n’a aucun brouillon dans lequel enregistrer.",
@@ -11084,7 +11203,6 @@
   "a296bc3c238859b9": "commande",
   "b6ef047cb7b6c0dd": "moniteur",
   "c3395b0598ed5d35": "tâche en arrière-plan",
-  "9aea90dd2673afd1": "Redimensionner la sortie de la commande",
   "87d9fff2bd603dde": "Commande",
   "4dc43b20d105a2d7": "En file d’attente",
   "014fa4b777e09303": "En attente",
@@ -11382,6 +11500,7 @@
   "50fbd8d1734a2f2a": "Transcription…",
   "bcf43ae7b6c16ae5": "Nettoyage…",
   "802c2f17566cc3ae": "Relancer la transcription",
+  "fb3692e31c480e22": "Enregistrer un son",
   "21755d6e9eaa5f1c": "Démarrer la saisie vocale",
   "af3f008d527296eb": "Arrêter la saisie vocale",
   "6756ae8537340415": "Esc annule l'enregistrement",
@@ -12227,6 +12346,7 @@
   "aae1e87a3919b642": "Il manque peut-être de mémoire. Forcer l’arrêt tue ses processus.",
   "470cef5d9218ea61": "Arrêt forcé…",
   "b9a547b1936fb658": "Forcer l’arrêt",
+  "b1ce6149856a7fd3": "En attente de toi",
   "3ec95125ff90f5aa": [
     "En attente · ",
     {
@@ -12524,6 +12644,8 @@
   "552e139c0166cffe": "Dans le rythme",
   "e9a32d3bc6c4b17d": "En dessous du rythme",
   "0424f7ef1bbd30f8": "Limites",
+  "1d28859f957f9a4b": "Utilisé",
+  "b542cf2e60ab1a0a": "Restant",
   "4dd4656ecbf1e048": "Configurer",
   "f70dcd91536eb023": "Fenêtre de contexte",
   "000eb0d8ff801e9b": "Contexte",
@@ -12535,16 +12657,17 @@
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
-  "95937b8d260b6a03": [["timeLeft"], " % de la fenêtre restant"],
-  "faee49a94a7f52f7": ["Réinitialisation dans ", ["duration"], " · ", ["time"]],
-  "97e259062514b692": [["left"], " % restant"],
-  "ce5c14971ba74aae": [["label"], " : ", ["used"], " % utilisé"],
-  "b2623d5adf5b4887": [["label"], " : ", ["left"], " % restant"],
+  "41f3328940bf1211": ["Compte ", ["initials"]],
   "8e3bdf76bd97ef90": "Comptes connectés",
+  "95937b8d260b6a03": [["timeLeft"], " % de la fenêtre restant"],
   "f6729ad1815600e9": ["+", ["percent"], " % dans ", ["duration"], " · ", ["time"]],
+  "faee49a94a7f52f7": ["Réinitialisation dans ", ["duration"], " · ", ["time"]],
   "cc79e9adf707d227": ["Depuis ", ["sources"]],
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
+  "ce5c14971ba74aae": [["label"], " : ", ["used"], " % utilisé"],
   "bdcef6cf8a531442": [["label"], " : ", ["left"], " % restants sur ", ["accounts"], " comptes"],
+  "b2623d5adf5b4887": [["label"], " : ", ["left"], " % restant"],
+  "97e259062514b692": [["left"], " % restant"],
   "fb9a968239b0bfc2": [["label"], " : ", ["value"]],
   "3484ce88f43275a5": "L’API Presse-papiers n’est pas disponible pour copier la demande à l’administrateur.",
   "2009fe299751c846": "Impossible de copier la demande à l’administrateur dans le presse-papiers.",
@@ -12648,9 +12771,10 @@
   "951e739cd9c63771": "Désarchivez la conversation source pour y fusionner celle-ci",
   "3e43ba38dc317506": ["Fusionner cette conversation dans ", ["parentTitle"]],
   "74a75caba8d196d3": "Fusionner cette conversation dans sa source",
+  "dff03ea9a1e7f90c": "Fermer le panneau de droite",
+  "06dea1c0b1c820eb": "Ouvrir les sous-agents dans le panneau",
   "010274c4de338057": ["Lignée · ", ["runningCount"], " en cours"],
   "205aebd39280171b": "Lignée",
-  "06dea1c0b1c820eb": "Ouvrir les sous-agents dans le panneau",
   "e9cc11706d0f04d4": "Plus d’actions sur le fil",
   "e570baebc968676c": ["Discussions annexes · ", ["runningSideChats"], " en cours"],
   "f3867dc4375508d8": "Discussions annexes",
@@ -13212,7 +13336,6 @@
   "782f53e41d8cb118": "Accès complet",
   "6420d1b544e25bc0": "Autoriser les commandes et les modifications sans demander.",
   "f3e628efe079a3fc": [["organization"], " limite les fils au mode ", ["mode"], "."],
-  "d7cb45af5c78b157": "Checkout local ou worktree",
   "4a5b2fa42b4f00e5": "Branche et pull request",
   "aa3c0b142e86e0b7": "Modifications",
   "89b47ad6c14843e3": "Serveurs",
@@ -13327,10 +13450,10 @@
   "0eb20c05c6f7254f": "La limite de pièces jointes est atteinte.",
   "ee0fa654072fd5eb": "Le brouillon a refusé cette pièce jointe (doublon ou limite de pièces jointes atteinte).",
   "9b9e4718603d7ee4": "Changer le modèle de réponse de ce fil",
-  "83227f5c789f79cd": "Modifier les instructions que reçoit chaque agent",
   "7622fc5f36567f48": "Poser une question annexe dans une nouvelle discussion annexe",
   "fc03ea4f0b8998b7": "Identique à /side",
   "cdba0f49a3696806": "Démarrer une nouvelle session ; les messages précédents restent visibles",
+  "83227f5c789f79cd": "Modifier les instructions que reçoit chaque agent",
   "5b64e8bec77304dd": "Exécuter une commande du fournisseur",
   "e9be2b28ba668425": ["Skill ", ["scope"]],
   "574819fc38a37ad1": "Exécuter un skill du fournisseur",
@@ -13543,6 +13666,11 @@
   "bc57fdef2cf44507": ["Serveur ", ["environment"]],
   "d900895b786f1032": "serveur",
   "d64269d2c1506700": "Masquer les fils de ce serveur. Réactivez-le dans Environnements.",
+  "37858d5238ee6966": [["environment"], " : ", ["status"]],
+  "2cb5019132df37e7": ["serveur ", ["label"]],
+  "252aed6a2c96d8a8": "Mettre à jour le serveur",
+  "4abee348e58b2712": "Redémarrer pour mettre à jour",
+  "ea1bf3217916dcaa": "Mettre à jour l'app",
   "a6528cf818473317": [["environment"], " se reconnecte"],
   "03f60bfa49fac05f": [["environment"], " est hors ligne"],
   "231ebd12f91c2ba1": "Réessayer maintenant",
@@ -13896,6 +14024,7 @@
   "844e7289a3f27db4": "Impossible d’enregistrer le fichier",
   "6c987c36a20ce867": "Veuillez réessayer.",
   "516b62bc2668a2d5": "Pièce jointe",
+  "2d65ecab1d4b2e9e": "Aperçu audio",
   "2986641f41a54a69": "Désactiver le retour à la ligne",
   "cd5b9b44450869c0": "Activer le retour à la ligne",
   "ee361b7450085f83": "Copier l’aperçu",
@@ -13921,11 +14050,14 @@
     "."
   ],
   "d3170aa2bb08efbd": "Enregistrez-le pour l’ouvrir dans une app qui prend en charge ce format de fichier.",
+  "f79937298ade6b25": "Audio indisponible. Ouvrez le fichier ou relancez la lecture.",
+  "4da9ab93c5161448": "Mettre l’enregistrement en pause",
+  "69ec1271f1d3fabd": "Lire l’enregistrement",
+  "ff2669e4562b9ec4": "Position de lecture de l’enregistrement",
   "1b40370b6fb3115f": ["Audio indisponible. Ouvrir ", ["name"]],
   "fd17ae88c25015b1": ["Audio indisponible. Réessayer ", ["name"]],
   "e659068c7ee0070c": ["Chargement de ", ["name"]],
   "5a75006af1c51b0b": ["Mettre ", ["name"], " en pause"],
-  "f79937298ade6b25": "Audio indisponible. Ouvrez le fichier ou relancez la lecture.",
   "21ef54c9ca91c869": ["Réessayer ", ["name"]],
   "f1b86aebe2e914c8": "L’aperçu de ce fichier a pris trop de temps. Fermez-le et réessayez.",
   "2b332e4dfe7a1c02": "Impossible de charger la visionneuse de fichiers. Fermez-la et réessayez.",
@@ -14559,7 +14691,6 @@
   "2f73fb93ee16e015": "Jeton",
   "9db33b41d0c1c895": "En-tête",
   "a25aa3b0fd78e5ae": ["Copier ", ["label"]],
-  "b00c1d834ace85c2": "Mettez à jour Onicode dans cet environnement pour connecter d’autres apps.",
   "a4e67a8afed622c8": "Connectez-vous d’abord à l’environnement.",
   "fb4516dffeebe159": "Terminé",
   "82b53d699f86a160": "Quelle app ?",
@@ -14840,6 +14971,7 @@
       }
     ]
   ],
+  "3ea437f214bc0c1d": "Retour",
   "216ab7514aea1d61": "Commencer sans agent",
   "f77d000c0710f066": "Activer",
   "867aad9fa51d58df": "Tout configurer",
@@ -15130,7 +15262,6 @@
   "c7d4087c68708029": "Paramètre exécutable",
   "d0677b546c962bd9": "Scripts de dépôt / MCP",
   "7730463d403b8486": "Relais de synchronisation",
-  "d5e1ea1351765b80": "Fournisseur de secrets",
   "7949e3e9b0d3ddc1": "Générateur de texte",
   "e7d3f0c6fd5464a4": "Source de limite d’utilisation",
   "c37913ff6c4b61f8": "Hôte de gestion de code source",
@@ -15267,6 +15398,17 @@
   "acd795adf745f820": "Utilisez l’URL d’une pull request, 123 ou #123.",
   "f0e72f780902f355": "URL de la pull request ou #42",
   "3e42814d5a07cf27": "Associer",
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " veut fusionner dans ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Associer une pull request",
   "0c29d9cc83d6b7a4": "Impossible d’enregistrer l’accès des mainteneurs",
   "df7748381aa2e73b": [
@@ -16324,6 +16466,12 @@
   "4b06ecc433d44388": "Aucune personne ayant accès ne correspond.",
   "5b111d965d62ac52": "Impossible de lire la liste des personnes ayant accès.",
   "6f3a7b3922cc79e5": "Déjà sollicité",
+  "f123603fdca4349c": "Vérifications en échec",
+  "f73f0112ae73e143": "Votre revue",
+  "a96d64f451f486ff": "Vérifications en cours",
+  "c4da46c1c7f9360f": "Revue requise",
+  "8bab2d861adc005b": "Prête à fusionner",
+  "6b283ade3bc91978": "Vérifications réussies",
   "3625557b4fc8ba68": "Trouvé dans la description",
   "ad822604a0059e71": "trouvé dans la description",
   "e11c623ba869d152": "Aucune méthode de fusion n’est disponible pour ce dépôt.",
@@ -16943,6 +17091,34 @@
   "4b45e056cfaefaf6": "Écarter du fil",
   "5f029a6440de2840": "Éléments associés indisponibles",
   "f4c3f09d10b451b3": "L’environnement du fil n’est pas disponible.",
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " associée"],
+        "other": [["count"], " associées"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ouverte"],
+        "other": [["count"], " ouvertes"]
+      }
+    ]
+  ],
+  "a3d03da7c8b9912e": [
+    "associée",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "106c1bf3308a8c33": "Surveillance : l’agent se réveille quand les checks se terminent, que quelqu’un commente ou que la branche entre en conflit",
   "15a560968264b0ed": "Ouvrir",
   "a4e0e1e0bad3dcd8": "Aucune pull request associée",
@@ -17176,11 +17352,6 @@
     ]
   ],
   "095a31bac63ac346": "Impossible de mettre à jour la pull request du fil",
-  "9ac86d9a92dfda2c": "actuel",
-  "bbfee7d6375fc94b": [["position"], " sur ", ["count"]],
-  "f52752fa2ecef485": "Actuel",
-  "1def7da6605df6de": "Fils récents",
-  "8e36744e6d4d7f62": "Relâchez pour ouvrir",
   "8ea93270a64cab1d": "Rechercher dans le contenu du projet…",
   "3a69e037cacc240b": ["Rechercher dans le contenu des fichiers de ", ["project"]],
   "add8167a1410648f": "Respecter la casse",
@@ -17497,6 +17668,10 @@
   "b248f0d328e78d43": "Chargement des fils archivés",
   "27c561953cf60eb0": "Impossible de charger les fils archivés",
   "d0091af66f464127": "Vérification des environnements connectés.",
+  "a1cf50ddc345b7f3": "Rechercher dans les fils archivés",
+  "7396d44bd1e6a2d7": "Effacer la recherche",
+  "17465962a6b31078": "Aucun fil archivé correspondant",
+  "bf48d23c0e9359d6": "Essayez un autre titre, projet ou environnement.",
   "5792186af998d39a": [
     "Archivé ",
     {
@@ -17901,7 +18076,6 @@
   "d6a83a50104ff552": "Impossible d’enregistrer cette modification. Vérifiez votre connexion et réessayez.",
   "e1a304bf7c2b8eb1": "Clé API",
   "4c5ece9751576cc4": ["Clé API ", ["company"]],
-  "0dc44541671c825b": ["Référence de la clé API ", ["company"]],
   "3bb51add3e84fb82": "Saisissez la clé API",
   "715783d9968a9d2d": "Saisissez une clé API, pas une URL ni une référence de secret.",
   "8edea18701ee8b41": "Mettre à jour la clé garde la dictée activée.",
@@ -18498,7 +18672,6 @@
   ],
   "093313bf5d058a1a": ["Connecté en tant que ", ["account"], " avec EXPO_TOKEN sur le serveur."],
   "3c13e8661fe5ee4c": ["Connecté en tant que ", ["account"], " avec le eas login du serveur."],
-  "5f6aaaac8ca19fe2": "Saisissez une référence de secret valide.",
   "3b5d8e9f36218fc6": "Les minutes d’inactivité doivent être inférieures aux minutes de session.",
   "3ef6796d2484c64f": "Donnez à l’hôte un libellé et des limites dans les plages indiquées.",
   "8b85290a208e569e": "Ajouter un hôte Expo",
@@ -18522,7 +18695,6 @@
   "0e195fc3051aab63": "Expo Simulators nécessite un compte Expo payant. Une session dure jusqu’à 115 minutes et s’arrête plus tôt après le nombre de minutes d’inactivité défini, qui doit donc être inférieur aux minutes de session.",
   "51871067d54921fa": "L’enregistrement redémarre cet hôte et arrête ses sessions en cours.",
   "df8a8c0bd0a4abb4": ["Utilisation : ", ["resource"]],
-  "deb64779437b1857": "Mettez à jour Onicode sur cette machine pour voir son matériel.",
   "8648346e0a4132af": "Lecture du matériel…",
   "36e52cafc2686202": "Connectez-vous à cet environnement pour changer son icône.",
   "3668294eefc55e68": "Votre session sur cet environnement ne peut pas modifier ses paramètres.",
@@ -18691,6 +18863,7 @@
   "49176210c2822002": "Désactivés",
   "0fe287ef0e9482b7": "Mise à jour requise",
   "b3f75956c0383b83": "Expirée",
+  "d20c427d4d5907b1": "Versions incompatibles",
   "515e51144f464bb3": "Ne répond pas",
   "64cb46f72002c126": "En échec",
   "b76bd86598f18228": "Joignable",
@@ -18708,7 +18881,6 @@
   "f72516a40690ca9b": "Chargement des associations…",
   "d3f32dede5097df3": "Impossible de charger les associations",
   "7ca1a1e2fc0fd299": "Désactivé par une stratégie",
-  "f35cf967407cad8c": "Environnements associés est désactivé",
   "ace01fdee2b450c6": "Environnements associés indisponibles",
   "106b99257587dee9": "Associations illisibles d’ici",
   "0a3b4afb481a9c50": [
@@ -18832,20 +19004,17 @@
   "e39e295ef3422539": "Adresses",
   "cad025754d337625": "Associé",
   "1348ec7fbac528d1": "Dernier contact",
-  "6292e065e598b63c": [
-    ["label"],
-    " ne prend pas en charge les environnements associés. Mettez-y Onicode à jour."
-  ],
-  "d9a46f4bf2c1570d": [
-    "Pour associer depuis ",
-    ["label"],
-    ", activez Environnements associés dans ses réglages Labs."
-  ],
   "4c4a6b436fa16f34": ["Environnements associés est indisponible sur ", ["label"], "."],
   "c1bca9ffd214ed5b": ["Cette app n’est pas autorisée à lire les associations de ", ["label"], "."],
   "33eebd6e0005965c": ["Impossible de charger les associations de ", ["label"], " : ", ["error"]],
   "e0817800dcff657b": "Chargement des environnements associés…",
   "795a90347cecb382": "Expirée. Associez-la à nouveau avec un nouveau code d’appairage.",
+  "2a8b23f28889b50c": [
+    "Versions incompatibles (le pair utilise ",
+    ["version"],
+    "). Mettez à jour les deux machines vers la même version d'Onicode."
+  ],
+  "2d2abc54e497d21c": "Versions incompatibles. Mettez à jour les deux machines vers la même version d'Onicode.",
   "5b60debdda719afc": "Ne répond pas pour le moment.",
   "8814083b2c0276ea": [
     [
@@ -19140,8 +19309,6 @@
   "f86dc7ceaa1160a9": "File d’attente : modifier le dernier message en attente",
   "10f133661b6c6ca9": "Copier le lien : Panneau droit ou fil",
   "7becdc6f3255bcdb": "Barre latérale : afficher/masquer",
-  "a18ad75272919742": "Fils récents : suivant",
-  "ce5ca2a15e248983": "Fils récents : précédent",
   "1f7a97cb2d7aeefd": "Navigation : précédent",
   "c772c85d5f2f8eea": "Navigation : suivant",
   "4cedf35251137750": "Terminal : afficher/masquer",
@@ -19261,7 +19428,7 @@
   "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez.",
   "9d32746c0e493ffb": "Bêta",
   "305873990baf4738": "Regroupe les fils de la barre latérale dans des dossiers de projet. Les fils épinglés restent en haut, les fils reportés et clos restent sous les dossiers.",
-  "ccc1e5c173b087a2": "Barre latérale classique (regrouper par projet)",
+  "163de303cac06994": "Dans la barre latérale, choisissez « Ajouter à un groupe… » ou « Déplacer vers un groupe… » (sous « Organiser » si présent). Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
   "2f50aa20dc2b1bf0": "Groupes de fils",
   "d15c3375b72fa1de": "Afficher les fils des dossiers sur deux lignes : le titre, puis les éléments que vous placez sur la carte de fil de la barre latérale dans Apparence.",
   "6601877529f4e924": "Lignes de dossier sur deux lignes",
@@ -19517,7 +19684,6 @@
   ],
   "c4119dc5135ee61b": "Rechercher des dépôts ou des notes",
   "30ace1d1f40a393f": "Rechercher des dépôts ou des notes…",
-  "7396d44bd1e6a2d7": "Effacer la recherche",
   "db54cc84af3c4999": "Dépôts actifs",
   "7ad760331c9ae2b1": [
     [
@@ -19770,9 +19936,6 @@
   "42477c06fd4c7f42": "Tester le microphone",
   "13b2645dcf3f466a": "Enregistrez dix secondes et écoutez le résultat. Le son reste sur cet appareil.",
   "e4595b357d43aeeb": "Annuler le test du microphone",
-  "4da9ab93c5161448": "Mettre l’enregistrement en pause",
-  "69ec1271f1d3fabd": "Lire l’enregistrement",
-  "ff2669e4562b9ec4": "Position de lecture de l’enregistrement",
   "7dbd7e8943e8931f": "Ouverture du microphone…",
   "efa31f38b611e912": "Impossible de lire cet enregistrement. Essayez de réenregistrer.",
   "4d8e39af5dac3ee2": "Toutes les langues",
@@ -19922,8 +20085,6 @@
   "d091099a0d9420a1": [["name"], " importé"],
   "7ff01e4c69ed605d": ["Depuis ", ["provider"]],
   "09a8d622e10913e3": "Impossible de le lire.",
-  "4d562e8c5d1ace66": "Le serveur de cet environnement est antérieur aux plugins",
-  "38761e7192893a96": "Mettez-le à jour pour installer des plugins ici.",
   "13cf707459294230": "Skills, commandes, sous-agents, hooks, règles et serveurs MCP réunis dans un paquet. Chaque agent de cet environnement reçoit ce que son fournisseur prend en charge.",
   "607045576d4a95cb": "Ajouter un plugin",
   "582e155f909e9bc4": "Chargement des plugins…",
@@ -20461,8 +20622,6 @@
   "0cd1d572e8d4d0de": "Arguments CLI supplémentaires passés à pi --mode rpc au démarrage de la session.",
   "5de5b5e2925cbf52": "Limité à un dépôt, un projet ou un espace de travail. Créez-le dans les paramètres Bitbucket de cet élément.",
   "9e5b039959e38eb3": "Avec un jeton d’API au lieu d’un jeton d’accès.",
-  "6a1b4100eb1d93cb": "Accède à tous les dépôts accessibles à votre compte Atlassian.",
-  "f747f15315fb3022": "Créer un jeton d’API",
   "733db4a56e82c7a4": "Un jeton git.cafe, utilisé avant CAFE_TOKEN et la connexion cafe, pour que GitCafe fonctionne sans connexion à la CLI.",
   "cac6fd72a138de86": "p. ex. --chrome",
   "517b443f80c8d58e": "p. ex. 300000",
@@ -20506,7 +20665,6 @@
   "41cf6b3c3cfad11a": ["Impossible d’annuler la mise à jour de ", ["provider"]],
   "424cd65e895f9c3b": "Impossible d’arrêter la mise à jour du fournisseur.",
   "bf8dc75bfb03ff52": "Impossible de mettre à jour l’instance du fournisseur",
-  "9ee400bac0aad170": "Cet environnement ne prend pas en charge ce paramètre. Mettez-y Onicode à jour.",
   "169deb753849aaea": ["Supprimer l’instance du fournisseur ", ["provider"], " ?"],
   "c7cbf68c5346e288": "Impossible de supprimer l’instance du fournisseur",
   "e2b388715f77b641": "Fournisseur supprimé, mais des fichiers gérés restent",
@@ -20757,7 +20915,6 @@
   "15cf1e5f6faf65ee": "Aucune voix ne correspond.",
   "883989f2f06e8af9": "Réinitialiser le partage d'écran par défaut",
   "add9fe899cdbb545": "Connectez-vous à cet environnement pour le renommer.",
-  "793134829c6e53c1": "Mettez à jour Onicode dans cet environnement pour le renommer.",
   "d9b307729a2ddeaf": "Nom de la machine",
   "7a5b4572ef7aeae7": "Renommer l’environnement",
   "5316e9d9a5da0eb9": [["value"], " s"],
@@ -20959,7 +21116,6 @@
       }
     ]
   ],
-  "2cb5019132df37e7": ["serveur ", ["label"]],
   "7c16da895b8f6c2a": "Mettre à jour",
   "36fe056f9e13d36f": ["Désépingler ", ["label"]],
   "b71568956ab7ff02": ["Épingler ", ["label"]],
@@ -21040,6 +21196,7 @@
   "b0526919863fa87e": "Impossible de mettre à jour la tâche planifiée",
   "1c4e8f979f5fe1f0": "À l’écoute",
   "ee29435a561b86a5": "Non planifiée",
+  "7434809c62781474": "En file d’attente",
   "9eef6c4b1c023fee": ["Activer ", ["title"]],
   "8e922e5211799412": ["Actions pour ", ["title"]],
   "8b56e0605e19e3dc": "Exécution planifiée",
@@ -21104,6 +21261,7 @@
   "54a91ff60df73f67": "S’exécute sur",
   "38a217dd7e45602f": "Environnement indisponible",
   "7fb7c49543b38696": "ex. Vérifier les problèmes Sentry",
+  "bbf04c5214fca9bb": "Envoi",
   "fcc3128b08de70fe": "Sélectionnez un projet",
   "855b8ea5de8616f2": "Chemin du checkout",
   "86d681e02962bb29": "Prompt",
@@ -21329,170 +21487,17 @@
   ],
   "defe064067aaf23a": "Secret enregistré, saisissez une nouvelle valeur pour le remplacer",
   "baae238d32303934": "Non défini",
-  "bb2c3ef156125137": "Le compte Bitwarden doit être une adresse e-mail ou un identifiant sans espace.",
-  "23e35d6114ef4112": "L’URL du serveur Bitwarden doit être une URL http(s) valide.",
-  "0ea635f97b74400f": "L’URL du serveur Bitwarden doit utiliser https:// ou http://.",
-  "5756e93ad20b2b02": "L’URL du serveur Bitwarden ne doit pas contenir d’identifiants intégrés.",
-  "7b421fa00833aeca": "Saisissez un nom.",
-  "75302d75e5939d6a": "Un fournisseur de secrets porte déjà ce nom.",
-  "ee817488b5716bc0": "Saisissez le compte 1Password.",
-  "96f46fc6fb6f61f4": ["Modifier ", ["label"]],
-  "aa3d81888488edf0": "Ajouter un fournisseur Bitwarden",
-  "a6163bffd6001d73": "Ajouter un fournisseur 1Password",
-  "e1f5c9a545aa8e5c": "Bitwarden",
-  "bb3d45845cb2f870": "Personnel",
-  "bfea440b9c1f4c9d": "Enregistrer les modifications",
-  "a82722245b133453": [
-    "Les variables de fournisseur, serveurs MCP et relais sur ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " peuvent lire les secrets par référence à l’aide de la CLI Bitwarden sur ce serveur."
-  ],
-  "8fce5b783b71ed3f": [
-    "Les variables de fournisseur sur ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " peuvent y lire des valeurs par nom. Les valeurs sont lues avec la CLI op sur ce serveur au démarrage d’un fournisseur."
-  ],
-  "8d1913010b570f2c": "Bitwarden",
-  "3926856e28fe2c79": "Compte (facultatif)",
-  "daf8daec701f0863": "Compte",
-  "b727cbe17f8d34d3": "Adresse e-mail ou identifiant affiché pour ce coffre Bitwarden.",
-  "c3d6c8494c7d4b8f": "Le raccourci du compte, l’adresse de connexion sans https://, ou l’ID affiché par op account list.",
-  "53eb2caf87a62968": "URL du serveur (facultatif)",
-  "1da83938f73d1c49": "Laissez vide pour le cloud officiel Bitwarden ou saisissez une URL Vaultwarden auto-hébergée.",
-  "455cb08bf8dff9c6": "Valeur",
-  "d80eb0fbe8db13df": ["Source de ", ["label"]],
-  "9e4041c5f501e710": ["Rechercher des éléments du coffre pour ", ["label"]],
-  "ad6ef4ada3e7db46": "Rechercher des éléments du coffre",
-  "74ecc10022591413": "Rechercher des éléments du coffre…",
-  "d9f3b43b0caae8f3": "Impossible de joindre le serveur",
-  "5e1345a5470b935d": "Vous ne pouvez pas vérifier les secrets dans cet environnement",
-  "caa8ec64b0e6c62c": "Vérifier que le secret se résout",
-  "30450f0f299c8add": "Vérification du secret",
-  "924b88b8cbcda59c": "Secret résolu",
-  "b9142ec18aebf60f": [["label"], " en échec : ", ["detail"]],
-  "da2f9537da3bbaf5": [["label"], " résolu"],
-  "efb19324bb4104ae": ["Référence de ", ["label"]],
-  "7b4a7b001b62dc5e": ["Vérifier ", ["label"]],
-  "d05f56d2129e990b": "Rechercher",
-  "302ac96c2aa12d8a": "Aucun élément correspondant trouvé. Vérifiez que le coffre est déverrouillé.",
-  "5207923ffaa3ba45": ["Voix · ", ["provider"]],
-  "e9bb575498d34712": "Session du coffre :",
-  "f4c41486b4a774b1": "Aucun fournisseur de secrets configuré.",
-  "ec641c6126181460": "Ajoutez un coffre 1Password ou Bitwarden, puis sélectionnez-le comme source d’une variable de fournisseur ou d’un identifiant de relais.",
-  "89f807b5e63060fe": "Afficher ou masquer le compte",
-  "c65abbd37077ac5b": ["Fournisseur non pris en charge (", ["kind"], ")"],
-  "ba78c6716c210007": ["Impossible de verrouiller ", ["label"]],
-  "780f93405e758d08": [["label"], " verrouillé"],
-  "5d91deb6e6c5cb88": "Prêt",
-  "2da10feda785e931": "Non connecté",
-  "bc5b6345bd95438a": "CLI manquante",
-  "921e608e5fef7ef6": "Erreur",
-  "ba54cb17e3ff312a": ["Actualiser l’état de ", ["label"]],
-  "f1e4a92d9e436e77": "La connexion avec une clé API Bitwarden est désactivée sur les connexions non chiffrées hors loopback (ws://).",
-  "40f517ef5fe04349": "Le déverrouillage par mot de passe maître est désactivé sur les connexions en clair non locales (ws://).",
-  "6d44634e5e468243": [["label"], " authentifié sur ", ["machine"]],
-  "2bb05936e1f8feac": [["label"], " déverrouillé sur ", ["machine"]],
-  "16036967dc7bb4b1": [
-    "Les fournisseurs de secrets sont désactivés sur ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "72a8f495ae40cd46": [
-    "Mettez à jour Onicode sur ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " pour gérer ses fournisseurs de secrets."
-  ],
-  "13d4f258e93f1dc1": "Connectez un environnement pour gérer les fournisseurs de secrets lus par ses variables de fournisseur.",
-  "88466f5a03be2419": "Paramètre propre à l’environnement. Sélectionnez un environnement pour le modifier.",
-  "528e51fd629b340f": "Se connecter (clé API)",
-  "a62519ce18490905": "Vérification de l’état…",
-  "6000065dab7815ee": "Vérifier l’état",
-  "29454fd7ccb6b16b": "Verrouiller",
-  "001b1dd0a82b18d7": [
-    "La connexion ou le déverrouillage de ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " est désactivé sur les connexions non chiffrées hors loopback (ws://). Connectez-vous à ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " via HTTPS, Tailscale ou un tunnel SSH pour continuer."
-  ],
-  "100ae635775a379a": [
-    "Se connecter à ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "eeafa83cb738f5bb": [
-    "Authentifiez la CLI Bitwarden sans interface sur ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " avec votre clé API personnelle. Les identifiants sont transmis directement au serveur et ne sont jamais synchronisés."
-  ],
-  "a66dcd5fb334e570": "La connexion avec une clé API Bitwarden nécessite localhost, HTTPS, Tailscale ou un tunnel SSH.",
-  "9a55a35bbf505ab4": [
-    "Déverrouiller ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "f73d994753ddb35d": [
-    "Saisissez votre mot de passe maître Bitwarden pour déverrouiller la session du coffre en mémoire sur",
+  "1bd02019c1ce78a4": "Hôte du broker :",
+  "a836dae4eb4b48ea": [
+    "Bitwarden Zero-Exposure Secret Broker n’est pas disponible sur",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Votre mot de passe n’est jamais enregistré sur disque."
+    ". Il est pris en charge sur les hôtes macOS et Linux (glibc)."
   ],
-  "52279fbbe27187e4": "Le déverrouillage avec un mot de passe maître Bitwarden nécessite localhost, HTTPS, Tailscale ou un tunnel SSH.",
-  "a1d5240b86fa28ba": "Mot de passe maître",
-  "3a1f900f9fb2ab93": "Déverrouiller le coffre",
-  "086f5a6d6476d383": [
-    "Supprimer ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ?"
-  ],
-  "0d5b3b39f92c04e4": "Supprimer le fournisseur",
-  "7702fc857b2ebb7c": [
-    "Rien ne lit depuis ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Les secrets eux-mêmes ne sont pas touchés."
-  ],
-  "e01682f8bd5db19f": [
-    "Ces variables lisent depuis ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " et seront retirées. Les secrets eux-mêmes ne sont pas touchés."
-  ],
+  "7424bed11fdbed14": "Connectez un environnement pour gérer les secrets Bitwarden et les baux zéro exposition.",
   "1c683ad0ce1116f0": "Autorisé",
   "a7074e485249126d": "Non accordé",
   "32659cddbd37d220": "Ces autorisations s’appliquent à votre route active. D’autres routes peuvent avoir des autorisations différentes.",
@@ -21806,6 +21811,7 @@
   "797e1de9bb2deae5": "Voyez vos agents et importez des projets.",
   "4caaafb5bd6e5556": "Mentions légales",
   "e5be79f0e6294efc": "Mentions relatives aux dépendances, ressources et outils facultatifs utilisés par Onicode.",
+  "bfd4ecb7c3b3287e": "Voir les téléchargements",
   "cbf6a6bbc17e75e1": "Affiche une notification quand un autre fil se termine, échoue ou attend une réponse ou une approbation pendant que l’app est active.",
   "83ca942c7163904f": "Regroupe les dépôts identiques de tous les environnements.",
   "609da998ca13521e": "Ordre des projets dans le sélecteur de la barre latérale et dans la palette de commandes.",
@@ -22178,8 +22184,6 @@
   "e15d037f0f727ff6": "Onicode · installée",
   "0c15e8e82196952a": "Onicode · copiée",
   "f869a783945c014a": "Onicode",
-  "cbe55120fb4a289d": "Le serveur de cet environnement est antérieur aux skills",
-  "e412064c312c873e": "Mettez-le à jour pour gérer les skills ici.",
   "ce502615776d4075": "Chaque agent reçoit chaque skill une seule fois. Les boutons ici s'appliquent à tout l'environnement.",
   "43484bcfefb35bfd": "Les boutons ici s'appliquent à ce projet et remplacent ceux de l'environnement.",
   "8ec0442c1c7acd4b": "Ajouter une skill",
@@ -22208,6 +22212,7 @@
   "909dedb0e298ed7c": "Depuis un dépôt git, le registre skills.sh ou un dossier de cet environnement.",
   "c317fa79a76d4963": "Source",
   "a5898eda29cd6161": "Rechercher sur skills.sh",
+  "d05f56d2129e990b": "Rechercher",
   "c2012eda0b042861": "Aucune skill ne correspond.",
   "aea955d43377a7fc": "Vérification des captures…",
   "47c140553625f808": "Non pris en charge sur cette plateforme.",
@@ -22431,6 +22436,7 @@
     ", ou désactivez un hôte."
   ],
   "9e8b725de0072098": "Connecté en tant que",
+  "daf8daec701f0863": "Compte",
   "ecb9684abcb07322": [
     "Compte ",
     {
@@ -22853,9 +22859,7 @@
   "78b926809086135f": "Suppression…",
   "13d078f8b571281a": "Supprimer maintenant",
   "658e08b27c9e0eeb": "Dernière exécution",
-  "4b2f52e1b5de48cb": "Mettez à jour les environnements sélectionnés pour utiliser le nettoyage du stockage, ou choisissez une machine qui le prend en charge.",
   "322ac4ef68a717f0": "Varie selon les machines sélectionnées",
-  "5fbcb53641bf6fa4": "Mettez à jour les machines sélectionnées pour configurer le nettoyage des worktrees du projet.",
   "ad35914203cbbcf8": "Nettoyage automatique des worktrees",
   "a086e2c3cf2cb8b4": "Conserve les worktrees de ce projet jusqu’à ce que vous les supprimiez manuellement.",
   "aefb897336d83a00": "Utilise ces règles pour ce projet.",
@@ -22961,6 +22965,7 @@
   ],
   "970b485c0df86bbd": "Nom du profil",
   "455f4c6b1b3f320e": "Affiché sur chaque machine utilisant ce profil.",
+  "bb3d45845cb2f870": "Personnel",
   "f2628f7853e3ec0f": "Synchroniser les identifiants",
   "2ed1780299414e17": "Synchronisation chiffrée de bout en bout pour les clés API et jetons OAuth des fournisseurs, en-têtes/env et connexions OAuth MCP, jetons de gestion de code et clés vocales.",
   "0771981219f2d8d2": "Hub toujours actif",
@@ -23440,6 +23445,7 @@
   "93bcc448d9f131d0": "Contrôles de la barre latérale",
   "5351d8c32e601f49": "Sélection de la barre latérale",
   "4206a8260db40259": "Arrière-plan du terminal",
+  "921e608e5fef7ef6": "Erreur",
   "f9dacebb4b0c056b": [
     "« ",
     ["label"],
@@ -23498,6 +23504,7 @@
   "c73043c3d17a89c8": "Réduire l’éditeur de thème",
   "0a6804469217ea0e": "Fermer l’éditeur de thème",
   "b1aab7dd48680521": ["Fusionner dans « ", ["label"], " »"],
+  "bfea440b9c1f4c9d": "Enregistrer les modifications",
   "741da9176f6828c5": "Ajouter une palette claire",
   "4ab1ca1cbcc0fcf8": "Ajouter une palette sombre",
   "f2ba1c687d850d82": "Nom du thème",
@@ -23618,6 +23625,7 @@
   "4b88979cfa4d7ef5": ["Utiliser le thème ", ["label"], ", actuellement actif"],
   "e05b29979ff43021": ["Utiliser le thème ", ["label"]],
   "8dbf2dcb39fe9180": ["Dupliquer ", ["label"]],
+  "96f46fc6fb6f61f4": ["Modifier ", ["label"]],
   "8244be81de37ed4b": ["Exporter ", ["label"]],
   "e49961fa6e1aa29c": ["Supprimer des thèmes de ", ["collectionLabel"]],
   "17c9ab9aeaeaba26": ["Supprimer ", ["label"]],
@@ -23806,6 +23814,14 @@
   "2a942f0bc16dcc63": "Source de quotas HTTP",
   "d0c48c036ea14b08": [["name"], " · Désactivé"],
   "c792e744936dbe1b": "Ajouter une source HTTP",
+  "086f5a6d6476d383": [
+    "Supprimer ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ?"
+  ],
   "4032a03ee5301037": "La connexion enregistrée et ses identifiants sont supprimés de cet environnement.",
   "d4d5c3f7ad6081dc": "Auto",
   "48127190ce8060ad": "Appuyer pour basculer, maintenir pour parler",
@@ -23867,6 +23883,7 @@
   "466fedece1f482ae": "Modèle",
   "49948e775d2c43a0": ["Cet environnement ne peut pas transcrire l’audio : ", ["reason"], "."],
   "a00f790f49e96b07": "Non téléchargé",
+  "5d91deb6e6c5cb88": "Prêt",
   "75aebd806f505fd2": "Impossible de télécharger le modèle",
   "2a1064967909956d": "Impossible de sélectionner le modèle",
   "7093490e3e3d7f13": "Le plus précis",
@@ -23910,6 +23927,8 @@
   "4aff6a945816a99f": "Noms et termes à orthographier à votre façon, enregistrés sur cet appareil.",
   "745975a3581da25c": "Nettoyer les transcriptions",
   "5d9225bd1bc83965": "Désactivé par défaut. Envoie la transcription et le texte du brouillon voisin, jamais l’audio, au modèle de nettoyage.",
+  "e5b62c3f63ffccc9": "Joignez un enregistrement sans le transcrire si le modèle accepte les fichiers audio.",
+  "50b334d6f70f8d11": "Audio brut",
   "c24ee4d1a8a1787a": "La saisie vocale utilise le premier microphone connecté de cette liste.",
   "6b881c141776e1a9": "Raccourci de dictée",
   "e8cf331376ab432d": "Mode du raccourci de dictée",
@@ -24223,7 +24242,6 @@
   "bc8eac5a8919c85d": "Maintenance",
   "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "À propos",
-  "c9fdb65e43b1029c": "Voix",
   "b9bb3d505fb6423f": "Versions et tickets",
   "b5833e5aa46f8faa": "Partage et accès",
   "aba29d437ae25c42": "Préférences",
@@ -24278,6 +24296,7 @@
   "97159b8f9c3349a4": "utilisation quota limite de débit réinitialisation récupérer continuer",
   "cac7d70a0cd22347": "masquer regrouper en cours surveillance fils boîte de réception barre latérale étagère",
   "743dda5e37bdd614": "bêta dossiers arborescence de projets barre latérale classique",
+  "5e44213d3518a6cd": "bêta groupe fils liés barre latérale machines ajouter à un groupe déplacer vers un groupe organiser par sujet projets forks sous-agents",
   "43eeee8c6cc810b8": "bêta barre latérale classique lignes de dossier multiligne branche détails pull request",
   "0419a86dcbff1088": "beta popout détacher flottante indépendante fil fenêtre",
   "87826b0c9c56666e": "masquer appels d’outils commandes modifications recherches journal de travail activité discussion silencieuse zen réponses finales uniquement",
@@ -24447,10 +24466,8 @@
   "dcb869c6a04805cc": "export import oniprofile enc phrase secrète reprise après sinistre époque propre",
   "7d3bbd58b76cb2b1": "Associations de synchronisation de dépôts",
   "ccaacda7beae9ba4": "associations dépôt persistant distant associer dissocier checkout dépôt partagé",
-  "f820aa6f07a35735": "Fournisseurs de secrets",
-  "0742fdf920a460db": "1password bitwarden coffre bw op identifiants clé api déverrouiller verrouiller",
-  "1530004d22f67c92": "Ajouter un fournisseur de secrets",
-  "497f762abd2a7481": "nouveau 1password bitwarden coffre bw op cli compte serveur url",
+  "821a333f0704b54c": "Broker de secrets Bitwarden",
+  "0872167d584e5fc2": "bitwarden zero exposure broker coffre secrets identifiants touch id face id bail laissez-passer nocturne",
   "32649709cb8bbe90": "notes mémoriser agents enregistrées préférences retours claude code codex mémoire importer",
   "9a4d81660c8f61be": "consolider fusionner doublons obsolètes notes tâche planifiée",
   "3ef2f40a87c9dfca": "Fils archivés",
@@ -24477,14 +24494,32 @@
   "5d79960ab601b701": "Choisir un raccourci",
   "f57d2947f511bc06": ["Redémarrage dans ", ["seconds"], " s"],
   "25aa1120cc50b690": ["Téléchargement… ", ["percent"], " %"],
+  "8b67e81535ca6857": "Les mises à jour automatiques ne sont pas disponibles dans cette version.",
   "d2cd8705701f6722": "La mise à jour ne s’est pas installée.",
+  "e94ebf8be024a77d": "La mise à jour requise est introuvable pour le moment.",
   "8ab8ab83a9415c6d": "Impossible de télécharger la mise à jour.",
-  "854b8ecc38cdb235": "Il est temps de mettre à jour",
   "c89853235391b9f6": "Une mise à jour d'Onicode attend depuis deux jours. Installez-la pour continuer à travailler.",
   "237b20452a3b1394": [
     "Onicode ",
     ["version"],
     " attend depuis deux jours. Installez-le pour continuer à travailler."
+  ],
+  "0b57d4de9f8a6b1d": [
+    ["host"],
+    " nécessite Onicode ",
+    ["minVersion"],
+    " ou ultérieur, alors que cette application utilise ",
+    ["clientVersion"],
+    ". Mettez à jour Onicode pour vous reconnecter."
+  ],
+  "e20885dc695e4aa6": "Ce serveur",
+  "22593437d6e40672": [
+    ["host"],
+    " exécute Onicode ",
+    ["serverVersion"],
+    " et cette application utilise ",
+    ["clientVersion"],
+    ". Les deux doivent utiliser la même version pour se connecter."
   ],
   "217cf339cb57b5e5": "Cette version d’Onicode n’est plus prise en charge. Installez la mise à jour pour continuer à travailler.",
   "ed78e27fbe85cb0f": [
@@ -24492,8 +24527,9 @@
     ["version"],
     " pour continuer à travailler."
   ],
-  "4abee348e58b2712": "Redémarrer pour mettre à jour",
+  "854b8ecc38cdb235": "Il est temps de mettre à jour",
   "bc03a28db28170a4": "Redémarrer maintenant",
+  "e297913b1aae5d3c": "Télécharger la mise à jour",
   "2fbd421139ce3c29": "Revenir en arrière",
   "c4828c33d09ed09c": "Avancer",
   "aba2fe3ecdb4e1ed": [
@@ -24572,6 +24608,17 @@
     " en attente"
   ],
   "0d3c18666db35887": ["Actions du groupe ", ["name"]],
+  "9440a93941cd8f94": "Configuration",
+  "9d97a7f9e1151ede": "Objectif",
+  "a64bf8a49e0b84ca": "En cours",
+  "9842880493c5d4b3": "En attente",
+  "4e36ecfa529e06a6": "Approbation",
+  "853f8ef3cf7eddc8": "Réponse",
+  "2b33fbdee40824e8": "Attend ton action",
+  "4e2cda7e59c8b279": "Limité",
+  "f2c2d92538d121a6": "Échec",
+  "615d2fdc0a93bb24": "Réveillé",
+  "3289313a9cc92802": "Terminé",
   "fff4e0dabbb7668d": "Nouveau fil dans le groupe",
   "e63f39d2dec63ede": "Désépingler le groupe",
   "9f574222c0dc9b59": "Épingler le groupe",
@@ -24606,16 +24653,6 @@
   ],
   "5b43574dce682f85": "Une erreur s’est produite",
   "f923e3ed6cf7fd31": "Reporter le fil",
-  "9440a93941cd8f94": "Configuration",
-  "9d97a7f9e1151ede": "Objectif",
-  "a64bf8a49e0b84ca": "En cours",
-  "9842880493c5d4b3": "En attente",
-  "4e36ecfa529e06a6": "Approbation",
-  "853f8ef3cf7eddc8": "Réponse",
-  "4e2cda7e59c8b279": "Limité",
-  "f2c2d92538d121a6": "Échec",
-  "615d2fdc0a93bb24": "Réveillé",
-  "3289313a9cc92802": "Terminé",
   "915c92ecde05b381": "En attente",
   "5d951bbad16901a1": "Épinglés",
   "3c63a2b469ed60dc": [
@@ -24720,6 +24757,11 @@
   "c6463f8a590d28c9": ["Onicode ", ["version"], " est prêt"],
   "14eb31f3eb6dda11": "Mettre à jour",
   "c6e4645356d7463a": "Sinon, Onicode redémarre pour se mettre à jour pendant votre absence.",
+  "430e1cb20d083490": [
+    "Sur cette machine, mettez Onicode à jour manuellement vers la version ",
+    ["version"],
+    "."
+  ],
   "59872434619c8cae": [["tooltip"], " : ", ["detail"]],
   "27800417c1db21cd": "Notes de version de la mise à jour",
   "9dd53d8800e2c835": "Build Intel sur Apple Silicon",
@@ -25154,12 +25196,9 @@
   "59e6cdf357f52c19": "La ligne indique où en serait une consommation régulière.",
   "82f94ffdb2c10992": "Utiliser un crédit de réinitialisation ?",
   "2ddc8e12899a5f25": "Utiliser le crédit",
-  "41f3328940bf1211": ["Compte ", ["initials"]],
   "21fbd82ecb2862c7": "Forfait",
   "424d7c2e4a55f637": "Pool",
   "542b6cc324265cb6": "Via",
-  "1d28859f957f9a4b": "Utilisé",
-  "b542cf2e60ab1a0a": "Restant",
   "d842db45f35ec58e": "Réinitialisation",
   "e686e0ac1986b577": "Rythme régulier",
   "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
@@ -25388,6 +25427,7 @@
   "8a51da6d48b38844": "Écriture du cache",
   "0d0ebe731397aaf5": "Sortie",
   "1ba73c78066f8f9d": "Autre",
+  "df402692553d8fd4": "Autre sortie",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Rapide",
   "b451c62a2d45932a": "Ultrarapide",
@@ -26036,131 +26076,24 @@
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
   "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "36cb362e5532a52c": "Désactiver la barre latérale classique",
-  "2538540e3b2f58ed": "Activer la barre latérale classique",
-  "f123603fdca4349c": "Vérifications en échec",
-  "f73f0112ae73e143": "Votre revue",
-  "a96d64f451f486ff": "Vérifications en cours",
-  "c4da46c1c7f9360f": "Revue requise",
-  "8bab2d861adc005b": "Prête à fusionner",
-  "6b283ade3bc91978": "Vérifications réussies",
-  "a3d03da7c8b9912e": [
-    "associée",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+  "29ca71aaec1a2e0f": [
+    "Prépare le contexte pendant que l’agent travaille avec ",
+    ["providers"],
+    ". Pour ",
+    ["openCode"],
+    ", les changements prennent effet au prochain démarrage du serveur par Onicode. Lors des tests avec Codex, les pauses sont passées de 7 à 8 secondes à environ 20 ms. Codex nécessite la compaction à distance v2 et applique les changements au tour suivant."
   ],
-  "d2645d42c8609ac7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " associée"],
-        "other": [["count"], " associées"]
-      }
-    ]
-  ],
-  "5b244ccb8a5d771e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ouverte"],
-        "other": [["count"], " ouvertes"]
-      }
-    ]
-  ],
-  "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " veut fusionner dans ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "4d6f7abb7c73b034": "Pile",
-  "0c48e9d021669ff5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["count"],
-          " ",
-          [
-            "term",
-            "select",
-            {
-              "cr": "demande de modification",
-              "mr": "merge request",
-              "other": "pull request"
-            }
-          ]
-        ],
-        "other": [
-          ["count"],
-          " ",
-          [
-            "term",
-            "select",
-            {
-              "cr": "demandes de modification",
-              "mr": "merge requests",
-              "other": "pull requests"
-            }
-          ]
-        ]
-      }
-    ]
-  ],
-  "df402692553d8fd4": "Autre sortie",
-  "163de303cac06994": "Dans la barre latérale, choisissez « Ajouter à un groupe… » ou « Déplacer vers un groupe… » (sous « Organiser » si présent). Les forks et les fils lancés par l’agent rejoignent automatiquement le groupe. Les sous-agents restent à part.",
-  "5e44213d3518a6cd": "bêta groupe fils liés barre latérale machines ajouter à un groupe déplacer vers un groupe organiser par sujet projets forks sous-agents",
-  "ae5217891f33d8de": "Accès agent 24 h",
-  "e2e8254c030c566c": "Masqué pour l’agent",
-  "a1cf50ddc345b7f3": "Rechercher dans les fils archivés",
-  "17465962a6b31078": "Aucun fil archivé correspondant",
-  "bf48d23c0e9359d6": "Essayez un autre titre, projet ou environnement.",
-  "dff03ea9a1e7f90c": "Fermer le panneau de droite",
-  "50423d47fe8e463f": "Cette copie ne peut pas installer les mises à jour. Lancez directement l’AppImage ou installez le paquet .deb sous Ubuntu ou Debian.",
-  "c38ec1ad5100c82e": "Mise à jour manuelle requise",
-  "bfd4ecb7c3b3287e": "Voir les téléchargements",
-  "430e1cb20d083490": [
-    "Sur cette machine, mettez Onicode à jour manuellement vers la version ",
-    ["version"],
-    "."
-  ],
-  "902921ef8be25448": "macOS peut inclure la mémoire des agents locaux et de leurs outils dans le total de Onicode.",
-  "548991cdbcfca669": [
-    "Les agents locaux et leurs outils utilisent environ ",
-    ["usage"],
-    ". macOS peut inclure cette mémoire dans le total de Onicode."
-  ],
-  "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
-  "86e2b95d33827ca8": "Paramètres vocaux",
-  "fb3692e31c480e22": "Enregistrer un son",
-  "2d65ecab1d4b2e9e": "Aperçu audio",
-  "e5b62c3f63ffccc9": "Joignez un enregistrement sans le transcrire si le modèle accepte les fichiers audio.",
-  "50b334d6f70f8d11": "Audio brut",
-  "3ea437f214bc0c1d": "Retour",
-  "dc82fe53ac351523": "Ce paramètre n'existe plus dans la version de Onicode de cet environnement.",
-  "cb0cedce492117a7": "En cache",
-  "280f5129804c69ed": [["label"], " (facultatif)"],
-  "cb6e80b32c4159b4": "File d’attente",
-  "a49146194dd37d55": "Attend la fin du tour en cours, puis démarre un nouveau tour.",
-  "db00c929f2ff47c0": "Réorienter ou démarrer",
-  "8f978068b714399f": "Réoriente le tour en cours lorsqu’il peut recevoir de nouvelles instructions. Sinon, fonctionne comme « File d’attente », qui démarre un nouveau tour lorsque le fil est inactif.",
-  "7434809c62781474": "En file d’attente",
-  "bbf04c5214fca9bb": "Envoi",
-  "4b4347a583a51a97": "Attend ton action",
-  "2b33fbdee40824e8": "Attend ton action",
-  "94d9357656f20c22": ["En attente de toi · ", ["tasks"]],
-  "b1ce6149856a7fd3": "En attente de toi",
+  "9aea90dd2673afd1": "Redimensionner la sortie de la commande",
+  "d7cb45af5c78b157": "Checkout local ou worktree",
+  "9ac86d9a92dfda2c": "actuel",
+  "bbfee7d6375fc94b": [["position"], " sur ", ["count"]],
+  "f52752fa2ecef485": "Actuel",
+  "1def7da6605df6de": "Fils récents",
+  "8e36744e6d4d7f62": "Relâchez pour ouvrir",
+  "a18ad75272919742": "Fils récents : suivant",
+  "ce5ca2a15e248983": "Fils récents : précédent",
+  "6a1b4100eb1d93cb": "Accède à tous les dépôts accessibles à votre compte Atlassian.",
+  "f747f15315fb3022": "Créer un jeton d’API",
   "025dcc42eb22e58a": "Ouvrir les fils à votre dernier message",
   "3b2d9ef9d4799c03": "Ouverture des fils",
   "a4b4399b75cd2179": "Affiche votre dernier message en haut avec la réponse en dessous, au lieu d’aller directement à la fin.",

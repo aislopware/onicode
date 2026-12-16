@@ -783,41 +783,56 @@ it.layer(NodeServices.layer)("onicode update with a background service", (it) =>
         ),
       ).pipe(Layer.provide(emptyBootServiceLayer({ baseDir, logsDir: baseDir })));
       const runner = ProcessRunner.ProcessRunner.of({
-        run: (input) =>
-          input.command === "busctl"
-            ? Effect.succeed({
-                stdout: "",
-                stderr: "",
-                code: ChildProcessSpawner.ExitCode(1),
-                timedOut: false,
-                stdoutTruncated: false,
-                stderrTruncated: false,
-                stdoutInvalidUtf8: false,
-                stderrInvalidUtf8: false,
-              })
-            : input.command === "loginctl"
-              ? Effect.succeed({
-                  stdout: "yes\n",
-                  stderr: "",
-                  code: ChildProcessSpawner.ExitCode(0),
-                  timedOut: false,
-                  stdoutTruncated: false,
-                  stderrTruncated: false,
-                  stdoutInvalidUtf8: false,
-                  stderrInvalidUtf8: false,
-                })
-              : input.args?.includes("__service-preflight") === true
-                ? unrelatedLsof.run(input).pipe(
-                    Effect.map((result) => ({
-                      ...result,
-                      stdout: JSON.stringify({
-                        status: "ready",
-                        version,
-                        launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-                      }),
-                    })),
-                  )
-                : unrelatedLsof.run(input),
+        run: (input) => {
+          if (input.command === "busctl") {
+            return Effect.succeed({
+              stdout: "",
+              stderr: "",
+              code: ChildProcessSpawner.ExitCode(1),
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            });
+          }
+          if (input.command === "loginctl") {
+            return Effect.succeed({
+              stdout: "yes\n",
+              stderr: "",
+              code: ChildProcessSpawner.ExitCode(0),
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            });
+          }
+          if (input.command === "systemctl") {
+            return Effect.succeed({
+              stdout: "",
+              stderr: "",
+              code: ChildProcessSpawner.ExitCode(0),
+              timedOut: false,
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            });
+          }
+          return input.args?.includes("__service-preflight") === true
+            ? unrelatedLsof.run(input).pipe(
+                Effect.map((result) => ({
+                  ...result,
+                  stdout: JSON.stringify({
+                    status: "ready",
+                    version,
+                    launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+                  }),
+                })),
+              )
+            : unrelatedLsof.run(input);
+        },
       });
 
       const output = yield* runUpdate({
@@ -831,8 +846,14 @@ it.layer(NodeServices.layer)("onicode update with a background service", (it) =>
       }).pipe(
         Effect.andThen(TestConsole.logLines),
         Effect.map((lines) => lines.join("\n")),
+        Effect.provideService(HostProcess.Environment, { PATH: "", XDG_CONFIG_HOME: baseDir }),
         Effect.provide(
           Layer.mergeAll(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: { HOME: baseDir, PATH: "", XDG_CONFIG_HOME: baseDir },
+              }),
+            ),
             service,
             Layer.succeed(ProcessRunner.ProcessRunner, runner),
             ManagedPolicy.layerTest(),
@@ -1050,8 +1071,14 @@ it.layer(NodeServices.layer)("onicode update checks the database before switchin
         assumeYes: true,
       }).pipe(
         Effect.exit,
+        Effect.provideService(HostProcess.Environment, { PATH: "", XDG_CONFIG_HOME: baseDir }),
         Effect.provide(
           Layer.mergeAll(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: { HOME: baseDir, PATH: "", XDG_CONFIG_HOME: baseDir },
+              }),
+            ),
             service,
             Layer.succeed(ProcessRunner.ProcessRunner, runner),
             ManagedPolicy.layerTest(),

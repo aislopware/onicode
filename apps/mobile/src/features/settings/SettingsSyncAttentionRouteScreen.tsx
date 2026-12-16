@@ -30,9 +30,8 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { environmentPresentations } from "../../state/presentation";
-import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { useEnvironmentQuery } from "../../state/query";
-import { offersSecretProviderLifecycle } from "../../state/secretProviders";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { hourCycleOption } from "../threads/messageTimestamp";
@@ -55,11 +54,10 @@ export function SettingsSyncAttentionRouteScreen({
   const environmentMenu = useSettingsEnvironmentMenu();
   const filter = useSettingsEnvironmentFilter();
   const pinnedId = route.params?.environmentId;
-  const targets = (
+  const targets =
     pinnedId !== undefined
       ? filter.availableTargets.filter((target) => target.environmentId === pinnedId)
-      : filter.selectedTargets
-  ).filter((target) => offersProfileSync(target.serverConfig));
+      : filter.selectedTargets;
 
   return (
     <SettingsScreen
@@ -183,11 +181,8 @@ function EnvironmentAttentionBlock(props: {
       )
     : [];
 
-  const configuredVaultCount = Object.keys(
-    environment.serverConfig.settings.secretProviders,
-  ).length;
-  const offersVaults =
-    offersSecretProviderLifecycle(environment.serverConfig) && configuredVaultCount > 0;
+  const offersSecretBroker =
+    environment.serverConfig?.environment.capabilities.secretBroker === true;
 
   const heading = (title: string) =>
     props.showMachineHeading ? `${environment.label} · ${title}` : title;
@@ -424,8 +419,8 @@ function EnvironmentAttentionBlock(props: {
         </SettingsSection>
       ) : null}
 
-      {secretAlerts.length > 0 || offersVaults ? (
-        <SettingsSection title={heading(gt`Secret providers`)}>
+      {secretAlerts.length > 0 ? (
+        <SettingsSection title={heading(gt`Secrets`)}>
           {secretAlerts.map((item, index) => (
             <View
               key={item.id}
@@ -441,14 +436,12 @@ function EnvironmentAttentionBlock(props: {
               </Text>
             </View>
           ))}
-          {offersVaults ? (
-            <View
-              {...(secretAlerts.length > 0 ? { className: "border-t border-border-subtle" } : {})}
-            >
+          {offersSecretBroker ? (
+            <View className="border-t border-border-subtle">
               <ListActionRow
                 icon={{ ios: "lock", android: "lock" }}
-                label={gt`Manage & unlock vaults`}
-                description={gt`Unlock Bitwarden or check vault status on ${{ machine: environment.label }}.`}
+                label={gt`Open Secrets`}
+                description={gt`Inspect Bitwarden broker and secret status on ${{ machine: environment.label }}.`}
                 onPress={() => navigation.navigate("SettingsSecretProviders", { environmentId })}
               />
             </View>

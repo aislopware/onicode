@@ -18,7 +18,14 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
-import { EnvironmentHttpApi, type RepositoryIdentity } from "@onicode/contracts";
+import {
+  EnvironmentHttpApi,
+  managedSyncMaxPluginBundleBytes,
+  PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
+  type PluginId,
+  type PluginList,
+  type RepositoryIdentity,
+} from "@onicode/contracts";
 import * as FeatureFlags from "@onicode/shared/FeatureFlags";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as MacOsKeychain from "@onicode/shared/macosKeychain";
@@ -42,6 +49,7 @@ import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as KeepAwake from "./background/KeepAwake.ts";
 import { saveUptime } from "./environment/alwaysOn.ts";
 import * as ServerConfig from "./config.ts";
+import * as ServerVersionPolicy from "./versionPolicy.ts";
 import packageJson from "../package.json" with { type: "json" };
 import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -89,6 +97,7 @@ import * as RepoBindings from "./persistence/RepoBindings.ts";
 import * as ProfileCrypto from "./profileSync/ProfileCrypto.ts";
 import { canonicalizeJson, sha256Hex } from "./profileSync/ProfileCrypto.ts";
 import * as ProfileLedger from "./profileSync/ProfileLedger.ts";
+import type { SyncedPluginPayload } from "./profileSync/ProfileProjector.ts";
 import * as ProfileSyncService from "./profileSync/ProfileSyncService.ts";
 import {
   isProfileSyncUpgradePath,
@@ -109,6 +118,8 @@ import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderS
 import * as OpenCodeRuntime from "@onicode/provider-opencode/server/OpenCodeRuntime";
 import * as OpenCodeServerLedger from "@onicode/provider-opencode/server/OpenCodeServerLedger";
 import * as ProviderHostLive from "./provider/ProviderHostLive.ts";
+import * as PoolHealthTracker from "./provider/PoolHealthTracker.ts";
+import * as ProviderPoolResetSniper from "./provider/ProviderPoolResetSniper.ts";
 import * as ProviderPoolRouter from "./provider/ProviderPoolRouter.ts";
 import * as ProviderAutoUpdate from "./provider/ProviderAutoUpdate.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
@@ -121,8 +132,6 @@ import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts"
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import { sourceControlDefinitions } from "./sourceControl/sourceControlDefinitions.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
-import * as SecretCheck from "./secrets/SecretCheck.ts";
-import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
@@ -644,6 +653,56 @@ const layerScheduledTaskReconcileGate = Layer.effect(
   }),
 ).pipe(Layer.provide(layerReconcileGateSlot));
 
+class McpOAuthSyncCoordinatorSlot extends Context.Service<
+  McpOAuthSyncCoordinatorSlot,
+  Deferred.Deferred<McpClientOAuth.McpOAuthSyncCoordinatorShape>
+>()("onicode/server/McpOAuthSyncCoordinatorSlot") {}
+
+const layerMcpOAuthSyncCoordinatorSlot = Layer.effect(
+  McpOAuthSyncCoordinatorSlot,
+  Deferred.make<McpClientOAuth.McpOAuthSyncCoordinatorShape>(),
+);
+
+const layerMcpOAuthSyncCoordinator = Layer.effect(
+  McpClientOAuth.McpOAuthSyncCoordinator,
+  Effect.gen(function* () {
+    const slot = yield* McpOAuthSyncCoordinatorSlot;
+    const withCoordinator = <A>(
+      fallback: A,
+      run: (coord: McpClientOAuth.McpOAuthSyncCoordinatorShape) => Effect.Effect<A>,
+    ): Effect.Effect<A> =>
+      Deferred.poll(slot).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.succeed(fallback),
+            onSome: (ready) => Effect.flatMap(ready, run),
+          }),
+        ),
+      );
+    return McpClientOAuth.McpOAuthSyncCoordinator.of({
+      shouldArmBackgroundRefresh: Effect.fn(
+        "McpClientOAuth.McpOAuthSyncCoordinator.shouldArmBackgroundRefresh",
+      )((secretKey) =>
+        withCoordinator(true, (coord) => coord.shouldArmBackgroundRefresh(secretKey)),
+      ),
+      beforeOnDemandRefresh: Effect.fn(
+        "McpClientOAuth.McpOAuthSyncCoordinator.beforeOnDemandRefresh",
+      )((input) =>
+        withCoordinator("allow" as const, (coord) => coord.beforeOnDemandRefresh(input)),
+      ),
+      onGrantRefreshed: Effect.fn("McpClientOAuth.McpOAuthSyncCoordinator.onGrantRefreshed")(
+        (secretKey, tookOver) =>
+          withCoordinator(undefined, (coord) => coord.onGrantRefreshed(secretKey, tookOver)),
+      ),
+      allowForgetOnRejectedRefresh: Effect.fn(
+        "McpClientOAuth.McpOAuthSyncCoordinator.allowForgetOnRejectedRefresh",
+      )((secretKey) =>
+        withCoordinator(true, (coord) => coord.allowForgetOnRejectedRefresh(secretKey)),
+      ),
+    });
+  }),
+).pipe(Layer.provide(layerMcpOAuthSyncCoordinatorSlot));
+
 const layerProfileSync = ProfileSyncService.layer.pipe(
   Layer.provide(ProfileCrypto.layer),
   Layer.provide(ProfileLedger.layer),
@@ -666,6 +725,13 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
     const profileSync = yield* ProfileSyncService.ProfileSyncService;
     const skillStore = yield* SkillStore.SkillStore;
     const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
+    const pluginService = yield* PluginService.PluginService;
+    const keybindings = yield* Keybindings.Keybindings;
+    const managedPolicyOpt = yield* Effect.serviceOption(ManagedPolicy.ManagedPolicy);
+    const maxPluginBundleBytes = managedSyncMaxPluginBundleBytes(
+      Option.isSome(managedPolicyOpt) ? managedPolicyOpt.value.summary : undefined,
+      PROFILE_SYNC_MAX_PLUGIN_BUNDLE_BYTES,
+    );
 
     const knownSkillSlugs = new Set<string>();
     const knownSkillHashes = new Map<string, string>();
@@ -687,7 +753,7 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
     yield* skillChanges.pipe(
       Stream.runForEach(() =>
         Effect.gen(function* () {
-          if (!(yield* profileSync.isActive)) return;
+          const active = yield* profileSync.isActive;
           const exported = yield* skillStore.exportSyncableSkills().pipe(
             Effect.asSome,
             Effect.catch((error) =>
@@ -696,6 +762,20 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
               ),
             ),
           );
+          if (!active) {
+            // Keep baseline synchronized while standalone so pre-join local removals never turn
+            // into spurious tombstones once the machine joins a profile. Projection echoes while
+            // active are filtered per-item by content hash inside publishLocalSkillChange.
+            if (Option.isSome(exported)) {
+              knownSkillSlugs.clear();
+              knownSkillHashes.clear();
+              for (const s of exported.value) {
+                knownSkillSlugs.add(s.slug);
+                knownSkillHashes.set(s.slug, s.contentHash);
+              }
+            }
+            return;
+          }
           if (Option.isNone(exported)) {
             yield* profileSync
               .publishLocalSkillChange({
@@ -784,8 +864,24 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
     yield* environmentTheme.streamChanges.pipe(
       Stream.runForEach(() =>
         Effect.gen(function* () {
-          if (!(yield* profileSync.isActive)) return;
+          const active = yield* profileSync.isActive;
           const exported = yield* environmentTheme.exportSyncableThemes();
+          if (!active) {
+            // Keep baseline synchronized while standalone so pre-join local theme removals never
+            // emit spurious tombstones after joining a profile. Projection echoes while active
+            // are filtered per-item by content hash inside publishLocalThemeChange.
+            knownThemeIds.clear();
+            knownThemeDigests.clear();
+            knownThemeHasCss.clear();
+            knownThemeHasBg.clear();
+            for (const item of exported) {
+              knownThemeIds.add(item.themeId);
+              knownThemeDigests.set(item.themeId, themeSyncDigest(item));
+              if (item.css !== undefined && item.css.length > 0) knownThemeHasCss.add(item.themeId);
+              if (item.background !== undefined) knownThemeHasBg.add(item.themeId);
+            }
+            return;
+          }
           const currentIds = new Set(exported.map((t) => t.themeId));
           for (const item of exported) {
             const digest = themeSyncDigest(item);
@@ -858,6 +954,199 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
       Effect.forkScoped,
     );
 
+    // Watch local installed plugins and publish changes/removals (echoes filtered by full payload digest).
+    // Track installed IDs cheaply even when sync is off (zero startup bundle hashing); lazily seed
+    // payload digests once sync activates without dropping the first change after enablement.
+    let pluginDigestsSeeded = false;
+    const knownPluginIds = new Set<string>();
+    const knownPluginDigests = new Map<string, string>();
+    const exportCurrentSyncablePlugins = Effect.fn("ProfileSyncWatchers.exportCurrentPlugins")(
+      function* (list: PluginList) {
+        const exported: Array<{
+          readonly id: PluginId;
+          readonly payload: SyncedPluginPayload;
+          readonly blobs: ReadonlyMap<string, Uint8Array>;
+          readonly digest: string;
+        }> = [];
+        for (const item of list.plugins) {
+          const res = yield* pluginService
+            .exportSyncablePlugin(item.id, { maxBundleBytes: maxPluginBundleBytes })
+            .pipe(Effect.result);
+          if (res._tag !== "Success" || res.success.status !== "ok") continue;
+          const exp = res.success;
+          // Skip incomplete oversized git exports (`files: []` with non-zero tree bytes).
+          if (exp.totalBytes > 0 && exp.files.length === 0) continue;
+          const blobs = new Map<string, Uint8Array>();
+          for (const file of exp.files) {
+            blobs.set(file.sha256, file.bytes);
+          }
+          const payload: SyncedPluginPayload = {
+            id: exp.id,
+            kind: exp.kind,
+            contentHash: exp.contentHash,
+            ...(exp.git !== undefined ? { git: exp.git } : {}),
+            manifest: exp.files.map((file) => ({
+              path: file.path,
+              executable: file.executable,
+              sha256: file.sha256,
+              size: file.size,
+            })),
+            shareableConfig: exp.shareableConfig,
+          };
+          exported.push({
+            id: exp.id,
+            payload,
+            blobs,
+            digest: sha256Hex(canonicalizeJson(payload)),
+          });
+        }
+        return exported;
+      },
+    );
+
+    const initialPluginList = yield* pluginService.list.pipe(
+      Effect.orElseSucceed((): PluginList => ({ plugins: [] })),
+    );
+    for (const item of initialPluginList.plugins) {
+      knownPluginIds.add(item.id);
+    }
+    if (yield* profileSync.isActive) {
+      for (const item of yield* exportCurrentSyncablePlugins(initialPluginList)) {
+        knownPluginIds.add(item.id);
+        knownPluginDigests.set(item.id, item.digest);
+      }
+      pluginDigestsSeeded = true;
+    }
+
+    yield* pluginService.changes.pipe(
+      Stream.runForEach((list) =>
+        Effect.gen(function* () {
+          const active = yield* profileSync.isActive;
+          const installedIds = new Set<string>(list.plugins.map((item) => item.id));
+          if (!active) {
+            pluginDigestsSeeded = false;
+            knownPluginIds.clear();
+            knownPluginDigests.clear();
+            for (const id of installedIds) knownPluginIds.add(id);
+            return;
+          }
+          const current = yield* exportCurrentSyncablePlugins(list);
+          // Compute deletions against ALL installed plugin IDs so transient export errors or
+          // oversized bundles NEVER tombstone a still-installed plugin across the fleet.
+          const deletedIds = Array.from(knownPluginIds).filter((id) => !installedIds.has(id));
+          // When digests weren't seeded yet (sync activated after boot), publish all exported
+          // plugins to `publishLocalPluginChange`, which diffs against the ledger and skips unchanged items.
+          const changed = (
+            pluginDigestsSeeded
+              ? current.filter((item) => knownPluginDigests.get(item.id) !== item.digest)
+              : current
+          ).map(({ id, payload, blobs }) => ({ id, payload, blobs }));
+          if (changed.length === 0 && deletedIds.length === 0) {
+            pluginDigestsSeeded = true;
+            return;
+          }
+          const ok = yield* profileSync
+            .publishLocalPluginChange({ plugins: changed, deletedIds })
+            .pipe(
+              Effect.as(true),
+              Effect.catch((error) =>
+                Effect.logWarning("Failed to publish local plugin changes to profile sync", {
+                  error,
+                }).pipe(Effect.as(false)),
+              ),
+            );
+          if (ok) {
+            pluginDigestsSeeded = true;
+            for (const deletedId of deletedIds) {
+              knownPluginIds.delete(deletedId);
+              knownPluginDigests.delete(deletedId);
+            }
+            for (const id of installedIds) {
+              knownPluginIds.add(id);
+            }
+            for (const item of current) {
+              knownPluginDigests.set(item.id, item.digest);
+            }
+          }
+        }),
+      ),
+      Effect.forkScoped,
+    );
+
+    // Watch keybindings.json disk edits and publish deltas (projection echoes filtered via echo digest).
+    const hostPlatform = yield* HostProcess.Platform;
+    const keybindingBucket: Keybindings.KeybindingSyncPlatform =
+      hostPlatform === "darwin" ? "mac" : "other";
+    const knownKeybindingDeltas = new Map<string, string>();
+    const initialKeybindings = yield* keybindings
+      .exportUserKeybindingDeltas(hostPlatform)
+      .pipe(Effect.orElseSucceed(() => []));
+    for (const delta of initialKeybindings) {
+      knownKeybindingDeltas.set(delta.ruleKey, canonicalizeJson(delta.rule));
+    }
+
+    yield* keybindings.streamChanges.pipe(
+      Stream.runForEach((event) =>
+        Effect.gen(function* () {
+          // Never tombstone fleet keybindings when keybindings.json is malformed/partially written,
+          // while still syncing valid edits when only a single unrelated entry has an invalid-entry warning.
+          if (event.issues.some((issue) => issue.kind === "keybindings.malformed-config")) return;
+          const active = yield* profileSync.isActive;
+          const current = yield* keybindings
+            .exportUserKeybindingDeltas(hostPlatform)
+            .pipe(Effect.orElseSucceed(() => null));
+          if (current === null) return;
+          if (!active) {
+            knownKeybindingDeltas.clear();
+            for (const delta of current) {
+              knownKeybindingDeltas.set(delta.ruleKey, canonicalizeJson(delta.rule));
+            }
+            return;
+          }
+          const currentByKey = new Map<
+            string,
+            { readonly rule: Keybindings.SyncedKeybindingDeltaPatch["rule"]; readonly json: string }
+          >();
+          const diffs: Array<Keybindings.SyncedKeybindingDeltaPatch> = [];
+          for (const delta of current) {
+            const json = canonicalizeJson(delta.rule);
+            currentByKey.set(delta.ruleKey, { rule: delta.rule, json });
+            if (knownKeybindingDeltas.get(delta.ruleKey) !== json) {
+              diffs.push({ ruleKey: delta.ruleKey, rule: delta.rule });
+            }
+          }
+          for (const previousKey of Array.from(knownKeybindingDeltas.keys())) {
+            if (!currentByKey.has(previousKey)) {
+              diffs.push({ ruleKey: previousKey, rule: null });
+            }
+          }
+          if (diffs.length === 0) return;
+          const publishRes = yield* profileSync
+            .publishLocalKeybindingDeltas({
+              platform: keybindingBucket,
+              entries: diffs,
+              fromDiskWatcher: true,
+            })
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("Failed to publish disk keybinding edits to profile sync", {
+                  error,
+                }).pipe(Effect.as(null)),
+              ),
+            );
+          // Only advance the watcher baseline when the publish was not failed or deferred during
+          // an active projection write, so concurrent user edits are never silently dropped.
+          if (publishRes !== null && publishRes.skippedDuringProjection !== true) {
+            knownKeybindingDeltas.clear();
+            for (const [ruleKey, entry] of currentByKey) {
+              knownKeybindingDeltas.set(ruleKey, entry.json);
+            }
+          }
+        }),
+      ),
+      Effect.forkScoped,
+    );
+
     // Run boot reconcile immediately to release the scheduled-task gate, then reconcile peers periodically.
     yield* profileSync.reconcileNow({ force: false }).pipe(
       Effect.catch((error) =>
@@ -867,6 +1156,16 @@ const layerProfileSyncWatchers = Layer.effectDiscard(
       ),
       Effect.repeat(Schedule.spaced(Duration.minutes(2))),
       Effect.asVoid,
+      Effect.forkScoped,
+    );
+
+    // Keep member/<self>/self origins and capabilities fresh as Tailscale/LAN interfaces change.
+    yield* Effect.sleep(Duration.seconds(5)).pipe(
+      Effect.andThen(
+        profileSync
+          .refreshSelfOrigins({ fullResolve: true })
+          .pipe(Effect.ignore, Effect.repeat(Schedule.spaced(Duration.seconds(30))), Effect.asVoid),
+      ),
       Effect.forkScoped,
     );
   }),
@@ -883,12 +1182,22 @@ const layerProfileSyncRuntime = Layer.mergeAll(
   ).pipe(
     Layer.provide(ProfileSyncService.makeReconcileGateLayer.pipe(Layer.provide(layerProfileSync))),
   ),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const slot = yield* McpOAuthSyncCoordinatorSlot;
+      const sync = yield* ProfileSyncService.ProfileSyncService;
+      const coordinator = yield* sync.getMcpOAuthCoordinator();
+      yield* Deferred.succeed(slot, coordinator).pipe(Effect.asVoid);
+    }),
+  ).pipe(Layer.provide(layerProfileSync)),
   layerProfileSyncWatchers.pipe(Layer.provide(layerProfileSync)),
 ).pipe(
   Layer.provide(PeerLinks.layer),
   Layer.provide(IssueTrackerBindings.layer),
+  Layer.provide(IssueTrackerRegistry.layer),
   Layer.provide(AgentInstructions.layer),
   Layer.provide(layerReconcileGateSlot),
+  Layer.provide(layerMcpOAuthSyncCoordinatorSlot),
 );
 
 const layerPlugins = PluginService.layerInstructionRuleSource.pipe(
@@ -1093,7 +1402,13 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
   Layer.provide(OniProjectFileLoader.layer),
 );
 
+const layerServerVersionPolicy = ServerVersionPolicy.layer.pipe(
+  Layer.provide(ManagedPolicy.layer),
+  Layer.provide(layerDesktopTelemetryReceiver),
+);
+
 const layerServerEnvironment = ServerEnvironment.layer.pipe(
+  Layer.provide(layerServerVersionPolicy),
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(layerServerSettings),
 );
@@ -1320,6 +1635,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(PushDevices.layer),
   ),
   ProviderUsageLimitsIngestion.layer,
+  ProviderPoolResetSniper.layer,
   layerProviderInstallationRefresh,
   layerProviderHostPathRefresh,
   ProviderInstallation.layer,
@@ -1334,14 +1650,14 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       ProviderPoolRouter.layer.pipe(Layer.provide(ProviderHostLive.layer)),
     ),
   ),
-  Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(PoolHealthTracker.layer, layerTaskFolders, LayoutCommandApprovalWrites.layer),
+  ),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.
   Layer.provideMerge(
     Layer.mergeAll(ProjectStore.layer, ThreadSearch.layer, PendingSettleScripts.layer),
   ),
-  Layer.provideMerge(SecretCheck.layer),
-  Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(EnvironmentTheme.layer),
   // Installed plugins (their servers and copies for sessions, their rules for instructions).
@@ -1441,6 +1757,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerRepositoryIdentityResolver),
   Layer.provideMerge(CodexManagedTokenBroker.layer),
   Layer.provideMerge(layerServerEnvironment),
+  Layer.provideMerge(layerServerVersionPolicy),
   // Agent sign-ins: begun over HTTP, answered over WebSocket, one instance for both.
   Layer.provideMerge(McpOAuth.layer),
   Layer.provideMerge(layerAuth),
@@ -1505,7 +1822,9 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     ServerHttp.layerProfileSyncRoute,
+    ServerHttp.layerProfileSyncPersistentRoute,
     ServerHttp.layerProfilePipeRoute,
+    ServerHttp.layerProfileSyncVouchExchangeRoute,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
@@ -1609,11 +1928,7 @@ const layerMakeRoutes = Layer.mergeAll(
         ),
       ),
     ),
-    Layer.provide(
-      OpenRouterSignIn.layer.pipe(
-        Layer.provideMerge(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
-      ),
-    ),
+    Layer.provide(OpenRouterSignIn.layer.pipe(Layer.provideMerge(CloudSpeech.layer))),
     Layer.provide(layerServerSettings),
     Layer.provide(PreviewAutomationBroker.layer),
     Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
@@ -1816,7 +2131,12 @@ const layerMakeServer = Layer.unwrap(
       // Code mode's connections to the user's MCP servers: the runtime above primes them, and they
       // sign in with Onicode's OAuth client below.
       Layer.provideMerge(UpstreamMcpPool.layer.pipe(Layer.provideMerge(UpstreamMcpTypings.layer))),
-      Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+      Layer.provideMerge(
+        McpClientOAuth.layer.pipe(
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(layerMcpOAuthSyncCoordinator),
+        ),
+      ),
       Layer.provideMerge(AgentMcpServers.layer),
       Layer.provideMerge(RepositoryMcpServers.layer.pipe(Layer.provide(layerServerSettings))),
       Layer.provideMerge(McpServerIcons.layer),

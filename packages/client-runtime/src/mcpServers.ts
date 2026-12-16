@@ -148,7 +148,26 @@ export type McpServerDraftProblem =
 const isServerName = Schema.is(McpServerName);
 const VARIABLE_NAME = /^[^\s=:]+$/;
 // The server expands `${NAME}`, `${NAME:-default}` and `${env:NAME}` when a session starts.
-const ENVIRONMENT_REFERENCE = /\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}/g;
+function isEnvIdentStart(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+}
+
+function isEnvIdentPart(code: number): boolean {
+  return isEnvIdentStart(code) || (code >= 48 && code <= 57);
+}
+
+function isPortPrefix(url: string, offset: number): boolean {
+  let i = offset - 1;
+  while (i >= 0) {
+    const code = url.charCodeAt(i);
+    if (code >= 48 && code <= 57) {
+      i -= 1;
+    } else {
+      return code === 58;
+    }
+  }
+  return false;
+}
 
 function isWebUrl(value: string) {
   const parsed = parseUrl(value);
@@ -157,12 +176,48 @@ function isWebUrl(value: string) {
 
 /** Whether `url` is an http(s) URL once expanded. A leading reference can supply the scheme. */
 function isHttpUrl(url: string) {
-  if (url.search(ENVIRONMENT_REFERENCE) === 0) return true;
-  // A port needs digits, but a numeric last host label (`mcp.0`) is parsed as a bad IPv4.
-  const filled = url.replace(ENVIRONMENT_REFERENCE, (_, offset: number) =>
-    /:\d*$/.test(url.slice(0, offset)) ? "0" : "x",
-  );
-  return isWebUrl(filled);
+  let nextClose = url.indexOf("}");
+  if (nextClose === -1) return isWebUrl(url);
+  let cursor = 0;
+  const parts: string[] = [];
+  while (cursor < url.length) {
+    const start = url.indexOf("${", cursor);
+    if (start === -1) {
+      parts.push(url.slice(cursor));
+      break;
+    }
+    if (nextClose < start + 2) {
+      nextClose = url.indexOf("}", start + 2);
+      if (nextClose === -1) {
+        parts.push(url.slice(cursor));
+        break;
+      }
+    }
+    let pos = start + 2;
+    if (
+      url.startsWith("env:", pos) &&
+      pos + 4 < nextClose &&
+      isEnvIdentStart(url.charCodeAt(pos + 4))
+    ) {
+      pos += 4;
+    }
+    if (pos < nextClose && isEnvIdentStart(url.charCodeAt(pos))) {
+      pos += 1;
+      while (pos < nextClose && isEnvIdentPart(url.charCodeAt(pos))) {
+        pos += 1;
+      }
+      if (pos === nextClose || (pos + 2 <= nextClose && url.startsWith(":-", pos))) {
+        if (start === 0) return true;
+        // A port needs digits, but a numeric last host label (`mcp.0`) is parsed as a bad IPv4.
+        parts.push(url.slice(cursor, start), isPortPrefix(url, start) ? "0" : "x");
+        cursor = nextClose + 1;
+        continue;
+      }
+    }
+    parts.push(url.slice(cursor, start + 2));
+    cursor = start + 2;
+  }
+  return isWebUrl(parts.join(""));
 }
 
 function callbackPortOf(oauth: McpOAuthDraft) {
@@ -330,55 +385,23 @@ export interface GroupedMcpServers {
   readonly servers: ReadonlyArray<McpGatewayServer>;
 }
 
-/**
- * Builds a settings patch to dismiss or restore one MCP server's sign-in prompt.
- * Uses the atomic `setMcpSignInDismissals` patch when the server advertises support, and falls
- * back to replacing `dismissedMcpSignIns` for older remote servers that strip unknown patch keys.
- */
+/** Builds an atomic settings patch to dismiss or restore one MCP server's sign-in prompt. */
 export function mcpSignInDismissalPatch(options: {
   readonly server: string;
   readonly dismissed: boolean;
-  readonly currentDismissed: ReadonlyArray<string>;
-  readonly supportsAtomicChanges: boolean;
-}): Pick<ServerSettingsPatch, "setMcpSignInDismissals" | "dismissedMcpSignIns"> {
-  if (options.supportsAtomicChanges) {
-    return {
-      setMcpSignInDismissals: [{ server: options.server, dismissed: options.dismissed }],
-    };
-  }
-  const next = Array.from(new Set(options.currentDismissed));
+}): Pick<ServerSettingsPatch, "setMcpSignInDismissals"> {
   return {
-    dismissedMcpSignIns: options.dismissed
-      ? next.includes(options.server)
-        ? next
-        : [...next, options.server]
-      : next.filter((name) => name !== options.server),
+    setMcpSignInDismissals: [{ server: options.server, dismissed: options.dismissed }],
   };
 }
 
-/**
- * Builds a settings patch to turn one agent-configured MCP server off or back on.
- * Uses the atomic `setDisabledAgentMcpServers` patch when the server advertises support, and falls
- * back to replacing `disabledAgentMcpServers` for older remote servers that strip unknown patch keys.
- */
+/** Builds an atomic settings patch to turn one agent-configured MCP server off or back on. */
 export function agentMcpServerOffPatch(options: {
   readonly server: string;
   readonly off: boolean;
-  readonly currentOff: ReadonlyArray<string>;
-  readonly supportsAtomicChanges: boolean;
-}): Pick<ServerSettingsPatch, "setDisabledAgentMcpServers" | "disabledAgentMcpServers"> {
-  if (options.supportsAtomicChanges) {
-    return {
-      setDisabledAgentMcpServers: [{ server: options.server, disabled: options.off }],
-    };
-  }
-  const next = Array.from(new Set(options.currentOff));
+}): Pick<ServerSettingsPatch, "setDisabledAgentMcpServers"> {
   return {
-    disabledAgentMcpServers: options.off
-      ? next.includes(options.server)
-        ? next
-        : [...next, options.server]
-      : next.filter((name) => name !== options.server),
+    setDisabledAgentMcpServers: [{ server: options.server, disabled: options.off }],
   };
 }
 

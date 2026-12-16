@@ -3361,9 +3361,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           });
         }
 
-        const completed: Array<AgentSessionImportSource> = [];
         const scans = yield* Effect.gen(function* () {
           const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+          const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
           const before = yield* scanner.scan;
           const outcomes = yield* scanner.recentThreads(imported).pipe(Stream.runCollect);
           const sources = Array.from(outcomes).flatMap((outcome) =>
@@ -3371,18 +3371,36 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           );
           // A record whose file identity no longer matches must not lend its cwd.
           const newest = sources[0]!;
-          completed.push(...sources, {
-            ...newest,
-            providerSessionId: hiddenSessionId,
-            filePath: path.join(claudeHomePath, "projects", "p", `${hiddenSessionId}.jsonl`),
-          });
+          for (const source of [
+            ...sources,
+            {
+              ...newest,
+              providerSessionId: hiddenSessionId,
+              filePath: path.join(claudeHomePath, "projects", "p", `${hiddenSessionId}.jsonl`),
+            },
+          ]) {
+            const threadId = ThreadId.make(
+              `import:${source.providerInstanceId}:${source.providerSessionId}`,
+            );
+            yield* runtimes.upsert({
+              threadId,
+              providerName: source.provider,
+              providerInstanceId: source.providerInstanceId,
+              adapterKey: source.provider,
+              runtimeMode: "full-access",
+              status: "stopped",
+              lastSeenAt: "2026-01-01T00:00:00.000Z",
+              resumeCursor: null,
+              runtimePayload: { cwd: imported },
+            });
+            yield* runtimes.recordImportedTranscript({ threadId, source });
+          }
           return { before, after: yield* scanner.scan };
         }).pipe(
           Effect.provide(
             layerScannerTest({
               claudeHomePath,
               codexHomePath,
-              importedTranscripts: { cwd: imported, sources: completed },
             }),
           ),
         );

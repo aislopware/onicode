@@ -19,7 +19,8 @@ import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { symlinksSupported } from "@onicode/shared/testing/symlinks";
-const shortReadOpen = (target: string): typeof NodeFSP.open =>
+const shortReadOpen =
+  (target: string): typeof NodeFSP.open =>
   async (filePath, flags, mode) => {
     const handle = await NodeFSP.open(filePath, flags, mode);
     if (filePath === target) {
@@ -365,7 +366,10 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const target = yield* fs.realPath(`${cwd}/short.txt`);
         const error = yield* files
           .readFile({ cwd, relativePath: "short.txt" })
-          .pipe(Effect.provideService(WorkspaceFileSystem.Open, shortReadOpen(target)), Effect.flip);
+          .pipe(
+            Effect.provideService(WorkspaceFileSystem.Open, shortReadOpen(target)),
+            Effect.flip,
+          );
         expect(error).toBeInstanceOf(WorkspaceFileSystem.WorkspaceBinaryFileError);
       }),
     );
@@ -442,17 +446,17 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           yield* writeTextFile(home, ".claude/CLAUDE.md", "# Notes\n");
           yield* writeTextFile(cwd, "~/.claude/CLAUDE.md", "Workspace decoy\n");
 
-        const result = yield* workspaceFileSystem
-          .readFile({ cwd, relativePath })
-          .pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+          const result = yield* workspaceFileSystem
+            .readFile({ cwd, relativePath })
+            .pipe(Effect.provideService(HostProcess.HomeDirectory, home));
 
-        expect(result).toEqual({
-          relativePath,
-          contents: "# Notes\n",
-          byteLength: 8,
-          truncated: false,
-        });
-      }),
+          expect(result).toEqual({
+            relativePath,
+            contents: "# Notes\n",
+            byteLength: 8,
+            truncated: false,
+          });
+        }),
     );
 
     it.effect("does not read server state files", () =>
@@ -667,17 +671,26 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect(
             yield* workspaceFileSystem
               .readFile({ cwd, relativePath: "nas/a.md" })
-              .pipe(Effect.provideService(WorkspaceFileSystem.Realpath, observeRealpath), Effect.flip),
+              .pipe(
+                Effect.provideService(WorkspaceFileSystem.Realpath, observeRealpath),
+                Effect.flip,
+              ),
           ).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
           expect(
             yield* workspaceFileSystem
               .readFile({ cwd, relativePath: path.join(cwd, "nas", "a.md") })
-              .pipe(Effect.provideService(WorkspaceFileSystem.Realpath, observeRealpath), Effect.flip),
+              .pipe(
+                Effect.provideService(WorkspaceFileSystem.Realpath, observeRealpath),
+                Effect.flip,
+              ),
           ).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
           expect(
             yield* workspaceFileSystem
               .writeFile({ cwd, relativePath: "nas/b.md", contents: "# nope\n" })
-              .pipe(Effect.provideService(WorkspaceFileSystem.Realpath, observeRealpath), Effect.flip),
+              .pipe(
+                Effect.provideService(WorkspaceFileSystem.Realpath, observeRealpath),
+                Effect.flip,
+              ),
           ).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
           const fs = yield* FileSystem.FileSystem;
           const statted: Array<string> = [];
@@ -734,7 +747,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         // A mapped drive is no link: only realpath tells it is a share.
         const { service, opened, onWindows } = yield* onWindowsTree(tree, {
           realpath: async (target: string) =>
-            target.startsWith("Z:\\") ? `${ATTACKER_SHARE}${target.slice(2)}` : fake.realpath(target),
+            target.startsWith("Z:\\")
+              ? `${ATTACKER_SHARE}${target.slice(2)}`
+              : fake.realpath(target),
         });
 
         const error = yield* onWindows(

@@ -1,5 +1,6 @@
 import { resolveProviderProbeTimeoutMs } from "@onicode/provider-core/server/snapshotProbe";
 import { CodexSettings, ProviderDriverKind } from "@onicode/contracts";
+import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Signature from "effect/crypto/Signature";
@@ -178,6 +179,12 @@ export type CodexDriverEnv =
   | ServerEnvironment.ServerEnvironmentIdentity
   | CodexInstallation.CodexInstallation
   | CodexManagedTokenBroker.CodexManagedTokenBroker;
+
+export const CodexHomeParentWatcher = Context.Reference<
+  (path: string, ready: Deferred.Deferred<void>) => Stream.Stream<unknown, unknown>
+>("onicode/provider/Drivers/CodexDriver/CodexHomeParentWatcher", {
+  defaultValue: () => watchDirectoryEntry,
+});
 
 export const CodexDriver: ProviderDriver<
   CodexSettings,
@@ -499,10 +506,11 @@ export const CodexDriver: ProviderDriver<
           ).pipe(Stream.drain, Stream.concat(Stream.suspend(() => authChanges(true)))),
         ),
       );
+    const watchHomeParent = yield* CodexHomeParentWatcher;
     // A watch follows the folder it opened, so when the home is replaced, watch the new one.
     let homeWatched = false;
     const homeChanges = watchDirectoryReplacements(
-      (ready) => watchDirectoryEntry(pathService.resolve(accountKey), ready),
+      (ready) => watchHomeParent(pathService.resolve(accountKey), ready),
       Stream.suspend(() => {
         const replaced = homeWatched;
         homeWatched = true;

@@ -60,7 +60,6 @@ import {
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
-  offersProfileSync,
   profileSyncEnvironment,
   profileSyncMachineOverridesListAtom,
 } from "../../state/profileSync";
@@ -234,11 +233,18 @@ function splitProfileSharedPatch(patch: ServerSettingsPatch): {
       serverSettingsKeysForPatch({ [key]: value } as ServerSettingsPatch),
     );
     const effectiveKeys = mappedKeys.length > 0 ? mappedKeys : [key as keyof ServerSettings];
+    const NEWLY_SHARED_SERVER_KEYS = new Set<string>([
+      "workflowsEnabled",
+      "disabledAgentMcpServers",
+      "fastWorktreeCheckout",
+      "storageCleanup",
+    ]);
     if (
       effectiveKeys.every(
         (targetKey) =>
           Object.hasOwn(SERVER_SETTINGS_SYNC, targetKey) &&
-          SERVER_SETTINGS_SYNC[targetKey] === "shared",
+          SERVER_SETTINGS_SYNC[targetKey] === "shared" &&
+          !NEWLY_SHARED_SERVER_KEYS.has(targetKey),
       )
     ) {
       shared[key] = value;
@@ -378,9 +384,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     selectedTargets,
     projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
   );
-  const profileSyncIds = selectedTargets
-    .filter((target) => offersProfileSync(target.serverConfig))
-    .map((target) => target.environmentId);
+  const profileSyncIds = selectedTargets.map((target) => target.environmentId);
   const rawProfileIds = useAtomValue(
     profileSyncEnvironment.environmentProfileIdMapAtom(profileSyncIds),
   );
@@ -889,14 +893,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
 
             {props.page === "maintenance" ? (
               <>
-                {!projectSelected ? (
-                  <DatabaseStorageNotice
-                    targets={selectedTargets.filter(
-                      (target) =>
-                        target.serverConfig.environment.capabilities.databaseStorage === true,
-                    )}
-                  />
-                ) : null}
+                {!projectSelected ? <DatabaseStorageNotice targets={selectedTargets} /> : null}
                 {!projectSelected ? (
                   <SettingsSection title={gt`Manage environments`}>
                     {selectedTargets.map((target) => (

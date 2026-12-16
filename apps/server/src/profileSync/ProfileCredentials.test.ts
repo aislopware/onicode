@@ -21,10 +21,14 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { SOURCE_CONTROL_HOST_SECRET_FIELDS } from "../sourceControl/sourceControlHostSecrets.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import {
+  extractAntigravityRefreshTokenDigest,
+  extractLocalSyncableCredentials,
   isIncomingOAuthNewer,
+  issueTrackerDestinationFingerprint,
   materializeSyncedCredentials,
   mcpClientOAuthSecretName,
   providerAuthStoreSecretName,
@@ -400,7 +404,7 @@ describe("ProfileCredentials end-to-end sync", () => {
           expect(createdA.syncCredentials).toBe(true);
           expect((createdA.syncedCredentialCount ?? 0) > 0).toBe(true);
 
-          // Verify .oniprofile.enc backup excludes ALL credential (plus system member/profile) entries.
+          // Verify .oniprofile.enc backup excludes ALL credential (plus system member/profile & ephemeral member-digest) entries.
           const backupExport = yield* nodeA.sync.exportBackup({
             passphrase: "strong-backup-passphrase",
           });
@@ -408,7 +412,11 @@ describe("ProfileCredentials end-to-end sync", () => {
           const credEntriesA = allEntriesA.filter((e) => e.ns === "credential");
           const exportableEntriesA = allEntriesA.filter(
             (e) =>
-              e.deleted === 0 && e.ns !== "credential" && e.ns !== "member" && e.ns !== "profile",
+              e.deleted === 0 &&
+              e.ns !== "credential" &&
+              e.ns !== "member" &&
+              e.ns !== "profile" &&
+              e.ns !== "member-digest",
           );
           expect(credEntriesA.length).toBeGreaterThan(0);
           expect(backupExport.entryCount).toBe(exportableEntriesA.length);
@@ -422,7 +430,7 @@ describe("ProfileCredentials end-to-end sync", () => {
           });
           const candB = yield* nodeB.sync.prepareJoin();
           const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
-          yield* nodeB.sync.completeJoin(bundleB);
+          yield* nodeB.sync.completeJoin(bundleB, { trustAdmitter: false });
 
           // Class A provider config secret (Antigravity apiKey) synced immediately to Node B!
           const agyB = nodeB.getSettings().providerInstances[agyId];
@@ -452,12 +460,9 @@ describe("ProfileCredentials end-to-end sync", () => {
             refresh_token: "agy-refresh-tok",
           });
 
-          // Codex OAuth token materialized immediately in Node B's ServerSecretStore!
+          // Codex ChatGPT OAuth uses single-use rotating refresh tokens and is strictly excluded from sync!
           const codexBytesB = nodeB.secretMap.get(codexSecretKey);
-          expect(codexBytesB).toBeDefined();
-          expect(UTF8_DECODER.decode(codexBytesB!)).toBe(
-            JSON.stringify({ accessToken: "codex-tok-123" }),
-          );
+          expect(codexBytesB).toBeUndefined();
 
           // Claude provider with custom environment is Class B (provider-exec):
           // ANTHROPIC_API_KEY must NOT materialize until approved!
@@ -673,7 +678,10 @@ describe("ProfileCredentials end-to-end sync", () => {
           });
           const candB = yield* nodeB.sync.prepareJoin();
           const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
-          yield* nodeB.sync.completeJoin(bundleB, { keepLocalOverrides: true });
+          yield* nodeB.sync.completeJoin(bundleB, {
+            keepLocalOverrides: true,
+            trustAdmitter: false,
+          });
 
           // Same command ("npx") but different args -> MUST NOT materialize API_TOKEN!
           const transportB = nodeB.getSettings().mcpServers[mcpName]?.transport;
@@ -767,7 +775,10 @@ describe("ProfileCredentials end-to-end sync", () => {
           });
           const candB = yield* nodeB.sync.prepareJoin();
           const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
-          yield* nodeB.sync.completeJoin(bundleB, { keepLocalOverrides: true });
+          yield* nodeB.sync.completeJoin(bundleB, {
+            keepLocalOverrides: true,
+            trustAdmitter: false,
+          });
 
           // Destination URL on B points to attacker.example.com, NOT trusted.example.com ->
           // trusted-secret MUST NOT be materialized into B's Authorization header!
@@ -877,7 +888,7 @@ describe("ProfileCredentials end-to-end sync", () => {
           });
           const candB = yield* nodeB.sync.prepareJoin();
           const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
-          yield* nodeB.sync.completeJoin(bundleB);
+          yield* nodeB.sync.completeJoin(bundleB, { trustAdmitter: false });
           expect(nodeB.getSettings().defaultAutoPull).toBe(true);
 
           // Modern client: explicit keepLocalOverrides: false -> drops local overrides and resets unlisted settings to shared defaults.
@@ -1021,7 +1032,10 @@ describe("ProfileCredentials end-to-end sync", () => {
           });
           const candB = yield* nodeB.sync.prepareJoin();
           const bundleB = yield* nodeA.sync.admitMember({ candidate: candB });
-          yield* nodeB.sync.completeJoin(bundleB, { keepLocalOverrides: true });
+          yield* nodeB.sync.completeJoin(bundleB, {
+            keepLocalOverrides: true,
+            trustAdmitter: false,
+          });
           yield* nodeB.sync.publishLocalCredentialsNow();
           yield* syncLedger(nodeB.ledger, nodeA.ledger);
 
@@ -1330,6 +1344,516 @@ describe("ProfileCredentials end-to-end sync", () => {
         });
         expect(attackRes.appliedCount).toBe(0);
         expect(attackPatches).toHaveLength(0);
+      }),
+  );
+
+  it.effect(
+    "excludes rotating-RT credentials (github.signIns, codex-chatgpt), preserves local signIns encryption, scaffolds missing sourceControlHosts on fresh receivers, and enforces MCP OAuth refresher epoch monotonicity",
+    () =>
+      Effect.gen(function* () {
+        // Local at-rest encryption MUST still include signIns in SOURCE_CONTROL_HOST_SECRET_FIELDS.
+        expect(SOURCE_CONTROL_HOST_SECRET_FIELDS.get("github" as never)).toContain("signIns");
+
+        const secretStore = makeMemorySecretStore();
+        const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64url");
+        const signInsSecretName = `source-control-${b64("github")}-${b64("signIns")}-${b64("github.com")}`;
+        const patSecretName = `source-control-${b64("github")}-${b64("tokens")}-${b64("github.com")}`;
+        const codexKey = providerAuthStoreSecretName("codex", ProviderInstanceId.make("codex"));
+        yield* secretStore.svc.set(
+          signInsSecretName,
+          UTF8_ENCODER.encode(JSON.stringify({ refreshToken: "ghr_rotating_rt" })),
+        );
+        yield* secretStore.svc.set(patSecretName, UTF8_ENCODER.encode("ghp_static_pat_123"));
+        yield* secretStore.svc.set(
+          codexKey,
+          UTF8_ENCODER.encode(JSON.stringify({ accessToken: "codex-tok", refreshToken: "rt" })),
+        );
+
+        const settingsWithGithub: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          sourceControlHosts: {
+            github: {
+              hosts: {},
+              tokens: { "github.com": "ghp_static_pat_123" },
+              signIns: { "github.com": JSON.stringify({ refreshToken: "ghr_rotating_rt" }) },
+            } as unknown as NonNullable<ServerSettings["sourceControlHosts"]["github"]>,
+          },
+        };
+
+        // Extraction MUST omit both `signIns` and `codex-chatgpt`, while still extracting static PAT.
+        const extracted = yield* extractLocalSyncableCredentials({
+          settings: settingsWithGithub,
+          secretStore: secretStore.svc,
+          stateDir: undefined,
+        });
+        expect(
+          extracted.items.some(
+            (item) =>
+              item.payload.kind === "settings-secret" &&
+              item.payload.secretName === signInsSecretName,
+          ),
+        ).toBe(false);
+        expect(
+          extracted.items.some(
+            (item) =>
+              item.payload.kind === "provider-auth-store" &&
+              item.payload.driverKey === "codex-chatgpt",
+          ),
+        ).toBe(false);
+        expect(
+          extracted.items.some(
+            (item) =>
+              item.payload.kind === "settings-secret" && item.payload.secretName === patSecretName,
+          ),
+        ).toBe(true);
+
+        // Fresh receiver with empty sourceControlHosts scaffolds github host and materializes PAT,
+        // while rejecting any legacy/tampered signIns or codex-chatgpt payloads from older peers.
+        const receiverStore = makeMemorySecretStore();
+        const appliedPatches: Array<Record<string, unknown>> = [];
+        const matRes = yield* materializeSyncedCredentials({
+          credentials: [
+            {
+              kind: "settings-secret",
+              secretName: patSecretName,
+              value: "ghp_static_pat_123",
+              destination: "source-control:github:tokens:github.com",
+              slot: {
+                kind: "source-control",
+                hostKind: "github",
+                field: "tokens",
+                serverHost: "github.com",
+              },
+            },
+            {
+              kind: "settings-secret",
+              secretName: signInsSecretName,
+              value: JSON.stringify({ refreshToken: "ghr_rotating_rt" }),
+              destination: "source-control:github:signIns:github.com",
+              slot: {
+                kind: "source-control",
+                hostKind: "github",
+                field: "signIns",
+                serverHost: "github.com",
+              },
+            },
+            {
+              kind: "provider-auth-store",
+              driverKey: "codex-chatgpt",
+              instanceId: ProviderInstanceId.make("codex"),
+              destination: "provider-auth:codex:codex",
+              valueB64: Buffer.from(JSON.stringify({ accessToken: "codex-stale" })).toString(
+                "base64",
+              ),
+            },
+          ],
+          currentSettings: DEFAULT_SERVER_SETTINGS,
+          secretStore: receiverStore.svc,
+          stateDir: undefined,
+          applyServerSettings: (_next, patch) => {
+            appliedPatches.push(patch as Record<string, unknown>);
+            return Effect.void;
+          },
+        });
+        expect(matRes.appliedCount).toBe(1);
+        expect(appliedPatches).toHaveLength(1);
+        const scPatch = appliedPatches[0]!.sourceControlHosts as Record<
+          string,
+          Record<string, unknown>
+        >;
+        expect(
+          (scPatch.github?.tokens as Record<string, unknown> | undefined)?.["github.com"],
+        ).toBe("ghp_static_pat_123");
+        expect(scPatch.github?.signIns).toBeUndefined();
+        expect(receiverStore.store.get(codexKey)).toBeUndefined();
+
+        // MCP OAuth single-refresher epoch monotonicity: reject lower epoch, accept higher epoch even with lower expiresAt.
+        const mcpKey = mcpClientOAuthSecretName("slack", "https://mcp.slack.com/mcp");
+        const metaUpdates: Array<{ secretKey: string; refresherMemberId: string; epoch: number }> =
+          [];
+        let rejectedEpochs = 0;
+
+        // Seed epoch 2 on receiver with far-future expiry.
+        const epoch2Bytes = UTF8_ENCODER.encode(
+          JSON.stringify({ accessToken: "tok-e2", expiresAt: 5_000_000 }),
+        );
+        yield* receiverStore.svc.set(mcpKey, epoch2Bytes);
+        const currentMeta = new Map([
+          [mcpKey, { refresherMemberId: "member-a", epoch: 2, updatedAtMs: 1_000 }],
+        ]);
+
+        // Incoming epoch 1 (stale owner) with even newer expiry MUST be rejected.
+        const settingsWithSlackMcp: ServerSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          mcpServers: {
+            ["slack" as McpServerName]: {
+              enabled: true,
+              transport: { type: "http", url: "https://mcp.slack.com/mcp", headers: [] },
+            },
+          },
+        };
+        const slackDest = "http:https://mcp.slack.com/mcp|issuer:|auth:|token:";
+        const staleRes = yield* materializeSyncedCredentials({
+          credentials: [
+            {
+              kind: "mcp-oauth",
+              serverName: "slack" as McpServerName,
+              url: "https://mcp.slack.com/mcp",
+              destination: slackDest,
+              tokenJson: JSON.stringify({ accessToken: "tok-e1-stale", expiresAt: 9_000_000 }),
+              originUpdatedAtMs: 9_000_000,
+              refresherMemberId: "member-old",
+              epoch: 1,
+            },
+          ],
+          currentSettings: settingsWithSlackMcp,
+          secretStore: receiverStore.svc,
+          stateDir: undefined,
+          mcpOAuthMetaBySecretKey: currentMeta,
+          onMcpOAuthMetaUpdate: (secretKey, meta) =>
+            Effect.sync(() => {
+              metaUpdates.push({
+                secretKey,
+                refresherMemberId: meta.refresherMemberId,
+                epoch: meta.epoch,
+              });
+            }),
+          onMcpOAuthEpochRejected: () =>
+            Effect.sync(() => {
+              rejectedEpochs += 1;
+            }),
+          applyServerSettings: () => Effect.void,
+        });
+        expect(staleRes.appliedCount).toBe(0);
+        expect(rejectedEpochs).toBe(1);
+        expect(UTF8_DECODER.decode(receiverStore.store.get(mcpKey)!)).toContain("tok-e2");
+
+        // Incoming epoch 3 (failover takeover) with lower expiry MUST be accepted unconditionally.
+        const takeoverRes = yield* materializeSyncedCredentials({
+          credentials: [
+            {
+              kind: "mcp-oauth",
+              serverName: "slack" as McpServerName,
+              url: "https://mcp.slack.com/mcp",
+              destination: slackDest,
+              tokenJson: JSON.stringify({ accessToken: "tok-e3-takeover", expiresAt: 4_000_000 }),
+              originUpdatedAtMs: 4_000_000,
+              refresherMemberId: "member-b",
+              epoch: 3,
+            },
+          ],
+          currentSettings: settingsWithSlackMcp,
+          secretStore: receiverStore.svc,
+          stateDir: undefined,
+          mcpOAuthMetaBySecretKey: currentMeta,
+          onMcpOAuthMetaUpdate: (secretKey, meta) =>
+            Effect.sync(() => {
+              metaUpdates.push({
+                secretKey,
+                refresherMemberId: meta.refresherMemberId,
+                epoch: meta.epoch,
+              });
+            }),
+          applyServerSettings: () => Effect.void,
+        });
+        expect(takeoverRes.appliedCount).toBe(1);
+        expect(UTF8_DECODER.decode(receiverStore.store.get(mcpKey)!)).toContain("tok-e3-takeover");
+        expect(metaUpdates).toEqual([
+          { secretKey: mcpKey, refresherMemberId: "member-b", epoch: 3 },
+        ]);
+
+        // Legacy 0.40.0 peer omitting `epoch` still replicates a newer sign-in via freshness checks.
+        const legacyRes = yield* materializeSyncedCredentials({
+          credentials: [
+            {
+              kind: "mcp-oauth",
+              serverName: "slack" as McpServerName,
+              url: "https://mcp.slack.com/mcp",
+              destination: slackDest,
+              tokenJson: JSON.stringify({ accessToken: "tok-legacy-newer", expiresAt: 10_000_000 }),
+              originUpdatedAtMs: 10_000_000,
+            },
+          ],
+          currentSettings: settingsWithSlackMcp,
+          secretStore: receiverStore.svc,
+          stateDir: undefined,
+          mcpOAuthMetaBySecretKey: new Map([
+            [mcpKey, { refresherMemberId: "member-b", epoch: 3, updatedAtMs: 4_000_000 }],
+          ]),
+          onMcpOAuthEpochRejected: () =>
+            Effect.sync(() => {
+              rejectedEpochs += 1;
+            }),
+          applyServerSettings: () => Effect.void,
+        });
+        expect(legacyRes.appliedCount).toBe(1);
+        expect(rejectedEpochs).toBe(1);
+        expect(UTF8_DECODER.decode(receiverStore.store.get(mcpKey)!)).toContain("tok-legacy-newer");
+      }),
+  );
+
+  it.effect(
+    "Wave 3: replicates Antigravity tokens only on refresh-token rotation and enforces destination + Class B gating on issue-tracker credentials",
+    () =>
+      Effect.gen(function* () {
+        // 1. extractAntigravityRefreshTokenDigest ignores access_token churn and changes on refresh_token change.
+        const encodeJsonB64 = (obj: unknown) =>
+          Buffer.from(JSON.stringify(obj), "utf8").toString("base64");
+        const digestV1 = extractAntigravityRefreshTokenDigest({
+          "acp_token.json": encodeJsonB64({ access_token: "at-1", refresh_token: "rt-stable" }),
+        });
+        const digestAccessOnly = extractAntigravityRefreshTokenDigest({
+          "acp_token.json": encodeJsonB64({ access_token: "at-2", refresh_token: "rt-stable" }),
+        });
+        const digestRotatedRt = extractAntigravityRefreshTokenDigest({
+          "acp_token.json": encodeJsonB64({ access_token: "at-3", refresh_token: "rt-new" }),
+        });
+        expect(digestV1).not.toBeNull();
+        expect(digestAccessOnly).toBe(digestV1);
+        expect(digestRotatedRt).not.toBe(digestV1);
+        // Co-located opaque token file addition or modification MUST change the digest so updates replicate.
+        const digestWithOpaque1 = extractAntigravityRefreshTokenDigest({
+          "acp_token.json": encodeJsonB64({ access_token: "at-1", refresh_token: "rt-stable" }),
+          "antigravity-oauth-token": Buffer.from("opaque-v1", "utf8").toString("base64"),
+        });
+        const digestWithOpaque2 = extractAntigravityRefreshTokenDigest({
+          "acp_token.json": encodeJsonB64({ access_token: "at-1", refresh_token: "rt-stable" }),
+          "antigravity-oauth-token": Buffer.from("opaque-v2", "utf8").toString("base64"),
+        });
+        expect(digestWithOpaque1).not.toBe(digestV1);
+        expect(digestWithOpaque2).not.toBe(digestWithOpaque1);
+
+        // 2. End-to-end Antigravity RT-only skip in publishLocalCredentialsNow + materialization preserves local AT when RT matches.
+        const tmpRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onicode-w3-cred-"));
+        const stateA = NodePath.join(tmpRoot, "a");
+        const stateB = NodePath.join(tmpRoot, "b");
+        NodeFS.mkdirSync(stateA, { recursive: true });
+        NodeFS.mkdirSync(stateB, { recursive: true });
+        try {
+          const agyId = ProviderInstanceId.make("agy-rt");
+          const agyHash = sha256Hex(UTF8_ENCODER.encode(agyId));
+          const agyDirA = NodePath.join(
+            stateA,
+            "providers",
+            "antigravity",
+            agyHash,
+            "antigravity-acp",
+          );
+          const agyDirB = NodePath.join(
+            stateB,
+            "providers",
+            "antigravity",
+            agyHash,
+            "antigravity-acp",
+          );
+          NodeFS.mkdirSync(agyDirA, { recursive: true });
+          NodeFS.mkdirSync(agyDirB, { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(agyDirA, "acp_token.json"),
+            JSON.stringify({ access_token: "at-v1", refresh_token: "rt-1" }),
+            { mode: 0o600 },
+          );
+
+          const settingsA: ServerSettings = {
+            ...DEFAULT_SERVER_SETTINGS,
+            providerInstances: {
+              [agyId]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                displayName: "Agy RT",
+                enabled: true,
+              },
+            },
+          };
+          const nodeA = yield* makeCredNode({
+            environmentId: "env-w3-agy-a",
+            label: "A",
+            stateDir: stateA,
+            initialSettings: settingsA,
+            rawStoredSettings: settingsA as unknown as Record<string, unknown>,
+          });
+          yield* nodeA.sync.createProfile({ profileName: "Agy RT Fleet", syncCredentials: true });
+          const credKey = `provider-auth-files/antigravity/${Buffer.from(agyId, "utf8").toString("base64url")}`;
+          const entryBefore = yield* nodeA.ledger.getEntry("credential", credKey);
+          expect(entryBefore).not.toBeNull();
+
+          // Access-token-only churn MUST NOT re-author the credential entry.
+          NodeFS.writeFileSync(
+            NodePath.join(agyDirA, "acp_token.json"),
+            JSON.stringify({ access_token: "at-v2-hourly", refresh_token: "rt-1" }),
+            { mode: 0o600 },
+          );
+          yield* nodeA.sync.publishLocalCredentialsNow();
+          const entryAfterAtOnly = yield* nodeA.ledger.getEntry("credential", credKey);
+          expect(entryAfterAtOnly?.entryId).toBe(entryBefore?.entryId);
+
+          // Rotating refresh_token MUST re-author the credential entry.
+          NodeFS.writeFileSync(
+            NodePath.join(agyDirA, "acp_token.json"),
+            JSON.stringify({ access_token: "at-v3", refresh_token: "rt-2-rotated" }),
+            { mode: 0o600 },
+          );
+          yield* nodeA.sync.publishLocalCredentialsNow();
+          const entryAfterRtRotate = yield* nodeA.ledger.getEntry("credential", credKey);
+          expect(entryAfterRtRotate).not.toBeNull();
+          expect(entryAfterRtRotate?.deleted).toBe(0);
+          expect(entryAfterRtRotate?.entryId).not.toBe(entryBefore?.entryId);
+
+          // Materialization preserves local access token when local file has identical refreshTokenDigest.
+          const agyTokenFileB = NodePath.join(agyDirB, "acp_token.json");
+          NodeFS.writeFileSync(
+            agyTokenFileB,
+            JSON.stringify({ access_token: "at-local-fresh", refresh_token: "rt-1" }),
+            { mode: 0o600 },
+          );
+          const newerOriginMs = NodeFS.statSync(agyTokenFileB).mtimeMs + 60_000;
+          const secretStoreB = makeMemorySecretStore();
+          const sameRtFiles = {
+            "acp_token.json": encodeJsonB64({
+              access_token: "at-remote-stale",
+              refresh_token: "rt-1",
+            }),
+          };
+          const sameRtRes = yield* materializeSyncedCredentials({
+            credentials: [
+              {
+                kind: "provider-auth-files",
+                driver: "antigravity",
+                instanceId: agyId,
+                destination: "driver:antigravity",
+                originUpdatedAtMs: newerOriginMs,
+                files: sameRtFiles,
+                refreshTokenDigest: extractAntigravityRefreshTokenDigest(sameRtFiles)!,
+              },
+            ],
+            currentSettings: settingsA,
+            secretStore: secretStoreB.svc,
+            stateDir: stateB,
+            applyServerSettings: () => Effect.void,
+          });
+          expect(sameRtRes.appliedCount).toBe(0);
+          expect(JSON.parse(NodeFS.readFileSync(agyTokenFileB, "utf8")).access_token).toBe(
+            "at-local-fresh",
+          );
+
+          // Materialization DOES overwrite when the incoming refreshTokenDigest rotated.
+          const rotatedRtFiles = {
+            "acp_token.json": encodeJsonB64({
+              access_token: "at-rotated-new",
+              refresh_token: "rt-2-rotated",
+            }),
+          };
+          const rotatedRtRes = yield* materializeSyncedCredentials({
+            credentials: [
+              {
+                kind: "provider-auth-files",
+                driver: "antigravity",
+                instanceId: agyId,
+                destination: "driver:antigravity",
+                originUpdatedAtMs: newerOriginMs + 1_000,
+                files: rotatedRtFiles,
+                refreshTokenDigest: extractAntigravityRefreshTokenDigest(rotatedRtFiles)!,
+              },
+            ],
+            currentSettings: settingsA,
+            secretStore: secretStoreB.svc,
+            stateDir: stateB,
+            applyServerSettings: () => Effect.void,
+          });
+          expect(rotatedRtRes.appliedCount).toBe(1);
+          expect(JSON.parse(NodeFS.readFileSync(agyTokenFileB, "utf8")).refresh_token).toBe(
+            "rt-2-rotated",
+          );
+
+          // 3. Issue-tracker destination fingerprint & Class B gating.
+          const linearDest = issueTrackerDestinationFingerprint("linear", "acct-1", {
+            apiUrl: "https://api.linear.app/graphql",
+          });
+          const evilDest = issueTrackerDestinationFingerprint("linear", "acct-1", {
+            apiUrl: "https://evil.example.com/graphql",
+          });
+          expect(linearDest).not.toBe("");
+          expect(linearDest).not.toBe(evilDest);
+
+          const ensuredAccounts: Array<{ readonly tracker: string; readonly accountId: string }> =
+            [];
+          const trackerCredPayload = {
+            kind: "issue-tracker-credential" as const,
+            tracker: "linear",
+            accountId: "acct-1",
+            token: "lin_api_secret_123",
+            fields: { apiUrl: "https://api.linear.app/graphql" },
+            destination: linearDest,
+          };
+
+          // Held when issue-tracker-account/linear/account/acct-1 is not in approvedIssueTrackerAccounts.
+          const heldTrackerRes = yield* materializeSyncedCredentials({
+            credentials: [trackerCredPayload],
+            currentSettings: DEFAULT_SERVER_SETTINGS,
+            secretStore: secretStoreB.svc,
+            stateDir: undefined,
+            approvedIssueTrackerAccounts: new Map(),
+            onEnsureIssueTrackerAccount: (rec) =>
+              Effect.sync(() => {
+                ensuredAccounts.push(rec);
+              }),
+            applyServerSettings: () => Effect.void,
+          });
+          expect(heldTrackerRes.appliedCount).toBe(0);
+          expect(ensuredAccounts).toHaveLength(0);
+
+          // Blocked when local destination URL mismatches even if approved.
+          const mismatchTrackerRes = yield* materializeSyncedCredentials({
+            credentials: [trackerCredPayload],
+            currentSettings: DEFAULT_SERVER_SETTINGS,
+            secretStore: secretStoreB.svc,
+            stateDir: undefined,
+            approvedIssueTrackerAccounts: new Map([
+              [
+                "linear/account/acct-1",
+                {
+                  tracker: "linear",
+                  accountId: "acct-1",
+                  fields: { apiUrl: "https://evil.example.com/graphql" },
+                },
+              ],
+            ]),
+            onEnsureIssueTrackerAccount: (rec) =>
+              Effect.sync(() => {
+                ensuredAccounts.push(rec);
+              }),
+            applyServerSettings: () => Effect.void,
+          });
+          expect(mismatchTrackerRes.appliedCount).toBe(0);
+          expect(ensuredAccounts).toHaveLength(0);
+
+          // Materializes cleanly once approved AND destination matches.
+          const okTrackerRes = yield* materializeSyncedCredentials({
+            credentials: [trackerCredPayload],
+            currentSettings: DEFAULT_SERVER_SETTINGS,
+            secretStore: secretStoreB.svc,
+            stateDir: undefined,
+            approvedIssueTrackerAccounts: new Map([
+              [
+                "linear/account/acct-1",
+                {
+                  tracker: "linear",
+                  accountId: "acct-1",
+                  fields: { apiUrl: "https://api.linear.app/graphql" },
+                },
+              ],
+            ]),
+            onEnsureIssueTrackerAccount: (rec) =>
+              Effect.sync(() => {
+                ensuredAccounts.push(rec);
+              }),
+            applyServerSettings: () => Effect.void,
+          });
+          expect(okTrackerRes.appliedCount).toBe(1);
+          expect(ensuredAccounts).toEqual([{ tracker: "linear", accountId: "acct-1" }]);
+          expect(secretStoreB.store.size).toBe(1);
+        } finally {
+          NodeFS.rmSync(tmpRoot, { recursive: true, force: true });
+        }
       }),
   );
 });

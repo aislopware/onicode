@@ -35,7 +35,6 @@ import { applyGitStatusStreamEvent } from "@onicode/shared/git";
 import * as VcsAutomaticFetchInterval from "./VcsAutomaticFetchInterval.ts";
 import * as VcsStatusBroadcaster from "./VcsStatusBroadcaster.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-import type { GitRemoteStatusRead } from "../git/GitManager.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as SharedCheckoutGuard from "../git/sharedCheckoutGuard.ts";
@@ -122,6 +121,8 @@ function makeTestWorkflowService(
     resolveWorktreeBaseRemote: () => unimplemented("resolveWorktreeBaseRemote"),
     fetchWorktreeBaseCommit: () => unimplemented("fetchWorktreeBaseCommit"),
     resolveDefaultBranchName: () => unimplemented("resolveDefaultBranchName"),
+    checkWorktreeSource: () => unimplemented("checkWorktreeSource"),
+    settleIndexRefresh: () => Effect.void,
     removeWorktree: () => unimplemented("removeWorktree"),
     pruneWorktrees: () => unimplemented("pruneWorktrees"),
     deleteLocalBranch: () => unimplemented("deleteLocalBranch"),
@@ -179,6 +180,8 @@ function layerTestFor(state: {
   beforeRemoteStatus?: Effect.Effect<void, GitManagerError>;
   beforeUpstreamDivergence?: Effect.Effect<void>;
   beforeLocalStatus?: Effect.Effect<void>;
+  beforeInvalidate?: Effect.Effect<void>;
+  beforeCurrentBranch?: Effect.Effect<void>;
   branchRead?: () => Effect.Effect<string | null, GitCommandError>;
   fileSystem?: FileSystem.FileSystem;
   pullCurrentBranchWhenIdle?: GitWorkflowService.GitWorkflowService["Service"]["pullCurrentBranchWhenIdle"];
@@ -232,9 +235,13 @@ function layerTestFor(state: {
           repositoryRoot: () =>
             Effect.sync(() => (state.currentLocalStatus.isRepo ? "/repo" : null)),
           currentBranch: () =>
-            state.branchRead
-              ? state.branchRead()
-              : Effect.sync(() => state.currentLocalStatus.refName),
+            (state.beforeCurrentBranch ?? Effect.void).pipe(
+              Effect.andThen(
+                state.branchRead
+                  ? state.branchRead()
+                  : Effect.sync(() => state.currentLocalStatus.refName),
+              ),
+            ),
           readStatusRefreshRefs: () =>
             Effect.sync(() => (state.refSnapshot === undefined ? "refs" : state.refSnapshot)),
           readStatusPoll: (_cwd, branch) =>
@@ -1234,9 +1241,7 @@ describe("VcsStatusBroadcaster", () => {
             }),
           ),
         ),
-        Layer.provide(
-          SharedCheckoutGuard.layerAllowAll,
-        ),
+        Layer.provide(SharedCheckoutGuard.layerAllowAll),
         Layer.provide(
           Layer.succeed(
             GitManager.GitManager,

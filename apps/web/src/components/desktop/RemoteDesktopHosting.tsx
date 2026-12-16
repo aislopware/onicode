@@ -16,7 +16,7 @@ const NOT_HOSTING_ATOM = Atom.make(null).pipe(Atom.withLabel("remote-desktop:not
 export function RemoteDesktopHosting() {
   const enabled = useClientSettings((settings) => settings.remoteDesktopHostEnabled);
   const environmentId = usePrimaryEnvironmentId();
-  const supported = useAtomValue(primaryServerConfigAtom)?.remoteDesktop === true;
+  const supported = useAtomValue(primaryServerConfigAtom) !== null;
   const bridge = window.desktopBridge?.remoteDesktop;
   if (!enabled || !supported || environmentId === null || !bridge) return null;
   return <ActiveHost bridge={bridge} environmentId={environmentId} />;

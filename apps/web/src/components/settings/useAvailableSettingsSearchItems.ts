@@ -1,4 +1,3 @@
-import { hasFeatureFlag } from "@onicode/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope } from "@onicode/contracts";
 
 import { useClientSettings } from "~/hooks/useSettings";
@@ -16,11 +15,11 @@ import {
   getThreadAutoSettlementSearchAvailability,
 } from "./settingsSearch";
 
-/** Any environment whose server enables secret providers; gates the Secrets page, nav and search. */
-export function useHasSecretProvidersEnvironment() {
+/** Any environment whose server supports the secret broker; gates the Secrets page, nav and search. */
+export function useHasSecretBrokerEnvironment() {
   const { environments } = useEnvironments();
-  return environments.some((environment) =>
-    hasFeatureFlag(environment.serverConfig, "secretProviders"),
+  return environments.some(
+    (environment) => environment.serverConfig?.environment.capabilities.secretBroker === true,
   );
 }
 
@@ -43,17 +42,14 @@ export function useAvailableSettingsSearchItems() {
         environment.connection.phase === "connected" &&
         environment.serverConfig?.environment.capabilities.fastWorktreeCheckout === true,
     ) === true;
-  const hasPublicAccessEnvironment =
-    environments.some(
-      (environment) => environment.serverConfig?.environment.capabilities.webhookSchedules === true,
-    ) === true;
+  const hasPublicAccessEnvironment = hasEnvironment;
   const hasTextGeneratorsEnvironment =
     environments.some(
       (environment) =>
         environment.serverConfig !== null &&
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
-  const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
+  const hasSecretBrokerEnvironment = useHasSecretBrokerEnvironment();
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -84,7 +80,7 @@ export function useAvailableSettingsSearchItems() {
     hasPublicAccessEnvironment,
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
-    hasSecretProvidersEnvironment,
+    hasSecretBrokerEnvironment,
     showsSidebarScenery,
     sidebarSkyWeatherEnabled,
   });

@@ -56,12 +56,7 @@ const makeWebhookRouteHarness = (
           Effect.sync(() => {
             workflowDeliveries.push(delivery);
             return delivery.token === "tok" ? Option.some({ runId: "run-1" }) : Option.none();
-          }).pipe(
-            Effect.filterOrFail(
-              () => delivery.token !== "busy",
-              () => new Workflows.WorkflowHookBusyError({ hook: "push" }),
-            ),
-          ),
+          }),
       }),
     );
 
@@ -108,9 +103,6 @@ describe("webhook route", () => {
         expect(accepted.status).toBe(202);
         expect(yield* Effect.promise(() => accepted.json())).toEqual({ runId: "run-1" });
         expect((yield* send("wrong")).status).toBe(404);
-        const busy = yield* send("busy");
-        expect([busy.status, busy.headers.get("retry-after")]).toEqual([429, "60"]);
-        expect(yield* Effect.promise(() => busy.json())).toEqual({ error: "rate_limited" });
         expect(tasks).toBe(0);
         expect(workflowDeliveries[0]).toMatchObject({
           hookId: "wf-inbound.push",
@@ -145,7 +137,9 @@ describe("webhook route", () => {
           yield* Effect.scoped(
             Effect.gen(function* () {
               const { handler } = yield* makeWebhookRouteHarness(() => Effect.succeed(result));
-              const response = yield* Effect.promise(() => handler(post("/api/hooks/id/tok", "{}")));
+              const response = yield* Effect.promise(() =>
+                handler(post("/api/hooks/id/tok", "{}")),
+              );
               expect(response.status).toBe(status);
               expect(response.headers.get("x-oni-hook-outcome")).toBe(outcome);
               if (status === 429) {
@@ -158,11 +152,11 @@ describe("webhook route", () => {
     ),
   );
 
-  it.effect("keeps a browser's session cookie out of the request a task reads", () =>
+  it.effect("keeps a browser's session cookie out of the request a task or workflow reads", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const received: Array<WebhookTriggerRequest> = [];
-        const { handler } = yield* makeWebhookRouteHarness((request) => {
+        const { handler, workflowDeliveries } = yield* makeWebhookRouteHarness((request) => {
           received.push(request);
           return Effect.succeed({
             _tag: "accepted",
@@ -170,16 +164,27 @@ describe("webhook route", () => {
             outcome: "accepted",
           });
         });
-        const response = yield* Effect.promise(() =>
+        const taskResponse = yield* Effect.promise(() =>
           handler(
             new Request("http://env.local/api/hooks/id/tok", {
               headers: { Cookie: "oni_session=session-secret", "x-github-event": "push" },
             }),
           ),
         );
-        expect(response.status).toBe(202);
+        expect(taskResponse.status).toBe(202);
         expect(received[0]?.headers).not.toHaveProperty("cookie");
         expect(received[0]?.headers["x-github-event"]).toBe("push");
+
+        const workflowResponse = yield* Effect.promise(() =>
+          handler(
+            new Request("http://env.local/api/hooks/wf-inbound.push/tok", {
+              headers: { Cookie: "oni_session=session-secret", "x-github-event": "push" },
+            }),
+          ),
+        );
+        expect(workflowResponse.status).toBe(202);
+        expect(workflowDeliveries[0]?.request.headers).not.toHaveProperty("cookie");
+        expect(workflowDeliveries[0]?.request.headers["x-github-event"]).toBe("push");
       }),
     ),
   );

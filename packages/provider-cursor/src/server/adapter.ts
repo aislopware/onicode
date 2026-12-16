@@ -2941,40 +2941,42 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         });
 
         let cursorSkills: ReadonlyMap<string, ServerProviderSkill> | undefined;
-        const resolveCursorSkillText = Effect.fn("CursorAdapter.resolveCursorSkillText")(
-          function* (threadId: ThreadId, rawText: string, cwd: string | undefined) {
-            if (
-              cursorSkills === undefined &&
-              (hasCursorSkillMention(rawText) || cursorSlashSkillNames(rawText).size > 0)
-            ) {
-              const skills = yield* discoverCursorSkills(cwd, adapterOptions.environment).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
-              );
-              cursorSkills = new Map(
-                skills
-                  .filter((skill) => skill.enabled && skill.userInvocable !== false)
-                  .map((skill) => [skill.name, skill]),
-              );
-            }
-            if (cursorSkills === undefined) return rawText;
-            const disabled = (yield* mcpSessions.read(threadId))?.tools?.disabledSkills ?? [];
-            const skillsByName = new Map(
-              [...cursorSkills].filter(([name]) => !isSkillDisabled(disabled, name)),
+        const resolveCursorSkillText = Effect.fn("CursorAdapter.resolveCursorSkillText")(function* (
+          threadId: ThreadId,
+          rawText: string,
+          cwd: string | undefined,
+        ) {
+          if (
+            cursorSkills === undefined &&
+            (hasCursorSkillMention(rawText) || cursorSlashSkillNames(rawText).size > 0)
+          ) {
+            const skills = yield* discoverCursorSkills(cwd, adapterOptions.environment).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
             );
-            const text = rewriteCursorSkillMentions(rawText, new Set(skillsByName.keys()));
-            const invoked = yield* Effect.forEach(cursorSlashSkillNames(text), (name) => {
-              const skill = skillsByName.get(name);
-              return skill?.userInvocationOnly === true
-                ? fileSystem.readFileString(skill.path).pipe(
-                    Effect.map((contents) => [{ name, contents }]),
-                    Effect.orElseSucceed(() => []),
-                  )
-                : Effect.succeed([]);
-            });
-            return appendCursorInvokedSkills(text, invoked.flat());
-          },
-        );
+            cursorSkills = new Map(
+              skills
+                .filter((skill) => skill.enabled && skill.userInvocable !== false)
+                .map((skill) => [skill.name, skill]),
+            );
+          }
+          if (cursorSkills === undefined) return rawText;
+          const disabled = (yield* mcpSessions.read(threadId))?.tools?.disabledSkills ?? [];
+          const skillsByName = new Map(
+            [...cursorSkills].filter(([name]) => !isSkillDisabled(disabled, name)),
+          );
+          const text = rewriteCursorSkillMentions(rawText, new Set(skillsByName.keys()));
+          const invoked = yield* Effect.forEach(cursorSlashSkillNames(text), (name) => {
+            const skill = skillsByName.get(name);
+            return skill?.userInvocationOnly === true
+              ? fileSystem.readFileString(skill.path).pipe(
+                  Effect.map((contents) => [{ name, contents }]),
+                  Effect.orElseSucceed(() => []),
+                )
+              : Effect.succeed([]);
+          });
+          return appendCursorInvokedSkills(text, invoked.flat());
+        });
         const resolveUserMessage = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           mcpServers: Record<string, McpServerConfig> | undefined,

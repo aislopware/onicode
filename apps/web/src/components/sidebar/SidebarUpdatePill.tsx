@@ -20,6 +20,7 @@ import {
   useDesktopUpdateState,
 } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
+import { useEnvironments } from "../../state/environments";
 import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { environmentThreadShells } from "../../state/threads";
 import { primaryServerSettingsAtom } from "../../state/server";
@@ -36,12 +37,15 @@ import {
   getDesktopUpdateInstallConfirmationMessage,
   getDesktopUpdatePromptSnoozeMs,
   getDesktopUpdatePromptVersion,
+  getDesktopUpdateReleaseHistoryUrl,
+  getDesktopUpdateReleaseUrl,
   getDesktopUpdateRestartNote,
   getRequiredDesktopUpdateView,
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
   isThreadBusyForRestart,
   manualUpdateGuidance,
+  resolveClientRequiredVersionMismatch,
   resolveDesktopUpdateButtonAction,
   shouldShowArm64IntelBuildWarning,
 } from "../desktopUpdate.logic";
@@ -189,9 +193,9 @@ export async function downloadLocalUpdate(
 ): Promise<string | null> {
   try {
     const result = await bridge.downloadUpdate();
-    const actionError = getDesktopUpdateActionError(result);
-    if (actionError)
-      reportError((await getMessages())(msg("Could not download update")), actionError);
+    const m = await getMessages();
+    const actionError = getDesktopUpdateActionError(result, undefined, m);
+    if (actionError) reportError(m(msg("Could not download update")), actionError);
     return result.completed ? getDesktopUpdateDownloadedVersion(result.state) : null;
   } catch (error) {
     const m = await getMessages();
@@ -222,13 +226,14 @@ async function installLocalUpdate(
       );
       return false;
     }
-    const actionError = getDesktopUpdateActionError(result, expectedVersion);
+    const m = await getMessages();
+    const actionError = getDesktopUpdateActionError(result, expectedVersion, m);
     if (!actionError) {
       markDesktopUpdateRestarting(result.state.downloadedVersion);
       return true;
     }
     markDesktopUpdateRestarting(null);
-    reportError((await getMessages())(msg("Could not install update")), actionError);
+    reportError(m(msg("Could not install update")), actionError);
     return false;
   } catch (error) {
     markDesktopUpdateRestarting(null);
@@ -591,11 +596,40 @@ function SidebarUpdateControl() {
     return () => window.clearTimeout(timer);
   }, [awayInstallVersion]);
 
-  const requiredUpdate = getRequiredDesktopUpdateView(state);
+  const { environments } = useEnvironments();
+  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const clientVersionMismatch = resolveClientRequiredVersionMismatch(
+    environments,
+    primaryEnvironmentId,
+  );
+  const clientMismatchTarget =
+    clientVersionMismatch === null
+      ? null
+      : (clientVersionMismatch.mismatch.minClientVersion ??
+        clientVersionMismatch.mismatch.serverVersion);
+  const autoCheckedVersionMismatchRef = useRef<string | null>(null);
+  const syncVersionMismatchUpdateCheck = useEffectEvent((target: string | null) => {
+    if (target === null) {
+      autoCheckedVersionMismatchRef.current = null;
+      return;
+    }
+    if (autoCheckedVersionMismatchRef.current === target) return;
+    autoCheckedVersionMismatchRef.current = target;
+    setRequiredSkipped(false);
+    const bridge = window.desktopBridge;
+    if (!bridge || !canCheckForUpdate(state)) return;
+    void bridge.checkForUpdate().catch(() => {});
+  });
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- server-enforced version mismatch must immediately trigger an app update check once per required target version
+  useEffect(() => {
+    syncVersionMismatchUpdateCheck(clientMismatchTarget);
+  }, [clientMismatchTarget]);
+
+  const requiredUpdate = getRequiredDesktopUpdateView(state, clientVersionMismatch);
   const handleRequiredAction = async () => {
     const bridge = window.desktopBridge;
     if (!bridge || requiredUpdate === null || isActionPending) return;
-    if (requiredUpdate.phase === "downloading") return;
+    if (requiredUpdate.phase === "downloading" || requiredUpdate.phase === "manual") return;
     setIsActionPending(true);
     if (requiredUpdate.phase === "ready" || requiredUpdate.retry === "install") {
       await installLocalUpdateWithNotice(bridge, requiredUpdate.version);
@@ -613,6 +647,16 @@ function SidebarUpdateControl() {
     }
     setIsActionPending(false);
   };
+  const handleOpenDownloads = () => {
+    const url =
+      getDesktopUpdateReleaseUrl(requiredUpdate?.version ?? null) ??
+      getDesktopUpdateReleaseHistoryUrl();
+    if (window.desktopBridge) {
+      void window.desktopBridge.openExternal(url);
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  };
   // Restarting by itself is only safe when running threads pick up again afterwards.
   const restartsRequiredUpdate =
     requiredUpdate?.phase === "ready" &&
@@ -621,11 +665,17 @@ function SidebarUpdateControl() {
     state?.pendingInstallVersion !== requiredUpdate.version;
   const requiredDialog = (
     <RequiredUpdateDialog
-      view={requiredSkipped && requiredUpdate?.phase === "failed" ? null : requiredUpdate}
+      view={
+        requiredSkipped &&
+        (requiredUpdate?.phase === "failed" || requiredUpdate?.phase === "manual")
+          ? null
+          : requiredUpdate
+      }
       note={restartNote}
       pending={isActionPending}
       restartDelayMs={restartsRequiredUpdate ? REQUIRED_UPDATE_RESTART_DELAY_MS : null}
       onAction={() => void handleRequiredAction()}
+      onOpenDownloads={handleOpenDownloads}
       onSkip={() => setRequiredSkipped(true)}
     />
   );

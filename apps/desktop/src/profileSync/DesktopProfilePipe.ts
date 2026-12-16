@@ -1,3 +1,5 @@
+import { ClientCapabilities } from "@onicode/client-runtime/platform";
+import { CLIENT_VERSION_HEADER } from "@onicode/contracts";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -138,11 +140,15 @@ interface OpenedPipeSocket {
   readonly close: () => void;
 }
 
-function openBinaryWebSocket(url: URL): Effect.Effect<OpenedPipeSocket, DesktopProfilePipeError> {
+function openBinaryWebSocket(
+  url: URL,
+  clientVersion: string,
+): Effect.Effect<OpenedPipeSocket, DesktopProfilePipeError> {
   return Effect.callback<OpenedPipeSocket, DesktopProfilePipeError>((resume) => {
     const ws = new NodeWS.WebSocket(url, {
       perMessageDeflate: false,
       maxPayload: MAX_FRAME_BYTES,
+      headers: { [CLIENT_VERSION_HEADER]: clientVersion },
     });
     let settled = false;
     const bufferedFrames: Array<Buffer> = [];
@@ -373,8 +379,9 @@ const make = Effect.gen(function* () {
           });
         }
 
+        const clientVersion = yield* ClientCapabilities.ClientAppVersion;
         const openManagedSocket = (url: URL) =>
-          Effect.acquireRelease(openBinaryWebSocket(url), (socket) =>
+          Effect.acquireRelease(openBinaryWebSocket(url, clientVersion), (socket) =>
             Effect.sync(() => {
               if (!socket.handedOff) {
                 socket.close();

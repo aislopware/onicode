@@ -578,6 +578,19 @@ const make = Effect.gen(function* () {
       }),
       write: ({ text, expectedUpdatedAt }) =>
         instructions.write({ scope, text, expectedUpdatedAt }).pipe(
+          Effect.tap((written) =>
+            scope.type === "environment"
+              ? profileSyncService.pipe(
+                  Effect.flatMap((profileSyncOpt) =>
+                    Option.isSome(profileSyncOpt)
+                      ? profileSyncOpt.value
+                          .publishLocalMachineInstruction({ text: written.entry.text })
+                          .pipe(Effect.ignore)
+                      : Effect.void,
+                  ),
+                )
+              : Effect.void,
+          ),
           Effect.map((written): InstructionsProposalWriteOutcome => ({
             status: "written",
             bytes: written.entry.bytes,
@@ -600,7 +613,26 @@ const make = Effect.gen(function* () {
     readonly text: string;
     readonly reason?: string | undefined;
   }) {
-    return yield* proposeWith({ ...input, target: localTarget(input.scope, input.syncedScope) });
+    let effectiveSyncedScope = input.syncedScope;
+    if (input.scope.type === "environment" && effectiveSyncedScope === undefined) {
+      const profileSyncOpt = yield* profileSyncService;
+      if (Option.isSome(profileSyncOpt)) {
+        const status = yield* profileSyncOpt.value.status().pipe(Effect.orElseSucceed(() => null));
+        if (
+          status !== null &&
+          status.enabled &&
+          status.profileId !== null &&
+          status.memberCount >= 2
+        ) {
+          effectiveSyncedScope = "shared";
+        }
+      }
+    }
+    return yield* proposeWith({
+      ...input,
+      syncedScope: effectiveSyncedScope,
+      target: localTarget(input.scope, effectiveSyncedScope),
+    });
   });
 
   return InstructionsProposals.of({ propose, proposeWith });

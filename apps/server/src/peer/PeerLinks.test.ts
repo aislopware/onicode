@@ -619,18 +619,10 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
         pairingCode: (yield* b.auth.issuePairingCredential()).credential,
         access: "auto",
       });
-      // A link made with a peer that later answers without the fence, as
-      // one made before the fence or a peer moved back to such a version.
-      yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box", { linkFence: false }));
-      yield* Ref.set(b.bearers, []);
-      const unfenced = yield* probe(a).pipe(Effect.flip);
-      expect(unfenced.code).toBe("capability_denied");
-      expect(unfenced.message).toContain("cannot keep a linked agent's limits");
-      expect(yield* Ref.get(b.bearers)).toEqual([]);
-      yield* Ref.set(b.descriptor, box);
 
       // A link stored before links were marked: its session there is not a
       // link's, so the peer would not fence its work even though it can.
+      yield* Ref.set(b.bearers, []);
       yield* a.sql`UPDATE peer_environment_links SET fenced = 0`;
       // Linking again is its only way back, as for an expired link.
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["expired"]);
@@ -657,55 +649,41 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect(
-  "refuses to link itself, plain http off this machine and the tailnet, or a peer that cannot hold a linked agent to its limits",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const b = yield* serveB(
-          descriptorOf("environment-box", "Box", { mcpModeLimitHeader: false }),
-        );
-        const a = yield* makeA(laptop);
-        const pairing = yield* b.auth.issuePairingCredential();
-        const older = yield* a.links
-          .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
-          .pipe(Effect.flip);
-        expect(older.reason).toBe("incompatible");
-        // Nor one whose link's work could reach the user's own threads there.
-        yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box", { linkFence: false }));
-        const unfenced = yield* a.links
-          .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
-          .pipe(Effect.flip);
-        expect(unfenced.reason).toBe("incompatible");
+it.effect("refuses to link itself or plain http off this machine and the tailnet", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
 
-        // Plain http to a LAN address would carry the code and token in clear.
-        const lan = yield* a.links
-          .link({
-            url: "http://192.168.1.20:3773",
-            pairingCode: pairing.credential,
-            access: "auto",
-          })
-          .pipe(Effect.flip);
-        expect(lan.message).toContain("plain http");
-        const lanAlternate = yield* a.links
-          .link({
-            url: b.url,
-            alternateUrls: ["http://192.168.1.20:3773"],
-            pairingCode: pairing.credential,
-            access: "auto",
-          })
-          .pipe(Effect.flip);
-        expect(lanAlternate.message).toContain("plain http");
+      // Plain http to a LAN address would carry the code and token in clear.
+      const lan = yield* a.links
+        .link({
+          url: "http://192.168.1.20:3773",
+          pairingCode: pairing.credential,
+          access: "auto",
+        })
+        .pipe(Effect.flip);
+      expect(lan.message).toContain("plain http");
+      const lanAlternate = yield* a.links
+        .link({
+          url: b.url,
+          alternateUrls: ["http://192.168.1.20:3773"],
+          pairingCode: pairing.credential,
+          access: "auto",
+        })
+        .pipe(Effect.flip);
+      expect(lanAlternate.message).toContain("plain http");
 
-        yield* Ref.set(b.descriptor, laptop);
-        const self = yield* a.links
-          .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
-          .pipe(Effect.flip);
-        expect(self.reason).toBe("self");
-        // Neither attempt spent the pairing code on a session.
-        expect(yield* linkedSessions(b)).toEqual([]);
-      }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+      yield* Ref.set(b.descriptor, laptop);
+      const self = yield* a.links
+        .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
+        .pipe(Effect.flip);
+      expect(self.reason).toBe("self");
+      // Neither attempt spent the pairing code on a session.
+      expect(yield* linkedSessions(b)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect(
@@ -781,6 +759,47 @@ it.live("linking an address with nothing listening says so, unlike one that is n
         `${notOni} answered, but not as an Onicode environment this version understands.`,
       );
       expect(yield* a.links.list).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("refuses linking, resolving, and marks version_mismatch when peer version differs", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+
+      // Linking fails when peer is older or newer, without burning the pairing code.
+      yield* Ref.set(b.descriptor, { ...box, serverVersion: "0.1.0", minClientVersion: "0.1.0" });
+      const olderErr = yield* a.links
+        .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
+        .pipe(Effect.flip);
+      expect(olderErr.reason).toBe("version_mismatch");
+      expect(olderErr.outdatedSide).toBe("peer");
+
+      yield* Ref.set(b.descriptor, { ...box, serverVersion: "99.0.0", minClientVersion: "99.0.0" });
+      const newerErr = yield* a.links
+        .link({ url: b.url, pairingCode: pairing.credential, access: "auto" })
+        .pipe(Effect.flip);
+      expect(newerErr.reason).toBe("version_mismatch");
+      expect(newerErr.outdatedSide).toBe("local");
+      expect(yield* linkedSessions(b)).toEqual([]);
+
+      // Link succeeds once versions match, then version drift marks list status and blocks resolve.
+      yield* Ref.set(b.descriptor, box);
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+
+      yield* Ref.set(b.descriptor, { ...box, serverVersion: "99.0.0", minClientVersion: "99.0.0" });
+      const listed = yield* a.links.list;
+      expect(listed[0]).toMatchObject({
+        environmentId: box.environmentId,
+        status: "version_mismatch",
+        peerVersion: "99.0.0",
+      });
+      const resolvedErr = yield* a.links.resolve(box.environmentId).pipe(Effect.flip);
+      expect(resolvedErr.reason).toBe("version_mismatch");
+      expect(resolvedErr.outdatedSide).toBe("local");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

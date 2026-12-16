@@ -188,21 +188,12 @@ function ProjectOverviewContent(props: {
     props.connectedTargets.find((entry) => entry.environmentId === member.environmentId),
   );
   const offline = memberTargets.some((target) => target === undefined);
-  const skillTargets = props.connectedTargets.filter(
-    (target) => target.serverConfig.environment.capabilities.skills === true,
-  );
-  // Older servers drop pin and archive, so their projects do not offer them.
+  const skillTargets = props.connectedTargets;
   // Offline members are checked when the write runs, so their reason can show.
-  const canOrganize =
-    allMembers.every(
-      (member, index) =>
-        memberTargets[index] === undefined || removableEnvironments.has(member.environmentId),
-    ) &&
-    memberTargets.every(
-      (target) =>
-        target === undefined ||
-        target.serverConfig.environment.capabilities.projectOrganization === true,
-    );
+  const canOrganize = allMembers.every(
+    (member, index) =>
+      memberTargets[index] === undefined || removableEnvironments.has(member.environmentId),
+  );
   // One machine at a time, stopping at the first failure, as web does.
   const organize = async (input: { readonly pinned?: boolean; readonly archived?: boolean }) => {
     setIsOrganizing(true);

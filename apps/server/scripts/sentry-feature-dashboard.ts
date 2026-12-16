@@ -145,6 +145,18 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
         "categorical_bar",
       ),
       widget("MCP sign-ins", FeatureMetrics.mcpSignIns, ["stage"], "bar"),
+      widget(
+        "Version sync handshake checks",
+        FeatureMetrics.versionSyncChecks,
+        ["surface", "outcome", "reason"],
+        "categorical_bar",
+      ),
+      widget(
+        "Version sync minimum policy updates",
+        FeatureMetrics.versionSyncMinSource,
+        ["source", "outcome"],
+        "categorical_bar",
+      ),
     ],
   },
   {
@@ -204,6 +216,11 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
         ["provider", "part"],
         "categorical_bar",
       ),
+    ],
+  },
+  {
+    title: `${DASHBOARD_TITLE}: Profile Sync`,
+    widgets: [
       widget(
         "Profile sync sessions",
         FeatureMetrics.profileSyncSessions,
@@ -251,9 +268,30 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
       ),
       widget("Profile sync coverage", FeatureMetrics.profileSyncCoverage, ["ns", "state"]),
       widget(
-        "Vault provider locked reads",
-        FeatureMetrics.vaultProviderLockedReads,
-        ["providerKind", "outcome"],
+        "Profile sync drift repaired",
+        FeatureMetrics.profileSyncDriftRepaired,
+        ["ns", "action"],
+        "categorical_bar",
+      ),
+      widget(
+        "Profile sync grant refresh guard",
+        FeatureMetrics.profileSyncGrantRefreshGuard,
+        ["action"],
+        "bar",
+      ),
+      widget("Profile sync convergence latency", FeatureMetrics.profileSyncConvergenceMs, [
+        "transport",
+      ]),
+      widget(
+        "Profile sync session lifecycle",
+        FeatureMetrics.profileSyncSessionFallback,
+        ["reason"],
+        "categorical_bar",
+      ),
+      widget(
+        "Profile sync member execution trust",
+        FeatureMetrics.profileSyncMemberExecTrust,
+        ["action", "namespace"],
         "categorical_bar",
       ),
     ],
@@ -261,6 +299,12 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
   {
     title: `${DASHBOARD_TITLE}: Providers, Browser & Storage`,
     widgets: [
+      widget(
+        "Vault legacy references cleared",
+        FeatureMetrics.vaultLegacyReferencesCleared,
+        ["surface"],
+        "bar",
+      ),
       widget(
         "Vault broker lifecycle",
         FeatureMetrics.vaultBrokerLifecycle,
@@ -359,6 +403,11 @@ export const DASHBOARD_GROUPS: ReadonlyArray<DashboardGroupSpec> = [
         ["outcome"],
         "bar",
       ),
+    ],
+  },
+  {
+    title: `${DASHBOARD_TITLE}: Usage & Storage`,
+    widgets: [
       widget(
         "Usage cache SQLite migrations",
         FeatureMetrics.usageCacheMigration,

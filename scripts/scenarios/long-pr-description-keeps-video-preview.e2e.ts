@@ -6,10 +6,17 @@ import {
 } from "@onicode/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { ONICODE_HOME } from "../e2e.config.ts";
-import { environmentId, makeState, runPromise, test, WEB } from "./onicode.ts";
+import {
+  environmentId,
+  makeState,
+  runPromise,
+  ScenarioHttpClientLayer,
+  test,
+  WEB,
+} from "./onicode.ts";
 
 test(
   "A long pull request description keeps the video after an indented example",
@@ -35,7 +42,7 @@ test(
           Effect.flatMap(HttpClientResponse.schemaBodyJson(ProjectSnapshot)),
         );
         return projects.find((candidate) => candidate.workspaceRoot === workspace)!;
-      }).pipe(Effect.provide(FetchHttpClient.layer)),
+      }).pipe(Effect.provide(ScenarioHttpClientLayer)),
     );
     const video = `${origin}/release-demo.webm`;
     // A one-frame WebM keeps the player mounted without an external media host.

@@ -4,6 +4,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
+  type IssueTrackerAccountId,
+  type IssueTrackerKind,
   type McpServerConfig,
   type McpServerOAuth,
   type McpServerProjectOverride,
@@ -13,7 +15,6 @@ import {
   type ProfileSyncError,
   type ServerSettings,
   type ServerSettingsPatch,
-  isSecretReference,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -22,6 +23,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import type * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import {
+  decodeIssueTrackerCredential,
+  encodeIssueTrackerCredential,
+  issueTrackerSecretName,
+} from "../issue/IssueTrackerHostLive.ts";
 import {
   EAS_DEVICE_HOST_SECRET_FIELDS,
   FARM_DEVICE_HOST_SECRET_FIELDS,
@@ -44,6 +50,7 @@ import {
   tryBase64ToBytes,
   type EncryptedCredentialEnvelope,
 } from "./ProfileCrypto.ts";
+import { issueTrackerAccountKey } from "./ProfileProjector.ts";
 
 export const CREDENTIAL_NAMESPACE = "credential";
 export const PROFILE_CREDENTIAL_SYNC_KEY = "credential-sync";
@@ -224,7 +231,7 @@ function applyFreshJoinFieldValue(
   | { readonly status: "settled" }
   | { readonly status: "updated"; readonly next: Record<string, unknown> } {
   if (serverHost === null) {
-    if (isSecretReference(existingObj[field]) || existingObj[field] === incomingValue) {
+    if (existingObj[field] === incomingValue) {
       return { status: "settled" };
     }
     return { status: "updated", next: { ...existingObj, [field]: incomingValue } };
@@ -232,11 +239,10 @@ function applyFreshJoinFieldValue(
   const existingMap =
     existingObj[field] !== null &&
     typeof existingObj[field] === "object" &&
-    !Array.isArray(existingObj[field]) &&
-    !isSecretReference(existingObj[field])
+    !Array.isArray(existingObj[field])
       ? { ...(existingObj[field] as Record<string, unknown>) }
       : {};
-  if (isSecretReference(existingMap[serverHost]) || existingMap[serverHost] === incomingValue) {
+  if (existingMap[serverHost] === incomingValue) {
     return { status: "settled" };
   }
   existingMap[serverHost] = incomingValue;
@@ -246,13 +252,49 @@ function applyFreshJoinFieldValue(
 // Exclude installation_id so each synced machine retains its own distinct device identity.
 const ANTIGRAVITY_SYNC_TOKEN_FILES = ["acp_token.json", "antigravity-oauth-token"] as const;
 
+/**
+ * Source-control fields backed by single-use rotating OAuth refresh tokens (`ghr_`).
+ * Kept in `SOURCE_CONTROL_HOST_SECRET_FIELDS` for local at-rest encryption, but strictly excluded
+ * from cross-machine Profile Sync to prevent refresh-token reuse revocation storms.
+ */
+const PROFILE_SYNC_EXCLUDED_SC_SECRET_FIELDS: ReadonlySet<string> = new Set(["signIns"]);
+
+/**
+ * Provider auth store keys backed by single-use rotating OAuth refresh tokens (`refresh_token_reused`).
+ * Excluded from multi-master sync and tombstoned if previously replicated.
+ */
+const PROFILE_SYNC_EXCLUDED_PROVIDER_AUTH_KEYS: ReadonlySet<string> = new Set([
+  "codex-chatgpt",
+  "codex-chatgpt-registration",
+]);
+
 const PROVIDER_CREDENTIAL_STORE_DRIVERS: ReadonlyArray<{
   readonly driver: string;
   readonly storeKeys: ReadonlyArray<string>;
-}> = [
-  { driver: "codex", storeKeys: ["codex-chatgpt", "codex-chatgpt-registration"] },
-  { driver: "cursor", storeKeys: ["cursor"] },
-];
+}> = [{ driver: "cursor", storeKeys: ["cursor"] }];
+
+export interface McpOAuthSyncMeta {
+  readonly refresherMemberId: string;
+  readonly epoch: number;
+  readonly updatedAtMs: number;
+}
+
+export function isExcludedRotatingCredentialPayload(payload: SyncedCredentialPayload): boolean {
+  if (
+    payload.kind === "provider-auth-store" &&
+    PROFILE_SYNC_EXCLUDED_PROVIDER_AUTH_KEYS.has(payload.driverKey)
+  ) {
+    return true;
+  }
+  if (
+    payload.kind === "settings-secret" &&
+    payload.slot?.kind === "source-control" &&
+    PROFILE_SYNC_EXCLUDED_SC_SECRET_FIELDS.has(payload.slot.field)
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export type SettingsSecretSlotMeta =
   | {
@@ -320,6 +362,10 @@ export type SyncedCredentialPayload =
       readonly url: string;
       readonly destination: string;
       readonly tokenJson: string;
+      /** Single-refresher owner member ID that arms proactive `refreshAhead`. */
+      readonly refresherMemberId?: string;
+      /** Monotonic fencing epoch bumped on refresher takeover; receivers reject lower epochs. */
+      readonly epoch?: number;
       readonly originUpdatedAtMs?: number;
       readonly originMemberId?: string;
     }
@@ -338,6 +384,18 @@ export type SyncedCredentialPayload =
       readonly instanceId: string;
       readonly destination: string;
       readonly files: Readonly<Record<string, string>>;
+      /** SHA-256 digest of refresh token(s) inside `files`, so access-token refreshes do not ping-pong. */
+      readonly refreshTokenDigest?: string;
+      readonly originUpdatedAtMs?: number;
+      readonly originMemberId?: string;
+    }
+  | {
+      readonly kind: "issue-tracker-credential";
+      readonly tracker: string;
+      readonly accountId: string | null;
+      readonly token: string;
+      readonly fields: Readonly<Record<string, string>>;
+      readonly destination: string;
       readonly originUpdatedAtMs?: number;
       readonly originMemberId?: string;
     }
@@ -402,6 +460,92 @@ function relayS3DestinationFingerprint(relayTarget: RelayS3TargetInfo | null | u
   return `s3:${endpoint}:${bucket}:${prefix}`;
 }
 
+export function issueTrackerDestinationFingerprint(
+  tracker: string,
+  accountId: string | null,
+  fields: Readonly<Record<string, string>>,
+): string {
+  const normalizedTracker = tracker.trim();
+  if (normalizedTracker.length === 0) return "";
+  const normalizedFields: Record<string, string> = {};
+  for (const key of Object.keys(fields).sort()) {
+    const raw = fields[key];
+    if (typeof raw !== "string") continue;
+    const isUrlField =
+      key.toLowerCase().includes("url") ||
+      key.toLowerCase().includes("host") ||
+      key.toLowerCase().includes("endpoint");
+    normalizedFields[key] = isUrlField ? normalizeUrlDestination(raw) : raw.trim();
+  }
+  return `issue-tracker:${sha256Hex(
+    canonicalizeJson({
+      tracker: normalizedTracker,
+      accountId: accountId ?? null,
+      fields: normalizedFields,
+    }),
+  )}`;
+}
+
+function collectRefreshTokensFromJson(
+  value: unknown,
+  prefix: string,
+  out: Array<readonly [string, string]>,
+  depth = 0,
+): void {
+  if (depth > 4 || value === null || typeof value !== "object" || Array.isArray(value)) return;
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    const path = prefix.length > 0 ? `${prefix}.${key}` : key;
+    if (
+      typeof entry === "string" &&
+      entry.trim().length > 0 &&
+      (key === "refresh_token" || key === "refreshToken")
+    ) {
+      out.push([path, entry.trim()]);
+    } else if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
+      collectRefreshTokensFromJson(entry, path, out, depth + 1);
+    }
+  }
+}
+
+/**
+ * Extracts a stable SHA-256 digest of any OAuth refresh token(s) contained in Antigravity's
+ * file-backed token JSON so hourly access-token refreshes do not churn the sync ledger.
+ * Returns `null` when token files are opaque/non-JSON or contain no refresh token field.
+ */
+export function extractAntigravityRefreshTokenDigest(
+  files: Readonly<Record<string, string>>,
+): string | null {
+  const refreshTokens: Array<readonly [string, string]> = [];
+  const opaqueFileHashes: Array<readonly [string, string]> = [];
+  for (const fileName of ANTIGRAVITY_SYNC_TOKEN_FILES) {
+    const contentB64 = files[fileName];
+    if (typeof contentB64 !== "string" || contentB64.length === 0) continue;
+    const bytes = tryBase64ToBytes(contentB64);
+    if (bytes === null) continue;
+    let parsed: unknown;
+    let isJson = false;
+    try {
+      parsed = JSON.parse(new TextDecoder().decode(bytes));
+      isJson = true;
+    } catch {
+      isJson = false;
+    }
+    const beforeCount = refreshTokens.length;
+    if (isJson) {
+      collectRefreshTokensFromJson(parsed, fileName, refreshTokens);
+    }
+    // Include raw hash for any co-located opaque/non-RT file so updates or additions to
+    // `antigravity-oauth-token` still replicate even when `acp_token.json` has an unchanged RT.
+    if (refreshTokens.length === beforeCount) {
+      opaqueFileHashes.push([fileName, sha256Hex(contentB64)]);
+    }
+  }
+  if (refreshTokens.length === 0) return null;
+  refreshTokens.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  opaqueFileHashes.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return sha256Hex(canonicalizeJson({ refreshTokens, opaqueFileHashes }));
+}
+
 function providerDestinationFingerprint(instance: ProviderInstanceConfig | undefined): string {
   if (instance === undefined) return "";
   const parts: Array<string> = [`driver:${instance.driver}`];
@@ -418,11 +562,8 @@ function providerDestinationFingerprint(instance: ProviderInstanceConfig | undef
   const envDest = (instance.environment ?? [])
     .flatMap((entry) => {
       if (!isProviderEnvDestinationVariable(entry.name)) return [];
-      if (typeof entry.value === "string" && entry.value.trim().length > 0) {
+      if (entry.value.trim().length > 0) {
         return [`${entry.name.toUpperCase()}=${normalizeUrlDestination(entry.value)}`];
-      }
-      if (isSecretReference(entry.value)) {
-        return [`${entry.name.toUpperCase()}=ref:${canonicalizeJson(entry.value)}`];
       }
       return [];
     })
@@ -489,7 +630,6 @@ function settingsSecretSlotMap(
       for (const field of allowedSecretFields) {
         if (!(field in config)) continue;
         const val = config[field];
-        if (isSecretReference(val)) continue;
         for (const [serverHost] of readSecretFieldValues(val)) {
           const slot: Extract<SettingsSecretSlotMeta, { readonly kind: "provider-config" }> = {
             kind: "provider-config",
@@ -516,7 +656,8 @@ function settingsSecretSlotMap(
   for (const [hostKind, fields] of Object.entries(settings.sourceControlHosts)) {
     const secretFields = SOURCE_CONTROL_HOST_SECRET_FIELDS.get(hostKind) ?? [];
     for (const field of secretFields) {
-      if (!(field in fields) || isSecretReference(fields[field])) continue;
+      if (PROFILE_SYNC_EXCLUDED_SC_SECRET_FIELDS.has(field)) continue;
+      if (!(field in fields)) continue;
       for (const [serverHost] of readSecretFieldValues(fields[field])) {
         const name = sourceControlHostSecretName({ kind: hostKind, field, serverHost });
         map.set(name, {
@@ -652,6 +793,10 @@ export function credentialOwningClassBTargets(
     case "provider-auth-store":
     case "provider-auth-files":
       return [`provider-exec/${payload.instanceId}`];
+    case "issue-tracker-credential":
+      return [
+        `issue-tracker-account/${issueTrackerAccountKey(payload.tracker, payload.accountId)}`,
+      ];
     case "relay-s3-creds":
       return ["relay/s3"];
     case "settings-secret": {
@@ -707,6 +852,7 @@ function validateSettingsSecretSlot(
       return (
         isSafeRecordKey(slot.hostKind) &&
         isSafeRecordKey(slot.field) &&
+        !PROFILE_SYNC_EXCLUDED_SC_SECRET_FIELDS.has(slot.field) &&
         allowedFields !== undefined &&
         allowedFields.includes(slot.field) &&
         (slot.serverHost === undefined || isSafeRecordKey(slot.serverHost)) &&
@@ -766,6 +912,10 @@ export function credentialOverrideKeys(payload: SyncedCredentialPayload): Readon
     case "provider-auth-store":
     case "provider-auth-files":
       return [`provider/${payload.instanceId}`, `provider-exec/${payload.instanceId}`];
+    case "issue-tracker-credential":
+      return [
+        `issue-tracker-account/${issueTrackerAccountKey(payload.tracker, payload.accountId)}`,
+      ];
     case "relay-s3-creds":
       return ["relay/s3"];
     case "settings-secret": {
@@ -981,6 +1131,12 @@ export const extractLocalSyncableCredentials = Effect.fn(
   readonly relayS3Target?: RelayS3TargetInfo | null;
   readonly machineOverrideKeys?: ReadonlySet<string>;
   readonly originMemberId?: string;
+  readonly defaultMcpOAuthRefresherMemberId?: string;
+  readonly mcpOAuthMetaBySecretKey?: ReadonlyMap<string, McpOAuthSyncMeta>;
+  readonly issueTrackerAccounts?: ReadonlyArray<{
+    readonly tracker: IssueTrackerKind;
+    readonly accountId: IssueTrackerAccountId | null;
+  }>;
 }) {
   const items: Array<ExtractedCredentialItem> = [];
   const seenKeys = new Set<string>();
@@ -1084,7 +1240,7 @@ export const extractLocalSyncableCredentials = Effect.fn(
     if (transport.type === "stdio") {
       const dest = mcpDestinationFingerprint(config, "env");
       for (const variable of transport.env) {
-        if (!variable.sensitive || variable.secret !== undefined) continue;
+        if (!variable.sensitive) continue;
         const credKey = `mcp-secret/${b64url(serverName)}/env/${b64url(variable.name)}`;
         let value = !variable.valueRedacted && variable.value.length > 0 ? variable.value : null;
         if (value === null) {
@@ -1109,7 +1265,7 @@ export const extractLocalSyncableCredentials = Effect.fn(
     } else if (transport.type === "http") {
       const headerDest = mcpDestinationFingerprint(config, "header");
       for (const variable of transport.headers) {
-        if (!variable.sensitive || variable.secret !== undefined) continue;
+        if (!variable.sensitive) continue;
         const credKey = `mcp-secret/${b64url(serverName)}/header/${b64url(variable.name)}`;
         let value = !variable.valueRedacted && variable.value.length > 0 ? variable.value : null;
         if (value === null) {
@@ -1135,11 +1291,7 @@ export const extractLocalSyncableCredentials = Effect.fn(
       }
       const oauthDest = mcpDestinationFingerprint(config, "oauth");
       const clientSecret = transport.oauth?.clientSecret;
-      if (
-        clientSecret !== undefined &&
-        clientSecret.sensitive &&
-        clientSecret.secret === undefined
-      ) {
+      if (clientSecret !== undefined && clientSecret.sensitive) {
         const credKey = `mcp-secret/${b64url(serverName)}/oauth/clientSecret`;
         let value =
           !clientSecret.valueRedacted && clientSecret.value.length > 0 ? clientSecret.value : null;
@@ -1174,12 +1326,20 @@ export const extractLocalSyncableCredentials = Effect.fn(
         unreadableKeys.add(oauthCredKey);
       } else if (tokenRes.kind === "ok" && tokenRes.value.length > 0) {
         const mtime = secretFileMtimeMs(input.secretStore, oauthKey);
+        const existingMeta = input.mcpOAuthMetaBySecretKey?.get(oauthKey);
+        const refresherMemberId =
+          existingMeta?.refresherMemberId ??
+          input.defaultMcpOAuthRefresherMemberId ??
+          input.originMemberId;
+        const epoch = existingMeta?.epoch ?? 1;
         pushItem(oauthCredKey, {
           kind: "mcp-oauth",
           serverName,
           url: transport.url,
           destination: oauthDest,
           tokenJson: tokenRes.value,
+          ...(refresherMemberId !== undefined ? { refresherMemberId } : {}),
+          epoch,
           originUpdatedAtMs: mtime ?? nowMs,
         });
       }
@@ -1192,12 +1352,14 @@ export const extractLocalSyncableCredentials = Effect.fn(
     if (instance.driver === "antigravity" && input.stateDir !== undefined) {
       const read = readAntigravityTokenFiles(input.stateDir, instanceId);
       if (read !== null) {
+        const refreshTokenDigest = extractAntigravityRefreshTokenDigest(read.files);
         pushItem(`provider-auth-files/antigravity/${b64url(instanceId)}`, {
           kind: "provider-auth-files",
           driver: "antigravity",
           instanceId,
           destination: providerDest,
           files: read.files,
+          ...(refreshTokenDigest !== null ? { refreshTokenDigest } : {}),
           originUpdatedAtMs: read.maxMtimeMs > 0 ? read.maxMtimeMs : nowMs,
         });
       }
@@ -1227,7 +1389,35 @@ export const extractLocalSyncableCredentials = Effect.fn(
     }
   }
 
-  // 4. BYO S3 Relay credentials (bound to endpoint + bucket + prefix)
+  // 4. Standalone issue tracker account tokens (bound strictly to tracker + accountId + non-secret fields)
+  if (input.issueTrackerAccounts !== undefined && input.issueTrackerAccounts.length > 0) {
+    for (const acct of input.issueTrackerAccounts) {
+      const secretName = issueTrackerSecretName(acct.tracker, acct.accountId);
+      const accountKey = issueTrackerAccountKey(acct.tracker, acct.accountId);
+      const credKey = `issue-tracker/${b64url(accountKey)}`;
+      const rawRes = yield* readSecretBytes(secretName);
+      if (rawRes.kind === "error") {
+        unreadableKeys.add(credKey);
+        continue;
+      }
+      if (rawRes.kind !== "ok" || rawRes.value.byteLength === 0) continue;
+      const decoded = decodeIssueTrackerCredential(rawRes.value);
+      if (decoded.token.trim().length === 0) continue;
+      const dest = issueTrackerDestinationFingerprint(acct.tracker, acct.accountId, decoded.fields);
+      const mtime = secretFileMtimeMs(input.secretStore, secretName);
+      pushItem(credKey, {
+        kind: "issue-tracker-credential",
+        tracker: acct.tracker,
+        accountId: acct.accountId,
+        token: decoded.token,
+        fields: decoded.fields,
+        destination: dest,
+        originUpdatedAtMs: mtime ?? nowMs,
+      });
+    }
+  }
+
+  // 5. BYO S3 Relay credentials (bound to endpoint + bucket + prefix)
   const s3Dest = relayS3DestinationFingerprint(input.relayS3Target);
   if (
     s3Dest.length > 0 &&
@@ -1386,12 +1576,22 @@ export function parseSyncedCredentialPayload(
           typeof record.destination === "string" &&
           typeof record.tokenJson === "string"
         ) {
+          const refresherMemberId =
+            typeof record.refresherMemberId === "string" && record.refresherMemberId.length > 0
+              ? record.refresherMemberId
+              : undefined;
+          const epoch =
+            typeof record.epoch === "number" && Number.isInteger(record.epoch) && record.epoch >= 0
+              ? record.epoch
+              : undefined;
           return {
             kind: "mcp-oauth",
             serverName: record.serverName,
             url: record.url,
             destination: record.destination,
             tokenJson: record.tokenJson,
+            ...(refresherMemberId !== undefined ? { refresherMemberId } : {}),
+            ...(epoch !== undefined ? { epoch } : {}),
             ...provenance,
           };
         }
@@ -1428,6 +1628,38 @@ export function parseSyncedCredentialPayload(
             instanceId: record.instanceId,
             destination: record.destination,
             files: record.files as Readonly<Record<string, string>>,
+            ...(typeof record.refreshTokenDigest === "string" &&
+            record.refreshTokenDigest.length > 0
+              ? { refreshTokenDigest: record.refreshTokenDigest }
+              : {}),
+            ...provenance,
+          };
+        }
+        return null;
+      case "issue-tracker-credential":
+        if (
+          typeof record.tracker === "string" &&
+          record.tracker.length > 0 &&
+          (record.accountId === null || typeof record.accountId === "string") &&
+          typeof record.token === "string" &&
+          typeof record.destination === "string" &&
+          record.fields !== null &&
+          typeof record.fields === "object" &&
+          !Array.isArray(record.fields)
+        ) {
+          const cleanFields: Record<string, string> = {};
+          for (const [k, v] of Object.entries(record.fields as Record<string, unknown>)) {
+            if (isSafeRecordKey(k) && typeof v === "string") {
+              cleanFields[k] = v;
+            }
+          }
+          return {
+            kind: "issue-tracker-credential",
+            tracker: record.tracker,
+            accountId: record.accountId,
+            token: record.token,
+            fields: cleanFields,
+            destination: record.destination,
             ...provenance,
           };
         }
@@ -1472,7 +1704,7 @@ function updateMcpVariableSecretValue(
   if (variableKind === "env" && transport.type === "stdio") {
     let changed = false;
     const nextEnv: Array<McpServerVariable> = transport.env.map((variable) => {
-      if (!variable.sensitive || variable.name !== variableName || variable.secret !== undefined) {
+      if (!variable.sensitive || variable.name !== variableName) {
         return variable;
       }
       if (variable.value === value && !variable.valueRedacted) {
@@ -1488,7 +1720,7 @@ function updateMcpVariableSecretValue(
   if (variableKind === "header" && transport.type === "http") {
     let changed = false;
     const nextHeaders: Array<McpServerVariable> = transport.headers.map((variable) => {
-      if (!variable.sensitive || variable.name !== variableName || variable.secret !== undefined) {
+      if (!variable.sensitive || variable.name !== variableName) {
         return variable;
       }
       if (variable.value === value && !variable.valueRedacted) {
@@ -1506,9 +1738,6 @@ function updateMcpVariableSecretValue(
   }
   if (variableKind === "oauth" && transport.type === "http" && transport.oauth !== undefined) {
     const existing = transport.oauth.clientSecret;
-    if (existing !== undefined && existing.secret !== undefined) {
-      return { next: serverConfig, changed: false };
-    }
     if (
       existing !== undefined &&
       existing.value === value &&
@@ -1586,11 +1815,29 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
     readonly relayS3Target?: RelayS3TargetInfo | null;
     readonly pendingClassBTargets?: ReadonlySet<string>;
     readonly machineOverrideKeys?: ReadonlySet<string>;
+    readonly mcpOAuthMetaBySecretKey?: ReadonlyMap<string, McpOAuthSyncMeta>;
+    readonly onMcpOAuthMetaUpdate?: (
+      secretKey: string,
+      meta: McpOAuthSyncMeta,
+    ) => Effect.Effect<boolean | void>;
+    readonly onMcpOAuthEpochRejected?: (secretKey: string) => Effect.Effect<void>;
     readonly onRelayS3Creds?: (creds: {
       readonly accessKeyId: string;
       readonly secretAccessKey: string;
       readonly sessionToken?: string;
     }) => Effect.Effect<void>;
+    readonly approvedIssueTrackerAccounts?: ReadonlyMap<
+      string,
+      {
+        readonly tracker: string;
+        readonly accountId: string | null;
+        readonly fields: Readonly<Record<string, string>>;
+      }
+    >;
+    readonly onEnsureIssueTrackerAccount?: (input: {
+      readonly tracker: IssueTrackerKind;
+      readonly accountId: IssueTrackerAccountId;
+    }) => Effect.Effect<void, ProfileSyncError>;
   }) {
     let appliedCount = 0;
     const settledIndexes = new Set<number>();
@@ -1660,39 +1907,77 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
             break;
           }
           const secretKey = mcpClientOAuthSecretName(cred.serverName, server.transport.url);
+          const localMeta = input.mcpOAuthMetaBySecretKey?.get(secretKey);
+          const hasIncomingEpoch = cred.epoch !== undefined;
+          const incomingEpoch = cred.epoch ?? 0;
+          const localEpoch = localMeta?.epoch ?? 0;
+          // Only enforce monotonic epoch fencing when the incoming payload carries an explicit epoch;
+          // 0.40.0 peers omit `epoch` and fall back to freshness checks so their sign-ins still replicate.
+          if (hasIncomingEpoch && incomingEpoch < localEpoch) {
+            if (input.onMcpOAuthEpochRejected !== undefined) {
+              yield* input.onMcpOAuthEpochRejected(secretKey).pipe(Effect.ignore);
+            }
+            settledIndexes.add(index);
+            break;
+          }
+          const resolvedRefresher = cred.refresherMemberId ?? cred.originMemberId;
+          const nowMs = yield* Clock.currentTimeMillis;
+          const recordMeta = () =>
+            resolvedRefresher !== undefined &&
+            hasIncomingEpoch &&
+            input.onMcpOAuthMetaUpdate !== undefined
+              ? input
+                  .onMcpOAuthMetaUpdate(secretKey, {
+                    refresherMemberId: resolvedRefresher,
+                    epoch: Math.max(incomingEpoch, localEpoch),
+                    updatedAtMs: cred.originUpdatedAtMs ?? nowMs,
+                  })
+                  .pipe(Effect.map((saved) => saved !== false))
+              : Effect.succeed(true);
           const existing = yield* input.secretStore.get(secretKey).pipe(
             Effect.map(Option.getOrNull),
             Effect.orElseSucceed(() => null),
           );
           const nextBytes = UTF8_ENCODER.encode(cred.tokenJson);
-          // Avoid clobbering an existing local rotating OAuth grant unless the incoming value is strictly newer.
+          // Only bypass freshness checks when an established local epoch fence is superseded by a
+          // strictly higher failover epoch; when local metadata is absent (first sync after upgrade)
+          // or incoming omits epoch (0.40.0 peer), preserve isIncomingOAuthNewer protection.
+          const establishedHigherEpoch =
+            localMeta !== undefined && hasIncomingEpoch && incomingEpoch > localEpoch;
           if (existing !== null && existing.byteLength > 0) {
             if (
               existing.byteLength === nextBytes.byteLength &&
               Buffer.compare(existing, nextBytes) === 0
             ) {
-              settledIndexes.add(index);
+              const metaSaved = yield* recordMeta();
+              if (metaSaved) {
+                settledIndexes.add(index);
+              }
               break;
             }
-            const localMtime = secretFileMtimeMs(input.secretStore, secretKey);
-            const nowMs = yield* Clock.currentTimeMillis;
-            if (
-              !isIncomingOAuthNewer({
-                existingBytes: existing,
-                incomingBytes: nextBytes,
-                originUpdatedAtMs: cred.originUpdatedAtMs,
-                localMtimeMs: localMtime,
-                nowMs,
-              })
-            ) {
-              settledIndexes.add(index);
-              break;
+            if (!establishedHigherEpoch) {
+              const localMtime = secretFileMtimeMs(input.secretStore, secretKey);
+              if (
+                !isIncomingOAuthNewer({
+                  existingBytes: existing,
+                  incomingBytes: nextBytes,
+                  originUpdatedAtMs: cred.originUpdatedAtMs,
+                  localMtimeMs: localMtime,
+                  nowMs,
+                })
+              ) {
+                settledIndexes.add(index);
+                break;
+              }
             }
           }
           const writeRes = yield* Effect.result(input.secretStore.set(secretKey, nextBytes));
           if (writeRes._tag === "Success") {
+            const metaSaved = yield* recordMeta();
             appliedCount += 1;
-            settledIndexes.add(index);
+            if (metaSaved) {
+              settledIndexes.add(index);
+            }
           }
           break;
         }
@@ -1758,6 +2043,12 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
           const localDest = providerDestinationFingerprint(instance);
           if (!destinationMatchesStrict(cred.destination, localDest)) break;
           const existingFiles = readAntigravityTokenFiles(input.stateDir, cred.instanceId);
+          const localRtDigest =
+            existingFiles !== null
+              ? extractAntigravityRefreshTokenDigest(existingFiles.files)
+              : null;
+          const incomingRtDigest =
+            cred.refreshTokenDigest ?? extractAntigravityRefreshTokenDigest(cred.files);
           // Evaluate freshness per file so a partial write failure on file 2 retries file 2
           // instead of being masked by file 1's newer local mtime.
           const filesToWrite: Record<string, string> = {};
@@ -1784,6 +2075,20 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
               ) {
                 continue;
               }
+              // When both sides already hold the exact same refresh token, avoid overwriting a
+              // locally valid token file unless the incoming file proves a strictly newer expiry.
+              if (
+                localRtDigest !== null &&
+                incomingRtDigest !== null &&
+                localRtDigest === incomingRtDigest
+              ) {
+                const existingExp =
+                  existingBytes !== null ? extractOAuthExpiryMs(existingBytes) : null;
+                const incomingExp = extractOAuthExpiryMs(incomingBytes);
+                if (!(incomingExp !== null && existingExp !== null && incomingExp > existingExp)) {
+                  continue;
+                }
+              }
             }
             filesToWrite[fileName] = contentB64;
           }
@@ -1808,6 +2113,49 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
             if (writeRes.success) {
               appliedCount += 1;
             }
+            settledIndexes.add(index);
+          }
+          break;
+        }
+        case "issue-tracker-credential": {
+          if (input.secretStore === undefined) break;
+          const accountKey = issueTrackerAccountKey(cred.tracker, cred.accountId);
+          const approvedMeta = input.approvedIssueTrackerAccounts?.get(accountKey);
+          if (approvedMeta === undefined) break;
+          const localDest = issueTrackerDestinationFingerprint(
+            approvedMeta.tracker,
+            approvedMeta.accountId,
+            approvedMeta.fields,
+          );
+          if (!destinationMatchesStrict(cred.destination, localDest)) break;
+          const tracker = approvedMeta.tracker as IssueTrackerKind;
+          const accountId =
+            approvedMeta.accountId !== null
+              ? (approvedMeta.accountId as IssueTrackerAccountId)
+              : null;
+          if (accountId !== null && input.onEnsureIssueTrackerAccount !== undefined) {
+            const ensureRes = yield* Effect.result(
+              input.onEnsureIssueTrackerAccount({ tracker, accountId }),
+            );
+            if (ensureRes._tag === "Failure") break;
+          }
+          const secretName = issueTrackerSecretName(tracker, accountId);
+          const encodedBytes = encodeIssueTrackerCredential({
+            token: cred.token,
+            fields: approvedMeta.fields,
+          });
+          const existingRes = yield* Effect.result(input.secretStore.get(secretName));
+          if (existingRes._tag === "Failure") break;
+          if (
+            Option.isSome(existingRes.success) &&
+            Buffer.compare(Buffer.from(existingRes.success.value), Buffer.from(encodedBytes)) === 0
+          ) {
+            settledIndexes.add(index);
+            break;
+          }
+          const writeRes = yield* Effect.result(input.secretStore.set(secretName, encodedBytes));
+          if (writeRes._tag === "Success") {
+            appliedCount += 1;
             settledIndexes.add(index);
           }
           break;
@@ -1926,9 +2274,7 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
                 ? { ...(instance.config as Record<string, unknown>) }
                 : {};
             if (slot.serverHost === undefined) {
-              if (isSecretReference(cfg[slot.field])) {
-                settledIndexes.add(incoming.index);
-              } else if (cfg[slot.field] === incoming.value) {
+              if (cfg[slot.field] === incoming.value) {
                 settledIndexes.add(incoming.index);
               } else {
                 cfg[slot.field] = incoming.value;
@@ -1941,13 +2287,10 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
               const existingMap =
                 cfg[slot.field] !== null &&
                 typeof cfg[slot.field] === "object" &&
-                !Array.isArray(cfg[slot.field]) &&
-                !isSecretReference(cfg[slot.field])
+                !Array.isArray(cfg[slot.field])
                   ? { ...(cfg[slot.field] as Record<string, unknown>) }
                   : {};
-              if (isSecretReference(existingMap[slot.serverHost])) {
-                settledIndexes.add(incoming.index);
-              } else if (existingMap[slot.serverHost] === incoming.value) {
+              if (existingMap[slot.serverHost] === incoming.value) {
                 settledIndexes.add(incoming.index);
               } else {
                 existingMap[slot.serverHost] = incoming.value;
@@ -1962,10 +2305,7 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
             if (secretName !== `voice-cloud-${slot.provider}`) continue;
             const localDest = `voice:${slot.provider}`;
             if (!destinationMatchesStrict(incoming.destination, localDest)) continue;
-            if (
-              isSecretReference(nextCloudSpeech[slot.provider]) ||
-              nextCloudSpeech[slot.provider] === incoming.value
-            ) {
+            if (nextCloudSpeech[slot.provider] === incoming.value) {
               settledIndexes.add(incoming.index);
             } else {
               nextCloudSpeech[slot.provider] = incoming.value;
@@ -1978,6 +2318,7 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
             if (
               !isSafeRecordKey(slot.hostKind) ||
               !isSafeRecordKey(slot.field) ||
+              PROFILE_SYNC_EXCLUDED_SC_SECRET_FIELDS.has(slot.field) ||
               allowedFields === undefined ||
               !allowedFields.includes(slot.field) ||
               (slot.serverHost !== undefined && !isSafeRecordKey(slot.serverHost)) ||
@@ -1990,16 +2331,14 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
             ) {
               continue;
             }
-            const existingHost = nextSourceControl[slot.hostKind];
-            if (existingHost === undefined) continue;
+            // Fresh receivers may not yet have `sourceControlHosts[hostKind]` when a host only
+            // carries static PATs with no custom shared/exec fields; scaffold `{}` so synced PATs apply.
+            const existingHost = nextSourceControl[slot.hostKind] ?? {};
             const localDest = `source-control:${slot.hostKind}:${slot.field}:${slot.serverHost ?? ""}`;
             if (!destinationMatchesStrict(incoming.destination, localDest)) continue;
             const existingHostConfig = { ...existingHost };
             if (slot.serverHost === undefined) {
-              if (
-                isSecretReference(existingHostConfig[slot.field]) ||
-                existingHostConfig[slot.field] === incoming.value
-              ) {
+              if (existingHostConfig[slot.field] === incoming.value) {
                 settledIndexes.add(incoming.index);
               } else {
                 existingHostConfig[slot.field] = incoming.value;
@@ -2012,14 +2351,10 @@ export const materializeSyncedCredentials = Effect.fn("ProfileSync.materializeSy
               const existingMap =
                 existingHostConfig[slot.field] !== null &&
                 typeof existingHostConfig[slot.field] === "object" &&
-                !Array.isArray(existingHostConfig[slot.field]) &&
-                !isSecretReference(existingHostConfig[slot.field])
+                !Array.isArray(existingHostConfig[slot.field])
                   ? { ...(existingHostConfig[slot.field] as Record<string, unknown>) }
                   : {};
-              if (
-                isSecretReference(existingMap[slot.serverHost]) ||
-                existingMap[slot.serverHost] === incoming.value
-              ) {
+              if (existingMap[slot.serverHost] === incoming.value) {
                 settledIndexes.add(incoming.index);
               } else {
                 existingMap[slot.serverHost] = incoming.value;

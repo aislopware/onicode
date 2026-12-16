@@ -142,6 +142,24 @@ describe("agentWorkingDirectories", () => {
       "/work/repo-b",
     ]);
   });
+
+  it("reads cd ~ as the home folder, and cd ~\\folder only in a Windows workspace", () => {
+    expect(directories("cd ~ && cd ~\\ignored")).toEqual(["/home/user"]);
+    expect(
+      agentWorkingDirectories(
+        [
+          {
+            sourceThreadId: "t",
+            sourceItemId: "a",
+            item: { type: "command_execution", input: "cd ~; cd ~\\repo" },
+          },
+          { sourceThreadId: "t", sourceItemId: "b", item: { type: "agent_message" } },
+        ],
+        { sourceThreadId: "t", sourceItemId: "b" },
+        "C:\\Users\\me\\project",
+      ),
+    ).toEqual(["C:\\Users\\me\\repo", "C:\\Users\\me"]);
+  });
 });
 
 // regression: #56754 a path the agent cited inside a worktree its delegate wrote

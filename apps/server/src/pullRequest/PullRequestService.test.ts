@@ -18,6 +18,7 @@ import type {
   OrchestrationProjectShell,
   PullRequestReviewCapabilities,
   PullRequestReviewerCapabilities,
+  PullRequestUnavailableError,
 } from "@onicode/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts/settings";
 import { ProjectId, PullRequestOperationError } from "@onicode/contracts";
@@ -29,6 +30,7 @@ import * as TestSourceControlHost from "@onicode/source-control-testing/TestSour
 import * as ProcessRunner from "../processRunner.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import {
+  fakeDiscovery,
   fakePullRequestProvider,
   fakeSourceControlProvider,
 } from "@onicode/source-control-testing/fakeSourceControlDriver";
@@ -799,23 +801,43 @@ it.effect("reads a checkout's own change request by the host its repository iden
       sourceControlRegistrations: [
         {
           kind: SourceControlProviderKind.make("forgejo"),
-          provider: fakeSourceControlProvider("forgejo"),
-          discovery: {
-            type: "managed-cli",
-            kind: SourceControlProviderKind.make("forgejo"),
-            label: "Forgejo",
-            installHint: "Configure Forgejo.",
-            probe: () => Effect.die("unused"),
-            refineUnknownRemote: ({ context }) =>
-              Effect.succeed({
-                ...context.provider,
-                kind: SourceControlProviderKind.make("forgejo"),
-                name: "Forgejo",
-                baseUrl: "http://forge.example:3000",
-              }),
-          },
+          provider: fakeSourceControlProvider("forgejo", {
+            resolveRemoteWebHost: ({ cwd, context, resolveContext }) =>
+              context.remoteUrl.startsWith("ssh://")
+                ? resolveContext({
+                    cwd,
+                    context: {
+                      ...context,
+                      provider: {
+                        kind: SourceControlProviderKind.make("unknown"),
+                        name: "",
+                        baseUrl: "",
+                      },
+                    },
+                  }).pipe(
+                    Effect.map((resolved) =>
+                      resolved === null || resolved.provider.kind === "unknown"
+                        ? null
+                        : new URL(resolved.provider.baseUrl).host,
+                    ),
+                  )
+                : Effect.succeed(null),
+          }),
+          discovery: fakeDiscovery("forgejo"),
         },
       ],
+      resolveHandle: ({ context }) =>
+        Effect.succeed({
+          context: {
+            ...context!,
+            provider: {
+              kind: SourceControlProviderKind.make("forgejo"),
+              name: "Forgejo",
+              baseUrl: "http://forge.example:3000",
+            },
+          },
+          provider: undefined as never,
+        }),
     });
     // An issue names the host of the checkout's identity, not the server it was refined to.
     for (const host of [undefined, "ssh.forge.example", "forge.example:3000"]) {
@@ -1596,54 +1618,69 @@ it.effect("routes Azure reads and writes through the requested organization's ch
 
 // regression: #17167 refresh linked PRs without a checkout
 
-it.effect("retries a replacement list read that joins a canceled lookup", () =>
-  Effect.gen(function* () {
-    const started = yield* Deferred.make<void>();
-    const stopping = yield* Deferred.make<void>();
-    const finishShutdown = yield* Deferred.make<void>();
-    let hostCalls = 0;
-    const lookup = Effect.gen(function* () {
-      if (++hostCalls !== 1) return;
-      yield* Deferred.succeed(started, undefined);
-      return yield* Effect.never.pipe(
-        Effect.onInterrupt(() =>
-          Deferred.succeed(stopping, undefined).pipe(
-            Effect.andThen(Deferred.await(finishShutdown)),
-          ),
-        ),
-      );
-    });
-    const service = yield* makeService({
-      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          listChangeRequests: () =>
-            lookup.pipe(
-              Effect.as({
-                items: [changeRequest(1, "2026-07-02T00:00:00Z")],
-                truncated: false,
-                continues: false,
-              }),
+it.effect.each(["list", "listStats"] as const)(
+  "retries a replacement %s read that joins a canceled lookup",
+  (operation) =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const stopping = yield* Deferred.make<void>();
+      const finishShutdown = yield* Deferred.make<void>();
+      let hostCalls = 0;
+      const lookup = Effect.gen(function* () {
+        if (++hostCalls !== 1) return;
+        yield* Deferred.succeed(started, undefined);
+        return yield* Effect.never.pipe(
+          Effect.onInterrupt(() =>
+            Deferred.succeed(stopping, undefined).pipe(
+              Effect.andThen(Deferred.await(finishShutdown)),
             ),
-        }),
-      ],
-    });
-    const read = service
-      .list({ state: "open" })
-      .pipe(Effect.map((result) => result.entries.map((entry) => entry.number)));
-    const original = yield* Effect.forkScoped(read);
-    yield* Deferred.await(started);
-    const cancellation = yield* Effect.forkScoped(Fiber.interrupt(original));
-    yield* Deferred.await(stopping);
-    const replacement = yield* Effect.forkScoped(read, { startImmediately: true });
-    yield* Deferred.succeed(finishShutdown, undefined);
-    yield* Fiber.join(cancellation);
-    const canceled = yield* Fiber.await(original);
-    assert.isTrue(Exit.isFailure(canceled));
-    if (Exit.isFailure(canceled)) assert.isTrue(Cause.hasInterruptsOnly(canceled.cause));
-    assert.deepStrictEqual(yield* Fiber.join(replacement), [1]);
-    assert.strictEqual(hostCalls, 2);
-  }),
+          ),
+        );
+      });
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            listChangeRequests: () =>
+              lookup.pipe(
+                Effect.as({
+                  items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+                  truncated: false,
+                  continues: false,
+                }),
+              ),
+            listChangeRequestStats: () =>
+              lookup.pipe(
+                Effect.as([{ repository: "acme/web", number: 1, additions: 3, deletions: 1 }]),
+              ),
+          }),
+        ],
+      });
+      const read =
+        operation === "list"
+          ? service
+              .list({ state: "open" })
+              .pipe(Effect.map((result) => result.entries.map((entry) => entry.number)))
+          : service
+              .listStats({
+                refs: [{ projectId: "p1" as ProjectId, repository: "acme/web", number: 1 }],
+              })
+              .pipe(Effect.map((result) => result.stats.map((entry) => entry.number)));
+      const original = yield* Effect.forkScoped(read);
+      yield* Deferred.await(started);
+      const cancellation = yield* Effect.forkScoped(Fiber.interrupt(original));
+      yield* Deferred.await(stopping);
+      const replacement = yield* Effect.forkScoped(read, { startImmediately: true });
+      yield* Deferred.succeed(finishShutdown, undefined);
+      yield* Fiber.join(cancellation);
+      const canceled = yield* Fiber.await(original);
+      assert.isTrue(Exit.isFailure(canceled));
+      if (Exit.isFailure(canceled)) assert.isTrue(Cause.hasInterruptsOnly(canceled.cause));
+      assert.deepStrictEqual(yield* Fiber.join(replacement), [1]);
+      assert.strictEqual(hostCalls, 2);
+    }),
 );
 
 it.effect("a listing narrowed to some projects is its own cache entry", () =>
@@ -2106,11 +2143,15 @@ it.effect("keeps routed reads separate when the GitHub account changes", () =>
           }),
         ],
       });
-      const readOperation = (input: Parameters<typeof service.diff>[0]) =>
-        // oxlint-disable-next-line effecttsgo/unnecessary-effect-gen -- the generator unifies the per-operation union of Effect types, which Effect.asVoid cannot infer through.
-        Effect.gen(function* () {
-          yield* service[operation](input);
-        });
+      const readOperation = (
+        input: Parameters<typeof service.diff>[0],
+      ): Effect.Effect<void, PullRequestOperationError | PullRequestUnavailableError> =>
+        Effect.asVoid(
+          service[operation](input) as Effect.Effect<
+            unknown,
+            PullRequestOperationError | PullRequestUnavailableError
+          >,
+        );
       const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
       yield* readOperation({ ...reference, expectedAccountId: "101" });
       failing = true;
@@ -2181,11 +2222,15 @@ it.effect("isolates routed caches for two credentials belonging to the same acco
           }),
         ],
       });
-      const readOperation = (input: Parameters<typeof service.diff>[0]) =>
-        // oxlint-disable-next-line effecttsgo/unnecessary-effect-gen -- the generator unifies the per-operation union of Effect types, which Effect.asVoid cannot infer through.
-        Effect.gen(function* () {
-          yield* service[operation](input);
-        });
+      const readOperation = (
+        input: Parameters<typeof service.diff>[0],
+      ): Effect.Effect<void, PullRequestOperationError | PullRequestUnavailableError> =>
+        Effect.asVoid(
+          service[operation](input) as Effect.Effect<
+            unknown,
+            PullRequestOperationError | PullRequestUnavailableError
+          >,
+        );
       const reference = {
         projectId: "p1" as ProjectId,
         repository: "acme/web",

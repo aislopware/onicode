@@ -20,7 +20,6 @@ import * as Schedule from "effect/Schedule";
 import type * as Schema from "effect/Schema";
 
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
-import { refusesBeforePosition } from "../peer/PeerForwarding.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -161,38 +160,22 @@ export const make = Effect.gen(function* () {
     const isReply = (item: OrchestratorMcpThreadReadResult["items"][number]) =>
       item.type === "assistant_message" && item.runId === turn.turnId;
     const page = { threadId: turn.threadId, view: "messages", limit: 100 };
-    const readPage = (args: Record<string, unknown>) =>
-      ask(environment, "oni_thread_read", OrchestratorMcpThreadReadResult, args);
     let beforePosition = Number.MAX_SAFE_INTEGER;
-    // Peers older than beforePosition refuse it or ignore it; either way they read from the start.
-    let read = yield* readPage({ ...page, beforePosition }).pipe(
-      Effect.catchIf(refusesBeforePosition, () => readPage(page)),
-      refused(environment, "oni_thread_read"),
-    );
+    let read = yield* call(environment, "oni_thread_read", OrchestratorMcpThreadReadResult, {
+      ...page,
+      beforePosition,
+    });
     let last = read.items.findLast(isReply);
-    let earlier = read.earlierPosition;
-    if (earlier !== undefined) {
-      while (last === undefined && earlier !== null) {
-        if (earlier >= beforePosition) return yield* stalled(environment, turn.threadId);
-        beforePosition = earlier;
-        read = yield* call(environment, "oni_thread_read", OrchestratorMcpThreadReadResult, {
-          ...page,
-          beforePosition,
-        });
-        last = read.items.findLast(isReply);
-        earlier = read.earlierPosition ?? null;
-      }
-    } else {
-      let afterPosition = -1;
-      while (read.hasMore && read.nextPosition !== null) {
-        if (read.nextPosition <= afterPosition) return yield* stalled(environment, turn.threadId);
-        afterPosition = read.nextPosition;
-        read = yield* call(environment, "oni_thread_read", OrchestratorMcpThreadReadResult, {
-          ...page,
-          afterPosition,
-        });
-        last = read.items.findLast(isReply) ?? last;
-      }
+    let earlier = read.earlierPosition ?? null;
+    while (last === undefined && earlier !== null) {
+      if (earlier >= beforePosition) return yield* stalled(environment, turn.threadId);
+      beforePosition = earlier;
+      read = yield* call(environment, "oni_thread_read", OrchestratorMcpThreadReadResult, {
+        ...page,
+        beforePosition,
+      });
+      last = read.items.findLast(isReply);
+      earlier = read.earlierPosition ?? null;
     }
     if (last === undefined) return "";
     let text = last.text ?? "";

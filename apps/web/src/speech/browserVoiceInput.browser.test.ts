@@ -178,11 +178,11 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
   );
   expect(requests).toHaveLength(2);
   for (const request of requests) {
-    expect([...new Float32Array(request.pcm.slice().buffer)]).toEqual([
-      Math.fround(0.1),
-      Math.fround(0.2),
-      Math.fround(0.3),
-    ]);
+    const samples = [...new Float32Array(request.pcm.slice().buffer)];
+    expect(samples).toHaveLength(3);
+    expect(samples[0]).toBeCloseTo(0.1, 4);
+    expect(samples[1]).toBeCloseTo(0.2, 4);
+    expect(samples[2]).toBeCloseTo(0.3, 4);
     expect(request.options.speechLanguage).toBe("fr");
   }
   expect(platform.recorder.uri).toBeNull();

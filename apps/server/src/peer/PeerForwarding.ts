@@ -1,6 +1,5 @@
 import {
   type EnvironmentId,
-  type ExecutionEnvironmentCapabilities,
   OrchestratorMcpFailure,
   type OrchestratorMcpEnvironmentLinksResult,
   OrchestratorMcpThreadInterruptInput,
@@ -100,45 +99,6 @@ const linkStorageFailure = (error: PeerLinkError) =>
 export const remoteTarget = (scope: Scope, environmentId: EnvironmentId | undefined) =>
   environmentId === scope.environmentId ? undefined : environmentId;
 
-// Older peers reject arguments newer than they are during parameter validation.
-const refusesArgument = (toolName: string, argument: string) => {
-  const refusal = new RegExp(
-    `^Invalid parameters for tool '${toolName}': Unknown arguments? (?:"[^"]+", )*"${argument}"(?:, "[^"]+")*\\. Accepted arguments: `,
-  );
-  return (failure: { readonly code: string; readonly message: string }) =>
-    failure.code === "invalid_request" && refusal.test(failure.message);
-};
-export const refusesBeforePosition = refusesArgument("oni_thread_read", "beforePosition");
-const refusesGenerateTitle = refusesArgument("oni_thread_launch", "generateTitle");
-const refusesCancelQueued = refusesArgument("oni_thread_interrupt", "cancelQueued");
-const refusesAcknowledge = refusesArgument("oni_thread_read", "acknowledge");
-const refusesToolOverrides = refusesArgument("oni_thread_import", "toolOverrides");
-
-const peerTooOld = new OrchestratorMcpFailure({
-  code: "peer_too_old",
-  message:
-    "The linked environment runs an older Onicode that marks a child's result delivered on every read. Update Onicode there to read it without acknowledging.",
-});
-
-const toolNotFound =
-  (toolName: string) => (failure: { readonly code: string; readonly message: string }) =>
-    failure.code === "invalid_request" && failure.message === `Tool '${toolName}' not found`;
-
-const PEER_TOOL_CAPABILITY: Readonly<
-  Record<string, { readonly key: keyof ExecutionEnvironmentCapabilities; readonly message: string }>
-> = {
-  oni_instructions_peer: {
-    key: "linkInstructionsWrite",
-    message:
-      "The linked environment runs an older Onicode that cannot receive instruction proposals from another environment. Update Onicode there and try again.",
-  },
-  oni_plugin_peer: {
-    key: "linkPluginManage",
-    message:
-      "The linked environment runs an older Onicode that cannot install, update, or uninstall plugins from another environment. Update Onicode there and try again.",
-  },
-};
-
 const isDiscardStagingCleanup = (toolName: string, params: unknown) =>
   toolName === "oni_plugin_peer" &&
   typeof params === "object" &&
@@ -146,135 +106,17 @@ const isDiscardStagingCleanup = (toolName: string, params: unknown) =>
   "action" in params &&
   params.action === "discard_staging";
 
-const mapMissingPeerTool = <A>(
-  toolName: string,
-  effect: Effect.Effect<A, OrchestratorMcpFailure>,
-): Effect.Effect<A, OrchestratorMcpFailure> => {
-  const required = PEER_TOOL_CAPABILITY[toolName];
-  return required === undefined
-    ? effect
-    : effect.pipe(
-        Effect.catchIf(toolNotFound(toolName), () =>
-          Effect.fail(
-            new OrchestratorMcpFailure({ code: "peer_too_old", message: required.message }),
-          ),
-        ),
-      );
-};
-
 /**
- * A read's `acknowledge` on a peer without it: `true` is what that peer always does, so the read
- * goes without it; `false` fails, since dropping it would turn the read into an acknowledging write.
+ * Caller-local `notifyOnCompletion` is handled on this server after forwarding,
+ * never sent to the remote peer.
  */
-export const readOrRetryWithoutAcknowledge = Effect.fn(
-  "PeerForwarding.readOrRetryWithoutAcknowledge",
-)(function* <A>(
-  read: (args: unknown) => Effect.Effect<A, OrchestratorMcpFailure>,
-  params: unknown,
-) {
-  if (typeof params !== "object" || params === null || !("acknowledge" in params)) {
-    return yield* read(params);
+export const stripLocalLaunchOptions = (params: unknown): unknown => {
+  if (typeof params !== "object" || params === null || !("notifyOnCompletion" in params)) {
+    return params;
   }
-  const { acknowledge, ...acknowledging } = params;
-  return yield* read(params).pipe(
-    Effect.catchIf(refusesAcknowledge, () =>
-      acknowledge === false ? Effect.fail(peerTooOld) : read(acknowledging),
-    ),
-  );
-});
-
-/**
- * A launch asking for a generated title, retried with its given title on a peer without the option.
- * Caller-local `notifyOnCompletion` is handled here after forwarding, never on the remote peer.
- */
-export const launchOrRetryWithoutGeneratedTitle = Effect.fn(
-  "PeerForwarding.launchOrRetryWithoutGeneratedTitle",
-)(function* <A>(
-  read: (args: unknown) => Effect.Effect<A, OrchestratorMcpFailure>,
-  params: unknown,
-) {
-  if (typeof params !== "object" || params === null) {
-    return yield* read(params);
-  }
-  const forwarded =
-    "notifyOnCompletion" in params
-      ? (({ notifyOnCompletion: _notifyOnCompletion, ...rest }) => rest)(params)
-      : params;
-  if (!("generateTitle" in forwarded)) {
-    return yield* read(forwarded);
-  }
-  const { generateTitle: _generateTitle, ...withGivenTitle } = forwarded;
-  return yield* read(forwarded).pipe(
-    Effect.catchIf(refusesGenerateTitle, () => read(withGivenTitle)),
-  );
-});
-
-/** A Stop that cancels the caller's queued messages, retried as a plain Stop on an older peer. */
-export const interruptOrRetryWithoutCancelQueued = Effect.fn(
-  "PeerForwarding.interruptOrRetryWithoutCancelQueued",
-)(function* <A>(
-  read: (args: unknown) => Effect.Effect<A, OrchestratorMcpFailure>,
-  params: unknown,
-) {
-  if (typeof params !== "object" || params === null || !("cancelQueued" in params)) {
-    return yield* read(params);
-  }
-  const { cancelQueued: _cancelQueued, ...holdingQueue } = params;
-  return yield* read(params).pipe(Effect.catchIf(refusesCancelQueued, () => read(holdingQueue)));
-});
-
-/** A moved thread's tool switches, dropped on a peer that cannot take them, as it always did. */
-export const importOrRetryWithoutToolOverrides = Effect.fn(
-  "PeerForwarding.importOrRetryWithoutToolOverrides",
-)(function* <A>(
-  read: (args: unknown) => Effect.Effect<A, OrchestratorMcpFailure>,
-  params: unknown,
-) {
-  if (typeof params !== "object" || params === null || !("toolOverrides" in params)) {
-    return yield* read(params);
-  }
-  const { toolOverrides: _toolOverrides, ...withoutSwitches } = params;
-  return yield* read(params).pipe(
-    Effect.catchIf(refusesToolOverrides, () => read(withoutSwitches)),
-  );
-});
-
-/** A newest-page read, retried as the peer always served it when the peer refuses the cursor. */
-const readNewestOrRetry = Effect.fn("PeerForwarding.readNewestOrRetry")(function* <A>(
-  read: (args: unknown) => Effect.Effect<A, OrchestratorMcpFailure>,
-  newest: unknown,
-  params: unknown,
-) {
-  return yield* read(newest).pipe(Effect.catchIf(refusesBeforePosition, () => read(params)));
-});
-
-// Older peers page some cursorless reads forward; ask for the newest page, as a read here gets.
-// An item's text read has no page, so it goes as it is.
-export const newestPage = (toolName: string, params: unknown) => {
-  if (toolName !== "oni_thread_read") return undefined;
-  const input = params as OrchestratorMcpThreadReadInput;
-  return input.afterPosition === undefined &&
-    input.beforePosition === undefined &&
-    input.itemId === undefined
-    ? { ...input, beforePosition: Number.MAX_SAFE_INTEGER }
-    : undefined;
+  const { notifyOnCompletion: _notifyOnCompletion, ...forwarded } = params;
+  return forwarded;
 };
-
-// Older peers accept only afterPosition >= 0, and read from the start without one.
-const START_POSITION_REFUSAL =
-  /^Invalid parameters for tool 'oni_thread_read': [\s\S]*\["afterPosition"\]/;
-const refusesStartPosition = (failure: { readonly code: string; readonly message: string }) =>
-  failure.code === "invalid_request" && START_POSITION_REFUSAL.test(failure.message);
-
-/** A read from the start, retried as the peer always served it when the peer refuses -1. */
-const readFromStartOrRetry = Effect.fn("PeerForwarding.readFromStartOrRetry")(function* <A>(
-  read: (args: OrchestratorMcpThreadReadInput) => Effect.Effect<A, OrchestratorMcpFailure>,
-  params: OrchestratorMcpThreadReadInput,
-) {
-  if (params.afterPosition !== -1) return yield* read(params);
-  const { afterPosition: _fromStart, ...fromStart } = params;
-  return yield* read(params).pipe(Effect.catchIf(refusesStartPosition, () => read(fromStart)));
-});
 
 const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
@@ -363,7 +205,6 @@ const make = Effect.gen(function* () {
             threadId: caller.id,
             title: caller.title,
           };
-    const requiredCapability = PEER_TOOL_CAPABILITY[toolName];
     return yield* peers.call({
       environmentId,
       tool: toolName,
@@ -371,22 +212,17 @@ const make = Effect.gen(function* () {
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
-      ...(requiredCapability === undefined ? {} : { requiredCapability }),
       success: success as Schema.Decoder<A>,
     });
   });
 
   const readThread: PeerForwarding["Service"]["readThread"] = (scope, environmentId, input) =>
-    readOrRetryWithoutAcknowledge(
-      (args) =>
-        forward<OrchestratorMcpThreadReadResult>(
-          scope,
-          "oni_thread_read",
-          OrchestratorMcpThreadReadInput,
-          OrchestratorMcpThreadReadResult,
-          environmentId,
-          args,
-        ),
+    forward<OrchestratorMcpThreadReadResult>(
+      scope,
+      "oni_thread_read",
+      OrchestratorMcpThreadReadInput,
+      OrchestratorMcpThreadReadResult,
+      environmentId,
       input,
     );
 
@@ -395,16 +231,12 @@ const make = Effect.gen(function* () {
     environmentId,
     input,
   ) =>
-    interruptOrRetryWithoutCancelQueued(
-      (args) =>
-        forward<OrchestratorMcpThreadInterruptResult>(
-          scope,
-          "oni_thread_interrupt",
-          OrchestratorMcpThreadInterruptInput,
-          OrchestratorMcpThreadInterruptResult,
-          environmentId,
-          args,
-        ),
+    forward<OrchestratorMcpThreadInterruptResult>(
+      scope,
+      "oni_thread_interrupt",
+      OrchestratorMcpThreadInterruptInput,
+      OrchestratorMcpThreadInterruptResult,
+      environmentId,
       input,
     );
 
@@ -441,11 +273,6 @@ const make = Effect.gen(function* () {
       args: unknown,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
       forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
-    const forwardTool =
-      tool.name === "oni_thread_read"
-        ? (args: unknown) => readOrRetryWithoutAcknowledge(forwardOnce, args)
-        : forwardOnce;
-    const newest = newestPage(tool.name, params);
     const forwarded: Effect.Effect<
       Tool.Success<typeof tool>,
       OrchestratorMcpFailure
@@ -464,20 +291,12 @@ const make = Effect.gen(function* () {
             ),
           ),
         ) as Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure>)
-      : newest !== undefined
-        ? readNewestOrRetry(forwardTool, newest, params)
-        : tool.name === "oni_thread_read"
-          ? readFromStartOrRetry(forwardTool, params as OrchestratorMcpThreadReadInput)
-          : tool.name === "oni_thread_launch"
-            ? launchOrRetryWithoutGeneratedTitle(forwardTool, params)
-            : tool.name === "oni_thread_interrupt"
-              ? interruptOrRetryWithoutCancelQueued(forwardTool, params)
-              : tool.name === "oni_thread_import"
-                ? importOrRetryWithoutToolOverrides(forwardTool, params)
-                : forwardTool(params);
+      : tool.name === "oni_thread_launch"
+        ? forwardOnce(stripLocalLaunchOptions(params))
+        : forwardOnce(params);
     return isDiscardStagingCleanup(tool.name, params)
-      ? mapMissingPeerTool(tool.name, forwarded)
-      : Effect.andThen(requireEnabled, mapMissingPeerTool(tool.name, forwarded));
+      ? forwarded
+      : Effect.andThen(requireEnabled, forwarded);
   };
 
   /**

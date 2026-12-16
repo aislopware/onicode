@@ -1,6 +1,11 @@
+import { EnvironmentId, ProjectId, ProviderInstanceId } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createListedThreadGroupsCache, listedThreadGroups } from "./threadGroups.ts";
+import {
+  createListedThreadGroupsCache,
+  listedThreadGroups,
+  threadGroupPullRequestCount,
+} from "./threadGroups.ts";
 
 describe("listedThreadGroups", () => {
   it("excludes groups whose members are all settled unless an override marks a member active", () => {
@@ -31,5 +36,54 @@ describe("listedThreadGroups", () => {
     expect(first).toEqual([groupA, groupB]);
     expect(cached(threads, isSettled)).toBe(first);
     expect(cached(threads)).toEqual([groupB]);
+  });
+});
+
+describe("threadGroupPullRequestCount", () => {
+  it("counts each pull request once across forked members in the same group", () => {
+    const base = {
+      environmentId: EnvironmentId.make("env-1"),
+      projectId: ProjectId.make("p1"),
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-5-5",
+      },
+    };
+    const sharedPr = {
+      host: "github.com",
+      repository: "acme/app",
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+      source: "manual" as const,
+      linkedAt: "2026-06-03T09:00:00.000Z",
+      snapshot: null,
+      stack: null,
+    };
+    expect(
+      threadGroupPullRequestCount([
+        { ...base, pullRequests: [sharedPr] },
+        { ...base, pullRequests: [sharedPr] },
+        {
+          ...base,
+          pullRequests: [],
+          linkedPullRequest: {
+            projectId: ProjectId.make("p1"),
+            repository: "acme/app",
+            number: 42,
+            url: "https://github.com/acme/app/pull/42",
+          },
+        },
+        {
+          ...base,
+          pullRequests: [
+            {
+              ...sharedPr,
+              number: 43,
+              url: "https://github.com/acme/app/pull/43",
+            },
+          ],
+        },
+      ]),
+    ).toBe(2);
   });
 });

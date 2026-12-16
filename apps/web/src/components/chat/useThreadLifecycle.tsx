@@ -46,8 +46,8 @@ import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { canMarkLatestRunUnread } from "../threadActionMenu.logic";
 import { scopedThreadKey, scopeThreadRef } from "@onicode/client-runtime/environment";
-import { type SetStateAction, useRef, useState } from "react";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { type SetStateAction, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -68,12 +68,9 @@ import { composerDraftHasUserContent, useComposerDraftStore } from "../../compos
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
-import { useChildThreadInputs, readThreadShell, waitForThreadShell } from "../../state/entities";
-import { serverEnvironment } from "../../state/server";
-import { environmentShell } from "../../state/shell";
+import { useChildThreadInputs, readThreadShell } from "../../state/entities";
 import { ThreadStatusLine } from "./ThreadStatusLine";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -94,7 +91,6 @@ import { environmentThreadDetails } from "../../state/threads";
 import { type SideThreadOpenIntent, sideThreadKindOf } from "@onicode/client-runtime/side-thread";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
-const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
 
 function actionErrorMessage(error: unknown, m: M): string {
   return errorDisplayMessage(error, m) ?? chatActionErrorMessage(error, m);
@@ -206,7 +202,6 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const messages = useMessages();
   const navigate = useNavigate();
   const view = useOwnerWindow();
-  const router = useRouter();
   const { settleThread, pinThread, confirmAndUnpinThread, markThreadUnread } = useThreadActions();
   const returnToMainWindow = useReturnToMainWindow();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
@@ -493,7 +488,6 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     }
   };
   const handleStopBackgroundWorkStable = useStableCallback(handleStopBackgroundWork);
-  const openRelatedThreadGenerationRef = useRef(0);
   // A task delegated to a linked environment opens there; the default is this thread's own.
   // `intent` comes from the rows that open a subagent, and says the thread is one.
   const onOpenRelatedThread = async (
@@ -501,29 +495,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     threadEnvironmentId: EnvironmentId = environmentId,
     intent?: SideThreadOpenIntent,
   ) => {
-    const generation = ++openRelatedThreadGenerationRef.current;
     const threadRef = scopeThreadRef(threadEnvironmentId, threadId);
-    const isEnvironmentLive = () =>
-      appAtomRegistry.get(environmentShell.stateValueAtom(threadEnvironmentId)).status === "live";
-    // The shell can leave idle subagent children out, so absence is not deletion there: the
-    // route decides from the thread's own detail.
-    const shellOmitsChildren =
-      appAtomRegistry.get(serverEnvironment.configValueAtom(threadEnvironmentId))
-        ?.shellThreadFamilies === true;
-    // A just-launched child can reach this timeline before its shell syncs.
-    if (!shellOmitsChildren && isEnvironmentLive() && readThreadShell(threadRef) === null) {
-      const location = router.latestLocation;
-      await waitForThreadShell(threadRef, RELATED_THREAD_SHELL_WAIT_MS);
-      if (
-        generation !== openRelatedThreadGenerationRef.current ||
-        currentRouteThreadKeyRef.current !== routeThreadKey ||
-        router.latestLocation !== location
-      ) {
-        return;
-      }
-    }
+    // The shell leaves idle subagent children out, so absence is not deletion: the route decides
+    // from the thread's own detail, and only an explicitly deleted row is blocked here.
     const shell = readThreadShell(threadRef);
-    if (shell === null ? !shellOmitsChildren && isEnvironmentLive() : shell.deletedAt != null) {
+    if (shell !== null && shell.deletedAt != null) {
       toastManager.add({
         type: "info",
         title: messages(msg("This thread is no longer available")),

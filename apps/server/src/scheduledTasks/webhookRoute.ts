@@ -74,7 +74,10 @@ const makeHandler = Effect.fnUntraced(function* () {
 
     const headers: Record<string, string> = {};
     for (const [name, value] of Object.entries(request.headers)) {
-      if (typeof value === "string") headers[name.toLowerCase()] = value;
+      if (typeof value !== "string") continue;
+      const lower = name.toLowerCase();
+      if (lower === "cookie") continue;
+      headers[lower] = value;
     }
     const queryIndex = request.url.indexOf("?");
     const query = queryIndex === -1 ? "" : request.url.slice(queryIndex + 1);

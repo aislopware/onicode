@@ -153,13 +153,14 @@ function RemoteDesktopScreen({
   const retryEnvironment = useRetryEnvironment();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const connected = environment.presentation?.connection.phase === "connected";
-  const supported = config?.remoteDesktop === true;
   const session = useEnvironmentQuery(
     connected ? environmentSession.sessionStateAtom(environmentId) : null,
   );
   const canConnect = useAtomValue(remoteDesktopEnvironment.connect.permissionAtom(environmentId));
   const state = useEnvironmentQuery(
-    connected && supported ? remoteDesktopEnvironment.state({ environmentId, input: {} }) : null,
+    connected && config !== null
+      ? remoteDesktopEnvironment.state({ environmentId, input: {} })
+      : null,
   );
   const host = state.data?.host ?? null;
   const [selectedDisplayId, setSelectedDisplayId] = useState<string | null>(null);
@@ -358,14 +359,6 @@ function RemoteDesktopScreen({
     );
   } else if (config === null) {
     content = <Waiting message={gt`Connecting to ${{ label }}…`} />;
-  } else if (!supported) {
-    content = (
-      <EmptyState
-        variant="plain"
-        title={gt`Update Onicode on that machine`}
-        detail={gt`The version of Onicode on ${{ label }} cannot share its screen. Update it there to use remote desktop.`}
-      />
-    );
   } else if (!canConnect) {
     content =
       session.data === null && session.error === null ? (

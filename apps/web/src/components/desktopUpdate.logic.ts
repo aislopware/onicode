@@ -3,7 +3,9 @@ import type {
   DesktopUpdateActionResult,
   DesktopUpdateRequiredReason,
   DesktopUpdateState,
+  VersionMismatchDetails,
 } from "@onicode/contracts";
+import { compareSemverVersions } from "@onicode/shared/semver";
 import { mSource, msg } from "gt-react";
 
 import { type MessageResolver } from "../i18n/messages";
@@ -284,13 +286,80 @@ export function getDesktopUpdatePromptVersion(
   return version;
 }
 
-export type RequiredDesktopUpdateView = { readonly reason: DesktopUpdateRequiredReason } & (
+export interface ClientRequiredVersionMismatch {
+  readonly hostLabel: string;
+  readonly mismatch: VersionMismatchDetails;
+}
+
+export function resolveClientRequiredVersionMismatch(
+  environments: ReadonlyArray<{
+    readonly environmentId: string;
+    readonly label: string;
+    readonly entry: { readonly enabled: boolean };
+    readonly connection: {
+      readonly phase: string;
+      readonly versionMismatch?: VersionMismatchDetails;
+    };
+  }>,
+  primaryEnvironmentId: string | null,
+): ClientRequiredVersionMismatch | null {
+  const clientBlocked = environments.filter(
+    (
+      environment,
+    ): environment is (typeof environments)[number] & {
+      readonly connection: {
+        readonly phase: "unsupported";
+        readonly versionMismatch: VersionMismatchDetails;
+      };
+    } =>
+      environment.entry.enabled &&
+      environment.connection.phase === "unsupported" &&
+      environment.connection.versionMismatch !== undefined &&
+      (environment.connection.versionMismatch.outdatedSide === "client" ||
+        environment.connection.versionMismatch.outdatedSide === "both"),
+  );
+  if (clientBlocked.length === 0) return null;
+
+  // Primary environment version mismatch blocks the app immediately.
+  if (primaryEnvironmentId !== null) {
+    const primaryHit = clientBlocked.find(
+      (environment) => environment.environmentId === primaryEnvironmentId,
+    );
+    if (primaryHit !== undefined) {
+      return { hostLabel: primaryHit.label, mismatch: primaryHit.connection.versionMismatch };
+    }
+  }
+
+  // If every enabled environment is blocked (none usable), force the client update —
+  // prioritizing a minimum-version enforcement policy when present.
+  const hasUsableEnvironment = environments.some(
+    (environment) => environment.entry.enabled && environment.connection.phase !== "unsupported",
+  );
+  if (!hasUsableEnvironment) {
+    const minVersionHit = clientBlocked.find(
+      (environment) => environment.connection.versionMismatch.reason === "client_below_min_version",
+    );
+    const chosen = minVersionHit ?? clientBlocked[0]!;
+    return { hostLabel: chosen.label, mismatch: chosen.connection.versionMismatch };
+  }
+  return null;
+}
+
+export type RequiredDesktopUpdateView = {
+  readonly reason: DesktopUpdateRequiredReason;
+  readonly hostLabel?: string;
+  readonly mismatch?: VersionMismatchDetails;
+} & (
   | {
       readonly phase: "downloading";
       readonly version: string | null;
       readonly percent: number | null;
     }
   | { readonly phase: "ready"; readonly version: string | null }
+  | {
+      readonly phase: "manual";
+      readonly version: string | null;
+    }
   | {
       readonly phase: "failed";
       readonly version: string | null;
@@ -301,27 +370,96 @@ export type RequiredDesktopUpdateView = { readonly reason: DesktopUpdateRequired
 /** What the blocking dialog shows for a required update, or null when none is required. */
 export function getRequiredDesktopUpdateView(
   state: DesktopUpdateState | null,
+  clientMismatch: ClientRequiredVersionMismatch | null = null,
 ): RequiredDesktopUpdateView | null {
-  if (!state || state.required !== true) return null;
-  const reason = state.requiredReason ?? "unsupported";
-  const version = getDesktopUpdateDownloadedVersion(state);
+  if (state?.required === true) {
+    const reason = state.requiredReason ?? "unsupported";
+    const version = getDesktopUpdateDownloadedVersion(state);
+    const action = resolveDesktopUpdateButtonAction(state);
+    if (action === "install") {
+      return state.errorContext === "install" || state.notAppliedVersion === version
+        ? { reason, phase: "failed", version, retry: "install" }
+        : { reason, phase: "ready", version };
+    }
+    if (state.status === "downloading") {
+      return { reason, phase: "downloading", version, percent: state.downloadPercent };
+    }
+    // A found update starts downloading on its own, and a check leads to one.
+    if (
+      state.status === "checking" ||
+      (state.status === "available" && state.errorContext === null)
+    ) {
+      return { reason, phase: "downloading", version, percent: null };
+    }
+    return {
+      reason,
+      phase: "failed",
+      version,
+      retry: action === "download" ? "download" : "check",
+    };
+  }
+
+  if (clientMismatch === null) return null;
+  const { hostLabel, mismatch } = clientMismatch;
+  const targetVersion = mismatch.minClientVersion ?? mismatch.serverVersion;
+  if (!state || !state.enabled || state.status === "disabled" || state.status === "manual") {
+    return {
+      reason: "version-mismatch",
+      phase: "manual",
+      version: targetVersion,
+      hostLabel,
+      mismatch,
+    };
+  }
+  const downloadedVersion = getDesktopUpdateDownloadedVersion(state);
+  const downloadedSatisfiesTarget =
+    downloadedVersion !== null &&
+    (targetVersion === null || compareSemverVersions(downloadedVersion, targetVersion) >= 0);
+  const version = downloadedSatisfiesTarget ? downloadedVersion : targetVersion;
   const action = resolveDesktopUpdateButtonAction(state);
-  if (action === "install") {
+  if (action === "install" && downloadedSatisfiesTarget) {
     return state.errorContext === "install" || state.notAppliedVersion === version
-      ? { reason, phase: "failed", version, retry: "install" }
-      : { reason, phase: "ready", version };
+      ? {
+          reason: "version-mismatch",
+          phase: "failed",
+          version,
+          retry: "install",
+          hostLabel,
+          mismatch,
+        }
+      : { reason: "version-mismatch", phase: "ready", version, hostLabel, mismatch };
   }
   if (state.status === "downloading") {
-    return { reason, phase: "downloading", version, percent: state.downloadPercent };
+    return {
+      reason: "version-mismatch",
+      phase: "downloading",
+      version,
+      percent: state.downloadPercent,
+      hostLabel,
+      mismatch,
+    };
   }
-  // A found update starts downloading on its own, and a check leads to one.
   if (
     state.status === "checking" ||
     (state.status === "available" && state.errorContext === null)
   ) {
-    return { reason, phase: "downloading", version, percent: null };
+    return {
+      reason: "version-mismatch",
+      phase: "downloading",
+      version,
+      percent: null,
+      hostLabel,
+      mismatch,
+    };
   }
-  return { reason, phase: "failed", version, retry: action === "download" ? "download" : "check" };
+  return {
+    reason: "version-mismatch",
+    phase: "failed",
+    version,
+    retry: action === "download" ? "download" : "check",
+    hostLabel,
+    mismatch,
+  };
 }
 
 export function getDesktopUpdateActionError(

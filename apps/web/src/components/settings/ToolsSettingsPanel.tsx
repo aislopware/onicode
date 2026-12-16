@@ -28,7 +28,6 @@ import {
   environmentAtomList,
   environmentIdsKey,
 } from "@onicode/client-runtime/state/environment-atom-list";
-import { writeAgentMcpServerOff } from "@onicode/client-runtime/state/server";
 import { isAgentMcpServerOff, isOniMcpServer } from "@onicode/shared/agentTools";
 import { useNavigate } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
@@ -42,11 +41,7 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
 import { useEnvironment, useEnvironments } from "../../state/environments";
 import { useManagedPolicy } from "../../state/managedPolicy";
-import {
-  offersProfileSync,
-  profileSyncStatusesAtom,
-  repoBindingsListAtom,
-} from "../../state/profileSync";
+import { profileSyncStatusesAtom, repoBindingsListAtom } from "../../state/profileSync";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -260,9 +255,9 @@ function ToolsSections({
   const canManage = useAtomValue(
     serverEnvironment.mcpGatewaySignInStart.permissionAtom(environmentId),
   );
-  const capabilities = useEnvironment(environmentId)?.serverConfig?.environment.capabilities;
-  // Reading the file needs the same permission, and a server that answers it.
-  const showsRepositoryServers = canManage && capabilities?.repositoryMcpServers === true;
+  const hasServerConfig = useEnvironment(environmentId)?.serverConfig != null;
+  // Reading the file needs the same permission, and a connected server config.
+  const showsRepositoryServers = canManage && hasServerConfig;
   const projectScoped = scope.kind === "project" || scope.kind === "checkout";
   const failures =
     useAtomValue(mcpFailuresByEnvironmentAtom)
@@ -352,12 +347,7 @@ function ToolsSections({
     const result = await updateSettings({
       environmentId,
       input: {
-        patch: mcpSignInDismissalPatch({
-          server,
-          dismissed: false,
-          currentDismissed: settings?.dismissedMcpSignIns ?? [],
-          supportsAtomicChanges: capabilities?.mcpSignInDismissalChanges === true,
-        }),
+        patch: mcpSignInDismissalPatch({ server, dismissed: false }),
       },
     }).finally(() =>
       setRestoringDismissals((current) => {
@@ -506,7 +496,6 @@ function ToolsSections({
             disabledAgentMcpServersLockedReason === undefined
           }
           switchLockedReason={disabledAgentMcpServersLockedReason}
-          supportsAtomicChanges={capabilities?.disabledAgentMcpServerChanges === true}
           canAdd={canEdit}
           addLockedReason={addLockedReason}
           editDisabledReason={editDisabledReason}
@@ -1257,7 +1246,6 @@ function AgentMcpServerRows({
   projectOverrides,
   canSwitch,
   switchLockedReason,
-  supportsAtomicChanges,
   canAdd,
   addLockedReason,
   editDisabledReason,
@@ -1270,7 +1258,6 @@ function AgentMcpServerRows({
   readonly projectOverrides: ServerSettings["projectSettingsOverrides"];
   readonly canSwitch: boolean;
   readonly switchLockedReason: string | undefined;
-  readonly supportsAtomicChanges: boolean;
   readonly canAdd: boolean;
   readonly addLockedReason: string | undefined;
   readonly editDisabledReason: string | undefined;
@@ -1283,10 +1270,6 @@ function AgentMcpServerRows({
   );
   const [agentFilter, setAgentFilter] = useState<string>("all");
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
-  const perServerUpdates = useAtomValue(
-    serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.environment.capabilities.agentMcpServerUpdates === true,
-  );
   const isOff = (name: string) =>
     isAgentMcpServerOff(
       {
@@ -1305,20 +1288,10 @@ function AgentMcpServerRows({
         aria-label={gt`Turn ${{ server: name }} back on for agents in Onicode`}
         disabled={!canSwitch}
         onClick={() => {
-          if (perServerUpdates) {
-            void updateSettings({
-              environmentId,
-              input: { patch: { setAgentMcpServerOff: { name, off: false } } },
-            });
-            return;
-          }
-          void writeAgentMcpServerOff(
+          void updateSettings({
             environmentId,
-            serversOff,
-            { server: name, off: false },
-            (patch) => updateSettings({ environmentId, input: { patch } }),
-            { supportsAtomicChanges },
-          );
+            input: { patch: { setAgentMcpServerOff: { name, off: false } } },
+          });
         }}
       >
         <T context="lets agents load an MCP server again">Turn on</T>
@@ -1600,7 +1573,7 @@ function RepositoryMcpServerRows({
   const m = useMessages();
   const { environments: allEnvironments } = useEnvironments();
   const syncEnvs = allEnvironments.filter(
-    (entry) => entry.connection.phase === "connected" && offersProfileSync(entry.serverConfig),
+    (entry) => entry.connection.phase === "connected" && entry.serverConfig !== null,
   );
   const syncKey = environmentIdsKey(syncEnvs.map((entry) => entry.environmentId));
   const syncStatuses = useAtomValue(profileSyncStatusesAtom(syncKey));

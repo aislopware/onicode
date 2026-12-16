@@ -14,12 +14,7 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
-import {
-  mintProfilePipeWebSocketUrl,
-  offersProfilePipe,
-  offersProfileSync,
-  profileSyncEnvironment,
-} from "./profileSync";
+import { mintProfilePipeWebSocketUrl, profileSyncEnvironment } from "./profileSync";
 import { environmentSession, readEnvironmentScope } from "./session";
 
 const OFFER_ROUTE_TTL_MS = 120_000;
@@ -194,7 +189,7 @@ const syncTransportNodesAtom = Atom.make((get): ReadonlyArray<ConnectedSyncNode>
 
   for (const [environmentId, presentation] of presentations.entries()) {
     if (presentation.connection.phase !== "connected") continue;
-    if (!offersProfileSync(presentation.serverConfig)) continue;
+    if (presentation.serverConfig === null) continue;
     const statusResult = get(profileSyncEnvironment.status({ environmentId, input: {} }));
     if (!AsyncResult.isSuccess(statusResult)) continue;
     const { profileId, memberId } = statusResult.value;
@@ -235,7 +230,7 @@ const syncTransportNodesAtom = Atom.make((get): ReadonlyArray<ConnectedSyncNode>
       isPrimaryLocal: !localDisabled && environmentId === primaryId,
       isSshTunnel,
       loopbackHttpUrl: isLoopbackHttpUrl(httpBaseUrl) ? httpBaseUrl : null,
-      offersPipe: offersProfilePipe(presentation.serverConfig),
+      offersPipe: true,
       feedSeq: statusResult.value.feedSeq ?? null,
       generation,
       isRefreshing: AsyncResult.isWaiting(statusResult) || AsyncResult.isWaiting(membersResult),
@@ -598,7 +593,7 @@ export function startProfileSyncTransportCoordinator(): () => void {
           const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
           for (const [envId, presentation] of presentations.entries()) {
             if (presentation.connection.phase !== "connected") continue;
-            if (!offersProfileSync(presentation.serverConfig)) continue;
+            if (presentation.serverConfig === null) continue;
             const statusResult = appAtomRegistry.get(
               profileSyncEnvironment.status({ environmentId: envId, input: {} }),
             );
@@ -661,7 +656,7 @@ export function startProfileSyncTransportCoordinator(): () => void {
       const seen = new Set<EnvironmentId>();
       for (const [environmentId, presentation] of presentations.entries()) {
         if (presentation.connection.phase !== "connected") continue;
-        if (!offersProfileSync(presentation.serverConfig)) continue;
+        if (presentation.serverConfig === null) continue;
         seen.add(environmentId);
         const settingsRef = presentation.serverConfig?.settings;
         if (

@@ -1,9 +1,11 @@
+import type { VersionMismatchDetails } from "@onicode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   isStoreUpdateSnoozed,
   parseMinimumSupportedVersion,
   parseStoreBuildFeed,
+  resolveMobileClientRequiredVersionMismatch,
   resolveStoreUpdateOffer,
   type StoreFeed,
 } from "./store-update.logic";
@@ -86,5 +88,77 @@ describe("store update feeds", () => {
     expect(isStoreUpdateSnoozed(snooze, "0.5.0", 1_000)).toBe(false);
     expect(isStoreUpdateSnoozed(snooze, "0.5.1", 999)).toBe(false);
     expect(isStoreUpdateSnoozed(null, "0.5.0", 0)).toBe(false);
+  });
+
+  it("triggers server-enforced mobile force updates on minClientVersion or all-blocked environments", () => {
+    const minMismatch: VersionMismatchDetails = {
+      reason: "client_below_min_version",
+      outdatedSide: "client",
+      action: "update_client",
+      serverVersion: "0.42.0",
+      clientVersion: "0.39.0",
+      minClientVersion: "0.40.0",
+      guidance: "Update Onicode to 0.42.0 or later.",
+    };
+    const aheadMismatch: VersionMismatchDetails = {
+      reason: "client_outdated",
+      outdatedSide: "client",
+      action: "update_client",
+      serverVersion: "0.42.0",
+      clientVersion: "0.41.0",
+      minClientVersion: "0.42.0",
+      guidance: "Update Onicode to 0.42.0.",
+    };
+
+    expect(
+      resolveMobileClientRequiredVersionMismatch([
+        { environmentLabel: "Home", isEnabled: true, connectionState: "connected" },
+        {
+          environmentLabel: "VPS",
+          isEnabled: false,
+          connectionState: "unsupported",
+          versionMismatch: aheadMismatch,
+        },
+      ]),
+    ).toBeNull();
+
+    // Disabled environments never trigger a Force Update prompt.
+    expect(
+      resolveMobileClientRequiredVersionMismatch([
+        { environmentLabel: "Home", isEnabled: true, connectionState: "connected" },
+        {
+          environmentLabel: "VPS",
+          isEnabled: false,
+          connectionState: "unsupported",
+          versionMismatch: minMismatch,
+        },
+      ]),
+    ).toBeNull();
+
+    // Enabled minClientVersion mismatch reports `hasUsableEnvironment` so the dialog stays dismissible
+    // when another enabled host still works.
+    expect(
+      resolveMobileClientRequiredVersionMismatch([
+        { environmentLabel: "Home", isEnabled: true, connectionState: "connected" },
+        {
+          environmentLabel: "VPS",
+          isEnabled: true,
+          connectionState: "unsupported",
+          versionMismatch: minMismatch,
+        },
+      ]),
+    ).toEqual({ hostLabel: "VPS", mismatch: minMismatch, hasUsableEnvironment: true });
+
+    // When every enabled host is blocked, `hasUsableEnvironment` is false (non-dismissible for minClientVersion).
+    expect(
+      resolveMobileClientRequiredVersionMismatch([
+        {
+          environmentLabel: "VPS",
+          isEnabled: true,
+          connectionState: "unsupported",
+          versionMismatch: aheadMismatch,
+        },
+      ]),
+    ).toEqual({ hostLabel: "VPS", mismatch: aheadMismatch, hasUsableEnvironment: false });
   });
 });

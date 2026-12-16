@@ -10,7 +10,6 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import * as SecretResolver from "../secrets/SecretResolver.ts";
 import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as ServerSourceControlHost from "../sourceControl/ServerSourceControlHost.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
@@ -510,7 +509,6 @@ const layerScheduledTasksForCleanup = RuntimeLayer.layerScheduledTask.pipe(
     Layer.mergeAll(
       ManagedPolicy.layerTest(),
       ServerSecretStore.layer,
-      SecretResolver.layer,
       Scheduler.layer,
       layerTerminalManagerTest,
       ProviderRegistry.layerEmpty,

@@ -31,9 +31,8 @@ export function ProjectMcpServersSection(props: {
   const canTrust = useAtomValue(
     serverEnvironment.trustRepositoryMcpServer.permissionAtom(props.member.environmentId),
   );
-  // Reading the file needs the same permission, and a server that answers it.
-  const supported =
-    presentation?.serverConfig?.environment.capabilities.repositoryMcpServers === true;
+  // Reading the file needs the same permission once the environment's config is loaded.
+  const supported = presentation?.serverConfig != null;
   return canTrust && supported ? <RepositoryMcpServers {...props} /> : null;
 }
 

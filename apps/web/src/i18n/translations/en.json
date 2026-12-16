@@ -49,13 +49,6 @@
     "'s policy does not allow project worktree layout commands."
   ],
   "8c98e3bc48894bde": [["organization"], "'s policy does not allow linked environments."],
-  "29ca71aaec1a2e0f": [
-    "Prepare context while the agent works with ",
-    ["providers"],
-    ". For ",
-    ["openCode"],
-    ", changes apply the next time Onicode starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
-  ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
   "6df173423afc9e8e": "Before the cache expires (beta)",
@@ -307,6 +300,12 @@
   "84268b33dd4d6be3": [["used"], " used"],
   "148447d8c7194830": [["capacity"], " available"],
   "96ead6e713e45429": [["capacity"], " storage"],
+  "902921ef8be25448": "macOS can include local agents and their tools in Onicode’s memory total.",
+  "548991cdbcfca669": [
+    "Local agents and their tools use about ",
+    ["usage"],
+    ". macOS can include this in Onicode’s memory total."
+  ],
   "0d10fae8b000d03a": ["Assignees: ", ["names"]],
   "cd1f04ec5213bc69": ["closed this as ", ["reason"]],
   "37e7b53aa3d58048": "closed this",
@@ -3337,6 +3336,10 @@
   "ea21c65daf87e2cb": "Enter a name for this view.",
   "e904762129dd1de6": ["Use ", ["max"], " characters or fewer."],
   "171d2bd28d10fcc1": "A view with this name already exists.",
+  "cb6e80b32c4159b4": "Queue",
+  "a49146194dd37d55": "Waits for the current turn to finish, then starts a new turn.",
+  "db00c929f2ff47c0": "Steer or start",
+  "8f978068b714399f": "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle.",
   "e72bf3694ce42fdd": "equals",
   "128f0ff976464016": "does not equal",
   "5b87f053a6eade85": "is one of",
@@ -3354,6 +3357,8 @@
     ["number"],
     " needs a path under body, headers or query, and a value."
   ],
+  "ae5217891f33d8de": "Agent access for 24h",
+  "e2e8254c030c566c": "Hidden from agent",
   "333ac55b8a4ef9f7": "Sealed in the zero-exposure broker; never visible to the agent or server",
   "56bee13ecd65205d": "Stored securely, never shown to the agent",
   "3818d6407d16a7f9": "Kept out of chat",
@@ -3361,9 +3366,9 @@
   "a378af4be3c2c500": "Kept out of chat, in private files this agent's commands can read for 24 hours",
   "a5d0450a81e31cfa": "Paste the secret",
   "dbaa012fb7672193": "Also on your phone, where your password manager can fill it",
+  "280f5129804c69ed": [["label"], " (optional)"],
   "2752b194ac7e923b": "Granted via zero-exposure broker",
   "5b9acf8a434c232e": "Saved securely and kept private",
-  "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
   "dd1d55ebf9de830c": "Could not load the secret request.",
   "c4145484dd087511": "This secret request no longer exists.",
   "8734936c5103fe3d": "This secret request was already answered.",
@@ -3371,12 +3376,6 @@
   "70f4c80811ceb3b1": "The agent that asked has stopped, so this secret can't be used.",
   "0e3767baaf08e8e6": "Could not store the secret.",
   "045c9363e47784ef": "Could not save the secret. Try again.",
-  "7c71b1c524a6e02e": [
-    "Could not read the secret from the secret provider \"",
-    ["provider"],
-    "\". Unlock it and try again, or enter the value."
-  ],
-  "23420c58a977996a": "Could not read the secret from the secret provider.",
   "bfcb7c67650df822": "Agents read it through the MCP server.",
   "f1642d6daf9ca619": ["Loaded by ", ["providers"]],
   "dacd97801a2d6395": ["Onicode gives it to ", ["providers"]],
@@ -3441,6 +3440,63 @@
   "96e261ec462ae465": "Finished",
   "8ba17ef39c0af4ea": "Ended early",
   "714fc58594f960e9": [["seconds"], "s"],
+  "df9b3b867df4754e": [
+    ["host"],
+    " requires Onicode ",
+    ["minVersion"],
+    " or newer. Update Onicode to connect."
+  ],
+  "39445d919a0a81c0": [
+    "Onicode ",
+    ["minVersion"],
+    " or newer is required. Update both this app (",
+    ["clientVersion"],
+    ") and ",
+    ["host"],
+    " (",
+    ["serverVersion"],
+    ")."
+  ],
+  "8223f836f132c3f9": [
+    "This app (",
+    ["clientVersion"],
+    ") is below the minimum version (",
+    ["minVersion"],
+    ") required by ",
+    ["host"],
+    ". Update Onicode to continue."
+  ],
+  "13ca42245cc2d9f2": [
+    "This app (",
+    ["clientVersion"],
+    ") is older than ",
+    ["host"],
+    " (",
+    ["serverVersion"],
+    "). Update Onicode to ",
+    ["serverVersion"],
+    " to connect."
+  ],
+  "e520087cc45e251c": [
+    ["host"],
+    " (",
+    ["serverVersion"],
+    ") is older than this app (",
+    ["clientVersion"],
+    "). Update Onicode on ",
+    ["host"],
+    " to connect."
+  ],
+  "81bb1ba639807dfc": [
+    ["host"],
+    " (",
+    ["serverVersion"],
+    ") is older than this app (",
+    ["clientVersion"],
+    "). Run `onicode update` on ",
+    ["host"],
+    " to update it."
+  ],
   "9c707077ee352c90": [
     "This client is not supported by this server. Update your app or use a compatible release to connect to ",
     ["host"],
@@ -3453,6 +3509,7 @@
   ],
   "061db4286660c980": "This device is offline",
   "39815d187e40e09b": [["host"], " runs an older Onicode"],
+  "f9a14f31e06c4861": "This app needs an update to connect",
   "bd4cc54e0b51e479": ["Another Onicode answers at the address of ", ["host"]],
   "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
   "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
@@ -3463,7 +3520,16 @@
   "775c496e0a449680": ["Could not connect to Onicode on ", ["host"]],
   "a631a1a00876b7ac": ["Onicode on ", ["host"], " did not answer"],
   "31fb114fa8f62be6": "Connect this device to the network. Onicode reconnects on its own.",
+  "872765d92b7020e9": ["Run `onicode update` on ", ["host"], " so it matches this app's version."],
   "990acfb1bf3de54a": ["Update Onicode on ", ["host"], "."],
+  "95c83fc6c1be7e7a": [
+    "Update Onicode on this device to ",
+    ["minVersion"],
+    " or newer, then update ",
+    ["host"],
+    " to match."
+  ],
+  "5606cf3721537a42": ["Update Onicode on this device to ", ["targetVersion"], "."],
   "2368f3326dd38c6d": "If this device is on another network, another machine may have that address there. Onicode tries again when the network changes.",
   "602cfc47b0fa27ce": "Restart Onicode on this device.",
   "1ec004b7f0e7b2fc": [
@@ -3522,6 +3588,7 @@
   "5f9328ee267bd6f3": "Next retry",
   "d9f6965d342cec70": "App version",
   "575601234743a0b1": "Host version",
+  "810c8558b44d63f2": "Minimum version",
   "7ce5c72d71db3d27": "Error",
   "66185fb44d236449": "Trace ID",
   "1a0b465bc6ae14a6": [["host"], " did not answer on any saved route."],
@@ -3570,6 +3637,8 @@
   "da04bd2d4b29e585": ["Failed to connect. Reconnecting… Reason: ", ["error"]],
   "54749e4dbf685fcb": "Reconnecting…",
   "3f7a4f552eb9ee75": "Connected",
+  "48d819eee122a20e": "Server update required",
+  "d29ef5e12104c38f": "App update required",
   "3cfa4620b84de811": "Client not supported",
   "783fe8721ae775b4": ["Connection failed. Reason: ", ["error"]],
   "9dbe8b76006179c9": "Connection failed",
@@ -3648,6 +3717,7 @@
   "d35e15e79ab8b8eb": "Untitled thread",
   "52e0f2acd8eefc92": "Attached image",
   "a9406cb603a18154": "Attached images",
+  "c9fdb65e43b1029c": "Voice",
   "d18a37db2d462005": ["File: ", ["name"]],
   "cdf83c4264ef2b11": "Could not parse this file.",
   "5de3367a5070f933": "This document contains invalid or unsupported XML.",
@@ -3986,7 +4056,6 @@
   "a338ec1b5745c745": [["count"], "s"],
   "416268289fa2ef0f": [["count"], "m"],
   "87bf9917a9349f91": [["hours"], "h ", ["minutes"], "m"],
-  "16fdda75ed209332": "The environment has no session.",
   "73697a9ce78c8797": "The source environment is not connected.",
   "a4737907fab5726a": "The folder for threads without a project has not reached this device yet. Try again.",
   "6a34c0d17c259cc9": "No project",
@@ -4087,6 +4156,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Cached",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
@@ -4141,6 +4211,7 @@
   "d6e16bc660376879": ["Running · ", ["label"]],
   "82aeb2358dc16045": ["Waiting on ", ["groups"]],
   "1bd9dfcadea4c554": ["Running ", ["groups"]],
+  "94d9357656f20c22": ["Waiting on you · ", ["tasks"]],
   "d0a56145cb89b208": "Waiting on a subagent",
   "b20c254fc4f4c948": "Running a subagent",
   "70e182db5b885c48": "Waiting on a command",
@@ -7755,7 +7826,10 @@
   "6d29eb163aa86dc7": ["Expires in ", ["duration"]],
   "33097b99f6ffff3b": "The file is unavailable on this computer.",
   "5e082ee6394012c0": "Unable to drag file",
-  "573fb77a899f6463": "Version mismatch. Try syncing the client and server to the same Onicode version.",
+  "521c37b5ce33bece": "Version mismatch. Sync the client and server to the same Onicode version.",
+  "8d70ceebf4477833": "Version mismatch",
+  "4b3ad477e9d78930": ["App ", ["clientVersion"], " · Min ", ["minClientVersion"]],
+  "8cece14c47608c4b": ["App ", ["clientVersion"], " · Server ", ["serverVersion"]],
   "5a9071da109c45cb": "That theme file is not valid JSON.",
   "891e0ec4c7b45484": "VS Code theme",
   "a7bcc4ed3e4e3383": "That VS Code theme has no \"editor.background\" color, so there is nothing to build a palette from.",
@@ -8098,7 +8172,6 @@
   "a3bf0c85c10be78d": "Side chats cannot start side chats.",
   "809d0e3585ae77f9": "Subagent threads cannot start side chats.",
   "2bf8fbd744403f7e": "Side chats are not ready yet. Try again in a moment.",
-  "9d41bd09a6e0a18a": "Update this environment's Onicode server to use side chats.",
   "7ce4baaec52762dd": "Return to the main window to start a side chat.",
   "04c97ae61f290b83": "Side chats start after the first message.",
   "48b6684ebd5e0190": "Available once the thread's worktree is set up.",
@@ -8179,6 +8252,9 @@
   "8253bf01dd74b3f5": "Go to file",
   "a98430e73239726f": "Add project",
   "5e80a98bcdfca4b7": "Open WSL folder",
+  "36cb362e5532a52c": "Turn off boring sidebar",
+  "2538540e3b2f58ed": "Turn on boring sidebar",
+  "ccc1e5c173b087a2": "Boring sidebar (group by project)",
   "62b66356b58cb841": "Open pull requests",
   "6e63446be265174c": "Open issues",
   "c4a57796810f295b": "Open workflows",
@@ -9395,6 +9471,7 @@
   "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Unpin (", ["count"], ")"],
   "652b166e9c350086": "Pending Approval",
+  "4b4347a583a51a97": "Needs you",
   "1fa6718f54a57470": "Awaiting Input",
   "81637e5d81ca080e": "Connecting",
   "290697130e4e1406": "Reconnecting",
@@ -9878,6 +9955,40 @@
       }
     ]
   ],
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -9906,6 +10017,7 @@
     },
     " more in Linked items"
   ],
+  "4d6f7abb7c73b034": "Stack",
   "3326a14ee3ac5341": "Add to chat",
   "54346cbaeca965aa": "Copy",
   "e210444d674a40d1": "Paste",
@@ -10033,6 +10145,7 @@
   "389ceedaf941ccdd": "This Mac has Apple Silicon, but Onicode is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
   "c3c283ec505fc00e": "This Mac has Apple Silicon, but Onicode is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
   "8e58216662e6939a": "This Mac has Apple Silicon, but Onicode is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
+  "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
   "58403ab5a809153d": ["Update ", ["version"], " did not apply. Click to retry."],
   "5bfbd8914c1139f8": ["Download failed for ", ["version"], ". Click to retry."],
   "2e6c772c4d4be938": "Update available ready to download",
@@ -10043,6 +10156,7 @@
   "4028a06ca7011326": "Update ready downloaded. Click to restart and install.",
   "37c66d57c4c2cc2d": ["Update ", ["version"], " downloaded. Click to restart and install."],
   "048f1619c9b7a71d": "Update failed",
+  "c38ec1ad5100c82e": "Manual update required",
   "da7dbb06eb0521bc": "Up to date",
   "1d45e88138b4a837": "Update ready to download",
   "f44a122983fb1952": "Update ready to install",
@@ -10403,7 +10517,6 @@
   "8df2dbefb38f01e9": "Setting not saved",
   "98fbae839ccbf26f": ["Could not save on ", ["label"], ": ", ["error"]],
   "b17960a16cc445b4": "The save failed. Try reconnecting and saving again.",
-  "917a4fde1c0f4874": "Update older servers to save this setting.",
   "80d6f348b2263cd0": "Setting saved on some environments",
   "e75521c17d51ef09": ["Saved on ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Open in side panel",
@@ -10803,6 +10916,8 @@
   "0237efa9069e2814": "Could not download the model. Check this environment's connection and try again.",
   "7e735a3b67b2254b": "No model matches your language. Choose a model or change the language in Voice settings.",
   "9fd5212336a33d65": "Could not load transcription models. Check the connection and try again.",
+  "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
+  "86e2b95d33827ca8": "Voice settings",
   "9e9ada12d7c7276a": "Voice input is not available",
   "1b2183fa95a0b204": [["provider"], " via ", ["environment"]],
   "f9aca37d9d1c0ab4": "Voice input has no draft to record into.",
@@ -10900,7 +11015,6 @@
   "a296bc3c238859b9": "command",
   "b6ef047cb7b6c0dd": "monitor",
   "c3395b0598ed5d35": "background task",
-  "9aea90dd2673afd1": "Resize command output",
   "87d9fff2bd603dde": "Command",
   "4dc43b20d105a2d7": "Queued",
   "014fa4b777e09303": "Waiting",
@@ -11178,6 +11292,7 @@
   "50fbd8d1734a2f2a": "Transcribing…",
   "bcf43ae7b6c16ae5": "Cleaning up…",
   "802c2f17566cc3ae": "Retry transcription",
+  "fb3692e31c480e22": "Record audio",
   "21755d6e9eaa5f1c": "Start voice input",
   "af3f008d527296eb": "Stop voice input",
   "6756ae8537340415": "Esc discards the recording",
@@ -12005,6 +12120,7 @@
   "aae1e87a3919b642": "It may be short on memory. Force stop kills its processes.",
   "470cef5d9218ea61": "Force stopping…",
   "b9a547b1936fb658": "Force stop",
+  "b1ce6149856a7fd3": "Waiting on you",
   "3ec95125ff90f5aa": [
     "Waiting · ",
     {
@@ -12302,6 +12418,8 @@
   "552e139c0166cffe": "On pace",
   "e9a32d3bc6c4b17d": "Under pace",
   "0424f7ef1bbd30f8": "Limits",
+  "1d28859f957f9a4b": "Used",
+  "b542cf2e60ab1a0a": "Left",
   "4dd4656ecbf1e048": "Set up",
   "f70dcd91536eb023": "Context window",
   "000eb0d8ff801e9b": "Context",
@@ -12313,16 +12431,17 @@
   "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
   "4dfea773d58f15a8": ["Input: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
-  "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
-  "faee49a94a7f52f7": ["Resets in ", ["duration"], " · ", ["time"]],
-  "97e259062514b692": [["left"], "% left"],
-  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% used"],
-  "b2623d5adf5b4887": [["label"], ": ", ["left"], "% left"],
+  "41f3328940bf1211": ["Account ", ["initials"]],
   "8e3bdf76bd97ef90": "Signed-in accounts",
+  "95937b8d260b6a03": [["timeLeft"], "% of the window left"],
   "f6729ad1815600e9": ["+", ["percent"], "% in ", ["duration"], " · ", ["time"]],
+  "faee49a94a7f52f7": ["Resets in ", ["duration"], " · ", ["time"]],
   "cc79e9adf707d227": ["From ", ["sources"]],
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% used"],
   "bdcef6cf8a531442": [["label"], ": ", ["left"], "% left across ", ["accounts"], " accounts"],
+  "b2623d5adf5b4887": [["label"], ": ", ["left"], "% left"],
+  "97e259062514b692": [["left"], "% left"],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "Clipboard API is unavailable while copying admin request.",
   "2009fe299751c846": "Failed to copy admin request to the clipboard.",
@@ -12422,9 +12541,10 @@
   "951e739cd9c63771": "Unarchive the source conversation to merge this one back",
   "3e43ba38dc317506": ["Merge this conversation back into ", ["parentTitle"]],
   "74a75caba8d196d3": "Merge this conversation back into its source",
+  "dff03ea9a1e7f90c": "Close right panel",
+  "06dea1c0b1c820eb": "Open subagents in panel",
   "010274c4de338057": ["Lineage · ", ["runningCount"], " running"],
   "205aebd39280171b": "Lineage",
-  "06dea1c0b1c820eb": "Open subagents in panel",
   "e9cc11706d0f04d4": "More thread actions",
   "e570baebc968676c": ["Side chats · ", ["runningSideChats"], " running"],
   "f3867dc4375508d8": "Side chats",
@@ -12976,7 +13096,6 @@
   "782f53e41d8cb118": "Full access",
   "6420d1b544e25bc0": "Allow commands and edits without prompts.",
   "f3e628efe079a3fc": [["organization"], " limits threads to ", ["mode"], "."],
-  "d7cb45af5c78b157": "Local checkout or worktree",
   "4a5b2fa42b4f00e5": "Branch and pull request",
   "aa3c0b142e86e0b7": "Changes",
   "89b47ad6c14843e3": "Servers",
@@ -13082,10 +13201,10 @@
   "0eb20c05c6f7254f": "The attachment limit has been reached.",
   "ee0fa654072fd5eb": "The draft rejected this attachment (duplicate or attachment limit reached).",
   "9b9e4718603d7ee4": "Switch response model for this thread",
-  "83227f5c789f79cd": "Edit the instructions every agent gets",
   "7622fc5f36567f48": "Ask a side question in a new side chat",
   "fc03ea4f0b8998b7": "Same as /side",
   "cdba0f49a3696806": "Start a fresh session; earlier messages stay visible",
+  "83227f5c789f79cd": "Edit the instructions every agent gets",
   "5b64e8bec77304dd": "Run provider command",
   "e9be2b28ba668425": [["scope"], " skill"],
   "574819fc38a37ad1": "Run provider skill",
@@ -13283,6 +13402,11 @@
   "bc57fdef2cf44507": [["environment"], " server"],
   "d900895b786f1032": "server",
   "d64269d2c1506700": "Hide this server's threads. Switch it on again in Environments.",
+  "37858d5238ee6966": [["environment"], ": ", ["status"]],
+  "2cb5019132df37e7": [["label"], " server"],
+  "252aed6a2c96d8a8": "Update server",
+  "4abee348e58b2712": "Restart to update",
+  "ea1bf3217916dcaa": "Update app",
   "a6528cf818473317": [["environment"], " is reconnecting"],
   "03f60bfa49fac05f": [["environment"], " is offline"],
   "231ebd12f91c2ba1": "Retry now",
@@ -13625,6 +13749,7 @@
   "844e7289a3f27db4": "Could not save file",
   "6c987c36a20ce867": "Please try again.",
   "516b62bc2668a2d5": "Attachment",
+  "2d65ecab1d4b2e9e": "Audio preview",
   "2986641f41a54a69": "Disable word wrap",
   "cd5b9b44450869c0": "Enable word wrap",
   "ee361b7450085f83": "Copy preview",
@@ -13650,11 +13775,14 @@
     " files."
   ],
   "d3170aa2bb08efbd": "Save it to open in an app that supports this format.",
+  "f79937298ade6b25": "Audio unavailable. Open the file or retry playback.",
+  "4da9ab93c5161448": "Pause recording",
+  "69ec1271f1d3fabd": "Play recording",
+  "ff2669e4562b9ec4": "Recording playback position",
   "1b40370b6fb3115f": ["Audio unavailable. Open ", ["name"]],
   "fd17ae88c25015b1": ["Audio unavailable. Retry ", ["name"]],
   "e659068c7ee0070c": ["Loading ", ["name"]],
   "5a75006af1c51b0b": ["Pause ", ["name"]],
-  "f79937298ade6b25": "Audio unavailable. Open the file or retry playback.",
   "21ef54c9ca91c869": ["Retry ", ["name"]],
   "f1b86aebe2e914c8": "This file took too long to preview. Close it and try again.",
   "2b332e4dfe7a1c02": "Could not load the file viewer. Close it and try again.",
@@ -14284,7 +14412,6 @@
   "2f73fb93ee16e015": "Token",
   "9db33b41d0c1c895": "Header",
   "a25aa3b0fd78e5ae": ["Copy ", ["label"]],
-  "b00c1d834ace85c2": "Update Onicode on this environment to connect other apps.",
   "a4e67a8afed622c8": "Connect to the environment first.",
   "fb4516dffeebe159": "Done",
   "82b53d699f86a160": "Which app?",
@@ -14561,6 +14688,7 @@
       }
     ]
   ],
+  "3ea437f214bc0c1d": "Back",
   "216ab7514aea1d61": "Start without an agent",
   "f77d000c0710f066": "Turn on",
   "867aad9fa51d58df": "Set up all",
@@ -14840,7 +14968,6 @@
   "c7d4087c68708029": "Executable setting",
   "d0677b546c962bd9": "Repo scripts / MCP",
   "7730463d403b8486": "Sync relay",
-  "d5e1ea1351765b80": "Secret provider",
   "7949e3e9b0d3ddc1": "Text generator",
   "e7d3f0c6fd5464a4": "Usage limit source",
   "c37913ff6c4b61f8": "Source control host",
@@ -14977,6 +15104,17 @@
   "acd795adf745f820": "Use a pull request URL, 123, or #123.",
   "f0e72f780902f355": "Pull request URL or #42",
   "3e42814d5a07cf27": "Link",
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Link pull request",
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "df7748381aa2e73b": [
@@ -16058,6 +16196,12 @@
   "4b06ecc433d44388": "Nobody with access matches that.",
   "5b111d965d62ac52": "The people with access could not be read.",
   "6f3a7b3922cc79e5": "Already asked",
+  "f123603fdca4349c": "Checks failing",
+  "f73f0112ae73e143": "Your review",
+  "a96d64f451f486ff": "Checks running",
+  "c4da46c1c7f9360f": "Review required",
+  "8bab2d861adc005b": "Ready to merge",
+  "6b283ade3bc91978": "Checks passing",
   "3625557b4fc8ba68": "Matched in the description",
   "ad822604a0059e71": "matched in the description",
   "e11c623ba869d152": "No merge method is available for this repository.",
@@ -16673,6 +16817,34 @@
   "4b45e056cfaefaf6": "Dismiss from thread",
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
+  ],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
   "a4e0e1e0bad3dcd8": "No linked pull requests",
@@ -16908,11 +17080,6 @@
     ]
   ],
   "095a31bac63ac346": "Unable to update the thread pull request",
-  "9ac86d9a92dfda2c": "current",
-  "bbfee7d6375fc94b": [["position"], " of ", ["count"]],
-  "f52752fa2ecef485": "Current",
-  "1def7da6605df6de": "Recent threads",
-  "8e36744e6d4d7f62": "Release to open",
   "8ea93270a64cab1d": "Search project contents…",
   "3a69e037cacc240b": ["Search file contents in ", ["project"]],
   "add8167a1410648f": "Match case",
@@ -17226,6 +17393,10 @@
   "b248f0d328e78d43": "Loading archived threads",
   "27c561953cf60eb0": "Could not load archived threads",
   "d0091af66f464127": "Checking connected environments.",
+  "a1cf50ddc345b7f3": "Search archived threads",
+  "7396d44bd1e6a2d7": "Clear search",
+  "17465962a6b31078": "No matching archived threads",
+  "bf48d23c0e9359d6": "Try another title, project, or environment.",
   "5792186af998d39a": [
     "Archived",
     " ",
@@ -17624,7 +17795,6 @@
   "d6a83a50104ff552": "Couldn’t save this change. Check your connection and try again.",
   "e1a304bf7c2b8eb1": "API key",
   "4c5ece9751576cc4": [["company"], " API key"],
-  "0dc44541671c825b": [["company"], " API key reference"],
   "3bb51add3e84fb82": "Enter API key",
   "715783d9968a9d2d": "Enter an API key, not a URL or secret reference.",
   "8edea18701ee8b41": "Updating the key keeps dictation enabled.",
@@ -18209,7 +18379,6 @@
   "b7081d2139dc9690": ["Signed in as ", ["account"], " with the access token saved here."],
   "093313bf5d058a1a": ["Signed in as ", ["account"], " with EXPO_TOKEN on the server."],
   "3c13e8661fe5ee4c": ["Signed in as ", ["account"], " with the server's eas login."],
-  "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
   "3b5d8e9f36218fc6": "Idle minutes must be smaller than session minutes.",
   "3ef6796d2484c64f": "Give the host a label and limits within the ranges shown.",
   "8b85290a208e569e": "Add Expo host",
@@ -18233,7 +18402,6 @@
   "0e195fc3051aab63": "Expo Simulators needs a paid Expo account. A session runs for up to 115 minutes and stops early when it is idle for the idle minutes, so idle minutes must be less than session minutes.",
   "51871067d54921fa": "Saving restarts this host and stops its running sessions.",
   "df8a8c0bd0a4abb4": [["resource"], " in use"],
-  "deb64779437b1857": "Update Onicode on this machine to see its hardware.",
   "8648346e0a4132af": "Reading hardware…",
   "36e52cafc2686202": "Connect to this environment to change its icon.",
   "3668294eefc55e68": "Your session on this environment cannot change its settings.",
@@ -18401,6 +18569,7 @@
   "49176210c2822002": "Switched off",
   "0fe287ef0e9482b7": "Need an update",
   "b3f75956c0383b83": "Expired",
+  "d20c427d4d5907b1": "Version mismatch",
   "515e51144f464bb3": "Not answering",
   "64cb46f72002c126": "Failing",
   "b76bd86598f18228": "Reachable",
@@ -18418,7 +18587,6 @@
   "f72516a40690ca9b": "Loading links…",
   "d3f32dede5097df3": "Links could not be loaded",
   "7ca1a1e2fc0fd299": "Disabled by policy",
-  "f35cf967407cad8c": "Linked environments is off",
   "ace01fdee2b450c6": "Linked environments unavailable",
   "106b99257587dee9": "Links not readable from here",
   "0a3b4afb481a9c50": [
@@ -18542,17 +18710,17 @@
   "e39e295ef3422539": "Addresses",
   "cad025754d337625": "Linked",
   "1348ec7fbac528d1": "Last reached",
-  "6292e065e598b63c": [["label"], " does not support linked environments. Update Onicode on it."],
-  "d9a46f4bf2c1570d": [
-    "To link from ",
-    ["label"],
-    ", turn on Linked environments in its Labs settings."
-  ],
   "4c4a6b436fa16f34": ["Linked environments is unavailable on ", ["label"], "."],
   "c1bca9ffd214ed5b": ["This app may not read the links ", ["label"], " holds."],
   "33eebd6e0005965c": ["Could not load the links ", ["label"], " holds: ", ["error"]],
   "e0817800dcff657b": "Loading linked environments…",
   "795a90347cecb382": "Expired. Link it again with a new pairing code.",
+  "2a8b23f28889b50c": [
+    "Version mismatch (peer is on ",
+    ["version"],
+    "). Update both machines to the same Onicode version."
+  ],
+  "2d2abc54e497d21c": "Version mismatch. Update both machines to the same Onicode version.",
   "5b60debdda719afc": "Not answering right now.",
   "8814083b2c0276ea": [
     [
@@ -18847,8 +19015,6 @@
   "f86dc7ceaa1160a9": "Queue: Edit Last Queued Message",
   "10f133661b6c6ca9": "Copy Link: Right Panel or Thread",
   "7becdc6f3255bcdb": "Sidebar: Toggle",
-  "a18ad75272919742": "Recent Threads: Next",
-  "ce5ca2a15e248983": "Recent Threads: Previous",
   "1f7a97cb2d7aeefd": "Navigation: Back",
   "c772c85d5f2f8eea": "Navigation: Forward",
   "4cedf35251137750": "Terminal: Toggle",
@@ -18968,7 +19134,7 @@
   "7fb7ec3e37bcad13": "Couldn't save. Try again.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-  "ccc1e5c173b087a2": "Boring sidebar (group by project)",
+  "163de303cac06994": "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
   "2f50aa20dc2b1bf0": "Thread groups",
   "d15c3375b72fa1de": "Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.",
   "6601877529f4e924": "Two-line folder rows",
@@ -19212,7 +19378,6 @@
   ],
   "c4119dc5135ee61b": "Search scopes or notes",
   "30ace1d1f40a393f": "Search repositories or notes…",
-  "7396d44bd1e6a2d7": "Clear search",
   "db54cc84af3c4999": "Active repositories",
   "7ad760331c9ae2b1": [
     [
@@ -19453,9 +19618,6 @@
   "42477c06fd4c7f42": "Test microphone",
   "13b2645dcf3f466a": "Record ten seconds and play it back. The audio stays on this device.",
   "e4595b357d43aeeb": "Cancel microphone test",
-  "4da9ab93c5161448": "Pause recording",
-  "69ec1271f1d3fabd": "Play recording",
-  "ff2669e4562b9ec4": "Recording playback position",
   "7dbd7e8943e8931f": "Opening microphone…",
   "efa31f38b611e912": "Could not play this recording. Try recording again.",
   "4d8e39af5dac3ee2": "All languages",
@@ -19601,8 +19763,6 @@
   "d091099a0d9420a1": ["Imported ", ["name"]],
   "7ff01e4c69ed605d": ["From ", ["provider"]],
   "09a8d622e10913e3": "Couldn't read it.",
-  "4d562e8c5d1ace66": "This environment's server is older than plugins",
-  "38761e7192893a96": "Update it to install plugins here.",
   "13cf707459294230": "Skills, commands, subagents, hooks, rules and MCP servers in one package. Every agent on this environment gets what its provider supports.",
   "607045576d4a95cb": "Add plugin",
   "582e155f909e9bc4": "Loading plugins…",
@@ -20134,8 +20294,6 @@
   "0cd1d572e8d4d0de": "Additional CLI arguments passed to pi --mode rpc on session start.",
   "5de5b5e2925cbf52": "Scoped to one repository, project, or workspace. Create it in that item's Bitbucket settings.",
   "9e5b039959e38eb3": "With an API token instead of an access token.",
-  "6a1b4100eb1d93cb": "Reaches every repository your Atlassian account can.",
-  "f747f15315fb3022": "Create an API token",
   "733db4a56e82c7a4": "A git.cafe token, used before CAFE_TOKEN and the cafe login, so GitCafe works without the CLI signed in.",
   "cac6fd72a138de86": "e.g. --chrome",
   "517b443f80c8d58e": "e.g. 300000",
@@ -20179,7 +20337,6 @@
   "41cf6b3c3cfad11a": ["Could not cancel the ", ["provider"], " update"],
   "424cd65e895f9c3b": "The provider update could not be stopped.",
   "bf8dc75bfb03ff52": "Could not update provider instance",
-  "9ee400bac0aad170": "This environment does not support this setting. Update Onicode on it.",
   "169deb753849aaea": ["Remove the ", ["provider"], " provider instance?"],
   "c7cbf68c5346e288": "Could not delete provider instance",
   "e2b388715f77b641": "Provider deleted, but managed files remain",
@@ -20422,7 +20579,6 @@
   "15cf1e5f6faf65ee": "No voice matches.",
   "883989f2f06e8af9": "Reset screen sharing to default",
   "add9fe899cdbb545": "Connect to this environment to rename it.",
-  "793134829c6e53c1": "Update Onicode on this environment to rename it.",
   "d9b307729a2ddeaf": "Machine name",
   "7a5b4572ef7aeae7": "Rename environment",
   "5316e9d9a5da0eb9": [["value"], "s"],
@@ -20626,7 +20782,6 @@
       }
     ]
   ],
-  "2cb5019132df37e7": [["label"], " server"],
   "7c16da895b8f6c2a": "Update",
   "36fe056f9e13d36f": ["Unpin ", ["label"]],
   "b71568956ab7ff02": ["Pin ", ["label"]],
@@ -20704,6 +20859,7 @@
   "b0526919863fa87e": "Could not update scheduled task",
   "1c4e8f979f5fe1f0": "Listening",
   "ee29435a561b86a5": "Not scheduled",
+  "7434809c62781474": "Queued",
   "9eef6c4b1c023fee": ["Enable ", ["title"]],
   "8e922e5211799412": ["Actions for ", ["title"]],
   "8b56e0605e19e3dc": "Scheduled run",
@@ -20768,6 +20924,7 @@
   "54a91ff60df73f67": "Runs on",
   "38a217dd7e45602f": "Unavailable environment",
   "7fb7c49543b38696": "e.g. Check for Sentry issues",
+  "bbf04c5214fca9bb": "Delivery",
   "fcc3128b08de70fe": "Select a project",
   "855b8ea5de8616f2": "Checkout path",
   "86d681e02962bb29": "Prompt",
@@ -20988,170 +21145,17 @@
   ],
   "defe064067aaf23a": "Stored secret, enter a new value to replace",
   "baae238d32303934": "Not set",
-  "bb2c3ef156125137": "Bitwarden account must be an email or identifier with no spaces.",
-  "23e35d6114ef4112": "Bitwarden server URL must be a valid http(s) URL.",
-  "0ea635f97b74400f": "Bitwarden server URL must use https:// or http://.",
-  "5756e93ad20b2b02": "Bitwarden server URL must not include embedded credentials.",
-  "7b421fa00833aeca": "Enter a name.",
-  "75302d75e5939d6a": "A secret provider with this name exists.",
-  "ee817488b5716bc0": "Enter the 1Password account.",
-  "96f46fc6fb6f61f4": ["Edit ", ["label"]],
-  "aa3d81888488edf0": "Add a Bitwarden provider",
-  "a6163bffd6001d73": "Add a 1Password provider",
-  "e1f5c9a545aa8e5c": "Bitwarden",
-  "bb3d45845cb2f870": "Personal",
-  "bfea440b9c1f4c9d": "Save changes",
-  "a82722245b133453": [
-    "Provider variables, MCP servers, and relays on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " can read secrets by reference using the Bitwarden CLI on that server."
-  ],
-  "8fce5b783b71ed3f": [
-    "Provider variables on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " can read values from it by name. Values are read with the op CLI on that server when a provider starts."
-  ],
-  "8d1913010b570f2c": "Bitwarden",
-  "3926856e28fe2c79": "Account (optional)",
-  "daf8daec701f0863": "Account",
-  "b727cbe17f8d34d3": "Email or identifier shown for this Bitwarden vault.",
-  "c3d6c8494c7d4b8f": "The account shorthand, sign-in address without https://, or ID that op account list shows.",
-  "53eb2caf87a62968": "Server URL (optional)",
-  "1da83938f73d1c49": "Leave blank for official Bitwarden cloud, or enter a self-hosted Vaultwarden URL.",
-  "455cb08bf8dff9c6": "Value",
-  "d80eb0fbe8db13df": [["label"], " source"],
-  "9e4041c5f501e710": ["Search vault items for ", ["label"]],
-  "ad6ef4ada3e7db46": "Search vault items",
-  "74ecc10022591413": "Search vault items…",
-  "d9f3b43b0caae8f3": "Could not reach the server",
-  "5e1345a5470b935d": "You cannot check secrets on this environment",
-  "caa8ec64b0e6c62c": "Check that the secret resolves",
-  "30450f0f299c8add": "Checking the secret",
-  "924b88b8cbcda59c": "Secret resolved",
-  "b9142ec18aebf60f": [["label"], " failed: ", ["detail"]],
-  "da2f9537da3bbaf5": [["label"], " resolved"],
-  "efb19324bb4104ae": [["label"], " reference"],
-  "7b4a7b001b62dc5e": ["Check ", ["label"]],
-  "d05f56d2129e990b": "Search",
-  "302ac96c2aa12d8a": "No matching items found. Make sure the vault is unlocked.",
-  "5207923ffaa3ba45": ["Voice · ", ["provider"]],
-  "e9bb575498d34712": "Vault session:",
-  "f4c41486b4a774b1": "No secret providers configured.",
-  "ec641c6126181460": "Add a 1Password or Bitwarden vault, then pick it as the source of a provider variable or relay credential.",
-  "89f807b5e63060fe": "Toggle account visibility",
-  "c65abbd37077ac5b": ["Unsupported provider (", ["kind"], ")"],
-  "ba78c6716c210007": ["Could not lock ", ["label"]],
-  "780f93405e758d08": ["Locked ", ["label"]],
-  "5d91deb6e6c5cb88": "Ready",
-  "2da10feda785e931": "Not signed in",
-  "bc5b6345bd95438a": "CLI missing",
-  "921e608e5fef7ef6": "Error",
-  "ba54cb17e3ff312a": ["Refresh ", ["label"], " status"],
-  "f1e4a92d9e436e77": "Signing in with a Bitwarden API key is disabled over plaintext non-loopback connections (ws://).",
-  "40f517ef5fe04349": "Unlocking with a master password is disabled over plaintext non-loopback connections (ws://).",
-  "6d44634e5e468243": ["Authenticated ", ["label"], " on ", ["machine"]],
-  "2bb05936e1f8feac": ["Unlocked ", ["label"], " on ", ["machine"]],
-  "16036967dc7bb4b1": [
-    "Secret providers are turned off on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "72a8f495ae40cd46": [
-    "Update Onicode on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " to manage its secret providers."
-  ],
-  "13d4f258e93f1dc1": "Connect an environment to manage the secret providers its provider variables read from.",
-  "88466f5a03be2419": "Environment-wide setting. Select an environment to change it.",
-  "528e51fd629b340f": "Sign in (API key)",
-  "a62519ce18490905": "Checking status…",
-  "6000065dab7815ee": "Check status",
-  "29454fd7ccb6b16b": "Lock",
-  "001b1dd0a82b18d7": [
-    "Signing in to or unlocking ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " is disabled over plaintext non-loopback connections (ws://). Connect to ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " over HTTPS, Tailscale, or an SSH tunnel to continue."
-  ],
-  "100ae635775a379a": [
-    "Sign in to ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "eeafa83cb738f5bb": [
-    "Authenticate the headless Bitwarden CLI on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " using your personal API key. Credentials are passed directly to the server and never synced."
-  ],
-  "a66dcd5fb334e570": "Signing in with a Bitwarden API key requires localhost, HTTPS, Tailscale, or an SSH tunnel.",
-  "9a55a35bbf505ab4": [
-    "Unlock ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "f73d994753ddb35d": [
-    "Enter your Bitwarden master password to unlock the vault session in memory on",
+  "1bd02019c1ce78a4": "Broker host:",
+  "a836dae4eb4b48ea": [
+    "Bitwarden Zero-Exposure Secret Broker is not available on",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Your password is never persisted."
+    ". It is supported on macOS and Linux (glibc) hosts."
   ],
-  "52279fbbe27187e4": "Unlocking with a Bitwarden master password requires localhost, HTTPS, Tailscale, or an SSH tunnel.",
-  "a1d5240b86fa28ba": "Master password",
-  "3a1f900f9fb2ab93": "Unlock vault",
-  "086f5a6d6476d383": [
-    "Remove ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "?"
-  ],
-  "0d5b3b39f92c04e4": "Remove provider",
-  "7702fc857b2ebb7c": [
-    "Nothing reads from ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". The secrets themselves are untouched."
-  ],
-  "e01682f8bd5db19f": [
-    "These read from ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " and will be unset. The secrets themselves are untouched."
-  ],
+  "7424bed11fdbed14": "Connect an environment to manage Bitwarden secrets and zero-exposure leases.",
   "1c683ad0ce1116f0": "Allowed",
   "a7074e485249126d": "Not granted",
   "32659cddbd37d220": "These permissions apply to your active route. Other routes may have different permissions.",
@@ -21465,6 +21469,7 @@
   "797e1de9bb2deae5": "See your agents and import projects.",
   "4caaafb5bd6e5556": "Legal",
   "e5be79f0e6294efc": "Notices for dependencies, assets, and optional tools used by Onicode.",
+  "bfd4ecb7c3b3287e": "Open downloads",
   "cbf6a6bbc17e75e1": "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",
   "83ca942c7163904f": "Combine matching repositories across environments.",
   "609da998ca13521e": "Order of projects in the sidebar project picker and command palette.",
@@ -21833,8 +21838,6 @@
   "e15d037f0f727ff6": "Onicode · installed",
   "0c15e8e82196952a": "Onicode · copied",
   "f869a783945c014a": "Onicode",
-  "cbe55120fb4a289d": "This environment's server is older than skills",
-  "e412064c312c873e": "Update it to manage skills here.",
   "ce502615776d4075": "Every agent gets each skill once. Switches here apply to the whole environment.",
   "43484bcfefb35bfd": "Switches here apply to this project and override the environment's.",
   "8ec0442c1c7acd4b": "Add skill",
@@ -21863,6 +21866,7 @@
   "909dedb0e298ed7c": "From a git repository, the skills.sh registry, or a folder on this environment.",
   "c317fa79a76d4963": "Source",
   "a5898eda29cd6161": "Search skills.sh",
+  "d05f56d2129e990b": "Search",
   "c2012eda0b042861": "No skills match.",
   "aea955d43377a7fc": "Checking snapshots…",
   "47c140553625f808": "Not supported on this platform.",
@@ -22086,6 +22090,7 @@
     " host uses, or turn a host off."
   ],
   "9e8b725de0072098": "Signed in as",
+  "daf8daec701f0863": "Account",
   "ecb9684abcb07322": [
     "Active ",
     {
@@ -22494,9 +22499,7 @@
   "78b926809086135f": "Deleting…",
   "13d078f8b571281a": "Delete now",
   "658e08b27c9e0eeb": "Last run",
-  "4b2f52e1b5de48cb": "Update the selected environments to use storage cleanup, or choose a machine that supports it.",
   "322ac4ef68a717f0": "Mixed across selected machines",
-  "5fbcb53641bf6fa4": "Update the selected machines to configure project worktree cleanup.",
   "ad35914203cbbcf8": "Automatic worktree cleanup",
   "a086e2c3cf2cb8b4": "Keep this project's worktrees until you delete them manually.",
   "aefb897336d83a00": "Use these rules for this project.",
@@ -22592,6 +22595,7 @@
   ],
   "970b485c0df86bbd": "Profile name",
   "455f4c6b1b3f320e": "Shown on every machine that uses this profile.",
+  "bb3d45845cb2f870": "Personal",
   "f2628f7853e3ec0f": "Sync credentials",
   "2ed1780299414e17": "End-to-end encrypted sync for provider API keys and OAuth tokens, MCP headers/env and OAuth sign-ins, source control tokens, and voice keys.",
   "0771981219f2d8d2": "Always-on hub",
@@ -23067,6 +23071,7 @@
   "93bcc448d9f131d0": "Sidebar controls",
   "5351d8c32e601f49": "Sidebar selection",
   "4206a8260db40259": "Terminal background",
+  "921e608e5fef7ef6": "Error",
   "f9dacebb4b0c056b": [
     "“",
     ["label"],
@@ -23121,6 +23126,7 @@
   "c73043c3d17a89c8": "Minimize the theme editor",
   "0a6804469217ea0e": "Close the theme editor",
   "b1aab7dd48680521": ["Merge into “", ["label"], "”"],
+  "bfea440b9c1f4c9d": "Save changes",
   "741da9176f6828c5": "Add light palette",
   "4ab1ca1cbcc0fcf8": "Add dark palette",
   "f2ba1c687d850d82": "Theme name",
@@ -23225,6 +23231,7 @@
   "4b88979cfa4d7ef5": ["Use ", ["label"], " theme, currently active"],
   "e05b29979ff43021": ["Use ", ["label"], " theme"],
   "8dbf2dcb39fe9180": ["Duplicate ", ["label"]],
+  "96f46fc6fb6f61f4": ["Edit ", ["label"]],
   "8244be81de37ed4b": ["Export ", ["label"]],
   "e49961fa6e1aa29c": ["Remove themes from ", ["collectionLabel"]],
   "17c9ab9aeaeaba26": ["Remove ", ["label"]],
@@ -23413,6 +23420,14 @@
   "2a942f0bc16dcc63": "HTTP quota source",
   "d0c48c036ea14b08": [["name"], " · Disabled"],
   "c792e744936dbe1b": "Add HTTP source",
+  "086f5a6d6476d383": [
+    "Remove ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
   "4032a03ee5301037": "The saved connection and its credentials are removed from this environment.",
   "d4d5c3f7ad6081dc": "Auto",
   "48127190ce8060ad": "Tap to toggle, hold to talk",
@@ -23474,6 +23489,7 @@
   "466fedece1f482ae": "Model",
   "49948e775d2c43a0": ["This environment can’t transcribe audio: ", ["reason"], "."],
   "a00f790f49e96b07": "Not downloaded",
+  "5d91deb6e6c5cb88": "Ready",
   "75aebd806f505fd2": "Could not download the model",
   "2a1064967909956d": "Could not select the model",
   "7093490e3e3d7f13": "Most accurate",
@@ -23514,6 +23530,8 @@
   "4aff6a945816a99f": "Names and terms to spell your way, saved on this device.",
   "745975a3581da25c": "Clean up transcripts",
   "5d9225bd1bc83965": "Off by default. Sends the transcript and nearby draft text, never audio, to the cleanup model.",
+  "e5b62c3f63ffccc9": "Attach a recording instead of transcribing it when the model supports audio.",
+  "50b334d6f70f8d11": "Raw audio",
   "c24ee4d1a8a1787a": "Voice input uses the first connected microphone in this list.",
   "6b881c141776e1a9": "Dictation shortcut",
   "e8cf331376ab432d": "Dictation shortcut mode",
@@ -23821,7 +23839,6 @@
   "bc8eac5a8919c85d": "Maintenance",
   "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "About",
-  "c9fdb65e43b1029c": "Voice",
   "b9bb3d505fb6423f": "Source control & issues",
   "b5833e5aa46f8faa": "Sharing & access",
   "aba29d437ae25c42": "Preferences",
@@ -23876,6 +23893,7 @@
   "97159b8f9c3349a4": "usage quota rate limit reset recover continue",
   "cac7d70a0cd22347": "hide fold running monitoring threads inbox sidebar shelf",
   "743dda5e37bdd614": "beta folders project tree classic sidebar",
+  "5e44213d3518a6cd": "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
   "43eeee8c6cc810b8": "beta boring sidebar folder rows multiline branch pull request details",
   "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
   "87826b0c9c56666e": "hide tool calls commands edits searches work log activity quiet chat zen final answers only",
@@ -24045,10 +24063,8 @@
   "dcb869c6a04805cc": "export import oniprofile enc passphrase disaster recovery clean epoch",
   "7d3bbd58b76cb2b1": "Repository sync bindings",
   "ccaacda7beae9ba4": "repo bindings sticky remote bind unlink checkout shared repo",
-  "f820aa6f07a35735": "Secret providers",
-  "0742fdf920a460db": "1password bitwarden vault bw op credentials api key unlock lock",
-  "1530004d22f67c92": "Add secret provider",
-  "497f762abd2a7481": "new 1password bitwarden vault bw op cli account server url",
+  "821a333f0704b54c": "Bitwarden secret broker",
+  "0872167d584e5fc2": "bitwarden zero exposure broker vault secrets credentials touch id face id lease overnight pass",
   "32649709cb8bbe90": "notes remember agents saved preferences feedback claude code codex memory import",
   "9a4d81660c8f61be": "consolidate merge duplicate stale notes scheduled task",
   "3ef2f40a87c9dfca": "Archived threads",
@@ -24075,14 +24091,32 @@
   "5d79960ab601b701": "Choose shortcut",
   "f57d2947f511bc06": ["Restarting in ", ["seconds"], "s"],
   "25aa1120cc50b690": ["Downloading… ", ["percent"], "%"],
+  "8b67e81535ca6857": "Automatic updates are unavailable in this build.",
   "d2cd8705701f6722": "The update did not install.",
+  "e94ebf8be024a77d": "Could not find the required update yet.",
   "8ab8ab83a9415c6d": "The update could not be downloaded.",
-  "854b8ecc38cdb235": "Time to update",
   "c89853235391b9f6": "An Onicode update has been waiting for two days. Install it to keep working.",
   "237b20452a3b1394": [
     "Onicode ",
     ["version"],
     " has been waiting for two days. Install it to keep working."
+  ],
+  "0b57d4de9f8a6b1d": [
+    ["host"],
+    " requires Onicode ",
+    ["minVersion"],
+    " or newer, and this app is on ",
+    ["clientVersion"],
+    ". Update Onicode to reconnect."
+  ],
+  "e20885dc695e4aa6": "This server",
+  "22593437d6e40672": [
+    ["host"],
+    " runs Onicode ",
+    ["serverVersion"],
+    ", and this app is on ",
+    ["clientVersion"],
+    ". Both must run the same version to connect."
   ],
   "217cf339cb57b5e5": "This version of Onicode is no longer supported. Install the update to keep working.",
   "ed78e27fbe85cb0f": [
@@ -24090,8 +24124,9 @@
     ["version"],
     " to keep working."
   ],
-  "4abee348e58b2712": "Restart to update",
+  "854b8ecc38cdb235": "Time to update",
   "bc03a28db28170a4": "Restart now",
+  "e297913b1aae5d3c": "Download update",
   "2fbd421139ce3c29": "Go back",
   "c4828c33d09ed09c": "Go forward",
   "aba2fe3ecdb4e1ed": [
@@ -24169,6 +24204,17 @@
     " pending"
   ],
   "0d3c18666db35887": ["Group actions for ", ["name"]],
+  "9440a93941cd8f94": "Setting up",
+  "9d97a7f9e1151ede": "Goal",
+  "a64bf8a49e0b84ca": "Working",
+  "9842880493c5d4b3": "Waiting",
+  "4e36ecfa529e06a6": "Approval",
+  "853f8ef3cf7eddc8": "Input",
+  "2b33fbdee40824e8": "Needs you",
+  "4e2cda7e59c8b279": "Limited",
+  "f2c2d92538d121a6": "Failed",
+  "615d2fdc0a93bb24": "Woke",
+  "3289313a9cc92802": "Done",
   "fff4e0dabbb7668d": "New thread in group",
   "e63f39d2dec63ede": "Unpin group",
   "9f574222c0dc9b59": "Pin group",
@@ -24203,16 +24249,6 @@
   ],
   "5b43574dce682f85": "Error occurred",
   "f923e3ed6cf7fd31": "Snooze thread",
-  "9440a93941cd8f94": "Setting up",
-  "9d97a7f9e1151ede": "Goal",
-  "a64bf8a49e0b84ca": "Working",
-  "9842880493c5d4b3": "Waiting",
-  "4e36ecfa529e06a6": "Approval",
-  "853f8ef3cf7eddc8": "Input",
-  "4e2cda7e59c8b279": "Limited",
-  "f2c2d92538d121a6": "Failed",
-  "615d2fdc0a93bb24": "Woke",
-  "3289313a9cc92802": "Done",
   "915c92ecde05b381": "Pending",
   "5d951bbad16901a1": "Pinned",
   "3c63a2b469ed60dc": [
@@ -24317,6 +24353,7 @@
   "c6463f8a590d28c9": ["Onicode ", ["version"], " is ready"],
   "14eb31f3eb6dda11": "Update",
   "c6e4645356d7463a": "If you leave it, Onicode restarts to update while you are away.",
+  "430e1cb20d083490": ["Update Onicode to ", ["version"], " manually on this machine."],
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "Update release notes",
   "9dd53d8800e2c835": "Intel build on Apple Silicon",
@@ -24740,12 +24777,9 @@
   "59e6cdf357f52c19": "The line is where even spending would be.",
   "82f94ffdb2c10992": "Use a reset credit?",
   "2ddc8e12899a5f25": "Use credit",
-  "41f3328940bf1211": ["Account ", ["initials"]],
   "21fbd82ecb2862c7": "Plan",
   "424d7c2e4a55f637": "Pool",
   "542b6cc324265cb6": "Via",
-  "1d28859f957f9a4b": "Used",
-  "b542cf2e60ab1a0a": "Left",
   "d842db45f35ec58e": "Resets",
   "e686e0ac1986b577": "Even pace",
   "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
@@ -24974,6 +25008,7 @@
   "8a51da6d48b38844": "Cache write",
   "0d0ebe731397aaf5": "Output",
   "1ba73c78066f8f9d": "Other",
+  "df402692553d8fd4": "Other output",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Fast",
   "b451c62a2d45932a": "Ultrafast",
@@ -25607,127 +25642,24 @@
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
   "f105ebba00bd4f07": "Could not start a review guide",
-  "36cb362e5532a52c": "Turn off boring sidebar",
-  "2538540e3b2f58ed": "Turn on boring sidebar",
-  "f123603fdca4349c": "Checks failing",
-  "f73f0112ae73e143": "Your review",
-  "a96d64f451f486ff": "Checks running",
-  "c4da46c1c7f9360f": "Review required",
-  "8bab2d861adc005b": "Ready to merge",
-  "6b283ade3bc91978": "Checks passing",
-  "a3d03da7c8b9912e": [
-    "linked",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+  "29ca71aaec1a2e0f": [
+    "Prepare context while the agent works with ",
+    ["providers"],
+    ". For ",
+    ["openCode"],
+    ", changes apply the next time Onicode starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn."
   ],
-  "d2645d42c8609ac7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " linked"],
-        "other": [["count"], " linked"]
-      }
-    ]
-  ],
-  "5b244ccb8a5d771e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " open"],
-        "other": [["count"], " open"]
-      }
-    ]
-  ],
-  "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " wants to merge into ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "4d6f7abb7c73b034": "Stack",
-  "0c48e9d021669ff5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          ["count"],
-          " ",
-          [
-            "term",
-            "select",
-            {
-              "cr": "change request",
-              "mr": "merge request",
-              "other": "pull request"
-            }
-          ]
-        ],
-        "other": [
-          ["count"],
-          " ",
-          [
-            "term",
-            "select",
-            {
-              "cr": "change requests",
-              "mr": "merge requests",
-              "other": "pull requests"
-            }
-          ]
-        ]
-      }
-    ]
-  ],
-  "df402692553d8fd4": "Other output",
-  "163de303cac06994": "In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.",
-  "5e44213d3518a6cd": "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
-  "ae5217891f33d8de": "Agent access for 24h",
-  "e2e8254c030c566c": "Hidden from agent",
-  "a1cf50ddc345b7f3": "Search archived threads",
-  "17465962a6b31078": "No matching archived threads",
-  "bf48d23c0e9359d6": "Try another title, project, or environment.",
-  "dff03ea9a1e7f90c": "Close right panel",
-  "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
-  "c38ec1ad5100c82e": "Manual update required",
-  "bfd4ecb7c3b3287e": "Open downloads",
-  "430e1cb20d083490": ["Update Onicode to ", ["version"], " manually on this machine."],
-  "902921ef8be25448": "macOS can include local agents and their tools in Onicode’s memory total.",
-  "548991cdbcfca669": [
-    "Local agents and their tools use about ",
-    ["usage"],
-    ". macOS can include this in Onicode’s memory total."
-  ],
-  "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
-  "86e2b95d33827ca8": "Voice settings",
-  "fb3692e31c480e22": "Record audio",
-  "2d65ecab1d4b2e9e": "Audio preview",
-  "e5b62c3f63ffccc9": "Attach a recording instead of transcribing it when the model supports audio.",
-  "50b334d6f70f8d11": "Raw audio",
-  "3ea437f214bc0c1d": "Back",
-  "dc82fe53ac351523": "This setting no longer exists in the Onicode version this environment runs.",
-  "cb0cedce492117a7": "Cached",
-  "280f5129804c69ed": [["label"], " (optional)"],
-  "cb6e80b32c4159b4": "Queue",
-  "a49146194dd37d55": "Waits for the current turn to finish, then starts a new turn.",
-  "db00c929f2ff47c0": "Steer or start",
-  "8f978068b714399f": "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle.",
-  "7434809c62781474": "Queued",
-  "bbf04c5214fca9bb": "Delivery",
-  "4b4347a583a51a97": "Needs you",
-  "2b33fbdee40824e8": "Needs you",
-  "94d9357656f20c22": ["Waiting on you · ", ["tasks"]],
-  "b1ce6149856a7fd3": "Waiting on you",
+  "9aea90dd2673afd1": "Resize command output",
+  "d7cb45af5c78b157": "Local checkout or worktree",
+  "9ac86d9a92dfda2c": "current",
+  "bbfee7d6375fc94b": [["position"], " of ", ["count"]],
+  "f52752fa2ecef485": "Current",
+  "1def7da6605df6de": "Recent threads",
+  "8e36744e6d4d7f62": "Release to open",
+  "a18ad75272919742": "Recent Threads: Next",
+  "ce5ca2a15e248983": "Recent Threads: Previous",
+  "6a1b4100eb1d93cb": "Reaches every repository your Atlassian account can.",
+  "f747f15315fb3022": "Create an API token",
   "025dcc42eb22e58a": "Open threads at your last message",
   "3b2d9ef9d4799c03": "Opening threads",
   "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",

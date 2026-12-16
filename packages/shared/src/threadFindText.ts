@@ -153,6 +153,7 @@ function markdownThreadFindText(
     renderInsights = false,
     theme,
     windowsDrivePaths,
+    homeDirectory,
   }: {
     userMessage?: boolean;
     cwd: string | undefined;
@@ -161,6 +162,7 @@ function markdownThreadFindText(
     renderInsights?: boolean;
     theme: "dark" | "light" | undefined;
     windowsDrivePaths?: boolean | undefined;
+    homeDirectory?: string | undefined;
   },
 ): string[] {
   const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
@@ -178,7 +180,7 @@ function markdownThreadFindText(
   const tree = renderer.runSync(renderer.parse(markdown), markdown);
   const resolvedPaths = (hrefs: string[]) =>
     hrefs.flatMap((href) => {
-      const resolved = resolveMarkdownFileLink(href, cwd);
+      const resolved = resolveMarkdownFileLink(href, cwd, cwd, homeDirectory);
       return resolved ? [resolved.position.path] : [];
     });
   const paths = [
@@ -257,7 +259,7 @@ function markdownThreadFindText(
       ) {
         candidate = inlineCodeFilePathCandidate(labelText(node));
       }
-      let resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
+      let resolved = candidate ? resolveMarkdownFileLink(candidate, cwd, cwd, homeDirectory) : null;
       // Chat shows inline and prose `C:\x` as written on a host that cannot open drive paths.
       if (
         (node.tagName === "code" || node.properties?.dataBareDrivePath !== undefined) &&
@@ -357,9 +359,19 @@ export function searchablePlanSegments(
   markdown: string,
   cwd?: string,
   theme?: "dark" | "light",
+  windowsDrivePaths?: boolean,
+  homeDirectory?: string,
 ): readonly string[] {
   const plan = displayedPlanMarkdown(markdown);
-  return [plan.title ?? "Proposed plan", ...markdownThreadFindText(plan.markdown, { cwd, theme })];
+  return [
+    plan.title ?? "Proposed plan",
+    ...markdownThreadFindText(plan.markdown, {
+      cwd,
+      theme,
+      windowsDrivePaths,
+      homeDirectory,
+    }),
+  ];
 }
 
 export function searchableMessageSegments(
@@ -368,12 +380,20 @@ export function searchableMessageSegments(
   skills: readonly InlineSkill[] = [],
   theme?: "dark" | "light",
   windowsDrivePaths?: boolean,
+  homeDirectory?: string,
 ): readonly string[] | null {
   if (message.role === "user") {
     // Clients hide this prompt, so find must not match text nobody can see.
     if (isAttachmentOnlyBootstrapPrompt(message.text)) return [];
     const text = message.context ? message.text : upgradeLegacyContextMessage(message.text).text;
-    return markdownThreadFindText(text, { userMessage: true, cwd, skills, theme, windowsDrivePaths });
+    return markdownThreadFindText(text, {
+      userMessage: true,
+      cwd,
+      skills,
+      theme,
+      windowsDrivePaths,
+      homeDirectory,
+    });
   }
   if (message.role !== "assistant") return null;
   const text =
@@ -385,5 +405,6 @@ export function searchableMessageSegments(
     renderInsights: true,
     theme,
     windowsDrivePaths,
+    homeDirectory,
   });
 }

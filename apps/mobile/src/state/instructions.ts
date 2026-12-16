@@ -1,8 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  createInstructionsEnvironmentAtoms,
-  offersInstructions,
-} from "@onicode/client-runtime/state/instructions";
+import { createInstructionsEnvironmentAtoms } from "@onicode/client-runtime/state/instructions";
 import type { EnvironmentId } from "@onicode/contracts";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -14,7 +11,7 @@ export const instructionsEnvironment = createInstructionsEnvironmentAtoms(connec
 export function useCanManageInstructions(environmentId: EnvironmentId | null): boolean {
   const offered = useAtomValue(
     environmentServerConfigsAtom,
-    (configs) => environmentId !== null && offersInstructions(configs.get(environmentId)),
+    (configs) => environmentId !== null && configs.has(environmentId),
   );
   const permitted = useAtomValue(instructionsEnvironment.write.permissionAtom(environmentId));
   return offered && permitted;

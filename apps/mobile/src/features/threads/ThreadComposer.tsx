@@ -432,18 +432,19 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       states: uploadStates,
     });
   const currentModelSelection = props.selectedThread.modelSelection;
-  const workspaceConfig = serverConfigForCwd(props.serverConfig, props.projectCwd);
+  const selectedInstanceId = props.selectedThread.modelSelection.instanceId;
   const modelUnavailable =
     props.connectionState === "connected" &&
     isModelSelectionUnavailable(
-      workspaceConfig,
+      serverConfigForCwd(props.serverConfig, props.projectCwd),
       currentModelSelection,
       props.selectedThread.projectId,
     );
   const selectedProviderStatus =
-    workspaceConfig?.providers.find((p) => p.instanceId === currentModelSelection.instanceId) ??
-    null;
-  const selectedModelSupportsAudio =
+    serverConfigForCwd(props.serverConfig, props.projectCwd)?.providers.find(
+      (p) => p.instanceId === selectedInstanceId,
+    ) ?? null;
+  const modelSupportsAudio =
     findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
       ?.supportsAudioInput === true;
   const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
@@ -472,9 +473,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     { editingQueuedMessage: queuedEdit !== null },
   );
   const freshSessionSupported =
-    !props.isDraft &&
-    props.selectedThread.latestRun != null &&
-    props.serverConfig?.environment.capabilities.freshContext === true;
+    !props.isDraft && props.selectedThread.latestRun != null && props.serverConfig != null;
   // A send waits for converting images, so they count as attached.
   const holdsOnlyText = draftAttachments.length === 0 && !imagesConverting;
   const draftRunsLocally = composerRunsDraftLocally({
@@ -583,7 +582,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const maxAudioBytes =
     props.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes;
   const acceptsAudio =
-    hasEnvironmentVoiceCapture && maxAudioBytes !== undefined && selectedModelSupportsAudio;
+    hasEnvironmentVoiceCapture && maxAudioBytes !== undefined && modelSupportsAudio;
   const composerLocked = props.interactionLocked === true || queuedEdit?.saving === true;
   const voiceInput = useVoiceInputController({
     disabled: composerLocked,

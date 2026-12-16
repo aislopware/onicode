@@ -139,6 +139,13 @@ it.effect("loads only due tasks and skips corrupt due rows without decoding sett
         enabled: 1,
         status: "failed",
       },
+      {
+        id: "future-expanded-year",
+        next: "+010000-01-01T00:00:00.000Z",
+        enabled: 1,
+        status: "never",
+        scheduleJson: '{"type":"interval","everyMs":251613345600000}',
+      },
       { id: "due-bad-date", next: "", enabled: 1, status: "never" },
       {
         id: "due-corrupt",
@@ -1219,7 +1226,7 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
     const seedLaunched = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const layer = makeScheduledTaskServiceLayer({
       sql,
-      scheduler: { register: () => Effect.void },
+      scheduler: { register: () => Effect.void, kick: () => Effect.void },
       decorateLaunch: (real) => ({
         ...real,
         isNonGitProject: () => Effect.succeed(false),
@@ -1441,7 +1448,7 @@ it.effect("a Run Now whose caller goes away mid-launch still binds the launched 
     const launched = ThreadId.make("thread:caller-gone-task");
     const layer = makeScheduledTaskServiceLayer({
       sql,
-      scheduler: { register: () => Effect.void },
+      scheduler: { register: () => Effect.void, kick: () => Effect.void },
       decorateLaunch: (real) => ({
         ...real,
         launch: (input) =>
@@ -1463,6 +1470,7 @@ it.effect("a Run Now whose caller goes away mid-launch still binds the launched 
       }),
     });
     yield* Effect.gen(function* () {
+      yield* seedThread(launched, ProjectId.make("project:test"));
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:caller-gone"),
@@ -1496,7 +1504,7 @@ it.effect("a launch that fails because the project is gone records that reason",
     const sql = yield* SqlClient.SqlClient;
     const layer = makeScheduledTaskServiceLayer({
       sql,
-      scheduler: { register: () => Effect.void },
+      scheduler: { register: () => Effect.void, kick: () => Effect.void },
     });
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
@@ -1538,7 +1546,7 @@ it.effect.each([
       const retargeted = yield* Deferred.make<void>();
       const layer = makeScheduledTaskServiceLayer({
         sql,
-        scheduler: { register: () => Effect.void },
+        scheduler: { register: () => Effect.void, kick: () => Effect.void },
         decorateThreadManagement: (real) => ({
           ...real,
           sendToThread: (input) =>
@@ -1773,7 +1781,7 @@ it.effect("an editor's save is refused once the fields it loaded changed elsewhe
     let beforeCommit: Effect.Effect<unknown> = Effect.void;
     const layer = makeScheduledTaskServiceLayer({
       sql,
-      scheduler: { register: () => Effect.void },
+      scheduler: { register: () => Effect.void, kick: () => Effect.void },
       decorateLaunch: (real) => ({
         ...real,
         isNonGitProject: () =>
@@ -2136,6 +2144,7 @@ it.effect("a task paused while the scheduler checks for a queued run does not st
                 ),
               )
             : Effect.void,
+        kick: () => Effect.void,
       },
       decorateThreadManagement: (real) => ({
         ...real,
@@ -2192,7 +2201,7 @@ it.effect(
       const launched = yield* Ref.make<Array<{ readonly type: string }>>([]);
       const layer = makeScheduledTaskServiceLayer({
         sql,
-        scheduler: { register: () => Effect.void },
+        scheduler: { register: () => Effect.void, kick: () => Effect.void },
         decorateLaunch: (real) => ({
           ...real,
           isNonGitProject: () => Effect.succeed(true),

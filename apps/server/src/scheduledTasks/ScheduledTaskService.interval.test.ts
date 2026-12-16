@@ -393,6 +393,7 @@ it.effect("a gate that fails after the clock steps back does not reopen its slot
                   Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
                 ),
               ),
+        kick: () => Effect.void,
       },
       // The host clock drops to before the slot while the gate runs.
       processRunner: {

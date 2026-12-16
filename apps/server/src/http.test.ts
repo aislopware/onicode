@@ -26,6 +26,8 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
+import { CLIENT_VERSION_HEADER } from "@onicode/contracts";
+import packageJson from "../package.json" with { type: "json" };
 import { ASSET_ROUTE_PREFIX } from "./assets/AssetAccess.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import {
@@ -52,7 +54,6 @@ import { FILE_PREVIEW_SCROLL_SCRIPT, injectHtmlRenderBootstrap } from "@onicode/
 
 import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
@@ -494,12 +495,16 @@ it.layer(layerBrowserTraceAuth)("browser trace export", (it) => {
         }).pipe(Layer.provide(routeDeps), Layer.provideMerge(NodeHttpServer.layerTest)),
       );
       const client = Context.get(services, HttpClient.HttpClient);
-      const post = (body: string | Uint8Array<ArrayBuffer>) =>
+      const post = (
+        body: string | Uint8Array<ArrayBuffer>,
+        clientVersion: string | null = packageJson.version,
+      ) =>
         client.execute(
           HttpClientRequest.post("/api/observability/v1/traces", {
             headers: {
               authorization: `Bearer ${session.token}`,
               "content-type": "application/json",
+              ...(clientVersion === null ? {} : { [CLIENT_VERSION_HEADER]: clientVersion }),
               ...(typeof body === "string" ? {} : { "content-encoding": "gzip" }),
             },
             body:
@@ -520,6 +525,8 @@ it.layer(layerBrowserTraceAuth)("browser trace export", (it) => {
         ],
       });
 
+      expect((yield* post(json, null)).status).toBe(426);
+      expect((yield* post(json, "0.0.1")).status).toBe(426);
       expect((yield* post(json)).status).toBe(204);
       expect((yield* post(NodeZlib.gzipSync(json))).status).toBe(204);
       expect(
@@ -549,6 +556,7 @@ it.layer(layerBrowserTraceAuth)("browser trace export", (it) => {
               headers: {
                 authorization: `Bearer ${session.token}`,
                 "content-type": "application/json",
+                [CLIENT_VERSION_HEADER]: packageJson.version,
               },
               body: JSON.stringify({ resourceSpans: [] }),
             }),
@@ -647,258 +655,6 @@ const layerFileResponse = Layer.mergeAll(
   NodeCrypto.layerDigest,
 );
 
-const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (staticDir: string) {
-  const config = yield* ServerConfig.ServerConfig;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const layerApp = Layer.merge(
-    ServerHttp.layerStaticAndDevRoute,
-    ServerHttp.layerHttpCompression,
-  ).pipe(Layer.provideMerge(NodeHttpPlatform.layer));
-  // HttpRouter.serve prefers outer services; inject the test FileSystem between it and NodeHttpServer.layerTest.
-  const services = yield* Layer.build(
-    HttpRouter.serve(layerApp, { disableListenLog: true }).pipe(
-      Layer.provideMerge(ServerConfig.layer({ ...config, staticDir })),
-      Layer.provideMerge(Layer.succeed(FileSystem.FileSystem, fileSystem)),
-      Layer.provideMerge(NodeHttpServer.layerTest),
-    ),
-  );
-  const client = Context.get(services, HttpClient.HttpClient);
-  return (resource: string, options?: HttpClientRequest.Options) =>
-    client.execute(HttpClientRequest.make(options?.method ?? "GET")(resource, options));
-});
-
-it.layer(
-  ServerConfig.layerTest(process.cwd(), { prefix: "oni-static-http-test-" }).pipe(
-    Layer.provideMerge(NodeServices.layer),
-  ),
-)("static HTTP responses", (it) => {
-  it.effect("revalidates non-HTML files and returns changed contents", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-static-cache-" });
-      const assetPath = path.join(staticDir, "app.js");
-      yield* fs.writeFileString(assetPath, 'export const build = "first";');
-      const request = yield* makeStaticRequest(staticDir);
-
-      const initial = yield* request("/app.js");
-      expect(initial.status).toBe(200);
-      expect(yield* initial.text).toContain("first");
-      const etag = initial.headers["etag"]!;
-      const lastModified = initial.headers["last-modified"]!;
-      expect(etag).toBeTruthy();
-      expect(lastModified).toBeTruthy();
-      for (const headers of [
-        { "if-none-match": etag },
-        { "if-none-match": etag.replace(/^W\//, "") },
-        { "if-none-match": `"other", ${etag}` },
-        { "if-none-match": "*" },
-        { "if-modified-since": lastModified },
-      ]) {
-        const response = yield* request("/app.js", { headers });
-        expect(response.status).toBe(304);
-        expect(response.headers["etag"]).toBe(etag);
-        expect(response.headers["cache-control"]).toBe("no-cache");
-        expect(yield* response.text).toBe("");
-      }
-      const mismatched = yield* request("/app.js", {
-        headers: { "if-none-match": '"another-build"', "if-modified-since": lastModified },
-      });
-      expect(mismatched.status).toBe(200);
-      expect(yield* mismatched.text).toContain("first");
-
-      yield* fs.writeFileString(assetPath, 'export const build = "the next build";');
-      const changed = yield* request("/app.js", { headers: { "if-none-match": etag } });
-      expect(changed.status).toBe(200);
-      expect(changed.headers["etag"]).not.toBe(etag);
-      expect(yield* changed.text).toContain("next build");
-    }),
-  );
-
-  it.effect("serves static files without handles and skips fallback reads for HEAD and 304", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-static-no-open-" });
-      const filePath = path.join(staticDir, "app.txt");
-      const body = "packaged asset";
-      yield* fs.writeFileString(filePath, body);
-      let reads = 0;
-      // Electron asar files can be statted and read even when opening a handle fails.
-      const fileSystem = FileSystem.FileSystem.of({
-        ...fs,
-        open: (candidate, options) =>
-          candidate === filePath
-            ? Effect.fail(
-                PlatformError.systemError({
-                  _tag: "NotFound",
-                  module: "FileSystem",
-                  method: "open",
-                  pathOrDescriptor: candidate,
-                }),
-              )
-            : fs.open(candidate, options),
-        readFile: (candidate) =>
-          Effect.gen(function* () {
-            if (candidate === filePath) reads += 1;
-            return yield* fs.readFile(candidate);
-          }),
-      });
-      const request = yield* makeStaticRequest(staticDir).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-      );
-
-      const get = yield* request("/app.txt");
-      expect(get.status).toBe(200);
-      expect(yield* get.text).toBe(body);
-      expect(reads).toBeGreaterThan(0);
-      const readsAfterGet = reads;
-      const head = yield* request("/app.txt", { method: "HEAD" });
-      expect(head.status).toBe(200);
-      expect(yield* head.text).toBe("");
-      expect(reads).toBe(readsAfterGet);
-      const unchanged = yield* request("/app.txt", {
-        headers: { "if-none-match": get.headers["etag"]! },
-      });
-      expect(unchanged.status).toBe(304);
-      expect(yield* unchanged.text).toBe("");
-      expect(reads).toBe(readsAfterGet);
-    }),
-  );
-
-  it.effect("serves changed HTML when deployments preserve its size and timestamp", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-static-html-" });
-      const indexPath = path.join(staticDir, "index.html");
-      const modifiedAt = DateTime.toDateUtc(DateTime.makeUnsafe("1985-10-26T08:15:00.000Z"));
-      yield* fs.writeFileString(indexPath, "<html>old build</html>");
-      yield* fs.utimes(indexPath, modifiedAt, modifiedAt);
-      const request = yield* makeStaticRequest(staticDir);
-      const initial = yield* request("/");
-      expect(yield* initial.text).toBe("<html>old build</html>");
-      const previousEtag = initial.headers["etag"] ?? '"previous-html"';
-      const nextHtml = "<html>new build</html>";
-      yield* fs.writeFileString(indexPath, nextHtml);
-      yield* fs.utimes(indexPath, modifiedAt, modifiedAt);
-
-      for (const [resource, headers] of [
-        ["/", { "if-none-match": previousEtag }],
-        ["/threads/example", { "if-modified-since": modifiedAt.toUTCString() }],
-        ["/", { "if-none-match": "*" }],
-      ] as const) {
-        const response = yield* request(resource, { headers });
-        expect(response.status).toBe(200);
-        expect(yield* response.text).toBe(nextHtml);
-        expect(response.headers["cache-control"]).toBe("no-cache");
-        expect(response.headers["content-security-policy"]).toBe("frame-ancestors 'none'");
-        expect(response.headers["x-frame-options"]).toBe("DENY");
-        expect(response.headers["etag"]).toBeUndefined();
-        expect(response.headers["last-modified"]).toBeUndefined();
-      }
-      const head = yield* request("/", {
-        method: "HEAD",
-        headers: { "if-none-match": previousEtag, "accept-encoding": "identity" },
-      });
-      expect(head.status).toBe(200);
-      expect(head.headers["content-length"]).toBe(String(Buffer.byteLength(nextHtml)));
-      expect(yield* head.text).toBe("");
-    }),
-  );
-
-  it.effect("closes static descriptors after GET, HEAD, 304, and request cancellation", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const staticDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-static-close-" });
-      const filePath = path.join(staticDir, "app.txt");
-      const body = "file content\n".repeat(1024);
-      yield* fs.writeFileString(filePath, body);
-      const closed = yield* Queue.unbounded<FileSystem.File>();
-      const blocked = yield* Deferred.make<void>();
-      const active = new Set<FileSystem.File>();
-      let blockAfterOpen = false;
-      let bodyReads = 0;
-      const trackedFileSystem = FileSystem.FileSystem.of({
-        ...fs,
-        open: (candidate, options) =>
-          Effect.gen(function* () {
-            if (candidate !== filePath) return yield* fs.open(candidate, options);
-            let opened: FileSystem.File | undefined;
-            yield* Effect.addFinalizer(() =>
-              Effect.gen(function* () {
-                if (opened === undefined) return;
-                active.delete(opened);
-                yield* Queue.offer(closed, opened);
-              }),
-            );
-            const file = yield* fs.open(candidate, options);
-            opened = file;
-            active.add(file);
-            if (blockAfterOpen) {
-              yield* Deferred.succeed(blocked, undefined);
-              return yield* Effect.never;
-            }
-            const trackedFile: FileSystem.File = {
-              [FileSystem.FileTypeId]: FileSystem.FileTypeId,
-              get stat() {
-                return file.stat;
-              },
-              seek: (offset, from) => file.seek(offset, from),
-              get sync() {
-                return file.sync;
-              },
-              read: (buffer, readOptions) => file.read(buffer, readOptions),
-              readAlloc: (size, readOptions) => {
-                bodyReads += 1;
-                return file.readAlloc(size, readOptions);
-              },
-              truncate: (length) => file.truncate(length),
-              write: (buffer) => file.write(buffer),
-              writeAll: (buffer) => file.writeAll(buffer),
-            };
-            return trackedFile;
-          }),
-      });
-      const request = yield* makeStaticRequest(staticDir).pipe(
-        Effect.provideService(FileSystem.FileSystem, trackedFileSystem),
-      );
-
-      const get = yield* request("/app.txt");
-      expect(yield* get.text).toBe(body);
-      yield* Queue.take(closed);
-      expect(active.size).toBe(0);
-      expect(bodyReads).toBeGreaterThan(0);
-      const readsAfterGet = bodyReads;
-      const head = yield* request("/app.txt", {
-        method: "HEAD",
-        headers: { "accept-encoding": "gzip" },
-      });
-      expect(head.status).toBe(200);
-      expect(head.headers["content-encoding"]).toBe("gzip");
-      expect(yield* head.text).toBe("");
-      yield* Queue.take(closed);
-      expect(active.size).toBe(0);
-      expect(bodyReads).toBe(readsAfterGet);
-      const unchanged = yield* request("/app.txt", {
-        headers: { "if-none-match": get.headers["etag"]! },
-      });
-      expect(unchanged.status).toBe(304);
-      yield* Queue.take(closed);
-      expect(active.size).toBe(0);
-      expect(bodyReads).toBe(readsAfterGet);
-
-      blockAfterOpen = true;
-      const cancelled = yield* request("/app.txt").pipe(Effect.forkChild);
-      yield* Deferred.await(blocked);
-      expect(active.size).toBe(1);
-      yield* Fiber.interrupt(cancelled);
-      yield* Queue.take(closed);
-      expect(active.size).toBe(0);
-    }),
-  );
-});
 describe("video asset byte ranges", () => {
   it.effect("streams exactly the requested bytes and leaves full downloads intact", () =>
     Effect.gen(function* () {

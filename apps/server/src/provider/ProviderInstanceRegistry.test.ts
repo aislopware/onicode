@@ -3,9 +3,7 @@ import * as CodeModeTestkit from "../codeMode/codeModeTestkit.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -16,9 +14,6 @@ import {
   type ProviderInstanceConfigMap,
   type ResolvedProviderInstanceEnvironment,
   ProviderInstanceId,
-  SecretProviderId,
-  SettingsSecretValue,
-  type SecretReference,
 } from "@onicode/contracts";
 import * as ProviderLatestVersions from "@onicode/provider-core/server/ProviderLatestVersions";
 import * as McpProviderSessions from "@onicode/provider-core/server/McpProviderSessions";
@@ -53,10 +48,7 @@ import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestra
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import type { AnyProviderDriver, ProviderInstance } from "@onicode/provider-core/server/driver";
-
-vi.mock("@anthropic-ai/claude-agent-sdk", { spy: true });
 
 const layerTestHttpClient = Layer.succeed(
   HttpClient.HttpClient,
@@ -70,31 +62,35 @@ const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 
 const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
 
-const layerBackgroundPolicyAlwaysRun = Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-  reportClientActivity: () => Effect.void,
-  removeRpcClient: () => Effect.void,
-  snapshot: Effect.succeed({
-    hostPower: {
-      source: "unknown",
-      idle: "unknown",
-      idleSeconds: null,
-      locked: "unknown",
-      suspended: false,
-      onBattery: "unknown",
-      lowPowerMode: "unknown",
-      thermalState: "unknown",
-      stale: true,
+const layerBackgroundPolicyAlwaysRun = Layer.succeed(
+  BackgroundPolicy.BackgroundPolicy,
+  BackgroundPolicy.BackgroundPolicy.of({
+    reportClientActivity: () => Effect.void,
+    removeRpcClient: () => Effect.void,
+    snapshot: Effect.succeed({
+      hostPower: {
+        source: "unknown",
+        idle: "unknown",
+        idleSeconds: null,
+        locked: "unknown",
+        suspended: false,
+        onBattery: "unknown",
+        lowPowerMode: "unknown",
+        thermalState: "unknown",
+        stale: true,
+        updatedAt: TEST_EPOCH,
+      },
+      leases: [],
+      activeForegroundLeaseCount: 0,
+      activeScopeKeys: [],
+      shouldRunOpportunisticWork: true,
       updatedAt: TEST_EPOCH,
-    },
-    leases: [],
-    activeForegroundLeaseCount: 0,
-    activeScopeKeys: [],
-    shouldRunOpportunisticWork: true,
-    updatedAt: TEST_EPOCH,
+    }),
+    shouldRunScopeWork: () => Effect.succeed(true),
+    shouldRunOpportunisticWork: Effect.succeed(true),
+    shouldRunHostWork: Effect.succeed(true),
   }),
-  shouldRunScopeWork: () => Effect.succeed(true),
-  shouldRunOpportunisticWork: Effect.succeed(true),
-});
+);
 
 const makeCodexConfig = (overrides: Partial<CodexSettings>): CodexSettings => ({
   enabled: false,
@@ -176,7 +172,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     NodeCrypto.layer,
     layerTestHttpClient,
     ModelManifest.layerTest,
-    ServerSettings.layerTest({ enableProviderUpdateChecks: false }),
+    ServerSettings.layerTest(),
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make("00000000-0000-4000-8000-000000000001")),
     }),
@@ -185,9 +181,15 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       ProviderEventLoggers.ProviderEventLoggers,
       ProviderEventLoggers.NoOpProviderEventLoggers,
     ),
-    ProviderLatestVersions.layer,
+    // A real lookup runs `npm view` with its cache in the temp base dir and can outlive that
+    // dir's removal at teardown; no test here checks version advisories.
+    Layer.succeed(ProviderLatestVersions.ProviderLatestVersions, {
+      cached: () => Effect.succeed(null),
+      lastKnown: () => Effect.succeed(null),
+      invalidate: () => Effect.void,
+      invalidateAll: Effect.void,
+    }),
     McpProviderSessions.layer,
-    CodeModeTestkit.driverServicesLayer,
     ProviderInstallationGate.layer,
     ResetCreditCoordinator.layerTest,
     Layer.succeed(
@@ -198,11 +200,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }),
     ),
   );
-  // Built first so it is released last: its temp dir holds the npm cache that version
-  // lookups forked into ProviderLatestVersions' scope still write into while it closes.
   const layerBaseDeps = Layer.mergeAll(
     ServerSecretStore.layer,
-    SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
     CodexInstallation.CodexInstallation.layer.pipe(
       Layer.provide(Layer.succeed(HostProcess.Environment, {})),
     ),
@@ -212,6 +211,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         prefix: "provider-instance-registry-test",
       }),
     ),
+    Layer.provideMerge(CodeModeTestkit.driverServicesLayer),
     Layer.provideMerge(layerBaseInfra),
   );
   const layerBase = ProviderHostLive.layer.pipe(Layer.provideMerge(layerBaseDeps));
@@ -349,7 +349,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }
       // The instance hears of a new name only.
       expect(renames).toEqual("displayName" in presentation ? ["Renamed"] : []);
-    }).pipe(withRegistryLayer),
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("rereads usage limits on a new usage grant only where the limits need it", () =>
@@ -399,7 +399,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         entries({ ungated: "allowed", gated: "allowed", witness: "allowed" }),
       );
       expect(yield* Queue.take(refreshed)).toBe("gated");
-    }).pipe(withRegistryLayer),
+    }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("tells clients which instances can investigate a checkout", () =>
@@ -660,39 +660,66 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       if (yield* HostProcess.isWindows) return;
 
       const fixtures = yield* makeTildeProviderFixtures();
-      const claudeId = ProviderInstanceId.make("claude_probe_recovery");
-      let probeCount = 0;
-      let successfulProbeCount = 0;
-      let failProbe = false;
-      const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
-        () =>
-          ({
-            initializationResult: () => {
-              probeCount++;
-              if (failProbe) return Promise.reject(new Error("initialization failed"));
-              successfulProbeCount++;
-              const first = successfulProbeCount === 1;
-              return Promise.resolve({
-                commands: [
-                  { name: first ? "last-good" : "recovered", description: "", argumentHint: "" },
-                ],
-                account: {
-                  email: first ? "account-a@example.com" : "account-b@example.com",
-                  organization: first ? "org-a" : "org-b",
-                  subscriptionType: "pro",
-                  tokenSource: "oauth",
-                },
-              });
-            },
-            usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
-              rate_limits_available: true,
-              rate_limits: {
-                five_hour: { utilization: 12, resets_at: "2026-07-18T14:39:00Z" },
-              },
-            }),
-          }) as ReturnType<typeof ClaudeSdk.query>,
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const probeStatePath = path.join(fixtures.claudeHomePath, "probe-state.json");
+      const probeLogPath = path.join(fixtures.claudeHomePath, "probes.log");
+      const fakeClaudePath = path.join(fixtures.claudeHomePath, "claude-probe-recovery.mjs");
+      yield* fs.writeFileString(
+        fakeClaudePath,
+        [
+          "#!/usr/bin/env node",
+          'import * as fs from "node:fs";',
+          'import * as readline from "node:readline";',
+          'if (process.argv.includes("--version")) { process.stdout.write("claude 2.1.219\\n"); process.exit(0); }',
+          `const statePath = ${JSON.stringify(probeStatePath)};`,
+          `const logPath = ${JSON.stringify(probeLogPath)};`,
+          "const lines = readline.createInterface({ input: process.stdin });",
+          'lines.on("line", (line) => {',
+          "  const message = JSON.parse(line);",
+          '  if (message.type !== "control_request") return;',
+          "  const subtype = message.request?.subtype;",
+          '  if (subtype === "initialize") {',
+          '    fs.appendFileSync(logPath, "probe\\n");',
+          '    const state = JSON.parse(fs.readFileSync(statePath, "utf8"));',
+          "    if (state.fail) {",
+          '      process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "error", request_id: message.request_id, error: "initialization failed" } }) + "\\n");',
+          "      return;",
+          "    }",
+          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { commands: [{ name: state.command, description: "", argumentHint: "" }], agents: [], models: [], output_style: "default", available_output_styles: ["default"], account: { email: state.email, organization: state.organization, subscriptionType: "pro", tokenSource: "oauth" } } } }) + "\\n");',
+          "    return;",
+          "  }",
+          '  if (subtype === "get_usage") {',
+          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { session: {}, subscription_type: "pro", rate_limits_available: true, rate_limits: { five_hour: { utilization: 12, resets_at: "2026-07-18T14:39:00Z" } } } } }) + "\\n");',
+          "    return;",
+          "  }",
+          '  if (subtype === "get_settings") {',
+          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { effective: {}, sources: [] } } }) + "\\n");',
+          "    return;",
+          "  }",
+          "});",
+          "const keepAlive = setInterval(() => {}, 1_000);",
+          'lines.on("close", () => { clearInterval(keepAlive); process.exit(0); });',
+        ].join("\n"),
       );
-      yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+      yield* fs.chmod(fakeClaudePath, 0o755);
+      const setProbeState = (state: {
+        readonly fail: boolean;
+        readonly command: string;
+        readonly email: string;
+        readonly organization: string;
+      }) => fs.writeFileString(probeStatePath, JSON.stringify(state));
+      const readProbeCount = fs.readFileString(probeLogPath).pipe(
+        Effect.map((content) => content.trim().split("\n").filter(Boolean).length),
+        Effect.orElseSucceed(() => 0),
+      );
+      yield* setProbeState({
+        fail: false,
+        command: "last-good",
+        email: "account-a@example.com",
+        organization: "org-a",
+      });
+      const claudeId = ProviderInstanceId.make("claude_probe_recovery");
 
       const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
         drivers: [ClaudeDriver],
@@ -702,7 +729,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             enabled: true,
             config: makeClaudeConfig({
               enabled: true,
-              binaryPath: fixtures.claudeBinaryPath,
+              binaryPath: fakeClaudePath,
               homePath: fixtures.claudeHomePath,
             }),
           },
@@ -718,17 +745,24 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         slashCommands: expect.arrayContaining([expect.objectContaining({ name: "last-good" })]),
       });
       expect(first.usageLimits?.unavailable).toBeUndefined();
+      expect(yield* readProbeCount).toBe(1);
 
       yield* TestClock.adjust("1 second");
       yield* claude!.invalidateCaches ?? Effect.void;
-      failProbe = true;
+      yield* setProbeState({
+        fail: true,
+        command: "recovered",
+        email: "account-b@example.com",
+        organization: "org-b",
+      });
       const fallback = yield* claude!.snapshot.refresh;
       expect(fallback).toMatchObject({
         status: "ready",
         auth: { status: "authenticated", email: "account-a@example.com", workspaceId: "org-a" },
         slashCommands: expect.arrayContaining([expect.objectContaining({ name: "last-good" })]),
       });
-      const fallbackProbeCount = probeCount;
+      const fallbackProbeCount = yield* readProbeCount;
+      expect(fallbackProbeCount).toBeGreaterThan(1);
 
       const repeatedFailure = yield* claude!.snapshot.refresh;
       expect(repeatedFailure).toMatchObject({
@@ -736,26 +770,36 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         auth: { status: "unknown" },
         message: "Claude Agent CLI failed while checking account status.",
       });
-      expect(probeCount).toBeGreaterThan(fallbackProbeCount);
+      expect(repeatedFailure.slashCommands).not.toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: "last-good" })]),
+      );
+      const repeatedProbeCount = yield* readProbeCount;
+      expect(repeatedProbeCount).toBeGreaterThan(fallbackProbeCount);
 
-      failProbe = false;
+      yield* setProbeState({
+        fail: false,
+        command: "recovered",
+        email: "account-b@example.com",
+        organization: "org-b",
+      });
       const recovered = yield* claude!.snapshot.refresh;
       expect(recovered).toMatchObject({
         status: "ready",
         auth: { status: "authenticated", email: "account-b@example.com", workspaceId: "org-b" },
         slashCommands: expect.arrayContaining([expect.objectContaining({ name: "recovered" })]),
       });
+      expect(recovered.usageLimits?.unavailable).toBeUndefined();
+      expect(yield* readProbeCount).toBeGreaterThan(repeatedProbeCount);
     }).pipe(withRegistryLayer),
   );
 
   const makeClaudeCacheFixture = Effect.fnUntraced(function* (
-    state: "ready" | "signed-out" | "usage-failed",
+    state: "signed-out" | "usage-failed",
   ) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const fixtures = yield* makeTildeProviderFixtures();
     const recovered = path.join(fixtures.claudeHomePath, "recovered");
-    const probeLog = path.join(fixtures.claudeHomePath, "probes.log");
     const instanceId = ProviderInstanceId.make("claude_cache");
     const { registry } = yield* makeProviderInstanceRegistry({
       drivers: [ClaudeDriver],
@@ -764,19 +808,14 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           driver: ProviderDriverKind.make("claudeAgent"),
           enabled: true,
           environment: [
-            { name: "ONICODE_CLAUDE_PROBE_LOG", value: probeLog, sensitive: false },
-            ...(state === "ready"
-              ? []
-              : [
-                  {
-                    name:
-                      state === "signed-out"
-                        ? "ONICODE_CLAUDE_LOGIN_MARKER"
-                        : "ONICODE_CLAUDE_USAGE_FAILS_UNTIL",
-                    value: recovered,
-                    sensitive: false,
-                  },
-                ]),
+            {
+              name:
+                state === "signed-out"
+                  ? "ONICODE_CLAUDE_LOGIN_MARKER"
+                  : "ONICODE_CLAUDE_USAGE_FAILS_UNTIL",
+              value: recovered,
+              sensitive: false,
+            },
           ],
           config: makeClaudeConfig({
             enabled: true,
@@ -791,7 +830,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     return {
       refresh: instance!.snapshot.refresh,
       recover: fs.writeFileString(recovered, ""),
-      probeLog: fs.readFileString(probeLog),
     };
   });
 
@@ -862,142 +900,39 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
   );
 });
 
-describe("ProviderInstanceRegistry secret environment", () => {
+describe("ProviderInstanceRegistry host PATH rebuild", () => {
   const driverKind = ProviderDriverKind.make("fake");
   const instanceId = ProviderInstanceId.make("fake_main");
-  const secret: SecretReference = {
-    provider: SecretProviderId.make("personal"),
-    reference: "op://Private/OpenAI/credential",
-  };
 
-  function setup(
-    initial: Record<string, string>,
-    configSchema: AnyProviderDriver["configSchema"] = Schema.Unknown,
-    config: unknown = {},
-  ) {
-    const vault = new Map(Object.entries(initial));
-    const reads: Array<ReadonlyArray<string>> = [];
-    const invalidated: Array<ReadonlyArray<string>> = [];
+  function setup() {
     const created: Array<ResolvedProviderInstanceEnvironment> = [];
-    const configs: Array<unknown> = [];
     const driver: AnyProviderDriver = {
       driverKind,
       metadata: { displayName: "Fake" },
-      configSchema,
+      configSchema: Schema.Unknown,
       defaultConfig: () => ({}),
       create: (input) =>
         Effect.sync(() => {
           created.push(input.environment);
-          configs.push(input.config);
           return { instanceId: input.instanceId, enabled: input.enabled } as ProviderInstance;
         }),
     };
-    const gate = Deferred.makeUnsafe<void>();
-    const resolver = Layer.succeed(SecretResolver.SecretResolver, {
-      label: (provider) => Effect.succeed(provider),
-      read: (references) =>
-        Deferred.await(gate).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              reads.push(references.map((reference) => reference.reference));
-              return references.map((reference) => vault.get(reference.reference));
-            }),
-          ),
-        ),
-      invalidate: (references = []) =>
-        Effect.sync(() => {
-          if (Array.isArray(references)) {
-            invalidated.push(references.map((reference) => reference.reference));
-          }
-        }),
-    });
     const configMap: ProviderInstanceConfigMap = {
       [instanceId]: {
         driver: driverKind,
-        config,
+        config: {},
         environment: [
-          { name: "OPENAI_API_KEY", value: secret, sensitive: true },
+          { name: "OPENAI_API_KEY", value: "sk-live", sensitive: true },
           { name: "BASE_URL", value: "https://example.test", sensitive: false },
         ],
       },
     };
-    const makeGated = makeProviderInstanceRegistry({ drivers: [driver], configMap }).pipe(
-      Effect.provide(resolver),
-    );
-    // Secrets are read after startup, so wait for the change that applies them.
-    const make = Effect.gen(function* () {
-      const built = yield* makeGated;
-      const changes = yield* built.registry.subscribeChanges;
-      yield* Deferred.succeed(gate, undefined);
-      yield* PubSub.take(changes);
-      return built;
-    });
-    return { vault, reads, invalidated, created, configs, configMap, make, makeGated, gate };
+    const make = makeProviderInstanceRegistry({ drivers: [driver], configMap });
+    return { created, make };
   }
 
-  it.effect("starts an instance with the secret its environment points at", () => {
-    const fixture = setup({ [secret.reference]: "sk-live" });
-    return Effect.gen(function* () {
-      const { registry } = yield* fixture.make;
-
-      expect(yield* registry.getInstance(instanceId)).toBeDefined();
-      expect(fixture.created).toEqual([
-        [
-          { name: "OPENAI_API_KEY", value: "sk-live", sensitive: true },
-          { name: "BASE_URL", value: "https://example.test", sensitive: false },
-        ],
-      ]);
-    });
-  });
-
-  // An empty secret must not let a driver fall back to a credential the server inherited.
-  it.effect.each([
-    ["missing", {}],
-    ["empty", { [secret.reference]: " " }],
-  ] as const)("marks an instance unavailable when its secret is %s", ([, initial]) => {
-    const fixture = setup(initial);
-    return Effect.gen(function* () {
-      const { registry, mutator } = yield* fixture.make;
-      const readsAtStartup = fixture.reads.length;
-
-      expect(yield* registry.getInstance(instanceId)).toBeUndefined();
-      expect(fixture.created).toEqual([]);
-      const [unavailable] = yield* registry.listUnavailable;
-      expect(unavailable?.instanceId).toBe(instanceId);
-      expect(unavailable?.unavailableReason).toContain("OPENAI_API_KEY");
-
-      // A settings save that leaves it alone does not read the vault again.
-      yield* mutator.reconcile({ ...fixture.configMap });
-      expect(fixture.reads).toHaveLength(readsAtStartup);
-      expect(yield* registry.listUnavailable).toHaveLength(1);
-    });
-  });
-
-  it.effect("re-reads secrets on reload and rebuilds only when they changed", () => {
-    const fixture = setup({});
-    return Effect.gen(function* () {
-      const { registry, mutator } = yield* fixture.make;
-
-      fixture.vault.set(secret.reference, "sk-live");
-      yield* mutator.reloadSecrets();
-      expect(fixture.invalidated).toEqual([[secret.reference]]);
-      expect(yield* registry.getInstance(instanceId)).toBeDefined();
-      expect(yield* registry.listUnavailable).toEqual([]);
-
-      yield* mutator.reloadSecrets(instanceId);
-      expect(fixture.created).toHaveLength(1);
-
-      fixture.vault.set(secret.reference, "sk-rotated");
-      yield* mutator.reloadSecrets(instanceId);
-      expect(fixture.created.map((environment) => environment[0]?.value)).toEqual([
-        "sk-live",
-        "sk-rotated",
-      ]);
-    });
-  });
-
   it.effect("rebuilds the selected instances once for each change of the host PATH", () => {
-    const fixture = setup({ [secret.reference]: "sk-live" });
+    const fixture = setup();
     const env: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
     return Effect.gen(function* () {
       const { mutator } = yield* fixture.make;
@@ -1091,56 +1026,5 @@ describe("ProviderInstanceRegistry secret environment", () => {
       yield* rebuild;
       expect(fixture.created).toHaveLength(5);
     }).pipe(Effect.provideService(HostProcess.Environment, env));
-  });
-
-  it.effect("reads a config field typed SettingsSecretValue and rebuilds when it rotates", () => {
-    const apiKey: SecretReference = { ...secret, reference: "op://Private/Gateway/key" };
-    const fixture = setup(
-      { [secret.reference]: "sk-live", [apiKey.reference]: "gw-live" },
-      Schema.Struct({ apiKey: SettingsSecretValue, model: Schema.String }),
-      { apiKey, model: "m" },
-    );
-    return Effect.gen(function* () {
-      const { mutator } = yield* fixture.make;
-      expect(fixture.reads.at(-1)).toEqual([secret.reference, apiKey.reference]);
-
-      fixture.vault.set(apiKey.reference, "gw-rotated");
-      yield* mutator.reloadSecrets();
-      expect(fixture.configs).toEqual([
-        { apiKey: "gw-live", model: "m" },
-        { apiKey: "gw-rotated", model: "m" },
-      ]);
-    });
-  });
-
-  it.effect("keeps a working instance live when a reload cannot read its secret", () => {
-    const fixture = setup({ [secret.reference]: "sk-live" });
-    return Effect.gen(function* () {
-      const { registry, mutator } = yield* fixture.make;
-
-      fixture.vault.delete(secret.reference);
-      yield* mutator.reloadSecrets();
-
-      expect(yield* registry.getInstance(instanceId)).toBeDefined();
-      expect(yield* registry.listUnavailable).toEqual([]);
-      expect(fixture.created).toHaveLength(1);
-    });
-  });
-
-  it.effect("starts without waiting for secrets to be read", () => {
-    const fixture = setup({ [secret.reference]: "sk-live" });
-    return Effect.gen(function* () {
-      const { registry } = yield* fixture.makeGated;
-      const changes = yield* registry.subscribeChanges;
-
-      expect(yield* registry.getInstance(instanceId)).toBeUndefined();
-      const [pending] = yield* registry.listUnavailable;
-      expect(pending?.unavailableReason).toBe("Reading secrets…");
-
-      yield* Deferred.succeed(fixture.gate, undefined);
-      yield* PubSub.take(changes);
-      expect(yield* registry.getInstance(instanceId)).toBeDefined();
-      expect(yield* registry.listUnavailable).toEqual([]);
-    });
   });
 });

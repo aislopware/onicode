@@ -9607,7 +9607,7 @@ b5c451ad4f	skip	Upstream mobile version 2.6.0 bump; Onicode derives version from
 8798218f50	take	fix(server): HTTP quota refresh follows a background profile change right away (#55738)
 e4db44d014	take	fix(server): keep attachment placeholders out of prompt suggestions (#55704)
 ae2ecf44dc	take	Preserve filenames in chat review diff excerpts (classic RN kept, mobile-nitro omitted)
-0502a07aa8	take	Desktop startup DB migration progress with remapped Onicode LONG_MIGRATION_IDS (up 139->169), JSON-only 503, and #boot-splash layout
+0502a07aa8	take	Desktop startup DB migration progress with remapped Onicode LONG_MIGRATION_IDS (up 139->171), JSON-only 503, and #boot-splash layout
 1eb16642cb	take	Reveal in File Explorer finds Windows drive paths on a WSL server preserving windowsPowerShellPath
 4c9e373c08	take	fix(web): show pin icon on pinned Boring sidebar folders (#55602)
 e48d63b16a	take	fix(web): heading links work after code blocks in streamed lists (#55741)
@@ -9658,7 +9658,7 @@ e98af32504	take	Agents can arrange sidebar thread rows with PR #1164 ProfileSync
 feedef6fe3	take	perf(acp-registry): normalize live configuration once when the model catalog is unchanged (#55822)
 ab411e5afe	take	Scheduled task editor uses useQuietThreadShell (classic RN kept, mobile-nitro omitted)
 8ce5e09a4e	take	perf(server): content search checks ignore files once per file while the index warms (#55828)
-e25f19ece7	take	Add migration 175_SubagentResultTransferIndex and optimize startup recovery preserving Cold Payloads payloadField
+e25f19ece7	take	Add migration 177_SubagentResultTransferIndex and optimize startup recovery preserving Cold Payloads payloadField
 40ebf4af51	take	fix(test): Windows fixed-drive gate test no longer flakes when the worker exits before the assertion (#55869)
 a30c17442b	take	Respect OpenCode inline JSONC compaction toggle with Onicode-branded i18n and docs
 bd13277b0b	take	Shared-worktree settle scripts hybrid: keep blocker-indexed waitingScripts + adopt move cleanup, child exclusion, and isQueued
@@ -9683,7 +9683,7 @@ bd0d576d91	take	Avoid cleaning saved notebook text twice preserving Onicode grou
 2939d6c3eb	take	fix(web): thread details hides the empty workspace block in plain folders (#55932)
 1bcee2d791	take	Claude background compaction waits past copied task notification for /compact
 ff03ae0bbe	take	perf(web): skip PDF highlight scans when Find is empty (#55937)
-649aa655b0	take	Add migration 176_EffectOutboxPruneIndex for hourly settled effect prune
+649aa655b0	take	Add migration 178_EffectOutboxPruneIndex for hourly settled effect prune
 48e01e82be	skip	Removed apps/mobile-nitro only; classic RN attachment tests do not call vi.resetModules()
 318b6bcd52	take	fix(web): items renumbered to 10 keep their nested items in the composer's sent Markdown (#55966)
 4eb8da9655	take	Resolve cd ~/folder file links preserving Onicode literalDirectories
@@ -9752,7 +9752,7 @@ d72d1eef16	skip	Removed T3 Connect Relay infra/relay FCM queue consumer
 eadde95c0b	take	Migrate project and preview tests off mock soup allowlist preserving 21 Onicode tests and OniProjectFileLoader allowlist entry
 c7accae9b2	take	perf(web): link pull request dialog no longer re-renders on streaming shell ticks (#56069)
 ef8f9935bc	take	Migrate MCP server tests off mock soup allowlist (dropped retired McpGateway & Feedback, preserved all 52 Onicode tests)
-2dd5ee96c8	take	Migrate cli/speech/process/terminal tests off allowlist (dropped up.connect, kept 6 Onicode tests + WindowsKillJobProvider seam)
+2dd5ee96c8	take	Migrate cli/speech/process/terminal tests off allowlist (dropped up.connect, preserved all 60+ Onicode tests + WindowsKillJobProvider & ShellExecutableProbe seams)
 8f4bf760ed	take	Migrate root server tests off allowlist with Onicode WsRpcTestLayers and 20 preserved Onicode tests
 57891c20e0	take	Avoid re-rendering PR tab icons on thread shell updates preserving useServerConfig
 b5d79cfb35	take	Anchor timeline at last user message as images load (mediaSizes wired to classic RN threadActivity, ~/icons preserved)
@@ -9767,6 +9767,34 @@ f3e166da56	skip	Removed T3 Connect Relay surface (AgentAwarenessRelay / cloud/co
 f5ddf59a31	take	fix(web): Files panel retries a save that failed while disconnected once it reconnects (#56115)
 0127abf642	take	perf(shared): scan only the current line when expanding Markdown list tabs (#56080)
 94fc14678a	take	Keep all tracked repos in scheduled worktree runs and add Onicode desktop scenario
+99085e4924	take	Migrate provider, textGeneration, and usage tests off mock soup allowlist preserving 56 Onicode tests
+7e935590a0	take	Keep text generation model scoped per environment preserving Sync Profiles helpers and removing 1 web i18n key
+8cc6bfaea3	take	fix(web): find a Turkish dotted capital I typed as a plain i in PDF find (#56111)
+9627828513	take	fix(web): items lifted to 10 with Backspace keep their nested items in the composer (#56109)
+9f09d97faa	take	fix(mobile): an interrupted model change no longer shows an error dialog (#56102)
+4cca992e4f	skip	Onicode already pins electron@45.7.0 (ahead of upstream 44.12.2)
+41b3476e75	take	Register oni_thread_force_stop/oni_thread_group presentations and enforce RequirePresentation across Onicode toolkits
+d1396b9776	take	fix(server): keep far-future interval tasks out of the due queue (#56116)
+c8591d93eb	skip	Adopt-vs-Keep: BrowserImportWizard.tsx already uses useFormattingLocale() + ~/icons
+5fd5923c17	take	Consolidate HostProcess OS probes and remove BootService spies preserving service/bootService path
+c5aa9501ab	take	Render ODP slide name fields using TestArchive (no JSZip)
+2ad4e42c72	skip	Removed T3 Connect Relay infra/relay FCM optimization
+5150b8a07c	take	fix(web): restoring a stash whose image was lost before reload drops its image chip (#56131)
+30ea744a56	take	fix(web): keep Unicode paragraph breaks in RTF previews (#56134)
+eb75b8a225	take	Match inline Windows paths in thread find preserving ColdPayloadStore and displayedPlanMarkdown
+f3738bbef3	take	fix(voice): dictation adds a space after the Hindi and Bangla full stop (#56128)
+0aadebfd3a	take	Skip retainedMessageIds pass in mobile threadActivity.ts when anchoredMessages is empty
+6f457bc4f7	take	fix(web): keep diff comments available after switching to stacked view (#56158)
+f77a2bb564	skip	Already ported in Onicode PR #1173 (e6d7c33bc53): ProviderSessionManager idleFiber/requestIdleRelease, ProviderInstallationGate drainSessions, CodexAdapter requiresInstallationWhileRunning/undeliveredResults/onTurnItemDelivered
+240cb28b02	take	Preserve HEAD file test and adopt non-UTF-8 commit encoding handling
+e4782119bd	take	fix(web): lock background scroll on the owning window when the model picker opens in a popped-out chat (#56112)
+3168356a62	take	fix(client-runtime): chat file links resolve after an agent runs cd ~ or cd ~\folder (#56103)
+c3bb57696a	take	Keep ThreadGroupDialog stable across streaming shell ticks preserving ~/icons
+aa2b4a63d1	take	fix(client-runtime): PR diff order puts go.work.sum, MODULE.bazel.lock and pixi.lock last (#56149)
+7e74568eb9	take	Deduplicate threadGroupPullRequestCount across group members with unit test in threadGroups.test.ts
+739a47619e	take	Skip full thread rescan on streaming deltas preserving holdsSteerForActiveRun check
+790c557291	take	Resolve ~/ file links under host homeDirectory (classic RN kept, mobile-nitro omitted)
+5a1f427aae	take	Split ws.ts RPC layers, delete WsRpcTestLayers, relocate domain tests preserving all 401 Onicode handlers and 36 Onicode tests
 0bfb0baf93	take	Upgraded GT to 12.0.0-samsara.21 across all 3 surfaces and Onicode-only files
 cafe3870bd	take	Remapped cloud/bootService to service/bootService and rebranded SERVICE_UNIT_LAUNCHER_COPY to onicode
 aa63ac3d70	take	Consolidated server integration tests preserving PR #966 taskStatus({ taskId }) and PR #1163 Claude/delegated/launch regression coverage

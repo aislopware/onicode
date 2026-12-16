@@ -27,7 +27,6 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -769,45 +768,7 @@ const make = Effect.gen(function* () {
               ...(reason === undefined ? {} : { reason }),
               clientRequestId: `${key}:${remote.threadId}`,
             })
-            .pipe(
-              Effect.flatMap((interrupted) => {
-                // Older peers' run-scoped interrupt does not follow restart continuations;
-                // probe waitForThread when an unlisted run reports itself already terminal.
-                if (
-                  !unlisted ||
-                  interrupted.status === "interrupt_requested" ||
-                  interrupted.status === "no_active_run" ||
-                  interrupted.runId !== runId
-                ) {
-                  return Effect.void;
-                }
-                return forwarding
-                  .waitForThread(scope, remote.environmentId, {
-                    threadId: remote.threadId,
-                    runId,
-                    timeoutMs: 1,
-                  })
-                  .pipe(
-                    Effect.flatMap((waited) => {
-                      if (!waited.timedOut || waited.runId === null) return Effect.void;
-                      if (
-                        waited.status !== "queued" &&
-                        (waited.runId === read.thread.activeRunId || waited.runId === runId)
-                      ) {
-                        return stopThere(scope, remote, key, reason, cancelQueued);
-                      }
-                      return forwarding
-                        .interruptThread(scope, remote.environmentId, {
-                          threadId: remote.threadId,
-                          runId: waited.runId,
-                          ...(reason === undefined ? {} : { reason }),
-                          clientRequestId: `${key}:${remote.threadId}:${waited.runId}`,
-                        })
-                        .pipe(Effect.asVoid);
-                    }),
-                  );
-              }),
-            );
+            .pipe(Effect.asVoid);
         }),
       );
   };
@@ -1199,35 +1160,7 @@ const make = Effect.gen(function* () {
       return yield* settled(parentThreadId, taskId);
     }
     if (!isTerminal(waited.status)) return false;
-    // A peer without `runScopedThreadWait` names the thread's latest answer, which may be another
-    // open follow-up's run or its restart, and no run id here names a restart. While another task
-    // shares the thread, this task's answer is then its own run's latest restart, the one waited on.
-    const sharedThread =
-      waited.resultRun !== undefined &&
-      waited.resultRun.runId !== waited.runId &&
-      (yield* threads.getThreadRecords(parentThreadId, ["subagents"]).pipe(
-        Effect.map(({ subagents }) => {
-          const recordedAt = subagents.find((task) => task.id === taskId)?.startedAt ?? null;
-          return subagents.some(
-            (other) =>
-              other.id !== taskId &&
-              other.remoteChild?.environmentId === remote.environmentId &&
-              other.remoteChild.threadId === remote.threadId &&
-              // One that settled before this was recorded ran before it there.
-              (recordedAt === null ||
-                other.completedAt === null ||
-                DateTime.isGreaterThan(other.completedAt, recordedAt)),
-          );
-        }),
-      )) &&
-      // A lookup that fails is retried with the wait rather than read as an older peer.
-      !(yield* links
-        .resolve(remote.environmentId)
-        .pipe(Effect.map((peer) => peer.capabilities.runScopedThreadWait === true)));
-    const resultRun =
-      waited.resultRun !== undefined && !sharedThread
-        ? waited.resultRun
-        : { runId: waited.runId, status: waited.status };
+    const resultRun = waited.resultRun ?? { runId: waited.runId, status: waited.status };
     const result = yield* lastReply(
       scope,
       remote,

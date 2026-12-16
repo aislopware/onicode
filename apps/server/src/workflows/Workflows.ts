@@ -6,13 +6,11 @@ import {
   type WorkflowRunsAboutInput,
   applyWorkflowRunsUpdate,
   type WorkflowRunsSnapshot,
-  type WorkflowRunsSubscribeInput,
   type WorkflowRunsUpdate,
 } from "@onicode/contracts";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -245,7 +243,6 @@ export const disabled = Workflows.of({
   counts: Stream.concat(Stream.make({ needsYou: 0, active: 0, total: 0 }), Stream.never),
   sweep: Effect.void,
 });
-export const layerDisabled = Layer.succeed(Workflows, disabled);
 
 /** What `watch` sends, as the whole list every time: for a client that did not ask for changes. */
 export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>
@@ -258,15 +255,6 @@ export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>
       },
     ),
   );
-
-/**
- * What `workflows.subscribe` sends: tagged diffs only when asked for with `diff`. The legacy
- * `changes` flag of v0.25/v0.26 clients is not that ask; they cannot decode a tagged diff.
- */
-export const subscribed = (
-  updates: Stream.Stream<WorkflowRunsUpdate>,
-  input: typeof WorkflowRunsSubscribeInput.Type,
-) => (input.diff === true ? updates : wholeLists(updates));
 
 export const OFF =
   'Workflows are off on this server. Turn them on in its Settings → Labs → Workflows, or without a desktop, set "workflowsEnabled": true in userdata/settings.json in its Onicode home (~/.onicode by default).';

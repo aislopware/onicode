@@ -9,6 +9,7 @@ import {
 import { AuthClientPresentationMetadata, ServerAuthDescriptor } from "./auth.ts";
 import {
   ForwardCompatibleArray,
+  ForwardCompatibleOptional,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
@@ -19,6 +20,7 @@ import {
   NonBlankString,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ProviderPoolHealthMarkSummary } from "./providerPool.ts";
 import {
   KeybindingCommand,
   KeybindingValue,
@@ -39,7 +41,6 @@ import {
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import {
   ServerSettings,
-  ServerSettingsFullWire,
   ServerSettingsWirePatch,
   SparseServerSettings,
   decodeSparseServerSettings,
@@ -380,6 +381,8 @@ export const ServerProvider = Schema.Struct({
    */
   workspaceRescannedAt: Schema.optionalKey(IsoDateTime),
   usageLimits: Schema.optional(ServerProviderUsageLimits),
+  /** Live pool health/refusal/sniper marks projected by PoolHealthTracker (read-only). */
+  poolHealth: ForwardCompatibleOptional(Schema.Array(ProviderPoolHealthMarkSummary)),
   versionAdvisory: Schema.optionalKey(ServerProviderVersionAdvisory),
   compatibilityAdvisory: Schema.optionalKey(ServerProviderCompatibilityAdvisory),
   updateState: Schema.optionalKey(ServerProviderUpdateState),
@@ -1131,12 +1134,6 @@ export const ServerEventLoopStall = Schema.Struct({
 });
 export type ServerEventLoopStall = typeof ServerEventLoopStall.Type;
 
-/** The boolean `ONICODE_FEATURE_FLAGS` a server started with. Unset flags are off. */
-export const ServerFeatureFlags = Schema.Struct({
-  secretProviders: Schema.optionalKey(Schema.Boolean),
-});
-export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
-
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
@@ -1144,6 +1141,8 @@ export const ServerConfig = Schema.Struct({
   cwd: NonBlankString,
   /** The machine's own name, which file URIs from its shells may carry. Older servers omit it. */
   hostname: Schema.optionalKey(Schema.String),
+  /** The server user's home folder, which `~/` file links name. Older servers omit it. */
+  homeDirectory: Schema.optionalKey(Schema.String),
   keybindingsConfigPath: TrimmedNonEmptyString,
   keybindings: ResolvedKeybindingsConfig,
   issues: ServerConfigIssues,
@@ -1153,41 +1152,13 @@ export const ServerConfig = Schema.Struct({
   /** Hints only; verify each address answers as this environment. */
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
   observability: ServerObservability,
-  settings: ServerSettingsFullWire,
+  settings: ServerSettings,
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
-  shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
-  /**
-   * The shell can leave idle subagent children out of snapshots (`omitIdleSubagents`), and
-   * `getThreadFamily` and `getWorktreeThreadIds` serve the rows it leaves out.
-   */
-  shellThreadFamilies: Schema.optionalKey(Schema.Boolean),
-  threadLinkMetadata: Schema.optionalKey(Schema.Boolean),
-  /**
-   * The shell can leave older settled threads out of snapshots (`omitOlderSettled`), and
-   * `getOlderSettledThreads` serves them. Only servers that also advertise `shellThreadFamilies`.
-   */
-  shellOlderSettled: Schema.optionalKey(Schema.Boolean),
-  /** Serves the `remoteDesktop.*` methods. A host exists only while a desktop app shares. */
-  remoteDesktop: Schema.optionalKey(Schema.Boolean),
   shellRevealInFileManager: Schema.optionalKey(Schema.Boolean),
   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
-  threadResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
-  /** Send window fields only when advertised. */
-  threadSnapshotPagination: Schema.optionalKey(Schema.Boolean),
-  threadFind: Schema.optionalKey(Schema.Boolean),
-  threadFindProgressive: Schema.optionalKey(Schema.Boolean),
   /** Serves `filesystem.findDirectories`; set only when zoxide runs on the host. */
   findDirectories: Schema.optionalKey(Schema.Boolean),
-  /** Server resolves skill labels from its provider catalog when `searchThread` omits `skills`. */
-  threadFindServerSkills: Schema.optionalKey(Schema.Boolean),
-  featureFlags: Schema.optionalKey(ServerFeatureFlags),
-  /** Settings patches may carry `secretProviders`; older servers drop the key without an error. */
-  secretProviderSettings: Schema.optionalKey(Schema.Boolean),
-  /** Secret settings may point at a secret provider; older servers drop the reference. */
-  secretReferences: Schema.optionalKey(Schema.Boolean),
-  /** A secret request card may be answered with a secret provider reference. */
-  secretRequestReferences: Schema.optionalKey(Schema.Boolean),
   /** Server supports zero-exposure broker leases, deferred Morning Digest, and Overnight Passes. */
   secretLeases: Schema.optionalKey(Schema.Boolean),
   secretBroker: Schema.optionalKey(Schema.Boolean),
@@ -1304,7 +1275,7 @@ export type ServerRemoveKeybindingResult = typeof ServerRemoveKeybindingResult.T
 export const ServerConfigUpdatedPayload = Schema.Struct({
   issues: ServerConfigIssues,
   providers: ServerProviders,
-  settings: Schema.optional(ServerSettingsFullWire),
+  settings: Schema.optional(ServerSettings),
 });
 export type ServerConfigUpdatedPayload = typeof ServerConfigUpdatedPayload.Type;
 
@@ -1331,7 +1302,7 @@ export type ServerConfigProviderStatusDeltasPayload =
   typeof ServerConfigProviderStatusDeltasPayload.Type;
 
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
-  settings: ServerSettingsFullWire,
+  settings: ServerSettings,
 });
 export type ServerConfigSettingsUpdatedPayload = typeof ServerConfigSettingsUpdatedPayload.Type;
 

@@ -29,8 +29,7 @@ import {
 import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
-import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
-import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
+import { SettingsSecretValue } from "./settingsSecretValue.ts";
 import {
   EnvironmentMachineKind,
   EnvironmentName,
@@ -815,8 +814,6 @@ declare module "effect/Schema" {
     interface Annotations {
       /** Store this credential separately and expose only whether it is configured to clients. */
       readonly settingsSecret?: boolean | undefined;
-      /** Set by `SettingsSecretValue`: the credential may name a secret provider reference. */
-      readonly settingsSecretReference?: boolean | undefined;
       /** Cross-environment profile sync classification for provider driver settings fields. */
       readonly profileSyncRule?: "shared" | "approval" | "local" | undefined;
       readonly providerSettingsForm?: ProviderSettingsFormAnnotation | undefined;
@@ -932,10 +929,6 @@ export const IDLE_COMPACTION_MODES = [
 ] as const;
 export const IdleCompactionMode = Schema.Literals(IDLE_COMPACTION_MODES.map((mode) => mode.value));
 export type IdleCompactionMode = typeof IdleCompactionMode.Type;
-
-// Shipped clients reject the whole server config unless `compactIdleThreads` is boolean.
-// Keep the mode in `idleCompaction`, but accept strings from older servers.
-const LegacyCompactIdleThreads = Schema.Union([Schema.Boolean, IdleCompactionMode]);
 
 const INSTANCE_IDLE_COMPACTION_MODES = [
   { value: "default", label: "Use default" },
@@ -1199,26 +1192,6 @@ export class TextGeneratorError extends Schema.TaggedError<TextGeneratorError>()
     return this.detail;
   }
 }
-
-export const SecretProviderKind = SecretProviderSlug.pipe(Schema.brand("SecretProviderKind"));
-export type SecretProviderKind = typeof SecretProviderKind.Type;
-
-export const SecretProviderLabel = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
-
-/** Kinds decode their own config; unknown-kind envelopes round-trip verbatim across versions. */
-export const SecretProviderConfig = Schema.Struct({
-  kind: SecretProviderKind,
-  label: TrimmedNonEmptyString,
-  config: Schema.optionalKey(Schema.Unknown),
-});
-export type SecretProviderConfig = typeof SecretProviderConfig.Type;
-
-// Limits that may change later are enforced on writes only, never on the stored envelope. The
-// server also checks the kind and its config against the secret providers it has loaded.
-const SecretProviderConfigWrite = Schema.Struct({
-  ...SecretProviderConfig.fields,
-  label: SecretProviderLabel,
-});
 
 export const SourceControlHostSettings = Schema.Record(Schema.String, Schema.Unknown);
 export type SourceControlHostSettings = typeof SourceControlHostSettings.Type;
@@ -1667,8 +1640,6 @@ export const ServerSettings = Schema.Struct({
   worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** macOS only, Labs beta: clone new worktrees from a cached checkout instead of writing every file. */
   fastWorktreeCheckout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Ignored: code mode is always on. Kept, and served as `true`, for clients with the old Labs switch. */
-  codeMode: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Server-maintained history keeps old worktrees eligible for cleanup and review diffs. */
   previousWorktreesDirectories: Schema.Array(TrimmedString).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -1705,18 +1676,9 @@ export const ServerSettings = Schema.Struct({
   speechPostProcessingModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
-  projectAgentBrowserAccessOverrides: Schema.Record(ProjectId, Schema.Boolean).pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
-  ),
   defaultAutoPull: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   defaultProjectScripts: Schema.Array(ProjectScript).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
-  ),
-  projectScriptOverrides: Schema.Record(ProjectId, Schema.NullOr(Schema.Array(ProjectScript))).pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
-  ),
-  projectAutoPullOverrides: Schema.Record(ProjectId, Schema.Boolean).pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
   ),
   defaultModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
@@ -1771,10 +1733,9 @@ export const ServerSettings = Schema.Struct({
   sidebarAutoSettleAfterDays: Schema.NullOr(SidebarAutoSettleAfterDays).pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS)),
   ),
-  compactIdleThreads: LegacyCompactIdleThreads.pipe(
-    Schema.withDecodingDefault(Effect.succeed(false)),
+  idleCompaction: IdleCompactionMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed("onReturn" as const)),
   ),
-  idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   snoozePresets: SnoozePresetSettings.pipe(
@@ -1807,16 +1768,12 @@ export const ServerSettings = Schema.Struct({
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT)),
   ),
-  /** Claude and Codex predict the next prompt after completed turns. On unless stored false; see `ServerSettingsFullWire`. Codex follows a change at once; open Claude threads after they restart. */
+  /** Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Beta: harnesses compact a thread's context beside the turn. Codex threads follow a change at their next turn. */
   backgroundCompactionEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
-  /** Ignored: MCP always goes through Onicode. Served as `true`: old clients gate MCP UI on it. */
-  mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /** Ignored: linked environments are always on (unless policy disables them). Served for old clients that gate link UI on it. */
-  linkedEnvironmentsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** MCP servers whose sign-in notice the user turned off; new threads no longer show it. */
   dismissedMcpSignIns: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -1937,9 +1894,6 @@ export const ServerSettings = Schema.Struct({
   textGenerators: Schema.Record(ProviderInstanceId, TextGeneratorConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
-  secretProviders: Schema.Record(SecretProviderId, SecretProviderConfig).pipe(
-    Schema.withDecodingDefault(Effect.succeed({})),
-  ),
 
   usageHistoryRetentionDays: UsageHistoryRetentionDays.pipe(
     Schema.withDecodingDefault(Effect.succeed(92)),
@@ -1967,15 +1921,6 @@ export type ServerSettings = typeof ServerSettings.Type;
 
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerSettings)({});
 
-/**
- * Full settings as a server sends them. Servers older than prompt suggestions omit that key and
- * lack its RPC, so a missing key stays off. Sparse settings keep the `ServerSettings` default.
- */
-export const ServerSettingsFullWire = ServerSettings.mapFields((fields) => ({
-  ...fields,
-  promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-}));
-
 export const SparseServerSettings = Schema.Record(Schema.String, Schema.Unknown);
 export type SparseServerSettings = typeof SparseServerSettings.Type;
 
@@ -1999,17 +1944,10 @@ const SPARSE_NESTED_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "sourceControlWritingStyle",
 ]);
 
-const LEGACY_PROJECT_OVERRIDE_KEYS = [
-  "projectAgentBrowserAccessOverrides",
-  "projectAutoPullOverrides",
-  "projectScriptOverrides",
-] as const;
-
 /** Compiled defaults digest gating sparse wire settings; mismatches fall back to full settings. */
 export const SERVER_SETTINGS_DEFAULTS_DIGEST = canonicalJsonDigest({
   defaults: ENCODED_DEFAULT_SERVER_SETTINGS,
   nested: [...SPARSE_NESTED_SETTINGS_KEYS].sort(),
-  legacy: [...LEGACY_PROJECT_OVERRIDE_KEYS],
 });
 
 function isPlainJsonRecord(value: unknown): value is Record<string, unknown> {
@@ -2047,52 +1985,12 @@ function sameJsonValue(left: unknown, right: unknown): boolean {
   return true;
 }
 
-function deriveLegacyProjectOverridesEncoded(projectSettingsOverrides: unknown): {
-  readonly projectAgentBrowserAccessOverrides: Record<string, unknown>;
-  readonly projectAutoPullOverrides: Record<string, unknown>;
-  readonly projectScriptOverrides: Record<string, unknown>;
-} {
-  const projectAgentBrowserAccessOverrides: Record<string, unknown> = {};
-  const projectAutoPullOverrides: Record<string, unknown> = {};
-  const projectScriptOverrides: Record<string, unknown> = {};
-  if (isPlainJsonRecord(projectSettingsOverrides)) {
-    for (const [projectId, rawEntry] of Object.entries(projectSettingsOverrides)) {
-      if (!isPlainJsonRecord(rawEntry)) continue;
-      if (rawEntry.enableAgentBrowserAccess !== undefined) {
-        projectAgentBrowserAccessOverrides[projectId] = rawEntry.enableAgentBrowserAccess;
-      }
-      if (rawEntry.defaultAutoPull !== undefined) {
-        projectAutoPullOverrides[projectId] = rawEntry.defaultAutoPull;
-      }
-      if (rawEntry.defaultProjectScripts !== undefined) {
-        projectScriptOverrides[projectId] = rawEntry.defaultProjectScripts;
-      }
-    }
-  }
-  return {
-    projectAgentBrowserAccessOverrides,
-    projectAutoPullOverrides,
-    projectScriptOverrides,
-  };
-}
-
 function stripDefaultEncodedServerSettings(
   encoded: Readonly<Record<string, unknown>>,
 ): SparseServerSettings {
-  const derivedLegacy = deriveLegacyProjectOverridesEncoded(encoded.projectSettingsOverrides);
   const sparse: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(encoded)) {
     if (value === undefined) continue;
-    if (
-      key === "projectAgentBrowserAccessOverrides" ||
-      key === "projectAutoPullOverrides" ||
-      key === "projectScriptOverrides"
-    ) {
-      if (!sameJsonValue(value, derivedLegacy[key])) {
-        sparse[key] = value;
-      }
-      continue;
-    }
     const defaultValue = ENCODED_DEFAULT_SERVER_SETTINGS[key];
     if (
       SPARSE_NESTED_SETTINGS_KEYS.has(key) &&
@@ -2117,21 +2015,6 @@ function stripDefaultEncodedServerSettings(
   return sparse;
 }
 
-function hydrateSparseEncodedServerSettings(sparse: SparseServerSettings): Record<string, unknown> {
-  const derivedLegacy = deriveLegacyProjectOverridesEncoded(sparse.projectSettingsOverrides);
-  // Sparse replies decode through `ServerSettingsFullWire`, whose missing key means an old server.
-  const hydrated: Record<string, unknown> = {
-    promptSuggestionsEnabled: DEFAULT_SERVER_SETTINGS.promptSuggestionsEnabled,
-    ...sparse,
-  };
-  for (const key of LEGACY_PROJECT_OVERRIDE_KEYS) {
-    if (!Object.hasOwn(hydrated, key) && Object.keys(derivedLegacy[key]).length > 0) {
-      hydrated[key] = derivedLegacy[key];
-    }
-  }
-  return hydrated;
-}
-
 export function encodeSparseServerSettings(settings: ServerSettings): SparseServerSettings {
   return stripDefaultEncodedServerSettings(
     encodeServerSettingsJson(settings) as Readonly<Record<string, unknown>>,
@@ -2139,7 +2022,7 @@ export function encodeSparseServerSettings(settings: ServerSettings): SparseServ
 }
 
 export function decodeSparseServerSettings(sparse: SparseServerSettings): ServerSettings {
-  return decodeServerSettingsJson(hydrateSparseEncodedServerSettings(sparse));
+  return decodeServerSettingsJson(sparse);
 }
 
 export function diffServerSettingsWire(
@@ -2184,7 +2067,7 @@ const ParsedJsonSettings = Schema.declare((_: unknown): _ is unknown => true, {
   toCodecJson: () => undefined,
 });
 
-const ServerSettingsWireSchema = ServerSettingsFullWire.mapFields((fields) => ({
+const ServerSettingsWireSchema = ServerSettings.mapFields((fields) => ({
   ...fields,
   sparseWire: Schema.optionalKey(Schema.Literal(true)),
 }));
@@ -2200,7 +2083,7 @@ export const ServerSettingsUpdateResult = ParsedJsonSettings.pipe(
         raw._tag === "SparseServerSettings" &&
         isPlainJsonRecord(raw.settings)
       ) {
-        return hydrateSparseEncodedServerSettings(raw.settings) as EncodedServerSettingsWire;
+        return raw.settings as EncodedServerSettingsWire;
       }
       return raw as EncodedServerSettingsWire;
     }),
@@ -2295,41 +2178,8 @@ export const resolveTextGenerationSelectionEnabled = (
 
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 
-type IdleCompactionSettings = Pick<ServerSettings, "compactIdleThreads" | "idleCompaction">;
-
-/** The environment-wide idle compaction mode, from whichever field the settings carry. */
-export const globalIdleCompaction = (settings: IdleCompactionSettings): IdleCompactionMode =>
-  settings.idleCompaction ??
-  (typeof settings.compactIdleThreads === "string"
-    ? settings.compactIdleThreads
-    : settings.compactIdleThreads
-      ? "beforeCacheExpires"
-      : "onReturn");
-
-/** Sets the mode, and the legacy switch shipped clients still read alongside it. */
-export const withIdleCompaction = <S extends IdleCompactionSettings>(
-  settings: S,
-  mode: IdleCompactionMode,
-): S => ({ ...settings, idleCompaction: mode, compactIdleThreads: mode === "beforeCacheExpires" });
-
-/** Whether a server reads modes, rather than only the boolean switch from before them. */
-export const readsIdleCompactionModes = (settings: IdleCompactionSettings) =>
-  settings.idleCompaction !== undefined || typeof settings.compactIdleThreads === "string";
-
-/**
- * The patch that sets `mode` in the form the server's settings show it reads:
- * the mode for a server that has `idleCompaction` or kept the mode in the legacy
- * field, the boolean switch for a server from before modes.
- */
-export const idleCompactionPatch = (settings: IdleCompactionSettings, mode: IdleCompactionMode) =>
-  settings.idleCompaction !== undefined
-    ? { idleCompaction: mode }
-    : readsIdleCompactionModes(settings)
-      ? { compactIdleThreads: mode }
-      : { compactIdleThreads: mode === "beforeCacheExpires" };
-
 export const resolveIdleCompaction = (
-  settings: Pick<ServerSettings, "providerInstances" | "compactIdleThreads" | "idleCompaction">,
+  settings: Pick<ServerSettings, "providerInstances" | "idleCompaction">,
   instanceId: ProviderInstanceId,
 ): IdleCompactionMode => {
   const instance = Object.hasOwn(settings.providerInstances, instanceId)
@@ -2339,7 +2189,7 @@ export const resolveIdleCompaction = (
     Option.map((config) => config.idleCompaction),
     Option.getOrElse(() => "default" as const),
   );
-  return override === "default" ? globalIdleCompaction(settings) : override;
+  return override === "default" ? settings.idleCompaction : override;
 };
 
 export const ServerSettingsOperation = Schema.Literals([
@@ -2353,7 +2203,6 @@ export const ServerSettingsOperation = Schema.Literals([
   "remove-secret",
   "remove-stale-secret",
   "write-secret",
-  "write-secret-provider",
   "write-file",
   "prepare-directory",
   "write-managed-setting",
@@ -2491,7 +2340,6 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   worktreesDirectory: Schema.optionalKey(TrimmedString),
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
-  codeMode: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
   autoUpdateProviders: Schema.optionalKey(Schema.Boolean),
@@ -2512,17 +2360,8 @@ export const ServerSettingsPatch = Schema.Struct({
   speechModelUnloadTimeout: Schema.optionalKey(SpeechModelUnloadTimeout),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
   speechPostProcessingModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
-  projectAgentBrowserAccessOverrides: Schema.optionalKey(
-    Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),
-  ),
   defaultAutoPull: Schema.optionalKey(Schema.Boolean),
   defaultProjectScripts: Schema.optionalKey(Schema.Array(ProjectScript)),
-  projectScriptOverrides: Schema.optionalKey(
-    Schema.Record(ProjectId, Schema.NullOr(Schema.Array(ProjectScript))),
-  ),
-  projectAutoPullOverrides: Schema.optionalKey(
-    Schema.Record(ProjectId, Schema.NullOr(Schema.Boolean)),
-  ),
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
@@ -2562,7 +2401,6 @@ export const ServerSettingsPatch = Schema.Struct({
   easDeviceHosts: Schema.optionalKey(EasDeviceHostConfigs),
   farmDeviceHosts: Schema.optionalKey(FarmDeviceHostConfigs),
   sidebarAutoSettleAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
-  compactIdleThreads: Schema.optionalKey(LegacyCompactIdleThreads),
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
@@ -2573,13 +2411,11 @@ export const ServerSettingsPatch = Schema.Struct({
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
   publicWebhooksEnabled: Schema.optionalKey(Schema.Boolean),
   publicAgentsEnabled: Schema.optionalKey(Schema.Boolean),
-  linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
   threadGroupsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
-  mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
   dismissedMcpSignIns: Schema.optionalKey(Schema.Array(Schema.String)),
   disabledAgentMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
   setAgentMcpServerOff: Schema.optionalKey(
@@ -2657,9 +2493,6 @@ export const ServerSettingsPatch = Schema.Struct({
       Schema.NullOr(Schema.Union([TextGeneratorConfig, TextGeneratorUpdate])),
     ),
   ),
-  secretProviders: Schema.optionalKey(
-    Schema.Record(SecretProviderId, Schema.NullOr(SecretProviderConfigWrite)),
-  ),
 
   usageHistoryRetentionDays: Schema.optionalKey(UsageHistoryRetentionDays),
 
@@ -2700,7 +2533,6 @@ export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields(
 function carriesProjectScripts(patch: ServerSettingsPatch): boolean {
   return (
     patch.defaultProjectScripts !== undefined ||
-    Object.values(patch.projectScriptOverrides ?? {}).some((scripts) => scripts !== null) ||
     Object.values(patch.projectSettingsOverrides ?? {}).some(
       (overrides) => overrides?.defaultProjectScripts !== undefined,
     ) ||
@@ -2740,7 +2572,6 @@ export function requiredScopesForServerSettingsPatch(
       key === "providerInstances" ||
       key === "usageLimitSources" ||
       key === "textGenerators" ||
-      key === "secretProviders" ||
       key === "autoUpdateProviders" ||
       // A server is a command Onicode runs for every agent, like a provider binary.
       key === "mcpServers" ||
@@ -2766,12 +2597,6 @@ export function requiredScopesForServerSettingsPatch(
     } else {
       changesSettings = true;
     }
-  }
-  // A reference can name any secret the store holds; choosing where one goes is provider authority.
-  if (containsSecretReference(patch)) changesProviders = true;
-  // Removing a secret provider also clears the settings fields that read from it.
-  if (Object.values(patch.secretProviders ?? {}).some((entry) => entry === null)) {
-    changesSettings = true;
   }
   // A project's own server is a command too. Switching an inherited one on or off is a setting.
   const definesServer = (servers: (typeof ProjectSettingsOverridesPatch.Type)["mcpServers"]) =>

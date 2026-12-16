@@ -323,4 +323,125 @@ describe("ConnectionResolver", () => {
         expect(yield* permissions.get(entry)).toBe(scenario === "changed" ? "off" : "read-write");
       }),
   );
+
+  it.effect(
+    "prepareForUpdate appends updateOnly=1 only for version-sync servers and omits it for legacy descriptors",
+    () =>
+      Effect.gen(function* () {
+        const target = new PrimaryConnectionTarget({
+          environmentId: ENVIRONMENT_ID,
+          label: "Remote",
+          httpBaseUrl: "http://127.0.0.1:3777",
+          wsBaseUrl: "ws://127.0.0.1:3777",
+        });
+
+        const legacyLayer = yield* makeDependencies({
+          primaryBearerToken: "test-token",
+          authorizeBearer: (input) =>
+            Effect.succeed({
+              environmentId: input.expectedEnvironmentId,
+              label: "Remote",
+              httpBaseUrl: input.httpBaseUrl,
+              socketUrl: "ws://127.0.0.1:3777/ws?wsTicket=rpc-ticket",
+              httpAuthorization: { _tag: "Bearer" as const, token: input.bearerToken },
+              descriptor: {
+                environmentId: ENVIRONMENT_ID,
+                label: "Remote",
+                platform: { os: "linux", arch: "x64" },
+                serverVersion: "0.40.0",
+                orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                capabilities: { serverSelfUpdate: "boot-service" },
+              },
+            }),
+        });
+        const legacyBroker = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(legacyLayer),
+        );
+        const legacyPrepared = yield* legacyBroker.prepareForUpdate(catalogEntry(target));
+        expect(legacyPrepared.prepared.socketUrl).not.toContain("updateOnly=1");
+
+        const modernLayer = yield* makeDependencies({
+          primaryBearerToken: "test-token",
+          authorizeBearer: (input) =>
+            Effect.succeed({
+              environmentId: input.expectedEnvironmentId,
+              label: "Remote",
+              httpBaseUrl: input.httpBaseUrl,
+              socketUrl: "ws://127.0.0.1:3777/ws?wsTicket=update-ticket",
+              httpAuthorization: { _tag: "Bearer" as const, token: input.bearerToken },
+              descriptor: {
+                environmentId: ENVIRONMENT_ID,
+                label: "Remote",
+                platform: { os: "linux", arch: "x64" },
+                serverVersion: "0.40.0",
+                minClientVersion: "0.40.0",
+                orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                capabilities: { serverSelfUpdate: "boot-service" },
+              },
+            }),
+        });
+        const modernBroker = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(modernLayer),
+        );
+        const modernPrepared = yield* modernBroker.prepareForUpdate(catalogEntry(target));
+        expect(modernPrepared.prepared.socketUrl).toContain("updateOnly=1");
+      }),
+  );
+
+  it.effect(
+    "prepare exempts PrimaryConnectionTarget from a minClientVersion floor above serverVersion while enforcing exact parity",
+    () =>
+      Effect.gen(function* () {
+        const target = new PrimaryConnectionTarget({
+          environmentId: ENVIRONMENT_ID,
+          label: "Local",
+          httpBaseUrl: "http://127.0.0.1:3777",
+          wsBaseUrl: "ws://127.0.0.1:3777",
+        });
+        let seenIgnoreFloor: boolean | undefined;
+        const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(
+            yield* makeDependencies({
+              primaryBearerToken: "test-token",
+              authorizeBearer: (input) => {
+                seenIgnoreFloor = input.ignoreMinClientFloor;
+                return Effect.succeed({
+                  environmentId: input.expectedEnvironmentId,
+                  label: "Local",
+                  httpBaseUrl: input.httpBaseUrl,
+                  socketUrl: "ws://127.0.0.1:3777/ws?wsTicket=ticket",
+                  httpAuthorization: { _tag: "Bearer" as const, token: input.bearerToken },
+                  descriptor: {
+                    environmentId: ENVIRONMENT_ID,
+                    label: "Local",
+                    platform: { os: "darwin", arch: "arm64" },
+                    serverVersion: "0.40.0",
+                    minClientVersion: "0.41.0",
+                    orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                    capabilities: {},
+                  },
+                });
+              },
+            }),
+          ),
+        );
+
+        const prepared = yield* broker
+          .prepare(catalogEntry(target))
+          .pipe(Effect.provideService(ClientCapabilities.ClientAppVersion, "0.40.0"));
+        expect(seenIgnoreFloor).toBe(true);
+        expect(prepared.socketUrl).toContain("clientVersion=0.40.0");
+
+        const error = yield* Effect.flip(
+          broker
+            .prepare(catalogEntry(target))
+            .pipe(Effect.provideService(ClientCapabilities.ClientAppVersion, "0.39.0")),
+        );
+        expect(error).toMatchObject({
+          _tag: "ConnectionBlockedError",
+          reason: "unsupported",
+          versionMismatch: { reason: "client_outdated" },
+        });
+      }),
+  );
 });

@@ -168,6 +168,27 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
+  it.effect("does not reuse a prepared build behind a newer targetVersion", () => {
+    const harness = makeHarness();
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* settle;
+        yield* Queue.offer(requests, { ...request("req-old"), targetVersion: "1.2.4" });
+        yield* settle;
+        assert.equal(terminalReports(reports)[0]?.outcome, "ready-to-install");
+
+        yield* Queue.offer(requests, { ...request("req-newer"), targetVersion: "1.2.5" });
+        yield* settle;
+        const second = terminalReports(reports)[1];
+        assert.equal(second?.requestId, "req-newer");
+        assert.equal(second?.outcome, "failed");
+        assert.equal(second?.reason, "A prepared desktop update is already in progress.");
+      }),
+    );
+  });
+
   it.effect("does not renew the preparation lease when a retry recovers its token", () => {
     const harness = makeHarness();
 

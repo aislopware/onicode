@@ -250,7 +250,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         // Entries go to the thread's chat composer, also from a question-answer draft.
         draftKey={threadDraftKey ?? draftKey}
         maxAttachmentBytes={
-          capabilities?.attachmentUploads && capabilities.fileAttachments
+          capabilities?.fileAttachments
             ? clampFileAttachmentUploadBytes(capabilities.fileAttachments.maxUploadBytes)
             : undefined
         }

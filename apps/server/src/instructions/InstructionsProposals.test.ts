@@ -420,3 +420,59 @@ it.effect("rejects synced shared instruction proposals when ProfileSync is inact
     }),
   ),
 );
+
+it.effect(
+  "defaults environment instruction proposals to synced shared scope when ProfileSync has >= 2 active members",
+  () => {
+    const publishedShared: Array<string> = [];
+    const fleetProfileSyncLayer = Layer.succeed(ProfileSyncService.ProfileSyncService, {
+      isActive: Effect.succeed(true),
+      status: () =>
+        Effect.succeed({
+          enabled: true,
+          profileId: "prof-fleet",
+          profileName: "My Fleet",
+          memberId: "mem-a",
+          replicaId: "rep-a",
+          clockState: "ok",
+          memberCount: 2,
+          connectedPeerCount: 1,
+          pendingApprovalCount: 0,
+          attentionCount: 0,
+          tombstoneCount: 0,
+          blobBytes: 0,
+          relay: null,
+          lastReconciledAt: null,
+        }),
+      publishLocalSharedInstruction: (input: { readonly text: string }) => {
+        publishedShared.push(input.text);
+        return Effect.succeed({ published: true });
+      },
+      publishLocalMachineInstruction: () => Effect.succeed({ published: true }),
+    } as unknown as ProfileSyncService.ProfileSyncService["Service"]);
+    return withAnswers(
+      "accept",
+      (cards) =>
+        Effect.gen(function* () {
+          const proposals = yield* InstructionsProposals.InstructionsProposals;
+          const instructions = yield* InstructionsService.InstructionsService;
+          const result = yield* proposals.propose({
+            threadId,
+            runId,
+            scope: environment,
+            text: "Use bun across all machines.",
+          });
+          assert.strictEqual(result.status, "approved");
+
+          const shown = yield* Ref.get(cards);
+          assert.strictEqual(shown[0]?.instructionsProposal?.syncedScope, "shared");
+          assert.deepEqual(publishedShared, ["Use bun across all machines."]);
+
+          const read = yield* instructions.read({});
+          assert.strictEqual(read.shared?.text, "Use bun across all machines.");
+        }),
+      Effect.void,
+      fleetProfileSyncLayer as unknown as Layer.Layer<never>,
+    );
+  },
+);

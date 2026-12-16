@@ -1219,9 +1219,8 @@ function ThreadSettingsMainContent(props: {
   const refreshModelCatalog = useEffectEvent(() => {
     const environmentId = session.environmentId;
     if (!environmentId) return;
-    // An older server drops the field and probes every provider.
     const config = registry.get(environmentServerConfigsAtom).get(environmentId);
-    if (config?.environment.capabilities.modelCatalogRefresh !== true) return;
+    if (config == null) return;
     void refreshProvidersCommand({ environmentId, input: { modelCatalogOnly: true } });
   });
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- asks the server for newly released models when the model list opens

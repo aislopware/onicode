@@ -245,11 +245,9 @@ describe("hostPressureFromHardware", () => {
 });
 
 describe("reportedHostPressure", () => {
-  it("reads a report as calm until one arrives, and as absent from older servers", () => {
-    const config = (hostPressure: boolean) =>
-      ({ environment: { capabilities: { hostPressure } } }) as ServerConfig;
-    expect(reportedHostPressure(config(true))).toBe(CALM_HOST_PRESSURE);
-    expect(reportedHostPressure(config(false))).toBeNull();
+  it("reads a report as calm until one arrives, and null when config is absent", () => {
+    const config = { environment: { capabilities: {} } } as ServerConfig;
+    expect(reportedHostPressure(config)).toBe(CALM_HOST_PRESSURE);
     expect(reportedHostPressure(null)).toBeNull();
   });
 });

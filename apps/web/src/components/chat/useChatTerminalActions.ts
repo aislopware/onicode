@@ -289,9 +289,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       options?.shellHistory === "preserve"
         ? `${script.command}\r`
         : projectScriptTerminalInput(script.command),
-      openResult.value.supportsConditionalWrites && openResult.value.pid !== null
-        ? { expectedPid: openResult.value.pid }
-        : undefined,
+      openResult.value.pid !== null ? { expectedPid: openResult.value.pid } : undefined,
     );
     if (!writeResult) return;
     if (writeResult._tag === "Failure") {

@@ -447,8 +447,7 @@ export function useThreadComposerState(input: {
     compactCommandIsActive,
     compactionRunning,
     steersDuringCompaction:
-      threadSteersDuringCompaction(selectedThreadProjection?.projection) ||
-      serverConfig?.environment.capabilities.steersAfterCompaction === true,
+      threadSteersDuringCompaction(selectedThreadProjection?.projection) || serverConfig != null,
     run: selectedThreadProjection?.projection.runs.find((run) => run.id === activeRunId),
     messages: selectedThreadMessages,
   });
@@ -845,7 +844,7 @@ export function useThreadComposerState(input: {
     // A redirect's text answers its approval, so /clear there is that text, not the command.
     if (
       beforeDispatch === undefined &&
-      selectedEnvironmentRuntime?.serverConfig?.environment.capabilities.freshContext === true &&
+      selectedEnvironmentRuntime?.serverConfig != null &&
       thread.latestRun != null &&
       attachments.length === 0 &&
       draft.context === undefined &&
@@ -1024,7 +1023,7 @@ export function useThreadComposerState(input: {
     return messageId;
   };
 
-  // Side chats do not nest or start from subagents, and need a server that forks them.
+  // Side chats do not nest or start from subagents.
   const sideChatUnavailableReason = (() => {
     const serverConfig = selectedEnvironmentRuntime?.serverConfig;
     if (selectedThreadShell?.lineage.sideChat === true)
@@ -1034,11 +1033,6 @@ export function useThreadComposerState(input: {
     }
     if (!selectedThreadShell || !serverConfig) {
       return resolve(msg("Side chats are not ready yet. Try again in a moment."));
-    }
-    if (serverConfig.environment.capabilities.sideChats !== true) {
-      return resolve(
-        msg`Update this environment's ${{ product: "Onicode" }} server to use side chats.`,
-      );
     }
     if (selectedThreadCreation !== null) {
       return resolve(msg("Side chats start after the first message."));

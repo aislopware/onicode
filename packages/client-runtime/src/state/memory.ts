@@ -23,22 +23,6 @@ import {
   createEnvironmentRpcQueryAtomFamily,
 } from "./runtime.ts";
 
-/** Whether an environment keeps Onicode memory; older servers have none. */
-export const offersMemory = (
-  config:
-    | { readonly environment: { readonly capabilities: { readonly memory?: boolean } } }
-    | null
-    | undefined,
-): boolean => config?.environment.capabilities.memory === true;
-
-/** Whether an environment supports on-demand `memory.tidy`. */
-export const offersMemoryTidy = (
-  config:
-    | { readonly environment: { readonly capabilities: { readonly memoryTidy?: boolean } } }
-    | null
-    | undefined,
-): boolean => config?.environment.capabilities.memoryTidy === true;
-
 /**
  * Onicode's memory per environment: read queries for Settings, Undo for transcript saves, and
  * agent-driven tidying controls.

@@ -213,6 +213,7 @@ function makeDynamicToolTimelineRow(input: {
   readonly sourceThreadId: ThreadId;
   readonly sourceItemId: TurnItemId;
   readonly runId: RunId;
+  readonly title?: string | null;
   readonly toolName: string;
   readonly toolInput: unknown;
   readonly toolOutput: unknown;
@@ -234,7 +235,7 @@ function makeDynamicToolTimelineRow(input: {
       ordinal: input.position,
       type: "dynamic_tool",
       status: "completed",
-      title: null,
+      title: input.title ?? null,
       toolName: input.toolName,
       input: input.toolInput,
       output: input.toolOutput,
@@ -567,7 +568,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const text = "a😀bc";
       const itemId = TurnItemId.make("turn-item-mcp-reasoning");
       const webhookToolItemId = TurnItemId.make("turn-item-mcp-webhook-tool");
-      const webhookToken = "wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY1234";
+      const webhookToken = "wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY123";
       const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
       const projection = makeProjection(shell, {
         runs: [
@@ -607,6 +608,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           sourceThreadId: parentThreadId,
           sourceItemId: webhookToolItemId,
           runId: activeRunId,
+          title: `Scheduled /api/hooks/task-1/${webhookToken} from src/api/hooks/users/useUsers.ts`,
           toolName: "schedule_task",
           toolInput: {
             prompt: "Triage {{body.action}}",
@@ -621,7 +623,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             },
           },
           toolOutput: {
-            webhookUrl: `https://relay.test/v1/hooks/0123456789abcdef/task-1/${webhookToken}`,
+            webhookUrl: `https://box.example.ts.net/api/hooks/task-1/${webhookToken}`,
             path: `/api/hooks/task-1/${webhookToken}`,
           },
         }),
@@ -738,10 +740,13 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           maxCharsPerItem: 2_000,
         });
         const webhookToolText = webhookTool.items[0]?.text ?? "";
-        expect(webhookToolText).toContain("/v1/hooks/0123456789abcdef/task-1/[withheld]");
-        expect(webhookToolText).toContain("/api/hooks/task-1/[withheld]");
+        expect(webhookToolText).toContain("https://box.example.ts.net/api/hooks/task-1/[withheld]");
+        expect(webhookToolText).toContain('"path":"/api/hooks/task-1/[withheld]"');
         expect(webhookToolText).not.toContain(webhookToken);
         expect(webhookToolText).not.toContain('"s3"');
+        expect(webhookTool.items[0]?.title).toBe(
+          "Scheduled /api/hooks/task-1/[withheld] from src/api/hooks/users/useUsers.ts",
+        );
         expect(webhookToolText).not.toContain('\n  "');
         expect(webhookTool.recentRuns).toEqual([]);
         expect(webhookTool.earlierPosition).toBeUndefined();
@@ -833,7 +838,10 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             parentItemId: null,
             ordinal: position,
             type: "user_message",
+            createdBy: "user",
+            creationSource: "web",
             messageId,
+            inputIntent: "turn_start",
             status: "completed",
             title: null,
             text,
@@ -861,6 +869,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
               parentItemId: null,
               ordinal: 1,
               type: "compaction",
+              driver: null,
               status: "completed",
               title: null,
               summary: "Context compacted",

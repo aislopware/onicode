@@ -2430,6 +2430,7 @@ it.layer(
         expect(capabilities).toEqual({
           ...manualPackageTool,
           installPath: NodeFS.realpathSync(kegBinary),
+          commandPath: `${normalizeCommandPath(NodeFS.realpathSync(NodePath.join(tempDir, "elsewhere", "Cellar", "package-tool")))}/*/bin/package-tool`,
         });
       }),
   );

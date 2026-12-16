@@ -16,7 +16,7 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 import * as ProcessRunner from "../processRunner.ts";
-import { makeWithOptions } from "./Manager.ts";
+import { makeWithOptions, ShellExecutableProbe } from "./Manager.ts";
 
 const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 const services = Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(node)));
@@ -54,27 +54,33 @@ it.layer(services, { excludeTestServices: true })("terminal startup deadlines", 
         const fallback = path.join(root, "local-shell");
         yield* fs.writeFileString(fallback, "#!/bin/sh\nexit 0\n");
         yield* fs.chmod(fallback, 0o755);
-        const real = yield* Effect.promise(() =>
-          vi.importActual<typeof NodeChildProcess>("node:child_process"),
-        );
-        const probe = vi.mocked(NodeChildProcess.execFile);
-        yield* Effect.addFinalizer(() => Effect.sync(() => probe.mockRestore()));
-        probe.mockImplementation((file, args, options, callback) => {
-          if (!args?.includes(configured) && !args?.includes(preferred)) {
-            return real.execFile(file, args, options, callback);
-          }
-          const child = real.execFile(file, ["-c", "exec /bin/sleep 60"], options, callback);
-          stalled.push(child);
-          if (stalled.length === 2) Deferred.doneUnsafe(first, Effect.void);
-          if (stalled.length === 4) Deferred.doneUnsafe(second, Effect.void);
-          return child;
-        });
+        const defaultProbe = ShellExecutableProbe.defaultValue();
         const manager = yield* makeWithOptions({
           logsDir: path.join(root, "logs"),
           env: { ONICODE_TERMINAL_SHELL: configured, SHELL: fallback },
           shellResolver: () => preferred,
           ptyAdapter: { spawn: () => Effect.sync(fakePtyProcess) },
-        });
+        }).pipe(
+          Effect.provideService(ShellExecutableProbe, (paths) =>
+            paths.includes(configured) || paths.includes(preferred)
+              ? Effect.promise(
+                  (signal) =>
+                    new Promise<string | undefined>((resolve) => {
+                      const child = NodeChildProcess.execFile(
+                        "/bin/sh",
+                        ["-c", "exec /bin/sleep 60"],
+                        { env: {}, signal, killSignal: "SIGKILL" },
+                        () => resolve(undefined),
+                      );
+                      child.unref();
+                      stalled.push(child);
+                      if (stalled.length === 2) Deferred.doneUnsafe(first, Effect.void);
+                      if (stalled.length === 4) Deferred.doneUnsafe(second, Effect.void);
+                    }),
+                )
+              : defaultProbe(paths),
+          ),
+        );
         const openings = yield* Effect.forEach(["first", "second"], (threadId) =>
           Effect.gen(function* () {
             const cwd = path.join(root, threadId);

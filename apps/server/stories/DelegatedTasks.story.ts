@@ -280,10 +280,12 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
 
       // Restart with continuation disabled cancels child -> child settles and wakes parent.
       Story.reconcile("startup"),
+      Story.runs(child, ["cancelled"]),
       Story.turnStarts(parent),
       Story.emit(Provider.turnCompleted(parent)),
       Story.projection(parent, (p) => {
-        assert.notEqual(p.subagents[0]?.status, "running");
+        assert.isDefined(p.subagents[0]);
+        assert.equal(p.subagents[0]?.status, "cancelled");
       }),
     );
   });
@@ -333,7 +335,15 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     let failNextRead = false;
     const retryStory = Story.make({
       name: "delegated-terminal-retry",
-      providers: { codex: { driver: "codex", scriptEnsureThread: true } },
+      providers: {
+        codex: {
+          driver: "codex",
+          scriptEnsureThread: true,
+          // Keep the immediate post-commit retry from mid-turn steering the still-running parent
+          // so the wake arrives as a new turn once the parent finishes.
+          capabilities: { turns: { supportsActiveSteering: false } },
+        },
+      },
       wrapProjectionStore: (store) => ({
         ...store,
         getThreadRecords: Effect.fn("test.getThreadRecords")(function* (threadId, fields, filter) {

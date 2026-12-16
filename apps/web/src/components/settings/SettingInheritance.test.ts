@@ -31,13 +31,6 @@ describe("settingInheritanceLayers", () => {
           ["built-in", "When you return", false],
         ],
       ],
-      [
-        { ...DEFAULT_SERVER_SETTINGS, compactIdleThreads: true },
-        [
-          ["environment", "Before the cache expires (beta)", true],
-          ["built-in", "When you return", false],
-        ],
-      ],
     ] as const;
 
     for (const [settings, expected] of cases) {
@@ -53,7 +46,6 @@ describe("settingInheritanceLayers", () => {
       );
       expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual(expected);
       expect(isEnvironmentSettingCustomized(settings, "idleCompaction")).toBe(expected[0][2]);
-      expect(isEnvironmentSettingCustomized(settings, "compactIdleThreads")).toBe(expected[0][2]);
     }
   });
   it("shows the pull request templates value, not the writing mode, on the templates row", () => {

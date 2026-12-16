@@ -78,6 +78,9 @@ export const KNOWN_MAX_SCHEMA_VER = {
   instructions: 1,
   memory: 1,
   client: 1,
+  "client-pref": 1,
+  "client-device": 1,
+  "member-digest": 1,
   keybinding: 1,
   theme: 1,
   "theme-css": 1,
@@ -92,7 +95,6 @@ export const KNOWN_MAX_SCHEMA_VER = {
   schedule: 1,
   "text-generator": 1,
   "usage-source": 1,
-  "secret-provider": 1,
   "source-control-exec": 1,
   "device-host": 1,
   "issue-tracker-account": 1,
@@ -344,6 +346,12 @@ export interface SkillAutoAcceptRecord {
   readonly grantedAt: string;
 }
 
+export interface MemberExecTrustRecord {
+  readonly originMemberId: ProfileMemberId;
+  readonly originSignPubHex: string;
+  readonly grantedAt: string;
+}
+
 export interface InstructionHistoryRecord {
   readonly id: string;
   readonly scopeKey: string;
@@ -415,6 +423,8 @@ export interface StartCleanEpochInput {
   readonly wallNowMs: number;
   readonly signPrivDer: Uint8Array;
   readonly activeMemberEntries: ReadonlyArray<AuthorBatchItem>;
+  /** Strict allowlist (`${ns}/${key}` -> approved `entryId`) so unapproved Class B entries are never re-signed into a clean epoch. */
+  readonly approvedClassBEntryIds?: ReadonlyMap<string, string>;
 }
 
 const compareLex = (left: string, right: string): number =>
@@ -553,6 +563,12 @@ CREATE TABLE IF NOT EXISTS skill_auto_accept (
   origin_sign_pub_hex TEXT NOT NULL,
   granted_at TEXT NOT NULL,
   PRIMARY KEY (skill_slug, origin_sign_pub_hex)
+);
+
+CREATE TABLE IF NOT EXISTS member_exec_trust (
+  origin_member_id TEXT PRIMARY KEY,
+  origin_sign_pub_hex TEXT NOT NULL,
+  granted_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS cursors (
@@ -873,6 +889,16 @@ function initDatabase(dbPath: string): NodeSqlite.DatabaseSync {
         SELECT origin_member_id, origin_replica_id, origin_seq, entry_id FROM entries;
       `);
     }
+    // Clean up local derived rows for the retired "secret-provider" namespace.
+    // Replicated tables (`entries`, `future_fallback_entries`, `withdrawals`, `origin_seq_seen`)
+    // remain intact so digest convergence with historical ledgers stays stable.
+    db.exec(`
+      DELETE FROM approvals WHERE ns = 'secret-provider';
+      DELETE FROM attention WHERE ns = 'secret-provider';
+      DELETE FROM applied_projection_hashes WHERE ns = 'secret-provider';
+      DELETE FROM machine_override_keys WHERE ns = 'secret-provider';
+      DELETE FROM settings_restore_log WHERE ns = 'secret-provider';
+    `);
     if (dbPath !== ":memory:" && HostProcess.Platform.defaultValue() !== "win32") {
       for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
         try {
@@ -965,6 +991,8 @@ export class ProfileLedger extends Context.Service<
       readonly removerMemberId: ProfileMemberId;
       readonly keepAdmitted: ReadonlyArray<ProfileMemberId>;
       readonly keepAdmitItems: ReadonlyArray<AuthorBatchItem>;
+      /** Strict allowlist (`${ns}/${key}` -> approved `entryId`) for re-authoring live Class B entries inside the tx. */
+      readonly approvedClassBEntryIds?: ReadonlyMap<string, string>;
       readonly reason?: string;
       readonly wallNowMs: number;
       readonly removedAt: IsoDateTime;
@@ -1065,12 +1093,24 @@ export class ProfileLedger extends Context.Service<
       ReadonlyArray<SkillAutoAcceptRecord>,
       ProfileLedgerError
     >;
+    readonly grantMemberExecTrust: (
+      record: MemberExecTrustRecord,
+    ) => Effect.Effect<void, ProfileLedgerError>;
+    readonly revokeMemberExecTrust: (
+      originMemberId: ProfileMemberId,
+    ) => Effect.Effect<void, ProfileLedgerError>;
+    readonly clearAllMemberExecTrust: () => Effect.Effect<void, ProfileLedgerError>;
+    readonly listMemberExecTrust: () => Effect.Effect<
+      ReadonlyArray<MemberExecTrustRecord>,
+      ProfileLedgerError
+    >;
     readonly getCursor: (
       peerMemberId: ProfileMemberId,
     ) => Effect.Effect<number, ProfileLedgerError>;
     readonly setCursor: (
       peerMemberId: ProfileMemberId,
       feedSeq: number,
+      options?: { readonly allowDecrease?: boolean },
     ) => Effect.Effect<void, ProfileLedgerError>;
     readonly appendInstructionHistory: (
       record: InstructionHistoryRecord,
@@ -1296,7 +1336,11 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
         );
       }
     }
-    const decisionRows = db.prepare("SELECT kind, target_id, decision FROM local_decisions").all();
+    const decisionRows = db
+      .prepare(
+        "SELECT kind, target_id, decision FROM local_decisions WHERE kind IN ('mutual_removal', 'disputed_removal')",
+      )
+      .all();
     const decisions = decisionRows.map((row) => ({
       kind: String(row.kind),
       targetId: String(row.target_id),
@@ -1463,6 +1507,22 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
       return new InvalidEnvelopeError({
         reason: "tombstone_has_value",
         detail: "Tombstone entries must have null value.",
+      });
+    }
+    if (entry.ns === "member-digest" && entry.key !== entry.originMemberId) {
+      return new InvalidEnvelopeError({
+        reason: "invalid_member_entry",
+        detail: "member-digest entry key must match its originMemberId.",
+      });
+    }
+    if (
+      entry.ns === "instructions" &&
+      entry.key.startsWith("machine/") &&
+      entry.key !== `machine/${entry.originMemberId}`
+    ) {
+      return new InvalidEnvelopeError({
+        reason: "invalid_member_entry",
+        detail: "instructions/machine/* entry key must match its originMemberId.",
       });
     }
     if (!Number.isSafeInteger(entry.originSeq) || entry.originSeq < 1) {
@@ -1930,6 +1990,22 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     }
 
     const valueBytes = deleted > 0 ? null : item.value;
+    if (item.ns === "member-digest" && item.key !== profile.memberId) {
+      throw new InvalidEnvelopeError({
+        reason: "invalid_member_entry",
+        detail: "member-digest entry key must match the local memberId.",
+      });
+    }
+    if (
+      item.ns === "instructions" &&
+      item.key.startsWith("machine/") &&
+      item.key !== `machine/${profile.memberId}`
+    ) {
+      throw new InvalidEnvelopeError({
+        reason: "invalid_member_entry",
+        detail: "instructions/machine/* entry key must match the local memberId.",
+      });
+    }
     const rosterState = cachedRosterState ?? readRosterStateSync(profile);
 
     // Idempotent local no-op for write-once member admit/removed edges matching canonical fields.
@@ -2821,19 +2897,42 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
       }),
   );
 
+  const CLASS_B_REAUTHOR_GUARD_NAMESPACES: ReadonlySet<string> = new Set([
+    "settings-exec",
+    "provider-exec",
+    "repo-exec",
+    "mcp",
+    "plugin",
+    "skill",
+    "workflow",
+    "text-generator",
+    "usage-source",
+    "source-control-exec",
+    "device-host",
+    "theme-css",
+    "relay",
+    "issue-tracker-account",
+  ]);
+
   const reauthorEntriesOfInTxSync = (
     targetMemberId: ProfileMemberId,
     profile: ProfileStateRow,
     signPrivDer: Uint8Array,
+    approvedClassBEntryIds?: ReadonlyMap<string, string>,
   ): {
     readonly reauthored: ReadonlyArray<SignedLedgerEntry>;
     readonly nextProfile: ProfileStateRow;
   } => {
     // Preserve exact (purgeGen, hlcWall, hlcCnt) including tombstones so partitioned peers cannot clobber newer edits.
+    // Skip ephemeral single-writer member-digest and instructions/machine/* rows so Step 4 purges them cleanly.
     const rows = db
       .prepare(
         `SELECT * FROM entries
-         WHERE ns != ? AND ns != 'credential' AND origin_member_id = ?
+         WHERE ns != ?
+           AND ns != 'credential'
+           AND ns != 'member-digest'
+           AND NOT (ns = 'instructions' AND key LIKE 'machine/%')
+           AND origin_member_id = ?
          ORDER BY ns ASC, key ASC`,
       )
       .all(MEMBER_NAMESPACE, targetMemberId);
@@ -2844,6 +2943,28 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
 
     for (const row of rows) {
       const original = decodeEntryRow(row, profile.profileId);
+      const compositeKey = `${original.ns}/${original.key}`;
+      // Strict allowlist: never launder a live unapproved (or TOCTOU-mutated) Class B entry under
+      // the remover's signing key.
+      if (original.deleted === 0 && CLASS_B_REAUTHOR_GUARD_NAMESPACES.has(original.ns)) {
+        if (approvedClassBEntryIds !== undefined) {
+          if (approvedClassBEntryIds.get(compositeKey) !== original.entryId) {
+            continue;
+          }
+        } else {
+          const approvedRow = db
+            .prepare("SELECT snapshot FROM approvals WHERE ns = ? AND key = ? LIMIT 1")
+            .get(original.ns, original.key) as { readonly snapshot?: unknown } | undefined;
+          const matchesSnapshot =
+            approvedRow !== undefined &&
+            approvedRow.snapshot instanceof Uint8Array &&
+            original.value !== null &&
+            Buffer.compare(Buffer.from(approvedRow.snapshot), Buffer.from(original.value)) === 0;
+          if (!matchesSnapshot) {
+            continue;
+          }
+        }
+      }
       const originSeq = nextOriginSeq;
       const feedSeq = nextFeedSeq;
       nextOriginSeq += 1;
@@ -2950,6 +3071,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
       readonly removerMemberId: ProfileMemberId;
       readonly keepAdmitted: ReadonlyArray<ProfileMemberId>;
       readonly keepAdmitItems: ReadonlyArray<AuthorBatchItem>;
+      readonly approvedClassBEntryIds?: ReadonlyMap<string, string>;
       readonly reason?: string;
       readonly wallNowMs: number;
       readonly removedAt: IsoDateTime;
@@ -3024,6 +3146,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
                 input.targetMemberId,
                 profile,
                 input.signPrivDer,
+                input.approvedClassBEntryIds,
               );
               reauthored = reauthorResult.reauthored;
               profile = reauthorResult.nextProfile;
@@ -3614,6 +3737,61 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     }),
   );
 
+  const grantMemberExecTrust = Effect.fn("ProfileSync.grantMemberExecTrust")(
+    (record: MemberExecTrustRecord) =>
+      Effect.try({
+        try: () => {
+          db.prepare(
+            `INSERT INTO member_exec_trust (origin_member_id, origin_sign_pub_hex, granted_at)
+             VALUES (?, ?, ?)
+             ON CONFLICT(origin_member_id) DO UPDATE SET
+               origin_sign_pub_hex = excluded.origin_sign_pub_hex,
+               granted_at = excluded.granted_at`,
+          ).run(record.originMemberId, record.originSignPubHex.toLowerCase(), record.grantedAt);
+        },
+        catch: wrapLedgerError("grantMemberExecTrust"),
+      }),
+  );
+
+  const revokeMemberExecTrust = Effect.fn("ProfileSync.revokeMemberExecTrust")(
+    (originMemberId: ProfileMemberId) =>
+      Effect.try({
+        try: () => {
+          db.prepare("DELETE FROM member_exec_trust WHERE origin_member_id = ?").run(
+            originMemberId,
+          );
+        },
+        catch: wrapLedgerError("revokeMemberExecTrust"),
+      }),
+  );
+
+  const clearAllMemberExecTrust = Effect.fn("ProfileSync.clearAllMemberExecTrust")(() =>
+    Effect.try({
+      try: () => {
+        db.exec("DELETE FROM member_exec_trust;");
+      },
+      catch: wrapLedgerError("clearAllMemberExecTrust"),
+    }),
+  );
+
+  const listMemberExecTrust = Effect.fn("ProfileSync.listMemberExecTrust")(() =>
+    Effect.try({
+      try: () => {
+        const rows = db
+          .prepare(
+            "SELECT origin_member_id, origin_sign_pub_hex, granted_at FROM member_exec_trust ORDER BY origin_member_id ASC",
+          )
+          .all();
+        return rows.map((row) => ({
+          originMemberId: String(row.origin_member_id) as ProfileMemberId,
+          originSignPubHex: String(row.origin_sign_pub_hex),
+          grantedAt: String(row.granted_at),
+        }));
+      },
+      catch: wrapLedgerError("listMemberExecTrust"),
+    }),
+  );
+
   const getCursor = Effect.fn("ProfileSync.getCursor")((peerMemberId: ProfileMemberId) =>
     Effect.try({
       try: () => {
@@ -3627,13 +3805,21 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
   );
 
   const setCursor = Effect.fn("ProfileSync.setCursor")(
-    (peerMemberId: ProfileMemberId, feedSeq: number) =>
+    (
+      peerMemberId: ProfileMemberId,
+      feedSeq: number,
+      options?: { readonly allowDecrease?: boolean },
+    ) =>
       Effect.try({
         try: () => {
           db.prepare(
-            `INSERT INTO cursors (peer_member_id, feed_seq)
-             VALUES (?, ?)
-             ON CONFLICT(peer_member_id) DO UPDATE SET feed_seq = excluded.feed_seq`,
+            options?.allowDecrease === true
+              ? `INSERT INTO cursors (peer_member_id, feed_seq)
+                 VALUES (?, ?)
+                 ON CONFLICT(peer_member_id) DO UPDATE SET feed_seq = excluded.feed_seq`
+              : `INSERT INTO cursors (peer_member_id, feed_seq)
+                 VALUES (?, ?)
+                 ON CONFLICT(peer_member_id) DO UPDATE SET feed_seq = MAX(feed_seq, excluded.feed_seq)`,
           ).run(peerMemberId, feedSeq);
         },
         catch: wrapLedgerError("setCursor"),
@@ -3729,18 +3915,18 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             ns !== undefined && key !== undefined
               ? db
                   .prepare(
-                    "SELECT * FROM settings_restore_log WHERE ns = ? AND key = ? ORDER BY replaced_at DESC, id DESC",
+                    "SELECT * FROM settings_restore_log WHERE ns = ? AND key = ? ORDER BY replaced_at DESC, rowid DESC",
                   )
                   .all(ns, key)
               : ns !== undefined
                 ? db
                     .prepare(
-                      "SELECT * FROM settings_restore_log WHERE ns = ? ORDER BY replaced_at DESC, id DESC",
+                      "SELECT * FROM settings_restore_log WHERE ns = ? ORDER BY replaced_at DESC, rowid DESC",
                     )
                     .all(ns)
                 : db
                     .prepare(
-                      "SELECT * FROM settings_restore_log ORDER BY replaced_at DESC, id DESC",
+                      "SELECT * FROM settings_restore_log ORDER BY replaced_at DESC, rowid DESC",
                     )
                     .all();
           return rows.map((row) => ({
@@ -4094,12 +4280,37 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
           if (oldProfile === null) {
             throw new ProfileNotInitializedError({ operation: "startCleanEpoch" });
           }
-          const liveRows = db
+          const rawLiveRows = db
             .prepare(
-              "SELECT * FROM entries WHERE ns != ? AND ns != 'credential' AND deleted = 0 ORDER BY ns ASC, key ASC",
+              `SELECT * FROM entries
+               WHERE ns != ?
+                 AND ns != 'credential'
+                 AND ns != 'secret-provider'
+                 AND NOT (ns = 'member-digest' AND key != ?)
+                 AND NOT (ns = 'instructions' AND key LIKE 'machine/%' AND key != ?)
+                 AND deleted = 0
+               ORDER BY ns ASC, key ASC`,
             )
-            .all(MEMBER_NAMESPACE)
+            .all(MEMBER_NAMESPACE, input.memberId, `machine/${input.memberId}`)
             .map((row) => decodeEntryRow(row, oldProfile.profileId));
+          // Never carry unapproved Class B entries into a clean epoch under the starter's key.
+          const liveRows = rawLiveRows.filter((live) => {
+            if (!CLASS_B_REAUTHOR_GUARD_NAMESPACES.has(live.ns)) return true;
+            const compositeKey = `${live.ns}/${live.key}`;
+            if (input.approvedClassBEntryIds !== undefined) {
+              return input.approvedClassBEntryIds.get(compositeKey) === live.entryId;
+            }
+            if (live.originMemberId === oldProfile.memberId) return true;
+            const approvedRow = db
+              .prepare("SELECT snapshot FROM approvals WHERE ns = ? AND key = ? LIMIT 1")
+              .get(live.ns, live.key) as { readonly snapshot?: unknown } | undefined;
+            return (
+              approvedRow !== undefined &&
+              approvedRow.snapshot instanceof Uint8Array &&
+              live.value !== null &&
+              Buffer.compare(Buffer.from(approvedRow.snapshot), Buffer.from(live.value)) === 0
+            );
+          });
 
           db.exec(`
               DELETE FROM entries;
@@ -4110,6 +4321,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
               DELETE FROM relay_peer_state;
               DELETE FROM relay_blob_index;
               DELETE FROM applied_projection_hashes;
+              DELETE FROM member_exec_trust;
             `);
 
           db.prepare(
@@ -4328,6 +4540,10 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
     revokeSkillAutoAccept,
     hasSkillAutoAccept,
     listSkillAutoAccepts,
+    grantMemberExecTrust,
+    revokeMemberExecTrust,
+    clearAllMemberExecTrust,
+    listMemberExecTrust,
     getCursor,
     setCursor,
     appendInstructionHistory,

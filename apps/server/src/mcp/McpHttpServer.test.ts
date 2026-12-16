@@ -85,7 +85,6 @@ import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
-import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -1307,7 +1306,9 @@ it.effect("a file oni.attachments.stage staged is the calling thread's own pendi
         capabilities: new Set(["orchestration", "code-mode"]),
       });
       const token = issued.config.authorizationHeader.slice("Bearer ".length);
-      const scope = (yield* registry.resolve(token)) as McpInvocationContext.McpThreadInvocationScope;
+      const scope = (yield* registry.resolve(
+        token,
+      )) as McpInvocationContext.McpThreadInvocationScope;
       const files = yield* FileSystem.FileSystem;
       const root = yield* files.makeTempDirectoryScoped({ prefix: "oni-stage-" });
       yield* files.writeFileString(`${root}/notes.md`, "# Notes\n");
@@ -1625,7 +1626,10 @@ it.effect(
           ["root", yield* issueFor("root")],
           ["subagent", yield* issueFor("subagent", { subagent: true })],
           ["noForge", yield* issueFor("noForge")],
-          ["noBackgroundWait", yield* issueFor("noBackgroundWait", { capabilities: ["pull-requests"] })],
+          [
+            "noBackgroundWait",
+            yield* issueFor("noBackgroundWait", { capabilities: ["pull-requests"] }),
+          ],
           [
             "previewDriver",
             yield* issueFor("previewDriver", {
@@ -2082,7 +2086,9 @@ it.effect(
               providerInstanceId: ProviderInstanceId.make("claudeAgent"),
               capabilities: new Set(capabilities),
             })
-            .pipe(Effect.map((issued) => issued.config.authorizationHeader.slice("Bearer ".length)));
+            .pipe(
+              Effect.map((issued) => issued.config.authorizationHeader.slice("Bearer ".length)),
+            );
         const codeModeToken = yield* issueCodeMode(["code-mode"]);
         const plainToken = yield* issueCodeMode([]);
         const tokens = new Map([

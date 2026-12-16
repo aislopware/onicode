@@ -13,6 +13,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
 import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import {
@@ -47,6 +48,12 @@ const runCli = (args: ReadonlyArray<string>, call: McpToolSession["call"]) =>
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-workflow-cli-" });
     const statePath = path.join(baseDir, "userdata", "server-runtime.json");
+    // A live server creates and migrates its SQLite database before holding the ownership lock.
+    yield* Effect.void.pipe(
+      Effect.provide(
+        SqlitePersistence.layerFromPath(path.join(path.dirname(statePath), "statev2.sqlite")),
+      ),
+    );
     yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
       Effect.provide(ProcessRunner.layer),
     );

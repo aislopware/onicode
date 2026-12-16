@@ -62,13 +62,6 @@
     " nie pozwala na polecenia układu worktree projektów."
   ],
   "8c98e3bc48894bde": ["Zasady ", ["organization"], " nie zezwalają na powiązane środowiska."],
-  "29ca71aaec1a2e0f": [
-    "Przygotowuj kontekst, gdy agent pracuje z ",
-    ["providers"],
-    ". W przypadku ",
-    ["openCode"],
-    " zmiany zaczną obowiązywać przy następnym uruchomieniu serwera przez Onicode. W testach Codex przerwy skróciły się z 7–8 sekund do około 20 ms. Codex wymaga zdalnej kompakcji v2 i stosuje zmiany od następnej tury."
-  ],
   "5d32a2f2dc3fa825": "Użyj domyślnej",
   "9166fb07e13f1ba7": "Gdy wrócisz",
   "6df173423afc9e8e": "Zanim wygaśnie pamięć podręczna (beta)",
@@ -410,6 +403,12 @@
   "84268b33dd4d6be3": [["used"], " zajęte"],
   "148447d8c7194830": [["capacity"], " dostępne"],
   "96ead6e713e45429": [["capacity"], " miejsca na dysku"],
+  "902921ef8be25448": "macOS może wliczać pamięć lokalnych agentów i ich narzędzi do pamięci używanej przez Onicode.",
+  "548991cdbcfca669": [
+    "Lokalni agenci i ich narzędzia używają około ",
+    ["usage"],
+    ". macOS może wliczać tę pamięć do zużycia Onicode."
+  ],
   "0d10fae8b000d03a": ["Przypisani: ", ["names"]],
   "cd1f04ec5213bc69": ["zamknął to jako ", ["reason"]],
   "37e7b53aa3d58048": "zamknął to",
@@ -4243,6 +4242,10 @@
   "ea21c65daf87e2cb": "Podaj nazwę dla tego widoku.",
   "e904762129dd1de6": ["Użyj maksymalnie ", ["max"], " znaków."],
   "171d2bd28d10fcc1": "Widok o tej nazwie już istnieje.",
+  "cb6e80b32c4159b4": "Kolejkuj",
+  "a49146194dd37d55": "Czeka na zakończenie bieżącej tury, a potem rozpoczyna nową turę.",
+  "db00c929f2ff47c0": "Steruj lub rozpocznij",
+  "8f978068b714399f": "Steruje bieżącą turą, gdy może ona przyjąć nowe dane. W przeciwnym razie działa jak Kolejkuj, czyli rozpoczyna nową turę, gdy wątek jest bezczynny.",
   "e72bf3694ce42fdd": "równa się",
   "128f0ff976464016": "nie równa się",
   "5b87f053a6eade85": "należy do",
@@ -4260,6 +4263,8 @@
     ["number"],
     " wymaga ścieżki w sekcji body, headers lub query oraz wartości."
   ],
+  "ae5217891f33d8de": "Dostęp agenta 24 h",
+  "e2e8254c030c566c": "Ukryte przed agentem",
   "333ac55b8a4ef9f7": "Sealed in the zero-exposure broker; never visible to the agent or server",
   "56bee13ecd65205d": "Przechowywane bezpiecznie, nigdy niewidoczne dla agenta",
   "3818d6407d16a7f9": "Poza czatem",
@@ -4267,9 +4272,9 @@
   "a378af4be3c2c500": "Przechowywane poza czatem, w prywatnych plikach, które polecenia tego agenta mogą odczytać przez 24 godziny",
   "a5d0450a81e31cfa": "Wklej sekret",
   "dbaa012fb7672193": "Także na telefonie, gdzie menedżer haseł może je uzupełnić",
+  "280f5129804c69ed": [["label"], " (opcjonalnie)"],
   "2752b194ac7e923b": "Granted via zero-exposure broker",
   "5b9acf8a434c232e": "Zapisane bezpiecznie i zachowane w prywatności",
-  "383ec0d25615ca90": ["Użyj odwołania 1Password, na przykład ", ["example"], "."],
   "dd1d55ebf9de830c": "Nie udało się wczytać prośby o sekret.",
   "c4145484dd087511": "Ta prośba o sekret już nie istnieje.",
   "8734936c5103fe3d": "Na tę prośbę o sekret już odpowiedziano.",
@@ -4277,12 +4282,6 @@
   "70f4c80811ceb3b1": "Agent, który poprosił, został zatrzymany, więc tego sekretu nie można użyć.",
   "0e3767baaf08e8e6": "Nie udało się przechować sekretu.",
   "045c9363e47784ef": "Nie udało się zapisać sekretu. Spróbuj ponownie.",
-  "7c71b1c524a6e02e": [
-    "Nie udało się odczytać sekretu z dostawcy sekretów \"",
-    ["provider"],
-    "\". Odblokuj go i spróbuj ponownie lub wpisz wartość."
-  ],
-  "23420c58a977996a": "Nie udało się odczytać sekretu z dostawcy sekretów.",
   "bfcb7c67650df822": "Agenci odczytują go przez serwer MCP.",
   "f1642d6daf9ca619": ["Wczytywany przez ", ["providers"]],
   "dacd97801a2d6395": ["Onicode przekazuje go do ", ["providers"]],
@@ -4347,6 +4346,63 @@
   "96e261ec462ae465": "Zakończone",
   "8ba17ef39c0af4ea": "Zakończono wcześniej",
   "714fc58594f960e9": [["seconds"], "s"],
+  "df9b3b867df4754e": [
+    ["host"],
+    " wymaga Onicode ",
+    ["minVersion"],
+    " lub nowszego. Zaktualizuj Onicode, aby się połączyć."
+  ],
+  "39445d919a0a81c0": [
+    "Wymagana jest wersja Onicode ",
+    ["minVersion"],
+    " lub nowsza. Zaktualizuj zarówno tę aplikację (",
+    ["clientVersion"],
+    "), jak i ",
+    ["host"],
+    " (",
+    ["serverVersion"],
+    ")."
+  ],
+  "8223f836f132c3f9": [
+    "Ta aplikacja (",
+    ["clientVersion"],
+    ") ma wersję niższą niż minimalna (",
+    ["minVersion"],
+    ") wymagana przez ",
+    ["host"],
+    ". Zaktualizuj Onicode, aby kontynuować."
+  ],
+  "13ca42245cc2d9f2": [
+    "Ta aplikacja (",
+    ["clientVersion"],
+    ") jest starsza niż ",
+    ["host"],
+    " (",
+    ["serverVersion"],
+    "). Zaktualizuj Onicode do wersji ",
+    ["serverVersion"],
+    ", aby się połączyć."
+  ],
+  "e520087cc45e251c": [
+    ["host"],
+    " (",
+    ["serverVersion"],
+    ") jest starszy niż ta aplikacja (",
+    ["clientVersion"],
+    "). Zaktualizuj Onicode na ",
+    ["host"],
+    ", aby się połączyć."
+  ],
+  "81bb1ba639807dfc": [
+    ["host"],
+    " (",
+    ["serverVersion"],
+    ") jest starszy niż ta aplikacja (",
+    ["clientVersion"],
+    "). Uruchom `onicode update` na ",
+    ["host"],
+    ", aby go zaktualizować."
+  ],
   "9c707077ee352c90": [
     "Ten klient nie jest obsługiwany przez ten serwer. Zaktualizuj aplikację lub użyj zgodnego wydania, aby połączyć się z ",
     ["host"],
@@ -4359,6 +4415,7 @@
   ],
   "061db4286660c980": "To urządzenie jest offline",
   "39815d187e40e09b": [["host"], " ma starszą wersję Onicode"],
+  "f9a14f31e06c4861": "Ta aplikacja wymaga aktualizacji, aby się połączyć",
   "bd4cc54e0b51e479": ["Pod adresem ", ["host"], " odpowiada inne Onicode"],
   "4b3c32488aeb6888": ["Sesja tego urządzenia na ", ["host"], " wygasła"],
   "4f999b756625e3c9": ["Dostęp tego urządzenia do ", ["host"], " został odwołany"],
@@ -4369,7 +4426,20 @@
   "775c496e0a449680": ["Nie udało się połączyć z Onicode na ", ["host"]],
   "a631a1a00876b7ac": ["Onicode na ", ["host"], " nie odpowiedział"],
   "31fb114fa8f62be6": "Połącz to urządzenie z siecią. Onicode połączy się ponownie samo.",
+  "872765d92b7020e9": [
+    "Uruchom `onicode update` na ",
+    ["host"],
+    ", aby jego wersja zgadzała się z tą aplikacją."
+  ],
   "990acfb1bf3de54a": ["Zaktualizuj Onicode na ", ["host"], "."],
+  "95c83fc6c1be7e7a": [
+    "Zaktualizuj Onicode na tym urządzeniu do ",
+    ["minVersion"],
+    " lub nowszej, a następnie zaktualizuj ",
+    ["host"],
+    " do tej samej wersji."
+  ],
+  "5606cf3721537a42": ["Zaktualizuj Onicode na tym urządzeniu do wersji ", ["targetVersion"], "."],
   "2368f3326dd38c6d": "Jeśli to urządzenie jest w innej sieci, ten adres może tam należeć do innego komputera. Onicode spróbuje ponownie, gdy sieć się zmieni.",
   "602cfc47b0fa27ce": "Uruchom ponownie Onicode na tym urządzeniu.",
   "1ec004b7f0e7b2fc": [
@@ -4428,6 +4498,7 @@
   "5f9328ee267bd6f3": "Następna próba",
   "d9f6965d342cec70": "Wersja aplikacji",
   "575601234743a0b1": "Wersja hosta",
+  "810c8558b44d63f2": "Minimalna wersja",
   "7ce5c72d71db3d27": "Błąd",
   "66185fb44d236449": "Trace ID",
   "1a0b465bc6ae14a6": [["host"], " nie odpowiedział na żadnej zapisanej trasie."],
@@ -4482,6 +4553,8 @@
   "da04bd2d4b29e585": ["Nie udało się połączyć. Ponowne łączenie… Powód: ", ["error"]],
   "54749e4dbf685fcb": "Ponowne łączenie…",
   "3f7a4f552eb9ee75": "Połączono",
+  "48d819eee122a20e": "Wymagana aktualizacja serwera",
+  "d29ef5e12104c38f": "Wymagana aktualizacja aplikacji",
   "3cfa4620b84de811": "Klient nieobsługiwany",
   "783fe8721ae775b4": ["Połączenie nie powiodło się. Powód: ", ["error"]],
   "9dbe8b76006179c9": "Połączenie nie powiodło się",
@@ -4568,6 +4641,7 @@
   "d35e15e79ab8b8eb": "Wątek bez nazwy",
   "52e0f2acd8eefc92": "Załączony obraz",
   "a9406cb603a18154": "Załączone obrazy",
+  "c9fdb65e43b1029c": "Głos",
   "d18a37db2d462005": ["Plik: ", ["name"]],
   "cdf83c4264ef2b11": "Nie udało się przeanalizować tego pliku.",
   "5de3367a5070f933": "Ten dokument zawiera nieprawidłowy lub nieobsługiwany XML.",
@@ -4942,7 +5016,6 @@
   "a338ec1b5745c745": [["count"], "s"],
   "416268289fa2ef0f": [["count"], "m"],
   "87bf9917a9349f91": [["hours"], "h ", ["minutes"], "m"],
-  "16fdda75ed209332": "Środowisko nie ma sesji.",
   "73697a9ce78c8797": "Środowisko źródłowe nie jest połączone.",
   "a4737907fab5726a": "Folder wątków bez projektu nie dotarł jeszcze na to urządzenie. Spróbuj ponownie.",
   "6a34c0d17c259cc9": "Brak projektu",
@@ -5054,6 +5127,7 @@
       }
     ]
   ],
+  "cb0cedce492117a7": "Z pamięci podręcznej",
   "37c2334897cd002b": ["Faza ", ["number"]],
   "9549028c19657d3b": "Przepływ pracy",
   "8d8b53f61fcb4f53": [
@@ -5112,6 +5186,7 @@
   "d6e16bc660376879": ["Wykonywanie · ", ["label"]],
   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
   "1bd9dfcadea4c554": ["Wykonywanie: ", ["groups"]],
+  "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
   "d0a56145cb89b208": "Oczekiwanie na subagenta",
   "b20c254fc4f4c948": "Działa subagent",
   "70e182db5b885c48": "Oczekiwanie na polecenie",
@@ -8806,7 +8881,10 @@
   "6d29eb163aa86dc7": ["Wygasa za ", ["duration"]],
   "33097b99f6ffff3b": "Plik jest niedostępny na tym komputerze.",
   "5e082ee6394012c0": "Nie można przeciągnąć pliku",
-  "573fb77a899f6463": "Niezgodność wersji. Zsynchronizuj klienta i serwer do tej samej wersji Onicode.",
+  "521c37b5ce33bece": "Niezgodność wersji. Zsynchronizuj klienta i serwer do tej samej wersji Onicode.",
+  "8d70ceebf4477833": "Niezgodność wersji",
+  "4b3ad477e9d78930": ["Aplikacja ", ["clientVersion"], " · Min. ", ["minClientVersion"]],
+  "8cece14c47608c4b": ["Aplikacja ", ["clientVersion"], " · Serwer ", ["serverVersion"]],
   "5a9071da109c45cb": "Ten plik motywu nie jest prawidłowym formatem JSON.",
   "891e0ec4c7b45484": "Motyw VS Code",
   "a7bcc4ed3e4e3383": "Ten motyw VS Code nie ma koloru \"editor.background\", więc nie ma z czego zbudować palety.",
@@ -9171,7 +9249,6 @@
   "a3bf0c85c10be78d": "Czaty boczne nie mogą uruchamiać czatów bocznych.",
   "809d0e3585ae77f9": "Wątki subagentów nie mogą uruchamiać czatów bocznych.",
   "2bf8fbd744403f7e": "Czaty boczne nie są jeszcze gotowe. Spróbuj ponownie za chwilę.",
-  "9d41bd09a6e0a18a": "Zaktualizuj serwer Onicode tego środowiska, aby korzystać z czatów bocznych.",
   "7ce4baaec52762dd": "Wróć do głównego okna, aby uruchomić czat boczny.",
   "04c97ae61f290b83": "Czaty boczne uruchamiają się po pierwszej wiadomości.",
   "48b6684ebd5e0190": "Dostępne po skonfigurowaniu worktree wątku.",
@@ -9254,6 +9331,9 @@
   "8253bf01dd74b3f5": "Przejdź do pliku",
   "a98430e73239726f": "Dodaj projekt",
   "5e80a98bcdfca4b7": "Otwórz folder WSL",
+  "36cb362e5532a52c": "Wyłącz nieciekawy panel boczny",
+  "2538540e3b2f58ed": "Włącz nieciekawy panel boczny",
+  "ccc1e5c173b087a2": "Nieciekawy panel boczny (grupowanie po projekcie)",
   "62b66356b58cb841": "Otwórz pull requesty",
   "6e63446be265174c": "Otwórz zgłoszenia",
   "c4a57796810f295b": "Otwórz przepływy pracy",
@@ -10477,7 +10557,7 @@
     ["serverLabel"],
     "? Zostanie zamknięta i ponownie uruchomiona na tym komputerze."
   ],
-  "791034d8f578b489": "Skopiuj polecenie aktualizacji",
+  "791034d8f578b489": "Kopiuj polecenie aktualizacji",
   "e57d9acafee56822": "Skopiuj polecenie ponownego uruchomienia",
   "bbcecf4812943489": "Zaktualizuj",
   "0f653542ff9c0cae": [["action"], " dla ", ["serverLabel"]],
@@ -10504,6 +10584,7 @@
   "0dd9c50df357f591": ["Oznacz jako nieprzeczytane (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Odepnij (", ["count"], ")"],
   "652b166e9c350086": "Oczekuje na zatwierdzenie",
+  "4b4347a583a51a97": "Czeka na ciebie",
   "1fa6718f54a57470": "Oczekuje na dane",
   "81637e5d81ca080e": "Łączenie",
   "290697130e4e1406": "Ponowne łączenie",
@@ -11115,6 +11196,66 @@
       }
     ]
   ],
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
+          ]
+        ],
+        "many": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
+          ]
+        ],
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "156e2b42b0b5133e": [
     [
       "count",
@@ -11145,6 +11286,7 @@
     },
     " więcej w Powiązanych elementach"
   ],
+  "4d6f7abb7c73b034": "Stos",
   "3326a14ee3ac5341": "Dodaj do czatu",
   "54346cbaeca965aa": "Kopiuj",
   "e210444d674a40d1": "Wklej",
@@ -11283,6 +11425,7 @@
   "389ceedaf941ccdd": "Ten Mac ma Apple Silicon, ale Onicode nadal uruchamia wersję Intel pod Rosettą. Pobierz dostępną aktualizację, aby przełączyć się na natywną wersję Apple Silicon.",
   "c3c283ec505fc00e": "Ten Mac ma Apple Silicon, ale Onicode nadal uruchamia wersję Intel pod Rosettą. Uruchom ponownie, aby zainstalować pobraną wersję Apple Silicon.",
   "8e58216662e6939a": "Ten Mac ma Apple Silicon, ale Onicode nadal uruchamia wersję Intel pod Rosettą. Następna aktualizacja aplikacji zastąpi ją natywną wersją Apple Silicon.",
+  "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
   "58403ab5a809153d": [
     "Aktualizacja ",
     ["version"],
@@ -11301,6 +11444,7 @@
     " pobrana. Kliknij, aby ponownie uruchomić i zainstalować."
   ],
   "048f1619c9b7a71d": "Aktualizacja nie powiodła się",
+  "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
   "da7dbb06eb0521bc": "Aktualne",
   "1d45e88138b4a837": "Aktualizacja gotowa do pobrania",
   "f44a122983fb1952": "Aktualizacja gotowa do instalacji",
@@ -11700,7 +11844,6 @@
   "8df2dbefb38f01e9": "Ustawienie niezapisane",
   "98fbae839ccbf26f": ["Nie udało się zapisać na ", ["label"], ": ", ["error"]],
   "b17960a16cc445b4": "Zapis nie powiódł się. Spróbuj ponownie połączyć się i zapisać.",
-  "917a4fde1c0f4874": "Zaktualizuj starsze serwery, aby zapisać to ustawienie.",
   "80d6f348b2263cd0": "Ustawienie zapisane na części środowisk",
   "e75521c17d51ef09": ["Zapisano na ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Otwórz w panelu bocznym",
@@ -12107,6 +12250,8 @@
   "0237efa9069e2814": "Nie udało się pobrać modelu. Sprawdź połączenie tego środowiska i spróbuj ponownie.",
   "7e735a3b67b2254b": "Żaden model nie odpowiada Twojemu językowi. Wybierz model albo zmień język w ustawieniach Głosu.",
   "9fd5212336a33d65": "Nie udało się wczytać modeli transkrypcji. Sprawdź połączenie i spróbuj ponownie.",
+  "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",
+  "86e2b95d33827ca8": "Ustawienia głosu",
   "9e9ada12d7c7276a": "Wprowadzanie głosowe jest niedostępne",
   "1b2183fa95a0b204": [["provider"], " przez ", ["environment"]],
   "f9aca37d9d1c0ab4": "Wprowadzanie głosowe nie ma szkicu, do którego można nagrywać.",
@@ -12206,7 +12351,6 @@
   "a296bc3c238859b9": "polecenie",
   "b6ef047cb7b6c0dd": "monitor",
   "c3395b0598ed5d35": "zadanie w tle",
-  "9aea90dd2673afd1": "Zmień wysokość danych wyjściowych polecenia",
   "87d9fff2bd603dde": "Polecenie",
   "4dc43b20d105a2d7": "W kolejce",
   "014fa4b777e09303": "Oczekiwanie",
@@ -12502,6 +12646,7 @@
   "50fbd8d1734a2f2a": "Transkrybowanie…",
   "bcf43ae7b6c16ae5": "Czyszczenie…",
   "802c2f17566cc3ae": "Ponów transkrypcję",
+  "fb3692e31c480e22": "Nagraj dźwięk",
   "21755d6e9eaa5f1c": "Rozpocznij wprowadzanie głosowe",
   "af3f008d527296eb": "Zatrzymaj wprowadzanie głosowe",
   "6756ae8537340415": "Esc odrzuca nagranie",
@@ -13357,6 +13502,7 @@
   "aae1e87a3919b642": "Może brakować mu pamięci. Wymuszone zatrzymanie kończy jego procesy.",
   "470cef5d9218ea61": "Wymuszanie zatrzymania…",
   "b9a547b1936fb658": "Wymuś zatrzymanie",
+  "b1ce6149856a7fd3": "Czeka na ciebie",
   "3ec95125ff90f5aa": [
     "Oczekiwanie · ",
     {
@@ -13662,6 +13808,8 @@
   "552e139c0166cffe": "W tempie",
   "e9a32d3bc6c4b17d": "Poniżej tempa",
   "0424f7ef1bbd30f8": "Limity",
+  "1d28859f957f9a4b": "Wykorzystano",
+  "b542cf2e60ab1a0a": "Zostało",
   "4dd4656ecbf1e048": "Skonfiguruj",
   "f70dcd91536eb023": "Okno kontekstu",
   "000eb0d8ff801e9b": "Kontekst",
@@ -13673,16 +13821,17 @@
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
-  "95937b8d260b6a03": ["pozostało ", ["timeLeft"], "% okna"],
-  "faee49a94a7f52f7": ["Reset za ", ["duration"], " · ", ["time"]],
-  "97e259062514b692": ["pozostało ", ["left"], "%"],
-  "ce5c14971ba74aae": [["label"], ": wykorzystano ", ["used"], "%"],
-  "b2623d5adf5b4887": [["label"], ": pozostało ", ["left"], "%"],
+  "41f3328940bf1211": ["Konto ", ["initials"]],
   "8e3bdf76bd97ef90": "Zalogowane konta",
+  "95937b8d260b6a03": ["pozostało ", ["timeLeft"], "% okna"],
   "f6729ad1815600e9": ["+", ["percent"], "% w ", ["duration"], " · ", ["time"]],
+  "faee49a94a7f52f7": ["Reset za ", ["duration"], " · ", ["time"]],
   "cc79e9adf707d227": ["Źródła: ", ["sources"]],
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
+  "ce5c14971ba74aae": [["label"], ": wykorzystano ", ["used"], "%"],
   "bdcef6cf8a531442": [["label"], ": pozostało ", ["left"], "% na ", ["accounts"], " kontach"],
+  "b2623d5adf5b4887": [["label"], ": pozostało ", ["left"], "%"],
+  "97e259062514b692": ["pozostało ", ["left"], "%"],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "Clipboard API jest niedostępne podczas kopiowania żądania do administratora.",
   "2009fe299751c846": "Nie udało się skopiować żądania dla administratora do schowka.",
@@ -13788,9 +13937,10 @@
   "951e739cd9c63771": "Przywróć rozmowę źródłową z archiwum, aby scalić z nią tę rozmowę",
   "3e43ba38dc317506": ["Scal tę rozmowę z powrotem z ", ["parentTitle"]],
   "74a75caba8d196d3": "Scal tę rozmowę z powrotem z jej źródłem",
+  "dff03ea9a1e7f90c": "Zamknij prawy panel",
+  "06dea1c0b1c820eb": "Otwórz subagentów w panelu",
   "010274c4de338057": ["Pochodzenie · ", ["runningCount"], " w toku"],
   "205aebd39280171b": "Pochodzenie",
-  "06dea1c0b1c820eb": "Otwórz subagentów w panelu",
   "e9cc11706d0f04d4": "Więcej akcji wątku",
   "e570baebc968676c": ["Czaty boczne · ", ["runningSideChats"], " w toku"],
   "f3867dc4375508d8": "Czaty boczne",
@@ -14374,7 +14524,6 @@
   "782f53e41d8cb118": "Pełny dostęp",
   "6420d1b544e25bc0": "Zezwalaj na polecenia i edycje bez pytań.",
   "f3e628efe079a3fc": [["organization"], " ogranicza wątki do trybu ", ["mode"], "."],
-  "d7cb45af5c78b157": "Lokalny checkout lub worktree",
   "4a5b2fa42b4f00e5": "Gałąź i pull request",
   "aa3c0b142e86e0b7": "Zmiany",
   "89b47ad6c14843e3": "Serwery",
@@ -14495,10 +14644,10 @@
   "0eb20c05c6f7254f": "Osiągnięto limit załączników.",
   "ee0fa654072fd5eb": "Wersja robocza odrzuciła ten załącznik (duplikat lub osiągnięto limit załączników).",
   "9b9e4718603d7ee4": "Zmień model odpowiedzi dla tego wątku",
-  "83227f5c789f79cd": "Edytuj instrukcje, które otrzymuje każdy agent",
   "7622fc5f36567f48": "Zadaj pytanie poboczne w nowym czacie bocznym",
   "fc03ea4f0b8998b7": "To samo co /side",
   "cdba0f49a3696806": "Rozpocznij nową sesję; wcześniejsze wiadomości pozostają widoczne",
+  "83227f5c789f79cd": "Edytuj instrukcje, które otrzymuje każdy agent",
   "5b64e8bec77304dd": "Uruchom polecenie dostawcy",
   "e9be2b28ba668425": ["umiejętność ", ["scope"]],
   "574819fc38a37ad1": "Uruchom umiejętność dostawcy",
@@ -14733,6 +14882,11 @@
   "bc57fdef2cf44507": ["serwer ", ["environment"]],
   "d900895b786f1032": "serwer",
   "d64269d2c1506700": "Ukryj wątki tego serwera. Włącz go ponownie w Środowiskach.",
+  "37858d5238ee6966": [["environment"], ": ", ["status"]],
+  "2cb5019132df37e7": ["Serwer ", ["label"]],
+  "252aed6a2c96d8a8": "Zaktualizuj serwer",
+  "4abee348e58b2712": "Zrestartuj, aby zaktualizować",
+  "ea1bf3217916dcaa": "Zaktualizuj aplikację",
   "a6528cf818473317": [["environment"], " ponownie się łączy"],
   "03f60bfa49fac05f": [["environment"], " jest offline"],
   "231ebd12f91c2ba1": "Ponów teraz",
@@ -15079,6 +15233,7 @@
   "844e7289a3f27db4": "Nie udało się zapisać pliku",
   "6c987c36a20ce867": "Spróbuj ponownie.",
   "516b62bc2668a2d5": "Załącznik",
+  "2d65ecab1d4b2e9e": "Podgląd audio",
   "2986641f41a54a69": "Wyłącz zawijanie wierszy",
   "cd5b9b44450869c0": "Włącz zawijanie wierszy",
   "ee361b7450085f83": "Kopiuj podgląd",
@@ -15104,11 +15259,14 @@
     " ."
   ],
   "d3170aa2bb08efbd": "Zapisz go, aby otworzyć w aplikacji obsługującej ten format.",
+  "f79937298ade6b25": "Audio jest niedostępne. Otwórz plik lub ponów odtwarzanie.",
+  "4da9ab93c5161448": "Wstrzymaj nagrywanie",
+  "69ec1271f1d3fabd": "Odtwórz nagranie",
+  "ff2669e4562b9ec4": "Pozycja odtwarzania nagrania",
   "1b40370b6fb3115f": ["Audio jest niedostępne. Otwórz ", ["name"]],
   "fd17ae88c25015b1": ["Audio jest niedostępne. Ponów próbę: ", ["name"]],
   "e659068c7ee0070c": ["Wczytywanie ", ["name"]],
   "5a75006af1c51b0b": ["Wstrzymaj ", ["name"]],
-  "f79937298ade6b25": "Audio jest niedostępne. Otwórz plik lub ponów odtwarzanie.",
   "21ef54c9ca91c869": ["Ponów próbę: ", ["name"]],
   "f1b86aebe2e914c8": "Podgląd tego pliku trwał zbyt długo. Zamknij go i spróbuj ponownie.",
   "2b332e4dfe7a1c02": "Nie udało się wczytać przeglądarki plików. Zamknij ją i spróbuj ponownie.",
@@ -15786,7 +15944,6 @@
   "2f73fb93ee16e015": "Token",
   "9db33b41d0c1c895": "Nagłówek",
   "a25aa3b0fd78e5ae": ["Kopiuj ", ["label"]],
-  "b00c1d834ace85c2": "Zaktualizuj Onicode w tym środowisku, aby łączyć inne aplikacje.",
   "a4e67a8afed622c8": "Najpierw połącz się ze środowiskiem.",
   "fb4516dffeebe159": "Gotowe",
   "82b53d699f86a160": "Która aplikacja?",
@@ -16103,6 +16260,7 @@
       }
     ]
   ],
+  "3ea437f214bc0c1d": "Wstecz",
   "216ab7514aea1d61": "Rozpocznij bez agenta",
   "f77d000c0710f066": "Włącz",
   "867aad9fa51d58df": "Skonfiguruj wszystkie",
@@ -16395,7 +16553,6 @@
   "c7d4087c68708029": "Ustawienie wykonywalne",
   "d0677b546c962bd9": "Skrypty repozytorium / MCP",
   "7730463d403b8486": "Przekaźnik synchronizacji",
-  "d5e1ea1351765b80": "Dostawca sekretów",
   "7949e3e9b0d3ddc1": "Generator tekstu",
   "e7d3f0c6fd5464a4": "Źródło limitu użycia",
   "c37913ff6c4b61f8": "Host kontroli wersji",
@@ -16534,6 +16691,17 @@
   "acd795adf745f820": "Użyj adresu URL pull requesta, 123 lub #123.",
   "f0e72f780902f355": "Adres URL pull requesta lub #42",
   "3e42814d5a07cf27": "Podlinkuj",
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "df7748381aa2e73b": [
@@ -17669,6 +17837,12 @@
   "4b06ecc433d44388": "Żadna osoba z dostępem nie pasuje.",
   "5b111d965d62ac52": "Nie udało się odczytać osób z dostępem.",
   "6f3a7b3922cc79e5": "Już poproszono",
+  "f123603fdca4349c": "Kontrole nie przechodzą",
+  "f73f0112ae73e143": "Twój przegląd",
+  "a96d64f451f486ff": "Kontrole w toku",
+  "c4da46c1c7f9360f": "Wymagany przegląd",
+  "8bab2d861adc005b": "Gotowe do scalenia",
+  "6b283ade3bc91978": "Kontrole przechodzą",
   "3625557b4fc8ba68": "Dopasowano w opisie",
   "ad822604a0059e71": "dopasowano w opisie",
   "e11c623ba869d152": "Dla tego repozytorium nie jest dostępna żadna metoda scalania.",
@@ -18405,6 +18579,38 @@
   "4b45e056cfaefaf6": "Odrzuć z wątku",
   "5f029a6440de2840": "Powiązane elementy są niedostępne",
   "f4c3f09d10b451b3": "Środowisko tego wątku jest niedostępne.",
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " powiązane"],
+        "many": [["count"], " powiązanych"],
+        "one": [["count"], " powiązany"],
+        "other": [["count"], " powiązanego"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " otwarte"],
+        "many": [["count"], " otwartych"],
+        "one": [["count"], " otwarty"],
+        "other": [["count"], " otwartego"]
+      }
+    ]
+  ],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "106c1bf3308a8c33": "Obserwowanie: agent budzi się, gdy sprawdzenia się zakończą, ktoś skomentuje albo gałąź wchodzi w konflikt",
   "15a560968264b0ed": "Otwarte",
   "a4e0e1e0bad3dcd8": "Brak powiązanych pull requestów",
@@ -18654,11 +18860,6 @@
     ]
   ],
   "095a31bac63ac346": "Nie można zaktualizować pull requestu wątku",
-  "9ac86d9a92dfda2c": "bieżący",
-  "bbfee7d6375fc94b": [["position"], " z ", ["count"]],
-  "f52752fa2ecef485": "Bieżący",
-  "1def7da6605df6de": "Ostatnie wątki",
-  "8e36744e6d4d7f62": "Puść, aby otworzyć",
   "8ea93270a64cab1d": "Szukaj w zawartości projektu…",
   "3a69e037cacc240b": ["Szukaj w zawartości plików w ", ["project"]],
   "add8167a1410648f": "Rozróżniaj wielkość liter",
@@ -18987,6 +19188,10 @@
   "b248f0d328e78d43": "Wczytywanie zarchiwizowanych wątków",
   "27c561953cf60eb0": "Nie udało się wczytać zarchiwizowanych wątków",
   "d0091af66f464127": "Sprawdzanie połączonych środowisk.",
+  "a1cf50ddc345b7f3": "Przeszukaj zarchiwizowane wątki",
+  "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
+  "17465962a6b31078": "Brak pasujących zarchiwizowanych wątków",
+  "bf48d23c0e9359d6": "Spróbuj innego tytułu, projektu albo środowiska.",
   "5792186af998d39a": [
     "Zarchiwizowano ",
     {
@@ -19424,7 +19629,6 @@
   "d6a83a50104ff552": "Nie udało się zapisać tej zmiany. Sprawdź połączenie i spróbuj ponownie.",
   "e1a304bf7c2b8eb1": "Klucz API",
   "4c5ece9751576cc4": ["Klucz API ", ["company"]],
-  "0dc44541671c825b": ["Referencja klucza API ", ["company"]],
   "3bb51add3e84fb82": "Podaj klucz API",
   "715783d9968a9d2d": "Podaj klucz API, a nie adres URL ani referencję sekretu.",
   "8edea18701ee8b41": "Po zaktualizowaniu klucza dyktowanie pozostanie włączone.",
@@ -20019,7 +20223,6 @@
   "b7081d2139dc9690": ["Zalogowano jako ", ["account"], " z tokenem dostępu zapisanym tutaj."],
   "093313bf5d058a1a": ["Zalogowano jako ", ["account"], " z EXPO_TOKEN na serwerze."],
   "3c13e8661fe5ee4c": ["Zalogowano jako ", ["account"], " z loginem eas serwera."],
-  "5f6aaaac8ca19fe2": "Podaj poprawną referencję sekretu.",
   "3b5d8e9f36218fc6": "Minuty bezczynności muszą być mniejsze niż minuty sesji.",
   "3ef6796d2484c64f": "Nadaj hostowi etykietę i limity w pokazanych zakresach.",
   "8b85290a208e569e": "Dodaj host Expo",
@@ -20043,7 +20246,6 @@
   "0e195fc3051aab63": "Expo Simulators wymaga płatnego konta Expo. Sesja trwa do 115 minut i zatrzymuje się wcześniej, gdy jest bezczynna przez minuty bezczynności, więc minuty bezczynności muszą być mniejsze niż minuty sesji.",
   "51871067d54921fa": "Zapisanie restartuje tego hosta i zatrzymuje jego działające sesje.",
   "df8a8c0bd0a4abb4": [["resource"], " w użyciu"],
-  "deb64779437b1857": "Zaktualizuj Onicode na tym komputerze, aby zobaczyć jego sprzęt.",
   "8648346e0a4132af": "Odczytywanie sprzętu…",
   "36e52cafc2686202": "Połącz się z tym środowiskiem, aby zmienić jego ikonę.",
   "3668294eefc55e68": "Twoja sesja w tym środowisku nie może zmieniać jego ustawień.",
@@ -20227,6 +20429,7 @@
   "49176210c2822002": "Wyłączona",
   "0fe287ef0e9482b7": "Wymagają aktualizacji",
   "b3f75956c0383b83": "Wygasło",
+  "d20c427d4d5907b1": "Niezgodność wersji",
   "515e51144f464bb3": "Nie odpowiada",
   "64cb46f72002c126": "Awaria",
   "b76bd86598f18228": "Osiągalny",
@@ -20246,7 +20449,6 @@
   "f72516a40690ca9b": "Wczytywanie powiązań…",
   "d3f32dede5097df3": "Nie udało się wczytać powiązań",
   "7ca1a1e2fc0fd299": "Wyłączone przez politykę",
-  "f35cf967407cad8c": "Powiązane środowiska są wyłączone",
   "ace01fdee2b450c6": "Powiązane środowiska są niedostępne",
   "106b99257587dee9": "Stąd nie można odczytać powiązań",
   "0a3b4afb481a9c50": [
@@ -20388,20 +20590,17 @@
   "e39e295ef3422539": "Adresy",
   "cad025754d337625": "Powiązany",
   "1348ec7fbac528d1": "Ostatnio osiągnięty",
-  "6292e065e598b63c": [
-    ["label"],
-    " nie obsługuje powiązanych środowisk. Zaktualizuj na nim Onicode."
-  ],
-  "d9a46f4bf2c1570d": [
-    "Aby powiązać z ",
-    ["label"],
-    ", włącz Powiązane środowiska w jego ustawieniach Laboratorium."
-  ],
   "4c4a6b436fa16f34": ["Powiązane środowiska są niedostępne na ", ["label"], "."],
   "c1bca9ffd214ed5b": ["Ta aplikacja może nie mieć prawa odczytać powiązań ", ["label"], "."],
   "33eebd6e0005965c": ["Nie udało się wczytać powiązań ", ["label"], ": ", ["error"]],
   "e0817800dcff657b": "Wczytywanie powiązanych środowisk…",
   "795a90347cecb382": "Wygasło. Powiąż ponownie z nowym kodem parowania.",
+  "2a8b23f28889b50c": [
+    "Niezgodność wersji (partner używa ",
+    ["version"],
+    "). Zaktualizuj obie maszyny do tej samej wersji Onicode."
+  ],
+  "2d2abc54e497d21c": "Niezgodność wersji. Zaktualizuj obie maszyny do tej samej wersji Onicode.",
   "5b60debdda719afc": "Teraz nie odpowiada.",
   "8814083b2c0276ea": [
     [
@@ -20700,8 +20899,6 @@
   "f86dc7ceaa1160a9": "Kolejka: Edytuj ostatnią wiadomość w kolejce",
   "10f133661b6c6ca9": "Kopiuj link: Prawy panel lub wątek",
   "7becdc6f3255bcdb": "Panel boczny: Przełącz",
-  "a18ad75272919742": "Ostatnie wątki: Następny",
-  "ce5ca2a15e248983": "Ostatnie wątki: Poprzedni",
   "1f7a97cb2d7aeefd": "Nawigacja: Wstecz",
   "c772c85d5f2f8eea": "Nawigacja: Naprzód",
   "4cedf35251137750": "Terminal: Przełącz",
@@ -20821,7 +21018,7 @@
   "7fb7ec3e37bcad13": "Nie udało się zapisać. Spróbuj ponownie.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Grupuj wątki panelu bocznego w foldery projektów. Przypięte wątki zostają na górze, a Uśpione i Dokończone pod folderami.",
-  "ccc1e5c173b087a2": "Nieciekawy panel boczny (grupowanie po projekcie)",
+  "163de303cac06994": "Na pasku bocznym wybierz „Dodaj do grupy…” lub „Przenieś do grupy…” (w „Uporządkuj”, jeśli jest widoczne). Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",
   "2f50aa20dc2b1bf0": "Grupy wątków",
   "d15c3375b72fa1de": "Pokazuj wątki w folderach w dwóch wierszach: tytuł, a pod nim elementy, które umieścisz na karcie wątku na pasku bocznym w sekcji Wygląd.",
   "6601877529f4e924": "Wiersze folderów w dwóch liniach",
@@ -21083,7 +21280,6 @@
   ],
   "c4119dc5135ee61b": "Szukaj zakresów lub notatek",
   "30ace1d1f40a393f": "Szukaj repozytoriów lub notatek…",
-  "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
   "db54cc84af3c4999": "Aktywne repozytoria",
   "7ad760331c9ae2b1": [
     [
@@ -21349,9 +21545,6 @@
   "42477c06fd4c7f42": "Przetestuj mikrofon",
   "13b2645dcf3f466a": "Nagraj dziesięć sekund i odtwórz. Dźwięk zostaje na tym urządzeniu.",
   "e4595b357d43aeeb": "Anuluj test mikrofonu",
-  "4da9ab93c5161448": "Wstrzymaj nagrywanie",
-  "69ec1271f1d3fabd": "Odtwórz nagranie",
-  "ff2669e4562b9ec4": "Pozycja odtwarzania nagrania",
   "7dbd7e8943e8931f": "Otwieranie mikrofonu…",
   "efa31f38b611e912": "Nie udało się odtworzyć tego nagrania. Spróbuj nagrać ponownie.",
   "4d8e39af5dac3ee2": "Wszystkie języki",
@@ -21504,8 +21697,6 @@
   "d091099a0d9420a1": ["Zaimportowano ", ["name"]],
   "7ff01e4c69ed605d": ["Z ", ["provider"]],
   "09a8d622e10913e3": "Nie udało się jej odczytać.",
-  "4d562e8c5d1ace66": "Serwer tego środowiska jest starszy niż wtyczki",
-  "38761e7192893a96": "Zaktualizuj go, aby instalować tu wtyczki.",
   "13cf707459294230": "Umiejętności, polecenia, subagenci, hooki, reguły i serwery MCP w jednym pakiecie. Każdy agent w tym środowisku dostaje to, co obsługuje jego dostawca.",
   "607045576d4a95cb": "Dodaj wtyczkę",
   "582e155f909e9bc4": "Wczytywanie wtyczek…",
@@ -22043,8 +22234,6 @@
   "0cd1d572e8d4d0de": "Dodatkowe argumenty CLI przekazywane do pi --mode rpc przy starcie sesji.",
   "5de5b5e2925cbf52": "Ograniczony do jednego repozytorium, projektu lub workspace. Utwórz go w ustawieniach Bitbucket tego elementu.",
   "9e5b039959e38eb3": "Z tokenem API zamiast tokenu dostępu.",
-  "6a1b4100eb1d93cb": "Dociera do każdego repozytorium, do którego ma dostęp Twoje konto Atlassian.",
-  "f747f15315fb3022": "Utwórz token API",
   "733db4a56e82c7a4": "Token git.cafe, używany przed CAFE_TOKEN i logowaniem cafe, dzięki czemu GitCafe działa bez zalogowanego CLI.",
   "cac6fd72a138de86": "np. --chrome",
   "517b443f80c8d58e": "np. 300000",
@@ -22088,7 +22277,6 @@
   "41cf6b3c3cfad11a": ["Nie udało się anulować aktualizacji ", ["provider"]],
   "424cd65e895f9c3b": "Nie udało się zatrzymać aktualizacji dostawcy.",
   "bf8dc75bfb03ff52": "Nie udało się zaktualizować instancji dostawcy",
-  "9ee400bac0aad170": "To środowisko nie obsługuje tego ustawienia. Zaktualizuj na nim Onicode.",
   "169deb753849aaea": ["Usunąć instancję dostawcy ", ["provider"], "?"],
   "c7cbf68c5346e288": "Nie udało się usunąć instancji dostawcy",
   "e2b388715f77b641": "Dostawca usunięty, ale zarządzane pliki pozostały",
@@ -22329,7 +22517,6 @@
   "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
   "883989f2f06e8af9": "Przywróć domyślne udostępnianie ekranu",
   "add9fe899cdbb545": "Połącz się z tym środowiskiem, aby zmienić jego nazwę.",
-  "793134829c6e53c1": "Zaktualizuj Onicode w tym środowisku, aby zmienić jego nazwę.",
   "d9b307729a2ddeaf": "Nazwa komputera",
   "7a5b4572ef7aeae7": "Zmień nazwę środowiska",
   "5316e9d9a5da0eb9": [["value"], "s"],
@@ -22540,7 +22727,6 @@
       }
     ]
   ],
-  "2cb5019132df37e7": ["Serwer ", ["label"]],
   "7c16da895b8f6c2a": "Zaktualizuj",
   "36fe056f9e13d36f": ["Odepnij ", ["label"]],
   "b71568956ab7ff02": ["Przypnij ", ["label"]],
@@ -22618,6 +22804,7 @@
   "b0526919863fa87e": "Nie udało się zaktualizować zaplanowanego zadania",
   "1c4e8f979f5fe1f0": "Nasłuchiwanie",
   "ee29435a561b86a5": "Nie zaplanowano",
+  "7434809c62781474": "W kolejce",
   "9eef6c4b1c023fee": ["Włącz ", ["title"]],
   "8e922e5211799412": ["Akcje dla ", ["title"]],
   "8b56e0605e19e3dc": "Zaplanowane uruchomienie",
@@ -22684,6 +22871,7 @@
   "54a91ff60df73f67": "Uruchamia się na",
   "38a217dd7e45602f": "Niedostępne środowisko",
   "7fb7c49543b38696": "np. Sprawdź zgłoszenia Sentry",
+  "bbf04c5214fca9bb": "Dostarczanie",
   "fcc3128b08de70fe": "Wybierz projekt",
   "855b8ea5de8616f2": "Ścieżka checkoutu",
   "86d681e02962bb29": "Prompt",
@@ -22907,169 +23095,17 @@
   ],
   "defe064067aaf23a": "Zapisany sekret, wprowadź nową wartość, aby go zastąpić",
   "baae238d32303934": "Nie ustawiono",
-  "bb2c3ef156125137": "Konto Bitwarden musi być adresem e-mail lub identyfikatorem bez spacji.",
-  "23e35d6114ef4112": "Adres URL serwera Bitwarden musi być prawidłowym adresem http(s).",
-  "0ea635f97b74400f": "Adres URL serwera Bitwarden musi używać https:// lub http://.",
-  "5756e93ad20b2b02": "Adres URL serwera Bitwarden nie może zawierać wbudowanych poświadczeń.",
-  "7b421fa00833aeca": "Podaj nazwę.",
-  "75302d75e5939d6a": "Dostawca sekretów o tej nazwie już istnieje.",
-  "ee817488b5716bc0": "Podaj konto 1Password.",
-  "96f46fc6fb6f61f4": ["Edytuj ", ["label"]],
-  "aa3d81888488edf0": "Dodaj dostawcę Bitwarden",
-  "a6163bffd6001d73": "Dodaj dostawcę 1Password",
-  "e1f5c9a545aa8e5c": "Bitwarden",
-  "bb3d45845cb2f870": "Osobiste",
-  "bfea440b9c1f4c9d": "Zapisz zmiany",
-  "a82722245b133453": [
-    "Zmienne dostawców, serwery MCP i przekaźniki na ",
+  "1bd02019c1ce78a4": "Host brokera:",
+  "a836dae4eb4b48ea": [
+    "Bitwarden Zero-Exposure Secret Broker nie jest dostępny na",
+    " ",
     {
       "i": 1,
       "v": "v"
     },
-    " mogą odczytywać sekrety przez odwołanie za pomocą Bitwarden CLI na tym serwerze."
+    ". Jest obsługiwany na hostach macOS i Linux (glibc)."
   ],
-  "8fce5b783b71ed3f": [
-    "Zmienne dostawcy w ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " mogą odczytywać z niej wartości po nazwie. Wartości są odczytywane za pomocą CLI op na tym serwerze przy uruchamianiu dostawcy."
-  ],
-  "8d1913010b570f2c": "Bitwarden",
-  "3926856e28fe2c79": "Konto (opcjonalnie)",
-  "daf8daec701f0863": "Konto",
-  "b727cbe17f8d34d3": "Adres e-mail lub identyfikator wyświetlany dla tego sejfu Bitwarden.",
-  "c3d6c8494c7d4b8f": "Skrót konta, adres logowania bez https:// lub identyfikator pokazywany przez op account list.",
-  "53eb2caf87a62968": "URL serwera (opcjonalnie)",
-  "1da83938f73d1c49": "Pozostaw puste dla oficjalnej chmury Bitwarden lub wpisz URL własnej instancji Vaultwarden.",
-  "455cb08bf8dff9c6": "Wartość",
-  "d80eb0fbe8db13df": ["Źródło ", ["label"]],
-  "9e4041c5f501e710": ["Szukaj elementów sejfu dla ", ["label"]],
-  "ad6ef4ada3e7db46": "Szukaj elementów sejfu",
-  "74ecc10022591413": "Szukaj elementów sejfu…",
-  "d9f3b43b0caae8f3": "Nie udało się połączyć z serwerem",
-  "5e1345a5470b935d": "Nie możesz sprawdzać sekretów w tym środowisku",
-  "caa8ec64b0e6c62c": "Sprawdź, czy sekret się rozwiązuje",
-  "30450f0f299c8add": "Sprawdzanie sekretu",
-  "924b88b8cbcda59c": "Sekret rozwiązany",
-  "b9142ec18aebf60f": [["label"], ": niepowodzenie: ", ["detail"]],
-  "da2f9537da3bbaf5": [["label"], ": rozwiązano"],
-  "efb19324bb4104ae": ["Odwołanie ", ["label"]],
-  "7b4a7b001b62dc5e": ["Sprawdź ", ["label"]],
-  "d05f56d2129e990b": "Szukaj",
-  "302ac96c2aa12d8a": "Nie znaleziono pasujących elementów. Upewnij się, że sejf jest odblokowany.",
-  "5207923ffaa3ba45": ["Głos · ", ["provider"]],
-  "e9bb575498d34712": "Sesja sejfu:",
-  "f4c41486b4a774b1": "Nie skonfigurowano żadnych dostawców sekretów.",
-  "ec641c6126181460": "Dodaj sejf 1Password lub Bitwarden, a potem wybierz go jako źródło zmiennej dostawcy lub poświadczeń przekaźnika.",
-  "89f807b5e63060fe": "Przełącz widoczność konta",
-  "c65abbd37077ac5b": ["Nieobsługiwany dostawca (", ["kind"], ")"],
-  "ba78c6716c210007": ["Nie udało się zablokować ", ["label"]],
-  "780f93405e758d08": ["Zablokowano ", ["label"]],
-  "5d91deb6e6c5cb88": "Gotowy",
-  "2da10feda785e931": "Niezalogowany",
-  "bc5b6345bd95438a": "Brak CLI",
-  "921e608e5fef7ef6": "Błąd",
-  "ba54cb17e3ff312a": ["Odśwież stan ", ["label"]],
-  "f1e4a92d9e436e77": "Logowanie za pomocą klucza API Bitwarden jest wyłączone w nieszyfrowanych połączeniach spoza pętli zwrotnej (ws://).",
-  "40f517ef5fe04349": "Odblokowywanie hasłem głównym jest wyłączone przy nieszyfrowanych połączeniach spoza localhost (ws://).",
-  "6d44634e5e468243": ["Uwierzytelniono ", ["label"], " na ", ["machine"]],
-  "2bb05936e1f8feac": ["Odblokowano ", ["label"], " na ", ["machine"]],
-  "16036967dc7bb4b1": [
-    "Dostawcy sekretów są wyłączeni na ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "72a8f495ae40cd46": [
-    "Zaktualizuj Onicode na ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " i zarządzaj jego dostawcami sekretów."
-  ],
-  "13d4f258e93f1dc1": "Połącz środowisko, aby zarządzać dostawcami sekretów, które odczytują jego zmienne dostawcy.",
-  "88466f5a03be2419": "Ustawienie dla całego środowiska. Wybierz środowisko, aby je zmienić.",
-  "528e51fd629b340f": "Zaloguj się (klucz API)",
-  "a62519ce18490905": "Sprawdzanie stanu…",
-  "6000065dab7815ee": "Sprawdź stan",
-  "29454fd7ccb6b16b": "Zablokuj",
-  "001b1dd0a82b18d7": [
-    "Logowanie do lub odblokowywanie ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " jest wyłączone w nieszyfrowanych połączeniach spoza pętli zwrotnej (ws://). Połącz się z ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " przez HTTPS, Tailscale lub tunel SSH, aby kontynuować."
-  ],
-  "100ae635775a379a": [
-    "Zaloguj się do ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "eeafa83cb738f5bb": [
-    "Uwierzytelnij bezinterfejsowy Bitwarden CLI na ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " przy użyciu osobistego klucza API. Poświadczenia są przekazywane bezpośrednio do serwera i nigdy nie są synchronizowane."
-  ],
-  "a66dcd5fb334e570": "Logowanie za pomocą klucza API Bitwarden wymaga localhost, HTTPS, Tailscale lub tunelu SSH.",
-  "9a55a35bbf505ab4": [
-    "Odblokuj ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "f73d994753ddb35d": [
-    "Wpisz hasło główne Bitwarden, aby odblokować sesję sejfu w pamięci na ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Twoje hasło nie jest nigdzie zapisywane."
-  ],
-  "52279fbbe27187e4": "Odblokowanie za pomocą hasła głównego Bitwarden wymaga localhost, HTTPS, Tailscale lub tunelu SSH.",
-  "a1d5240b86fa28ba": "Hasło główne",
-  "3a1f900f9fb2ab93": "Odblokuj sejf",
-  "086f5a6d6476d383": [
-    "Usunąć ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "?"
-  ],
-  "0d5b3b39f92c04e4": "Usuń dostawcę",
-  "7702fc857b2ebb7c": [
-    "Nic nie odczytuje z ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Sekrety pozostają nietknięte."
-  ],
-  "e01682f8bd5db19f": [
-    "Te odczytują z ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " i zostaną usunięte. Sekrety pozostają nietknięte."
-  ],
+  "7424bed11fdbed14": "Połącz środowisko, aby zarządzać sekretami Bitwarden i dzierżawami o zerowej ekspozycji.",
   "1c683ad0ce1116f0": "Dozwolone",
   "a7074e485249126d": "Nie przyznano",
   "32659cddbd37d220": "Te uprawnienia dotyczą Twojej aktywnej trasy. Inne trasy mogą mieć inne uprawnienia.",
@@ -23389,6 +23425,7 @@
   "797e1de9bb2deae5": "Zobacz swoich agentów i importuj projekty.",
   "4caaafb5bd6e5556": "Informacje prawne",
   "e5be79f0e6294efc": "Uwagi o zależnościach, zasobach i opcjonalnych narzędziach używanych przez Onicode.",
+  "bfd4ecb7c3b3287e": "Otwórz stronę pobierania",
   "cbf6a6bbc17e75e1": "Pokazuj powiadomienie, gdy inny wątek kończy się, kończy się niepowodzeniem lub wymaga danych wejściowych lub zatwierdzenia, gdy ta aplikacja ma fokus.",
   "83ca942c7163904f": "Łącz pasujące repozytoria między środowiskami.",
   "609da998ca13521e": "Kolejność projektów w selektorze projektów na pasku bocznym i palecie poleceń.",
@@ -23760,8 +23797,6 @@
   "e15d037f0f727ff6": "Onicode · zainstalowana",
   "0c15e8e82196952a": "Onicode · skopiowana",
   "f869a783945c014a": "Onicode",
-  "cbe55120fb4a289d": "Serwer tego środowiska jest starszy niż umiejętności",
-  "e412064c312c873e": "Zaktualizuj go, aby zarządzać tu umiejętnościami.",
   "ce502615776d4075": "Każdy agent dostaje każdą umiejętność raz. Przełączniki tutaj dotyczą całego środowiska.",
   "43484bcfefb35bfd": "Przełączniki tutaj dotyczą tego projektu i zastępują ustawienia środowiska.",
   "8ec0442c1c7acd4b": "Dodaj umiejętność",
@@ -23790,6 +23825,7 @@
   "909dedb0e298ed7c": "Z repozytorium git, rejestru skills.sh lub folderu w tym środowisku.",
   "c317fa79a76d4963": "Źródło",
   "a5898eda29cd6161": "Szukaj w skills.sh",
+  "d05f56d2129e990b": "Szukaj",
   "c2012eda0b042861": "Brak pasujących umiejętności.",
   "aea955d43377a7fc": "Sprawdzanie snapshotów…",
   "47c140553625f808": "Nieobsługiwane na tej platformie.",
@@ -24017,6 +24053,7 @@
     " albo wyłącz hosta."
   ],
   "9e8b725de0072098": "Zalogowano jako",
+  "daf8daec701f0863": "Konto",
   "ecb9684abcb07322": [
     "Aktywne konto ",
     {
@@ -24463,9 +24500,7 @@
   "78b926809086135f": "Usuwanie…",
   "13d078f8b571281a": "Usuń teraz",
   "658e08b27c9e0eeb": "Ostatnie uruchomienie",
-  "4b2f52e1b5de48cb": "Zaktualizuj wybrane środowiska, aby używały czyszczenia pamięci, albo wybierz komputer, który je obsługuje.",
   "322ac4ef68a717f0": "Mieszane na wybranych komputerach",
-  "5fbcb53641bf6fa4": "Zaktualizuj wybrane komputery, aby skonfigurować czyszczenie worktree projektu.",
   "ad35914203cbbcf8": "Automatyczne czyszczenie worktree",
   "a086e2c3cf2cb8b4": "Zachowuj worktree tego projektu, dopóki nie usuniesz ich ręcznie.",
   "aefb897336d83a00": "Użyj tych reguł dla tego projektu.",
@@ -24571,6 +24606,7 @@
   ],
   "970b485c0df86bbd": "Nazwa profilu",
   "455f4c6b1b3f320e": "Wyświetlane na każdej maszynie korzystającej z tego profilu.",
+  "bb3d45845cb2f870": "Osobiste",
   "f2628f7853e3ec0f": "Synchronizuj poświadczenia",
   "2ed1780299414e17": "Szyfrowana end-to-end synchronizacja kluczy API i tokenów OAuth dostawców, nagłówków/zmiennych i logowań OAuth MCP, tokenów kontroli wersji oraz kluczy głosowych.",
   "0771981219f2d8d2": "Zawsze aktywny hub",
@@ -25071,6 +25107,7 @@
   "93bcc448d9f131d0": "Kontrolki paska bocznego",
   "5351d8c32e601f49": "Zaznaczenie paska bocznego",
   "4206a8260db40259": "Tło terminala",
+  "921e608e5fef7ef6": "Błąd",
   "f9dacebb4b0c056b": [
     "„",
     ["label"],
@@ -25127,6 +25164,7 @@
   "c73043c3d17a89c8": "Zminimalizuj edytor motywów",
   "0a6804469217ea0e": "Zamknij edytor motywów",
   "b1aab7dd48680521": ["Scal z „", ["label"], "”"],
+  "bfea440b9c1f4c9d": "Zapisz zmiany",
   "741da9176f6828c5": "Dodaj jasną paletę",
   "4ab1ca1cbcc0fcf8": "Dodaj ciemną paletę",
   "f2ba1c687d850d82": "Nazwa motywu",
@@ -25235,6 +25273,7 @@
   "4b88979cfa4d7ef5": ["Użyj motywu ", ["label"], ", obecnie aktywne"],
   "e05b29979ff43021": ["Użyj motywu ", ["label"]],
   "8dbf2dcb39fe9180": ["Duplikuj ", ["label"]],
+  "96f46fc6fb6f61f4": ["Edytuj ", ["label"]],
   "8244be81de37ed4b": ["Eksportuj ", ["label"]],
   "e49961fa6e1aa29c": ["Usuń motywy z ", ["collectionLabel"]],
   "17c9ab9aeaeaba26": ["Usuń ", ["label"]],
@@ -25427,6 +25466,14 @@
   "2a942f0bc16dcc63": "Źródło limitów HTTP",
   "d0c48c036ea14b08": [["name"], " · Wyłączony"],
   "c792e744936dbe1b": "Dodaj źródło HTTP",
+  "086f5a6d6476d383": [
+    "Usunąć ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "?"
+  ],
   "4032a03ee5301037": "Zapisane połączenie i jego dane uwierzytelniające zostaną usunięte z tego środowiska.",
   "d4d5c3f7ad6081dc": "Auto",
   "48127190ce8060ad": "Dotknij, aby przełączyć; przytrzymaj, aby mówić",
@@ -25488,6 +25535,7 @@
   "466fedece1f482ae": "Model",
   "49948e775d2c43a0": ["To środowisko nie może transkrybować audio: ", ["reason"], "."],
   "a00f790f49e96b07": "Nie pobrano",
+  "5d91deb6e6c5cb88": "Gotowy",
   "75aebd806f505fd2": "Nie udało się pobrać modelu",
   "2a1064967909956d": "Nie udało się wybrać modelu",
   "7093490e3e3d7f13": "Najdokładniejszy",
@@ -25531,6 +25579,8 @@
   "4aff6a945816a99f": "Nazwy i terminy zapisywane po Twojemu, zapisane na tym urządzeniu.",
   "745975a3581da25c": "Czyszczenie transkrypcji",
   "5d9225bd1bc83965": "Domyślnie wyłączone. Wysyła transkrypcję i pobliski tekst szkicu, nigdy audio, do modelu czyszczenia.",
+  "e5b62c3f63ffccc9": "Jeśli model obsługuje dźwięk, załącz nagranie zamiast je transkrybować.",
+  "50b334d6f70f8d11": "Oryginalne audio",
   "c24ee4d1a8a1787a": "Wejście głosowe używa pierwszego połączonego mikrofonu z tej listy.",
   "6b881c141776e1a9": "Skrót dyktowania",
   "e8cf331376ab432d": "Tryb skrótu dyktowania",
@@ -25854,7 +25904,6 @@
   "bc8eac5a8919c85d": "Konserwacja",
   "65be55ab7a5695a0": "Laboratorium",
   "b9048fe222bb7936": "O aplikacji",
-  "c9fdb65e43b1029c": "Głos",
   "b9bb3d505fb6423f": "Kontrola wersji i zgłoszenia",
   "b5833e5aa46f8faa": "Udostępnianie i dostęp",
   "aba29d437ae25c42": "Preferencje",
@@ -25909,6 +25958,7 @@
   "97159b8f9c3349a4": "użycie limit limit zapytań reset odzyskaj kontynuuj",
   "cac7d70a0cd22347": "ukryj zwiń uruchomione monitorowane wątki skrzynka panel boczny półka",
   "743dda5e37bdd614": "beta foldery drzewo projektu klasyczny panel boczny",
+  "5e44213d3518a6cd": "beta grupa powiązane wątki panel boczny komputery dodaj do grupy przenieś do grupy organizuj uporządkuj według tematu projekty forki subagenci",
   "43eeee8c6cc810b8": "beta nudny panel boczny foldery wiersze wielolinijkowe gałąź pull request szczegóły",
   "0419a86dcbff1088": "beta popout odłącz pływające osobne wątek okno",
   "87826b0c9c56666e": "ukryj wywołania narzędzi komendy edycje wyszukiwania dziennik pracy aktywność cichy czat zen tylko ostateczne odpowiedzi",
@@ -26078,10 +26128,8 @@
   "dcb869c6a04805cc": "eksport import oniprofile enc hasło odzyskiwanie czysta epoka export passphrase disaster recovery clean epoch",
   "7d3bbd58b76cb2b1": "Powiązania synchronizacji repozytoriów",
   "ccaacda7beae9ba4": "powiązania repo trwałe zdalne powiąż odłącz checkout wspólne repo repo bindings sticky remote bind unlink",
-  "f820aa6f07a35735": "Dostawcy sekretów",
-  "0742fdf920a460db": "1password bitwarden sejf bw op poświadczenia klucz api odblokuj zablokuj vault credentials api key unlock lock",
-  "1530004d22f67c92": "Dodaj dostawcę sekretów",
-  "497f762abd2a7481": "nowy 1password bitwarden sejf bw op cli konto serwer url vault account server",
+  "821a333f0704b54c": "Broker sekretów Bitwarden",
+  "0872167d584e5fc2": "bitwarden zero exposure broker sejf sekrety poświadczenia touch id face id dzierżawa przepustka nocna",
   "32649709cb8bbe90": "notatki zapamiętaj agenci zapisane preferencje uwagi opinie claude code codex pamięć import",
   "9a4d81660c8f61be": "konsoliduj scal duplikaty nieaktualne notatki zaplanowane zadanie",
   "3ef2f40a87c9dfca": "Zarchiwizowane wątki",
@@ -26108,14 +26156,32 @@
   "5d79960ab601b701": "Wybierz skrót",
   "f57d2947f511bc06": ["Ponowne uruchomienie za ", ["seconds"], " s"],
   "25aa1120cc50b690": ["Pobieranie… ", ["percent"], "%"],
+  "8b67e81535ca6857": "Automatyczne aktualizacje są niedostępne w tej kompilacji.",
   "d2cd8705701f6722": "Aktualizacja nie została zainstalowana.",
+  "e94ebf8be024a77d": "Nie znaleziono jeszcze wymaganej aktualizacji.",
   "8ab8ab83a9415c6d": "Nie udało się pobrać aktualizacji.",
-  "854b8ecc38cdb235": "Czas na aktualizację",
   "c89853235391b9f6": "Aktualizacja Onicode czeka od dwóch dni. Zainstaluj ją, aby dalej pracować.",
   "237b20452a3b1394": [
     "Onicode ",
     ["version"],
     " czeka od dwóch dni. Zainstaluj go, aby dalej pracować."
+  ],
+  "0b57d4de9f8a6b1d": [
+    ["host"],
+    " wymaga Onicode ",
+    ["minVersion"],
+    " lub nowszego, a ta aplikacja ma wersję ",
+    ["clientVersion"],
+    ". Zaktualizuj Onicode, aby połączyć się ponownie."
+  ],
+  "e20885dc695e4aa6": "Ten serwer",
+  "22593437d6e40672": [
+    ["host"],
+    " używa Onicode ",
+    ["serverVersion"],
+    ", a ta aplikacja używa ",
+    ["clientVersion"],
+    ". Obie strony muszą mieć tę samą wersję, aby się połączyć."
   ],
   "217cf339cb57b5e5": "Ta wersja Onicode nie jest już obsługiwana. Zainstaluj aktualizację, aby dalej pracować.",
   "ed78e27fbe85cb0f": [
@@ -26123,8 +26189,9 @@
     ["version"],
     ", aby dalej pracować."
   ],
-  "4abee348e58b2712": "Zrestartuj, aby zaktualizować",
+  "854b8ecc38cdb235": "Czas na aktualizację",
   "bc03a28db28170a4": "Uruchom ponownie teraz",
+  "e297913b1aae5d3c": "Pobierz aktualizację",
   "2fbd421139ce3c29": "Wstecz",
   "c4828c33d09ed09c": "Do przodu",
   "aba2fe3ecdb4e1ed": [
@@ -26249,6 +26316,17 @@
     " oczekujące"
   ],
   "0d3c18666db35887": ["Działania dla grupy ", ["name"]],
+  "9440a93941cd8f94": "Konfigurowanie",
+  "9d97a7f9e1151ede": "Cel",
+  "a64bf8a49e0b84ca": "Pracuje",
+  "9842880493c5d4b3": "Czeka",
+  "4e36ecfa529e06a6": "Zatwierdzenie",
+  "853f8ef3cf7eddc8": "Wejście",
+  "2b33fbdee40824e8": "Czeka na ciebie",
+  "4e2cda7e59c8b279": "Ograniczone",
+  "f2c2d92538d121a6": "Niepowodzenie",
+  "615d2fdc0a93bb24": "Obudzony",
+  "3289313a9cc92802": "Gotowe",
   "fff4e0dabbb7668d": "Nowy wątek w grupie",
   "e63f39d2dec63ede": "Odepnij grupę",
   "9f574222c0dc9b59": "Przypnij grupę",
@@ -26285,16 +26363,6 @@
   ],
   "5b43574dce682f85": "Wystąpił błąd",
   "f923e3ed6cf7fd31": "Uśpij wątek",
-  "9440a93941cd8f94": "Konfigurowanie",
-  "9d97a7f9e1151ede": "Cel",
-  "a64bf8a49e0b84ca": "Pracuje",
-  "9842880493c5d4b3": "Czeka",
-  "4e36ecfa529e06a6": "Zatwierdzenie",
-  "853f8ef3cf7eddc8": "Wejście",
-  "4e2cda7e59c8b279": "Ograniczone",
-  "f2c2d92538d121a6": "Niepowodzenie",
-  "615d2fdc0a93bb24": "Obudzony",
-  "3289313a9cc92802": "Gotowe",
   "915c92ecde05b381": "Oczekujące",
   "5d951bbad16901a1": "Przypięty",
   "3c63a2b469ed60dc": [
@@ -26411,6 +26479,11 @@
   "c6463f8a590d28c9": ["Onicode ", ["version"], " jest gotowe"],
   "14eb31f3eb6dda11": "Aktualizuj",
   "c6e4645356d7463a": "Jeśli to zostawisz, Onicode uruchomi się ponownie i zaktualizuje, gdy cię nie będzie.",
+  "430e1cb20d083490": [
+    "Zaktualizuj ręcznie Onicode do wersji ",
+    ["version"],
+    " na tym komputerze."
+  ],
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
   "27800417c1db21cd": "Informacje o wydaniu aktualizacji",
   "9dd53d8800e2c835": "Wersja Intel na Apple Silicon",
@@ -26904,12 +26977,9 @@
   "59e6cdf357f52c19": "Linia pokazuje, gdzie byłoby zużycie w równym tempie.",
   "82f94ffdb2c10992": "Wykorzystać kredyt resetu?",
   "2ddc8e12899a5f25": "Wykorzystaj kredyt",
-  "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Plan",
   "424d7c2e4a55f637": "Pool",
   "542b6cc324265cb6": "Przez",
-  "1d28859f957f9a4b": "Wykorzystano",
-  "b542cf2e60ab1a0a": "Zostało",
   "d842db45f35ec58e": "Resetuje się",
   "e686e0ac1986b577": "Równe tempo",
   "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
@@ -27137,6 +27207,7 @@
   "8a51da6d48b38844": "Zapis cache",
   "0d0ebe731397aaf5": "Wyjście",
   "1ba73c78066f8f9d": "Inne",
+  "df402692553d8fd4": "Pozostałe wyjście",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Szybki",
   "b451c62a2d45932a": "Ultra szybki",
@@ -27790,161 +27861,24 @@
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
   "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "36cb362e5532a52c": "Wyłącz nieciekawy panel boczny",
-  "2538540e3b2f58ed": "Włącz nieciekawy panel boczny",
-  "f123603fdca4349c": "Kontrole nie przechodzą",
-  "f73f0112ae73e143": "Twój przegląd",
-  "a96d64f451f486ff": "Kontrole w toku",
-  "c4da46c1c7f9360f": "Wymagany przegląd",
-  "8bab2d861adc005b": "Gotowe do scalenia",
-  "6b283ade3bc91978": "Kontrole przechodzą",
-  "a3d03da7c8b9912e": [
-    "powiązano",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+  "29ca71aaec1a2e0f": [
+    "Przygotowuj kontekst, gdy agent pracuje z ",
+    ["providers"],
+    ". W przypadku ",
+    ["openCode"],
+    " zmiany zaczną obowiązywać przy następnym uruchomieniu serwera przez Onicode. W testach Codex przerwy skróciły się z 7–8 sekund do około 20 ms. Codex wymaga zdalnej kompakcji v2 i stosuje zmiany od następnej tury."
   ],
-  "d2645d42c8609ac7": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " powiązane"],
-        "many": [["count"], " powiązanych"],
-        "one": [["count"], " powiązany"],
-        "other": [["count"], " powiązanego"]
-      }
-    ]
-  ],
-  "5b244ccb8a5d771e": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " otwarte"],
-        "many": [["count"], " otwartych"],
-        "one": [["count"], " otwarty"],
-        "other": [["count"], " otwartego"]
-      }
-    ]
-  ],
-  "d623762e04508b76": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " chce scalić do ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "4d6f7abb7c73b034": "Stos",
-  "0c48e9d021669ff5": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [
-          ["count"],
-          " ",
-          [
-            "term",
-            "select",
-            {
-              "cr": "change requesty",
-              "mr": "merge requesty",
-              "other": "pull requesty"
-            }
-          ]
-        ],
-        "many": [
-          ["count"],
-          " ",
-          [
-            "term",
-            "select",
-            {
-              "cr": "change requestów",
-              "mr": "merge requestów",
-              "other": "pull requestów"
-            }
-          ]
-        ],
-        "one": [
-          ["count"],
-          " ",
-          [
-            "term",
-            "select",
-            {
-              "cr": "change request",
-              "mr": "merge request",
-              "other": "pull request"
-            }
-          ]
-        ],
-        "other": [
-          ["count"],
-          " ",
-          [
-            "term",
-            "select",
-            {
-              "cr": "change requesta",
-              "mr": "merge requesta",
-              "other": "pull requesta"
-            }
-          ]
-        ]
-      }
-    ]
-  ],
-  "df402692553d8fd4": "Pozostałe wyjście",
-  "163de303cac06994": "Na pasku bocznym wybierz „Dodaj do grupy…” lub „Przenieś do grupy…” (w „Uporządkuj”, jeśli jest widoczne). Forki i wątki uruchomione przez agenta dołączają automatycznie. Subagenci pozostają osobno.",
-  "5e44213d3518a6cd": "beta grupa powiązane wątki panel boczny komputery dodaj do grupy przenieś do grupy organizuj uporządkuj według tematu projekty forki subagenci",
-  "ae5217891f33d8de": "Dostęp agenta 24 h",
-  "e2e8254c030c566c": "Ukryte przed agentem",
-  "a1cf50ddc345b7f3": "Przeszukaj zarchiwizowane wątki",
-  "17465962a6b31078": "Brak pasujących zarchiwizowanych wątków",
-  "bf48d23c0e9359d6": "Spróbuj innego tytułu, projektu albo środowiska.",
-  "dff03ea9a1e7f90c": "Zamknij prawy panel",
-  "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
-  "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
-  "bfd4ecb7c3b3287e": "Otwórz stronę pobierania",
-  "430e1cb20d083490": [
-    "Zaktualizuj ręcznie Onicode do wersji ",
-    ["version"],
-    " na tym komputerze."
-  ],
-  "902921ef8be25448": "macOS może wliczać pamięć lokalnych agentów i ich narzędzi do pamięci używanej przez Onicode.",
-  "548991cdbcfca669": [
-    "Lokalni agenci i ich narzędzia używają około ",
-    ["usage"],
-    ". macOS może wliczać tę pamięć do zużycia Onicode."
-  ],
-  "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",
-  "86e2b95d33827ca8": "Ustawienia głosu",
-  "fb3692e31c480e22": "Nagraj dźwięk",
-  "2d65ecab1d4b2e9e": "Podgląd audio",
-  "e5b62c3f63ffccc9": "Jeśli model obsługuje dźwięk, załącz nagranie zamiast je transkrybować.",
-  "50b334d6f70f8d11": "Oryginalne audio",
-  "3ea437f214bc0c1d": "Wstecz",
-  "dc82fe53ac351523": "To ustawienie nie istnieje już w wersji Onicode działającej w tym środowisku.",
-  "cb0cedce492117a7": "Z pamięci podręcznej",
-  "280f5129804c69ed": [["label"], " (opcjonalnie)"],
-  "cb6e80b32c4159b4": "Kolejkuj",
-  "a49146194dd37d55": "Czeka na zakończenie bieżącej tury, a potem rozpoczyna nową turę.",
-  "db00c929f2ff47c0": "Steruj lub rozpocznij",
-  "8f978068b714399f": "Steruje bieżącą turą, gdy może ona przyjąć nowe dane. W przeciwnym razie działa jak Kolejkuj, czyli rozpoczyna nową turę, gdy wątek jest bezczynny.",
-  "7434809c62781474": "W kolejce",
-  "bbf04c5214fca9bb": "Dostarczanie",
-  "4b4347a583a51a97": "Czeka na ciebie",
-  "2b33fbdee40824e8": "Czeka na ciebie",
-  "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
-  "b1ce6149856a7fd3": "Czeka na ciebie",
+  "9aea90dd2673afd1": "Zmień wysokość danych wyjściowych polecenia",
+  "d7cb45af5c78b157": "Lokalny checkout lub worktree",
+  "9ac86d9a92dfda2c": "bieżący",
+  "bbfee7d6375fc94b": [["position"], " z ", ["count"]],
+  "f52752fa2ecef485": "Bieżący",
+  "1def7da6605df6de": "Ostatnie wątki",
+  "8e36744e6d4d7f62": "Puść, aby otworzyć",
+  "a18ad75272919742": "Ostatnie wątki: Następny",
+  "ce5ca2a15e248983": "Ostatnie wątki: Poprzedni",
+  "6a1b4100eb1d93cb": "Dociera do każdego repozytorium, do którego ma dostęp Twoje konto Atlassian.",
+  "f747f15315fb3022": "Utwórz token API",
   "025dcc42eb22e58a": "Otwieraj wątki od ostatniej wiadomości",
   "3b2d9ef9d4799c03": "Otwieranie wątków",
   "a4b4399b75cd2179": "Pokazuje Twoją ostatnią wiadomość u góry, a odpowiedź pod nią, zamiast przewijać na koniec.",

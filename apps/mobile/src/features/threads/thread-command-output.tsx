@@ -16,10 +16,7 @@ import { useEnvironmentQuery } from "../../state/query";
 const FOLLOW_SLACK = 8;
 
 export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean {
-  return useServerConfig(
-    environmentId,
-    (config) => config?.environment.capabilities.commandOutputStreaming === true,
-  );
+  return useServerConfig(environmentId, (config) => config != null);
 }
 
 /** Mount only while useCommandOutputStreaming holds; unmount to stop subscriptions for collapsed rows or other threads. */

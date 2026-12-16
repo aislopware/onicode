@@ -70,9 +70,6 @@ describe("createThreadRowPermissionsAtom", () => {
     registry.set(sessionA, AsyncResult.success(sessionState([AuthOrchestrationOperateScope])));
     registry.set(configs, new Map([[ENV_A, serverConfig({})]]));
     registry.set(moveA, true);
-    // A server that offers links but predates thread moves cannot take one.
-    expect(registry.get(permissionsAtom).get(ENV_A)?.canMoveThreads).toBe(false);
-    registry.set(configs, new Map([[ENV_A, serverConfig({ threadHandoff: true })]]));
 
     const granted = registry.get(permissionsAtom);
     expect(granted).not.toBe(initial);

@@ -161,6 +161,11 @@ export const listen: Effect.Effect<
         });
         if (!shouldStart) return;
 
+        const behindTarget = (version: string | null) => {
+          const target = request.targetVersion;
+          if (target === undefined || version === null) return false;
+          return compareSemverVersions(version, target) < 0;
+        };
         const now = yield* Clock.currentTimeMillis;
         // One snapshot decides both clearing and reuse, so a replacement download landing between
         // two reads cannot report a stale preparation as busy.
@@ -190,7 +195,8 @@ export const listen: Effect.Effect<
             if (
               !preparedFileLost &&
               prepared.value.status === "prepared" &&
-              state.downloadedVersion === prepared.value.downloadedVersion
+              state.downloadedVersion === prepared.value.downloadedVersion &&
+              !behindTarget(prepared.value.downloadedVersion)
             ) {
               yield* publishReport(
                 state,
@@ -224,11 +230,6 @@ export const listen: Effect.Effect<
             Effect.forkScoped,
           );
 
-        const behindTarget = (version: string | null) => {
-          const target = request.targetVersion;
-          if (target === undefined || version === null) return false;
-          return compareSemverVersions(version, target) < 0;
-        };
         const step = Effect.fn("DesktopRemoteUpdates.step")(function* (
           state: DesktopUpdateState,
         ): Effect.fn.Return<boolean, never, Scope.Scope> {
@@ -339,8 +340,11 @@ export const listen: Effect.Effect<
         yield* Effect.raceFirst(
           Effect.gen(function* () {
             if (yield* step(latest)) return;
-            yield* Stream.merge(changes, Stream.fromQueue(retries)).pipe(
-              Stream.mapEffect(() => updates.getState.pipe(Effect.flatMap(step))),
+            yield* Stream.merge(
+              changes,
+              Stream.fromQueue(retries).pipe(Stream.mapEffect(() => updates.getState)),
+            ).pipe(
+              Stream.mapEffect(step),
               Stream.takeUntil((done) => done),
               Stream.runDrain,
             );

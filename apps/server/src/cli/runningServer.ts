@@ -1,7 +1,12 @@
-import { type AuthEnvironmentScope, EnvironmentHttpApi } from "@onicode/contracts";
+import {
+  type AuthEnvironmentScope,
+  CLIENT_VERSION_HEADER,
+  EnvironmentHttpApi,
+} from "@onicode/contracts";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { flow } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -9,6 +14,8 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
+
+import packageJson from "../../package.json" with { type: "json" };
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
@@ -61,7 +68,12 @@ const serverClient = Effect.fn("RunningServer.serverClient")(function* (
   );
   return yield* HttpApiClient.make(EnvironmentHttpApi, {
     baseUrl: origin,
-    transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(session.token)),
+    transformClient: HttpClient.mapRequest(
+      flow(
+        HttpClientRequest.bearerToken(session.token),
+        HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, packageJson.version),
+      ),
+    ),
   });
 });
 

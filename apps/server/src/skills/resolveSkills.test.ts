@@ -218,8 +218,6 @@ describe("unified skill resolution across all four consumers", () => {
             getProviders: Effect.succeed(decoratedProviders),
             refresh: () => Effect.succeed(decoratedProviders),
             refreshInstance: () => Effect.succeed(decoratedProviders),
-            reloadSecretsAndRefresh: () => Effect.succeed(decoratedProviders),
-            applySecretAndRefresh: () => Effect.succeed(decoratedProviders),
             prepareUpdate: () => Effect.void,
             refreshAfterUpdate: () => Effect.succeed(decoratedProviders),
             refreshWorkspaceSnapshot: () => Effect.succeed(decoratedProviders),

@@ -6,9 +6,11 @@ import { expect, it } from "@effect/vitest";
 import {
   AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
+  CLIENT_VERSION_HEADER,
   type AuthEnvironmentScope,
   type ManagedPolicySummary,
 } from "@onicode/contracts";
+import packageJson from "../../package.json" with { type: "json" };
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A server with production's WebSocket options.
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
@@ -116,9 +118,17 @@ const serveTunnel = (options?: {
     };
   });
 
-const openTunnel = (url: string) =>
+const openTunnel = (url: string, clientVersion: string | null = packageJson.version) =>
   Effect.acquireRelease(
-    Effect.sync(() => new NodeWS.WebSocket(url)),
+    Effect.sync(
+      () =>
+        new NodeWS.WebSocket(
+          url,
+          clientVersion === null
+            ? undefined
+            : { headers: { [CLIENT_VERSION_HEADER]: clientVersion } },
+        ),
+    ),
     (socket) => Effect.sync(() => socket.terminate()),
   );
 
@@ -214,8 +224,9 @@ it.effect.each([
         socket.destroy();
       });
       const tunnel = yield* serveTunnel();
+      const { ticket } = yield* tunnel.ticketFor();
       const client = yield* openTunnel(
-        `${tunnel.origin}/api/preview/tunnel?port=${listed.port}&host=${encodeURIComponent(host)}`,
+        `${tunnel.origin}/api/preview/tunnel?port=${listed.port}&host=${encodeURIComponent(host)}&wsTicket=${ticket}`,
       );
       expect((yield* refusal(client)).status).toBe(status);
       expect(dialled).toBe(0);

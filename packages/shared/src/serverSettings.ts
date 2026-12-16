@@ -5,8 +5,6 @@ import {
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
-  globalIdleCompaction,
-  type IdleCompactionMode,
   isProviderAvailable,
   isProviderCheckoutInvestigationCapable,
   resolveProjectProviderInstanceEnabled,
@@ -17,19 +15,18 @@ import {
   type McpServerProjectOverride,
   type ModelSelection,
   type ProjectId,
-  type ProjectScopedServerSettingKey,
   ProjectSettingsOverrides,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
   ServerSettings,
   type ServerSettingsPatch,
-  withIdleCompaction,
 } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
+import { mergeProviderPoolsPreservingV2 } from "./providerPools.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
 import {
@@ -303,48 +300,6 @@ function pickOverrideKeys(entry: ProjectSettingsOverrides | undefined, known: bo
   );
 }
 
-// Older clients replace the whole entry without these keys; keep them so the write doesn't wipe them.
-const KEPT_WHEN_OMITTED = ["providerInstances", "mcpServers", "disabledSkills"] as const;
-
-const canonicalJson = (value: unknown): string =>
-  JSON.stringify(value, (_key, nested: unknown) =>
-    Predicate.isObject(nested) && !Array.isArray(nested)
-      ? Object.fromEntries(Object.entries(nested).sort(([a], [b]) => (a < b ? -1 : 1)))
-      : nested,
-  );
-
-/**
- * Older clients strip a project server's `repository` pin when they save its entry. A save that
- * keeps the transport keeps the pin; a changed transport is no longer the copy that was trusted.
- */
-function keepRepositoryPins(
-  stored: ProjectSettingsOverrides["mcpServers"],
-  next: ProjectSettingsOverrides["mcpServers"],
-): ProjectSettingsOverrides["mcpServers"] {
-  if (stored === undefined || next === undefined) return next;
-  return Object.fromEntries(
-    Object.entries(next).map(([name, server]) => {
-      const previous = Object.hasOwn(stored, name) ? stored[name] : undefined;
-      return server.repository === undefined &&
-        previous?.repository !== undefined &&
-        server.transport !== undefined &&
-        canonicalJson(server.transport) === canonicalJson(previous.transport)
-        ? [name, { ...server, repository: previous.repository }]
-        : [name, server];
-    }),
-  );
-}
-
-function withRepositoryPins(
-  stored: ProjectSettingsOverrides | undefined,
-  entry: Record<string, unknown>,
-): Record<string, unknown> {
-  const next = entry.mcpServers as ProjectSettingsOverrides["mcpServers"];
-  return next === undefined
-    ? entry
-    : { ...entry, mcpServers: keepRepositoryPins(stored?.mcpServers, next) };
-}
-
 function mergeProjectSettingsOverridesPatch(
   current: Readonly<Record<string, ProjectSettingsOverrides>>,
   patch: Readonly<Record<string, ProjectSettingsOverrides | null>>,
@@ -357,14 +312,8 @@ function mergeProjectSettingsOverridesPatch(
     }
     const stored = current[projectId];
     next.set(projectId, {
-      // Preserve downgraded storage, but reject new unknown writes so clients can detect unsupported settings.
       ...pickOverrideKeys(stored, false),
-      ...withRepositoryPins(stored, pickOverrideKeys(entry, true)),
-      ...Object.fromEntries(
-        KEPT_WHEN_OMITTED.flatMap((key) =>
-          Object.hasOwn(entry, key) || stored?.[key] === undefined ? [] : [[key, stored[key]]],
-        ),
-      ),
+      ...pickOverrideKeys(entry, true),
     });
   }
   return Object.fromEntries(next);
@@ -379,102 +328,12 @@ function mergeProjectSettingsOverrideKeys(
   for (const [projectId, { set, unset }] of Object.entries(patch)) {
     const entry: Record<string, unknown> = {
       ...current[projectId],
-      ...withRepositoryPins(current[projectId], pickOverrideKeys(set, true)),
+      ...pickOverrideKeys(set, true),
     };
     for (const key of unset ?? []) delete entry[key];
     next[projectId] = entry as ProjectSettingsOverrides;
   }
   return next;
-}
-
-export function deriveLegacyProjectOverrides(
-  settings: Pick<ServerSettings, "projectSettingsOverrides">,
-): Pick<
-  ServerSettings,
-  "projectAgentBrowserAccessOverrides" | "projectAutoPullOverrides" | "projectScriptOverrides"
-> {
-  const projectAgentBrowserAccessOverrides: Record<string, boolean> = {};
-  const projectAutoPullOverrides: Record<string, boolean> = {};
-  const projectScriptOverrides: Record<string, ServerSettings["defaultProjectScripts"] | null> = {};
-  for (const [projectId, entry] of Object.entries(settings.projectSettingsOverrides)) {
-    if (entry.enableAgentBrowserAccess !== undefined) {
-      projectAgentBrowserAccessOverrides[projectId] = entry.enableAgentBrowserAccess;
-    }
-    if (entry.defaultAutoPull !== undefined) {
-      projectAutoPullOverrides[projectId] = entry.defaultAutoPull;
-    }
-    if (entry.defaultProjectScripts !== undefined) {
-      projectScriptOverrides[projectId] = entry.defaultProjectScripts;
-    }
-  }
-  return { projectAgentBrowserAccessOverrides, projectAutoPullOverrides, projectScriptOverrides };
-}
-
-function translateLegacyProjectOverridePatch(
-  current: Pick<ServerSettings, "projectSettingsOverrides">,
-  patch: ServerSettingsPatch,
-): ServerSettingsPatch {
-  const {
-    projectAgentBrowserAccessOverrides,
-    projectAutoPullOverrides,
-    projectScriptOverrides,
-    ...rest
-  } = patch;
-  if (
-    projectAgentBrowserAccessOverrides === undefined &&
-    projectAutoPullOverrides === undefined &&
-    projectScriptOverrides === undefined
-  ) {
-    return patch;
-  }
-  const currentEntries: Readonly<Record<string, ProjectSettingsOverrides>> =
-    current.projectSettingsOverrides;
-  const entries = new Map<string, ProjectSettingsOverrides | null>(
-    Object.entries(rest.projectSettingsOverrides ?? {}),
-  );
-  // Canonical entries outrank legacy maps, including deliberately omitted keys.
-  const canonicalProjectIds = new Set(Object.keys(rest.projectSettingsOverrides ?? {}));
-  const applyKey = <K extends ProjectScopedServerSettingKey>(
-    map: Readonly<Record<string, ProjectSettingsOverrides[K] | null>> | undefined,
-    key: K,
-  ) => {
-    if (map === undefined) return;
-    for (const [projectId, value] of Object.entries(map)) {
-      if (canonicalProjectIds.has(projectId)) continue;
-      const entry: ProjectSettingsOverrides = {
-        ...(entries.get(projectId) ?? currentEntries[projectId]),
-      };
-      if (value === null || value === undefined) {
-        delete entry[key];
-      } else {
-        entry[key] = value;
-      }
-      entries.set(projectId, Object.keys(entry).length === 0 ? null : entry);
-    }
-  };
-  applyKey(projectAgentBrowserAccessOverrides, "enableAgentBrowserAccess");
-  applyKey(projectAutoPullOverrides, "defaultAutoPull");
-  applyKey(projectScriptOverrides, "defaultProjectScripts");
-  return {
-    ...rest,
-    projectSettingsOverrides: Object.fromEntries(entries),
-  } as ServerSettingsPatch;
-}
-
-/**
- * A client from before `idleCompaction` patches the old boolean switch. Turning
- * it off keeps "Never" rather than reverting to the default.
- */
-function patchedIdleCompaction(
-  current: ServerSettings,
-  patch: ServerSettingsPatch,
-): IdleCompactionMode {
-  if (patch.idleCompaction !== undefined) return patch.idleCompaction;
-  const legacy = patch.compactIdleThreads;
-  if (legacy === undefined) return globalIdleCompaction(current);
-  if (typeof legacy === "string") return legacy;
-  if (legacy) return "beforeCacheExpires";
-  return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
 /** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
@@ -501,9 +360,8 @@ function setProjectMcpServer(
 
 export function applyServerSettingsPatch(
   current: ServerSettings,
-  rawPatch: ServerSettingsPatch,
+  patch: ServerSettingsPatch,
 ): ServerSettings {
-  const patch = translateLegacyProjectOverridePatch(current, rawPatch);
   const selectionPatch = patch.textGenerationModelSelection;
   const {
     migrateModelPreferences,
@@ -522,7 +380,6 @@ export function applyServerSettingsPatch(
     providerPools: providerPoolsPatch,
     usageLimitSources: usageLimitSourcesPatch,
     textGenerators: textGeneratorsPatch,
-    secretProviders: secretProvidersPatch,
     sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
@@ -534,9 +391,6 @@ export function applyServerSettingsPatch(
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectSettingsOverrideKeys: projectSettingsOverrideKeysPatch,
-    projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
-    projectAutoPullOverrides: _legacyAutoPull,
-    projectScriptOverrides: _legacyScripts,
     ...patchForMerge
   } = patch;
   let codexMcpToolApprovals = current.codexMcpToolApprovals;
@@ -746,23 +600,29 @@ export function applyServerSettingsPatch(
             ...Object.fromEntries(
               Object.entries(sourceControlHostsPatch).map(([kind, fields]) => {
                 const saved = current.sourceControlHosts[kind];
-                return [
-                  kind,
-                  {
-                    ...saved,
-                    ...fields,
-                    // Older clients send the whole token map; a host missing from it keeps its saved
-                    // token. An empty map still clears them all.
-                    ...(Predicate.isObject(fields.tokens) && Object.keys(fields.tokens).length > 0
-                      ? {
-                          tokens: {
-                            ...byHost(saved?.tokens),
-                            ...byHost(fields.tokens),
-                          },
-                        }
-                      : {}),
-                  },
-                ];
+                const mergedHost: Record<string, unknown> = {
+                  ...saved,
+                  ...fields,
+                  // Older clients send the whole token map; a host missing from it keeps its saved
+                  // token. An empty map still clears them all.
+                  ...(Predicate.isObject(fields.tokens) && Object.keys(fields.tokens).length > 0
+                    ? {
+                        tokens: {
+                          ...byHost(saved?.tokens),
+                          ...byHost(fields.tokens),
+                        },
+                      }
+                    : {}),
+                };
+                // Saving or intentionally clearing a flat credential field clears the local migration
+                // `credentialRetired` guard so the user can configure a literal token or re-opt into env/CLI auth.
+                if (
+                  ("accessToken" in fields || "apiToken" in fields || "token" in fields) &&
+                  !("credentialRetired" in fields)
+                ) {
+                  delete mergedHost.credentialRetired;
+                }
+                return [kind, mergedHost];
               }),
             ),
           },
@@ -800,7 +660,7 @@ export function applyServerSettingsPatch(
       : {}),
     ...(providerPoolsPatch !== undefined
       ? {
-          providerPools: mergeSettingsEntries(current.providerPools, providerPoolsPatch),
+          providerPools: mergeProviderPoolsPreservingV2(current.providerPools, providerPoolsPatch),
         }
       : {}),
     ...(usageLimitSourcesPatch !== undefined
@@ -826,9 +686,6 @@ export function applyServerSettingsPatch(
             ),
           ),
         }
-      : {}),
-    ...(secretProvidersPatch !== undefined
-      ? { secretProviders: mergeSettingsEntries(current.secretProviders, secretProvidersPatch) }
       : {}),
     ...(usagePriceOverridesPatch !== undefined
       ? {
@@ -868,9 +725,8 @@ export function applyServerSettingsPatch(
     normalizedBackgroundActivity,
   );
   const updated = {
-    ...withIdleCompaction(nextWithReplacementsBase, patchedIdleCompaction(current, patch)),
+    ...nextWithReplacementsBase,
     codexMcpToolApprovals,
-    ...deriveLegacyProjectOverrides(nextWithReplacementsBase),
     backgroundActivity: normalizedBackgroundActivity,
     automaticGitFetchInterval: resolvedBackgroundActivity.automaticGitFetchInterval,
     providerHealthRefreshInterval: resolvedBackgroundActivity.providerHealthRefreshInterval,

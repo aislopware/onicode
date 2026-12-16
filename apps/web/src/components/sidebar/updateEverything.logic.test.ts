@@ -31,7 +31,6 @@ function machine(
         platform: { os: "linux", arch: "x64" },
         serverVersion,
         capabilities: {
-          repositoryIdentity: true,
           ...(selfUpdate ? { serverSelfUpdate: selfUpdate } : {}),
           ...(selfUpdate === "desktop-managed" ? { desktopAppUpdate: true } : {}),
         },
@@ -54,7 +53,7 @@ function withoutDesktopControl(base: UpdateEverythingMachine): UpdateEverythingM
       ...base.serverConfig!,
       environment: {
         ...base.serverConfig!.environment,
-        capabilities: { repositoryIdentity: true, serverSelfUpdate: "desktop-managed" },
+        capabilities: { serverSelfUpdate: "desktop-managed" },
       },
     },
   };

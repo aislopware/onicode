@@ -3,11 +3,11 @@ import {
   resolveEnvironmentMachineKind,
   type EnvironmentMachineKind,
   type EnvironmentId,
-  type HostHardwareSnapshot,
   HOST_PRESSURE_KINDS,
   type HostPressure,
   type ServerConfig,
   type ServerProvider,
+  type VersionMismatchDetails,
 } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -22,7 +22,7 @@ import {
   type EnvironmentPresentation,
   type EnvironmentServerConfig,
 } from "../connection/presentation.ts";
-import { hostPressureFromHardware, reportedHostPressure } from "../hostHardware.ts";
+import { reportedHostPressure } from "../hostHardware.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 
 function mapsEqual<K, V>(left: ReadonlyMap<K, V>, right: ReadonlyMap<K, V>): boolean {
@@ -80,7 +80,17 @@ function sameConnection(
   left: EnvironmentConnectionPresentation,
   right: EnvironmentConnectionPresentation,
 ): boolean {
-  return left.phase === right.phase && left.error === right.error && left.traceId === right.traceId;
+  return (
+    left.phase === right.phase &&
+    left.error === right.error &&
+    left.traceId === right.traceId &&
+    left.versionMismatch?.reason === right.versionMismatch?.reason &&
+    left.versionMismatch?.serverVersion === right.versionMismatch?.serverVersion &&
+    left.versionMismatch?.clientVersion === right.versionMismatch?.clientVersion &&
+    left.versionMismatch?.minClientVersion === right.versionMismatch?.minClientVersion &&
+    left.versionMismatch?.outdatedSide === right.versionMismatch?.outdatedSide &&
+    left.versionMismatch?.action === right.versionMismatch?.action
+  );
 }
 
 function sameRouteIds(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
@@ -133,7 +143,14 @@ export function createEnvironmentPresentationAtoms<E>(input: {
       // The supervisor never publishes this placeholder; an enabled one starts out connecting.
       const connection: EnvironmentConnectionPresentation =
         entry.unsupportedReason !== undefined
-          ? { phase: "unsupported", error: entry.unsupportedReason, traceId: null }
+          ? {
+              phase: "unsupported",
+              error: entry.unsupportedReason,
+              traceId: null,
+              ...(entry.versionMismatch !== undefined
+                ? { versionMismatch: entry.versionMismatch }
+                : {}),
+            }
           : state === AVAILABLE_CONNECTION_STATE && entry.enabled
             ? { phase: "connecting", error: null, traceId: null }
             : presentConnectionState(state);
@@ -260,6 +277,7 @@ export interface EnvironmentConnectionSummary {
   /** `connectionError` as marked text; display sites resolve it with `resolveMarkedText`. */
   readonly i18nConnectionError?: MarkedText;
   readonly connectionErrorTraceId: string | null;
+  readonly versionMismatch?: VersionMismatchDetails;
   /**
    * A machine that is often offline (`alwaysOn: false`) does not answer. That is its normal
    * state, so a workspace does not wait for it or report it.
@@ -283,6 +301,9 @@ export function projectEnvironmentConnectionSummary(
       ? {}
       : { i18nConnectionError: environment.connection.i18nError }),
     connectionErrorTraceId: environment.connection.traceId,
+    ...(environment.connection.versionMismatch === undefined
+      ? {}
+      : { versionMismatch: environment.connection.versionMismatch }),
     isExpectedOffline: isExpectedOffline(environment),
   };
 }
@@ -348,6 +369,10 @@ export function createEnvironmentSummaryAtoms(input: {
         previous.connectionState === next.connectionState &&
         previous.connectionError === next.connectionError &&
         previous.connectionErrorTraceId === next.connectionErrorTraceId &&
+        previous.versionMismatch?.reason === next.versionMismatch?.reason &&
+        previous.versionMismatch?.serverVersion === next.versionMismatch?.serverVersion &&
+        previous.versionMismatch?.clientVersion === next.versionMismatch?.clientVersion &&
+        previous.versionMismatch?.minClientVersion === next.versionMismatch?.minClientVersion &&
         previous.isExpectedOffline === next.isExpectedOffline
       )
         return previous;
@@ -404,8 +429,7 @@ export function createEnvironmentSummaryAtoms(input: {
   const issuesSupportedAtom = Atom.make((get) =>
     get(environmentIdsAtom).some(
       (environmentId) =>
-        get(input.presentationAtom(environmentId))?.serverConfig?.environment.capabilities
-          .issues === true,
+        (get(input.presentationAtom(environmentId))?.serverConfig ?? null) !== null,
     ),
   );
   return {
@@ -433,19 +457,12 @@ const sameHostPressure = (left: HostPressure, right: HostPressure) =>
     left.heaviestAgents.length === 0 &&
     right.heaviestAgents.length === 0);
 
-/**
- * Each connected machine's pressure: its server's report, or, from a server that predates the
- * report, pressure graded from its hardware. Reading it polls only those older servers.
- */
+/** Each connected machine's server-reported host pressure. */
 export function createHostPressuresAtom(input: {
   readonly serverConfigsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentServerConfig>>;
   readonly presentationAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<EnvironmentPresentation | null>;
-  readonly hostHardwareAtom: (target: {
-    readonly environmentId: EnvironmentId;
-    readonly input: {};
-  }) => Atom.Atom<AsyncResult.AsyncResult<HostHardwareSnapshot, unknown>>;
 }) {
   return Atom.make((get) => {
     const previous = Option.getOrNull(get.self<ReadonlyMap<EnvironmentId, HostPressure>>());
@@ -453,14 +470,7 @@ export function createHostPressuresAtom(input: {
     for (const [environmentId, config] of get(input.serverConfigsAtom)) {
       // A disconnected machine's last sample is stale, not a current warning.
       if (get(input.presentationAtom(environmentId))?.connection.phase !== "connected") continue;
-      let pressure = reportedHostPressure(config);
-      if (pressure === null && config.environment.capabilities.hostHardware === true) {
-        const hardware = AsyncResult.getOrElse(
-          get(input.hostHardwareAtom({ environmentId, input: {} })),
-          () => null,
-        );
-        pressure = hardware === null ? null : hostPressureFromHardware(hardware);
-      }
+      const pressure = reportedHostPressure(config);
       if (pressure === null) continue;
       const prior = previous?.get(environmentId);
       next.set(

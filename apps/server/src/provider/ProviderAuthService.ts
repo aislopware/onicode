@@ -72,11 +72,10 @@ export class ProviderAuthService extends Context.Service<
   }
 >()("onicode/provider/ProviderAuthService") {}
 
-export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(function* (
-  release: ProviderSessionManager.ProviderSessionManagerV2Shape["release"],
-) {
+const makeProviderAuthService = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const credentialChanges = yield* Semaphore.make(1);
 
   const getController = Effect.fn("ProviderAuthService.getController")(function* (
@@ -145,11 +144,13 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
                     )
                       return;
                   }
-                  yield* release({
-                    providerSessionId: session.id,
-                    reason: "manual_shutdown",
-                    detail: "Provider sign-in changed.",
-                  }).pipe(Effect.tap(() => Effect.sync(() => released.add(session.id))));
+                  yield* providerSessions
+                    .release({
+                      providerSessionId: session.id,
+                      reason: "manual_shutdown",
+                      detail: "Provider sign-in changed.",
+                    })
+                    .pipe(Effect.tap(() => Effect.sync(() => released.add(session.id))));
                 }),
               { discard: true },
             ),
@@ -329,11 +330,6 @@ export const makeWithRelease = Effect.fn("ProviderAuthService.makeWithRelease")(
       },
     ),
   });
-});
-
-const makeProviderAuthService = Effect.gen(function* () {
-  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
-  return yield* makeWithRelease(providerSessions.release);
 });
 
 export const layer = Layer.effect(ProviderAuthService, makeProviderAuthService);

@@ -333,8 +333,7 @@ function LinkedThreads(props: {
   const messages = useMessages();
   const openThread = useOpenThread();
   const { environmentId, input } = issueTarget(props.params);
-  const listsThreads =
-    useEnvironmentServerConfig(environmentId)?.environment.capabilities.issueLinkedThreads === true;
+  const listsThreads = useEnvironmentServerConfig(environmentId) != null;
   const key = {
     tracker: input.tracker,
     host: props.host,

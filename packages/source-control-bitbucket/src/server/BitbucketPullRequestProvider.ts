@@ -84,9 +84,6 @@ function bitbucketProviderFailure(
   if (error._tag === "BitbucketAuthenticationError") {
     return { reason: error.credentialed && error.status === 403 ? "forbidden" : "unauthenticated" };
   }
-  if (error._tag === "SettingsSecretUnresolvedError") {
-    return { reason: "unauthenticated" };
-  }
   if (error._tag === "SourceControlRateLimitPausedError") {
     return { reason: "rate-limited", retryAt: error.retryAt };
   }
@@ -158,7 +155,7 @@ export const make = Effect.gen(function* () {
         provider: SourceControlProviderKind.make("bitbucket"),
         operation,
         ...bitbucketProviderFailure(error),
-        detail: error._tag === "SettingsSecretUnresolvedError" ? error.message : error.detail,
+        detail: error.detail,
         cause: error,
       });
 

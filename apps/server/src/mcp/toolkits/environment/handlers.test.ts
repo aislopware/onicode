@@ -127,6 +127,7 @@ const layerEnvironment = (
   overrides: {
     readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
     readonly settings?: Partial<ServerSettings>;
+    readonly realSettings?: boolean;
     readonly getThreadShell?: ThreadManagement.ThreadManagementService["Service"]["getThreadShell"];
     readonly getLiveThreadRecords?: ThreadManagement.ThreadManagementService["Service"]["getLiveThreadRecords"];
     readonly repository?: Partial<RepositoryMcpServers.RepositoryMcpServers["Service"]>;
@@ -147,9 +148,10 @@ const layerEnvironment = (
       label: "Test",
       platform: { os: "linux", arch: "x64" },
       serverVersion: "0.0.0",
-      capabilities: { repositoryIdentity: false },
+      capabilities: {},
     },
     ...(overrides.settings === undefined ? {} : { settings: overrides.settings }),
+    ...(overrides.realSettings === undefined ? {} : { realSettings: overrides.realSettings }),
   });
   const layerSupport = seedState.pipe(Layer.provideMerge(layerBase));
   const layerThreads =
@@ -468,7 +470,12 @@ it.effect(
     ) =>
       program.pipe(
         Effect.provideService(HostProcess.Environment, {}),
-        Effect.provide(layerEnvironment({ settings: { mcpServers: { gmail: initialGmail } } })),
+        Effect.provide(
+          layerEnvironment({
+            realSettings: true,
+            settings: { mcpServers: { gmail: initialGmail } },
+          }),
+        ),
       );
     const save = (
       toolkit: Effect.Success<typeof EnvironmentToolkit>,

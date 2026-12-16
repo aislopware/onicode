@@ -740,10 +740,9 @@ describe("server state projection", () => {
         skills: [],
         ...(workspaceSnapshots ? { workspaceSnapshots } : {}),
       }) as unknown as ServerConfig["providers"][number];
-    const configWith = (onDemand: boolean, providers: ServerConfig["providers"]) =>
+    const configWith = (providers: ServerConfig["providers"]) =>
       ({
         ...CONFIG,
-        environment: { capabilities: { providerWorkspaceSnapshotsOnDemand: onDemand } },
         providers,
       }) as unknown as ServerConfig;
     const claudeA = snapshot("/a", "claude");
@@ -763,7 +762,7 @@ describe("server state projection", () => {
     let fetched = record([], claude, false, [provider(claude, [claudeA])]);
     fetched = record(fetched, codex, false, [provider(codex, [snapshot("/a", "codex")])]);
     const merged = withFetchedWorkspaceSnapshots(
-      configWith(true, [provider(claude), provider(codex)]),
+      configWith([provider(claude), provider(codex)]),
       fetched,
     );
     expect(merged.providers[0]?.workspaceSnapshots).toEqual([claudeA]);
@@ -777,7 +776,7 @@ describe("server state projection", () => {
     // Health checks and usage updates leave the snapshot in place.
     expect(
       withFetchedWorkspaceSnapshots(
-        configWith(true, [
+        configWith([
           { ...provider(claude), checkedAt: "2026-10-25T00:09:00.000Z", usageLimits: {} },
         ] as unknown as ServerConfig["providers"]),
         fetched,
@@ -787,7 +786,7 @@ describe("server state projection", () => {
     // New provider-wide commands, such as a live session's, retire the old snapshot.
     expect(
       withFetchedWorkspaceSnapshots(
-        configWith(true, [provider(claude, undefined, [{ name: "live" }])]),
+        configWith([provider(claude, undefined, [{ name: "live" }])]),
         fetched,
       ).providers[0]?.workspaceSnapshots,
     ).toBeUndefined();
@@ -795,7 +794,7 @@ describe("server state projection", () => {
     // A server rescan that changed the skills retires the snapshot fetched before it.
     expect(
       withFetchedWorkspaceSnapshots(
-        configWith(true, [
+        configWith([
           { ...provider(claude), workspaceRescannedAt: "2026-10-25T00:09:00.000Z" },
         ] as unknown as ServerConfig["providers"]),
         fetched,
@@ -814,14 +813,10 @@ describe("server state projection", () => {
       digested("d1"),
     );
     const snapshotsFor = (current: ReturnType<typeof provider>) =>
-      withFetchedWorkspaceSnapshots(configWith(true, [current]), fetchedByDigest).providers[0]
+      withFetchedWorkspaceSnapshots(configWith([current]), fetchedByDigest).providers[0]
         ?.workspaceSnapshots;
     expect(snapshotsFor(digested("d1", [{ name: "loaded" }]))).toEqual([claudeA]);
     expect(snapshotsFor(digested("d2"))).toBeUndefined();
-
-    // Older servers send every snapshot and every drop; their config stands.
-    const legacy = configWith(false, [provider(claude)]);
-    expect(withFetchedWorkspaceSnapshots(legacy, fetched)).toBe(legacy);
 
     // A fresh scan drops the cwd's other provider snapshots, as the server does.
     expect(record(fetched, claude, true, [])).toEqual([]);
@@ -1451,7 +1446,6 @@ describe("MCP gateway and icon query inputs", () => {
             ...CONFIG,
             settings: {
               defaultAutoPull: false,
-              mcpGatewayEnabled: true,
               mcpServers: {
                 linear: {
                   enabled: true,
@@ -2145,8 +2139,6 @@ describe("derived server query triggers", () => {
             disabledSkills: [],
             mcpServers: {},
             projectSettingsOverrides: {},
-            mcpGatewayEnabled: false,
-            secretProviders: [],
           },
         } as unknown as ServerConfig;
         const configAtom = Atom.make<ServerConfig | null>(baseConfig).pipe(Atom.keepAlive);
@@ -2221,17 +2213,20 @@ describe("derived server query triggers", () => {
         expect(toolsCalls).toBe(2);
         expect(gatewayCalls).toBe(1);
 
-        // Toggling the MCP gateway refetches only mcpGatewayServers.
+        // Updating mcpServers refetches both toolsList and mcpGatewayServers.
         registry.set(configAtom, {
           ...baseConfig,
           settings: {
             ...baseConfig.settings,
             disabledSkills: ["skill-a"],
-            mcpGatewayEnabled: true,
+            mcpServers: {
+              linear: { transport: { type: "http", url: "https://mcp.linear.app/mcp" } },
+            },
           },
         } as unknown as ServerConfig);
+        yield* AtomRegistry.getResult(registry, toolsAtom, { suspendOnWaiting: true });
         yield* AtomRegistry.getResult(registry, gatewayAtom, { suspendOnWaiting: true });
-        expect(toolsCalls).toBe(2);
+        expect(toolsCalls).toBe(3);
         expect(gatewayCalls).toBe(2);
 
         // Remounting while fresh after the projected trigger atom was disposed must not refetch.
@@ -2249,7 +2244,7 @@ describe("derived server query triggers", () => {
           settings: {
             ...baseConfig.settings,
             disabledSkills: ["skill-a"],
-            mcpGatewayEnabled: false,
+            mcpServers: {},
           },
         } as unknown as ServerConfig);
         yield* Effect.yieldNow;
@@ -2265,507 +2260,23 @@ describe("derived server query triggers", () => {
 });
 
 describe("writeAgentMcpServerOff", () => {
-  it("uses atomic setDisabledAgentMcpServers patches when supported by the server", async () => {
+  it("sends atomic setDisabledAgentMcpServers patches", async () => {
     const envId = EnvironmentId.make("env-mcp-atomic");
     const patches: Array<unknown> = [];
     await Promise.all([
-      writeAgentMcpServerOff(
-        envId,
-        [],
-        { server: "figma", off: true },
-        async (patch) => {
-          patches.push(patch);
-          return Exit.succeed({ disabledAgentMcpServers: ["figma"] });
-        },
-        { supportsAtomicChanges: true },
-      ),
-      writeAgentMcpServerOff(
-        envId,
-        [],
-        { server: "linear", off: true },
-        async (patch) => {
-          patches.push(patch);
-          return Exit.succeed({ disabledAgentMcpServers: ["figma", "linear"] });
-        },
-        { supportsAtomicChanges: true },
-      ),
+      writeAgentMcpServerOff(envId, [], { server: "figma", off: true }, async (patch) => {
+        patches.push(patch);
+        return Exit.succeed({ disabledAgentMcpServers: ["figma"] });
+      }),
+      writeAgentMcpServerOff(envId, [], { server: "linear", off: false }, async (patch) => {
+        patches.push(patch);
+        return Exit.succeed({ disabledAgentMcpServers: ["figma"] });
+      }),
     ]);
 
     expect(patches).toEqual([
       { setDisabledAgentMcpServers: [{ server: "figma", disabled: true }] },
-      { setDisabledAgentMcpServers: [{ server: "linear", disabled: true }] },
+      { setDisabledAgentMcpServers: [{ server: "linear", disabled: false }] },
     ]);
   });
-
-  it("serializes legacy fallback writes, omits failed writes from subsequent patches, and retains confirmed state until reconciled", async () => {
-    const envId = EnvironmentId.make("env-mcp-legacy-race");
-    const seen: Array<unknown> = [];
-    let releaseFirst!: () => void;
-    const firstGate = new Promise<void>((resolve) => {
-      releaseFirst = resolve;
-    });
-
-    // RPC #1 fails with Exit.Failure; concurrent RPC #2 must wait and must NOT bake RPC #1's change in.
-    const first = writeAgentMcpServerOff(
-      envId,
-      [],
-      { server: "figma", off: true },
-      async (patch) => {
-        seen.push(patch);
-        await firstGate;
-        return Exit.fail("locked");
-      },
-      { supportsAtomicChanges: false },
-    );
-    const second = writeAgentMcpServerOff(
-      envId,
-      [],
-      { server: "linear", off: true },
-      async (patch) => {
-        seen.push(patch);
-        return Exit.succeed({ disabledAgentMcpServers: ["linear"] });
-      },
-      { supportsAtomicChanges: false },
-    );
-
-    releaseFirst();
-    await Promise.all([first, second]);
-    expect(seen).toEqual([
-      { disabledAgentMcpServers: ["figma"] },
-      { disabledAgentMcpServers: ["linear"] },
-    ]);
-
-    // Quick follow-up click BEFORE the settings stream delivers ["linear"] still reads stale `current = []`;
-    // confirmed state must be retained so the first toggle is not reverted.
-    seen.length = 0;
-    await writeAgentMcpServerOff(
-      envId,
-      [],
-      { server: "slack", off: true },
-      async (patch) => {
-        seen.push(patch);
-        return Exit.succeed({ disabledAgentMcpServers: ["linear", "slack"] });
-      },
-      { supportsAtomicChanges: false },
-    );
-    expect(seen).toEqual([{ disabledAgentMcpServers: ["linear", "slack"] }]);
-
-    // Once the settings stream reconciles (`current` changes to ["linear", "slack"]), subsequent writes use it.
-    seen.length = 0;
-    await writeAgentMcpServerOff(
-      envId,
-      ["linear", "slack"],
-      { server: "linear", off: false },
-      async (patch) => {
-        seen.push(patch);
-        return Exit.succeed({ disabledAgentMcpServers: ["slack"] });
-      },
-      { supportsAtomicChanges: false },
-    );
-    expect(seen).toEqual([{ disabledAgentMcpServers: ["slack"] }]);
-  });
-
-  it("omits rejected legacy writes from subsequent queued patches", async () => {
-    const envId = EnvironmentId.make("env-mcp-legacy-throw");
-    const seen: Array<unknown> = [];
-    let releaseFirst!: () => void;
-    const firstGate = new Promise<void>((resolve) => {
-      releaseFirst = resolve;
-    });
-
-    const first = writeAgentMcpServerOff(
-      envId,
-      [],
-      { server: "figma", off: true },
-      async (patch) => {
-        seen.push(patch);
-        await firstGate;
-        throw new Error("transport closed");
-      },
-      { supportsAtomicChanges: false },
-    );
-    const second = writeAgentMcpServerOff(
-      envId,
-      [],
-      { server: "linear", off: true },
-      async (patch) => {
-        seen.push(patch);
-        return { disabledAgentMcpServers: ["linear"] };
-      },
-      { supportsAtomicChanges: false },
-    );
-
-    releaseFirst();
-    await expect(first).rejects.toThrow("transport closed");
-    await second;
-    expect(seen).toEqual([
-      { disabledAgentMcpServers: ["figma"] },
-      { disabledAgentMcpServers: ["linear"] },
-    ]);
-  });
-
-  it.effect(
-    "preserves pending legacy writes across intermediate settings-stream events (inFlight === 0, inFlight > 0, and off-then-on toggle)",
-    () =>
-      Effect.gen(function* () {
-        const makeStreamHarness = (id: string, initialOff: ReadonlyArray<string>) =>
-          Effect.gen(function* () {
-            const environmentId = EnvironmentId.make(id);
-            const target = new PrimaryConnectionTarget({
-              environmentId,
-              label: id,
-              httpBaseUrl: "https://environment.example.test",
-              wsBaseUrl: "wss://environment.example.test",
-            });
-            const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
-            const client = {
-              [WS_METHODS.subscribeServerConfig]: () => Stream.fromQueue(events),
-            } as unknown as WsRpcProtocolClient;
-            const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-              target,
-              state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-              session: yield* SubscriptionRef.make(Option.some(session(client))),
-              prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-              connect: Effect.void,
-              disconnect: Effect.void,
-              retryNow: Effect.void,
-              closed: Effect.never,
-            } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-            const cache = Persistence.EnvironmentCacheStore.of({
-              loadShell: () => Effect.succeedNone,
-              saveShell: () => Effect.void,
-              loadThread: () => Effect.succeedNone,
-              saveThread: () => Effect.void,
-              removeThread: () => Effect.void,
-              loadServerConfig: () => Effect.succeedNone,
-              saveServerConfig: () => Effect.void,
-              loadVcsRefs: () => Effect.succeedNone,
-              saveVcsRefs: () => Effect.void,
-              removeVcsRefs: () => Effect.void,
-              clearVcsRefs: () => Effect.void,
-              clear: () => Effect.void,
-            });
-            const state = yield* makeEnvironmentServerConfigState({}).pipe(
-              Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-              Effect.provideService(Persistence.EnvironmentCacheStore, cache),
-            );
-            const push = (disabledAgentMcpServers: ReadonlyArray<string>) =>
-              Effect.gen(function* () {
-                const expected = JSON.stringify(disabledAgentMcpServers);
-                const nextConfig = {
-                  ...CONFIG,
-                  settings: { ...CONFIG.settings, disabledAgentMcpServers },
-                } as unknown as ServerConfig;
-                yield* Queue.offer(events, snapshotEvent(nextConfig));
-                yield* SubscriptionRef.changes(state).pipe(
-                  Stream.filter((value) =>
-                    Option.match(value, {
-                      onNone: () => false,
-                      onSome: (projection) =>
-                        JSON.stringify(projection.config.settings.disabledAgentMcpServers) ===
-                        expected,
-                    }),
-                  ),
-                  Stream.runHead,
-                );
-              });
-            yield* push(initialOff);
-            return { environmentId, push };
-          });
-
-        // Trace A: intermediate stream event arrives after both writes finished (inFlight === 0).
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const { environmentId, push } = yield* makeStreamHarness("env-mcp-stream-a", []);
-            const seen: Array<unknown> = [];
-            yield* Effect.promise(() =>
-              Promise.all([
-                writeAgentMcpServerOff(
-                  environmentId,
-                  [],
-                  { server: "figma", off: true },
-                  async (patch) => {
-                    seen.push(patch);
-                    return Exit.succeed({ disabledAgentMcpServers: ["figma"] });
-                  },
-                  { supportsAtomicChanges: false },
-                ),
-                writeAgentMcpServerOff(
-                  environmentId,
-                  [],
-                  { server: "linear", off: true },
-                  async (patch) => {
-                    seen.push(patch);
-                    return Exit.succeed({ disabledAgentMcpServers: ["figma", "linear"] });
-                  },
-                  { supportsAtomicChanges: false },
-                ),
-              ]),
-            );
-            // Stream delivers intermediate ["figma"] before ["figma", "linear"].
-            yield* push(["figma"]);
-            yield* Effect.promise(() =>
-              writeAgentMcpServerOff(
-                environmentId,
-                ["figma"],
-                { server: "slack", off: true },
-                async (patch) => {
-                  seen.push(patch);
-                  return Exit.succeed({ disabledAgentMcpServers: ["figma", "linear", "slack"] });
-                },
-                { supportsAtomicChanges: false },
-              ),
-            );
-            expect(seen).toEqual([
-              { disabledAgentMcpServers: ["figma"] },
-              { disabledAgentMcpServers: ["figma", "linear"] },
-              { disabledAgentMcpServers: ["figma", "linear", "slack"] },
-            ]);
-          }),
-        );
-
-        // Trace B: intermediate stream event arrives while write #2 is still in flight (inFlight > 0).
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const { environmentId, push } = yield* makeStreamHarness("env-mcp-stream-b", []);
-            const seen: Array<unknown> = [];
-            let releaseSecond!: () => void;
-            let secondStarted!: () => void;
-            const secondGate = new Promise<void>((resolve) => {
-              releaseSecond = resolve;
-            });
-            const secondEntered = new Promise<void>((resolve) => {
-              secondStarted = resolve;
-            });
-
-            const writes = Promise.all([
-              writeAgentMcpServerOff(
-                environmentId,
-                [],
-                { server: "figma", off: true },
-                async (patch) => {
-                  seen.push(patch);
-                  return Exit.succeed({ disabledAgentMcpServers: ["figma"] });
-                },
-                { supportsAtomicChanges: false },
-              ),
-              writeAgentMcpServerOff(
-                environmentId,
-                [],
-                { server: "linear", off: true },
-                async (patch) => {
-                  seen.push(patch);
-                  secondStarted();
-                  await secondGate;
-                  return Exit.succeed({ disabledAgentMcpServers: ["figma", "linear"] });
-                },
-                { supportsAtomicChanges: false },
-              ),
-            ]);
-
-            yield* Effect.promise(() => secondEntered);
-            // Stream delivers ["figma"] while write #2 is awaiting RPC.
-            yield* push(["figma"]);
-            releaseSecond();
-            yield* Effect.promise(() => writes);
-
-            // UI currently holds ["figma"]; write #3 must still build on ["figma", "linear"].
-            yield* Effect.promise(() =>
-              writeAgentMcpServerOff(
-                environmentId,
-                ["figma"],
-                { server: "slack", off: true },
-                async (patch) => {
-                  seen.push(patch);
-                  return Exit.succeed({ disabledAgentMcpServers: ["figma", "linear", "slack"] });
-                },
-                { supportsAtomicChanges: false },
-              ),
-            );
-            expect(seen).toEqual([
-              { disabledAgentMcpServers: ["figma"] },
-              { disabledAgentMcpServers: ["figma", "linear"] },
-              { disabledAgentMcpServers: ["figma", "linear", "slack"] },
-            ]);
-          }),
-        );
-
-        // Trace C: toggle off then back on before stream event #1 arrives must not resurrect the server.
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const { environmentId, push } = yield* makeStreamHarness("env-mcp-stream-c", ["a"]);
-            const seen: Array<unknown> = [];
-            yield* Effect.promise(() =>
-              Promise.all([
-                writeAgentMcpServerOff(
-                  environmentId,
-                  ["a"],
-                  { server: "b", off: true },
-                  async (patch) => {
-                    seen.push(patch);
-                    return Exit.succeed({ disabledAgentMcpServers: ["a", "b"] });
-                  },
-                  { supportsAtomicChanges: false },
-                ),
-                writeAgentMcpServerOff(
-                  environmentId,
-                  ["a"],
-                  { server: "b", off: false },
-                  async (patch) => {
-                    seen.push(patch);
-                    return Exit.succeed({ disabledAgentMcpServers: ["a"] });
-                  },
-                  { supportsAtomicChanges: false },
-                ),
-              ]),
-            );
-            // Stream delivers intermediate ["a", "b"] before ["a"]; write #3 must not resurrect "b".
-            yield* push(["a", "b"]);
-            yield* Effect.promise(() =>
-              writeAgentMcpServerOff(
-                environmentId,
-                ["a", "b"],
-                { server: "c", off: true },
-                async (patch) => {
-                  seen.push(patch);
-                  return Exit.succeed({ disabledAgentMcpServers: ["a", "c"] });
-                },
-                { supportsAtomicChanges: false },
-              ),
-            );
-            expect(seen).toEqual([
-              { disabledAgentMcpServers: ["a", "b"] },
-              { disabledAgentMcpServers: ["a"] },
-              { disabledAgentMcpServers: ["a", "c"] },
-            ]);
-            // Once stream delivers ["a"] then ["a", "c"], pending state reconciles and clears.
-            yield* push(["a"]);
-            yield* push(["a", "c"]);
-            // External change clears "a" -> subsequent write builds on the fresh external state ["c"].
-            yield* push(["c"]);
-            seen.length = 0;
-            yield* Effect.promise(() =>
-              writeAgentMcpServerOff(
-                environmentId,
-                ["c"],
-                { server: "d", off: true },
-                async (patch) => {
-                  seen.push(patch);
-                  return Exit.succeed({ disabledAgentMcpServers: ["c", "d"] });
-                },
-                { supportsAtomicChanges: false },
-              ),
-            );
-            expect(seen).toEqual([{ disabledAgentMcpServers: ["c", "d"] }]);
-          }),
-        );
-
-        // Pre-reply settingsUpdated (emitted before RPC reply resolves) must keep prior snapshot stale
-        // so queued call #2 builds on call #1 instead of clobbering it, and external in-flight edits survive.
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const { environmentId, push } = yield* makeStreamHarness("env-mcp-stream-prereply", []);
-            const seen: Array<unknown> = [];
-            let releaseFirst!: () => void;
-            let firstEnteredResolve!: () => void;
-            const firstGate = new Promise<void>((resolve) => {
-              releaseFirst = resolve;
-            });
-            const firstEntered = new Promise<void>((resolve) => {
-              firstEnteredResolve = resolve;
-            });
-
-            const writes = Promise.all([
-              writeAgentMcpServerOff(
-                environmentId,
-                [],
-                { server: "github", off: true },
-                async (patch) => {
-                  seen.push(patch);
-                  firstEnteredResolve();
-                  await firstGate;
-                  return Exit.succeed({ disabledAgentMcpServers: ["github"] });
-                },
-                { supportsAtomicChanges: false },
-              ),
-              writeAgentMcpServerOff(
-                environmentId,
-                [],
-                { server: "linear", off: true },
-                async (patch) => {
-                  seen.push(patch);
-                  return Exit.succeed({ disabledAgentMcpServers: ["github", "linear"] });
-                },
-                { supportsAtomicChanges: false },
-              ),
-            ]);
-
-            yield* Effect.promise(() => firstEntered);
-            // Server broadcasts settingsUpdated BEFORE Call 1's RPC reply resolves.
-            yield* push(["github"]);
-            releaseFirst();
-            yield* Effect.promise(() => writes);
-
-            expect(seen).toEqual([
-              { disabledAgentMcpServers: ["github"] },
-              { disabledAgentMcpServers: ["github", "linear"] },
-            ]);
-          }),
-        );
-
-        // External device change arriving while Call 1 fails must be preserved by queued Call 2.
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            const { environmentId, push } = yield* makeStreamHarness(
-              "env-mcp-stream-external-inflight",
-              [],
-            );
-            const seen: Array<unknown> = [];
-            let releaseFirst!: () => void;
-            let firstEnteredResolve!: () => void;
-            const firstGate = new Promise<void>((resolve) => {
-              releaseFirst = resolve;
-            });
-            const firstEntered = new Promise<void>((resolve) => {
-              firstEnteredResolve = resolve;
-            });
-
-            const writes = Promise.all([
-              writeAgentMcpServerOff(
-                environmentId,
-                [],
-                { server: "github", off: true },
-                async (patch) => {
-                  seen.push(patch);
-                  firstEnteredResolve();
-                  await firstGate;
-                  return Exit.fail("locked");
-                },
-                { supportsAtomicChanges: false },
-              ),
-              writeAgentMcpServerOff(
-                environmentId,
-                [],
-                { server: "linear", off: true },
-                async (patch) => {
-                  seen.push(patch);
-                  return Exit.succeed({ disabledAgentMcpServers: ["slack", "linear"] });
-                },
-                { supportsAtomicChanges: false },
-              ),
-            ]);
-
-            yield* Effect.promise(() => firstEntered);
-            yield* push(["slack"]);
-            releaseFirst();
-            yield* Effect.promise(() => writes);
-
-            expect(seen).toEqual([
-              { disabledAgentMcpServers: ["github"] },
-              { disabledAgentMcpServers: ["slack", "linear"] },
-            ]);
-          }),
-        );
-      }),
-  );
 });

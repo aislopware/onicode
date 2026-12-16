@@ -85,12 +85,21 @@ export function planMobileScopedSettingsPatch(
 ) {
   if (!projectSelected) {
     const patchKeys = Object.keys(patch);
+    // Keep keys that 0.40.0 servers treat as machine-local out of single-member write dedupe
+    // so mixed-version fleets still apply "All machines" edits to lagging 0.40.0 peers.
+    const NEWLY_SHARED_SERVER_KEYS = new Set<string>([
+      "workflowsEnabled",
+      "disabledAgentMcpServers",
+      "fastWorktreeCheckout",
+      "storageCleanup",
+    ]);
     const allSharedKeys =
       patchKeys.length > 0 &&
       patchKeys.every(
         (key) =>
           Object.hasOwn(SERVER_SETTINGS_SYNC, key) &&
-          SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared",
+          SERVER_SETTINGS_SYNC[key as keyof ServerSettings] === "shared" &&
+          !NEWLY_SHARED_SERVER_KEYS.has(key),
       );
     if (!allSharedKeys || targets.length <= 1) {
       return targets.map((target) => ({ environmentId: target.environment.environmentId, patch }));
@@ -187,26 +196,19 @@ function projectOverrideWrites(
   keys: readonly string[],
   next: (settings: ServerSettings, projectId: ProjectId) => ProjectSettingsOverrides | null,
 ) {
-  const writes = new Map<
-    EnvironmentId,
-    { readonly perKey: boolean; readonly entries: ProjectOverrideWrite[] }
-  >();
+  const writes = new Map<EnvironmentId, ProjectOverrideWrite[]>();
   for (const { environment, projectId } of targets) {
     if (projectId === null) continue;
-    const pending = writes.get(environment.environmentId) ?? {
-      perKey:
-        environment.serverConfig.environment.capabilities.projectSettingsOverrideKeys === true,
-      entries: [],
-    };
-    pending.entries.push({
+    const entries = writes.get(environment.environmentId) ?? [];
+    entries.push({
       projectId,
       keys,
       next: next(environment.serverConfig.settings, projectId),
     });
-    writes.set(environment.environmentId, pending);
+    writes.set(environment.environmentId, entries);
   }
-  return [...writes].map(([environmentId, { perKey, entries }]) => ({
+  return [...writes].map(([environmentId, entries]) => ({
     environmentId,
-    patch: projectOverridesPatch(entries, perKey),
+    patch: projectOverridesPatch(entries),
   }));
 }

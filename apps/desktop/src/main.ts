@@ -17,6 +17,7 @@ import * as Layer from "effect/Layer";
 
 import * as Electron from "electron";
 
+import { ClientCapabilities } from "@onicode/client-runtime/platform";
 import * as NetService from "@onicode/shared/Net";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { WindowsPathRegistry, makeWindowsPathReader } from "@onicode/shared/shell";
@@ -93,13 +94,16 @@ const layerDesktopEnvironment = Layer.unwrap(
     );
     const platform = yield* HostProcess.Platform;
     const processArch = yield* HostProcess.Architecture;
-    return DesktopEnvironment.layer({
-      dirname: __dirname,
-      homeDirectory: NodeOS.homedir(),
-      platform,
-      processArch,
-      ...metadata,
-    });
+    return Layer.merge(
+      DesktopEnvironment.layer({
+        dirname: __dirname,
+        homeDirectory: NodeOS.homedir(),
+        platform,
+        processArch,
+        ...metadata,
+      }),
+      Layer.succeed(ClientCapabilities.ClientAppVersion, metadata.appVersion),
+    );
   }),
 );
 

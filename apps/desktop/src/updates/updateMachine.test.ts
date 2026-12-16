@@ -173,4 +173,31 @@ describe("updateMachine", () => {
     const upToDate = reduceDesktopUpdateStateOnNoUpdate(newer, "2026-03-06T00:00:00Z");
     expect(upToDate).not.toHaveProperty("pendingSince");
   });
+
+  it("tracks feed minimumSupportedVersion across available and up-to-date transitions", () => {
+    const idle = createInitialDesktopUpdateState("1.0.0", runtimeInfo);
+    expect(idle.minimumSupportedVersion).toBeNull();
+
+    const offered = reduceDesktopUpdateStateOnUpdateAvailable(
+      { ...idle, enabled: true },
+      "1.2.0",
+      "2026-03-04T00:00:00.000Z",
+      [],
+      0,
+      "unsupported",
+      "1.1.0",
+    );
+    expect(offered.minimumSupportedVersion).toBe("1.1.0");
+
+    const upToDate = reduceDesktopUpdateStateOnNoUpdate(
+      offered,
+      "2026-03-05T00:00:00.000Z",
+      "1.1.0",
+    );
+    expect(upToDate.status).toBe("up-to-date");
+    expect(upToDate.minimumSupportedVersion).toBe("1.1.0");
+
+    const cleared = reduceDesktopUpdateStateOnNoUpdate(upToDate, "2026-03-06T00:00:00.000Z", null);
+    expect(cleared.minimumSupportedVersion).toBeNull();
+  });
 });

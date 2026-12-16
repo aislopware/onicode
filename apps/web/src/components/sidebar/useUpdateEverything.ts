@@ -93,11 +93,9 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
     restarts,
     run: async ({
       downloadLocal,
-      resolveInstallVersion,
       installLocal,
     }: {
       downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<string | null>;
-      resolveInstallVersion?: (reportError: ReportLocalUpdateError) => Promise<string | null>;
       installLocal?: (reportError: ReportLocalUpdateError, version: string) => Promise<boolean>;
     }) => {
       const localFailures: Array<string> = [];
@@ -243,14 +241,12 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
           (await waitForUpdateRestart(UPDATE_RESTART_DELAY_MS))
         ) {
           setUpdateEverythingRun((run) => run && { ...run, phase: "installing", restartAt: null });
-          const version = resolveInstallVersion
-            ? await resolveInstallVersion(reportLocalError)
-            : outcome.localVersion;
-          if (version !== null) {
-            saveUpdateEverythingResult({ ...result(finishedServers), localVersion: version });
-            if (await installLocal(reportLocalError, version)) return;
-            clearSavedUpdateEverythingResult();
-          }
+          saveUpdateEverythingResult({
+            ...result(finishedServers),
+            localVersion: outcome.localVersion,
+          });
+          if (await installLocal(reportLocalError, outcome.localVersion)) return;
+          clearSavedUpdateEverythingResult();
         }
         setUpdateEverythingRun(
           (run) =>

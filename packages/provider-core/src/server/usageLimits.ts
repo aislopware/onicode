@@ -31,6 +31,7 @@ export function makeUsageLimits(input: {
   readonly checkedAt: string;
   readonly windows: Iterable<ServerProviderUsageWindow>;
   readonly zeroSpendCap?: ServerProviderUsageLimits["zeroSpendCap"];
+  readonly overageState?: ServerProviderUsageLimits["overageState"];
   readonly credentialFingerprint?: ServerProviderUsageLimits["credentialFingerprint"];
   readonly resetCredits?: ServerProviderUsageLimits["resetCredits"];
   readonly externalUsage?: ServerProviderUsageLimits["externalUsage"];
@@ -39,6 +40,7 @@ export function makeUsageLimits(input: {
     checkedAt: input.checkedAt,
     windows: sortWindows(input.windows),
     ...(input.zeroSpendCap !== undefined ? { zeroSpendCap: input.zeroSpendCap } : {}),
+    ...(input.overageState !== undefined ? { overageState: input.overageState } : {}),
     ...(input.credentialFingerprint !== undefined
       ? { credentialFingerprint: input.credentialFingerprint }
       : {}),
@@ -97,9 +99,17 @@ export function applyUsageLimitsUpdate(input: {
   const unavailable =
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
   return {
-    ...makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() }),
-    ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
-    ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
+    ...makeUsageLimits({
+      checkedAt: input.checkedAt,
+      windows: merged.values(),
+      ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
+      ...(previous?.overageState !== undefined ? { overageState: previous.overageState } : {}),
+      ...(previous?.credentialFingerprint !== undefined
+        ? { credentialFingerprint: previous.credentialFingerprint }
+        : {}),
+      ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
+      ...(previous?.externalUsage !== undefined ? { externalUsage: previous.externalUsage } : {}),
+    }),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
 }

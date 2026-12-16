@@ -38,13 +38,13 @@ const sameQueue = (a: ReadonlyArray<WaitingSignIn>, b: ReadonlyArray<WaitingSign
 
 /**
  * Every outside agent's sign-in waiting on a connected environment this device may manage access
- * on, oldest environment first. Only servers that publish agent sign-ins are subscribed.
+ * on, oldest environment first.
  */
 const waitingSignInsAtom = Atom.make((get): ReadonlyArray<WaitingSignIn> => {
   const next: WaitingSignIn[] = [];
   for (const environmentId of get(connectedEnvironmentIdsAtom)) {
     const presentation = get(environmentPresentations.presentationAtom(environmentId));
-    if (presentation?.serverConfig?.environment.capabilities.webhookSchedules !== true) continue;
+    if (presentation?.serverConfig == null) continue;
     if (!get(serverEnvironment.answerAgentSignIn.permissionAtom(environmentId))) continue;
     const requests = AsyncResult.getOrElse(
       get(serverEnvironment.agentSignIns({ environmentId, input: {} })),

@@ -13,8 +13,7 @@ export function useTailnetDevicesSource() {
   const source =
     environments.find(
       (environment) =>
-        environment.connection.phase === "connected" &&
-        environment.serverConfig?.environment.capabilities.tailnetDevices === true,
+        environment.connection.phase === "connected" && environment.serverConfig != null,
     ) ?? null;
   const canRead = useEnvironmentScope(source?.environmentId ?? null, AuthAccessReadScope);
   return canRead ? source : null;

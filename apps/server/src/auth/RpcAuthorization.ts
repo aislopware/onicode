@@ -3,8 +3,6 @@ import {
   CLIENT_GUARDED_RPC_SCOPES,
   type DeviceListInput,
   clientRpcRequiredScopes,
-  containsSecretReference,
-  authScopeRequiredResponse,
   AssetCreateUrlInput,
   AuthAccessReadScope,
   AuthAccessWriteScope,
@@ -15,7 +13,6 @@ import {
   requiredScopesForServerSettingsUpdate,
   requiredScopesForProjectMutation,
   ProjectMutation,
-  SecretRequestAnswerInput,
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
   AuthEnvironmentMaintainScope,
@@ -51,7 +48,6 @@ export const RPC_REQUIRED_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
-  [ORCHESTRATION_V2_WS_METHODS.prewarmThread]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getTurnDiff]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.searchThreads]: AuthOrchestrationReadScope,
@@ -78,6 +74,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.providerAuthStart]: AuthProvidersManageScope,
   [WS_METHODS.providerConsumeResetCredit]: AuthProvidersManageScope,
   [WS_METHODS.providerSyncManagedClaudePools]: AuthProvidersManageScope,
+  [WS_METHODS.providerMutatePool]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthComplete]: AuthProvidersManageScope,
   [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
   [WS_METHODS.mcpGatewaySignInStart]: AuthProvidersManageScope,
@@ -140,7 +137,6 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.peerLinksThreadItem]: AuthOrchestrationReadScope,
   // Moving a thread drives the linked environment through this one's link.
   [WS_METHODS.threadHandoffOptions]: AuthOrchestrationReadScope,
-  [WS_METHODS.threadScriptStateRead]: AuthOrchestrationReadScope,
   // Reading them takes what saving them takes: they are the user's, not a thread's.
   [WS_METHODS.instructionsRead]: AuthProvidersManageScope,
   [WS_METHODS.instructionsSubscribe]: AuthProvidersManageScope,
@@ -177,6 +173,9 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.scheduledTasksListRemote]: AuthOrchestrationReadScope,
   [WS_METHODS.profileSyncStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.profileSyncMembers]: AuthOrchestrationReadScope,
+  [WS_METHODS.profileSyncListMemberDigests]: AuthOrchestrationReadScope,
+  [WS_METHODS.profileSyncListMemberExecTrust]: AuthOrchestrationReadScope,
+  [WS_METHODS.profileSyncListMachineInstructions]: AuthProvidersManageScope,
   [WS_METHODS.profileSyncPendingApprovals]: AuthOrchestrationReadScope,
   [WS_METHODS.profileSyncAttention]: AuthOrchestrationReadScope,
   [WS_METHODS.profileSyncListMachineOverrides]: AuthOrchestrationReadScope,
@@ -342,7 +341,7 @@ export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope 
 export const rpcAuthorizationError = (requiredScope: AuthEnvironmentScope) =>
   new EnvironmentAuthorizationError({
     message: `The authenticated token is missing required scope: ${requiredScope}.`,
-    ...authScopeRequiredResponse(requiredScope),
+    requiredScope,
   });
 
 const SettingsUpdate = Schema.Struct({
@@ -354,10 +353,12 @@ const decodeSettingsUpdate = Schema.decodeUnknownSync(Schema.toType(SettingsUpda
 
 const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
 const decodeAssetCreateUrlInput = Schema.decodeUnknownSync(AssetCreateUrlInput);
-const decodeSecretRequestAnswer = Schema.decodeUnknownSync(SecretRequestAnswerInput);
 const decodeProfileSyncApproveInput = Schema.decodeUnknownSync(ProfileSyncApproveInput);
-const decodeProfileSyncRejectApprovalInput = Schema.decodeUnknownSync(
+const decodeProfileSyncTargetInput = Schema.decodeUnknownSync(
   Schema.Struct({ ns: Schema.String, key: Schema.String }),
+);
+const decodeProfileSyncBatchTargetsInput = Schema.decodeUnknownSync(
+  Schema.Struct({ items: Schema.Array(Schema.Struct({ ns: Schema.String, key: Schema.String })) }),
 );
 const decodeProfileSyncHistoryInput = Schema.decodeUnknownSync(
   Schema.Struct({ kind: Schema.String }),
@@ -410,23 +411,6 @@ const requiredScopesForRpcCall = (
   if (method === WS_METHODS.serverUpdateSettings) {
     return requiredScopesForServerSettingsUpdate(decodeSettingsUpdate(payload));
   }
-  // These send the credential they are given to a URL the caller names, as a saved setting would.
-  if (
-    (method === WS_METHODS.deviceFarmIdentity ||
-      method === WS_METHODS.deviceEasAccount ||
-      method === WS_METHODS.serverListTextGeneratorModels) &&
-    containsSecretReference(payload)
-  ) {
-    return [AuthSettingsWriteScope, AuthProvidersManageScope];
-  }
-  // A reference answer has the server read a secret the caller names, as a saved reference does.
-  // Typed values can use any field names, so the answer's type decides, not its shape.
-  if (
-    method === WS_METHODS.secretsAnswerRequest &&
-    decodeSecretRequestAnswer(payload).answer.type === "reference"
-  ) {
-    return [AuthOrchestrationOperateScope, AuthProvidersManageScope];
-  }
   if (method === WS_METHODS.projectsMutate) {
     return requiredScopesForProjectMutation(decodeProjectMutation(payload));
   }
@@ -434,9 +418,25 @@ const requiredScopesForRpcCall = (
     const approval = decodeProfileSyncApproveInput(payload);
     return requiredScopesForProfileSyncApproval(approval.ns, approval.key);
   }
-  if (method === WS_METHODS.profileSyncRejectApproval) {
-    const target = decodeProfileSyncRejectApprovalInput(payload);
+  if (
+    method === WS_METHODS.profileSyncRejectApproval ||
+    method === WS_METHODS.profileSyncRevertEntry
+  ) {
+    const target = decodeProfileSyncTargetInput(payload);
     return requiredScopesForProfileSyncApproval(target.ns, target.key);
+  }
+  if (
+    method === WS_METHODS.profileSyncApproveBatch ||
+    method === WS_METHODS.profileSyncRejectBatch
+  ) {
+    const batch = decodeProfileSyncBatchTargetsInput(payload);
+    const scopes = new Set<AuthEnvironmentScope>();
+    for (const item of batch.items) {
+      for (const scope of requiredScopesForProfileSyncApproval(item.ns, item.key)) {
+        scopes.add(scope);
+      }
+    }
+    return scopes.size > 0 ? [...scopes] : [AuthProvidersManageScope, AuthSettingsWriteScope];
   }
   if (method === WS_METHODS.profileSyncHistory) {
     const history = decodeProfileSyncHistoryInput(payload);

@@ -5,19 +5,17 @@ import {
   AuthTailnetIdentityTokenType,
   AuthTokenExchangeGrantType,
   type AuthEnvironmentScope,
-  type AuthWebSocketTicketResult,
   type AuthWebSocketTicketUse,
 } from "@onicode/contracts";
 import { encodeOAuthScope } from "@onicode/shared/oauthScope";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import * as Schema from "effect/Schema";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
+import { ClientAppVersion } from "../platform/capabilities.ts";
 import {
   executeEnvironmentHttpRequest,
   hedgeIdempotentRequest,
   makeEnvironmentHttpApiGroupClient,
-  RemoteEnvironmentAuthUndeclaredStatusError,
   type RemoteEnvironmentRequestError,
 } from "../rpc/http.ts";
 
@@ -25,7 +23,6 @@ export { RemoteEnvironmentAuthUndeclaredStatusError } from "../rpc/http.ts";
 export type RemoteEnvironmentAuthError = RemoteEnvironmentRequestError;
 
 const DEFAULT_REMOTE_REQUEST_TIMEOUT_MS = 10_000;
-const isUndeclaredStatusError = Schema.is(RemoteEnvironmentAuthUndeclaredStatusError);
 
 const clientMetadataTokenExchangeFields = (
   clientMetadata: AuthClientPresentationMetadata | undefined,
@@ -51,6 +48,7 @@ export const bootstrapRemoteBearerSession = Effect.fn(
   readonly timeoutMs?: number;
 }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const clientVersion = yield* ClientAppVersion;
   const tailnet = typeof input.credential !== "string";
   return yield* executeEnvironmentHttpRequest(
     environmentEndpointUrl(input.httpBaseUrl, "/oauth/token"),
@@ -65,6 +63,7 @@ export const bootstrapRemoteBearerSession = Effect.fn(
         requested_token_type: AuthAccessTokenType,
         ...(input.scopes ? { scope: encodeOAuthScope(input.scopes) } : {}),
         ...clientMetadataTokenExchangeFields(input.clientMetadata),
+        client_version: clientVersion,
       },
     }),
   );
@@ -89,50 +88,23 @@ export const fetchRemoteSessionState = Effect.fn(
   );
 });
 
-const webSocketTicketPath = (use: AuthWebSocketTicketUse | undefined) =>
-  use === undefined ? "/api/auth/websocket-ticket" : `/api/auth/websocket-ticket/${use}`;
-
-/**
- * A server that predates ticket audiences has no `/:use` route and answers 404.
- * Its tickets are the unbound kind it always issued, so the bare path is the
- * right request there, not an error.
- */
-export const issueWebSocketTicketWithFallback = <E, R>(
-  use: AuthWebSocketTicketUse | undefined,
-  issue: (
-    use: AuthWebSocketTicketUse | undefined,
-  ) => Effect.Effect<AuthWebSocketTicketResult, E, R>,
-) =>
-  use === undefined
-    ? issue(use)
-    : issue(use).pipe(
-        Effect.catchIf(
-          (error) => isUndeclaredStatusError(error) && error.status === 404,
-          () => issue(undefined),
-        ),
-      );
+const webSocketTicketPath = (use: AuthWebSocketTicketUse) => `/api/auth/websocket-ticket/${use}`;
 
 export const issueRemoteWebSocketTicket = Effect.fn(
   "clientRuntime.authorization.issueRemoteWebSocketTicket",
 )(function* (input: {
   readonly httpBaseUrl: string;
   readonly bearerToken: string;
-  readonly use?: AuthWebSocketTicketUse;
+  readonly use: AuthWebSocketTicketUse;
   readonly timeoutMs?: number;
 }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
   const headers = { authorization: `Bearer ${input.bearerToken}` };
-  return yield* issueWebSocketTicketWithFallback(input.use, (use) =>
-    executeEnvironmentHttpRequest(
-      environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
-      input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
-      // Bearer tickets are stateless and short-lived, so an unused duplicate is harmless.
-      hedgeIdempotentRequest(
-        use === undefined
-          ? client.webSocketTicket({ headers })
-          : client.webSocketTicketFor({ headers, params: { use } }),
-      ),
-    ),
+  return yield* executeEnvironmentHttpRequest(
+    environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(input.use)),
+    input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
+    // Bearer tickets are stateless and short-lived, so an unused duplicate is harmless.
+    hedgeIdempotentRequest(client.webSocketTicketFor({ headers, params: { use: input.use } })),
   );
 });
 
@@ -150,12 +122,13 @@ export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
   readonly wsBaseUrl: string;
   readonly httpBaseUrl: string;
   readonly bearerToken: string;
+  readonly use?: "rpc" | "update";
   readonly timeoutMs?: number;
 }) {
   const issued = yield* issueRemoteWebSocketTicket({
     httpBaseUrl: input.httpBaseUrl,
     bearerToken: input.bearerToken,
-    use: "rpc",
+    use: input.use ?? "rpc",
     ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
   });
 

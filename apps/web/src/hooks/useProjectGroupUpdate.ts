@@ -92,13 +92,8 @@ export function useProjectGroupUpdate() {
     return AsyncResult.success(undefined);
   };
 
-  /** Older servers drop pin and archive, so their projects do not offer them. */
   const canOrganizeProjectGroup = (members: ReadonlyArray<ProjectGroupMember>) =>
-    members.every(
-      (member) =>
-        serverConfigs.get(member.environmentId)?.environment.capabilities.projectOrganization ===
-        true,
-    );
+    members.every((member) => serverConfigs.has(member.environmentId));
 
   return { updateProjectGroup, canOrganizeProjectGroup };
 }

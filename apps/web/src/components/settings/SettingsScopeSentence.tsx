@@ -20,7 +20,7 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import { isImeKeyDown } from "../../lib/imeKeyDown";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
-import { offersProfileSync, profileSyncEnvironment } from "../../state/profileSync";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -529,7 +529,7 @@ function EnvironmentScopeMenu({
   const resolved = resolveSettingsScope(value, groups, environments, messages);
   const syncConnectedEnvs = environments.filter(
     (environment) =>
-      environment.connection.phase === "connected" && offersProfileSync(environment.serverConfig),
+      environment.connection.phase === "connected" && environment.serverConfig !== null,
   );
   const profileInfoMap = useAtomValue(
     profileSyncEnvironment.environmentProfileInfoMapAtom(

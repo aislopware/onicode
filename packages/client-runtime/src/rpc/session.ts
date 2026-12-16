@@ -350,7 +350,6 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   });
   const withWireSubscriptionDefaults = (input: ServerConfigSubscriptionInput) => ({
     ...input,
-    ...(input?.environmentThemes === true ? { longThemeCss: true } : {}),
     workspaceSnapshotsOnDemand: true,
     ...(input.omitKeybindings !== true &&
     input.keybindingsOverridesOnly === true &&

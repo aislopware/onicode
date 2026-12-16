@@ -23,6 +23,7 @@ import {
   databaseBackupBlocker,
   fileAppender,
   Launcher,
+  type BackupSpaceProbe,
   makeAppender,
   main,
   readServiceEnvironment,
@@ -497,7 +498,20 @@ setInterval(() => {}, 1_000);
         expect(runLauncher(root)).rejects.toThrow("Active child exited unexpectedly (0)."),
       );
 
-      assert.equal(yield* fs.readFileString(unitPath), render("1.1.0"));
+      assert.equal(
+        yield* fs.readFileString(unitPath),
+        renderBootServicePlist(
+          {
+            ...unitPlan(root, "1.1.0"),
+            program: [path.join(root, "runtime", "launcher", "onicode"), "__service-launcher"],
+          },
+          { homeDir: home, environmentPath: "" },
+        ),
+      );
+      assert.equal(
+        yield* fs.readFileString(path.join(root, "runtime", "launcher", ".install-complete")),
+        "1.1.0\n",
+      );
     }),
   );
 
@@ -1178,30 +1192,25 @@ setInterval(() => {}, 1_000);
       const discardStarted = Promise.withResolvers<void>();
       const releaseDiscard = Promise.withResolvers<void>();
       const confirmed = Promise.withResolvers<boolean | null>();
-      const rename = NodeFSP.rename;
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi.spyOn(NodeFSP, "rename").mockImplementation(async (from, to) => {
+      yield* Effect.addFinalizer(() => Effect.sync(() => releaseDiscard.resolve()));
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          renameBackup: async (from, to) => {
             if (from === backupPath) {
               discardStarted.resolve();
               await releaseDiscard.promise;
             }
-            return rename(from, to);
-          }),
-        ),
-        (spy) =>
-          Effect.sync(() => {
-            releaseDiscard.resolve();
-            spy.mockRestore();
-          }),
+            return NodeFSP.rename(from, to);
+          },
+          onChildSpawn: (child) =>
+            child.on("message", (message) => {
+              const confirms = message as { type?: unknown; backupPresent?: boolean | null };
+              if (confirms.type === "confirms") confirmed.resolve(confirms.backupPresent ?? null);
+            }),
+        },
       );
-      const launcher = new Launcher(root, yield* Effect.promise(() => readServiceState(statePath)), {
-        onChildSpawn: (child) =>
-          child.on("message", (message) => {
-            const confirms = message as { type?: unknown; backupPresent?: boolean | null };
-            if (confirms.type === "confirms") confirmed.resolve(confirms.backupPresent ?? null);
-          }),
-      });
       const running = launcher.run();
       yield* Effect.addFinalizer(() =>
         Effect.promise(async () => {
@@ -1249,25 +1258,20 @@ setInterval(() => {}, 1_000);
         }),
       );
       const refused = Promise.withResolvers<void>();
-      const rename = NodeFSP.rename;
       const blockedBackupPath = path.join(root, "runtime", "db-backup", "update-1");
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi
-            .spyOn(NodeFSP, "rename")
-            .mockImplementation((from, to) =>
-              from === blockedBackupPath
-                ? Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" }))
-                : rename(from, to),
-            ),
-        ),
-        (spy) => Effect.sync(() => spy.mockRestore()),
-      );
-      const launcher = new Launcher(root, yield* Effect.promise(() => readServiceState(statePath)), {
-        writeLog: (line) => {
-          if (line.includes("owns this Onicode home")) refused.resolve();
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          renameBackup: (from, to) =>
+            from === blockedBackupPath
+              ? Promise.reject(Object.assign(new Error("EACCES"), { code: "EACCES" }))
+              : NodeFSP.rename(from, to),
+          writeLog: (line) => {
+            if (line.includes("owns this Onicode home")) refused.resolve();
+          },
         },
-      });
+      );
       const running = launcher.run();
       yield* Effect.promise(() => refused.promise);
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
@@ -1814,7 +1818,7 @@ if (context.update?.status === "pending") {
       }),
   );
 
-  it.effect("refuses a backup that cannot fit and leaves the server running", () =>
+  const requestRejectedUpdate = (backupSpaceProbe: Partial<BackupSpaceProbe>) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -1864,12 +1868,7 @@ if (context.update?.status === "pending") {
       const launcher = new Launcher(
         root,
         yield* Effect.promise(() => readServiceState(statePath)),
-        {
-          backupSpaceProbe: {
-            readFreeBytes: () => Promise.resolve(0),
-            canClone: () => Promise.resolve(true),
-          },
-        },
+        { backupSpaceProbe },
       );
       yield* Effect.promise(() =>
         launcher.run().then(
@@ -1878,11 +1877,23 @@ if (context.update?.status === "pending") {
         ),
       );
 
-      const reason = yield* fs.readFileString(replyPath);
-      const state = yield* Effect.promise(() => readServiceState(statePath));
+      return {
+        reason: yield* fs.readFileString(replyPath),
+        trialStarted: yield* fs.exists(trialMarker),
+        state: yield* Effect.promise(() => readServiceState(statePath)),
+      };
+    });
+
+  it.effect("refuses a backup that cannot fit and leaves the server running", () =>
+    Effect.gen(function* () {
+      const { reason, trialStarted, state } = yield* requestRejectedUpdate({
+        readFreeBytes: () => Promise.resolve(0),
+        canClone: () => Promise.resolve(true),
+      });
+
       assert.include(reason, "Not enough free disk space");
       assert.include(reason, "The server was not stopped");
-      assert.isFalse(yield* fs.exists(trialMarker));
+      assert.isFalse(trialStarted);
       assert.equal(state.activeVersion, "1.0.0");
       assert.isUndefined(state.update);
     }),
@@ -2154,7 +2165,10 @@ setInterval(() => {}, 1_000);
         }),
       );
       let activeChild:
-        | { readonly connected: boolean; once: (event: "disconnect", listener: () => void) => unknown }
+        | {
+            readonly connected: boolean;
+            once: (event: "disconnect", listener: () => void) => unknown;
+          }
         | undefined;
       const launcher = new Launcher(
         root,

@@ -1,7 +1,13 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  ForwardCompatibleOptional,
+  IsoDateTime,
+  NonNegativeInt,
+  PositiveInt,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 const POOL_SLUG_MAX_CHARS = 64;
@@ -23,10 +29,82 @@ export type ProviderPoolRoutingMode = typeof ProviderPoolRoutingMode.Type;
 export const ProviderPoolMemberRole = Schema.Literals(["primary", "spillover", "manual_only"]);
 export type ProviderPoolMemberRole = typeof ProviderPoolMemberRole.Type;
 
+/**
+ * Per-member routing tier (v2.2). Stored alongside legacy `role` using `ForwardCompatibleOptional`
+ * so older shipped mobile builds decode `ProviderPoolConfig` verbatim without `SchemaError`.
+ */
+export const ProviderPoolMemberTier = Schema.Literals([
+  "burn_first",
+  "balanced",
+  "reserve",
+  "paused",
+]);
+export type ProviderPoolMemberTier = typeof ProviderPoolMemberTier.Type;
+
+export const ProviderPoolSnapBackMode = Schema.Literals(["next_turn", "new_threads_only", "off"]);
+export type ProviderPoolSnapBackMode = typeof ProviderPoolSnapBackMode.Type;
+
+export const ProviderPoolRoutingWorkload = Schema.Literals([
+  "interactive",
+  "background",
+  "utility",
+]);
+export type ProviderPoolRoutingWorkload = typeof ProviderPoolRoutingWorkload.Type;
+
+export const ProviderPoolMemberHealthState = Schema.Literals(["open", "unproven", "closed"]);
+export type ProviderPoolMemberHealthState = typeof ProviderPoolMemberHealthState.Type;
+
+export const ProviderPoolHealthMarkKind = Schema.Literals([
+  "quota_hard",
+  "quota_soft",
+  "throttle",
+  "auth_broken",
+  "circuit_open",
+  "spawn_crash",
+  "model_unavailable",
+]);
+export type ProviderPoolHealthMarkKind = typeof ProviderPoolHealthMarkKind.Type;
+
+/** Read-only live health summary projected onto `ServerProvider.poolHealth` for UI/diagnostics. */
+export const ProviderPoolHealthMarkSummary = Schema.Struct({
+  scope: TrimmedNonEmptyString,
+  state: ProviderPoolMemberHealthState,
+  kind: ProviderPoolHealthMarkKind,
+  until: Schema.optionalKey(IsoDateTime),
+  strikes: NonNegativeInt,
+  epoch: NonNegativeInt,
+  canaryInFlight: Schema.optionalKey(Schema.Boolean),
+});
+export type ProviderPoolHealthMarkSummary = typeof ProviderPoolHealthMarkSummary.Type;
+
+export const ProviderPoolDecisionReason = Schema.Literals([
+  "burn_first",
+  "burn_first_canary",
+  "balanced_headroom",
+  "balanced_expiring_quota",
+  "balanced_salvage",
+  "reserve_spillover",
+  "warm_cache_kept",
+  "same_account_resume",
+  "failover_quota",
+  "failover_throttle",
+  "failover_auth",
+  "failover_error",
+  "snap_back_burn_first",
+  "snap_back_delta",
+  "utility_canary",
+  "pinned",
+  "exhausted",
+]);
+export type ProviderPoolDecisionReason = typeof ProviderPoolDecisionReason.Type;
+
 export const ProviderPoolMemberConfig = Schema.Struct({
   instanceId: ProviderInstanceId,
   role: ProviderPoolMemberRole.pipe(Schema.withDecodingDefault(Effect.succeed("primary"))),
   maxConcurrentRuns: Schema.optionalKey(PositiveInt),
+  tier: ForwardCompatibleOptional(ProviderPoolMemberTier),
+  /** Non-PII 16-hex SHA-256 of `providerAccountIdentityKey` for cross-machine identity binding. */
+  identityHash: ForwardCompatibleOptional(TrimmedNonEmptyString),
 });
 export type ProviderPoolMemberConfig = typeof ProviderPoolMemberConfig.Type;
 
@@ -34,14 +112,18 @@ export const ProviderPoolConfig = Schema.Struct({
   driver: ProviderDriverKind,
   label: Schema.optionalKey(TrimmedNonEmptyString),
   mode: ProviderPoolRoutingMode.pipe(Schema.withDecodingDefault(Effect.succeed("priority_drain"))),
-  /** Off by default so subscription accounts never silently hop unless the user opts in. */
-  autoFailover: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** New threads avoid accounts at or above this utilization when another member has headroom. */
+  /** Enabled by default for subscription pools; guarded server-side by positive subscription allowlist + overage checks. */
+  autoFailover: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Legacy soft reserve percentage retained for backward wire compatibility with v1 clients. */
   softReservePercent: Schema.optionalKey(
     Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   ),
   /** Prefer failover within the same egress zone (e.g. VN main <-> team) before crossing regions. */
   preferSameEgressZone: Schema.optionalKey(Schema.Boolean),
+  /** When false/absent on multi-zone Managed Claude pools, automatic routing never crosses egress zones. */
+  allowCrossZoneSpillover: ForwardCompatibleOptional(Schema.Boolean),
+  /** Controls how spilled Auto threads return to a recovered `burn_first` member. */
+  snapBackMode: ForwardCompatibleOptional(ProviderPoolSnapBackMode),
   members: Schema.Array(ProviderPoolMemberConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -60,6 +142,83 @@ export const ThreadAccountRouting = Schema.Struct({
   poolId: ProviderPoolId,
 });
 export type ThreadAccountRouting = typeof ThreadAccountRouting.Type;
+
+export const ProviderPoolMutationInput = Schema.Union([
+  Schema.Struct({
+    op: Schema.Literal("setMemberTier"),
+    poolId: ProviderPoolId,
+    instanceId: ProviderInstanceId,
+    tier: ProviderPoolMemberTier,
+    targetIndex: Schema.optionalKey(NonNegativeInt),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("reorderMembers"),
+    poolId: ProviderPoolId,
+    orderedInstanceIds: Schema.Array(ProviderInstanceId),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("enrollMember"),
+    poolId: ProviderPoolId,
+    instanceId: ProviderInstanceId,
+    tier: Schema.optionalKey(ProviderPoolMemberTier),
+    maxConcurrentRuns: Schema.optionalKey(PositiveInt),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("removeMember"),
+    poolId: ProviderPoolId,
+    instanceId: ProviderInstanceId,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("updateMember"),
+    poolId: ProviderPoolId,
+    instanceId: ProviderInstanceId,
+    tier: Schema.optionalKey(ProviderPoolMemberTier),
+    maxConcurrentRuns: Schema.optionalKey(Schema.NullOr(PositiveInt)),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("updatePoolPolicy"),
+    poolId: ProviderPoolId,
+    label: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+    mode: Schema.optionalKey(ProviderPoolRoutingMode),
+    autoFailover: Schema.optionalKey(Schema.Boolean),
+    softReservePercent: Schema.optionalKey(
+      Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
+    ),
+    preferSameEgressZone: Schema.optionalKey(Schema.Boolean),
+    allowCrossZoneSpillover: Schema.optionalKey(Schema.Boolean),
+    snapBackMode: Schema.optionalKey(ProviderPoolSnapBackMode),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("createPool"),
+    poolId: Schema.optionalKey(ProviderPoolId),
+    driver: ProviderDriverKind,
+    label: TrimmedNonEmptyString,
+    autoFailover: Schema.optionalKey(Schema.Boolean),
+    allowCrossZoneSpillover: Schema.optionalKey(Schema.Boolean),
+    snapBackMode: Schema.optionalKey(ProviderPoolSnapBackMode),
+    members: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          instanceId: ProviderInstanceId,
+          tier: Schema.optionalKey(ProviderPoolMemberTier),
+          maxConcurrentRuns: Schema.optionalKey(PositiveInt),
+        }),
+      ),
+    ),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("deletePool"),
+    poolId: ProviderPoolId,
+  }),
+]);
+export type ProviderPoolMutationInput = typeof ProviderPoolMutationInput.Type;
+
+export const ProviderPoolMutationResult = Schema.Struct({
+  poolId: ProviderPoolId,
+  pool: Schema.NullOr(ProviderPoolConfig),
+  providerPools: ProviderPoolConfigMap,
+});
+export type ProviderPoolMutationResult = typeof ProviderPoolMutationResult.Type;
 
 export const ProviderSyncManagedClaudePoolsInput = Schema.Struct({});
 export type ProviderSyncManagedClaudePoolsInput = typeof ProviderSyncManagedClaudePoolsInput.Type;

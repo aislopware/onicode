@@ -187,7 +187,7 @@ const layerBaseSupport = WorkspaceFolders.layer.pipe(
         label: "Test",
         platform: { os: "linux", arch: "x64" },
         serverVersion: "0.0.0",
-        capabilities: { repositoryIdentity: false },
+        capabilities: {},
       },
     }),
   ),
@@ -833,7 +833,6 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         ).toMatchObject({ _tag: "PullRequestTargetIncompleteError" });
       }),
     );
-
     it.effect("finds another project's checkout for a pull request named by host and path", () =>
       Effect.gen(function* () {
         const azure = {

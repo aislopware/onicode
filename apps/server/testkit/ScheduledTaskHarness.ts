@@ -9,7 +9,6 @@ import {
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as TextGenerationOperations from "@onicode/provider-core/server/textGenerationOperations";
-import * as SecretResolver from "@onicode/secret-provider-core/server/SecretResolver";
 import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -140,10 +139,6 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
     Layer.provide(layerConfig),
     Layer.provide(layerNode),
   );
-  const layerSecretResolver = SecretResolver.layer({
-    drivers: [],
-    secretProviders: Effect.succeed({}),
-  }).pipe(Layer.provide(layerNode));
 
   const layerIdentityResolver = Layer.succeed(
     RepositoryIdentityResolver.RepositoryIdentityResolver,
@@ -269,9 +264,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
         ).pipe(Layer.provide(layerBaseThreadManagement));
 
   const layerBaseSecretRequests = SecretRequests.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(layerSecretStore, layerThreadManagement, layerSecretResolver, layerNode),
-    ),
+    Layer.provide(Layer.mergeAll(layerSecretStore, layerThreadManagement, layerNode)),
   );
   const layerSecretRequests =
     options.decorateSecretRequests === undefined

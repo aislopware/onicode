@@ -20,7 +20,7 @@ import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, stat: vi.fn(actual.stat) };
+  return { ...actual, stat: vi.fn(actual.stat), realpath: vi.fn(actual.realpath) };
 });
 
 const testLayer = VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer));
@@ -684,11 +684,10 @@ it.effect("lists the links beside one whose target hangs, and asks it again late
       }) as typeof NodeFSP.stat);
       // The healthy link resolves with real I/O; the clock moves only after it answered.
       const linkResolved = yield* Deferred.make<void>();
-      const realpath = NodeFSP.realpath;
-      const realpathSpy = vi.spyOn(NodeFSP, "realpath").mockImplementation((async (
-        target: string,
-      ) => {
-        const resolved = await realpath(target);
+      const realpath = vi.mocked(NodeFSP.realpath);
+      const realRealpath = realpath.getMockImplementation()!;
+      realpath.mockImplementation((async (target: string) => {
+        const resolved = await realRealpath(target);
         if (target.endsWith(`${path.sep}link.ts`)) Deferred.doneUnsafe(linkResolved, Effect.void);
         return resolved;
       }) as typeof NodeFSP.realpath);
@@ -696,7 +695,7 @@ it.effect("lists the links beside one whose target hangs, and asks it again late
         Effect.sync(() => {
           for (const release of releases) release();
           stat.mockImplementation(realStat);
-          realpathSpy.mockRestore();
+          realpath.mockImplementation(realRealpath);
         }),
       );
       const { directorySearch } = fakeSymlinkFinder([]);

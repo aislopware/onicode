@@ -231,6 +231,17 @@ describe("resolvePathLinkTarget", () => {
   ])("resolves home paths against the Windows cwd %s", (cwd, expected) => {
     expect(resolvePathLinkTarget("~/notes.md:3", cwd)).toBe(expected);
   });
+
+  // regression: #56152 a home two levels under /home is not the folder below /home
+  it("expands home paths against the host's home folder when it is known", () => {
+    expect(
+      resolvePathLinkTarget(
+        "~/.claude/CLAUDE.md:4",
+        "/home/acme/alice/code/agent",
+        "/home/acme/alice",
+      ),
+    ).toBe("/home/acme/alice/.claude/CLAUDE.md:4");
+  });
 });
 
 describe("formatWorkspaceRelativePath", () => {

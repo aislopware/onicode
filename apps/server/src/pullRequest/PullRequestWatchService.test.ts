@@ -200,7 +200,12 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
 
   const prHarness = yield* makePullRequestServiceHarness({
     projects: [makeProject()],
-    onReadCacheInvalidate: () => Ref.update(reads, (calls) => [...calls, "invalidate"]),
+    onReadCacheInvalidate: (scope) =>
+      // PullRequestService.invalidateRefCache clears both the project-scoped ref and the
+      // cross-project repoRef alias for a single PR invalidation; record one entry per call.
+      scope.startsWith('["repoRef",')
+        ? Effect.void
+        : Ref.update(reads, (calls) => [...calls, "invalidate"]),
     providers: [
       fakePullRequestProvider("github", {
         getChangeRequestSummary: ({ number, repository }) =>
@@ -239,7 +244,9 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
         getChangeRequest: ({ number, repository }) =>
           Ref.update(reads, (calls) => [...calls, "detail"]).pipe(
             Effect.andThen(
-              options.detailFailure === undefined ? Effect.void : Effect.fail(options.detailFailure),
+              options.detailFailure === undefined
+                ? Effect.void
+                : Effect.fail(options.detailFailure),
             ),
             Effect.as({
               number,
@@ -348,8 +355,14 @@ describe("PullRequestWatchService", () => {
             false,
           ],
           // Only the detail sees GitLab's child pipelines, so an unconfirmed pass is no verdict.
-          [{ readChecksState: "passing", detailFailure: transientError("getChangeRequest") }, undefined],
-          [{ readChecksState: "failing", detailFailure: transientError("getChangeRequest") }, false],
+          [
+            { readChecksState: "passing", detailFailure: transientError("getChangeRequest") },
+            undefined,
+          ],
+          [
+            { readChecksState: "failing", detailFailure: transientError("getChangeRequest") },
+            false,
+          ],
           [{}, undefined],
           [{ readChecksState: null }, undefined],
           [{ readFailure: transientError("getChangeRequestSummary") }, undefined],

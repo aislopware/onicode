@@ -68,7 +68,6 @@ export function applyThreadStreamItem(
       : { ...state, projection };
   }
   if (item.kind === "synchronized" || item.sequence <= state.sequence) return state;
-  if (item.kind === "unknown-event") return { ...state, sequence: item.sequence };
   if (item.kind === "text-delta") {
     const projection = applyOrchestrationV2ThreadTextDelta(
       state.projection,
