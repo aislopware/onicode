@@ -10471,3 +10471,4 @@ d62c1a2db9	take	preserved \p{M}* in FILE_PATH_PATTERN alongside shell extensions
 b1e9be6f7c	take	kept mainAppLocationVersion++; omitted removed /connect and GUEST_PAGE_PATH from SHELL_LESS_PATHS
 73639bf150	take	clean port; verified useOlderSettledShelf React Compiler memo guard intact
 6746927518	take	resolved doc comment conflict preserving Onicode non-array undefined behavior
+7aee054b47	take	fix(server): a moved thread's copy no longer lists as active when its continuation is an older settled thread (#57695)
