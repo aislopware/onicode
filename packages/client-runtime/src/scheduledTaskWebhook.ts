@@ -2,6 +2,7 @@ import {
   MAX_WEBHOOK_FILTERS,
   ScheduledTaskWebhookFilter,
   type ScheduledTaskWebhookFilterOp,
+  type ScheduledTaskSchedule,
 } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -10,6 +11,38 @@ import type { M } from "gt-i18n";
 
 export const DEFAULT_WEBHOOK_PROMPT = "Handle this webhook:\n{{body}}";
 
+export interface WebhookDedupeDraft {
+  readonly replayKey: string;
+  readonly coalesceKey: string;
+  readonly coalesceWindowSeconds: string;
+  readonly savedReplayKey?: string;
+  readonly savedCoalesceKey?: string;
+  readonly savedCoalesceWindowSeconds?: string;
+}
+
+export function webhookDedupeDraft(
+  dedupe: Extract<ScheduledTaskSchedule, { type: "webhook" }>["dedupe"],
+): WebhookDedupeDraft {
+  const replayKey = dedupe?.replayKey ?? "";
+  const coalesceKey = dedupe?.coalesceKey ?? "";
+  const coalesceWindowSeconds = String(dedupe?.coalesceWindowSeconds ?? "");
+  return {
+    replayKey,
+    coalesceKey,
+    coalesceWindowSeconds,
+    savedReplayKey: replayKey,
+    savedCoalesceKey: coalesceKey,
+    savedCoalesceWindowSeconds: coalesceWindowSeconds,
+  };
+}
+
+export function webhookDedupeDraftChanged(draft: WebhookDedupeDraft): boolean {
+  return (
+    draft.replayKey !== (draft.savedReplayKey ?? "") ||
+    draft.coalesceKey !== (draft.savedCoalesceKey ?? "") ||
+    draft.coalesceWindowSeconds !== (draft.savedCoalesceWindowSeconds ?? "")
+  );
+}
 /**
  * One editable filter row. `in` takes a comma-separated list, which is
  * lossless because list values can't contain commas; `exists` ignores the value.

@@ -15,8 +15,11 @@ import type {
 import { DEFAULT_SERVER_SETTINGS } from "@onicode/contracts";
 import {
   parseWebhookFilterDrafts,
+  webhookDedupeDraft,
+  webhookDedupeDraftChanged,
   webhookFilterDrafts,
   webhookFilterDraftsChanged,
+  type WebhookDedupeDraft,
   type WebhookFilterDraft,
 } from "@onicode/client-runtime/scheduled-task-webhook";
 import {
@@ -52,7 +55,7 @@ export function scheduledTaskDefaultModel(
   });
 }
 
-export type ScheduleDraft = {
+export type ScheduleDraft = WebhookDedupeDraft & {
   readonly mode: "fixed_time" | "once" | "interval" | "webhook";
   readonly timeOfDay: string;
   /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
@@ -65,9 +68,6 @@ export type ScheduleDraft = {
   readonly signaturePrefix: string;
   /** Write-only: empty keeps the secret already stored on the server. */
   readonly signatureSecret: string;
-  readonly replayKey: string;
-  readonly coalesceKey: string;
-  readonly coalesceWindowSeconds: string;
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   /** The filter rows the form opened with. */
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
@@ -123,10 +123,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
               signatureEncoding: signature.encoding,
               signaturePrefix: signature.prefix,
             }),
-        replayKey: dedupe?.replayKey ?? "",
-        coalesceKey: dedupe?.coalesceKey ?? "",
-        coalesceWindowSeconds:
-          dedupe?.coalesceWindowSeconds === undefined ? "" : String(dedupe.coalesceWindowSeconds),
+        ...webhookDedupeDraft(dedupe),
         filters: drafts,
         savedFilters: drafts,
       };
@@ -177,11 +174,15 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
             ...(secret ? { secret } : {}),
           }
         : null,
-      dedupe: {
-        ...(replayKey ? { replayKey } : {}),
-        ...(coalesceKey ? { coalesceKey } : {}),
-        ...(coalesceWindowSeconds === undefined ? {} : { coalesceWindowSeconds }),
-      },
+      ...(webhookDedupeDraftChanged(draft)
+        ? {
+            dedupe: {
+              ...(replayKey ? { replayKey } : {}),
+              ...(coalesceKey ? { coalesceKey } : {}),
+              ...(coalesceWindowSeconds === undefined ? {} : { coalesceWindowSeconds }),
+            },
+          }
+        : {}),
       // Only edited filters are sent; the server keeps the stored ones otherwise.
       ...(webhookFilterDraftsChanged(draft.savedFilters, draft.filters)
         ? { filters: parsedFilters.filters }
