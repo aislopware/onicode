@@ -10077,3 +10077,4 @@ c0508c8fc3	take	preserve combining-mark apostrophe lookbehind alongside ShellChe
 c334674bf9	take	perf(web): collect diff tree directories only once (#57027)
 03ae445bfc	take	fix(mobile): inline code dotfiles and line-referenced build files open as file links (#56989) (omitted removed: apps/mobile-nitro/src/features/markdown/markdownDocument.test.ts, apps/mobile-nitro/src/features/markdown/markdownDocument.ts)
 0646e5f6a6	take	replace JSZip with TestArchive in FilePreviewPanel.test.ts
+0450e177ef	take	perf(client-runtime): avoid copying changed lines for diff review ordering (#57028)
