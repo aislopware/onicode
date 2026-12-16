@@ -10419,3 +10419,4 @@ d67b622b45	take	fix(server): count a thread once when two links match the same p
 37aca389e4	skip	removed mobile-nitro; classic RN queued-run-edit.ts already isolates drafts via queuedEditDraftKey
 2bb84e9ca4	take	kept windows parameter in tokenizeShellCommand and true/false guard alongside hasCommandSubstitution
 87fb78b5da	skip	removed mobile-nitro + nitro-ui-navigation patch only
+b4eb3c4436	take	fix(shared): preview .bun-version, .deno-version and rust-toolchain as text (#57557)
