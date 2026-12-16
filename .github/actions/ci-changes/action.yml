@@ -52,7 +52,8 @@ runs:
           base=$BEFORE_SHA
           git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$base" \
             || fail_open "Could not fetch ${base}."
-          # main keeps a full run as the backstop for anything the gate misses.
+          # main always keeps a full run as the backstop for anything the gate misses
+          # and for merge bursts where a newer push replaces an older queued push.
           mode=(--full)
         fi
 

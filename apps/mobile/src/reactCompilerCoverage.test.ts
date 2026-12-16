@@ -1,15 +1,20 @@
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { describe, expect, it } from "vite-plus/test";
+import * as NodeWorkerThreads from "node:worker_threads";
+import { afterAll, describe, expect, it } from "vite-plus/test";
+
+import {
+  createMobileCompiler,
+  MOBILE_REACT_COMPILER_WORKER_KIND,
+  type CompiledFileReport,
+  type WorkerMessage,
+  type WorkerPayload,
+} from "../test/reactCompilerCoverage.test-support.mts";
 
 const mobileRoot = NodePath.resolve(__dirname, "..");
 const requireFromMobile = NodeModule.createRequire(NodePath.join(mobileRoot, "package.json"));
-const babel: {
-  transformFileSync: (file: string, options: Record<string, unknown>) => unknown;
-} = requireFromMobile("@babel/core");
-const metroConfig: Promise<{ transformer: { babelTransformerPath: string } }> =
-  requireFromMobile("./metro.config.js");
 
 // Remove bailout entries and manual memoization when compilation starts; this check rejects stale entries.
 const KNOWN_BAILOUTS: Record<string, string> = {
@@ -22,119 +27,20 @@ const KNOWN_BAILOUTS: Record<string, string> = {
   "src/native/OniComposerEditor.native.tsx": "ref read during render",
 };
 
-// Use Metro's iOS release flags; experiments.reactCompiler enables supportsReactCompiler.
-const metroCaller = {
-  name: "metro",
-  bundler: "metro",
-  platform: "ios",
-  isDev: false,
-  isServer: false,
-  isNodeModule: false,
-  supportsStaticESM: true,
-  supportsReactCompiler: true,
-};
-
 const sourceFiles = NodeFS.readdirSync(NodePath.join(mobileRoot, "src"), { recursive: true })
   .map(String)
   .filter((file) => /\.tsx?$/.test(file) && !/\.(test\.tsx?|d\.ts)$/.test(file))
   .map((file) => `src/${file.split(NodePath.sep).join("/")}`)
   .sort();
 
-type CompilerLoc = { readonly start?: { readonly line?: number } } | null;
-
-interface CompilerEvent {
-  readonly kind: string;
-  readonly detail?: {
-    readonly options?: {
-      readonly category?: string;
-      readonly reason?: string;
-      readonly loc?: CompilerLoc;
-      readonly details?: readonly { readonly loc?: CompilerLoc }[];
-    };
-  };
-}
-
-// babel.config.js is the file Metro loads; the logger rides on the preset's
-// own react-compiler option so the plugin runs with Metro's exact settings.
-function compileLikeMetro(file: string, events: CompilerEvent[], output: Record<string, unknown>) {
-  const babelConfig = requireFromMobile("./babel.config.js")({ cache: () => {} });
-  const presets = babelConfig.presets.map(([name, options]: [string, object]) =>
-    name === "babel-preset-expo"
-      ? [
-          requireFromMobile.resolve(name),
-          {
-            ...options,
-            "react-compiler": {
-              logger: { logEvent: (_: string, event: CompilerEvent) => events.push(event) },
-            },
-          },
-        ]
-      : [name, options],
-  );
-  return babel.transformFileSync(NodePath.join(mobileRoot, file), {
-    babelrc: false,
-    configFile: false,
-    cwd: mobileRoot,
-    plugins: babelConfig.plugins,
-    presets,
-    caller: metroCaller,
-    code: false,
-    ...output,
-  });
-}
-
-function compilerBailouts(file: string): string[] {
-  const events: CompilerEvent[] = [];
-  compileLikeMetro(file, events, {});
-  return events
-    .filter((event) => event.kind === "CompileError" || event.kind === "CompileSkip")
-    .map(
-      (event) =>
-        `line ${(event.detail?.options?.loc ?? event.detail?.options?.details?.[0]?.loc)?.start?.line ?? "?"}: ${event.detail?.options?.category ?? event.kind} ${event.detail?.options?.reason ?? ""}`,
-    );
-}
-
-interface AstNode {
-  readonly type: string;
-  readonly loc?: CompilerLoc;
-  readonly [key: string]: unknown;
-}
-
-const isAstNode = (value: unknown): value is AstNode =>
-  typeof value === "object" && value !== null && "type" in value && typeof value.type === "string";
-
-function walkAst(
-  value: unknown,
-  visit: (node: AstNode, ancestors: readonly AstNode[]) => void,
-  ancestors: readonly AstNode[] = [],
-) {
-  if (typeof value !== "object" || value === null) return;
-  const node = isAstNode(value) ? value : null;
-  if (node) visit(node, ancestors);
-  const childAncestors = node ? [...ancestors, node] : ancestors;
-  for (const child of Object.values(value)) walkAst(child, visit, childAncestors);
-}
-
-// For each call to `callee`, whether it runs only on the cache-miss branch of
-// an `if ($[n] !== dep)` block rather than on every render.
-function compilerCachedCalls(file: string, callee: string): boolean[] {
-  const result = compileLikeMetro(file, [], { ast: true });
-  const cached: boolean[] = [];
-  if (typeof result !== "object" || result === null || !("ast" in result)) return cached;
-  walkAst(result.ast, (node, ancestors) => {
-    if (node.type !== "CallExpression" || !isAstNode(node.callee)) return;
-    if (node.callee.type !== "Identifier" || node.callee.name !== callee) return;
-    cached.push(
-      ancestors.some(
-        (ancestor, index) =>
-          ancestor.type === "IfStatement" &&
-          ancestors[index + 1] === ancestor.consequent &&
-          JSON.stringify(ancestor.test).includes('"name":"$"'),
-      ),
-    );
-  });
-  return cached;
-}
+const CACHED_CALL_TARGETS: Record<string, ReadonlyArray<string>> = {
+  "src/features/threads/ThreadFeed.tsx": ["deriveThreadFeedPresentation"],
+  "src/features/threads/new-task-flow-provider.tsx": [
+    "buildModelOptions",
+    "repositoryGroupingKeyOf",
+  ],
+  "src/features/layout/AdaptiveWorkspaceLayout.tsx": ["registerWorkspaceInspector"],
+};
 
 // What each of these builds on every render, outside the compiler's cache. They render on each
 // update of a working thread or once per list row, so a new handler or element here re-renders
@@ -152,97 +58,142 @@ const RENDER_ALLOCATION_BUDGETS: Record<string, number> = {
   "src/features/threads/thread-list-items.tsx#ThreadListPendingRow": 10,
 };
 
-const isFunctionNode = (node: AstNode) =>
-  node.type === "ArrowFunctionExpression" ||
-  node.type === "FunctionExpression" ||
-  node.type === "FunctionDeclaration";
+const ALLOCATION_FILES = [
+  ...new Set(Object.keys(RENDER_ALLOCATION_BUDGETS).map((target) => target.split("#")[0]!)),
+];
+const ALLOCATION_FILE_SET = new Set(ALLOCATION_FILES);
 
-const identifierName = (value: unknown) =>
-  isAstNode(value) && value.type === "Identifier" && typeof value.name === "string"
-    ? value.name
-    : null;
-
-const readsCompilerCache = (value: unknown) => JSON.stringify(value).includes('"name":"$"');
-
-function allocationKind(node: AstNode) {
-  if (isFunctionNode(node)) return "function";
-  if (node.type === "ObjectExpression") return "object";
-  if (node.type === "ArrayExpression") return "array";
-  if (node.type === "NewExpression") return "new";
-  const callee = node.type === "CallExpression" ? identifierName(node.callee) : null;
-  return callee === "_jsx" || callee === "_jsxs" ? "element" : null;
+interface PendingReport {
+  readonly promise: Promise<CompiledFileReport>;
+  readonly resolve: (report: CompiledFileReport) => void;
+  readonly reject: (error: unknown) => void;
+  settled: boolean;
 }
 
-function isHookCall(node: AstNode) {
-  if (node.type !== "CallExpression" || !isAstNode(node.callee)) return false;
-  const callee = node.callee.type === "MemberExpression" ? node.callee.property : node.callee;
-  return /^use[A-Z]/.test(identifierName(callee) ?? "");
-}
+const reportsByFile = new Map<string, CompiledFileReport>();
+const pendingByFile = new Map<string, PendingReport>();
+const activeWorkers: NodeWorkerThreads.Worker[] = [];
+let poolStarted = false;
+let fallbackCompiler: ReturnType<typeof createMobileCompiler> | undefined;
 
-// `$[n] !== props` in a guard: the block is rebuilt whenever the parent renders.
-function wholePropsGuards(test: unknown, props: string): number {
-  if (!isAstNode(test)) return 0;
-  if (test.type === "LogicalExpression") {
-    return wholePropsGuards(test.left, props) + wholePropsGuards(test.right, props);
-  }
-  return test.type === "BinaryExpression" && identifierName(test.right) === props ? 1 : 0;
-}
-
-// The values a compiled function builds on every render, as `line:kind`. Hook arguments and
-// branches the compiler did not write are left out: effects and conditional work are not memo loss.
-function renderAllocations(fn: AstNode, name: string): string[] {
-  const found: string[] = [];
-  const params = Array.isArray(fn.params) ? fn.params : [];
-  const props = /^[A-Z]/.test(name) ? identifierName(params[0]) : null;
-  const visit = (value: unknown) => {
-    if (typeof value !== "object" || value === null) return;
-    if (!isAstNode(value)) {
-      for (const child of Object.values(value)) visit(child);
-      return;
-    }
-    if (value.type === "IfStatement") {
-      if (!readsCompilerCache(value.test)) return visit(value.test);
-      const guards = props === null ? 0 : wholePropsGuards(value.test, props);
-      for (let guard = 0; guard < guards; guard++) found.push("whole-props");
-      return visit(value.alternate);
-    }
-    const kind = allocationKind(value);
-    if (kind) found.push(`${value.loc?.start?.line ?? "?"}:${kind}`);
-    if (isFunctionNode(value)) return;
-    if (isHookCall(value)) return visit(value.callee);
-    for (const [key, child] of Object.entries(value)) if (key !== "loc") visit(child);
-  };
-  visit(fn.body);
-  return found;
-}
-
-function compiledFunctionAllocations(file: string): Map<string, string[]> {
-  const result = compileLikeMetro(file, [], { ast: true });
-  const allocations = new Map<string, string[]>();
-  if (typeof result !== "object" || result === null || !("ast" in result)) return allocations;
-  walkAst(result.ast, (node, ancestors) => {
-    if (!isFunctionNode(node) || !isAstNode(node.body) || !Array.isArray(node.body.body)) return;
-    if (!/"name":"_c"/.test(JSON.stringify(node.body.body[0]?.declarations?.[0]?.init?.callee))) {
-      return;
-    }
-    const declarator = ancestors.findLast((ancestor) => ancestor.type === "VariableDeclarator");
-    const name = identifierName(node.id) ?? identifierName(declarator?.id);
-    if (name !== null) allocations.set(name, renderAllocations(node, name));
+function getOrCreatePending(file: string): PendingReport {
+  const existing = pendingByFile.get(file);
+  if (existing) return existing;
+  let resolve!: (report: CompiledFileReport) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<CompiledFileReport>((res, rej) => {
+    resolve = res;
+    reject = rej;
   });
-  return allocations;
+  // Avoid unhandled rejection warnings if a worker fails before a file's test awaits its promise.
+  promise.catch(() => {});
+  const entry: PendingReport = { promise, resolve, reject, settled: false };
+  pendingByFile.set(file, entry);
+  return entry;
 }
 
-const allocationsByFile = new Map<string, Map<string, string[]>>();
+function startWorkerPool(): void {
+  if (poolStarted) return;
+  poolStarted = true;
 
-function functionAllocations(target: string) {
-  const [file = "", name = ""] = target.split("#");
-  const allocations = allocationsByFile.get(file) ?? compiledFunctionAllocations(file);
-  allocationsByFile.set(file, allocations);
-  return allocations.get(name);
+  // Cap nested worker threads under CI so sibling Vitest workers on 4-vCPU runners are not starved.
+  const maxWorkers = process.env.CI ? 2 : 4;
+  const workerCount = Math.max(
+    1,
+    Math.min(NodeOS.availableParallelism(), maxWorkers, sourceFiles.length),
+  );
+  if (workerCount <= 1) return;
+
+  // Strided assignment matches alphabetical test order so each `it(...)` receives its report
+  // immediately as workers stream results back, avoiding any monolithic beforeAll hook timeout.
+  const buckets: string[][] = Array.from({ length: workerCount }, () => []);
+  for (let index = 0; index < sourceFiles.length; index++) {
+    buckets[index % workerCount]!.push(sourceFiles[index]!);
+  }
+
+  const workerUrl = new URL("../test/reactCompilerCoverage.test-support.mts", import.meta.url);
+  for (const files of buckets) {
+    if (files.length === 0) continue;
+    for (const file of files) getOrCreatePending(file);
+    const payload: WorkerPayload = {
+      kind: MOBILE_REACT_COMPILER_WORKER_KIND,
+      mobileRoot,
+      files,
+      cachedCallTargets: CACHED_CALL_TARGETS,
+      allocationFiles: ALLOCATION_FILES,
+    };
+    const worker = new NodeWorkerThreads.Worker(workerUrl, { workerData: payload });
+    activeWorkers.push(worker);
+    let done = false;
+
+    const failRemaining = (error: unknown) => {
+      for (const file of files) {
+        const pending = pendingByFile.get(file);
+        if (pending && !pending.settled) {
+          pending.settled = true;
+          pending.reject(error);
+        }
+      }
+    };
+
+    worker.on("message", (message: WorkerMessage) => {
+      if (message.type === "report") {
+        const { report } = message;
+        reportsByFile.set(report.file, report);
+        const pending = getOrCreatePending(report.file);
+        if (!pending.settled) {
+          pending.settled = true;
+          pending.resolve(report);
+        }
+      } else if (message.type === "error") {
+        const pending = getOrCreatePending(message.file);
+        if (!pending.settled) {
+          pending.settled = true;
+          const error = new Error(
+            `Failed to compile ${message.file} in React Compiler worker: ${message.message}`,
+          );
+          if (message.stack) error.stack = message.stack;
+          pending.reject(error);
+        }
+      } else if (message.type === "done") {
+        done = true;
+      }
+    });
+    worker.once("error", (error) => {
+      failRemaining(error);
+    });
+    worker.once("exit", (code) => {
+      if (!done) {
+        failRemaining(new Error(`React Compiler worker exited with code ${code}`));
+      }
+    });
+  }
+}
+
+async function reportFor(file: string): Promise<CompiledFileReport> {
+  const cached = reportsByFile.get(file);
+  if (cached) return cached;
+  startWorkerPool();
+  const pending = pendingByFile.get(file);
+  if (pending) return pending.promise;
+  fallbackCompiler ??= createMobileCompiler(mobileRoot);
+  const report = fallbackCompiler(file, {
+    cachedCallCallees: CACHED_CALL_TARGETS[file],
+    collectAllocations: ALLOCATION_FILE_SET.has(file),
+  });
+  reportsByFile.set(file, report);
+  return report;
 }
 
 describe("React Compiler coverage", () => {
+  afterAll(async () => {
+    await Promise.allSettled(activeWorkers.map((worker) => worker.terminate()));
+    activeWorkers.length = 0;
+  });
+
   it("Metro's transformer applies the compiler", async () => {
+    const metroConfig: Promise<{ transformer: { babelTransformerPath: string } }> =
+      requireFromMobile("./metro.config.js");
     const { transformer } = await metroConfig;
     const metroTransformer = requireFromMobile(transformer.babelTransformerPath);
     const filename = NodePath.join(
@@ -271,8 +222,8 @@ describe("React Compiler coverage", () => {
     expect(transformed("false")).not.toContain("react/compiler-runtime");
   });
 
-  it.each(sourceFiles)("compiles %s", (file) => {
-    const bailouts = compilerBailouts(file);
+  it.each(sourceFiles)("compiles %s", async (file) => {
+    const bailouts = (await reportFor(file)).bailouts;
     if (file in KNOWN_BAILOUTS) {
       expect(bailouts, `${file} compiles now; remove it from KNOWN_BAILOUTS`).not.toEqual([]);
     } else {
@@ -282,34 +233,34 @@ describe("React Compiler coverage", () => {
 
   // The compiler once silently dropped this cache, so every
   // ThreadFeed render rebuilt the feed and handed LegendList a new data array.
-  it("caches the thread feed derivation", () => {
+  it("caches the thread feed derivation", async () => {
     expect(
-      compilerCachedCalls("src/features/threads/ThreadFeed.tsx", "deriveThreadFeedPresentation"),
+      (await reportFor("src/features/threads/ThreadFeed.tsx")).cachedCalls
+        ?.deriveThreadFeedPresentation,
     ).toEqual([true]);
   });
 
   // The compiler once silently dropped these caches, so the new-task context
   // value changed on every provider render and re-rendered every consumer.
-  it("caches the new-task model options and host environments", () => {
-    const file = "src/features/threads/new-task-flow-provider.tsx";
-    expect(compilerCachedCalls(file, "buildModelOptions")).toEqual([true]);
-    expect(compilerCachedCalls(file, "repositoryGroupingKeyOf")).toEqual([true, true]);
+  it("caches the new-task model options and host environments", async () => {
+    const report = await reportFor("src/features/threads/new-task-flow-provider.tsx");
+    expect(report.cachedCalls?.buildModelOptions).toEqual([true]);
+    expect(report.cachedCalls?.repositoryGroupingKeyOf).toEqual([true, true]);
   });
 
   // An uncached registration would re-register the workspace inspector on every render.
-  it("registers the workspace inspector only when its renderer changes", () => {
+  it("registers the workspace inspector only when its renderer changes", async () => {
     expect(
-      compilerCachedCalls(
-        "src/features/layout/AdaptiveWorkspaceLayout.tsx",
-        "registerWorkspaceInspector",
-      ),
+      (await reportFor("src/features/layout/AdaptiveWorkspaceLayout.tsx")).cachedCalls
+        ?.registerWorkspaceInspector,
     ).toEqual([true]);
   });
 
   it.each(Object.entries(RENDER_ALLOCATION_BUDGETS))(
     "%s builds %i values on every render",
-    (target, budget) => {
-      const allocations = functionAllocations(target);
+    async (target, budget) => {
+      const [file = "", name = ""] = target.split("#");
+      const allocations = (await reportFor(file)).allocations?.[name];
       expect(allocations, `${target} is not a compiled function`).toBeDefined();
       expect(allocations, `built on every render: ${allocations?.join(" ")}`).toHaveLength(budget);
     },

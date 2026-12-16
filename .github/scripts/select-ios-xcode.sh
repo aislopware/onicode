@@ -1,17 +1,62 @@
 #!/usr/bin/env bash
-# Selects the newest non-beta installed Xcode providing iOS SDK >= 27.1 with iPhone Duo UIKit APIs
-# (UIHingeInteraction, UIVerticalBarEdge, UIViewReservedRegion). Fails fast when no qualifying
-# Xcode is installed so CI and TestFlight never silently build without iPhone Duo layout support.
-# Runs on macOS bash 3.2.
+# Selects the newest non-beta installed Xcode 27.1+ bundle:
+#   --platform ios   (default): requires iOS SDK >= 27.1 with iPhone Duo UIKit APIs
+#                               (UIHingeInteraction, UIVerticalBarEdge, UIViewReservedRegion).
+#   --platform macos          : requires Xcode >= 27.1 and macOS SDK >= 27.0, preferring the
+#                               highest installed SDK and Xcode version (e.g. 27.3 when available).
+# Fails fast when no qualifying Xcode is installed so CI and releases never silently fall back to
+# an older default Xcode symlink. Runs on macOS bash 3.2.
 set -euo pipefail
 
-MIN_MAJOR=27
-MIN_MINOR=1
+PLATFORM="ios"
+while (( $# > 0 )); do
+  case "$1" in
+    --platform)
+      if (( $# < 2 )); then
+        echo "Missing value for --platform. Expected ios or macos." >&2
+        exit 2
+      fi
+      shift
+      PLATFORM="$1"
+      ;;
+    --platform=*)
+      PLATFORM="${1#--platform=}"
+      ;;
+    *)
+      echo "Usage: select-ios-xcode.sh [--platform ios|macos]" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+case "$PLATFORM" in
+  ios)
+    SDK_KIND="iphoneos"
+    MIN_XCODE_MAJOR=27
+    MIN_XCODE_MINOR=1
+    MIN_SDK_MAJOR=27
+    MIN_SDK_MINOR=1
+    ;;
+  macos)
+    SDK_KIND="macosx"
+    MIN_XCODE_MAJOR=27
+    MIN_XCODE_MINOR=1
+    MIN_SDK_MAJOR=27
+    MIN_SDK_MINOR=0
+    ;;
+  *)
+    echo "Unsupported --platform '$PLATFORM' (expected ios or macos)" >&2
+    exit 2
+    ;;
+esac
 
 version_at_least() {
   local version="$1" min_major="$2" min_minor="$3"
   local major minor
   IFS='.' read -r major minor _ <<< "$version"
+  major="${major%%[!0-9]*}"
+  minor="${minor%%[!0-9]*}"
   major="${major:-0}"
   minor="${minor:-0}"
   [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 1
@@ -90,12 +135,12 @@ if (( ${#candidates[@]} > 0 )); then
     esac
     seen_paths="${seen_paths}|$resolved|"
 
-    sdk_ver="$(DEVELOPER_DIR="$resolved" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || true)"
+    sdk_ver="$(DEVELOPER_DIR="$resolved" xcrun --sdk "$SDK_KIND" --show-sdk-version 2>/dev/null || true)"
     [[ -n "$sdk_ver" ]] || continue
-    if ! version_at_least "$sdk_ver" "$MIN_MAJOR" "$MIN_MINOR"; then
+    if ! version_at_least "$sdk_ver" "$MIN_SDK_MAJOR" "$MIN_SDK_MINOR"; then
       continue
     fi
-    if ! has_duo_uikit_apis "$resolved"; then
+    if [[ "$PLATFORM" == "ios" ]] && ! has_duo_uikit_apis "$resolved"; then
       continue
     fi
     ver_info="$(xcode_version_info "$resolved")"
@@ -104,6 +149,9 @@ if (( ${#candidates[@]} > 0 )); then
     fi
     xcode_num="$(printf '%s\n' "$ver_info" | awk 'NR == 1 { print $2 }')"
     xcode_num="${xcode_num:-0}"
+    if ! version_at_least "$xcode_num" "$MIN_XCODE_MAJOR" "$MIN_XCODE_MINOR"; then
+      continue
+    fi
     xcode_desc="$(printf '%s\n' "$ver_info" | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
 
     should_select=0
@@ -133,7 +181,11 @@ fi
 if [[ -z "$best_dev" ]]; then
   echo "Installed Xcode bundles:" >&2
   ls -ld /Applications/Xcode*.app >&2 || true
-  echo "::error::iPhone Duo layout support requires a non-beta Xcode ${MIN_MAJOR}.${MIN_MINOR}+ (iOS ${MIN_MAJOR}.${MIN_MINOR}+ SDK with UIHingeInteraction/UIVerticalBarEdge/UIViewReservedRegion). Use hosted runner xcode-27 or refresh self-hosted onicode-mac-base from macos-golden-gate-xcode:27.2." >&2
+  if [[ "$PLATFORM" == "ios" ]]; then
+    echo "::error::iPhone Duo layout support requires a non-beta Xcode ${MIN_XCODE_MAJOR}.${MIN_XCODE_MINOR}+ (iOS ${MIN_SDK_MAJOR}.${MIN_SDK_MINOR}+ SDK with UIHingeInteraction/UIVerticalBarEdge/UIViewReservedRegion). Use hosted runner xcode-27 or refresh self-hosted onicode-mac-base from macos-golden-gate-xcode:27.3." >&2
+  else
+    echo "::error::macOS desktop builds require a non-beta Xcode ${MIN_XCODE_MAJOR}.${MIN_XCODE_MINOR}+ (macOS ${MIN_SDK_MAJOR}.${MIN_SDK_MINOR}+ SDK). Use hosted runner xcode-27 or refresh self-hosted onicode-mac-base from macos-golden-gate-xcode:27.3." >&2
+  fi
   exit 1
 fi
 
@@ -156,4 +208,8 @@ if [[ -n "${GITHUB_ENV:-}" ]]; then
   echo "DEVELOPER_DIR=$best_dev" >> "$GITHUB_ENV"
 fi
 
-echo "Selected iOS Xcode: $best_dev (${best_xcode_desc:-Xcode}, iOS SDK $best_sdk)"
+if [[ "$PLATFORM" == "ios" ]]; then
+  echo "Selected iOS Xcode: $best_dev (${best_xcode_desc:-Xcode}, iOS SDK $best_sdk)"
+else
+  echo "Selected macOS Xcode: $best_dev (${best_xcode_desc:-Xcode}, macOS SDK $best_sdk)"
+fi

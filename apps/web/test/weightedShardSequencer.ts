@@ -6,9 +6,10 @@ import { BaseSequencer, type TestSpecification } from "vite-plus/test/node";
 
 import shardWeights from "./shardWeights.json" with { type: "json" };
 
-// Browser files have noticeably higher import/render overhead than Node unit files.
+// Browser files have noticeably higher import/render overhead than Node unit files;
+// unrecorded unit files still pay Vitest worker import/setup overhead (~0.7s on CI).
 const UNRECORDED_BROWSER_SECONDS = 2.0;
-const UNRECORDED_UNIT_SECONDS = 0.2;
+const UNRECORDED_UNIT_SECONDS = 0.7;
 
 const recordedSeconds: Readonly<Record<string, number>> = shardWeights;
 

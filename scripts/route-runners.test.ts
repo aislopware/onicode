@@ -225,7 +225,18 @@ describe("route-runners", () => {
     ).toEqual(expected);
   });
 
-  it("routes iOS jobs to xcode-27 when self-hosted Mac is unavailable and to MAC when fresh", () => {
+  it("routes macOS and iOS jobs to xcode-27 when self-hosted Mac is unavailable and to MAC when fresh", () => {
+    expect(MAC_HOSTED).toBe("xcode-27");
+    expect(
+      macRunsOn({
+        repository,
+        ref: "refs/heads/main",
+        eventName: "workflow_dispatch",
+        heartbeat: undefined,
+        now: 1000,
+        hosted: MAC_HOSTED,
+      }),
+    ).toBe("xcode-27");
     expect(
       macRunsOn({
         repository,

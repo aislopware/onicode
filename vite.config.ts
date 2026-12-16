@@ -586,7 +586,7 @@ export default defineConfig({
         rules: { "effecttsgo/effect-fn-opportunity": "off" },
       },
       {
-        files: ["**/*.test.{ts,tsx}"],
+        files: ["**/*.{test,testkit}.{ts,tsx}"],
         rules: { "effecttsgo/global-json-in-effect": "off" },
       },
       {
@@ -612,7 +612,7 @@ export default defineConfig({
           "apps/mobile/e2e.config.ts",
           "apps/mobile/e2e/*.ts",
           "apps/mobile/**/*.test.{ts,tsx}",
-          "apps/mobile/**/*.test-support.ts",
+          "apps/mobile/**/*.test-support.{ts,mts}",
         ],
         rules: { "effecttsgo/node-builtin-import": "off" },
       },

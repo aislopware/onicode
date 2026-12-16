@@ -3,6 +3,8 @@ import * as NodeURL from "node:url";
 import { defineConfig, normalizePath } from "vite-plus";
 import "vite-plus/test/config";
 
+import { MobileWeightedShardSequencer } from "./test/weightedShardSequencer.ts";
+
 const reactTests = [
   "src/features/browser/LocalPreviewRouteScreen.test.tsx",
   "src/features/settings/ReadAloudSection.test.tsx",
@@ -92,6 +94,9 @@ export default defineConfig({
   test: {
     hookTimeout: 60_000,
     testTimeout: 60_000,
+    sequence: {
+      sequencer: MobileWeightedShardSequencer,
+    },
     // This package imports its own files without extensions, which Node refuses to resolve.
     server: { deps: { inline: ["@material/material-color-utilities"] } },
     projects: [
