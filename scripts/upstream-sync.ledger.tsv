@@ -10339,3 +10339,4 @@ b496a986d6	take	fix(web): a video playing in a popped-out thread pauses Read Alo
 d6088dcbcc	take	perf(web): ChatView no longer re-renders on unrelated parent or host thread shell updates (#57330)
 2ce6647a62	take	adapted OpenCode2 mediaJobs + docs Compaction section
 d07f940dcc	take	TestArchive (fflate)
+dbb52db1be	take	adapted ClaudeExecutable.test.ts FileSystem + shell.test.ts
