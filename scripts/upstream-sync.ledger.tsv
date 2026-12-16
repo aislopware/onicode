@@ -10489,3 +10489,4 @@ e438c03ebb	take	bumped USAGE_SCAN_CACHE_VERSION=21 & Grok legacy threshold (<21)
 0658c69524	take	perf(web): indent selected flat bullet lists in one pass (#57698)
 919e079822	take	fix(web): screen readers hear the project search result count (#57737)
 3bc521d7ac	take	perf(server): reuse unchanged checkpoint trees before prompt dispatch (#56293)
+5dff50251c	take	preserved Onicode combining-mark guard before curly apostrophe in FILE_PATH_PATTERN
