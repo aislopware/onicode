@@ -10351,3 +10351,4 @@ c69157bd5d	take	fix(server): keep PR watches waiting when a push still shows the
 ca9acf868e	take	fix(github): stack rebase no longer fails on signed-commit git configs or calls it a conflict (#57402)
 9da412e92e	take	adapted lazy provider adapters: omitted 4 removed test files, preserved Antigravity (#1012/#1173/PLUGIN_MCP_RELEASE/plugins/hardened session files) + Claude (#968/managed/CodeMode/ProcessLauncher/usage_limit) + ProviderRegistry poolHealthTracker + ws.ts + OpenCode2 mediaJobs
 55980859a3	take	fix(web): shorten the auto-merge button and wrap long PR titles (#57405)
+48902ba846	take	omitted removed mobile-nitro/src/state/threadRequests.ts
