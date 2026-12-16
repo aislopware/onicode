@@ -258,7 +258,12 @@ export const exportProfileBackup = Effect.fn("ProfileSync.exportProfileBackup")(
         entry.ns !== "credential" &&
         entry.ns !== "member-digest" &&
         !(entry.ns === "instructions" && entry.key.startsWith("machine/")) &&
-        !(hasPerPoolEntries && entry.ns === "settings" && entry.key === "providerPools") &&
+        !(
+          hasPerPoolEntries &&
+          entry.ns === "settings" &&
+          entry.key === "providerPools" &&
+          entry.schemaVer === 1
+        ) &&
         activeEntryIds.has(entry.entryId),
     )
     .sort((left, right) => compareLex(left.ns, right.ns) || compareLex(left.key, right.key));
@@ -271,6 +276,7 @@ export const exportProfileBackup = Effect.fn("ProfileSync.exportProfileBackup")(
         entry.ns === "settings" &&
         entry.key === "providerPools" &&
         entry.deleted === 0 &&
+        entry.schemaVer === 1 &&
         activeEntryIds.has(entry.entryId),
     );
     if (legacyPoolsWinner?.value != null) {

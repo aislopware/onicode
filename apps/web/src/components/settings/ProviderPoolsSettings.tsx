@@ -484,6 +484,7 @@ export function ProviderPoolsSettings(props: {
   const handleReauthInstance = async (instanceId: ProviderInstanceId) => {
     if (reauthingInstanceId !== null || props.readOnly) return;
     setReauthingInstanceId(instanceId);
+    props.onSelectInstance(instanceId);
     const result = await startAuthCommand({
       environmentId: props.environmentId,
       input: {

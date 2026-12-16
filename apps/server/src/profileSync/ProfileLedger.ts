@@ -4317,7 +4317,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             const legacyPoolsRow = rawLiveRows.find(
               (live) => live.ns === "settings" && live.key === "providerPools",
             );
-            if (legacyPoolsRow?.value != null) {
+            if (legacyPoolsRow?.value != null && legacyPoolsRow.schemaVer === 1) {
               try {
                 const decoded = JSON.parse(new TextDecoder().decode(legacyPoolsRow.value));
                 if (typeof decoded === "object" && decoded !== null && !Array.isArray(decoded)) {
@@ -4342,7 +4342,12 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
           }
           // Never carry unapproved Class B entries into a clean epoch under the starter's key.
           const liveRows = rawLiveRows.filter((live) => {
-            if (hasPerPoolEntries && live.ns === "settings" && live.key === "providerPools") {
+            if (
+              hasPerPoolEntries &&
+              live.ns === "settings" &&
+              live.key === "providerPools" &&
+              live.schemaVer === 1
+            ) {
               return false;
             }
             if (!CLASS_B_REAUTHOR_GUARD_NAMESPACES.has(live.ns)) return true;

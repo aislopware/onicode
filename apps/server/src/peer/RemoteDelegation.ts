@@ -437,7 +437,16 @@ const make = Effect.gen(function* () {
           }
           instanceId = chosenMember.providerInstanceId;
           if (target.model === undefined) {
-            poolDefaultModel = providerById.get(instanceId)?.models[0]?.id;
+            const chosenProvider = providerById.get(instanceId);
+            const remoteSupportsInherited =
+              instanceId === inherited.instanceId &&
+              (chosenProvider === undefined ||
+                chosenProvider.models.length === 0 ||
+                (chosenProvider.omittedModels ?? 0) > 0 ||
+                chosenProvider.models.some((m) => m.id === inherited.model));
+            poolDefaultModel = remoteSupportsInherited
+              ? inherited.model
+              : chosenProvider?.models[0]?.id;
           }
         } else {
           instanceId =
@@ -453,8 +462,8 @@ const make = Effect.gen(function* () {
         }
         const model =
           target.model ??
-          (instanceId === inherited.instanceId ? inherited.model : undefined) ??
-          poolDefaultModel;
+          poolDefaultModel ??
+          (instanceId === inherited.instanceId ? inherited.model : undefined);
         if (model === undefined) {
           return yield* new OrchestratorMcpFailure({
             code: "target_required",

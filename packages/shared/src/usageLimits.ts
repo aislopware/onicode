@@ -962,10 +962,10 @@ export function overlayPoolHealthOnUsageLimits(
   if (closedQuotaMarks.length === 0) return limits;
   let changed = false;
   const windows = limits.windows.map((window) => {
-    const matching = closedQuotaMarks.find((mark) =>
+    const matchingMarks = closedQuotaMarks.filter((mark) =>
       healthMarkMatchesWindow(driver, mark.scope, window),
     );
-    if (!matching) return window;
+    if (matchingMarks.length === 0) return window;
     // Prefer overlaying the session window unless a weekly mark/window is explicitly exhausted.
     const isWeekly = window.kind === "weekly" || (window.windowDurationMins ?? 0) >= 1440;
     if (isWeekly && window.usedPercent < 95 && limits.windows.some((w) => w.kind === "session")) {
@@ -973,16 +973,29 @@ export function overlayPoolHealthOnUsageLimits(
     }
     changed = true;
     const windowResetMs = window.resetsAt !== undefined ? Date.parse(window.resetsAt) : NaN;
-    const markUntilMs = matching.until !== undefined ? Date.parse(matching.until) : NaN;
+    let latestMarkUntil: string | undefined = undefined;
+    let latestMarkUntilMs = NaN;
+    for (const mark of matchingMarks) {
+      if (mark.until === undefined) continue;
+      const untilMs = Date.parse(mark.until);
+      if (Number.isFinite(untilMs)) {
+        if (!Number.isFinite(latestMarkUntilMs) || untilMs > latestMarkUntilMs) {
+          latestMarkUntilMs = untilMs;
+          latestMarkUntil = mark.until;
+        }
+      } else if (latestMarkUntil === undefined) {
+        latestMarkUntil = mark.until;
+      }
+    }
     const useMarkUntil =
-      matching.until !== undefined &&
+      latestMarkUntil !== undefined &&
       (window.resetsAt === undefined ||
-        (Number.isFinite(markUntilMs) &&
-          (!Number.isFinite(windowResetMs) || markUntilMs > windowResetMs)));
+        (Number.isFinite(latestMarkUntilMs) &&
+          (!Number.isFinite(windowResetMs) || latestMarkUntilMs > windowResetMs)));
     return {
       ...window,
       usedPercent: 100,
-      ...(useMarkUntil ? { resetsAt: matching.until } : {}),
+      ...(useMarkUntil ? { resetsAt: latestMarkUntil } : {}),
     };
   });
   return changed ? { ...limits, windows } : limits;

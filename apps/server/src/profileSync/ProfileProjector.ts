@@ -409,7 +409,7 @@ export function policyPathsForEntry(ns: string, key: string): ReadonlyArray<stri
     case "provider-exec":
       return [`providerInstances.${key}`, "providerInstances"];
     case "provider-pool":
-      return [`providerPools.${key}`, "providerPools"];
+      return [`providerPools.${key}`];
     case "mcp":
     case "mcp-switch":
       return [`mcpServers.${key}`, "mcpServers"];
@@ -4399,7 +4399,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         };
         const basePatchPools: Record<string, unknown> = isRecord(settingsPatch.providerPools)
           ? { ...settingsPatch.providerPools }
-          : { ...nextSettings.providerPools };
+          : {};
         for (const [poolId, pool] of Object.entries(providerPoolPatch)) {
           basePatchPools[poolId] = pool;
         }
@@ -4549,13 +4549,15 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         }
 
         // Clear local providerPools not present in per-pool or legacy shared entries when resetting unlisted shared settings.
-        if (
-          !overrides.has("settings/providerPools") &&
-          !(
-            input.managedPolicySummary !== undefined &&
-            isManagedSettingPath(input.managedPolicySummary, "providerPools")
-          )
-        ) {
+        const heldPoolIds = new Set<string>(
+          heldEntries
+            .filter((held) => held.entry.ns === "provider-pool")
+            .map((held) => held.entry.key),
+        );
+        const legacyPoolsHeld = heldEntries.some(
+          (held) => held.entry.ns === "settings" && held.entry.key === "providerPools",
+        );
+        if (!overrides.has("settings/providerPools") && !legacyPoolsHeld) {
           const presentPoolIds = new Set<string>(
             input.entries
               .filter((entry) => entry.ns === "provider-pool" && entry.deleted === 0)
@@ -4582,10 +4584,10 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             const nextPools: Record<string, ProviderPoolConfig> = { ...nextSettings.providerPools };
             const patchPools: Record<string, unknown> = isRecord(settingsPatch.providerPools)
               ? { ...settingsPatch.providerPools }
-              : { ...nextSettings.providerPools };
+              : {};
             let poolsResetMutated = false;
             for (const poolId of Object.keys(nextPools)) {
-              if (presentPoolIds.has(poolId)) continue;
+              if (presentPoolIds.has(poolId) || heldPoolIds.has(poolId)) continue;
               if (overrides.has(`provider-pool/${poolId}`)) continue;
               if (
                 input.managedPolicySummary !== undefined &&

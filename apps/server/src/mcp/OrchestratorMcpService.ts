@@ -3263,6 +3263,9 @@ const make = Effect.gen(function* () {
               projectId: existing.projectId,
               runtimeMode: existing.runtimeMode,
               interactionMode: existing.interactionMode,
+              ...(input.accountRouting !== undefined
+                ? { modelSelection: existing.modelSelection }
+                : {}),
               ...(threadMode === undefined
                 ? {}
                 : { threadMode: scheduledTaskThreadMode(existing) }),
