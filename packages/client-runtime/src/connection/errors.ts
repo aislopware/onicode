@@ -175,5 +175,16 @@ export function mapRemoteEnvironmentError(
         ...detailFromError(error),
         hop: "server",
       });
+    case "RemoteEnvironmentAuthVoucherRejectedError":
+      return new ConnectionBlockedError({
+        reason:
+          error.status === 401
+            ? "authentication"
+            : error.status === 403
+              ? "permission"
+              : "configuration",
+        detail: error.message,
+        hop: "server",
+      });
   }
 }

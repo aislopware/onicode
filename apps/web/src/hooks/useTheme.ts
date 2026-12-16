@@ -204,6 +204,20 @@ export function readThemePreference(): Theme {
   return DEFAULT_THEME_SNAPSHOT.theme;
 }
 
+/**
+ * Reads the stored theme identifier directly without pruning custom environment theme IDs that
+ * may not yet be registered on disk during startup or profile replication.
+ */
+export function readThemePreferenceRaw(): string {
+  if (typeof window === "undefined") return DEFAULT_THEME_SNAPSHOT.theme;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    return raw !== null && raw.length > 0 ? raw : DEFAULT_THEME_SNAPSHOT.theme;
+  } catch {
+    return DEFAULT_THEME_SNAPSHOT.theme;
+  }
+}
+
 function writeThemePreference(theme: Theme): void {
   if (typeof window === "undefined") return;
   try {
@@ -595,6 +609,36 @@ function clearThemeHalves(): boolean {
   if (typeof window === "undefined") return false;
   try {
     window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
+  } catch (cause) {
+    const error = new ThemeStorageError({
+      operation: "write",
+      storageKey: THEME_HALVES_STORAGE_KEY,
+      cause,
+    });
+    console.error(error.message, {
+      operation: error.operation,
+      storageKey: error.storageKey,
+      ...safeErrorLogAttributes(error),
+    });
+    return false;
+  }
+  applyTheme(readSnapshot(), { suppressTransitions: true });
+  emitChange();
+  return true;
+}
+
+export function subscribeThemeChanges(listener: () => void): () => void {
+  return subscribe(listener);
+}
+
+export function setThemeHalvesRaw(halves: { light?: string; dark?: string } | null): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    if (halves === null || (halves.light === undefined && halves.dark === undefined)) {
+      window.localStorage.removeItem(THEME_HALVES_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(THEME_HALVES_STORAGE_KEY, JSON.stringify(halves));
+    }
   } catch (cause) {
     const error = new ThemeStorageError({
       operation: "write",

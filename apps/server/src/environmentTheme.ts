@@ -267,6 +267,18 @@ export class EnvironmentThemeNotSelectedError extends Schema.TaggedError<Environ
   }
 }
 
+/** A caller without `providers:manage` attempted to write or delete a theme carrying Class B CSS. */
+export class EnvironmentThemeCssPermissionError extends Schema.TaggedError<EnvironmentThemeCssPermissionError>()(
+  "EnvironmentThemeCssPermissionError",
+  {
+    themeId: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Theme "${this.themeId}" includes custom CSS and requires providers:manage scope.`;
+  }
+}
+
 export class EnvironmentThemeService extends Context.Service<
   EnvironmentThemeService,
   {
@@ -302,6 +314,28 @@ export class EnvironmentThemeService extends Context.Service<
         readonly sidebarRowLayout?: StoredSidebarRowLayout | undefined;
       },
     ) => Effect.Effect<void, EnvironmentThemeRefusedError | EnvironmentThemeNotSelectedError>;
+
+    /** Publishes or updates a theme file under `themeId`, optionally selecting it as default. */
+    readonly upsertTheme: (input: {
+      readonly themeId: string;
+      readonly theme: EnvironmentThemeFile;
+      readonly select?: boolean;
+      readonly canManageCss?: boolean;
+    }) => Effect.Effect<
+      ReadonlyArray<EnvironmentTheme>,
+      | EnvironmentThemeRefusedError
+      | EnvironmentThemeNotSelectedError
+      | EnvironmentThemeCssPermissionError
+    >;
+
+    /** Deletes a theme file and its background assets, returning whether it existed. */
+    readonly deleteTheme: (
+      themeId: string,
+      options?: { readonly canManageCss?: boolean },
+    ) => Effect.Effect<
+      { readonly removed: boolean; readonly themes: ReadonlyArray<EnvironmentTheme> },
+      EnvironmentThemeRefusedError | EnvironmentThemeCssPermissionError
+    >;
 
     /** Subscribes before reading to retain changes during connection. */
     readonly streamChanges: Stream.Stream<ReadonlyArray<EnvironmentTheme>>;
@@ -1160,10 +1194,116 @@ const make = Effect.gen(function* () {
       );
     });
 
+  const upsertTheme: EnvironmentThemeService["Service"]["upsertTheme"] = Effect.fn(
+    "EnvironmentThemeService.upsertTheme",
+  )(function* (input) {
+    if (!isEnvironmentThemeId(input.themeId) || UNPUBLISHABLE_THEME_IDS.has(input.themeId)) {
+      return yield* new EnvironmentThemeRefusedError({
+        themeId: input.themeId,
+        problem: INVALID_ID,
+      });
+    }
+    const canManageCss = input.canManageCss ?? true;
+    if (input.theme.css !== undefined && !canManageCss) {
+      return yield* new EnvironmentThemeCssPermissionError({ themeId: input.themeId });
+    }
+    return yield* publishSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const destination = `${environmentThemesDir}/${input.themeId}${THEME_FILE_SUFFIX}`;
+        let effectiveTheme: EnvironmentThemeFile = input.theme;
+        if (!canManageCss && input.theme.css === undefined) {
+          // Preserve existing Class B CSS on disk so settings:write-only callers cannot strip/tombstone it.
+          const existingRaw = readThemeFileGuarded(destination, MAX_THEME_FILE_BYTES);
+          if (existingRaw !== null && existingRaw.trim().length > 0) {
+            const decoded = decodeEnvironmentThemeFileJsonExit(existingRaw);
+            if (decoded._tag === "Success" && decoded.value.css !== undefined) {
+              effectiveTheme = { ...input.theme, css: decoded.value.css };
+            }
+          }
+        }
+        const revert = yield* publish(input.themeId, effectiveTheme);
+        if (input.select === true) {
+          const setAt = DateTime.formatIso(yield* DateTime.now);
+          yield* settings
+            .updateSettings({
+              defaultTheme: input.themeId,
+              defaultThemeSetAt: setAt,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) => new EnvironmentThemeNotSelectedError({ themeId: input.themeId, cause }),
+              ),
+              Effect.tapError(() => revert),
+            );
+        }
+        return (yield* refresh).themes;
+      }).pipe(Effect.scoped),
+    );
+  });
+
+  const deleteTheme: EnvironmentThemeService["Service"]["deleteTheme"] = Effect.fn(
+    "EnvironmentThemeService.deleteTheme",
+  )(function* (themeId, options) {
+    if (!isEnvironmentThemeId(themeId) || UNPUBLISHABLE_THEME_IDS.has(themeId)) {
+      return yield* new EnvironmentThemeRefusedError({ themeId, problem: INVALID_ID });
+    }
+    const canManageCss = options?.canManageCss ?? true;
+    return yield* publishSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const destination = `${environmentThemesDir}/${themeId}${THEME_FILE_SUFFIX}`;
+        yield* acquireThemePublishLock(environmentThemesDir, themeId).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+        );
+        const existed = pathIsTaken(destination);
+        if (existed && !canManageCss) {
+          const existingRaw = readThemeFileGuarded(destination, MAX_THEME_FILE_BYTES);
+          if (existingRaw !== null && existingRaw.trim().length > 0) {
+            const decoded = decodeEnvironmentThemeFileJsonExit(existingRaw);
+            if (decoded._tag === "Success" && decoded.value.css !== undefined) {
+              return yield* new EnvironmentThemeCssPermissionError({ themeId });
+            }
+          }
+        }
+        if (existed) {
+          yield* fs.remove(destination, { force: true }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new EnvironmentThemeRefusedError({
+                  themeId,
+                  problem: "could not be removed.",
+                  cause,
+                }),
+            ),
+          );
+        }
+        const bgRemoved = yield* syncThemeBackgroundLocked(themeId, null);
+        const currentOwned = yield* Ref.get(syncOwnedThemesRef);
+        if (currentOwned.has(themeId)) {
+          const nextOwned = new Set(currentOwned);
+          nextOwned.delete(themeId);
+          yield* Ref.set(syncOwnedThemesRef, nextOwned);
+          yield* persistSyncOwnedThemesLocked(nextOwned);
+        }
+        // Clear dangling server defaultTheme if the deleted theme was selected.
+        const currentSettings = yield* settings.getSettings.pipe(Effect.option);
+        if (currentSettings._tag === "Some" && currentSettings.value.defaultTheme === themeId) {
+          const setAt = DateTime.formatIso(yield* DateTime.now);
+          yield* settings
+            .updateSettings({ defaultTheme: "", defaultThemeSetAt: setAt })
+            .pipe(Effect.ignore);
+        }
+        const { themes } = yield* refresh;
+        return { removed: existed || bgRemoved, themes };
+      }).pipe(Effect.scoped),
+    );
+  });
+
   return {
     current: Effect.map(refresh, (state) => state.themes),
     read,
     apply,
+    upsertTheme,
+    deleteTheme,
     exportSyncableThemes,
     applySyncedTheme,
     applyApprovedSyncedThemeCss,

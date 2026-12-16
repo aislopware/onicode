@@ -13084,11 +13084,6 @@
     " wieder her und pausiert automatische Updates."
   ],
   "2c2613721b3f9d01": "Skill konnte nicht zurückgesetzt werden.",
-  "1cfe802e69c79864": [
-    "Kürzlich aktualisierte Skills auf ",
-    ["machine"],
-    " können auf ihre zuvor genehmigte Version zurückgesetzt werden, oder die automatische Annahme kann widerrufen werden."
-  ],
   "4a23617c29ecbe77": "Automatische Annahme widerrufen",
   "af3b4e84f72a4aa4": "Noch keinem Sync-Profil beigetreten.",
   "4aa0de9665ef4c3d": "Alles ist auf dem neuesten Stand.",
@@ -13230,7 +13225,6 @@
   "38e3dd905a62005d": "Immer aktiv",
   "b700919b0b439148": "Online",
   "968bc154dca86a5b": "Über Relay",
-  "6a83528b6d58fdf6": "Über App",
   "a3774a17a70ddeed": "Kürzlich synchronisiert",
   "63017a5a1c6eb4e8": "Offline",
   "0e36a73f51f30816": "Strittig",
@@ -16893,5 +16887,97 @@
   "d6515e16e908a762": "Foto oder Video aufnehmen",
   "140118abcfb24271": "Videoaufnahme läuft",
   "551ac50634a4b00e": "Video aufnehmen",
-  "3191668c53a48a74": "Videoaufnahme beenden"
+  "3191668c53a48a74": "Videoaufnahme beenden",
+  "57e42a09e697fb79": "Das Ziel des Sitzungsgutscheins stimmt nicht mit dem ausgewählten Gerät überein.",
+  "52b81645cf60a64c": "Die automatische Anmeldung erfordert eine HTTPS-Adresse. Koppeln Sie manuell, um über einfaches HTTP zu verbinden.",
+  "ccc8d63bfe9f3c9f": "Für diesen Peer wurde keine erreichbare Maschinenadresse bekannt gegeben.",
+  "d3c89a8dcf1dcc44": "Diese Maschine konnte unter keiner bekannten Adresse erreicht werden.",
+  "518fed34a48338a0": [
+    "Gib einen Kopplungscode von ",
+    ["machine"],
+    " ein, um die Verbindung abzuschließen."
+  ],
+  "582eb6781e6e2098": [
+    "Automatische Verbindung fehlgeschlagen. Gib einen Kopplungscode für ",
+    ["machine"],
+    " ein."
+  ],
+  "75ddfd38aa20373e": "Maschinen in deinem Synchronisationsprofil",
+  "ac565f7755ebd323": "Lokale Anweisungen anderer Geräte konnten nicht geladen werden.",
+  "8785e963cd335c18": "Nach dem Neuladen erneut versuchen.",
+  "e3be2df53ff75347": "Lokale Anweisungen anderer Maschinen",
+  "846e64ce0158043e": "Maschinenkontext ausblenden",
+  "d44c6b0b80e1eac0": "Maschinenkontext anzeigen",
+  "7b05ebf223e48427": "Laden",
+  "6b95f0e3c0159cd8": "Zu „Alle meine Maschinen“ übernehmen",
+  "8157842744376fb1": "Maschinenanweisungen werden geladen…",
+  "485df6cf1e36df2a": "Andere Maschinen haben noch keine lokalen Anweisungen veröffentlicht.",
+  "a8279b2db73d00c9": "Keine lokalen Anweisungen auf dieser Maschine.",
+  "439408409a0e2fd6": [["ok"], " genehmigt, ", ["failed"], " fehlgeschlagen."],
+  "3331790176d6566f": [["ok"], " abgelehnt, ", ["failed"], " fehlgeschlagen."],
+  "b4733767862ea936": "Stapelaktion konnte nicht abgeschlossen werden.",
+  "a77c10340fcb9f12": "Alle ausstehenden ausführbaren Änderungen genehmigen?",
+  "bd5adc28ec242627": [
+    "Genehmigt ",
+    ["count"],
+    " ausstehende ausführbare Änderung(en) auf ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Alle genehmigen",
+  "de4a4a9619fe372d": "Kürzlich automatisch angewendete Änderungen",
+  "e86f2ee9078b83d8": ["Alle genehmigen (", ["count"], ")"],
+  "1e72f879bb2d76e5": "Alle ablehnen",
+  "64b22ee90e90f27f": [["item"], " zurücksetzen?"],
+  "b89706d10ee55c06": ["Stellt den vorherigen Wert auf ", ["machine"], " wieder her."],
+  "9138e1b425cc768c": "Zurücksetzen",
+  "ee126b3819362ed4": "Änderung konnte nicht zurückgesetzt werden.",
+  "08048c49cae7c578": [
+    "Kürzlich automatisch angewendete Änderungen auf ",
+    ["machine"],
+    " lassen sich mit einem Tippen auf den vorherigen Stand zurücksetzen."
+  ],
+  "2fa5626141c6ddff": [
+    "Automatische Updates von ",
+    ["machine"],
+    " als vertrauenswürdig eingestuft."
+  ],
+  "21def8909d454b1c": ["Automatische Updates von ", ["machine"], " widerrufen."],
+  "245af8c1140c35e1": "Maschinenvertrauen konnte nicht aktualisiert werden.",
+  "518d09bdd13313d5": "Quellmaschine für automatische Anwendung vertrauen",
+  "ba576a3a31276bb4": "Skills, Plugins, MCP-Server und Workflows von der Maschine, die diesen Host aufnimmt, automatisch anwenden.",
+  "47961551e4a8e574": [
+    ["syncedSettings"],
+    " von ",
+    ["totalSettings"],
+    " Einstellungen synchr. · ",
+    ["bound"],
+    " Repos verknüpft"
+  ],
+  "fe715df1d87439f9": "Vertrauenswürdige Änderungen automatisch anwenden",
+  "db1de292e6a69da4": ["Ausführbare Updates von ", ["machine"], " ohne Nachfrage anwenden."],
+  "7eef35c2bad370a2": "Flotten-Abgleich & Bereitschaft",
+  "d44c9aba982f914f": "Alle Maschinen entsprechen dem geteilten Profil und aktivierte Anbieter sind bereit.",
+  "002865b974643aa6": "Prüfe Einstellungsunterschiede und die Anbieterbereitschaft je Maschine.",
+  "72f975ac9d8a4a9f": "Alle Maschinen abgeglichen",
+  "013612796f138e55": [["count"], " Unterschiede gefunden"],
+  "15fba8fb587c62f2": "Abgeglichen",
+  "69a4ae3f3532caab": "Abweichung",
+  "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
+  "af1835388401ba47": [
+    ["key"],
+    " bleibt auf ",
+    ["count"],
+    " Geräten deaktiviert, bis eine neuere Version eintrifft."
+  ],
+  "b1c43095e9e730e5": [" ", ["rolledBack"], " kürzliche ausführbare Änderung(en) zurückgesetzt."],
+  "985752667d0b811f": "Zu rotierende statische Tokens & API-Schlüssel",
+  "e267275bee892f51": "Rotiere diese Zugangsdaten direkt in den Einstellungen des jeweiligen Anbieters.",
+  "369617f1f4ef4694": "Kürzliche ausführbare Änderungen",
+  "7407c755d8bdac7e": "Kürzliche Änderungen zurücksetzen (24 Std.)",
+  "728bf17640e689b2": [
+    "Skills, Plugins, MCP-Server und Workflows, die in den letzten 24 Stunden von ",
+    ["machine"],
+    " erstellt wurden, zurücksetzen."
+  ]
 }

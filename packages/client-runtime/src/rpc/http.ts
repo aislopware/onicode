@@ -79,7 +79,21 @@ export class RemoteEnvironmentAuthTimeoutError extends Schema.TaggedError<Remote
   }
 }
 
+export class RemoteEnvironmentAuthVoucherRejectedError extends Schema.TaggedError<RemoteEnvironmentAuthVoucherRejectedError>()(
+  "RemoteEnvironmentAuthVoucherRejectedError",
+  {
+    status: Schema.Number,
+    message: Schema.String,
+  },
+) {}
+
 const isRemoteEnvironmentAuthTimeoutError = Schema.is(RemoteEnvironmentAuthTimeoutError);
+const isRemoteEnvironmentAuthVoucherRejectedError = Schema.is(
+  RemoteEnvironmentAuthVoucherRejectedError,
+);
+const isRemoteEnvironmentAuthUndeclaredStatusError = Schema.is(
+  RemoteEnvironmentAuthUndeclaredStatusError,
+);
 
 export type RemoteEnvironmentRequestError =
   | EnvironmentRequestInvalidError
@@ -92,6 +106,7 @@ export type RemoteEnvironmentRequestError =
   | RemoteEnvironmentAuthFetchError
   | RemoteEnvironmentAuthInvalidJsonError
   | RemoteEnvironmentAuthUndeclaredStatusError
+  | RemoteEnvironmentAuthVoucherRejectedError
   | RemoteEnvironmentAuthTimeoutError;
 
 export const layerRemoteHttpClient = (
@@ -178,6 +193,12 @@ const failRemoteRequest = (
   cause: unknown,
 ): Effect.Effect<never, RemoteEnvironmentRequestError> => {
   if (isRemoteEnvironmentAuthTimeoutError(cause)) {
+    return Effect.fail(cause);
+  }
+  if (
+    isRemoteEnvironmentAuthVoucherRejectedError(cause) ||
+    isRemoteEnvironmentAuthUndeclaredStatusError(cause)
+  ) {
     return Effect.fail(cause);
   }
   if (isEnvironmentHttpCommonError(cause)) {

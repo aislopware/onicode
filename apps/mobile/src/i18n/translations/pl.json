@@ -14354,11 +14354,6 @@
     " i wstrzymuje automatyczne aktualizacje."
   ],
   "2c2613721b3f9d01": "Nie udało się wycofać umiejętności.",
-  "1cfe802e69c79864": [
-    "Ostatnio zaktualizowane umiejętności na ",
-    ["machine"],
-    " można przywrócić do poprzedniej zatwierdzonej wersji lub cofnąć ich automatyczne akceptowanie."
-  ],
   "4a23617c29ecbe77": "Cofnij automatyczne akceptowanie",
   "af3b4e84f72a4aa4": "Nie dołączono jeszcze do profilu synchronizacji.",
   "4aa0de9665ef4c3d": "Wszystko jest aktualne.",
@@ -14509,7 +14504,6 @@
   "38e3dd905a62005d": "Zawsze online",
   "b700919b0b439148": "Online",
   "968bc154dca86a5b": "Przez przekaźnik",
-  "6a83528b6d58fdf6": "Przez aplikację",
   "a3774a17a70ddeed": "Niedawno zsynchronizowano",
   "63017a5a1c6eb4e8": "Offline",
   "0e36a73f51f30816": "Sporny",
@@ -18239,5 +18233,93 @@
   "d6515e16e908a762": "Zrób zdjęcie lub nagraj film",
   "140118abcfb24271": "Nagrywanie wideo",
   "551ac50634a4b00e": "Nagraj wideo",
-  "3191668c53a48a74": "Zatrzymaj nagrywanie wideo"
+  "3191668c53a48a74": "Zatrzymaj nagrywanie wideo",
+  "57e42a09e697fb79": "Cel kuponu sesji nie odpowiada wybranej maszynie.",
+  "52b81645cf60a64c": "Automatyczne logowanie wymaga adresu HTTPS. Sparuj ręcznie, aby połączyć się przez zwykły protokół HTTP.",
+  "ccc8d63bfe9f3c9f": "Nie rozgłoszono żadnego osiągalnego adresu maszyny dla tego węzła.",
+  "d3c89a8dcf1dcc44": "Nie udało się połączyć z tą maszyną pod żadnym z rozgłoszonych adresów.",
+  "518fed34a48338a0": ["Wprowadź kod parowania z ", ["machine"], ", aby zakończyć łączenie."],
+  "582eb6781e6e2098": [
+    "Nie udało się połączyć automatycznie. Wprowadź kod parowania dla ",
+    ["machine"],
+    "."
+  ],
+  "75ddfd38aa20373e": "Maszyny w Twoim profilu synchronizacji",
+  "ac565f7755ebd323": "Nie można załadować lokalnych instrukcji innych maszyn.",
+  "8785e963cd335c18": "Spróbuj ponownie po ponownym załadowaniu.",
+  "e3be2df53ff75347": "Lokalne instrukcje innych maszyn",
+  "846e64ce0158043e": "Ukryj kontekst maszyn",
+  "d44c6b0b80e1eac0": "Pokaż kontekst maszyn",
+  "7b05ebf223e48427": "Załaduj",
+  "6b95f0e3c0159cd8": "Przenieś do Wszystkie moje maszyny",
+  "8157842744376fb1": "Ładowanie instrukcji maszyn…",
+  "485df6cf1e36df2a": "Żadne inne maszyny nie opublikowały jeszcze lokalnych instrukcji.",
+  "a8279b2db73d00c9": "Brak lokalnych instrukcji na tej maszynie.",
+  "439408409a0e2fd6": ["Zatwierdzono: ", ["ok"], ", niepowodzenia: ", ["failed"], "."],
+  "3331790176d6566f": ["Odrzucono: ", ["ok"], ", niepowodzenia: ", ["failed"], "."],
+  "b4733767862ea936": "Nie udało się ukończyć operacji zbiorczej.",
+  "a77c10340fcb9f12": "Zatwierdzić wszystkie oczekujące zmiany wykonywalne?",
+  "bd5adc28ec242627": [
+    "Zatwierdza ",
+    ["count"],
+    " oczekujących zmian wykonywalnych na ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Zatwierdź wszystko",
+  "de4a4a9619fe372d": "Ostatnio automatycznie zastosowane zmiany",
+  "e86f2ee9078b83d8": ["Zatwierdź wszystkie (", ["count"], ")"],
+  "1e72f879bb2d76e5": "Odrzuć wszystkie",
+  "64b22ee90e90f27f": ["Przywrócić ", ["item"], "?"],
+  "b89706d10ee55c06": ["Przywraca poprzednią wartość na ", ["machine"], "."],
+  "9138e1b425cc768c": "Przywróć",
+  "ee126b3819362ed4": "Nie udało się przywrócić zmiany.",
+  "08048c49cae7c578": [
+    "Ostatnio automatycznie zastosowane zmiany na ",
+    ["machine"],
+    " można przywrócić do poprzedniego stanu jednym stuknięciem."
+  ],
+  "2fa5626141c6ddff": ["Zaufano automatycznym aktualizacjom z ", ["machine"], "."],
+  "21def8909d454b1c": ["Cofnięto zaufanie dla automatycznych aktualizacji z ", ["machine"], "."],
+  "245af8c1140c35e1": "Nie udało się zaktualizować zaufania maszyny.",
+  "518d09bdd13313d5": "Zaufaj maszynie źródłowej przy automatycznym stosowaniu",
+  "ba576a3a31276bb4": "Automatycznie stosuj skille, wtyczki, serwery MCP i przepływy pracy z maszyny przyjmującej tego hosta.",
+  "47961551e4a8e574": [
+    ["syncedSettings"],
+    " z ",
+    ["totalSettings"],
+    " ustawień zsynchr. · ",
+    ["bound"],
+    " powiązanych repo"
+  ],
+  "fe715df1d87439f9": "Automatycznie stosuj zaufane zmiany",
+  "db1de292e6a69da4": [
+    "Stosuj aktualizacje wykonywalne utworzone przez ",
+    ["machine"],
+    " bez pytania."
+  ],
+  "7eef35c2bad370a2": "Spójność i gotowość floty",
+  "d44c9aba982f914f": "Wszystkie maszyny odpowiadają udostępnionemu profilowi, a włączeni dostawcy są gotowi.",
+  "002865b974643aa6": "Sprawdź różnice ustawień i gotowość dostawców na poszczególnych maszynach.",
+  "72f975ac9d8a4a9f": "Wszystkie maszyny spójne",
+  "013612796f138e55": ["Znaleziono różnice: ", ["count"]],
+  "15fba8fb587c62f2": "Spójne",
+  "69a4ae3f3532caab": "Rozbieżność",
+  "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
+  "af1835388401ba47": [
+    ["key"],
+    " pozostanie wyłączone na ",
+    ["count"],
+    " maszynach do czasu pojawienia się nowszej wersji."
+  ],
+  "b1c43095e9e730e5": [" Cofnięto ", ["rolledBack"], " ostatnich zmian wykonywalnych."],
+  "985752667d0b811f": "Statyczne tokeny i klucze API do rotacji",
+  "e267275bee892f51": "Zrotuj te poświadczenia bezpośrednio w ustawieniach każdego dostawcy.",
+  "369617f1f4ef4694": "Ostatnie zmiany wykonywalne",
+  "7407c755d8bdac7e": "Cofnij ostatnie zmiany (24 godz.)",
+  "728bf17640e689b2": [
+    "Cofnij skille, wtyczki, serwery MCP i przepływy pracy utworzone przez ",
+    ["machine"],
+    " w ciągu ostatnich 24 godzin."
+  ]
 }

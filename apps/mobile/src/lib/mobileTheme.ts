@@ -1,3 +1,5 @@
+import { EnvironmentThemeId } from "@onicode/contracts";
+import * as Schema from "effect/Schema";
 import {
   BUILT_IN_THEME_ID,
   ONICODE_CODE_LIGHT_THEME_COLORS,
@@ -9,13 +11,24 @@ import {
 export const DEFAULT_MOBILE_THEME_ID = BUILT_IN_THEME_ID;
 /** Material You is the same palette with Android's wallpaper colors over it. */
 export const MOBILE_THEME_IDS = [DEFAULT_MOBILE_THEME_ID, "material-you"] as const;
-export type MobileThemeId = (typeof MOBILE_THEME_IDS)[number];
+export type BuiltInMobileThemeId = (typeof MOBILE_THEME_IDS)[number];
+/** Built-in theme id or synced `EnvironmentThemeId`. */
+export type MobileThemeId = string;
 export type MobileThemeAppearance = ThemeAppearance;
 export type MobileThemeMode = MobileThemeAppearance | "system";
 export type MobileThemeIds = Readonly<Record<MobileThemeAppearance, MobileThemeId>>;
 
+const isSyncedEnvironmentThemeId = Schema.is(EnvironmentThemeId);
+
+export function isValidMobileThemeId(value: unknown): value is MobileThemeId {
+  return (
+    typeof value === "string" &&
+    ((MOBILE_THEME_IDS as readonly string[]).includes(value) || isSyncedEnvironmentThemeId(value))
+  );
+}
+
 export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
-  readonly id: MobileThemeId;
+  readonly id: BuiltInMobileThemeId;
   readonly label: string;
 }> = [
   { id: DEFAULT_MOBILE_THEME_ID, label: "Onicode" },
@@ -25,31 +38,38 @@ export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
 export type MobileThemeVariable = keyof ReturnType<typeof createMobileThemeVariables>;
 export type MobileThemeVariables = Readonly<Record<MobileThemeVariable, string>>;
 
-function normalizeMobileThemeId(value: unknown): MobileThemeId {
-  return typeof value === "string" && (MOBILE_THEME_IDS as readonly string[]).includes(value)
-    ? (value as MobileThemeId)
-    : DEFAULT_MOBILE_THEME_ID;
+function normalizeMobileThemeId(
+  value: unknown,
+  knownThemeIds?: ReadonlySet<string>,
+): MobileThemeId {
+  if (typeof value !== "string") return DEFAULT_MOBILE_THEME_ID;
+  if ((MOBILE_THEME_IDS as readonly string[]).includes(value)) return value;
+  if (knownThemeIds?.has(value) && isSyncedEnvironmentThemeId(value)) return value;
+  return DEFAULT_MOBILE_THEME_ID;
 }
 
 export function normalizeMobileThemeMode(value: unknown): MobileThemeMode {
   return value === "light" || value === "dark" || value === "system" ? value : "system";
 }
 
-export function resolveMobileThemeIds(preferences: {
-  readonly themeId?: unknown;
-  readonly lightThemeId?: unknown;
-  readonly darkThemeId?: unknown;
-}): MobileThemeIds {
-  const legacyThemeId = normalizeMobileThemeId(preferences.themeId);
+export function resolveMobileThemeIds(
+  preferences: {
+    readonly themeId?: unknown;
+    readonly lightThemeId?: unknown;
+    readonly darkThemeId?: unknown;
+  },
+  knownThemeIds?: ReadonlySet<string>,
+): MobileThemeIds {
+  const legacyThemeId = normalizeMobileThemeId(preferences.themeId, knownThemeIds);
   return {
     light:
       preferences.lightThemeId === undefined
         ? legacyThemeId
-        : normalizeMobileThemeId(preferences.lightThemeId),
+        : normalizeMobileThemeId(preferences.lightThemeId, knownThemeIds),
     dark:
       preferences.darkThemeId === undefined
         ? legacyThemeId
-        : normalizeMobileThemeId(preferences.darkThemeId),
+        : normalizeMobileThemeId(preferences.darkThemeId, knownThemeIds),
   };
 }
 

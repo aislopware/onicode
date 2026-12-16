@@ -20,6 +20,7 @@ vi.mock(import("../state/server"), async () => {
     accent: "#7aa2f7",
   } as const;
   return {
+    profileGatewayEnvironmentIdAtom: Atom.make<string | null>("env-1"),
     themeServerSettingsAtom: server.settings,
     environmentServerConfigsAtom: server.configs,
     themeServerEnvironmentThemesAtom: Atom.make([nightfall]),

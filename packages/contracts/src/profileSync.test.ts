@@ -16,7 +16,11 @@ import {
   type ManagedPolicySummary,
 } from "./managedPolicy.ts";
 import {
-  CLIENT_SETTINGS_SYNC,
+  CLIENT_PREF_REGISTRY,
+  CLIENT_SETTINGS_PREF_REGISTRY,
+  clientPrefScopeForKey,
+  PROFILE_SYNC_CLIENT_PREF_KEY_PATTERN,
+  PROFILE_SYNC_CLIENT_PREF_SECURITY_DENYLIST,
   PROJECT_SCOPED_SYNC_RULES,
   ProfileSyncStatus,
   RepoBindingVia,
@@ -39,7 +43,7 @@ describe("profileSync contracts", () => {
     expect(Object.keys(SERVER_SETTINGS_SYNC).sort()).toEqual(
       Object.keys(ServerSettings.fields).sort(),
     );
-    expect(Object.keys(CLIENT_SETTINGS_SYNC).sort()).toEqual(
+    expect(Object.keys(CLIENT_SETTINGS_PREF_REGISTRY).sort()).toEqual(
       Object.keys(ClientSettingsSchema.fields).sort(),
     );
     expect(Object.keys(PROJECT_SCOPED_SYNC_RULES).sort()).toEqual(
@@ -337,12 +341,16 @@ describe("profileSync contracts", () => {
       "boringSidebarEnabled",
       "boringSidebarMultilineRows",
       "browserAutoShowFloatingPreview",
+      "browserCustomSearchUrl",
       "browserDefaultAppearance",
+      "browserDefaultProfileId",
       "browserDefaultViewport",
       "browserLinkTarget",
+      "browserProfiles",
       "browserRecordingFrameRate",
       "browserRecordingShowKeyPresses",
       "browserRecordingShowMousePresses",
+      "browserSearchEngine",
       "chatWidth",
       "composerRichTextEnabled",
       "confirmQuit",
@@ -357,15 +365,26 @@ describe("profileSync contracts", () => {
       "effortDisplay",
       "environmentIdentificationMode",
       "followUpBehavior",
+      "fontFamilyCode",
+      "fontFamilyComposer",
+      "fontFamilySans",
+      "fontFamilyTerminal",
+      "fontSmoothing",
+      "glassOpacity",
       "htmlPreviewWidth",
+      "labsWarningAccepted",
       "language",
       "loadBalancingEnabled",
       "loadBalancingWeights",
       "mathRenderingEnabled",
+      "onboardingCompletedAt",
       "openThreadsAtLastUserMessage",
+      "panelAnimationDurationMs",
       "persistComposerContextStrip",
       "proactivePanelsEnabled",
       "pullRequestLinksOpenInApp",
+      "pullRequestMergeMethodOverrides",
+      "readAloud",
       "screenReaderAnnouncements",
       "screenReaderWindowTitle",
       "sendShortcut",
@@ -379,6 +398,12 @@ describe("profileSync contracts", () => {
       "sidebarThreadGroupTint",
       "sidebarThreadSortOrder",
       "sidebarWorkingShelfEnabled",
+      "snapShotAnimations",
+      "snapShotFlash",
+      "snapShotIncludeAccessibility",
+      "snapShotPlaySound",
+      "snapShotShortcut",
+      "snapShotSound",
       "speechCorrectionWord",
       "speechCustomWords",
       "speechLanguage",
@@ -394,25 +419,45 @@ describe("profileSync contracts", () => {
       "timestampFormat",
       "toolCallVisibility",
       "usageLimitsShowUsed",
+      "voiceShortcutMode",
       "wordWrap",
     ] as const;
 
     for (const key of PINNED_SHARED_CLIENT_KEYS) {
       expect(
-        CLIENT_SETTINGS_SYNC[key],
+        CLIENT_SETTINGS_PREF_REGISTRY[key],
         `client key "${key}" must remain "shared"; introduce a new key to reclassify it`,
       ).toBe("shared");
     }
     expect(
-      Object.entries(CLIENT_SETTINGS_SYNC)
+      Object.entries(CLIENT_SETTINGS_PREF_REGISTRY)
         .filter(([, kind]) => kind === "shared")
         .map(([key]) => key)
         .sort(),
     ).toEqual([...PINNED_SHARED_CLIENT_KEYS].sort());
   });
 
-  it("keeps server-owned settings out of CLIENT_SETTINGS_SYNC and pins wire-compatible ProfileSyncStatus & RepoBindingVia", () => {
-    const clientKeys = new Set(Object.keys(CLIENT_SETTINGS_SYNC));
+  it("keeps CLIENT_PREF_REGISTRY aligned with denylist, key grammar, and scope rules", () => {
+    for (const deniedKey of PROFILE_SYNC_CLIENT_PREF_SECURITY_DENYLIST) {
+      expect(clientPrefScopeForKey(deniedKey)).toBe("local");
+    }
+    for (const [key, scope] of Object.entries(CLIENT_PREF_REGISTRY)) {
+      expect(PROFILE_SYNC_CLIENT_PREF_KEY_PATTERN.test(key), `invalid pref key "${key}"`).toBe(
+        true,
+      );
+      expect(["shared", "seed-once", "most-private-wins", "local"]).toContain(scope);
+    }
+    expect(clientPrefScopeForKey("fontSizeInterface")).toBe("seed-once");
+    expect(clientPrefScopeForKey("notificationMode")).toBe("seed-once");
+    expect(clientPrefScopeForKey("errorReportingEnabled")).toBe("most-private-wins");
+    expect(clientPrefScopeForKey("appearance")).toBe("shared");
+    expect(clientPrefScopeForKey("mobile.hapticsEnabled")).toBe("shared");
+    expect(clientPrefScopeForKey("mobile.fontScale")).toBe("seed-once");
+    expect(clientPrefScopeForKey("unknownKey")).toBe("local");
+  });
+
+  it("keeps server-owned settings out of CLIENT_SETTINGS_PREF_REGISTRY and pins wire-compatible ProfileSyncStatus & RepoBindingVia", () => {
+    const clientKeys = new Set(Object.keys(CLIENT_SETTINGS_PREF_REGISTRY));
     expect(clientKeys.has("favorites")).toBe(false);
     expect(clientKeys.has("githubStarPromptDismissed")).toBe(false);
     expect(clientKeys.has("providerModelPreferences")).toBe(false);

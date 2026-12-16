@@ -97,3 +97,82 @@ export function savedInstructionsEditorState(
     changedElsewhere: false,
   };
 }
+
+/**
+ * Splits markdown instructions into atomic blocks, keeping fenced code blocks intact so closing
+ * fences, horizontal rules, or repeated delimiters are never stripped during deduplication.
+ */
+function splitInstructionBlocks(text: string): ReadonlyArray<string> {
+  const lines = text.split(/\r?\n/);
+  const blocks: Array<string> = [];
+  let current: Array<string> = [];
+  let openFence: { readonly char: "`" | "~"; readonly length: number } | null = null;
+
+  const flush = () => {
+    const joined = current
+      .map((line) => line.trimEnd())
+      .join("\n")
+      .trim();
+    if (joined.length > 0) {
+      blocks.push(joined);
+    }
+    current = [];
+  };
+
+  for (const line of lines) {
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (openFence !== null) {
+      current.push(line);
+      if (
+        fenceMatch !== null &&
+        fenceMatch[1]![0] === openFence.char &&
+        fenceMatch[1]!.length >= openFence.length &&
+        line.trim().slice(fenceMatch[1]!.length).trim().length === 0
+      ) {
+        openFence = null;
+      }
+      continue;
+    }
+    if (fenceMatch !== null) {
+      openFence = { char: fenceMatch[1]![0] as "`" | "~", length: fenceMatch[1]!.length };
+      current.push(line);
+      continue;
+    }
+    if (line.trim().length === 0) {
+      flush();
+      continue;
+    }
+    current.push(line);
+  }
+  flush();
+  return blocks;
+}
+
+/**
+ * Returns markdown blocks from `peerText` not already present in `sharedText` (preserving fenced
+ * code blocks as atomic units), and the resulting merged shared text if promoted.
+ */
+export function diffNewInstructionLines(
+  peerText: string,
+  sharedText: string,
+): {
+  readonly newLines: ReadonlyArray<string>;
+  readonly mergedSharedText: string;
+} {
+  const existingBlocks = new Set(splitInstructionBlocks(sharedText));
+  const newBlocks: Array<string> = [];
+  for (const block of splitInstructionBlocks(peerText)) {
+    if (existingBlocks.has(block)) continue;
+    existingBlocks.add(block);
+    newBlocks.push(block);
+  }
+  const base = sharedText.trimEnd();
+  const addition = newBlocks.join("\n\n");
+  const mergedSharedText =
+    addition.length === 0
+      ? sharedText
+      : base.length === 0
+        ? `${addition}\n`
+        : `${base}\n\n${addition}\n`;
+  return { newLines: newBlocks, mergedSharedText };
+}

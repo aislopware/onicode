@@ -13091,11 +13091,6 @@
     " e pausa as atualizações automáticas."
   ],
   "2c2613721b3f9d01": "Não foi possível reverter a skill.",
-  "1cfe802e69c79864": [
-    "Skills atualizados recentemente em ",
-    ["machine"],
-    " podem ser revertidos para a versão aprovada anterior ou ter a aceitação automática revogada."
-  ],
   "4a23617c29ecbe77": "Revogar aceitação automática",
   "af3b4e84f72a4aa4": "Ainda não entrou em um perfil de sincronização.",
   "4aa0de9665ef4c3d": "Tudo está atualizado.",
@@ -13241,7 +13236,6 @@
   "38e3dd905a62005d": "Sempre ativa",
   "b700919b0b439148": "Online",
   "968bc154dca86a5b": "Via relay",
-  "6a83528b6d58fdf6": "Via app",
   "a3774a17a70ddeed": "Sincronizado recentemente",
   "63017a5a1c6eb4e8": "Offline",
   "0e36a73f51f30816": "Em disputa",
@@ -16862,5 +16856,101 @@
   "d6515e16e908a762": "Tirar foto ou gravar vídeo",
   "140118abcfb24271": "Gravando vídeo",
   "551ac50634a4b00e": "Gravar vídeo",
-  "3191668c53a48a74": "Parar de gravar vídeo"
+  "3191668c53a48a74": "Parar de gravar vídeo",
+  "57e42a09e697fb79": "O destino do voucher de sessão não corresponde à máquina selecionada.",
+  "52b81645cf60a64c": "O login automático requer um endereço HTTPS. Emparelhe manualmente para conectar via HTTP simples.",
+  "ccc8d63bfe9f3c9f": "Nenhum endereço de máquina acessível foi anunciado para este par.",
+  "d3c89a8dcf1dcc44": "Não foi possível alcançar esta máquina em nenhum endereço anunciado.",
+  "518fed34a48338a0": [
+    "Digite um código de pareamento de ",
+    ["machine"],
+    " para concluir a conexão."
+  ],
+  "582eb6781e6e2098": [
+    "Não foi possível conectar automaticamente. Digite um código de pareamento para ",
+    ["machine"],
+    "."
+  ],
+  "75ddfd38aa20373e": "Máquinas no seu perfil de sincronização",
+  "ac565f7755ebd323": "Não foi possível carregar as instruções locais de outras máquinas.",
+  "8785e963cd335c18": "Tente novamente após recarregar.",
+  "e3be2df53ff75347": "Instruções locais de outras máquinas",
+  "846e64ce0158043e": "Ocultar contexto das máquinas",
+  "d44c6b0b80e1eac0": "Mostrar contexto das máquinas",
+  "7b05ebf223e48427": "Carregar",
+  "6b95f0e3c0159cd8": "Promover para Todas as minhas máquinas",
+  "8157842744376fb1": "Carregando instruções das máquinas…",
+  "485df6cf1e36df2a": "Nenhuma outra máquina publicou instruções locais ainda.",
+  "a8279b2db73d00c9": "Nenhuma instrução local nesta máquina.",
+  "439408409a0e2fd6": [["ok"], " aprovado(s), ", ["failed"], " com falha."],
+  "3331790176d6566f": [["ok"], " rejeitado(s), ", ["failed"], " com falha."],
+  "b4733767862ea936": "Não foi possível concluir a ação em lote.",
+  "a77c10340fcb9f12": "Aprovar todas as alterações executáveis pendentes?",
+  "bd5adc28ec242627": [
+    "Aprova ",
+    ["count"],
+    " alteração(ões) executável(is) pendente(s) em ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Aprovar tudo",
+  "de4a4a9619fe372d": "Alterações aplicadas automaticamente recentemente",
+  "e86f2ee9078b83d8": ["Aprovar tudo (", ["count"], ")"],
+  "1e72f879bb2d76e5": "Rejeitar tudo",
+  "64b22ee90e90f27f": ["Reverter ", ["item"], "?"],
+  "b89706d10ee55c06": ["Restaura o valor anterior em ", ["machine"], "."],
+  "9138e1b425cc768c": "Reverter",
+  "ee126b3819362ed4": "Não foi possível reverter a alteração.",
+  "08048c49cae7c578": [
+    "Alterações aplicadas automaticamente recentemente em ",
+    ["machine"],
+    " podem ser revertidas ao estado anterior com um toque."
+  ],
+  "2fa5626141c6ddff": ["Atualizações automáticas de ", ["machine"], " marcadas como confiáveis."],
+  "21def8909d454b1c": ["Atualizações automáticas de ", ["machine"], " revogadas."],
+  "245af8c1140c35e1": "Não foi possível atualizar a confiança da máquina.",
+  "518d09bdd13313d5": "Confiar na máquina de origem para aplicação automática",
+  "ba576a3a31276bb4": "Aplicar automaticamente skills, plugins, servidores MCP e fluxos de trabalho da máquina que admite este host.",
+  "47961551e4a8e574": [
+    ["syncedSettings"],
+    " de ",
+    ["totalSettings"],
+    " config. sincr. · ",
+    ["bound"],
+    " repos vinculados"
+  ],
+  "fe715df1d87439f9": "Aplicar automaticamente alterações confiáveis",
+  "db1de292e6a69da4": [
+    "Aplicar atualizações executáveis criadas por ",
+    ["machine"],
+    " sem perguntar."
+  ],
+  "7eef35c2bad370a2": "Alinhamento e prontidão da frota",
+  "d44c9aba982f914f": "Todas as máquinas correspondem ao perfil compartilhado e os provedores ativados estão prontos.",
+  "002865b974643aa6": "Inspecione diferenças de configuração e prontidão dos provedores por máquina.",
+  "72f975ac9d8a4a9f": "Todas as máquinas alinhadas",
+  "013612796f138e55": [["count"], " diferenças encontradas"],
+  "15fba8fb587c62f2": "Alinhado",
+  "69a4ae3f3532caab": "Desvio",
+  "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
+  "af1835388401ba47": [
+    ["key"],
+    " permanecerá desativado em ",
+    ["count"],
+    " máquinas até que uma versão mais recente chegue."
+  ],
+  "b1c43095e9e730e5": [
+    " Revertidas ",
+    ["rolledBack"],
+    " alteração(ões) executável(is) recente(s)."
+  ],
+  "985752667d0b811f": "Tokens estáticos e chaves de API para rotacionar",
+  "e267275bee892f51": "Rotacione estas credenciais diretamente nas configurações de cada provedor.",
+  "369617f1f4ef4694": "Alterações executáveis recentes",
+  "7407c755d8bdac7e": "Reverter alterações recentes (24h)",
+  "728bf17640e689b2": [
+    "Reverter skills, plugins, servidores MCP e fluxos de trabalho criados por ",
+    ["machine"],
+    " nas últimas 24 horas."
+  ]
 }

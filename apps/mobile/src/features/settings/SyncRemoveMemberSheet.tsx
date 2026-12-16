@@ -53,6 +53,7 @@ export function SyncRemoveMemberSheet({ route }: StaticScreenProps<SyncRemoveMem
   const [keepAdmittedIds, setKeepAdmittedIds] = useState<ReadonlySet<ProfileMemberId>>(
     () => new Set(),
   );
+  const [rollbackRecentExecEntries, setRollbackRecentExecEntries] = useState(true);
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -94,6 +95,7 @@ export function SyncRemoveMemberSheet({ route }: StaticScreenProps<SyncRemoveMem
         keepAdmitted: [...keepAdmittedIds],
         ...(trimmedReason.length > 0 ? { reason: trimmedReason } : {}),
         revokeSessions: true,
+        rollbackRecentExecEntries,
       },
     });
     setSubmitting(false);
@@ -154,6 +156,9 @@ export function SyncRemoveMemberSheet({ route }: StaticScreenProps<SyncRemoveMem
           </Text>
           <Text className="text-sm text-foreground-muted">
             {gt`Revoked ${{ sessions: revoked.revokedSessionCount }} active sessions, re-authored ${{ reauthored: revoked.reauthoredCount }} shared entries, and purged ${{ purged: revoked.purgedEntries }} entries signed by that machine.`}
+            {(revoked.rolledBackExecCount ?? 0) > 0
+              ? gt` Rolled back ${{ rolledBack: revoked.rolledBackExecCount ?? 0 }} recent executable change(s).`
+              : ""}
           </Text>
           {revoked.revokedPeerLink ? (
             <Text className="text-sm text-foreground-muted">
@@ -161,6 +166,29 @@ export function SyncRemoveMemberSheet({ route }: StaticScreenProps<SyncRemoveMem
             </Text>
           ) : null}
         </View>
+
+        {(revoked.staticTokenRevokeChecklist?.length ?? 0) > 0 ? (
+          <ListSection
+            title={gt`Static tokens & API keys to rotate`}
+            footer={gt`Rotate these credentials directly in each provider's settings.`}
+          >
+            {revoked.staticTokenRevokeChecklist!.map((item, index) => (
+              <View
+                key={`${item.kind}:${item.label}:${item.target ?? ""}`}
+                className={
+                  index > 0
+                    ? "gap-0.5 border-t border-border-subtle px-4 py-3"
+                    : "gap-0.5 px-4 py-3"
+                }
+              >
+                <Text className="font-oni-medium text-base text-foreground">{item.label}</Text>
+                {item.target !== undefined ? (
+                  <Text className="text-sm text-foreground-muted">{item.target}</Text>
+                ) : null}
+              </View>
+            ))}
+          </ListSection>
+        ) : null}
 
         <ListSection
           title={gt`Security follow-up checklist`}
@@ -291,6 +319,17 @@ export function SyncRemoveMemberSheet({ route }: StaticScreenProps<SyncRemoveMem
           {gt`No other active machines were admitted by ${{ machine: targetLabel }}.`}
         </Text>
       )}
+
+      <ListSection title={gt`Recent executable changes`}>
+        <ListToggleRow
+          icon="arrow.uturn.backward"
+          label={gt`Roll back recent changes (24h)`}
+          description={gt`Revert skills, plugins, MCP servers, and workflows authored by ${{ machine: targetLabel }} in the last 24 hours.`}
+          value={rollbackRecentExecEntries}
+          disabled={submitting || !canRemove}
+          onValueChange={setRollbackRecentExecEntries}
+        />
+      </ListSection>
 
       <ListSection title={gt`Reason (optional)`}>
         <View className="px-4 py-3">

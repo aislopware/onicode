@@ -13009,11 +13009,6 @@
     " och pausar automatiska uppdateringar."
   ],
   "2c2613721b3f9d01": "Kunde inte återställa skillen.",
-  "1cfe802e69c79864": [
-    "Nyligen uppdaterade skills på ",
-    ["machine"],
-    " kan återställas till sin föregående godkända version eller få automatiskt godkännande återkallat."
-  ],
   "4a23617c29ecbe77": "Återkalla automatiskt godkännande",
   "af3b4e84f72a4aa4": "Inte ansluten till någon synkprofil ännu.",
   "4aa0de9665ef4c3d": "Allt är uppdaterat.",
@@ -13150,7 +13145,6 @@
   "38e3dd905a62005d": "Alltid på",
   "b700919b0b439148": "Online",
   "968bc154dca86a5b": "Via relä",
-  "6a83528b6d58fdf6": "Via app",
   "a3774a17a70ddeed": "Nyligen synkad",
   "63017a5a1c6eb4e8": "Offline",
   "0e36a73f51f30816": "Konflikt",
@@ -16743,5 +16737,97 @@
   "d6515e16e908a762": "Ta foto eller spela in video",
   "140118abcfb24271": "Spelar in video",
   "551ac50634a4b00e": "Spela in video",
-  "3191668c53a48a74": "Stoppa videoinspelning"
+  "3191668c53a48a74": "Stoppa videoinspelning",
+  "57e42a09e697fb79": "Sessionskupongens mål matchar inte den valda datorn.",
+  "52b81645cf60a64c": "Automatisk inloggning kräver en HTTPS-adress. Parkoppla manuellt för att ansluta via vanlig HTTP.",
+  "ccc8d63bfe9f3c9f": "Ingen nåbar maskinadress har annonserats för denna peer.",
+  "d3c89a8dcf1dcc44": "Kunde inte nå den här maskinen på någon annonserad adress.",
+  "518fed34a48338a0": [
+    "Ange en parkopplingskod från ",
+    ["machine"],
+    " för att slutföra anslutningen."
+  ],
+  "582eb6781e6e2098": [
+    "Kunde inte ansluta automatiskt. Ange en parkopplingskod för ",
+    ["machine"],
+    "."
+  ],
+  "75ddfd38aa20373e": "Maskiner i din synkroniseringsprofil",
+  "ac565f7755ebd323": "Kunde inte läsa in andra datorers lokala instruktioner.",
+  "8785e963cd335c18": "Försök igen efter omladdning.",
+  "e3be2df53ff75347": "Andra maskiners lokala instruktioner",
+  "846e64ce0158043e": "Dölj maskinkontext",
+  "d44c6b0b80e1eac0": "Visa maskinkontext",
+  "7b05ebf223e48427": "Läs in",
+  "6b95f0e3c0159cd8": "Befordra till Alla mina maskiner",
+  "8157842744376fb1": "Läser in maskininstruktioner…",
+  "485df6cf1e36df2a": "Inga andra maskiner har publicerat lokala instruktioner ännu.",
+  "a8279b2db73d00c9": "Inga lokala instruktioner på denna maskin.",
+  "439408409a0e2fd6": [["ok"], " godkända, ", ["failed"], " misslyckades."],
+  "3331790176d6566f": [["ok"], " avvisade, ", ["failed"], " misslyckades."],
+  "b4733767862ea936": "Kunde inte slutföra massåtgärden.",
+  "a77c10340fcb9f12": "Godkänna alla väntande körbara ändringar?",
+  "bd5adc28ec242627": [
+    "Godkänner ",
+    ["count"],
+    " väntande körbara ändring(ar) på ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Godkänn alla",
+  "de4a4a9619fe372d": "Nyligen automatiskt tillämpade ändringar",
+  "e86f2ee9078b83d8": ["Godkänn alla (", ["count"], ")"],
+  "1e72f879bb2d76e5": "Avvisa alla",
+  "64b22ee90e90f27f": ["Återställa ", ["item"], "?"],
+  "b89706d10ee55c06": ["Återställer föregående värde på ", ["machine"], "."],
+  "9138e1b425cc768c": "Återställ",
+  "ee126b3819362ed4": "Kunde inte återställa ändringen.",
+  "08048c49cae7c578": [
+    "Nyligen automatiskt tillämpade ändringar på ",
+    ["machine"],
+    " kan återställas till föregående läge med ett tryck."
+  ],
+  "2fa5626141c6ddff": ["Litar nu på automatiska uppdateringar från ", ["machine"], "."],
+  "21def8909d454b1c": ["Återkallade automatiska uppdateringar från ", ["machine"], "."],
+  "245af8c1140c35e1": "Kunde inte uppdatera maskinförtroende.",
+  "518d09bdd13313d5": "Lita på källmaskinen för automatisk tillämpning",
+  "ba576a3a31276bb4": "Tillämpa färdigheter, tillägg, MCP-servrar och arbetsflöden automatiskt från maskinen som lägger till denna värd.",
+  "47961551e4a8e574": [
+    ["syncedSettings"],
+    " av ",
+    ["totalSettings"],
+    " inställningar synkade · ",
+    ["bound"],
+    " arkiv länkade"
+  ],
+  "fe715df1d87439f9": "Tillämpa betrodda ändringar automatiskt",
+  "db1de292e6a69da4": [
+    "Tillämpa körbara uppdateringar skapade av ",
+    ["machine"],
+    " utan att fråga."
+  ],
+  "7eef35c2bad370a2": "Flottsynkronisering och beredskap",
+  "d44c9aba982f914f": "Alla maskiner matchar den delade profilen och aktiverade leverantörer är redo.",
+  "002865b974643aa6": "Granska inställningsskillnader och leverantörsberedskap per maskin.",
+  "72f975ac9d8a4a9f": "Alla maskiner i synk",
+  "013612796f138e55": [["count"], " skillnader hittades"],
+  "15fba8fb587c62f2": "I synk",
+  "69a4ae3f3532caab": "Avvikelse",
+  "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
+  "af1835388401ba47": [
+    ["key"],
+    " förblir inaktiverad på ",
+    ["count"],
+    " datorer tills en nyare version kommer."
+  ],
+  "b1c43095e9e730e5": [" Återställde ", ["rolledBack"], " nyligen körbara ändring(ar)."],
+  "985752667d0b811f": "Statiska token och API-nycklar att rotera",
+  "e267275bee892f51": "Rotera dessa uppgifter direkt i varje leverantörs inställningar.",
+  "369617f1f4ef4694": "Nyligen gjorda körbara ändringar",
+  "7407c755d8bdac7e": "Återställ senaste ändringar (24 tim)",
+  "728bf17640e689b2": [
+    "Återställ färdigheter, tillägg, MCP-servrar och arbetsflöden skapade av ",
+    ["machine"],
+    " under de senaste 24 timmarna."
+  ]
 }

@@ -57,8 +57,11 @@ vi.mock("../../state/profileSync", () => {
           return trueAtom;
         },
       },
+      approveBatch: cmd,
+      rejectBatch: cmd,
       trustSkillOrigin: cmd,
       rollbackSkill: cmd,
+      revertEntry: cmd,
       discardFutureEntry: cmd,
       resolveDispute: cmd,
       bindRepo: cmd,
@@ -295,7 +298,7 @@ describe("NeedsAttentionPanel", () => {
     );
 
     await expect.element(screen.getByText("Everything is up to date")).toBeVisible();
-    await expect.element(screen.getByText("Recent skill updates")).toBeVisible();
+    await expect.element(screen.getByText("Recent auto-applied changes")).toBeVisible();
     await expect
       .element(screen.getByText("Auto-accepted skill update for deploy-helper"))
       .toBeVisible();

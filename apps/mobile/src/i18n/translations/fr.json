@@ -13135,11 +13135,6 @@
     " et met en pause les mises à jour automatiques."
   ],
   "2c2613721b3f9d01": "Impossible de restaurer la skill.",
-  "1cfe802e69c79864": [
-    "Les skills récemment mis à jour sur ",
-    ["machine"],
-    " peuvent être restaurés à leur version approuvée précédente ou voir leur acceptation automatique révoquée."
-  ],
   "4a23617c29ecbe77": "Révoquer l'acceptation automatique",
   "af3b4e84f72a4aa4": "Pas encore rejoint un profil de synchronisation.",
   "4aa0de9665ef4c3d": "Tout est à jour.",
@@ -13281,7 +13276,6 @@
   "38e3dd905a62005d": "Toujours active",
   "b700919b0b439148": "En ligne",
   "968bc154dca86a5b": "Via relais",
-  "6a83528b6d58fdf6": "Via l’app",
   "a3774a17a70ddeed": "Synchronisé récemment",
   "63017a5a1c6eb4e8": "Hors ligne",
   "0e36a73f51f30816": "En conflit",
@@ -16922,5 +16916,101 @@
   "d6515e16e908a762": "Prendre une photo ou une vidéo",
   "140118abcfb24271": "Enregistrement vidéo en cours",
   "551ac50634a4b00e": "Enregistrer une vidéo",
-  "3191668c53a48a74": "Arrêter l’enregistrement vidéo"
+  "3191668c53a48a74": "Arrêter l’enregistrement vidéo",
+  "57e42a09e697fb79": "La cible du bon de session ne correspond pas à la machine sélectionnée.",
+  "52b81645cf60a64c": "La connexion automatique nécessite une adresse HTTPS. Associez manuellement pour vous connecter via HTTP en clair.",
+  "ccc8d63bfe9f3c9f": "Aucune adresse de machine accessible n'a été annoncée pour ce pair.",
+  "d3c89a8dcf1dcc44": "Impossible de joindre cette machine sur les adresses annoncées.",
+  "518fed34a48338a0": [
+    "Saisissez un code d'appairage depuis ",
+    ["machine"],
+    " pour terminer la connexion."
+  ],
+  "582eb6781e6e2098": [
+    "Connexion automatique impossible. Saisissez un code d'appairage pour ",
+    ["machine"],
+    "."
+  ],
+  "75ddfd38aa20373e": "Machines dans votre profil de synchronisation",
+  "ac565f7755ebd323": "Impossible de charger les instructions locales des autres machines.",
+  "8785e963cd335c18": "Réessayez après avoir rechargé.",
+  "e3be2df53ff75347": "Instructions locales des autres machines",
+  "846e64ce0158043e": "Masquer le contexte des machines",
+  "d44c6b0b80e1eac0": "Afficher le contexte des machines",
+  "7b05ebf223e48427": "Charger",
+  "6b95f0e3c0159cd8": "Promouvoir vers Toutes mes machines",
+  "8157842744376fb1": "Chargement des instructions des machines…",
+  "485df6cf1e36df2a": "Aucune autre machine n'a encore publié d'instructions locales.",
+  "a8279b2db73d00c9": "Aucune instruction locale sur cette machine.",
+  "439408409a0e2fd6": [["ok"], " approuvé(s), ", ["failed"], " échec(s)."],
+  "3331790176d6566f": [["ok"], " refusé(s), ", ["failed"], " échec(s)."],
+  "b4733767862ea936": "Impossible de terminer l'action groupée.",
+  "a77c10340fcb9f12": "Approuver toutes les modifications exécutables en attente ?",
+  "bd5adc28ec242627": [
+    "Approuve ",
+    ["count"],
+    " modification(s) exécutable(s) en attente sur ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Tout approuver",
+  "de4a4a9619fe372d": "Modifications appliquées automatiquement récemment",
+  "e86f2ee9078b83d8": ["Tout approuver (", ["count"], ")"],
+  "1e72f879bb2d76e5": "Tout rejeter",
+  "64b22ee90e90f27f": ["Restaurer ", ["item"], " ?"],
+  "b89706d10ee55c06": ["Restaure la valeur précédente sur ", ["machine"], "."],
+  "9138e1b425cc768c": "Restaurer",
+  "ee126b3819362ed4": "Impossible de restaurer la modification.",
+  "08048c49cae7c578": [
+    "Les modifications appliquées automatiquement récemment sur ",
+    ["machine"],
+    " peuvent être restaurées à leur état précédent en un geste."
+  ],
+  "2fa5626141c6ddff": ["Mises à jour automatiques approuvées depuis ", ["machine"], "."],
+  "21def8909d454b1c": ["Mises à jour automatiques révoquées depuis ", ["machine"], "."],
+  "245af8c1140c35e1": "Impossible de mettre à jour la confiance de la machine.",
+  "518d09bdd13313d5": "Faire confiance à la machine source pour l'application automatique",
+  "ba576a3a31276bb4": "Appliquer automatiquement les skills, plugins, serveurs MCP et workflows de la machine qui admet cet hôte.",
+  "47961551e4a8e574": [
+    ["syncedSettings"],
+    " sur ",
+    ["totalSettings"],
+    " paramètres sync. · ",
+    ["bound"],
+    " dépôts liés"
+  ],
+  "fe715df1d87439f9": "Appliquer automatiquement les modifications approuvées",
+  "db1de292e6a69da4": [
+    "Appliquer les mises à jour exécutables créées par ",
+    ["machine"],
+    " sans confirmation."
+  ],
+  "7eef35c2bad370a2": "Alignement et disponibilité de la flotte",
+  "d44c9aba982f914f": "Toutes les machines correspondent au profil partagé et les fournisseurs activés sont prêts.",
+  "002865b974643aa6": "Inspectez les différences de paramètres et la disponibilité des fournisseurs par machine.",
+  "72f975ac9d8a4a9f": "Toutes les machines sont alignées",
+  "013612796f138e55": [["count"], " différences trouvées"],
+  "15fba8fb587c62f2": "Aligné",
+  "69a4ae3f3532caab": "Écart",
+  "a9ac84e6248e24af": [["machine"], " : ", ["state"]],
+  "af1835388401ba47": [
+    ["key"],
+    " restera désactivé sur ",
+    ["count"],
+    " machines jusqu’à l’arrivée d’une version plus récente."
+  ],
+  "b1c43095e9e730e5": [
+    " ",
+    ["rolledBack"],
+    " modification(s) exécutable(s) récente(s) annulée(s)."
+  ],
+  "985752667d0b811f": "Jetons statiques et clés API à renouveler",
+  "e267275bee892f51": "Renouvelez ces identifiants directement dans les paramètres de chaque fournisseur.",
+  "369617f1f4ef4694": "Modifications exécutables récentes",
+  "7407c755d8bdac7e": "Annuler les modifications récentes (24 h)",
+  "728bf17640e689b2": [
+    "Annuler les skills, plugins, serveurs MCP et workflows créés par ",
+    ["machine"],
+    " au cours des dernières 24 heures."
+  ]
 }

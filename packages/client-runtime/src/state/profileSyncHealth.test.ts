@@ -7,11 +7,17 @@ import {
 } from "@onicode/contracts";
 
 import {
+  computeFleetDriftSummary,
   deriveProfileSyncHealth,
+  describeSyncKey,
+  discoverUnaddedProfilePeers,
   hasMachineOverrideForServerKeys,
   inferMemberTransport,
+  isEncryptedVoucherOrigin,
   isMemberReachable,
   machineOverrideMatchesServerSettingKey,
+  memberTransportDisplayKind,
+  selectProfileGatewayEnvironmentId,
 } from "./profileSyncHealth.ts";
 
 const makeMember = (
@@ -158,5 +164,143 @@ describe("profileSyncHealth", () => {
     expect(
       hasMachineOverrideForServerKeys(new Set(["model-pref/claudeAgent"]), ["favorites"]),
     ).toBe(false);
+  });
+
+  it("hides misleading pipe badges on mobile and summarizes fleet drift & peer discovery", () => {
+    expect(describeSyncKey("theme-css", "midnight")).toBe("Theme CSS: midnight");
+    expect(describeSyncKey("workflow", "nightly")).toBe("Workflow: nightly");
+
+    expect(
+      memberTransportDisplayKind(
+        { connected: false, origins: [], transport: "offline" },
+        { relayEnabled: false, connectedToApp: true, canPipeBetweenPeers: false },
+      ),
+    ).toBe("offline");
+    expect(
+      memberTransportDisplayKind(
+        { connected: false, origins: [], transport: "offline" },
+        { relayEnabled: false, connectedToApp: true, canPipeBetweenPeers: true },
+      ),
+    ).toBe("pipe");
+    expect(
+      memberTransportDisplayKind(
+        { connected: true, origins: [], transport: "pipe" },
+        { relayEnabled: true, connectedToApp: true, canPipeBetweenPeers: false },
+      ),
+    ).toBe("relay");
+
+    const drift = computeFleetDriftSummary([
+      {
+        memberId: ProfileMemberId.make("m1"),
+        environmentId: EnvironmentId.make("env-1"),
+        label: "Mac mini",
+        updatedAt: "2026-12-16T00:00:00.000Z",
+        settingsHashes: { "settings/favorites": "aaa", "settings/wordWrap": "bbb" },
+        machineOverrides: [],
+        providers: [{ instanceId: "claudeAgent", desiredEnabled: true, availability: "ready" }],
+      },
+      {
+        memberId: ProfileMemberId.make("m2"),
+        environmentId: EnvironmentId.make("env-2"),
+        label: "MacBook Pro",
+        updatedAt: "2026-12-16T00:00:00.000Z",
+        settingsHashes: { "settings/favorites": "ccc", "settings/wordWrap": "bbb" },
+        machineOverrides: [{ ns: "settings", key: "defaultAutoPull" }],
+        providers: [
+          { instanceId: "claudeAgent", desiredEnabled: true, availability: "needs_sign_in" },
+        ],
+      },
+    ]);
+    expect(drift.isFullyAligned).toBe(false);
+    expect(drift.divergedKeys.map((k) => k.key)).toEqual(["settings/favorites"]);
+    expect(drift.membersWithOverrides).toHaveLength(1);
+    expect(drift.providerReadiness[0]?.hasMismatch).toBe(true);
+
+    const discovered = discoverUnaddedProfilePeers({
+      members: [
+        makeMember({
+          memberId: ProfileMemberId.make("m1"),
+          environmentId: EnvironmentId.make("env-1"),
+          isSelf: true,
+          origins: ["https://mini.ts.net"],
+        }),
+        makeMember({
+          memberId: ProfileMemberId.make("m2"),
+          environmentId: EnvironmentId.make("env-2"),
+          label: "MacBook Pro",
+          origins: ["http://192.168.1.9:3773", "https://mbp.ts.net"],
+          connected: true,
+        }),
+        makeMember({
+          memberId: ProfileMemberId.make("m3"),
+          environmentId: EnvironmentId.make("env-3"),
+          label: "Already Added",
+          origins: ["https://added.ts.net"],
+        }),
+      ],
+      savedEnvironmentIds: new Set([EnvironmentId.make("env-3")]),
+    });
+    expect(discovered).toHaveLength(1);
+    expect(discovered[0]?.preferredOrigin).toBe("https://mbp.ts.net");
+
+    expect(
+      selectProfileGatewayEnvironmentId({
+        localEnvironmentId: null,
+        connectedEnvironmentIds: [EnvironmentId.make("env-b"), EnvironmentId.make("env-a")],
+        profileMemberEnvironmentIds: new Set([EnvironmentId.make("env-b")]),
+      }),
+    ).toBe(EnvironmentId.make("env-b"));
+
+    // Desktop never pulls profile themes/defaults from arbitrary unjoined remote hosts.
+    expect(
+      selectProfileGatewayEnvironmentId({
+        localEnvironmentId: null,
+        connectedEnvironmentIds: [EnvironmentId.make("env-remote")],
+        profileMemberEnvironmentIds: new Set(),
+      }),
+    ).toBeNull();
+    expect(
+      selectProfileGatewayEnvironmentId({
+        localEnvironmentId: null,
+        connectedEnvironmentIds: [EnvironmentId.make("env-remote")],
+        profileMemberEnvironmentIds: new Set(),
+        allowUnjoinedFallback: true,
+      }),
+    ).toBe(EnvironmentId.make("env-remote"));
+  });
+
+  it("rejects loopback, link-local, credentialed, and non-http origins when ranking peer routes", () => {
+    const discovered = discoverUnaddedProfilePeers({
+      members: [
+        makeMember({
+          memberId: ProfileMemberId.make("m2"),
+          environmentId: EnvironmentId.make("env-2"),
+          label: "Remote",
+          origins: [
+            "http://127.0.0.1:3773",
+            "http://localhost:3773",
+            "http://169.254.169.254/latest",
+            "http://[::ffff:127.0.0.1]:3773",
+            "http://[::ffff:169.254.169.254]",
+            "http://[::ffff:0.0.0.0]:3773",
+            "https://user:pass@evil.ts.net",
+            "ws://192.168.1.20:3773",
+            "wss://remote.ts.net",
+          ],
+          connected: true,
+        }),
+      ],
+      savedEnvironmentIds: new Set(),
+    });
+    expect(discovered).toHaveLength(1);
+    expect(discovered[0]?.origins).toEqual(["https://remote.ts.net", "http://192.168.1.20:3773"]);
+
+    // Plaintext HTTP peers stay visible for manual discovery, but voucher redemption requires TLS.
+    expect(isEncryptedVoucherOrigin("https://remote.ts.net")).toBe(true);
+    expect(isEncryptedVoucherOrigin("wss://remote.ts.net")).toBe(true);
+    expect(isEncryptedVoucherOrigin("http://192.168.1.20:3773")).toBe(false);
+    expect(isEncryptedVoucherOrigin("http://100.64.0.10:3773")).toBe(false);
+    expect(isEncryptedVoucherOrigin("https://user:pass@remote.ts.net")).toBe(false);
+    expect(isEncryptedVoucherOrigin("https://127.0.0.1:8443")).toBe(false);
   });
 });

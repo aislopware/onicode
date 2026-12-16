@@ -150,9 +150,8 @@ import {
   ProfileSyncOfferRouteInput,
   ProfileSyncOfferRouteResult,
   ProfileSyncPendingApprovalsResult,
+  ProfileSyncReadClientPrefsInput,
   ProfileSyncReadClientPrefsResult,
-  ProfileSyncReadClientPrefsV2Input,
-  ProfileSyncReadClientPrefsV2Result,
   ProfileSyncReconcileInput,
   ProfileSyncReconcileResult,
   ProfileSyncRejectApprovalInput,
@@ -185,8 +184,6 @@ import {
   ProfileSyncVouchClientSessionResult,
   ProfileSyncWriteClientPrefsInput,
   ProfileSyncWriteClientPrefsResult,
-  ProfileSyncWriteClientPrefsV2Input,
-  ProfileSyncWriteClientPrefsV2Result,
   RepoBindingBindInput,
   RepoBindingError,
   RepoBindingRecord,
@@ -579,6 +576,11 @@ import {
   ServerProcessResourceHistoryResult,
   ServerSignalProcessInput,
   ServerSignalProcessResult,
+  ServerEnvironmentThemeError,
+  ServerUpsertEnvironmentThemeInput,
+  ServerUpsertEnvironmentThemeResult,
+  ServerRemoveEnvironmentThemeInput,
+  ServerRemoveEnvironmentThemeResult,
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
@@ -916,6 +918,8 @@ export const WS_METHODS = {
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
   serverUpdateSettings: "server.updateSettings",
+  serverUpsertEnvironmentTheme: "server.upsertEnvironmentTheme",
+  serverRemoveEnvironmentTheme: "server.removeEnvironmentTheme",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
@@ -995,8 +999,6 @@ export const WS_METHODS = {
   profileSyncListMachineOverrides: "profileSync.listMachineOverrides",
   profileSyncReadClientPrefs: "profileSync.readClientPrefs",
   profileSyncWriteClientPrefs: "profileSync.writeClientPrefs",
-  profileSyncReadClientPrefsV2: "profileSync.readClientPrefsV2",
-  profileSyncWriteClientPrefsV2: "profileSync.writeClientPrefsV2",
   profileSyncSubscribeClientPrefs: "profileSync.subscribeClientPrefs",
   profileSyncListMemberDigests: "profileSync.listMemberDigests",
   profileSyncListMemberExecTrust: "profileSync.listMemberExecTrust",
@@ -1635,6 +1637,18 @@ const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   }),
   success: ServerSettingsUpdateResult,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerUpsertEnvironmentThemeRpc = Rpc.make(WS_METHODS.serverUpsertEnvironmentTheme, {
+  payload: ServerUpsertEnvironmentThemeInput,
+  success: ServerUpsertEnvironmentThemeResult,
+  error: Schema.Union([ServerEnvironmentThemeError, EnvironmentAuthorizationError]),
+});
+
+const WsServerRemoveEnvironmentThemeRpc = Rpc.make(WS_METHODS.serverRemoveEnvironmentTheme, {
+  payload: ServerRemoveEnvironmentThemeInput,
+  success: ServerRemoveEnvironmentThemeResult,
+  error: Schema.Union([ServerEnvironmentThemeError, EnvironmentAuthorizationError]),
 });
 
 const WsServerDiscoverSourceControlRpc = Rpc.make(WS_METHODS.serverDiscoverSourceControl, {
@@ -3431,7 +3445,7 @@ const WsProfileSyncListMachineOverridesRpc = Rpc.make(WS_METHODS.profileSyncList
 });
 
 const WsProfileSyncReadClientPrefsRpc = Rpc.make(WS_METHODS.profileSyncReadClientPrefs, {
-  payload: Schema.Struct({}),
+  payload: ProfileSyncReadClientPrefsInput,
   success: ProfileSyncReadClientPrefsResult,
   error: ProfileSyncRpcError,
 });
@@ -3439,18 +3453,6 @@ const WsProfileSyncReadClientPrefsRpc = Rpc.make(WS_METHODS.profileSyncReadClien
 const WsProfileSyncWriteClientPrefsRpc = Rpc.make(WS_METHODS.profileSyncWriteClientPrefs, {
   payload: ProfileSyncWriteClientPrefsInput,
   success: ProfileSyncWriteClientPrefsResult,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncReadClientPrefsV2Rpc = Rpc.make(WS_METHODS.profileSyncReadClientPrefsV2, {
-  payload: ProfileSyncReadClientPrefsV2Input,
-  success: ProfileSyncReadClientPrefsV2Result,
-  error: ProfileSyncRpcError,
-});
-
-const WsProfileSyncWriteClientPrefsV2Rpc = Rpc.make(WS_METHODS.profileSyncWriteClientPrefsV2, {
-  payload: ProfileSyncWriteClientPrefsV2Input,
-  success: ProfileSyncWriteClientPrefsV2Result,
   error: ProfileSyncRpcError,
 });
 
@@ -3889,6 +3891,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetDatabaseStorageRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
+  WsServerUpsertEnvironmentThemeRpc,
+  WsServerRemoveEnvironmentThemeRpc,
   WsPeerLinksListRpc,
   WsTailnetListDevicesRpc,
   WsPeerLinksNamesRpc,
@@ -3985,8 +3989,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsProfileSyncListMachineOverridesRpc,
   WsProfileSyncReadClientPrefsRpc,
   WsProfileSyncWriteClientPrefsRpc,
-  WsProfileSyncReadClientPrefsV2Rpc,
-  WsProfileSyncWriteClientPrefsV2Rpc,
   WsProfileSyncSubscribeClientPrefsRpc,
   WsProfileSyncListMemberDigestsRpc,
   WsProfileSyncListMemberExecTrustRpc,

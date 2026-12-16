@@ -1,6 +1,10 @@
 import { msg } from "gt-i18n";
 import { detailFromError, translatableDetail } from "../errors/translatable.ts";
-import type { DesktopSshEnvironmentTarget, EnvironmentId } from "@onicode/contracts";
+import type {
+  DesktopSshEnvironmentTarget,
+  EnvironmentId,
+  ProfileSyncSessionVoucher,
+} from "@onicode/contracts";
 import { resolveRemotePairingTarget } from "@onicode/shared/remote";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -11,8 +15,15 @@ import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 
-import { bootstrapRemoteBearerSession } from "../authorization/remote.ts";
+import {
+  bootstrapRemoteBearerSession,
+  exchangeProfileSessionVoucher,
+} from "../authorization/remote.ts";
 import { deriveWsBaseUrl, normalizeHttpBaseUrl } from "../environment/endpoint.ts";
+import {
+  isEncryptedVoucherOrigin,
+  validateAndRankPeerOrigins,
+} from "../state/profileSyncHealth.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
@@ -70,6 +81,14 @@ export interface BearerConnectionUpdateInput {
   readonly httpBaseUrl: string;
 }
 
+/** A peer discovered from the active Profile Sync roster, signed in via a one-time session voucher. */
+export interface ProfileVoucherConnectionInput {
+  readonly origins: ReadonlyArray<string>;
+  readonly voucher: ProfileSyncSessionVoucher;
+  readonly signatureB64: string;
+  readonly expectedEnvironmentId?: EnvironmentId;
+}
+
 export class ConnectionOnboarding extends Context.Service<
   ConnectionOnboarding,
   {
@@ -87,6 +106,12 @@ export class ConnectionOnboarding extends Context.Service<
     >;
     readonly registerSsh: (
       input: SshConnectionInput,
+    ) => Effect.Effect<
+      EnvironmentId,
+      ConnectionAttemptError | Persistence.ConnectionPersistenceError
+    >;
+    readonly registerProfileVoucher: (
+      input: ProfileVoucherConnectionInput,
     ) => Effect.Effect<
       EnvironmentId,
       ConnectionAttemptError | Persistence.ConnectionPersistenceError
@@ -222,6 +247,121 @@ const registerPairingConnection = Effect.fn(
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const knownAddressOnly = input.expectedEnvironmentId === undefined;
   if (!(yield* registry.register(registration, { knownAddressOnly }))) {
+    return registration.target.environmentId;
+  }
+  yield* registry.setCompatibility(registration.target.environmentId, null);
+  yield* registry
+    .setEnabled(registration.target.environmentId, true)
+    .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
+  return registration.target.environmentId;
+});
+
+const registerProfileVoucherConnection = Effect.fn(
+  "clientRuntime.connection.onboarding.registerProfileVoucherConnection",
+)(function* (input: ProfileVoucherConnectionInput) {
+  const presentation = yield* ClientCapabilities.ClientPresentation;
+  const clientVersion = yield* ClientCapabilities.ClientAppVersion;
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  if (
+    input.expectedEnvironmentId !== undefined &&
+    input.expectedEnvironmentId !== input.voucher.targetEnvironmentId
+  ) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(msg("Session voucher target does not match the selected machine.")),
+    });
+  }
+  const rankedOrigins = validateAndRankPeerOrigins(input.origins);
+  const normalizedOrigins = rankedOrigins.filter(isEncryptedVoucherOrigin);
+  if (normalizedOrigins.length === 0) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(
+        rankedOrigins.length > 0
+          ? msg(
+              "Automatic sign-in requires an HTTPS address. Pair manually to connect over plain HTTP.",
+            )
+          : msg("No reachable machine address was advertised for this peer."),
+      ),
+    });
+  }
+
+  const expectedId = input.voucher.targetEnvironmentId;
+  let matchedOrigin: string | null = null;
+  let matchedDescriptor: Effect.Success<
+    ReturnType<typeof fetchRemoteEnvironmentDescriptor>
+  > | null = null;
+  let lastError: ConnectionAttemptError | null = null;
+
+  // Probe descriptor before spending the single-use voucher nonce.
+  for (const httpBaseUrl of normalizedOrigins) {
+    const fetched = yield* fetchRemoteEnvironmentDescriptor({
+      httpBaseUrl,
+      timeoutMs: REACHABILITY_TIMEOUT_MS,
+    }).pipe(Effect.mapError(mapRemoteEnvironmentError), Effect.result);
+    if (fetched._tag === "Failure") {
+      lastError = fetched.failure;
+      continue;
+    }
+    if (fetched.success.environmentId !== expectedId) {
+      lastError = differentMachineError(fetched.success.label);
+      continue;
+    }
+    matchedOrigin = httpBaseUrl;
+    matchedDescriptor = fetched.success;
+    break;
+  }
+
+  if (matchedOrigin === null || matchedDescriptor === null) {
+    return yield* (
+      lastError ??
+      new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(msg("Could not reach this machine on any advertised address.")),
+      })
+    );
+  }
+
+  const canonicalOrigin = normalizeHttpBaseUrl(matchedOrigin);
+  const wsBaseUrl = deriveWsBaseUrl(canonicalOrigin);
+  const connectionId = bearerConnectionId(matchedDescriptor.environmentId, canonicalOrigin);
+  const route = {
+    target: new BearerConnectionTarget({
+      environmentId: matchedDescriptor.environmentId,
+      label: matchedDescriptor.label,
+      connectionId,
+    }),
+    profile: new BearerConnectionProfile({
+      connectionId,
+      environmentId: matchedDescriptor.environmentId,
+      label: matchedDescriptor.label,
+      httpBaseUrl: canonicalOrigin,
+      wsBaseUrl,
+    }),
+  };
+
+  const compatibilityError = environmentCompatibilityError(matchedDescriptor, clientVersion);
+  if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
+    return yield* compatibilityError;
+  }
+
+  const access = yield* exchangeProfileSessionVoucher({
+    httpBaseUrl: matchedOrigin,
+    payload: {
+      voucher: input.voucher,
+      signatureB64: input.signatureB64,
+      client: presentation.metadata,
+    },
+  }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+
+  const registration = new BearerConnectionRegistration({
+    ...route,
+    credential: new BearerConnectionCredential({
+      token: access.access_token,
+    }),
+  });
+
+  if (!(yield* registry.register(registration, { knownAddressOnly: false }))) {
     return registration.target.environmentId;
   }
   yield* registry.setCompatibility(registration.target.environmentId, null);
@@ -463,6 +603,14 @@ export const make = Effect.gen(function* () {
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.SshEnvironmentGateway, ssh),
+    ),
+    registerProfileVoucher: Effect.fnUntraced(
+      function* (input) {
+        return yield* registerProfileVoucherConnection(input);
+      },
+      Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
+      Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
     ),
     updateBearer: Effect.fnUntraced(
       function* (input) {

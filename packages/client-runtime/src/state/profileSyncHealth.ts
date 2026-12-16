@@ -2,6 +2,8 @@ import * as DateTime from "effect/DateTime";
 import type {
   EnvironmentId,
   ProfileMemberId,
+  ProfileSyncMemberDigest,
+  ProfileSyncMemberProviderReadiness,
   ProfileSyncMemberSummary,
   ProfileSyncPendingApproval,
   ProfileSyncStatus,
@@ -113,8 +115,8 @@ export function deriveProfileSyncBannerState(
   return "none";
 }
 
-/** Formats an internal `(ns, key)` machine override pair into a clean human-readable label. */
-export function humanizeMachineOverrideKey(ns: string, key: string): string {
+/** Formats an internal `(ns, key)` sync key into a clean, user-friendly label. */
+export function describeSyncKey(ns: string, key: string): string {
   const words = key
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/[_-]+/g, " ")
@@ -123,6 +125,10 @@ export function humanizeMachineOverrideKey(ns: string, key: string): string {
   switch (ns) {
     case "settings":
     case "settings-exec":
+      return titled;
+    case "client":
+    case "client-pref":
+    case "client-device":
       return titled;
     case "mcp":
     case "mcp-switch":
@@ -139,9 +145,44 @@ export function humanizeMachineOverrideKey(ns: string, key: string): string {
     case "repo-settings":
     case "repo-exec":
       return `Repo setting: ${key}`;
+    case "skill":
+      return `Skill: ${key}`;
+    case "plugin":
+      return `Plugin: ${key}`;
+    case "workflow":
+      return `Workflow: ${key}`;
+    case "schedule":
+      return `Scheduled task: ${key}`;
+    case "theme":
+      return `Theme: ${key}`;
+    case "theme-css":
+      return `Theme CSS: ${key}`;
+    case "theme-default":
+      return `Default theme (${key})`;
+    case "keybinding":
+      return `Keybinding: ${key}`;
+    case "instructions":
+      return `Instructions (${key})`;
+    case "issue-tracker-account":
+      return `Issue tracker: ${key}`;
+    case "device-host":
+      return `Device host: ${key}`;
+    case "text-generator":
+      return `Text generator: ${key}`;
+    case "usage-source":
+      return `Usage source: ${key}`;
+    case "source-control-exec":
+      return `Source control host: ${key}`;
+    case "relay":
+      return `Sync relay (${key})`;
     default:
       return `${ns}: ${titled}`;
   }
+}
+
+/** Formats an internal `(ns, key)` machine override pair into a clean human-readable label. */
+export function humanizeMachineOverrideKey(ns: string, key: string): string {
+  return describeSyncKey(ns, key);
 }
 
 export interface GroupedPendingApproval {
@@ -322,4 +363,335 @@ export function hasMachineOverrideForServerKeys(
     }
   }
   return false;
+}
+
+/**
+ * Classifies how a member reaches the sync profile without showing misleading "Via app" badges
+ * on clients that cannot bridge/pipe between peers (such as mobile).
+ */
+export function memberTransportDisplayKind(
+  member: Pick<ProfileSyncMemberSummary, "connected" | "origins" | "transport">,
+  options: {
+    readonly relayEnabled: boolean;
+    readonly connectedToApp: boolean;
+    readonly canPipeBetweenPeers: boolean;
+  },
+): MemberTransportKind {
+  const inferred = inferMemberTransport(member, options.relayEnabled);
+  if (inferred !== "offline") {
+    if (inferred === "pipe" && !options.canPipeBetweenPeers) {
+      return options.relayEnabled ? "relay" : "offline";
+    }
+    return inferred;
+  }
+  if (options.connectedToApp && options.canPipeBetweenPeers) {
+    return "pipe";
+  }
+  return options.relayEnabled ? "relay" : "offline";
+}
+
+export interface FleetDriftDivergedKey {
+  readonly key: string;
+  readonly label: string;
+  readonly hashesByMember: ReadonlyArray<{
+    readonly memberId: ProfileMemberId;
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly hash: string | null;
+  }>;
+}
+
+export interface FleetProviderReadinessRow {
+  readonly instanceId: string;
+  readonly members: ReadonlyArray<{
+    readonly memberId: ProfileMemberId;
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly desiredEnabled: boolean;
+    readonly availability: ProfileSyncMemberProviderReadiness["availability"];
+  }>;
+  readonly hasMismatch: boolean;
+}
+
+export interface FleetDriftSummary {
+  readonly memberCount: number;
+  readonly divergedKeys: ReadonlyArray<FleetDriftDivergedKey>;
+  readonly membersWithOverrides: ReadonlyArray<{
+    readonly memberId: ProfileMemberId;
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly overrides: ReadonlyArray<{
+      readonly ns: string;
+      readonly key: string;
+      readonly label: string;
+    }>;
+  }>;
+  readonly providerReadiness: ReadonlyArray<FleetProviderReadinessRow>;
+  readonly isFullyAligned: boolean;
+}
+
+/** Summarizes settings hash divergence, machine overrides, and provider readiness across a fleet. */
+export function computeFleetDriftSummary(
+  digests: ReadonlyArray<ProfileSyncMemberDigest>,
+): FleetDriftSummary {
+  const allSettingsKeys = new Set<string>();
+  const allProviderIds = new Set<string>();
+  for (const digest of digests) {
+    for (const key of Object.keys(digest.settingsHashes)) {
+      allSettingsKeys.add(key);
+    }
+    for (const provider of digest.providers) {
+      allProviderIds.add(provider.instanceId);
+    }
+  }
+
+  const divergedKeys: Array<FleetDriftDivergedKey> = [];
+  if (digests.length > 1) {
+    for (const key of [...allSettingsKeys].sort()) {
+      const unique = new Set<string | null>();
+      const hashesByMember = digests.map((digest) => {
+        const hash = Object.hasOwn(digest.settingsHashes, key)
+          ? (digest.settingsHashes[key] ?? null)
+          : null;
+        unique.add(hash);
+        return {
+          memberId: digest.memberId,
+          environmentId: digest.environmentId,
+          label: digest.label,
+          hash,
+        };
+      });
+      if (unique.size > 1) {
+        const slash = key.indexOf("/");
+        const label = slash > 0 ? describeSyncKey(key.slice(0, slash), key.slice(slash + 1)) : key;
+        divergedKeys.push({ key, label, hashesByMember });
+      }
+    }
+  }
+
+  const membersWithOverrides = digests
+    .filter((digest) => digest.machineOverrides.length > 0)
+    .map((digest) => ({
+      memberId: digest.memberId,
+      environmentId: digest.environmentId,
+      label: digest.label,
+      overrides: digest.machineOverrides.map((record) => ({
+        ns: record.ns,
+        key: record.key,
+        label: describeSyncKey(record.ns, record.key),
+      })),
+    }));
+
+  const providerReadiness: Array<FleetProviderReadinessRow> = [];
+  for (const instanceId of [...allProviderIds].sort()) {
+    const members = digests
+      .map((digest) => {
+        const found = digest.providers.find((entry) => entry.instanceId === instanceId);
+        if (!found) return null;
+        return {
+          memberId: digest.memberId,
+          environmentId: digest.environmentId,
+          label: digest.label,
+          desiredEnabled: found.desiredEnabled,
+          availability: found.availability,
+        };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+    const hasMismatch = members.some(
+      (entry) => entry.desiredEnabled && entry.availability !== "ready",
+    );
+    providerReadiness.push({ instanceId, members, hasMismatch });
+  }
+
+  const isFullyAligned =
+    divergedKeys.length === 0 &&
+    membersWithOverrides.length === 0 &&
+    providerReadiness.every((row) => !row.hasMismatch);
+
+  return {
+    memberCount: digests.length,
+    divergedKeys,
+    membersWithOverrides,
+    providerReadiness,
+    isFullyAligned,
+  };
+}
+
+const MAX_CANDIDATE_PEER_ORIGINS = 8;
+
+function isForbiddenPeerHostname(rawHost: string): boolean {
+  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    host === "" ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "0.0.0.0" ||
+    host === "::" ||
+    host === "::1" ||
+    host === "0:0:0:0:0:0:0:1" ||
+    host === "0:0:0:0:0:0:0:0"
+  ) {
+    return true;
+  }
+  if (host.startsWith("127.") || host.startsWith("169.254.") || host.startsWith("0.")) {
+    return true;
+  }
+  if (
+    /^fe[89ab][0-9a-f]:/.test(host) ||
+    host.startsWith("::ffff:127.") ||
+    host.startsWith("::ffff:169.254.") ||
+    host.startsWith("::ffff:0.") ||
+    /^::ffff:(?:7f[0-9a-f]{2}|a9fe|[0-9a-f]{1,2}):/.test(host)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function rankDiscoveredOrigin(origin: string): number {
+  try {
+    const parsed = new URL(origin);
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol === "https:" && host.endsWith(".ts.net")) return 0;
+    if (parsed.protocol === "https:") return 1;
+    return 2;
+  } catch {
+    return 3;
+  }
+}
+
+/**
+ * Returns true only for TLS-authenticated `https:` origins (after normalizing `wss:` to `https:`)
+ * with no embedded credentials or forbidden hosts, so automatic session voucher redemption never
+ * transmits vouchers or accepts bearer tokens over cleartext HTTP.
+ */
+export function isEncryptedVoucherOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin.trim());
+    if (parsed.protocol === "wss:") {
+      parsed.protocol = "https:";
+    }
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username !== "" || parsed.password !== "") return false;
+    return !isForbiddenPeerHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Validates, deduplicates, ranks (`https://*.ts.net` > `https://` > `http://`), and bounds
+ * candidate peer origins, rejecting embedded credentials and loopback/link-local hosts.
+ */
+export function validateAndRankPeerOrigins(origins: ReadonlyArray<string>): ReadonlyArray<string> {
+  const seen = new Set<string>();
+  const valid: Array<string> = [];
+  for (const raw of origins) {
+    try {
+      const parsed = new URL(raw.trim());
+      if (parsed.protocol === "ws:") {
+        parsed.protocol = "http:";
+      } else if (parsed.protocol === "wss:") {
+        parsed.protocol = "https:";
+      }
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
+      if (parsed.username !== "" || parsed.password !== "") continue;
+      if (isForbiddenPeerHostname(parsed.hostname)) continue;
+      const normalized = `${parsed.protocol}//${parsed.host}`;
+      if (seen.has(normalized)) continue;
+      seen.add(normalized);
+      valid.push(normalized);
+    } catch {
+      continue;
+    }
+  }
+  return valid
+    .sort((left, right) => {
+      const diff = rankDiscoveredOrigin(left) - rankDiscoveredOrigin(right);
+      return diff !== 0 ? diff : left.localeCompare(right);
+    })
+    .slice(0, MAX_CANDIDATE_PEER_ORIGINS);
+}
+
+export interface DiscoveredProfilePeer {
+  readonly memberId: ProfileMemberId;
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly platform: ProfileSyncMemberSummary["platform"];
+  readonly alwaysOn: boolean;
+  readonly connected: boolean;
+  readonly preferredOrigin: string;
+  readonly origins: ReadonlyArray<string>;
+}
+
+/**
+ * Returns active profile roster peers that are not yet saved in the client's connection catalog
+ * and advertise at least one safe, reachable HTTP(S) origin.
+ */
+export function discoverUnaddedProfilePeers(input: {
+  readonly members: ReadonlyArray<ProfileSyncMemberSummary>;
+  readonly savedEnvironmentIds: ReadonlySet<EnvironmentId>;
+}): ReadonlyArray<DiscoveredProfilePeer> {
+  const result: Array<DiscoveredProfilePeer> = [];
+  const seenEnvIds = new Set<EnvironmentId>();
+  for (const member of input.members) {
+    if (member.status !== "active" || member.isSelf) continue;
+    if (input.savedEnvironmentIds.has(member.environmentId)) continue;
+    if (seenEnvIds.has(member.environmentId)) continue;
+    const validOrigins = validateAndRankPeerOrigins(member.origins);
+    const preferredOrigin = validOrigins[0];
+    if (preferredOrigin === undefined) continue;
+    seenEnvIds.add(member.environmentId);
+    result.push({
+      memberId: member.memberId,
+      environmentId: member.environmentId,
+      label: member.label,
+      platform: member.platform,
+      alwaysOn: member.alwaysOn,
+      connected: member.connected,
+      preferredOrigin,
+      origins: validOrigins,
+    });
+  }
+  return [...result].sort((left, right) => {
+    if (left.connected !== right.connected) return left.connected ? -1 : 1;
+    if (left.alwaysOn !== right.alwaysOn) return left.alwaysOn ? -1 : 1;
+    return left.label.localeCompare(right.label);
+  });
+}
+
+/**
+ * Deterministically picks the gateway environment for profile-scoped operations (themes, client
+ * prefs stream, keybindings). Only falls back to unjoined remote hosts when `allowUnjoinedFallback`
+ * is true (mobile without a local server), never pulling default themes/CSS from arbitrary remotes
+ * on desktop.
+ */
+export function selectProfileGatewayEnvironmentId(input: {
+  readonly localEnvironmentId: EnvironmentId | null;
+  readonly connectedEnvironmentIds: ReadonlyArray<EnvironmentId>;
+  readonly profileMemberEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly allowUnjoinedFallback?: boolean;
+}): EnvironmentId | null {
+  const connectedSet = new Set(input.connectedEnvironmentIds);
+  if (
+    input.localEnvironmentId !== null &&
+    connectedSet.has(input.localEnvironmentId) &&
+    (input.profileMemberEnvironmentIds.size === 0 ||
+      input.profileMemberEnvironmentIds.has(input.localEnvironmentId))
+  ) {
+    return input.localEnvironmentId;
+  }
+  const connectedProfileMembers = input.connectedEnvironmentIds
+    .filter((id) => input.profileMemberEnvironmentIds.has(id))
+    .sort();
+  if (connectedProfileMembers[0] !== undefined) {
+    return connectedProfileMembers[0];
+  }
+  if (input.localEnvironmentId !== null && connectedSet.has(input.localEnvironmentId)) {
+    return input.localEnvironmentId;
+  }
+  if (input.allowUnjoinedFallback === true) {
+    return [...input.connectedEnvironmentIds].sort()[0] ?? null;
+  }
+  return null;
 }

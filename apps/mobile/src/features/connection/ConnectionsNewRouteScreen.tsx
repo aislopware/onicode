@@ -37,6 +37,7 @@ import { linkedEnvironmentPrefillAtom } from "./linkedEnvironmentPrefill";
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { TailnetDevicesSection, type TailnetPairingPrefill } from "./TailnetDevicesSection";
+import { ProfileDiscoveredPeersSection } from "./ProfileDiscoveredPeersSection";
 
 type ConnectionsNewRouteParams = {
   readonly mode?: string;
@@ -309,6 +310,26 @@ function PairingForm({
                   : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
             </Text>
           </View>
+
+          <ProfileDiscoveredPeersSection
+            busy={connecting}
+            onSigningIn={(signingIn) => {
+              setIsSubmitting(signingIn);
+              if (!signingIn) return;
+              clearError();
+              setPairingNotice(null);
+            }}
+            onSignedIn={() => {
+              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+              leave();
+            }}
+            onError={(message) => {
+              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+              setOwnAttempt(true);
+              setSubmitError(message);
+            }}
+            onNeedsPairing={handleTailnetPairing}
+          />
 
           <TailnetDevicesSection
             routeFor={routeFor}

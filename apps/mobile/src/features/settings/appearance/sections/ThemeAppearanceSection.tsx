@@ -4,6 +4,7 @@ import { Pressable, View } from "react-native";
 import Svg, { Circle, Defs, RadialGradient, Stop } from "react-native-svg";
 import { ScopedTheme, ScopedVariables } from "uniwind";
 
+import { resolveEnvironmentThemeColors } from "@onicode/shared/themePalettes";
 import {
   mixThemePreviewBase,
   STANDARD_THEME_PREVIEW_COLORS,
@@ -56,12 +57,24 @@ const PreviewOrb = memo(function PreviewOrb(props: {
   const idPrefix = useId().replaceAll(":", "");
   const accentGradientId = `${idPrefix}-accent-glow`;
   const actionGradientId = `${idPrefix}-action-glow`;
-  const { systemColorPalettes } = useAppearancePreferences();
+  const { systemColorPalettes, publishedEnvironmentThemes } = useAppearancePreferences();
   const palette = systemColorPalettes?.[props.appearance];
+  const syncedTheme = publishedEnvironmentThemes.find(
+    (candidate) => candidate.id === props.themeId,
+  );
   const colors =
     props.themeId === "material-you" && palette
       ? { canvas: palette.surface, accent: palette.primary, messageAction: palette.tertiary }
-      : STANDARD_THEME_PREVIEW_COLORS[props.appearance];
+      : syncedTheme !== undefined
+        ? (() => {
+            const resolved = resolveEnvironmentThemeColors(syncedTheme, props.appearance);
+            return {
+              canvas: resolved.canvas,
+              accent: resolved.accent,
+              messageAction: resolved.messageAction,
+            };
+          })()
+        : STANDARD_THEME_PREVIEW_COLORS[props.appearance];
   const spec = THEME_PREVIEW_RENDER_SPECS[props.appearance];
   const accentRadius = Math.hypot(
     Math.max(spec.accent.center[0], 1 - spec.accent.center[0]),
@@ -322,10 +335,17 @@ export function ThemeAppearanceSection() {
     themeIds,
     themeMode,
     systemColorsAvailable,
+    publishedEnvironmentThemes,
   } = useAppearancePreferences();
-  const themeOptions = MOBILE_THEME_OPTIONS.filter(
+  const builtInOptions = MOBILE_THEME_OPTIONS.filter(
     (theme) => theme.id !== "material-you" || systemColorsAvailable,
   );
+  const themeOptions: ReadonlyArray<{ readonly id: MobileThemeId; readonly label: string }> = [
+    ...builtInOptions,
+    ...publishedEnvironmentThemes
+      .filter((theme) => !builtInOptions.some((builtIn) => builtIn.id === theme.id))
+      .map((theme) => ({ id: theme.id, label: theme.name })),
+  ];
 
   return (
     <View className="gap-6">
