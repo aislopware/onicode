@@ -26057,5 +26057,12 @@
   "fffe0c4762768026": "Återställ alla",
   "5ef0f0c490befdec": ["Nekad · ", ["label"]],
   "dd7a0e610bf902ea": ["Stoppad · ", ["label"]],
-  "9853fc48123a72bc": ["Misslyckades · ", ["label"]]
+  "9853fc48123a72bc": ["Misslyckades · ", ["label"]],
+  "07376fb60aafbb40": ["Nekad · ", ["path"]],
+  "fab434b13ad60559": ["Stoppad · ", ["path"]],
+  "ab679a5ba95bf9b2": ["Kunde inte skapa ", ["label"]],
+  "ff98175d9ea0ed3b": ["Kunde inte redigera ", ["label"]],
+  "2c35be7a859941f0": ["Skapar ", ["label"]],
+  "0f8f5455c3cd666f": ["Skapade ", ["label"]],
+  "e33b2780c2056117": ["Redigerade ", ["label"]]
 }

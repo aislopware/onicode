@@ -1,6 +1,7 @@
 import type { RunId, ScreenReaderAnnouncements } from "@onicode/contracts";
 import * as DateTime from "effect/DateTime";
 import { graphemeFloor } from "@onicode/shared/String";
+import { workEntryFileAction } from "@onicode/client-runtime/work-log/presentation";
 import { searchToolLabelParts } from "@onicode/shared/toolActivity";
 import { type M, mSource, msg } from "gt-react";
 
@@ -62,7 +63,8 @@ function appLabelledSearch(work: WorkLogEntry): boolean {
 
 // On screen these labels are a path or a query beside an icon.
 function withVerb(work: WorkLogEntry, label: string, m: M) {
-  if (work.itemType === "file_change") return m(msg`Editing ${{ label }}`);
+  if (work.itemType === "file_change" && !workEntryFileAction(work))
+    return m(msg`Editing ${{ label }}`);
   if (work.itemType !== "file_search" && work.itemType !== "web_search") return label;
   if (appLabelledSearch(work)) return label;
   // Labels that did not come from the search parts are provider text, which stays English.

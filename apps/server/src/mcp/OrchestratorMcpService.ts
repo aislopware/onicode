@@ -94,6 +94,7 @@ import { resolveModelFavoriteSlug } from "@onicode/shared/serverSettings";
 import { formatThreadLink } from "@onicode/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@onicode/shared/threadPullRequests";
 import { graphemeFloor } from "@onicode/shared/String";
+import { fileChangeOperation } from "@onicode/shared/toolActivity";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -1562,6 +1563,8 @@ function timelineItem(input: {
   const offset = textPageStart(text, input.textOffset ?? 0);
   const end = textPageEnd(text, offset, input.maxChars);
   const textTruncated = text !== null && text.length > end;
+  const operation =
+    input.row.item.type === "file_change" ? fileChangeOperation(input.row.item) : undefined;
   const messageId =
     input.row.item.type === "user_message" || input.row.item.type === "assistant_message"
       ? input.row.item.messageId
@@ -1591,6 +1594,7 @@ function timelineItem(input: {
     creationSource: message?.creationSource ?? null,
     ...(message?.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
     type: input.row.item.type,
+    ...(operation === undefined ? {} : { fileOperation: operation }),
     status: input.row.item.status,
     title: withheldTokens(input.row.item.title),
     ...(description === undefined
