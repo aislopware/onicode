@@ -10066,3 +10066,4 @@ ac477708f4	take	fix(web): Prettier syntax errors open their file at the line and
 b99374db6e	skip	--reason Nitro Android APK nightly release CI and upstream assetlinks.json (not applicable to Onicode)
 92e2ab9f54	take	update fallback pagination test to cursor paging and keep upstream no-match cap test
 21d3e60d46	take	fix(web): a new draft reloaded mid-upload stays in the sidebar (#57014)
+47471613f3	take	fix(shared): backslash file links with a line open the right file (#57004)
