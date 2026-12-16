@@ -1950,15 +1950,17 @@ function* rtfParts(
     const decoded = decoder().decode(chunk, { stream });
     if (decoded) yield decoded;
   }
+  // Only \cell emits a column separator inside a table.
+  const textCharacter = (code: number) => (onRow() && code === 9 ? " " : String.fromCharCode(code));
   function* emitByte(byte: number): Generator<string, void> {
     // No supported multibyte code page uses bytes below 0x30 as trail bytes.
     if (!encodedLength && !streaming && byte < 128) {
-      yield String.fromCharCode(byte);
+      yield textCharacter(byte);
       return;
     }
     if ((encodedLength || streaming) && byte < 0x30) {
       yield* flushBytes();
-      yield String.fromCharCode(byte);
+      yield textCharacter(byte);
       return;
     }
     encoded ??= new Uint8Array(Math.min(source.length, 64 * 1024));
@@ -2140,12 +2142,12 @@ function* rtfParts(
             throw new Error("Invalid RTF fallback count");
           state.uc = value;
         } else if (control === "u") {
-          if (!hidden()) yield String.fromCharCode(value < 0 ? value + 65536 : value);
+          if (!hidden()) yield textCharacter(value < 0 ? value + 65536 : value);
           fallback = state.uc;
         } else if (!hidden() && ["par", "line", "sect", "page", "column"].includes(control))
           // A cell's paragraphs share its column, as in DOCX and ODT tables.
           yield onRow() && (control === "par" || control === "line") ? " " : "\n";
-        else if (!hidden() && control === "tab") yield "\t";
+        else if (!hidden() && control === "tab") yield textCharacter(9);
         // Table structure survives tracked deletions; only the deleted cell text is dropped.
         else if (!state.skip && control === "row") yield RTF_ROW;
         else if (!state.skip && control === "cell") yield RTF_CELL;

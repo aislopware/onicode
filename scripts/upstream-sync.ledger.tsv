@@ -10297,3 +10297,4 @@ c0d7f9adb2	take	fix(web): keep sidebar status icons the same size across thread 
 3143d0f57e	take	resolved conflict preserving combining-mark apostrophe guard in FILE_PATH_PATTERN
 b6d8a942b9	take	fix(shared): preview .bazelversion, .php-version and .swift-version as text (#57248)
 e882bc9978	take	resolved trivial conflicts in ChatView.browser.test.tsx and ComposerFooterControls.tsx
+9f08a26fc7	take	adapted: covered by DocumentText.ts VERSION=50; used onRow() and wired both emitByte ASCII fast-path and flushed branch
