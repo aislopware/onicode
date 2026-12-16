@@ -5252,6 +5252,11 @@ const layerWsRpc = (
                     }),
                 ),
               );
+              if (Option.isSome(providerPoolRouterOption)) {
+                yield* providerPoolRouterOption.value
+                  .clearQuotaMarks(input.instanceId)
+                  .pipe(Effect.ignore);
+              }
               return { outcome };
             }),
           [WS_METHODS.providerSyncManagedClaudePools]: Effect.fn(

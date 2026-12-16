@@ -7926,6 +7926,7 @@
   "46cff07dcff340b3": "To archiwum nie ma czytelnych wpisów.",
   "46d479d1b152442f": ["Zapisano ", ["server"]],
   "46d65943e4f39c17": ["Włącz ", ["provider"]],
+  "5dd92e994b21313c": ["Usuń instancję ", ["instanceId"]],
   "46db66aa80b96c4f": [
     [
       "count",
@@ -26274,7 +26275,6 @@
   "edd2ca03885c8c63": "Ścieżka jest katalogiem lub plikiem specjalnym, a nie zwykłym plikiem.",
   "edd5611a96a67013": "Odrzucone",
   "ede60430012b40b4": ["Szczyt CPU ", ["percent"], "%"],
-  "edf15df3ca3a5494": ["Usuń instancję ", ["instanceId"]],
   "edf6969e56e3b571": "Nie udało się rozłączyć.",
   "edfb4e1dda239c75": [
     "Ta sesja może wyświetlać dostawców ",

@@ -1519,6 +1519,15 @@ describe("pooled account columns", () => {
     expect(accounts).toEqual(snapshot);
   });
 
+  it("does not suppress a live session after its weekly reset has already elapsed", () => {
+    const expiredWeekly = account("expired-weekly", [
+      { ...window, usedPercent: 20, resetsAt: "2026-09-03T15:00:00.000Z" },
+      { ...weekly, usedPercent: 99.6, resetsAt: "2026-09-03T11:30:00.000Z" },
+    ]);
+    const [session] = collectLimitPools([expiredWeekly], now)[0]!.windows;
+    expect(session?.remainingPercent).toBe(80);
+  });
+
   it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {
     const firstId = unnamed ? "alpha" : "zeta";
     const firstLabel = unnamed ? "Antigravity" : "Gemini Models";

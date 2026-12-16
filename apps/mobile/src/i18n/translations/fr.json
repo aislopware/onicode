@@ -12779,6 +12779,7 @@
     ["environment"],
     ". L’historique des fils est conservé."
   ],
+  "14dbf11403e8fa01": "Fournisseur supprimé, mais les fichiers gérés restent présents.",
   "dee7577532a78229": "Changer de compte",
   "06d3ece653f15dc6": "Documentation",
   "76a590ec14e574b9": "Impossible d’ouvrir la documentation du fournisseur.",

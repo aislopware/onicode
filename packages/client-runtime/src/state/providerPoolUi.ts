@@ -12,6 +12,7 @@ import {
   applyProviderPoolMutation,
   computeProviderIdentityHash,
   hasResolvedAccountIdentity,
+  isProjectedClosedMarkActive,
   providerAccountIdentityKey,
   providerHeadroom,
   type ResolvedProviderPool,
@@ -140,10 +141,7 @@ function windowRemaining(window: ServerProviderUsageWindow, nowMs: number): numb
 }
 
 function isClosedMarkActiveAt(mark: ProviderPoolHealthMarkSummary, nowMs: number): boolean {
-  if (mark.state !== "closed") return false;
-  if (mark.kind === "auth_broken" || mark.until === undefined) return true;
-  const untilMs = Date.parse(mark.until);
-  return !Number.isFinite(untilMs) || untilMs > nowMs;
+  return isProjectedClosedMarkActive(mark, nowMs);
 }
 
 /**
@@ -304,13 +302,15 @@ export function resolveMemberHealthStatus(
     const markMs = primaryMark?.until ? Date.parse(primaryMark.until) : NaN;
     const headroomResetIso = headroom.unblocksAt ?? headroom.resetsAt;
     const headroomMs = headroomResetIso ? Date.parse(headroomResetIso) : NaN;
+    const validMarkMs = Number.isFinite(markMs) && markMs > nowMs ? markMs : null;
+    const validHeadroomMs = Number.isFinite(headroomMs) && headroomMs > nowMs ? headroomMs : null;
     let resetsAtMs: number | null = null;
     let resetsAtIso: string | null = null;
-    if (Number.isFinite(markMs) && markMs > nowMs) {
-      resetsAtMs = markMs;
+    if (validMarkMs !== null && (validHeadroomMs === null || validMarkMs >= validHeadroomMs)) {
+      resetsAtMs = validMarkMs;
       resetsAtIso = primaryMark?.until ?? null;
-    } else if (Number.isFinite(headroomMs) && headroomMs > nowMs) {
-      resetsAtMs = headroomMs;
+    } else if (validHeadroomMs !== null) {
+      resetsAtMs = validHeadroomMs;
       resetsAtIso = headroomResetIso;
     }
     const deltaMs = resetsAtMs !== null ? resetsAtMs - nowMs : null;

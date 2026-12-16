@@ -1597,6 +1597,83 @@ describe("providerPools", () => {
       }),
     ).toBeNull();
 
+    const crashPool = makePoolWithBurnFirst({
+      ...baseBurnFirst,
+      poolHealth: [
+        {
+          scope: TrimmedNonEmptyString.make("*:crash"),
+          state: "closed",
+          kind: "spawn_crash",
+          until: "2026-12-12T10:05:00.000Z",
+          strikes: 2,
+          epoch: 1,
+        },
+      ],
+    });
+    expect(
+      derivePoolHealthViewFromProvider(crashPool.members[0]!.provider, "gemini", NOW),
+    ).toMatchObject({ state: "closed", circuitOpen: true, kind: "spawn_crash" });
+    expect(
+      resolveBurnFirstSnapBackSuggestion({
+        pool: crashPool,
+        currentInstanceId: balanced.instanceId,
+        model: "gemini-4-neon",
+        nowMs: NOW,
+      }),
+    ).toBeNull();
+
+    // Claude Burn First with unverified/paid overage cap (>=97% used) must NOT snap back.
+    const claudeBurnFirst = makeProvider({
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+      auth: { status: "authenticated", type: "oauth", email: "burn@example.com" },
+      models: [
+        { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+      ],
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [{ id: "five_hour", kind: "session", label: "5h", usedPercent: 98 }],
+      },
+    });
+    const claudeBalanced = makeProvider({
+      instanceId: "claude-2",
+      driver: "claudeAgent",
+      auth: { status: "authenticated", type: "oauth", email: "balanced@example.com" },
+      models: [
+        { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+      ],
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [{ id: "five_hour", kind: "session", label: "5h", usedPercent: 20 }],
+      },
+    });
+    const claudePool = resolveEffectiveProviderPools({
+      settings: {
+        providerPools: {
+          [ProviderPoolId.make("claude-overage-cap")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            mode: "priority_drain",
+            autoFailover: true,
+            snapBackMode: "next_turn",
+            members: [
+              { instanceId: claudeBurnFirst.instanceId, role: "primary", tier: "burn_first" },
+              { instanceId: claudeBalanced.instanceId, role: "primary", tier: "balanced" },
+            ],
+          },
+        },
+        projectSettingsOverrides: {},
+      },
+      providers: [claudeBurnFirst, claudeBalanced],
+    })[0]!;
+    expect(
+      resolveBurnFirstSnapBackSuggestion({
+        pool: claudePool,
+        currentInstanceId: claudeBalanced.instanceId,
+        model: "claude-opus-5-5",
+        nowMs: NOW,
+      }),
+    ).toBeNull();
+
     // Stale reading on an otherwise recovered Burn First account hides the stale percentage.
     const stalePool = makePoolWithBurnFirst({
       ...baseBurnFirst,
@@ -1706,10 +1783,14 @@ describe("providerPools", () => {
     });
     expect(suggestion?.targetProvider.instanceId).toBe(ag3Open.instanceId);
 
-    // Disabled (or deleted opt-in default) instances are excluded from resolved explicit pools.
+    // Deleted unconfigured opt-in default slots are excluded, while explicitly configured
+    // disabled members stay in explicit pools so threads can fail over and Settings can edit them.
     const disabledDefault = { ...ag1, enabled: false };
-    const [resolvedWithoutDisabled] = resolveEffectiveProviderPools({
+    const [resolvedWithoutDeletedPlaceholder] = resolveEffectiveProviderPools({
       settings: {
+        providerInstances: {
+          [ag3Open.instanceId]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+        },
         providerPools: {
           [IMPLICIT_ANTIGRAVITY_POOL_ID]: {
             driver: ProviderDriverKind.make("antigravity"),
@@ -1725,6 +1806,199 @@ describe("providerPools", () => {
       },
       providers: [disabledDefault, ag3Open],
     });
-    expect(resolvedWithoutDisabled?.members.map((m) => m.instanceId)).toEqual([ag3Open.instanceId]);
+    expect(resolvedWithoutDeletedPlaceholder?.members.map((m) => m.instanceId)).toEqual([
+      ag3Open.instanceId,
+    ]);
+
+    const [resolvedWithConfiguredDisabled] = resolveEffectiveProviderPools({
+      settings: {
+        providerInstances: {
+          [disabledDefault.instanceId]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            enabled: false,
+          },
+          [ag3Open.instanceId]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+        },
+        providerPools: {
+          [IMPLICIT_ANTIGRAVITY_POOL_ID]: {
+            driver: ProviderDriverKind.make("antigravity"),
+            mode: "priority_drain",
+            autoFailover: true,
+            members: [
+              { instanceId: disabledDefault.instanceId, role: "primary", tier: "burn_first" },
+              { instanceId: ag3Open.instanceId, role: "primary", tier: "balanced" },
+            ],
+          },
+        },
+        projectSettingsOverrides: {},
+      },
+      providers: [disabledDefault, ag3Open],
+    });
+    expect(resolvedWithConfiguredDisabled?.members.map((m) => m.instanceId)).toEqual([
+      disabledDefault.instanceId,
+      ag3Open.instanceId,
+    ]);
+  });
+
+  it("keeps quota_hard closed past until, preserves quotaClosed under circuit_open, and scopes Cursor/OpenCode windows", () => {
+    // 1. Expired `quota_hard` stays closed until sniper flips it to `unproven`, matching server.
+    const expiredHard = makeProvider({
+      instanceId: "antigravity",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "a@gmail.com" },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "5h", usedPercent: 10 }],
+      },
+      poolHealth: [
+        {
+          scope: TrimmedNonEmptyString.make("gemini"),
+          state: "closed",
+          kind: "quota_hard",
+          until: "2026-12-12T09:59:50.000Z",
+          strikes: 1,
+          epoch: 2,
+        },
+      ],
+    });
+    expect(derivePoolHealthViewFromProvider(expiredHard, "gemini", NOW)).toMatchObject({
+      state: "closed",
+      kind: "quota_hard",
+      quotaClosed: true,
+    });
+
+    // 2. Concurrent `circuit_open` + `quota_hard` keeps `quotaClosed: true` and deterministic scope precedence.
+    const dualMarked = makeProvider({
+      instanceId: "antigravity-2",
+      driver: "antigravity",
+      auth: { status: "authenticated", type: "oauth-personal", email: "b@gmail.com" },
+      poolHealth: [
+        {
+          scope: TrimmedNonEmptyString.make("*"),
+          state: "closed",
+          kind: "quota_soft",
+          until: "2026-12-12T10:05:00.000Z",
+          strikes: 2,
+          epoch: 1,
+        },
+        {
+          scope: TrimmedNonEmptyString.make("gemini"),
+          state: "closed",
+          kind: "quota_hard",
+          until: "2026-12-12T11:00:00.000Z",
+          strikes: 1,
+          epoch: 3,
+        },
+        {
+          scope: TrimmedNonEmptyString.make("*:circuit"),
+          state: "closed",
+          kind: "circuit_open",
+          until: "2026-12-12T10:02:00.000Z",
+          strikes: 3,
+          epoch: 2,
+        },
+      ],
+    });
+    expect(derivePoolHealthViewFromProvider(dualMarked, "gemini", NOW)).toMatchObject({
+      state: "closed",
+      kind: "circuit_open",
+      circuitOpen: true,
+      quotaClosed: true,
+      untilMs: Date.parse("2026-12-12T11:00:00.000Z"),
+      epoch: 5,
+    });
+
+    // 3. Cursor: expiry-aware comparison between `autoPercentUsed` and `apiPercentUsed`;
+    //    lone exhausted `apiPercentUsed` blocks `auto`; lone `autoPercentUsed` cannot block alone.
+    const cursorExpiredAuto = makeProvider({
+      instanceId: "cursor",
+      driver: "cursor",
+      auth: { status: "authenticated", type: "oauth", email: "c@example.com" },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [
+          {
+            id: "autoPercentUsed",
+            kind: "monthly",
+            label: "Auto",
+            usedPercent: 100,
+            resetsAt: "2026-12-12T09:00:00.000Z",
+          },
+          {
+            id: "apiPercentUsed",
+            kind: "monthly",
+            label: "API",
+            usedPercent: 40,
+            resetsAt: "2026-12-20T00:00:00.000Z",
+          },
+        ],
+      },
+    });
+    expect(providerHeadroom(cursorExpiredAuto, NOW, "auto")).toMatchObject({
+      exhausted: false,
+      headroomPercent: 100,
+    });
+
+    const cursorAutoOnly = makeProvider({
+      instanceId: "cursor-2",
+      driver: "cursor",
+      auth: { status: "authenticated", type: "oauth", email: "c2@example.com" },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [{ id: "autoPercentUsed", kind: "monthly", label: "Auto", usedPercent: 100 }],
+      },
+    });
+    expect(providerHeadroom(cursorAutoOnly, NOW, "auto")).toMatchObject({
+      exhausted: false,
+      headroomPercent: null,
+    });
+    expect(providerHeadroom(cursorAutoOnly, NOW, "claude-opus-5-5")).toMatchObject({
+      exhausted: false,
+      headroomPercent: null,
+    });
+
+    const cursorApiOnlyExhausted = makeProvider({
+      instanceId: "cursor-3",
+      driver: "cursor",
+      auth: { status: "authenticated", type: "oauth", email: "c3@example.com" },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [
+          {
+            id: "apiPercentUsed",
+            kind: "monthly",
+            label: "API",
+            usedPercent: 99.6,
+            resetsAt: "2026-12-20T00:00:00.000Z",
+          },
+        ],
+      },
+    });
+    expect(providerHeadroom(cursorApiOnlyExhausted, NOW, "auto")).toMatchObject({
+      exhausted: true,
+      headroomPercent: 0,
+    });
+
+    // 4. OpenCode: `opencode-go/` uses `go_*` windows; other models use non-`go_*` windows.
+    const openCode = makeProvider({
+      instanceId: "opencode",
+      driver: "opencode",
+      auth: { status: "authenticated", type: "oauth", email: "oc@example.com" },
+      usageLimits: {
+        checkedAt: "2026-12-12T09:59:00.000Z",
+        windows: [
+          { id: "go_5h", kind: "session", label: "Go 5h", usedPercent: 100 },
+          { id: "primary", kind: "session", label: "Primary", usedPercent: 25 },
+        ],
+      },
+    });
+    expect(providerHeadroom(openCode, NOW, "opencode-go/model")).toMatchObject({
+      exhausted: true,
+      headroomPercent: 0,
+    });
+    expect(providerHeadroom(openCode, NOW, "default-model")).toMatchObject({
+      exhausted: false,
+      headroomPercent: 75,
+    });
   });
 });

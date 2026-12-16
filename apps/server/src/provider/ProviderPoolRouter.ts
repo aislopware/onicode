@@ -299,6 +299,7 @@ export interface ProviderPoolRouterShape {
   }) => Effect.Effect<void>;
 
   readonly clearAuthBroken: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
+  readonly clearQuotaMarks: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
 
   readonly getPoolHealthSummaries: (
     provider: ServerProvider,
@@ -510,6 +511,12 @@ function filterWindowsForScope(
       );
     }
     return planOnly.filter((window) => window.id === "five_hour" || window.id === "seven_day");
+  }
+  if (provider.driver === "codex") {
+    const hasPlanWindows = windows.some(
+      (window) => window.id === "primary" || window.id === "secondary",
+    );
+    return hasPlanWindows ? windows.filter((window) => window.id !== "individual") : windows;
   }
   return windows;
 }
@@ -1680,9 +1687,13 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       }
 
       const sameAccountResume = candidate.member.instanceId === input.currentSelection.instanceId;
-      if (!sameAccountResume && currentIdentity !== undefined) {
-        // Record the failed account's current epoch so `selectForNextTurn` cannot voluntarily
-        // bounce this thread back onto it before it genuinely recovers into a newer epoch.
+      if (
+        !sameAccountResume &&
+        currentIdentity !== undefined &&
+        (currentHealth?.state === "closed" || currentHealth?.state === "unproven")
+      ) {
+        // Record the failed account's composite epoch so `selectForNextTurn` cannot bounce this
+        // thread back onto it before recovery bumps its quota/auth/circuit/crash epoch.
         const failedEpoch = yield* healthTracker.getEpoch(currentIdentity, scope);
         yield* healthTracker.recordThreadVoluntaryMove(
           input.threadId,
@@ -1933,6 +1944,16 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     const provider = providers.find((candidate) => candidate.instanceId === instanceId);
     if (provider === undefined) return;
     yield* healthTracker.clearAuthBroken(providerAccountIdentityKey(provider));
+    yield* kickRecovery();
+  });
+
+  const clearQuotaMarks: ProviderPoolRouterShape["clearQuotaMarks"] = Effect.fn(
+    "ProviderPoolRouter.clearQuotaMarks",
+  )(function* (instanceId) {
+    const providers = yield* providerRegistry.getProviders;
+    const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+    if (provider === undefined) return;
+    yield* healthTracker.clearQuotaMarks(providerAccountIdentityKey(provider));
     yield* kickRecovery();
   });
 
@@ -2316,6 +2337,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     releaseCanary,
     failCanary,
     clearAuthBroken,
+    clearQuotaMarks,
     getPoolHealthSummaries,
     earliestResetForPool,
     syncManagedClaudePools,

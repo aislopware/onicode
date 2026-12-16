@@ -44,7 +44,7 @@ const TEST_NOW_MS = Date.parse(TEST_NOW_ISO);
 
 function makeProvider(input: {
   readonly instanceId: string;
-  readonly driver: "claudeAgent" | "antigravity";
+  readonly driver: "claudeAgent" | "antigravity" | "codex";
   readonly displayName?: string;
   readonly usedPercent?: number;
   readonly resetsAt?: string;
@@ -1263,10 +1263,41 @@ describe("ProviderPoolRouter", () => {
           const afterRefute = yield* healthTracker.getMark(keyB, "gemini");
           expect(afterRefute?.strikes).toBe(0);
           expect(afterRefute?.state).toBe("open");
+        }).pipe(
+          Effect.provide(
+            makeTestLayer({
+              providers: [agyA, agyB],
+            }),
+          ),
+        );
+      }),
+  );
 
-          // 4. After failing over off Burn First A to Balanced B, selectForNextTurn must NOT bounce
-          //    back to A while A is unproven or still in the failed epoch (even with a native thread on A).
-          const bounceThread = ThreadId.make("thread-no-burn-first-bounce");
+  it.effect(
+    "recovers Burn First snap-back after 5xx, auth_broken, and circuit_open while blocking duplicate same-epoch bounces and unproven snap-back",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(TEST_NOW_MS);
+        const agyA = makeProvider({
+          instanceId: "antigravity",
+          driver: "antigravity",
+          email: "bounce-a@gmail.com",
+          authType: "oauth-personal",
+          usedPercent: 10,
+        });
+        const agyB = makeProvider({
+          instanceId: "antigravity-2",
+          driver: "antigravity",
+          email: "bounce-b@gmail.com",
+          authType: "oauth-personal",
+          usedPercent: 40,
+        });
+        const keyA = providerAccountIdentityKey(agyA);
+        yield* Effect.gen(function* () {
+          const router = yield* ProviderPoolRouter.ProviderPoolRouter;
+          const healthTracker = yield* PoolHealthTrackerModule.PoolHealthTracker;
+          // 4. Epoch anti-bounce and recovery semantics across sub-threshold 5xx, auth_broken,
+          //    circuit_open, quota_hard, and unproven Burn First #1 vs proven-open Burn First #2.
           const burnFirstPoolId = ProviderPoolId.make("agy-burn-first-bounce");
           const settingsSvc = yield* ServerSettingsService;
           yield* settingsSvc.updateSettings({
@@ -1284,44 +1315,126 @@ describe("ProviderPoolRouter", () => {
               },
             },
           });
-          const failoverTarget = yield* router.selectFailoverTarget({
-            threadId: bounceThread,
+
+          // 4a. Sub-threshold Strike-1 5xx leaves A open; failover does NOT permanently block snap-back.
+          const fiveXxThread = ThreadId.make("thread-5xx-recovers");
+          const fiveXxFailover = yield* router.selectFailoverTarget({
+            threadId: fiveXxThread,
             currentSelection: { instanceId: agyA.instanceId, model: "gemini-4-neon" },
             accountRouting: { mode: "auto", poolId: burnFirstPoolId },
             failureKind: "provider_5xx",
           });
-          expect(failoverTarget?.targetInstanceId).toBe(agyB.instanceId);
-          // Same epoch (0) -> must stay on B even with cold cache and native thread on A!
-          const sameEpochTurn = yield* router.selectForNextTurn({
-            threadId: bounceThread,
+          expect(fiveXxFailover?.targetInstanceId).toBe(agyB.instanceId);
+          const afterFiveXx = yield* router.selectForNextTurn({
+            threadId: fiveXxThread,
             modelSelection: { instanceId: agyB.instanceId, model: "gemini-4-neon" },
             accountRouting: { mode: "auto", poolId: burnFirstPoolId },
             lastTurnCompletedAtMs: TEST_NOW_MS - 10 * 60_000,
             nativeThreadInstanceIds: new Set([agyA.instanceId]),
             contextFitsHandoffBudget: true,
           });
-          expect(sameEpochTurn.switched).toBe(false);
-          expect(sameEpochTurn.modelSelection.instanceId).toBe(agyB.instanceId);
+          expect(afterFiveXx.switched).toBe(true);
+          expect(afterFiveXx.modelSelection.instanceId).toBe(agyA.instanceId);
 
-          // Even if A hits quota_hard and later transitions to unproven (canary), healthy B must NOT snap back!
+          // 4b. auth_broken failover records composite epoch; clearAuthBroken bumps epoch -> snaps back once,
+          //     and a second snap-back in that same epoch is blocked even while A is open & outranks B!
+          const authThread = ThreadId.make("thread-auth-recovers");
+          yield* healthTracker.recordFailure({
+            identityKey: keyA,
+            scope: "gemini",
+            driver: ProviderDriverKind.make("antigravity"),
+            kind: "auth_broken",
+            nowMs: TEST_NOW_MS,
+          });
+          const authEpochBefore = yield* healthTracker.getEpoch(keyA, "gemini");
+          const authFailover = yield* router.selectFailoverTarget({
+            threadId: authThread,
+            currentSelection: { instanceId: agyA.instanceId, model: "gemini-4-neon" },
+            accountRouting: { mode: "auto", poolId: burnFirstPoolId },
+            failureKind: "auth_broken",
+          });
+          expect(authFailover?.targetInstanceId).toBe(agyB.instanceId);
+          expect(
+            yield* healthTracker.hasThreadMovedInEpoch(
+              authThread,
+              `${keyA}:gemini:${authEpochBefore}`,
+            ),
+          ).toBe(true);
+          yield* router.clearAuthBroken(agyA.instanceId);
+          const snappedBack = yield* router.selectForNextTurn({
+            threadId: authThread,
+            modelSelection: { instanceId: agyB.instanceId, model: "gemini-4-neon" },
+            accountRouting: { mode: "auto", poolId: burnFirstPoolId },
+            lastTurnCompletedAtMs: TEST_NOW_MS - 10 * 60_000,
+            nativeThreadInstanceIds: new Set([agyA.instanceId]),
+            contextFitsHandoffBudget: true,
+          });
+          expect(snappedBack.switched).toBe(true);
+          expect(snappedBack.modelSelection.instanceId).toBe(agyA.instanceId);
+          // Now A is open & healthy in the new epoch, yet trying to bounce this thread again in
+          // the same epoch must be blocked by `alreadyMovedInEpoch`!
+          const blockedSecondBounce = yield* router.selectForNextTurn({
+            threadId: authThread,
+            modelSelection: { instanceId: agyB.instanceId, model: "gemini-4-neon" },
+            accountRouting: { mode: "auto", poolId: burnFirstPoolId },
+            lastTurnCompletedAtMs: TEST_NOW_MS - 10 * 60_000,
+            nativeThreadInstanceIds: new Set([agyA.instanceId]),
+            contextFitsHandoffBudget: true,
+          });
+          expect(blockedSecondBounce.switched).toBe(false);
+          expect(blockedSecondBounce.modelSelection.instanceId).toBe(agyB.instanceId);
+
+          // 4b-ii. circuit_open failover records composite epoch; once circuit window expires,
+          //        effective epoch advances so the thread can snap back to Burn First A.
+          const circuitThread = ThreadId.make("thread-circuit-recovers");
+          for (let strike = 0; strike < 3; strike += 1) {
+            yield* healthTracker.recordFailure({
+              identityKey: keyA,
+              scope: "gemini",
+              driver: ProviderDriverKind.make("antigravity"),
+              kind: "provider_5xx",
+              nowMs: TEST_NOW_MS + strike * 3_000,
+            });
+          }
+          const circuitFailover = yield* router.selectFailoverTarget({
+            threadId: circuitThread,
+            currentSelection: { instanceId: agyA.instanceId, model: "gemini-4-neon" },
+            accountRouting: { mode: "auto", poolId: burnFirstPoolId },
+            failureKind: "provider_5xx",
+          });
+          expect(circuitFailover?.targetInstanceId).toBe(agyB.instanceId);
+          yield* TestClock.adjust("3 minutes");
+          const circuitRecovered = yield* router.selectForNextTurn({
+            threadId: circuitThread,
+            modelSelection: { instanceId: agyB.instanceId, model: "gemini-4-neon" },
+            accountRouting: { mode: "auto", poolId: burnFirstPoolId },
+            lastTurnCompletedAtMs: TEST_NOW_MS - 10 * 60_000,
+            nativeThreadInstanceIds: new Set([agyA.instanceId]),
+            contextFitsHandoffBudget: true,
+          });
+          expect(circuitRecovered.switched).toBe(true);
+          expect(circuitRecovered.modelSelection.instanceId).toBe(agyA.instanceId);
+
+          // 4c. Healthy thread on B must NOT snap back to an unproven (canary) Burn First A.
+          const afterCircuitMs = TEST_NOW_MS + 3 * 60_000;
           yield* healthTracker.recordFailure({
             identityKey: keyA,
             scope: "gemini",
             driver: ProviderDriverKind.make("antigravity"),
             kind: "quota_hard",
-            resetAtMs: TEST_NOW_MS + 60_000,
-            nowMs: TEST_NOW_MS,
+            resetAtMs: afterCircuitMs + 60_000,
+            nowMs: afterCircuitMs,
           });
           yield* healthTracker.transitionToUnproven({
             identityKey: keyA,
             scope: "gemini",
-            nowMs: TEST_NOW_MS + 75_000,
+            nowMs: afterCircuitMs + 75_000,
           });
           const unprovenTurn = yield* router.selectForNextTurn({
             threadId: ThreadId.make("thread-healthy-on-b"),
             modelSelection: { instanceId: agyB.instanceId, model: "gemini-4-neon" },
             accountRouting: { mode: "auto", poolId: burnFirstPoolId },
-            lastTurnCompletedAtMs: TEST_NOW_MS - 10 * 60_000,
+            lastTurnCompletedAtMs: afterCircuitMs - 10 * 60_000,
             nativeThreadInstanceIds: new Set([agyA.instanceId]),
             contextFitsHandoffBudget: true,
           });
@@ -1331,6 +1444,144 @@ describe("ProviderPoolRouter", () => {
           Effect.provide(
             makeTestLayer({
               providers: [agyA, agyB],
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
+    "skips unproven Burn First #1 for proven-open Burn First #2 and excludes Codex credit windows from quota_hard deadline extensions",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(TEST_NOW_MS);
+        const agy1 = makeProvider({
+          instanceId: "antigravity",
+          driver: "antigravity",
+          email: "bf1@gmail.com",
+          authType: "oauth-personal",
+          usedPercent: 10,
+        });
+        const agy2 = makeProvider({
+          instanceId: "antigravity-2",
+          driver: "antigravity",
+          email: "bf2@gmail.com",
+          authType: "oauth-personal",
+          usedPercent: 20,
+        });
+        const agy3 = makeProvider({
+          instanceId: "antigravity-3",
+          driver: "antigravity",
+          email: "bal@gmail.com",
+          authType: "oauth-personal",
+          usedPercent: 30,
+        });
+        const codexA = makeProvider({
+          instanceId: "codex",
+          driver: "codex",
+          email: "codex@example.com",
+          authType: "chatgpt",
+          usedPercent: 20,
+        });
+        const key1 = providerAccountIdentityKey(agy1);
+        const keyCodex = providerAccountIdentityKey(codexA);
+
+        yield* Effect.gen(function* () {
+          const router = yield* ProviderPoolRouter.ProviderPoolRouter;
+          const healthTracker = yield* PoolHealthTrackerModule.PoolHealthTracker;
+          const settingsSvc = yield* ServerSettingsService;
+          const poolId = ProviderPoolId.make("agy-two-burn-first");
+
+          yield* settingsSvc.updateSettings({
+            providerPools: {
+              [poolId]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                label: "Two Burn First",
+                mode: "priority_drain",
+                autoFailover: true,
+                snapBackMode: "next_turn",
+                members: [
+                  { instanceId: agy1.instanceId, role: "primary", tier: "burn_first" },
+                  { instanceId: agy2.instanceId, role: "primary", tier: "burn_first" },
+                  { instanceId: agy3.instanceId, role: "primary", tier: "balanced" },
+                ],
+              },
+            },
+          });
+
+          // Mark Burn First #1 unproven while Burn First #2 is proven-open.
+          yield* healthTracker.recordFailure({
+            identityKey: key1,
+            scope: "gemini",
+            driver: ProviderDriverKind.make("antigravity"),
+            kind: "quota_hard",
+            resetAtMs: TEST_NOW_MS + 60_000,
+            nowMs: TEST_NOW_MS,
+          });
+          yield* healthTracker.transitionToUnproven({
+            identityKey: key1,
+            scope: "gemini",
+            nowMs: TEST_NOW_MS + 75_000,
+          });
+
+          const turn = yield* router.selectForNextTurn({
+            threadId: ThreadId.make("thread-bf2-fallback"),
+            modelSelection: { instanceId: agy3.instanceId, model: "gemini-4-neon" },
+            accountRouting: { mode: "auto", poolId },
+            lastTurnCompletedAtMs: TEST_NOW_MS - 10 * 60_000,
+            nativeThreadInstanceIds: new Set([agy2.instanceId]),
+            contextFitsHandoffBudget: true,
+          });
+          expect(turn.switched).toBe(true);
+          expect(turn.modelSelection.instanceId).toBe(agy2.instanceId);
+
+          // Codex `individual` credit meter at 99.6% must NOT extend a plan `quota_hard` mark
+          // when `primary` plan window exists at 20%.
+          const initialCodexDeadline = TEST_NOW_MS + 15 * 60_000;
+          yield* healthTracker.recordFailure({
+            identityKey: keyCodex,
+            scope: "codex",
+            driver: ProviderDriverKind.make("codex"),
+            kind: "quota_hard",
+            resetAtMs: initialCodexDeadline,
+            nowMs: TEST_NOW_MS,
+          });
+          yield* router.recordUsageObservation({
+            provider: {
+              ...codexA,
+              usageLimits: {
+                checkedAt: DateTime.formatIso(DateTime.makeUnsafe(TEST_NOW_MS + 2_000)),
+                windows: [
+                  {
+                    id: "primary",
+                    kind: "session",
+                    label: "5h",
+                    usedPercent: 20,
+                    resetsAt: DateTime.formatIso(
+                      DateTime.makeUnsafe(TEST_NOW_MS + 4 * 60 * 60_000),
+                    ),
+                  },
+                  {
+                    id: "individual",
+                    kind: "other",
+                    label: "Credits",
+                    usedPercent: 99.6,
+                    resetsAt: DateTime.formatIso(
+                      DateTime.makeUnsafe(TEST_NOW_MS + 20 * 24 * 60 * 60_000),
+                    ),
+                  },
+                ],
+              },
+            },
+            probeStartedAtMs: TEST_NOW_MS + 1_000,
+          });
+          expect((yield* healthTracker.getMark(keyCodex, "codex"))?.untilMs).toBe(
+            initialCodexDeadline,
+          );
+        }).pipe(
+          Effect.provide(
+            makeTestLayer({
+              providers: [agy1, agy2, agy3, codexA],
             }),
           ),
         );

@@ -7387,6 +7387,7 @@
   "46cff07dcff340b3": "Este archivo comprimido no tiene entradas legibles.",
   "46d479d1b152442f": [["server"], " guardado"],
   "46d65943e4f39c17": ["Activar ", ["provider"]],
+  "5dd92e994b21313c": ["Eliminar instancia ", ["instanceId"]],
   "46db66aa80b96c4f": [
     [
       "count",
@@ -24479,7 +24480,6 @@
   "edd2ca03885c8c63": "La ruta es un directorio o un archivo especial, no un archivo normal.",
   "edd5611a96a67013": "Descartada",
   "ede60430012b40b4": ["CPU máxima ", ["percent"], "%"],
-  "edf15df3ca3a5494": ["Eliminar la instancia ", ["instanceId"]],
   "edf6969e56e3b571": "No se pudo desconectar.",
   "edfb4e1dda239c75": [
     "Esta sesión puede ver los proveedores de ",

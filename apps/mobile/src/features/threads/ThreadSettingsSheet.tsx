@@ -1183,8 +1183,9 @@ function ThreadSettingsOptionsItem(props: {
                     health?.authBroken === true ||
                     member.provider.auth.status === "unauthenticated";
                   const quotaClosed =
-                    health?.state === "closed" &&
-                    (health.kind === "quota_hard" || health.kind === "quota_soft");
+                    health?.quotaClosed === true ||
+                    (health?.state === "closed" &&
+                      (health.kind === "quota_hard" || health.kind === "quota_soft"));
                   const checkingReset = health?.state === "unproven";
                   const tierLabel =
                     member.tier === "burn_first"

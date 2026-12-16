@@ -253,6 +253,7 @@ describe("handoffBudget v2.2 upgrades (U0-U4 + side-effect ledger)", () => {
     const hop1 = buildFailoverContinuationPrompt({
       failedInstanceId: "antigravity",
       reason: "usage limit reached",
+      worktreePath: "/tmp/wt/profile-sync",
       failedRunItems: [
         {
           ...baseItem("user-1", 1),
@@ -288,5 +289,31 @@ describe("handoffBudget v2.2 upgrades (U0-U4 + side-effect ledger)", () => {
     );
     expect(hop2).toContain("Interrupted request: Fix always-on toggle in ProfileSync");
     expect(hop2.match(/Interrupted request:/gu)).toHaveLength(1);
+
+    // Hop 1 with no original user prompt (no `Interrupted request:` line) must not be re-wrapped as user request.
+    const hop1NoUser = buildFailoverContinuationPrompt({
+      failedInstanceId: "antigravity",
+      reason: "usage limit reached",
+      worktreePath: "/tmp/wt/demo",
+      failedRunItems: [],
+    });
+    const hop2NoUser = buildFailoverContinuationPrompt({
+      failedInstanceId: "antigravity-2",
+      reason: "account verification required",
+      failedRunItems: [
+        {
+          ...baseItem("user-no-orig", 1),
+          type: "user_message",
+          messageId: MessageId.make("msg:user-no-orig"),
+          createdBy: "agent",
+          creationSource: "server",
+          inputIntent: "turn_start",
+          text: hop1NoUser,
+          attachments: [],
+        },
+      ],
+    });
+    expect(hop2NoUser).not.toContain("Interrupted request:");
+    expect(hop2NoUser).not.toContain("The previous account (antigravity) stopped mid-turn");
   });
 });

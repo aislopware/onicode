@@ -454,6 +454,7 @@ const makeTestPoolRouter = (
       releaseCanary: () => Effect.void,
       failCanary: () => Effect.void,
       clearAuthBroken: () => Effect.void,
+      clearQuotaMarks: () => Effect.void,
       getPoolHealthSummaries: () => Effect.succeed([]),
       earliestResetForPool: () => Effect.succeed(null),
       syncManagedClaudePools: () =>
@@ -1041,6 +1042,140 @@ describe("pool auto-failover and earliest pool reset", () => {
           }
           yield* Deferred.await(reservationBound);
           assert.deepEqual(yield* Ref.get(boundReservations), ["res-bg-wake:run:failover-2"]);
+        }).pipe(Effect.provide(workerDeps));
+      }),
+  );
+
+  it.effect(
+    "describes VALIDATION_REQUIRED failovers as account verification required instead of authentication expired",
+    () =>
+      Effect.gen(function* () {
+        const nowMs = Date.parse("2026-12-16T10:10:00.000Z");
+        const nowUtc = DateTime.makeUnsafe(nowMs);
+        yield* TestClock.setTime(nowMs);
+        const dispatched = yield* Queue.unbounded<OrchestrationV2ServerCommand>();
+        const poolId = ProviderPoolId.make("antigravity-accounts");
+        const threadId = ThreadId.make("thread:validation-required");
+        const failedRunId = RunId.make("run:validation-failed");
+
+        const candidate: ProjectionStore.ProjectionFailoverCandidate = {
+          id: threadId,
+          projectId: ProjectId.make("project:1"),
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("antigravity-2"),
+            model: "gemini-4-neon",
+          },
+          accountRouting: { mode: "auto", poolId },
+          latestRunId: failedRunId,
+          latestRunCompletedAt: DateTime.makeUnsafe(nowMs - 5_000),
+          updatedAt: DateTime.makeUnsafe(nowMs - 5_000),
+          usageLimitResetAt: null,
+          limitKind: "unknown",
+          failureClass: "permission_error",
+          failureCode: "VALIDATION_REQUIRED",
+          failureVerificationUrl: "https://accounts.google.com/signin/continue",
+          hasPendingBackgroundTasks: false,
+          limitRecovery: null,
+          snoozedUntil: null,
+        };
+
+        const settings = {
+          autoResumeLimitedThreads: false,
+          snoozeLimitedThreads: false,
+          providerInstances: {
+            "antigravity-2": { driver: "antigravity" as const, enabled: true },
+            "antigravity-3": { driver: "antigravity" as const, enabled: true },
+          },
+        };
+        const baseRuntime = ProviderReplayHarness.layerWithRegistry(
+          { name: "usage-limit-failover-validation-required" },
+          ProviderAdapterRegistry.layerFromAdapters([]),
+          { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false, settings },
+        );
+        const observedStore = Layer.effect(
+          ProjectionStore.ProjectionStoreV2,
+          Effect.gen(function* () {
+            const inner = yield* ProjectionStore.ProjectionStoreV2;
+            return ProjectionStore.ProjectionStoreV2.of({
+              ...inner,
+              getFailoverCandidates: () => Effect.succeed([candidate]),
+              countActiveRunsByProviderInstance: () => Effect.succeed(new Map()),
+              getLimitRecoveryCandidates: () => Effect.succeed([]),
+              getLimitRecoveryWakeAt: () => Effect.succeed(null),
+            });
+          }),
+        ).pipe(Layer.provide(baseRuntime));
+        const observedThreads = Layer.effect(
+          ThreadManagement.ThreadManagementService,
+          Effect.gen(function* () {
+            const inner = yield* ThreadManagement.ThreadManagementService;
+            return ThreadManagement.ThreadManagementService.of({
+              ...inner,
+              dispatch: (command) =>
+                Queue.offer(dispatched, command).pipe(
+                  Effect.as({
+                    sequence: 1,
+                    storedEvents: [
+                      {
+                        sequence: 1,
+                        commandId: command.commandId,
+                        event: runEvent(
+                          "event:validation-failover:run",
+                          "run.created",
+                          makeRun(threadId, RunId.make("run:validation-failover-2"), nowUtc),
+                          nowUtc,
+                        ),
+                      },
+                    ],
+                  }),
+                ),
+            });
+          }),
+        ).pipe(Layer.provide(baseRuntime));
+
+        const workerDeps = Layer.mergeAll(
+          baseRuntime,
+          observedStore,
+          observedThreads,
+          Scheduler.layer,
+          ServerSettings.layerTest(settings),
+          makeTestPoolRouter({
+            selectFailoverTarget: (input) =>
+              Effect.succeed({
+                targetInstanceId: ProviderInstanceId.make("antigravity-3"),
+                targetModelSelection: {
+                  ...input.currentSelection,
+                  instanceId: ProviderInstanceId.make("antigravity-3"),
+                },
+                poolId,
+                reservationId: "res-validation",
+                reasonCode: "failover_auth" as const,
+                sameAccountResume: false,
+              }),
+          }),
+        );
+
+        yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          yield* sink.write({
+            events: [
+              threadCreatedEvent("event:validation:thread", makeThread(threadId, nowUtc), nowUtc),
+              runEvent(
+                "event:validation:run",
+                "run.created",
+                makeRun(threadId, failedRunId, nowUtc, { status: "failed", completedAt: nowUtc }),
+                nowUtc,
+              ),
+            ],
+          });
+
+          yield* Layer.build(UsageLimitRecoveryWorker.layer);
+          const command = yield* Queue.take(dispatched);
+          assert.equal(command.type, "message.dispatch");
+          if (command.type === "message.dispatch") {
+            assert.include(command.text, "account verification required");
+            assert.notInclude(command.text, "authentication expired");
+          }
         }).pipe(Effect.provide(workerDeps));
       }),
   );

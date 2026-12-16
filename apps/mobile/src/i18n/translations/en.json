@@ -12568,6 +12568,7 @@
     ["environment"],
     ". Thread history is kept."
   ],
+  "14dbf11403e8fa01": "Provider deleted, but managed files remain.",
   "dee7577532a78229": "Change account",
   "06d3ece653f15dc6": "Docs",
   "76a590ec14e574b9": "Could not open the provider docs.",

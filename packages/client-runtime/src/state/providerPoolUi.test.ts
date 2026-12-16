@@ -324,36 +324,92 @@ describe("providerPoolUi", () => {
     ]);
   });
 
-  it("ignores expired closed quota marks in member meters and health status", () => {
-    const expiredMark = {
+  it("ignores expired quota_soft marks, keeps quota_hard closed past until, and picks the latest exhausted reset", () => {
+    const expiredSoftMark = {
       scope: "*",
-      kind: "quota_hard" as const,
+      kind: "quota_soft" as const,
       state: "closed" as const,
       until: "2026-12-16T09:55:00.000Z",
-      strikes: 1,
+      strikes: 2,
       epoch: 1,
     };
-    const agA = makeProvider({
+    const agSoft = makeProvider({
       instanceId: "antigravity",
       auth: { status: "authenticated", type: "oauth-personal", email: "a@gmail.com" },
       usageLimits: {
         checkedAt: "2026-12-16T09:59:00.000Z",
         windows: [{ id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 25 }],
       },
-      poolHealth: [expiredMark],
+      poolHealth: [expiredSoftMark],
     });
-    const agB = makeProvider({
+    const agHardPastUntil = makeProvider({
       instanceId: "antigravity-2",
       auth: { status: "authenticated", type: "oauth-personal", email: "b@gmail.com" },
+      usageLimits: {
+        checkedAt: "2026-12-16T09:59:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 25 }],
+      },
+      poolHealth: [
+        {
+          scope: "gemini",
+          kind: "quota_hard" as const,
+          state: "closed" as const,
+          until: "2026-12-16T09:55:00.000Z",
+          strikes: 1,
+          epoch: 1,
+        },
+      ],
     });
-    const meters = resolveMemberUsageMeters(agA, NOW);
-    expect(meters.quotaBlocked).toBe(false);
-    expect(meters.sessionRemaining).toBe(75);
+    const agWeeklyLater = makeProvider({
+      instanceId: "antigravity-3",
+      auth: { status: "authenticated", type: "oauth-personal", email: "c@gmail.com" },
+      usageLimits: {
+        checkedAt: "2026-12-16T09:59:00.000Z",
+        windows: [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "5h",
+            usedPercent: 100,
+            resetsAt: "2026-12-16T10:30:00.000Z",
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 99.6,
+            resetsAt: "2026-12-19T10:00:00.000Z",
+          },
+        ],
+      },
+      poolHealth: [
+        {
+          scope: "gemini",
+          kind: "quota_hard" as const,
+          state: "closed" as const,
+          until: "2026-12-16T10:30:00.000Z",
+          strikes: 1,
+          epoch: 1,
+        },
+      ],
+    });
+    const softMeters = resolveMemberUsageMeters(agSoft, NOW);
+    expect(softMeters.quotaBlocked).toBe(false);
+    expect(softMeters.sessionRemaining).toBe(75);
+    const hardMeters = resolveMemberUsageMeters(agHardPastUntil, NOW);
+    expect(hardMeters.quotaBlocked).toBe(true);
+    expect(hardMeters.sessionRemaining).toBe(0);
+
     const pool = resolveEffectiveProviderPools({
       settings: { ...DEFAULT_SERVER_SETTINGS, providerPools: {} },
-      providers: [agA, agB],
+      providers: [agSoft, agHardPastUntil, agWeeklyLater],
     })[0]!;
     expect(resolveMemberHealthStatus(pool.members[0]!, NOW).kind).toBe("healthy");
+    expect(resolveMemberHealthStatus(pool.members[1]!, NOW).kind).toBe("exhausted_short");
+    // Exhausted reset uses max(primaryMark.until, headroom.unblocksAt) so weekly cap isn't hidden.
+    const weeklyStatus = resolveMemberHealthStatus(pool.members[2]!, NOW);
+    expect(weeklyStatus.kind).toBe("exhausted_weekly");
+    expect(weeklyStatus.resetsAtIso).toBe("2026-12-19T10:00:00.000Z");
   });
 
   it("retains newer settled optimistic ops when an earlier op's server broadcast arrives first", () => {

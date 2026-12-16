@@ -205,12 +205,25 @@ export function resolveAutoPoolTargetInstanceId(input: {
   const eligibleIds = new Set(eligibleMembers.map((entry) => entry.instanceId));
   if (preserveCurrentWhenHealthy && eligibleIds.has(activeInstanceId)) {
     const activeEntry = eligibleMembers.find((entry) => entry.instanceId === activeInstanceId);
-    if (
-      activeEntry &&
-      (!model || providerSupportsModel(activeEntry.snapshot, model)) &&
-      !providerHeadroom(activeEntry.snapshot, nowMs, model).exhausted
-    ) {
-      return activeInstanceId;
+    if (activeEntry && (!model || providerSupportsModel(activeEntry.snapshot, model))) {
+      const activeScope = poolMeterScopeForModel(
+        activeEntry.snapshot.driver,
+        activeEntry.snapshot,
+        model,
+      );
+      const activeHealth = derivePoolHealthViewFromProvider(
+        activeEntry.snapshot,
+        activeScope,
+        nowMs,
+      );
+      const activeHealthy =
+        activeHealth?.state !== "closed" &&
+        activeHealth?.authBroken !== true &&
+        activeHealth?.circuitOpen !== true &&
+        !providerHeadroom(activeEntry.snapshot, nowMs, model).exhausted;
+      if (activeHealthy) {
+        return activeInstanceId;
+      }
     }
   }
   const ranked = rankPoolMembers({
@@ -309,8 +322,9 @@ export function accountStripHeadroom(input: {
   );
   const health = derivePoolHealthViewFromProvider(input.entry.snapshot, expectedScope, input.nowMs);
   if (
-    health?.state === "closed" &&
-    (health.authBroken || health.kind === "quota_hard" || health.kind === "quota_soft")
+    health?.quotaClosed === true ||
+    (health?.state === "closed" &&
+      (health.authBroken || health.kind === "quota_hard" || health.kind === "quota_soft"))
   ) {
     return { percent: 0, exhausted: true, stale: false };
   }

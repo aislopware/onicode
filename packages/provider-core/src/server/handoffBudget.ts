@@ -364,10 +364,13 @@ export function buildFailoverContinuationPrompt(input: {
     // Unwrap prior failover continuation headers on multi-hop failovers so the original request
     // stays readable instead of nesting "Interrupted request: The previous account (...) ...".
     let requestText = userMessage.text.trim();
-    while (requestText.startsWith("The previous account (")) {
+    while (/^The previous account \([^)]+\) stopped mid-turn \(/u.test(requestText)) {
       const marker = "\n\nInterrupted request: ";
       const idx = requestText.indexOf(marker);
-      if (idx === -1) break;
+      if (idx === -1) {
+        requestText = "";
+        break;
+      }
       const remainder = requestText.slice(idx + marker.length);
       const nextSection = remainder.search(
         /\n(?:Workspace: |\nInterrupted run side-effect|\nLatest plan\/checklist|\nLast partial output)/u,

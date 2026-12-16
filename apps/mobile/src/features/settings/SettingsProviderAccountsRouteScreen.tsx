@@ -8,10 +8,7 @@ import {
 } from "@onicode/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
-  defaultInstanceIdForDriver,
   isManagedDriverAllowed,
-  isManagedSettingPath,
-  isUnconfiguredDefaultInstanceEnabled,
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -51,6 +48,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
+import { canRemoveProviderInstance, managedAcpAgentIdForRemoval } from "./provider-accounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { ConnectionFormField } from "../connection/ConnectionFormField";
 
@@ -494,23 +492,20 @@ function ProviderAccount({
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, options);
   const removeMethod = useAtomCommand(serverEnvironment.removeProviderAuthMethod, options);
   const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, options);
+  const uninstallAcpRegistryManagedBinary = useAtomCommand(
+    serverEnvironment.uninstallAcpRegistryManagedBinary,
+    options,
+  );
   const canRemoveMethod = useAtomValue(
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
   );
-  const isPermanentDefault =
-    instanceId === defaultInstanceIdForDriver(provider.driver) &&
-    isUnconfiguredDefaultInstanceEnabled(instanceId);
-  const isConfigured = Object.hasOwn(
-    environment.serverConfig.settings.providerInstances,
+  const configuredInstance = environment.serverConfig.settings.providerInstances[instanceId];
+  const canRemoveInstance = canRemoveProviderInstance({
     instanceId,
-  );
-  const canRemoveInstance =
-    !isPermanentDefault &&
-    isConfigured &&
-    !isManagedSettingPath(
-      environment.serverConfig.managedPolicy,
-      `providerInstances.${instanceId}`,
-    );
+    driver: provider.driver,
+    providerInstances: environment.serverConfig.settings.providerInstances,
+    managedPolicy: environment.serverConfig.managedPolicy,
+  });
   // Matches ListRowLayout: large text stacks the action below instead of squeezing the status.
   const stacked = useWindowDimensions().fontScale >= 1.5;
   const [pending, setPending] = useState(false);
@@ -686,7 +681,24 @@ function ProviderAccount({
                 environmentId,
                 input: { patch: {}, providerInstanceMutation: { operation: "remove", instanceId } },
               }),
-            );
+            ).then((removed) => {
+              if (!removed) return;
+              const agentId = managedAcpAgentIdForRemoval(configuredInstance);
+              if (agentId === null) return;
+              void uninstallAcpRegistryManagedBinary({
+                environmentId,
+                input: { agentId },
+              }).then((cleanup) => {
+                if (cleanup._tag === "Failure" && !isAtomCommandInterrupted(cleanup)) {
+                  const failure = squashAtomCommandFailure(cleanup);
+                  setError(
+                    failure instanceof Error
+                      ? (errorDisplayMessage(failure, m) ?? failure.message)
+                      : gt`Provider deleted, but managed files remain.`,
+                  );
+                }
+              });
+            });
           },
         },
       ],
@@ -805,20 +817,23 @@ function ProviderAccount({
       <ControlPill icon="ellipsis" accessibilityLabel={gt`${{ provider: name }} account options`} />
     </Menu>
   ) : canSignIn && !signedIn && methodActions.length > 1 && !signInDisabled ? (
-    <Menu
-      accessible
-      accessibilityRole="button"
-      accessibilityLabel={gt`Sign in to ${{ provider: name }}`}
-      title={gt`Sign in with`}
-      actions={[...methodActions, ...removeActions, ...removeInstanceAction]}
-      onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
-    >
-      <ControlPill
-        variant="primary"
-        label={gt`Sign in`}
+    <View className="flex-row items-center gap-2">
+      <Menu
+        accessible
+        accessibilityRole="button"
         accessibilityLabel={gt`Sign in to ${{ provider: name }}`}
-      />
-    </Menu>
+        title={gt`Sign in with`}
+        actions={[...methodActions, ...removeActions]}
+        onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
+      >
+        <ControlPill
+          variant="primary"
+          label={gt`Sign in`}
+          accessibilityLabel={gt`Sign in to ${{ provider: name }}`}
+        />
+      </Menu>
+      {removeOverflowMenu}
+    </View>
   ) : canSignIn && !signedIn ? (
     <View className="flex-row items-center gap-2">
       <ControlPill

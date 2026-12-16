@@ -3,6 +3,7 @@ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import * as DateTime from "effect/DateTime";
 import {
   isProviderAvailable,
+  isUnconfiguredDefaultInstanceEnabled,
   ProviderDriverKind,
   ProviderPoolId,
   resolveProjectProviderInstanceEnabled,
@@ -90,6 +91,7 @@ export interface PoolHealthMemberView {
   readonly effectiveMaxConcurrentRuns?: number | undefined;
   readonly authBroken?: boolean | undefined;
   readonly circuitOpen?: boolean | undefined;
+  readonly quotaClosed?: boolean | undefined;
   readonly unavailableModels?: ReadonlySet<string> | undefined;
 }
 
@@ -331,9 +333,16 @@ export function hasResolvedAccountIdentity(provider: ServerProvider): boolean {
   );
 }
 
+function effectiveWindowUsedPercent(window: ServerProviderUsageWindow, nowMs: number): number {
+  const resetMs = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
+  if (Number.isFinite(resetMs) && resetMs <= nowMs) return 0;
+  return window.usedPercent;
+}
+
 function relevantWindowsForModel(
   provider: ServerProvider,
-  model?: string,
+  model: string | undefined,
+  nowMs: number,
 ): ReadonlyArray<ServerProviderUsageWindow> {
   const windows = provider.usageLimits?.windows ?? [];
   if (windows.length === 0) return [];
@@ -381,12 +390,19 @@ function relevantWindowsForModel(
     const auto = scoped.find((window) => window.id === "autoPercentUsed");
     if (/^(auto|default|grok|composer)/u.test(model)) {
       if (auto && api) {
-        return auto.usedPercent <= api.usedPercent ? [auto] : [api];
+        return effectiveWindowUsedPercent(auto, nowMs) <= effectiveWindowUsedPercent(api, nowMs)
+          ? [auto]
+          : [api];
       }
-      if (auto || api) return [auto ?? api!];
-    } else if (api) {
-      return [api];
+      if (api) return [api];
+      // Cursor auto-family models fall back to `api` when `auto` is spent, so an exhausted `auto`
+      // window alone without an `api` reading cannot mark the account exhausted.
+      if (auto && !isUsageWindowExhaustedPercent(effectiveWindowUsedPercent(auto, nowMs))) {
+        return [auto];
+      }
+      return [];
     }
+    return api ? [api] : [];
   }
   return scoped;
 }
@@ -446,7 +462,7 @@ export function providerHeadroom(
   }
   const checkedAtMs = Date.parse(limits.checkedAt);
   const ageMs = Number.isFinite(checkedAtMs) ? Math.max(0, nowMs - checkedAtMs) : Infinity;
-  const windows = relevantWindowsForModel(provider, model);
+  const windows = relevantWindowsForModel(provider, model, nowMs);
   if (windows.length === 0) {
     return {
       headroomPercent: null,
@@ -563,7 +579,10 @@ function defaultPoolLabel(driver: ProviderDriverKind, managed: boolean): string 
  * right underlying account even when `instanceId` numbering differs across machines.
  */
 export function resolveEffectiveProviderPools(input: {
-  readonly settings: Pick<ServerSettings, "providerPools" | "projectSettingsOverrides"> | undefined;
+  readonly settings:
+    | (Pick<ServerSettings, "providerPools" | "projectSettingsOverrides"> &
+        Partial<Pick<ServerSettings, "providerInstances">>)
+    | undefined;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly projectId?: ProjectId | null | undefined;
 }): ReadonlyArray<ResolvedProviderPool> {
@@ -596,6 +615,13 @@ export function resolveEffectiveProviderPools(input: {
       instanceId,
     );
 
+  const configuredInstances = input.settings?.providerInstances;
+  const isDeletedOptInPlaceholder = (provider: ServerProvider): boolean =>
+    !provider.enabled &&
+    configuredInstances !== undefined &&
+    !Object.hasOwn(configuredInstances, provider.instanceId) &&
+    !isUnconfiguredDefaultInstanceEnabled(provider.instanceId);
+
   const matchMemberProvider = (
     driver: ProviderDriverKind,
     memberConfig: ProviderPoolMemberConfig,
@@ -605,7 +631,7 @@ export function resolveEffectiveProviderPools(input: {
       const sameDriverMatches = input.providers.filter(
         (candidate) =>
           candidate.driver === driver &&
-          candidate.enabled &&
+          !isDeletedOptInPlaceholder(candidate) &&
           projectAllows(candidate.instanceId) &&
           providerIdentityMeta.get(candidate.instanceId)?.identityHash ===
             memberConfig.identityHash,
@@ -622,7 +648,11 @@ export function resolveEffectiveProviderPools(input: {
     // 2. Fallback to `instanceId` only when `identityHash` is unset (legacy) or unresolved;
     // never admit a different verified account into another account's synced slot.
     const byInstance = byId.get(memberConfig.instanceId);
-    if (byInstance === undefined || byInstance.driver !== driver || !byInstance.enabled) {
+    if (
+      byInstance === undefined ||
+      byInstance.driver !== driver ||
+      isDeletedOptInPlaceholder(byInstance)
+    ) {
       return undefined;
     }
     if (!projectAllows(byInstance.instanceId)) return undefined;
@@ -977,9 +1007,16 @@ function parseMarkUntilMs(until: string | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function isProjectedClosedMarkActive(mark: ProviderPoolHealthMarkSummary, nowMs: number): boolean {
+export function isProjectedClosedMarkActive(
+  mark: ProviderPoolHealthMarkSummary,
+  nowMs: number,
+): boolean {
   if (mark.state !== "closed") return false;
-  if (mark.kind === "auth_broken" || mark.until === undefined) return true;
+  // Matches `PoolHealthTracker.getHealthViewForScope`: `auth_broken` and `quota_hard` stay closed
+  // past `until` until the reset sniper transitions `quota_hard` to `unproven` or recovery clears them.
+  if (mark.kind === "auth_broken" || mark.kind === "quota_hard" || mark.until === undefined) {
+    return true;
+  }
   const untilMs = parseMarkUntilMs(mark.until);
   return untilMs === null || untilMs > nowMs;
 }
@@ -1014,18 +1051,45 @@ export function derivePoolHealthViewFromProvider(
       !mark.scope.startsWith("*:") &&
       (scope === null || mark.scope === "*" || mark.scope === scope),
   );
-  const activeScopedClosed = scopedMarks.find((mark) => isProjectedClosedMarkActive(mark, nowMs));
+  const activeScopedClosedList = scopedMarks.filter((mark) =>
+    isProjectedClosedMarkActive(mark, nowMs),
+  );
+  // Deterministically prefer exact scope over `*`, `quota_hard` over `quota_soft`, and latest `until`.
+  const scopedKindPriority = (kind: ProviderPoolHealthMarkSummary["kind"]): number =>
+    kind === "quota_hard" ? 2 : kind === "quota_soft" ? 1 : 0;
+  const activeScopedClosed =
+    activeScopedClosedList.length === 0
+      ? undefined
+      : [...activeScopedClosedList].sort((left, right) => {
+          const leftExact = scope !== null && left.scope === scope ? 1 : 0;
+          const rightExact = scope !== null && right.scope === scope ? 1 : 0;
+          if (leftExact !== rightExact) return rightExact - leftExact;
+          const kindDiff = scopedKindPriority(right.kind) - scopedKindPriority(left.kind);
+          if (kindDiff !== 0) return kindDiff;
+          return (
+            (parseMarkUntilMs(right.until) ?? -Infinity) -
+            (parseMarkUntilMs(left.until) ?? -Infinity)
+          );
+        })[0];
+  let latestScopedUntilMs: number | null = null;
+  for (const mark of activeScopedClosedList) {
+    const parsed = parseMarkUntilMs(mark.until);
+    if (parsed !== null && (latestScopedUntilMs === null || parsed > latestScopedUntilMs)) {
+      latestScopedUntilMs = parsed;
+    }
+  }
   const activeScopedUnproven = scopedMarks.find((mark) => mark.state === "unproven");
 
   const authBroken = authMark !== undefined;
   const circuitOpen = activeCrash !== undefined || activeCircuit !== undefined;
+  const quotaClosed = activeScopedClosedList.some(
+    (mark) => mark.kind === "quota_hard" || mark.kind === "quota_soft",
+  );
   const epoch =
-    activeScopedClosed?.epoch ??
-    activeScopedUnproven?.epoch ??
-    authMark?.epoch ??
-    activeCrash?.epoch ??
-    activeCircuit?.epoch ??
-    0;
+    (activeScopedClosed?.epoch ?? activeScopedUnproven?.epoch ?? 0) +
+    (authMark?.epoch ?? 0) +
+    (activeCrash?.epoch ?? 0) +
+    (activeCircuit?.epoch ?? 0);
 
   if (authBroken) {
     return {
@@ -1034,24 +1098,32 @@ export function derivePoolHealthViewFromProvider(
       untilMs: null,
       epoch,
       authBroken: true,
+      ...(quotaClosed ? { quotaClosed: true } : {}),
     };
   }
   if (circuitOpen) {
     const dominant = activeCrash ?? activeCircuit!;
+    const dominantUntilMs = parseMarkUntilMs(dominant.until);
+    const combinedUntilMs =
+      dominantUntilMs !== null && latestScopedUntilMs !== null
+        ? Math.max(dominantUntilMs, latestScopedUntilMs)
+        : (latestScopedUntilMs ?? dominantUntilMs);
     return {
       state: "closed",
       kind: dominant.kind,
-      untilMs: parseMarkUntilMs(dominant.until),
+      untilMs: combinedUntilMs,
       epoch,
       circuitOpen: true,
+      ...(quotaClosed ? { quotaClosed: true } : {}),
     };
   }
   if (activeScopedClosed !== undefined) {
     return {
       state: "closed",
       kind: activeScopedClosed.kind,
-      untilMs: parseMarkUntilMs(activeScopedClosed.until),
-      epoch: activeScopedClosed.epoch,
+      untilMs: latestScopedUntilMs ?? parseMarkUntilMs(activeScopedClosed.until),
+      epoch,
+      ...(quotaClosed ? { quotaClosed: true } : {}),
     };
   }
   if (activeScopedUnproven !== undefined) {
@@ -1059,7 +1131,7 @@ export function derivePoolHealthViewFromProvider(
       state: "unproven",
       kind: activeScopedUnproven.kind,
       untilMs: parseMarkUntilMs(activeScopedUnproven.until),
-      epoch: activeScopedUnproven.epoch,
+      epoch,
       ...(activeScopedUnproven.canaryInFlight ? { canaryInFlight: true } : {}),
     };
   }

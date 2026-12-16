@@ -258,7 +258,8 @@ describe("modelPickerPools", () => {
       }),
     ).toBe(healthyAgy1.instanceId);
 
-    // Live closed refusal overrides stale green headroom in the inline accordion.
+    // Live closed refusal overrides stale green headroom in the inline accordion,
+    // even when a concurrent circuit_open mark is also active on the same account.
     const refusedEntry = deriveProviderInstanceEntries([
       {
         ...healthyAgy2,
@@ -270,12 +271,50 @@ describe("modelPickerPools", () => {
             strikes: 1,
             epoch: 1,
           },
+          {
+            scope: "*:circuit" as never,
+            state: "closed",
+            kind: "circuit_open",
+            until: "2026-12-12T10:05:00.000Z",
+            strikes: 3,
+            epoch: 1,
+          },
         ],
       },
     ])[0]!;
     expect(
       accountStripHeadroom({ entry: refusedEntry, model: "gemini-4-neon", nowMs: NOW }),
     ).toEqual({ percent: 0, exhausted: true, stale: false });
+
+    // Opening the picker on an Auto thread whose active account is closed (`quota_hard`) must NOT preserve it.
+    const closedActiveIndex = buildModelPickerPoolIndex({
+      instanceEntries: deriveProviderInstanceEntries([
+        {
+          ...healthyAgy1,
+          poolHealth: [
+            {
+              scope: "gemini" as never,
+              state: "closed",
+              kind: "quota_hard",
+              strikes: 1,
+              epoch: 1,
+            },
+          ],
+        },
+        healthyAgy2,
+      ]),
+    });
+    const closedActivePool = closedActiveIndex.poolItemByInstanceId.get(healthyAgy1.instanceId)!;
+    expect(
+      resolvePoolTargetInstanceId({
+        poolItem: closedActivePool,
+        stripChoice: undefined,
+        activeInstanceId: healthyAgy1.instanceId,
+        accountRouting: { mode: "auto", poolId: closedActivePool.poolId },
+        model: "gemini-4-neon",
+        nowMs: NOW,
+      }),
+    ).toBe(healthyAgy2.instanceId);
 
     // Sticky effort options are shared across pool sibling accounts.
     expect(

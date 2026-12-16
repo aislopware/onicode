@@ -1,5 +1,6 @@
 import { ProviderDriverKind } from "@onicode/contracts";
 import { expect, it } from "vite-plus/test";
+import "~/index.css";
 
 import { render } from "../../../test/render";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";

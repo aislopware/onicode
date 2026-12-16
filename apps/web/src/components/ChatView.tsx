@@ -3409,9 +3409,13 @@ export default function ChatView(props: ChatViewProps) {
             },
             onDismiss: () => {
               setDismissedSnapBackKey(snapBackKey);
-              onProviderModelSelectStable(currentInstanceId, modelSlug, {
-                accountRouting: { mode: "pinned", poolId: activeThreadPool.poolId },
-              });
+              onProviderModelSelectStable(
+                currentInstanceId,
+                activeThreadShell.modelSelection.model,
+                {
+                  accountRouting: { mode: "pinned", poolId: activeThreadPool.poolId },
+                },
+              );
             },
           },
           messages,

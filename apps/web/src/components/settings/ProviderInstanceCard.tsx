@@ -1296,17 +1296,13 @@ export function ProviderInstanceCard({
                 variant="ghost-destructive"
                 disabled={readOnly}
                 onClick={onDelete}
-                aria-label={gt`Delete instance ${{ instanceId }}`}
+                aria-label={gt`Remove instance ${{ instanceId }}`}
               >
                 <Trash2Icon />
                 <T>Remove</T>
               </Button>
             }
-            label={
-              <>
-                <T>Remove provider</T>
-              </>
-            }
+            label={<T>Remove provider</T>}
           />
         ) : null}
       </span>

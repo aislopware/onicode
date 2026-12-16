@@ -88,9 +88,16 @@ export function exhaustedUsageWindow(
   if (model === undefined) return exhausted[0];
   switch (provider?.driver) {
     case "cursor": {
+      const hasApi = windows.some((window) => window.id === "apiPercentUsed");
+      const hasAuto = windows.some((window) => window.id === "autoPercentUsed");
       const api = exhausted.find((window) => window.id === "apiPercentUsed");
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
-      return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
+      if (/^(auto|default|grok|composer)/.test(model)) {
+        if (hasAuto && hasApi) return auto && api;
+        if (hasApi) return api;
+        return undefined;
+      }
+      return api;
     }
     case "antigravity": {
       // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
@@ -1284,13 +1291,14 @@ function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWi
 function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, now: number) {
   const spentWeekly =
     reported.kind === "session"
-      ? account.limits.windows.find(
-          (window) =>
-            isUsageWindowExhaustedPercent(window.usedPercent) &&
-            (account.driver === "claudeAgent"
-              ? window.id === "seven_day"
-              : account.driver === "codex" && window.kind === "weekly"),
-        )
+      ? account.limits.windows.find((window) => {
+          if (!isUsageWindowExhaustedPercent(window.usedPercent)) return false;
+          const weeklyReset = resetMillis(window);
+          if (weeklyReset !== null && weeklyReset <= now) return false;
+          return account.driver === "claudeAgent"
+            ? window.id === "seven_day"
+            : account.driver === "codex" && window.kind === "weekly";
+        })
       : undefined;
   if (!spentWeekly) return { account, window: reported, refillPercent: reported.usedPercent };
 

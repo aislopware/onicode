@@ -427,7 +427,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
     await using _screen = await render(panel({ targetInstanceId: instanceId }));
 
     await expect
-      .element(page.getByRole("button", { name: `Delete instance ${instanceId}` }))
+      .element(page.getByRole("button", { name: `Remove instance ${instanceId}` }))
       .toBeVisible();
   });
 
@@ -440,7 +440,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
       },
     };
     await using _screen = await render(panel({ targetInstanceId: customId }));
-    const remove = page.getByRole("button", { name: `Delete instance ${customId}` });
+    const remove = page.getByRole("button", { name: `Remove instance ${customId}` });
     await userEvent.click(remove);
 
     expect(state.mutateProviderInstance).not.toHaveBeenCalled();
@@ -477,7 +477,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
     await using _screen = await render(panel({ targetInstanceId: antigravityId }));
 
     const removeAntigravity = page.getByRole("button", {
-      name: `Delete instance ${antigravityId}`,
+      name: `Remove instance ${antigravityId}`,
     });
     await expect.element(removeAntigravity).toBeVisible();
     state.confirm.mockResolvedValue(true);
@@ -492,7 +492,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
     // Built-in Codex remains non-deletable and shows Reset instead.
     await userEvent.click(page.getByRole("button", { name: "Select Codex Custom" }));
     expect(
-      page.getByRole("button", { name: `Delete instance ${codexId}` }).elements(),
+      page.getByRole("button", { name: `Remove instance ${codexId}` }).elements(),
     ).toHaveLength(0);
     await expect
       .element(page.getByRole("button", { name: "Reset Codex provider settings to default" }))

@@ -7338,6 +7338,7 @@
   "46cff07dcff340b3": "Det här arkivet har inga läsbara poster.",
   "46d479d1b152442f": [["server"], " sparades"],
   "46d65943e4f39c17": ["Aktivera ", ["provider"]],
+  "5dd92e994b21313c": ["Ta bort instans ", ["instanceId"]],
   "46db66aa80b96c4f": [
     [
       "count",
@@ -24326,7 +24327,6 @@
   "edd2ca03885c8c63": "Sökvägen är en katalog eller specialfil, inte en vanlig fil.",
   "edd5611a96a67013": "Avfärdad",
   "ede60430012b40b4": ["CPU topp ", ["percent"], " %"],
-  "edf15df3ca3a5494": ["Ta bort instansen ", ["instanceId"]],
   "edf6969e56e3b571": "Det gick inte att koppla från.",
   "edfb4e1dda239c75": [
     "Den här sessionen kan visa leverantörerna för ",

@@ -7415,6 +7415,7 @@
   "46cff07dcff340b3": "Cette archive ne contient aucune entrée lisible.",
   "46d479d1b152442f": [["server"], " enregistré"],
   "46d65943e4f39c17": ["Activer ", ["provider"]],
+  "5dd92e994b21313c": ["Supprimer l'instance ", ["instanceId"]],
   "46db66aa80b96c4f": [
     [
       "count",
@@ -24578,7 +24579,6 @@
   "edd2ca03885c8c63": "Le chemin est un dossier ou un fichier spécial, pas un fichier ordinaire.",
   "edd5611a96a67013": "Écartée",
   "ede60430012b40b4": ["Pic CPU ", ["percent"], " %"],
-  "edf15df3ca3a5494": ["Supprimer l’instance ", ["instanceId"]],
   "edf6969e56e3b571": "Échec de la déconnexion.",
   "edfb4e1dda239c75": [
     "Cette session peut afficher les fournisseurs de ",

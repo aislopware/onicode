@@ -3892,11 +3892,20 @@ const make = Effect.gen(function* () {
                       : health?.state === "unproven"
                         ? ("unproven" as const)
                         : ("open" as const);
-                  const markReset =
+                  const headroomReset = headroom.unblocksAt ?? headroom.resetsAt;
+                  const markMs =
                     health?.untilMs != null && Number.isFinite(health.untilMs)
-                      ? DateTime.formatIso(DateTime.makeUnsafe(health.untilMs))
-                      : null;
-                  const resetsAt = markReset ?? headroom.resetsAt;
+                      ? health.untilMs
+                      : NaN;
+                  const headroomMs = headroomReset ? Date.parse(headroomReset) : NaN;
+                  const resetsAt =
+                    Number.isFinite(markMs) && Number.isFinite(headroomMs)
+                      ? markMs >= headroomMs
+                        ? DateTime.formatIso(DateTime.makeUnsafe(markMs))
+                        : headroomReset
+                      : Number.isFinite(markMs)
+                        ? DateTime.formatIso(DateTime.makeUnsafe(markMs))
+                        : headroomReset;
                   return {
                     providerInstanceId: member.instanceId,
                     displayName: member.provider.displayName ?? null,

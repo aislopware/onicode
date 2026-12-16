@@ -16,7 +16,7 @@ const SPAWN_CRASH_PATTERN =
   /\b(?:enoent|spawn|process\s+exited|exited\s+unexpectedly|segfault|sigkill|sigterm|crash)\b/iu;
 const HARD_QUOTA_PATTERN =
   /\b(?:usagelimitexceeded|quota_exhausted|insufficient_quota|quota\s+(?:reached|exceeded|exhausted)|usage\s+limit|plan\s+limit|weekly\s+(?:usage\s+)?limit|session\s+limit|credit(?:s)?\s+(?:exhausted|depleted)|out\s+of\s+(?:quota|credits|tokens)|billing\s+limit)\b/iu;
-const TRANSIENT_RATE_LIMIT_PATTERN = /\b(?:too\s+many\s+requests|rate[_\s-]?limit)\b/iu;
+const TRANSIENT_RATE_LIMIT_PATTERN = /\b(?:too\s+many\s+requests|rate[_\s-]?limit)/iu;
 
 /**
  * Classifies an OrchestrationV2 root provider failure into a `PoolHealthTracker` signal.

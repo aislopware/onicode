@@ -337,7 +337,7 @@ export const layer = Layer.effectDiscard(
         }
 
         // 2. Also watch raw exhausted snapshot windows on Burn First / Balanced pool members even
-        //    if no live refusal mark was recorded yet: inspect raw `usedPercent >= 100` windows so
+        //    if no live refusal mark was recorded yet: inspect raw exhausted windows (>= 99.5%) so
         //    we still fire after `resetMs + jitter` (when `providerHeadroom` has flipped `exhausted`).
         const pools = resolveEffectiveProviderPools({ settings, providers });
         const probedKeys = yield* Ref.get(probedSnapshotDeadlinesRef);
@@ -347,10 +347,14 @@ export const layer = Layer.effectDiscard(
             const limits = member.provider.usageLimits;
             if (limits === undefined || limits.windows.length === 0) continue;
             const checkedMs = Date.parse(limits.checkedAt);
+            const codexHasPlanWindows =
+              member.provider.driver === "codex" &&
+              limits.windows.some((w) => w.id === "primary" || w.id === "secondary");
             const exhaustedWindows = limits.windows.filter(
               (w) =>
                 isUsageWindowExhaustedPercent(w.usedPercent) &&
                 w.id !== "monthly_spend" &&
+                (!codexHasPlanWindows || w.id !== "individual") &&
                 w.resetsAt !== undefined &&
                 Number.isFinite(Date.parse(w.resetsAt)) &&
                 (!Number.isFinite(checkedMs) || Date.parse(w.resetsAt) > checkedMs),
