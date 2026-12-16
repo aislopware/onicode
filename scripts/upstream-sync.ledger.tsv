@@ -10253,3 +10253,4 @@ ffbbc5dfdd	take	fix(client-runtime): prompt suggestion returns after Edit from h
 4ce7afa14a	take	fix(desktop): Ctrl+M no longer minimizes the window on Windows and Linux (#57129)
 3b689a02f9	take	kept Onicode useServerConfig and panel-tab-label classes in RightPanelTabs.tsx
 55a61b78bd	take	adapted to Onicode: placed projectMcpServerConfigs in packages/client-runtime/src/mcpServers.ts, kept withPluginServers/usedThroughCodeMode/Object.hasOwn/dismissedSignIns/RepositoryMcpServerRows, updated ServerLifecycle.story.ts and 11 i18n locales
+9e5c3877e1	take	fix(shared): preview schema and data files with missing or generic MIME types (#57131)
