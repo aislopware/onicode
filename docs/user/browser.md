@@ -8,6 +8,7 @@ Onicode has a preview browser beside your conversation, so you and your agents c
 - **Local and remote**: In the desktop app, tabs for its own environment run in the app. On mobile, and for other environments, tabs stream from the host's headless browser (a one-time download; see [Browser host setup](./remote-access.md#browser-host-setup)). Tabs you open in the desktop app for another environment can also load on your computer ([Browser on a remote environment](./remote-access.md#browser-on-a-remote-environment)).
 - **Find on page**: Press `mod+f` in a desktop browser tab, or use its **⋮** menu when the page handles `mod+f` itself ([details](./keybindings.md#find-in-a-pdf-or-on-a-browser-page)).
 - **Default browser (macOS)**: You can make the desktop app your [default web browser](./default-browser.md).
+- **From the terminal**: On Linux hosts, pages that commands in a thread's terminal open, like sign-in links, can open as tabs here. On the desktop app this follows **Open links in** ([details](./terminal.md#links-that-open-a-browser)).
 
 ## Profiles, viewports, and settings
 

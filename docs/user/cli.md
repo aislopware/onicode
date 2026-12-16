@@ -57,5 +57,6 @@ irm https://raw.githubusercontent.com/aislopware/onicode/main/scripts/install.ps
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `onicode doctor`        | Inspect the data directory and repair it, such as reclaiming database space (`--fix`, `--dry-run`); names a settings file it cannot read. |
 | `onicode browser setup` | One-time setup of a Linux host for the browser: its sandbox, libraries, and fonts.                                                        |
+| `onicode browser open`  | Open a URL in the thread's built-in browser or the default browser; Linux terminals use it as `BROWSER`.                                  |
 | `onicode trace summary` | Summarize latency and errors from the server's trace files (`--since 30m`, `--limit 50`).                                                 |
 | `onicode triage`        | Investigate an Onicode problem with Claude Code, Codex, or Antigravity and help file an issue. See [Triage an issue](./triage.md).        |
