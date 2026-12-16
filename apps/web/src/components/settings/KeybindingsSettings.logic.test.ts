@@ -322,36 +322,54 @@ describe("KeybindingsSettings.logic", () => {
     ).toEqual(["Chat: New Local"]);
   });
 
-  it("collapses synced profile members to one writable gateway and tolerates read-only peers", () => {
+  it("collapses synced profile members per platform bucket to one writable gateway and tolerates read-only peers", () => {
     const envA = EnvironmentId.make("env-a");
     const envB = EnvironmentId.make("env-b");
+    const envLinux = EnvironmentId.make("env-linux");
     const envStandalone = EnvironmentId.make("env-standalone");
     const profile = ProfileId.make("prof-1");
 
     expect(
       selectKeybindingWriteTargets({
         connectedEnvironments: [
-          { environmentId: envA, serverConfig: { profileId: profile } },
-          { environmentId: envB, serverConfig: { profileId: profile } },
+          {
+            environmentId: envA,
+            serverConfig: { profileId: profile, environment: { platform: { os: "darwin" } } },
+          },
+          {
+            environmentId: envB,
+            serverConfig: { profileId: profile, environment: { platform: { os: "darwin" } } },
+          },
+          {
+            environmentId: envLinux,
+            serverConfig: { profileId: profile, environment: { platform: { os: "linux" } } },
+          },
           { environmentId: envStandalone, serverConfig: { profileId: null } },
         ],
         primaryEnvironmentId: envB,
         profileIdByEnvironment: new Map([
           [envA, profile],
           [envB, profile],
+          [envLinux, profile],
           [envStandalone, null],
         ]),
-        // envB is read-only; envA should still serve as writable gateway for prof-1.
-        writableIds: new Set([envA, envStandalone]),
+        // envB is read-only; envA serves mac bucket, envLinux serves other bucket.
+        writableIds: new Set([envA, envLinux, envStandalone]),
       }),
-    ).toEqual([envStandalone, envA]);
+    ).toEqual([envStandalone, envA, envLinux]);
 
-    // When primary is writable, it is chosen as the single gateway for the profile.
+    // When primary is writable, it is chosen as the single gateway for its platform bucket.
     expect(
       selectKeybindingWriteTargets({
         connectedEnvironments: [
-          { environmentId: envA, serverConfig: { profileId: profile } },
-          { environmentId: envB, serverConfig: { profileId: profile } },
+          {
+            environmentId: envA,
+            serverConfig: { profileId: profile, environment: { platform: { os: "darwin" } } },
+          },
+          {
+            environmentId: envB,
+            serverConfig: { profileId: profile, environment: { platform: { os: "darwin" } } },
+          },
         ],
         primaryEnvironmentId: envB,
         profileIdByEnvironment: new Map([

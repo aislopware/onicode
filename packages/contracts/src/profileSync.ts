@@ -420,7 +420,7 @@ export function serverSettingsKeysForPatch(
 /** Client preference sync scope: shared, seed-once on join, most-private-wins, or local. */
 export type ClientPrefScopeKind = "shared" | "seed-once" | "most-private-wins" | "local";
 
-/** Classification for every `ClientSettings` key; `CLIENT_SETTINGS_SYNC` is derived from this map. */
+/** Classification for every `ClientSettings` key. */
 export const CLIENT_SETTINGS_PREF_REGISTRY = {
   // Portable desktop client preferences (synced)
   diffColorScheme: "shared",
@@ -529,6 +529,7 @@ export const CLIENT_SETTINGS_PREF_REGISTRY = {
 /** Promoted client preferences persisted outside `ClientSettings` (desktop stores & mobile prefs). */
 const STANDALONE_CLIENT_PREF_REGISTRY = {
   appearance: "shared",
+  typographyAdvanced: "shared",
   hiddenNavigationEntries: "shared",
   preferredEditor: "shared",
   projectOrder: "shared",
@@ -548,7 +549,7 @@ const STANDALONE_CLIENT_PREF_REGISTRY = {
   renderTable: "shared",
   renderMermaid: "shared",
   resizeImageAttachments: "shared",
-  voiceRawAudio: "shared",
+  voiceRawAudio: "local",
   stickyModelSelectionByProvider: "shared",
   stickyOptionsByModelByProvider: "shared",
   stickyActiveProvider: "shared",
@@ -580,14 +581,6 @@ export function clientPrefScopeForKey(key: string): ClientPrefScopeKind {
     ? CLIENT_PREF_REGISTRY[key as ClientPrefKey]
     : "local";
 }
-
-export const CLIENT_SETTINGS_SYNC: { readonly [K in keyof ClientSettings]: "shared" | "local" } =
-  Object.fromEntries(
-    (Object.keys(CLIENT_SETTINGS_PREF_REGISTRY) as Array<keyof ClientSettings>).map((key) => [
-      key,
-      CLIENT_SETTINGS_PREF_REGISTRY[key] === "shared" ? "shared" : "local",
-    ]),
-  ) as { readonly [K in keyof ClientSettings]: "shared" | "local" };
 
 /** Dynamic scope authorization for `profileSync.approve` by target namespace and key. */
 export function requiredScopesForProfileSyncApproval(
@@ -1291,73 +1284,44 @@ export type ProfileSyncListMachineOverridesResult =
 
 export const ProfileSyncClientPrefEntry = Schema.Struct({
   value: Schema.Unknown,
+  deleted: Schema.optionalKey(Schema.Boolean),
   hlcWall: NonNegativeInt,
   hlcCnt: NonNegativeInt,
+  originMemberId: Schema.optionalKey(ProfileMemberId),
 });
 export type ProfileSyncClientPrefEntry = typeof ProfileSyncClientPrefEntry.Type;
 
+export const ProfileSyncReadClientPrefsInput = Schema.Struct({
+  clientInstallId: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ProfileSyncReadClientPrefsInput = typeof ProfileSyncReadClientPrefsInput.Type;
+
 export const ProfileSyncReadClientPrefsResult = Schema.Struct({
   entries: Schema.Record(Schema.String, ProfileSyncClientPrefEntry),
+  deviceOverrides: Schema.Record(Schema.String, ProfileSyncClientPrefEntry),
+  feedSeq: NonNegativeInt,
 });
 export type ProfileSyncReadClientPrefsResult = typeof ProfileSyncReadClientPrefsResult.Type;
 
 export const ProfileSyncWriteClientPrefItem = Schema.Struct({
   key: TrimmedNonEmptyString,
-  value: Schema.Unknown,
+  value: Schema.optionalKey(Schema.Unknown),
   deleted: Schema.optionalKey(Schema.Boolean),
+  scope: Schema.optionalKey(Schema.Literals(["profile", "device"])),
 });
 export type ProfileSyncWriteClientPrefItem = typeof ProfileSyncWriteClientPrefItem.Type;
 
 export const ProfileSyncWriteClientPrefsInput = Schema.Struct({
+  clientInstallId: Schema.optionalKey(TrimmedNonEmptyString),
   entries: Schema.Array(ProfileSyncWriteClientPrefItem),
 });
 export type ProfileSyncWriteClientPrefsInput = typeof ProfileSyncWriteClientPrefsInput.Type;
 
 export const ProfileSyncWriteClientPrefsResult = Schema.Struct({
   writtenKeys: Schema.Array(Schema.String),
+  feedSeq: NonNegativeInt,
 });
 export type ProfileSyncWriteClientPrefsResult = typeof ProfileSyncWriteClientPrefsResult.Type;
-
-export const ProfileSyncClientPrefV2Entry = Schema.Struct({
-  value: Schema.Unknown,
-  deleted: Schema.optionalKey(Schema.Boolean),
-  hlcWall: NonNegativeInt,
-  hlcCnt: NonNegativeInt,
-  originMemberId: Schema.optionalKey(ProfileMemberId),
-});
-export type ProfileSyncClientPrefV2Entry = typeof ProfileSyncClientPrefV2Entry.Type;
-
-export const ProfileSyncReadClientPrefsV2Input = Schema.Struct({
-  clientInstallId: Schema.optionalKey(TrimmedNonEmptyString),
-});
-export type ProfileSyncReadClientPrefsV2Input = typeof ProfileSyncReadClientPrefsV2Input.Type;
-
-export const ProfileSyncReadClientPrefsV2Result = Schema.Struct({
-  entries: Schema.Record(Schema.String, ProfileSyncClientPrefV2Entry),
-  deviceOverrides: Schema.Record(Schema.String, ProfileSyncClientPrefV2Entry),
-  feedSeq: NonNegativeInt,
-});
-export type ProfileSyncReadClientPrefsV2Result = typeof ProfileSyncReadClientPrefsV2Result.Type;
-
-export const ProfileSyncWriteClientPrefV2Item = Schema.Struct({
-  key: TrimmedNonEmptyString,
-  value: Schema.optionalKey(Schema.Unknown),
-  deleted: Schema.optionalKey(Schema.Boolean),
-  scope: Schema.optionalKey(Schema.Literals(["profile", "device"])),
-});
-export type ProfileSyncWriteClientPrefV2Item = typeof ProfileSyncWriteClientPrefV2Item.Type;
-
-export const ProfileSyncWriteClientPrefsV2Input = Schema.Struct({
-  clientInstallId: Schema.optionalKey(TrimmedNonEmptyString),
-  entries: Schema.Array(ProfileSyncWriteClientPrefV2Item),
-});
-export type ProfileSyncWriteClientPrefsV2Input = typeof ProfileSyncWriteClientPrefsV2Input.Type;
-
-export const ProfileSyncWriteClientPrefsV2Result = Schema.Struct({
-  writtenKeys: Schema.Array(Schema.String),
-  feedSeq: NonNegativeInt,
-});
-export type ProfileSyncWriteClientPrefsV2Result = typeof ProfileSyncWriteClientPrefsV2Result.Type;
 
 export const ProfileSyncSubscribeClientPrefsInput = Schema.Struct({
   clientInstallId: Schema.optionalKey(TrimmedNonEmptyString),
@@ -1368,8 +1332,8 @@ export const ProfileSyncClientPrefsEvent = Schema.Struct({
   kind: Schema.Literals(["snapshot", "changed"]),
   namespaces: Schema.Array(Schema.String),
   feedSeq: NonNegativeInt,
-  entries: Schema.optionalKey(Schema.Record(Schema.String, ProfileSyncClientPrefV2Entry)),
-  deviceOverrides: Schema.optionalKey(Schema.Record(Schema.String, ProfileSyncClientPrefV2Entry)),
+  entries: Schema.optionalKey(Schema.Record(Schema.String, ProfileSyncClientPrefEntry)),
+  deviceOverrides: Schema.optionalKey(Schema.Record(Schema.String, ProfileSyncClientPrefEntry)),
 });
 export type ProfileSyncClientPrefsEvent = typeof ProfileSyncClientPrefsEvent.Type;
 

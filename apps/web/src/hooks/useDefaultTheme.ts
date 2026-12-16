@@ -84,6 +84,12 @@ function writeAppliedGeneration(storageKey: string, generation: string): boolean
   }
 }
 
+function resolveDefaultThemeScopeKey(environmentId: string): string {
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId as never);
+  const profileId = config?.profileId ?? null;
+  return profileId !== null ? `profile:${profileId}` : environmentId;
+}
+
 function adoptDefaultTheme(): void {
   if (typeof window === "undefined") return;
   const environmentId = appAtomRegistry.get(profileGatewayEnvironmentIdAtom);
@@ -91,12 +97,17 @@ function adoptDefaultTheme(): void {
   const settings = appAtomRegistry.get(themeServerSettingsAtom);
   const { defaultTheme, defaultThemeSetAt } = settings;
   const selection = defaultThemeSelection(defaultTheme, getThemeSnapshot().appearanceMode);
-  const storageKey = `${APPLIED_DEFAULT_THEME_STORAGE_PREFIX}${environmentId}`;
+  const scopeKey = resolveDefaultThemeScopeKey(environmentId);
+  const storageKey = `${APPLIED_DEFAULT_THEME_STORAGE_PREFIX}${scopeKey}`;
+  const legacyEnvKey = `${APPLIED_DEFAULT_THEME_STORAGE_PREFIX}${environmentId}`;
+  const appliedGeneration =
+    readAppliedGeneration(storageKey) ??
+    (scopeKey !== environmentId ? readAppliedGeneration(legacyEnvKey) : null);
   const generation = defaultThemeToApply({
     environmentId,
     defaultTheme,
     defaultThemeSetAt,
-    appliedGeneration: readAppliedGeneration(storageKey),
+    appliedGeneration,
     resolves: selection !== null,
   });
   if (generation === null || selection === null) return;
@@ -114,14 +125,20 @@ function adoptDefaultTheme(): void {
 function adoptDefaultAppearance(): boolean {
   if (typeof window === "undefined") return true;
   const environmentId = appAtomRegistry.get(profileGatewayEnvironmentIdAtom);
+  if (environmentId === null) return true;
   const { defaultAppearance, defaultAppearanceSetAt } =
     appAtomRegistry.get(themeServerSettingsAtom);
-  const storageKey = `${APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX}${environmentId}`;
+  const scopeKey = resolveDefaultThemeScopeKey(environmentId);
+  const storageKey = `${APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX}${scopeKey}`;
+  const legacyEnvKey = `${APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX}${environmentId}`;
+  const appliedGeneration =
+    readAppliedGeneration(storageKey) ??
+    (scopeKey !== environmentId ? readAppliedGeneration(legacyEnvKey) : null);
   const generation = defaultThemeToApply({
     environmentId,
     defaultTheme: defaultAppearance,
     defaultThemeSetAt: defaultAppearanceSetAt,
-    appliedGeneration: readAppliedGeneration(storageKey),
+    appliedGeneration,
     resolves: true,
   });
   if (generation === null || defaultAppearance === "") return true;

@@ -3684,6 +3684,7 @@
     ["host"],
     ", en annan dator. Lägg till den som en egen miljö i stället."
   ],
+  "57e42a09e697fb79": "Sessionskupongens mål matchar inte den valda datorn.",
   "ccc8d63bfe9f3c9f": "Ingen nåbar maskinadress har annonserats för denna peer.",
   "d3c89a8dcf1dcc44": "Kunde inte nå den här maskinen på någon annonserad adress.",
   "9e0bfb0117e752dd": "Miljöns URL är ogiltig.",
@@ -9018,6 +9019,7 @@
   "9c4a80be44de520e": "Kunde inte spara delade instruktioner",
   "c0fb996ab31881cf": "Flyttade avsnitt till Alla mina datorer, men kunde inte korta ner Den här datorn",
   "b0646578d11ae56f": "Flyttade valda avsnitt till Alla mina datorer",
+  "ac565f7755ebd323": "Kunde inte läsa in andra datorers lokala instruktioner.",
   "e30a131d629aa594": ["Alla rader från ", ["machine"], " finns redan i Alla mina maskiner"],
   "edba31a4282eb4fc": ["Befordrade ", ["count"], " rad(er) från ", ["machine"]],
   "7991d6b46a9aa575": [["size"], " / ", ["limit"]],
@@ -9069,6 +9071,8 @@
   "e463b7f35978c7c5": "Andra maskiners lokala instruktioner",
   "99ae412dfa6973fe": "Skrivskyddad kontext",
   "8157842744376fb1": "Läser in maskininstruktioner…",
+  "b9f73f2bdc27d752": "Läs in lokala datorinstruktioner för den här miljön.",
+  "b4d66bc37d4ef86d": "Läs in",
   "74730ca518c6ad81": "Inga andra maskiner har publicerat lokala maskininstruktioner ännu.",
   "7a44be86070f736c": "Inga lokala instruktioner är inställda på denna maskin.",
   "160021de94ea8b62": "Ändrade någon annanstans",
@@ -15114,6 +15118,13 @@
   "c907b6efd188f726": ["Avvisade ", ["ok"], ", ", ["failed"], " misslyckades"],
   "8e404d1f448fab07": ["Godkände ", ["count"], " väntande ändringar"],
   "40945b86a31cd80c": ["Avvisade ", ["count"], " väntande ändringar"],
+  "04a9baf1812648c5": [
+    "Detta godkänner ",
+    ["count"],
+    " väntande körbara ändring(ar) på ",
+    ["machines"],
+    " dator(er)."
+  ],
   "0d8575616776bfe0": ["Behöver åtgärdas på ", ["machine"]],
   "a49ecbc88f576902": "Godkännandet misslyckades",
   "c92065f33747a216": ["Kunde inte godkänna på ", ["machines"], "."],
@@ -15173,8 +15184,9 @@
   "735542d8d73db394": "Allt är uppdaterat",
   "0a9cb552b65d8cda": "Inga synkade objekt väntar på godkännande eller lokal åtgärd på dina anslutna datorer.",
   "a92923b576023ae3": "Väntande godkännanden",
-  "a153730e91820e54": "Avvisa alla",
+  "b781363b076c6e04": "Godkänna alla väntande körbara ändringar?",
   "423eb2ed73839df5": "Godkänn alla",
+  "a153730e91820e54": "Avvisa alla",
   "6b1da89bf7daab6e": "Uppdatera",
   "2769ade1e5eccf30": "Ny",
   "ec08cb4df58d9df2": "Dölj förhandsvisning",
@@ -15190,6 +15202,14 @@
     }
   ],
   "d6ba972c07d1dd73": "Aktivera även på:",
+  "e223b73b9c252765": [
+    "Avvisa på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " datorer"
+  ],
   "b8cdfff5c128f754": "Avvisa",
   "a10df7112f643dc8": [
     "Godkänn på ",
@@ -24108,6 +24128,8 @@
   "84fa83b8efce4497": ["Ärvt från ", ["environment"]],
   "c57cf74f4032f4ac": "Angivet i miljön",
   "ddc3377ea8cd893d": "Inbyggd standard",
+  "1b58cbc7a1fdc839": "Kunde inte återställa inställningen till den delade profilen",
+  "5019f7ff88ec80d3": "Kunde inte återställa datoråsidosättningen till den delade profilen",
   "ee3a7b625ec7399d": "Den här anslutningen saknar behörighet att ändra inställningar i den primära miljön.",
   "68449937bfdab97c": "Återanslut den valda miljön för att ändra inställningen.",
   "2e31de228d8d4aa6": "Inställning för hela miljön. Välj en miljö för att ändra den.",

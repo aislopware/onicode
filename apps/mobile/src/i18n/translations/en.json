@@ -3633,6 +3633,7 @@
     ["host"],
     ", a different machine. Add it as its own environment instead."
   ],
+  "57e42a09e697fb79": "Session voucher target does not match the selected machine.",
   "ccc8d63bfe9f3c9f": "No reachable machine address was advertised for this peer.",
   "d3c89a8dcf1dcc44": "Could not reach this machine on any advertised address.",
   "9e0bfb0117e752dd": "The environment URL is invalid.",
@@ -12169,6 +12170,7 @@
   "861572fa2b432c5a": "Try reloading instructions and sharing again.",
   "1c0c94b39d9fd27c": "Shared instructions saved",
   "ce0d7b47f8e060a4": "Moved sections to All my machines, but could not trim This machine. Reload and remove duplicates manually.",
+  "ac565f7755ebd323": "Could not load other machines' local instructions.",
   "8785e963cd335c18": "Try again after reloading.",
   "a90c78326de4d220": "This repo, all machines",
   "43bf2eed1c7a7a8e": ["Synced across bound checkouts of ", ["repo"]],
@@ -12180,6 +12182,7 @@
   "e3be2df53ff75347": "Other machines' local instructions",
   "846e64ce0158043e": "Hide machine context",
   "d44c6b0b80e1eac0": "Show machine context",
+  "7b05ebf223e48427": "Load",
   "6b95f0e3c0159cd8": "Promote to All my machines",
   "862027d9c87bd114": ["Combined instructions: ", ["size"]],
   "7db859decf5a9d18": [
@@ -12856,7 +12859,18 @@
   ],
   "6259b6bf43690cf3": "Could not discard future entry.",
   "b5dfbcaffe0d655a": "Could not resolve dispute.",
+  "439408409a0e2fd6": ["Approved ", ["ok"], ", ", ["failed"], " failed."],
+  "3331790176d6566f": ["Rejected ", ["ok"], ", ", ["failed"], " failed."],
   "b4733767862ea936": "Could not complete batch action.",
+  "a77c10340fcb9f12": "Approve all pending executable changes?",
+  "bd5adc28ec242627": [
+    "Approves ",
+    ["count"],
+    " pending executable change(s) on ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Approve all",
   "de4a4a9619fe372d": "Recent auto-applied changes",
   "28a6f12ccddf0941": "Pending approvals",
   "2f00cc4d4a0a7695": "Synced executable items stay disabled on this machine until you review and approve them.",
@@ -13231,6 +13245,12 @@
   "4734127778ddb0cd": "Could not approve.",
   "3b4208416eb49149": "Approved, but could not enable automatic updates from this machine.",
   "d559f638d5b7aad2": "Reject synced item?",
+  "af1835388401ba47": [
+    ["key"],
+    " will stay disabled on ",
+    ["count"],
+    " machines until a newer version arrives."
+  ],
   "7838948890b19f70": [
     ["key"],
     " will stay disabled on ",

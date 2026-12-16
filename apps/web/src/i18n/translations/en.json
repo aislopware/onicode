@@ -3633,6 +3633,7 @@
     ["host"],
     ", a different machine. Add it as its own environment instead."
   ],
+  "57e42a09e697fb79": "Session voucher target does not match the selected machine.",
   "ccc8d63bfe9f3c9f": "No reachable machine address was advertised for this peer.",
   "d3c89a8dcf1dcc44": "Could not reach this machine on any advertised address.",
   "9e0bfb0117e752dd": "The environment URL is invalid.",
@@ -8945,6 +8946,7 @@
   "9c4a80be44de520e": "Could not save shared instructions",
   "c0fb996ab31881cf": "Moved sections to All my machines, but could not trim This machine",
   "b0646578d11ae56f": "Moved selected sections to All my machines",
+  "ac565f7755ebd323": "Could not load other machines' local instructions.",
   "e30a131d629aa594": ["All lines from ", ["machine"], " are already in All my machines"],
   "edba31a4282eb4fc": ["Promoted ", ["count"], " line(s) from ", ["machine"]],
   "7991d6b46a9aa575": [["size"], " / ", ["limit"]],
@@ -8996,6 +8998,8 @@
   "e463b7f35978c7c5": "Other machines' local instructions",
   "99ae412dfa6973fe": "Read-only context",
   "8157842744376fb1": "Loading machine instructions…",
+  "b9f73f2bdc27d752": "Load local machine instructions for this environment.",
+  "b4d66bc37d4ef86d": "Load",
   "74730ca518c6ad81": "No other machines have published local machine instructions yet.",
   "7a44be86070f736c": "No local instructions set on this machine.",
   "160021de94ea8b62": "Changed somewhere else",
@@ -14964,6 +14968,13 @@
   "c907b6efd188f726": ["Rejected ", ["ok"], ", ", ["failed"], " failed"],
   "8e404d1f448fab07": ["Approved ", ["count"], " pending changes"],
   "40945b86a31cd80c": ["Rejected ", ["count"], " pending changes"],
+  "04a9baf1812648c5": [
+    "This will approve ",
+    ["count"],
+    " pending executable change(s) across ",
+    ["machines"],
+    " machine(s)."
+  ],
   "0d8575616776bfe0": ["Needs attention on ", ["machine"]],
   "a49ecbc88f576902": "Approval failed",
   "c92065f33747a216": ["Could not approve on ", ["machines"], "."],
@@ -15013,8 +15024,9 @@
   "735542d8d73db394": "Everything is up to date",
   "0a9cb552b65d8cda": "No synced items are waiting for approval or local action on your connected machines.",
   "a92923b576023ae3": "Pending approvals",
-  "a153730e91820e54": "Reject all",
+  "b781363b076c6e04": "Approve all pending executable changes?",
   "423eb2ed73839df5": "Approve all",
+  "a153730e91820e54": "Reject all",
   "6b1da89bf7daab6e": "Update",
   "2769ade1e5eccf30": "New",
   "ec08cb4df58d9df2": "Hide preview",
@@ -15030,6 +15042,14 @@
     }
   ],
   "d6ba972c07d1dd73": "Also enable on:",
+  "e223b73b9c252765": [
+    "Reject on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " machines"
+  ],
   "b8cdfff5c128f754": "Reject",
   "a10df7112f643dc8": [
     "Approve on ",
@@ -23939,6 +23959,8 @@
   "84fa83b8efce4497": ["Inherited from ", ["environment"]],
   "c57cf74f4032f4ac": "Set on the environment",
   "ddc3377ea8cd893d": "Built-in default",
+  "1b58cbc7a1fdc839": "Could not reset preference to shared profile",
+  "5019f7ff88ec80d3": "Could not reset machine override to shared profile",
   "ee3a7b625ec7399d": "This connection lacks permission to change settings on the primary environment.",
   "68449937bfdab97c": "Reconnect the selected environment to change this setting.",
   "2e31de228d8d4aa6": "Environment-wide setting. Select an environment to change it.",

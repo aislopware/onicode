@@ -1,16 +1,20 @@
 import {
   type ClientPrefBaseline,
   type ClientPrefMigrationRecord,
+  type SyncedAppearancePreference,
+  canonicalizePrefValue,
+  canonicalizeSyncedAppearance,
   clientPrefValuesEqual,
   mergeClientPrefSnapshots,
-  reconcileClientPrefsV2,
+  reconcileClientPrefs,
+  resolveSyncedAppearanceHalves,
 } from "@onicode/client-runtime/state/profileClientPrefs";
 import { runAtomCommand } from "@onicode/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   CLIENT_SETTINGS_PREF_REGISTRY,
-  CLIENT_SETTINGS_SYNC,
+  clientPrefScopeForKey,
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentThemeId,
   type ClientSettings,
@@ -18,13 +22,15 @@ import {
   type EnvironmentId,
   type EnvironmentThemeFile,
   type ProfileId,
-  type ProfileSyncClientPrefEntry,
-  type ProfileSyncReadClientPrefsV2Result,
+  type ProfileSyncReadClientPrefsResult,
   type ProfileSyncWriteClientPrefItem,
-  type ProfileSyncWriteClientPrefV2Item,
 } from "@onicode/contracts";
 import { themeCssLoadsRemoteFiles } from "@onicode/shared/themeCss";
-import { UNPUBLISHABLE_THEME_IDS, type ThemeDefinition } from "@onicode/shared/themePalettes";
+import {
+  BUILT_IN_THEME_ID,
+  UNPUBLISHABLE_THEME_IDS,
+  type ThemeDefinition,
+} from "@onicode/shared/themePalettes";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -50,23 +56,18 @@ import {
   subscribeThemeChanges,
 } from "../hooks/useTheme";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import {
-  getCustomThemes,
-  subscribeToCustomThemes,
-  type ThemePreferenceMode,
-} from "../themePalette";
+import { getCustomThemes, subscribeToCustomThemes } from "../themePalette";
 import { useUiStateStore } from "../uiStateStore";
-import type { DesktopClientSyncShadow, DesktopClientSyncShadowEntry } from "../vite-env";
 import { environmentPresentations } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { profileSyncEnvironment } from "./profileSync";
-import { serverEnvironment, themeServerEnvironmentThemesAtom } from "./server";
+import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { environmentSession, sessionHasScope } from "./session";
 
-const CLIENT_INSTALL_ID_STORAGE_KEY = "onicode:client-install-id:v1";
-const BASELINE_STORAGE_KEY = "onicode:client-prefs-v2-baseline:v1";
-const MIGRATION_STORAGE_KEY = "onicode:client-prefs-v2-migration:v1";
-const THEME_MIGRATION_PROFILE_KEY = "onicode:themes-migrated-profile:v1";
+const CLIENT_INSTALL_ID_STORAGE_KEY = "onicode:client-install-id";
+const BASELINE_STORAGE_KEY = "onicode:client-prefs-baseline";
+const MIGRATION_STORAGE_KEY = "onicode:client-prefs-migration";
+const THEME_MIGRATION_PROFILE_KEY = "onicode:themes-migrated-profiles";
 const LOCAL_STORAGE_CHANGE_EVENT = "onicode:local_storage_change";
 const WRITE_DEBOUNCE_MS = 350;
 const SAFETY_PULL_POLL_MS = 5 * 60_000;
@@ -79,15 +80,6 @@ const CLIENT_SETTINGS_SYNCED_KEYS: ReadonlyArray<keyof ClientSettings> = (
 
 const CLIENT_SETTINGS_SYNCED_KEY_SET = new Set<string>(CLIENT_SETTINGS_SYNCED_KEYS);
 
-const SHARED_CLIENT_SETTING_KEYS: ReadonlyArray<keyof ClientSettings> = (
-  Object.keys(CLIENT_SETTINGS_SYNC) as Array<keyof ClientSettings>
-).filter((key) => CLIENT_SETTINGS_SYNC[key] === "shared");
-const SHARED_CLIENT_SETTING_KEY_SET = new Set<string>(SHARED_CLIENT_SETTING_KEYS);
-
-function isSharedClientSettingKey(key: string): key is keyof ClientSettings {
-  return SHARED_CLIENT_SETTING_KEY_SET.has(key);
-}
-
 interface LocalStoragePrefBinding {
   readonly prefKey: string;
   readonly storageKey: string;
@@ -95,6 +87,11 @@ interface LocalStoragePrefBinding {
 }
 
 const LOCAL_STORAGE_PREF_BINDINGS: ReadonlyArray<LocalStoragePrefBinding> = [
+  {
+    prefKey: "typographyAdvanced",
+    storageKey: TYPOGRAPHY_ADVANCED_STORAGE_KEY,
+    defaultValue: false,
+  },
   {
     prefKey: "hiddenNavigationEntries",
     storageKey: "onicode:hidden-navigation-entries",
@@ -180,11 +177,6 @@ const LOCAL_STORAGE_PREF_BINDINGS: ReadonlyArray<LocalStoragePrefBinding> = [
     storageKey: "onicode.resizeImageAttachments",
     defaultValue: true,
   },
-  {
-    prefKey: "voiceRawAudio",
-    storageKey: "onicode:voice-raw-audio:v1",
-    defaultValue: null,
-  },
 ];
 
 const LOCAL_STORAGE_KEY_TO_PREF_KEY = new Map<string, string>(
@@ -195,18 +187,10 @@ const PREF_KEY_TO_LOCAL_STORAGE_BINDING = new Map<string, LocalStoragePrefBindin
   LOCAL_STORAGE_PREF_BINDINGS.map((binding) => [binding.prefKey, binding]),
 );
 
-export interface SyncedAppearancePreference {
-  readonly mode: ThemePreferenceMode;
-  readonly theme: string;
-  readonly halves: { readonly light?: string; readonly dark?: string };
-  readonly typographyAdvanced: boolean;
-}
-
 const DEFAULT_APPEARANCE_PREF: SyncedAppearancePreference = {
   mode: "system",
-  theme: "system",
+  theme: BUILT_IN_THEME_ID,
   halves: {},
-  typographyAdvanced: false,
 };
 
 /** Keys currently overridden in `client-device` for this desktop client. */
@@ -220,133 +204,6 @@ export const clientPrefMigrationBannerAtom = Atom.make<ClientPrefMigrationRecord
   Atom.keepAlive,
   Atom.withLabel("web-profile-sync:client-pref-migration-banner"),
 );
-
-/** Stable deterministic fingerprint for comparing local client setting values against shadow state. */
-function hashClientPrefValue(value: unknown): string {
-  const canonical = canonicalJson(value);
-  let hash = 2166136261;
-  for (let index = 0; index < canonical.length; index += 1) {
-    hash ^= canonical.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return `${(hash >>> 0).toString(16).padStart(8, "0")}:${canonical.length}`;
-}
-
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value) ?? "undefined";
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
-  }
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, entryValue]) => entryValue !== undefined)
-    .toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
-}
-
-export function sameClientSyncShadow(
-  left: DesktopClientSyncShadow | null,
-  right: DesktopClientSyncShadow,
-): boolean {
-  if (left === null) return false;
-  if (left.version !== right.version || left.profileId !== right.profileId) return false;
-  const leftKeys = Object.keys(left.keys);
-  const rightKeys = Object.keys(right.keys);
-  if (leftKeys.length !== rightKeys.length) return false;
-  for (const key of leftKeys) {
-    const leftEntry = left.keys[key];
-    const rightEntry = right.keys[key];
-    if (
-      leftEntry === undefined ||
-      rightEntry === undefined ||
-      leftEntry.hlcWall !== rightEntry.hlcWall ||
-      leftEntry.hlcCnt !== rightEntry.hlcCnt ||
-      leftEntry.valueHash !== rightEntry.valueHash
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function reconcilePostWriteReadback(input: {
-  readonly pushed: ReadonlyArray<ProfileSyncWriteClientPrefItem>;
-  readonly remoteEntries: Readonly<Record<string, ProfileSyncClientPrefEntry>> | null;
-  readonly baseKeys: Readonly<Record<string, DesktopClientSyncShadowEntry>>;
-  readonly pendingKeys: ReadonlySet<keyof ClientSettings>;
-  readonly fallbackWall: number;
-}): {
-  readonly nextKeys: Record<string, DesktopClientSyncShadowEntry>;
-  readonly concurrentRemotePatch: ClientSettingsPatch;
-} {
-  const nextKeys: Record<string, DesktopClientSyncShadowEntry> = { ...input.baseKeys };
-  const concurrentRemotePatch: Record<string, unknown> = {};
-
-  for (const item of input.pushed) {
-    const pushedHash = hashClientPrefValue(item.value);
-    const remote = input.remoteEntries?.[item.key];
-    if (remote !== undefined) {
-      const remoteHash = hashClientPrefValue(remote.value);
-      if (
-        remoteHash !== pushedHash &&
-        isSharedClientSettingKey(item.key) &&
-        !input.pendingKeys.has(item.key)
-      ) {
-        concurrentRemotePatch[item.key] = remote.value;
-      }
-      nextKeys[item.key] = {
-        hlcWall: remote.hlcWall,
-        hlcCnt: remote.hlcCnt,
-        valueHash: remoteHash,
-      };
-    } else {
-      const previousEntry = nextKeys[item.key];
-      nextKeys[item.key] = {
-        hlcWall: Math.max(previousEntry?.hlcWall ?? 0, input.fallbackWall),
-        hlcCnt: 0,
-        valueHash: pushedHash,
-      };
-    }
-  }
-
-  return {
-    nextKeys,
-    concurrentRemotePatch: concurrentRemotePatch as ClientSettingsPatch,
-  };
-}
-
-export function reconcileMultiWriterReadback(input: {
-  readonly batches: ReadonlyArray<{
-    readonly pushed: ReadonlyArray<ProfileSyncWriteClientPrefItem>;
-    readonly remoteEntries: Readonly<Record<string, ProfileSyncClientPrefEntry>> | null;
-  }>;
-  readonly baseKeys: Readonly<Record<string, DesktopClientSyncShadowEntry>>;
-  readonly pendingKeys: ReadonlySet<keyof ClientSettings>;
-  readonly fallbackWall: number;
-}): {
-  readonly nextKeys: Record<string, DesktopClientSyncShadowEntry>;
-  readonly concurrentRemotePatch: ClientSettingsPatch;
-} {
-  let nextKeys: Record<string, DesktopClientSyncShadowEntry> = { ...input.baseKeys };
-  const concurrentRemotePatch: Record<string, unknown> = {};
-  for (const batch of input.batches) {
-    if (batch.pushed.length === 0) continue;
-    const step = reconcilePostWriteReadback({
-      pushed: batch.pushed,
-      remoteEntries: batch.remoteEntries,
-      baseKeys: nextKeys,
-      pendingKeys: input.pendingKeys,
-      fallbackWall: input.fallbackWall,
-    });
-    nextKeys = step.nextKeys;
-    Object.assign(concurrentRemotePatch, step.concurrentRemotePatch);
-  }
-  return {
-    nextKeys,
-    concurrentRemotePatch: concurrentRemotePatch as ClientSettingsPatch,
-  };
-}
 
 function getOrCreateClientInstallId(): string {
   if (typeof window === "undefined") return "web-ssr";
@@ -363,35 +220,66 @@ function getOrCreateClientInstallId(): string {
   }
 }
 
-interface StoredBaselineEnvelope {
-  readonly version: 2;
-  readonly profileId: ProfileId;
-  readonly baseline: ClientPrefBaseline;
+function readAllStoredBaselines(): Record<string, ClientPrefBaseline> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(BASELINE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return { ...(parsed as Record<string, ClientPrefBaseline>) };
+    }
+  } catch {}
+  return {};
 }
 
 function readStoredBaseline(profileId: ProfileId): ClientPrefBaseline | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(BASELINE_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredBaselineEnvelope>;
-    if (
-      parsed.version === 2 &&
-      parsed.profileId === profileId &&
-      typeof parsed.baseline === "object" &&
-      parsed.baseline !== null
-    ) {
-      return parsed.baseline;
-    }
-  } catch {}
-  return null;
+  return readAllStoredBaselines()[profileId] ?? null;
 }
 
 function writeStoredBaseline(profileId: ProfileId, baseline: ClientPrefBaseline): void {
   if (typeof window === "undefined") return;
   try {
-    const payload: StoredBaselineEnvelope = { version: 2, profileId, baseline };
-    window.localStorage.setItem(BASELINE_STORAGE_KEY, JSON.stringify(payload));
+    const byProfile = readAllStoredBaselines();
+    byProfile[profileId] = baseline;
+    window.localStorage.setItem(BASELINE_STORAGE_KEY, JSON.stringify(byProfile));
+  } catch {}
+}
+
+function hasMigratedThemesForProfile(profileId: ProfileId): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const raw = window.localStorage.getItem(THEME_MIGRATION_PROFILE_KEY);
+    if (!raw) return false;
+    if (raw === profileId) return true;
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) && parsed.includes(profileId);
+  } catch {
+    return false;
+  }
+}
+
+function markThemesMigratedForProfile(profileId: ProfileId): void {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = window.localStorage.getItem(THEME_MIGRATION_PROFILE_KEY);
+    const profiles = new Set<string>();
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          for (const entry of parsed) {
+            if (typeof entry === "string") profiles.add(entry);
+          }
+        } else {
+          profiles.add(raw);
+        }
+      } catch {
+        profiles.add(raw);
+      }
+    }
+    profiles.add(profileId);
+    window.localStorage.setItem(THEME_MIGRATION_PROFILE_KEY, JSON.stringify([...profiles]));
   } catch {}
 }
 
@@ -471,8 +359,8 @@ function readLocalStorageJson(storageKey: string, defaultValue: unknown): unknow
   }
 }
 
-function writeLocalStorageJson(storageKey: string, value: unknown): void {
-  if (typeof window === "undefined") return;
+function writeLocalStorageJson(storageKey: string, value: unknown): boolean {
+  if (typeof window === "undefined") return false;
   try {
     if (value === null || value === undefined) {
       window.localStorage.removeItem(storageKey);
@@ -482,39 +370,44 @@ function writeLocalStorageJson(storageKey: string, value: unknown): void {
     window.dispatchEvent(
       new CustomEvent(LOCAL_STORAGE_CHANGE_EVENT, { detail: { key: storageKey } }),
     );
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function readLocalAppearancePreference(): SyncedAppearancePreference {
   const snapshot = getThemeSnapshot();
   const halves = readThemeHalvesRaw();
-  const typographyAdvanced = readLocalStorageJson(TYPOGRAPHY_ADVANCED_STORAGE_KEY, false) === true;
-  return {
+  return canonicalizeSyncedAppearance({
     mode: snapshot.appearanceMode,
-    theme: snapshot.theme,
-    halves,
-    typographyAdvanced,
-  };
+    light: halves.light ?? snapshot.theme,
+    dark: halves.dark ?? snapshot.theme,
+  });
 }
 
-function applyLocalAppearancePreference(value: unknown): void {
-  if (typeof value !== "object" || value === null) return;
-  const record = value as Partial<SyncedAppearancePreference>;
-  if (record.mode === "system" || record.mode === "light" || record.mode === "dark") {
-    setAppearanceMode(record.mode);
+function applyLocalAppearancePreference(value: unknown): boolean {
+  const resolved = resolveSyncedAppearanceHalves(value);
+  const nextMode = resolved.mode ?? getThemeSnapshot().appearanceMode;
+  let ok = true;
+  if (resolved.mode !== null) {
+    ok = setAppearanceMode(resolved.mode) && ok;
   }
-  if (typeof record.theme === "string" && record.theme.length > 0) {
-    setTheme(record.theme);
+  if (resolved.light !== null && resolved.dark !== null) {
+    if (resolved.light === resolved.dark) {
+      ok = setTheme(resolved.light === BUILT_IN_THEME_ID ? nextMode : resolved.light) && ok;
+      ok = setThemeHalvesRaw(null) && ok;
+    } else {
+      const activeHalf = nextMode === "light" ? resolved.light : resolved.dark;
+      ok = setTheme(activeHalf === BUILT_IN_THEME_ID ? nextMode : activeHalf) && ok;
+      ok =
+        setThemeHalvesRaw({
+          light: resolved.light === BUILT_IN_THEME_ID ? "light" : resolved.light,
+          dark: resolved.dark === BUILT_IN_THEME_ID ? "dark" : resolved.dark,
+        }) && ok;
+    }
   }
-  if (typeof record.halves === "object" && record.halves !== null) {
-    const halves: { light?: string; dark?: string } = {};
-    if (typeof record.halves.light === "string") halves.light = record.halves.light;
-    if (typeof record.halves.dark === "string") halves.dark = record.halves.dark;
-    setThemeHalvesRaw(halves);
-  }
-  if (typeof record.typographyAdvanced === "boolean") {
-    writeLocalStorageJson(TYPOGRAPHY_ADVANCED_STORAGE_KEY, record.typographyAdvanced);
-  }
+  return ok;
 }
 
 function readDesktopErrorReportingSaved(): boolean | null {
@@ -599,6 +492,11 @@ function themeDefinitionToEnvironmentThemeFile(
   if (!isEnvironmentThemeId(theme.id) || UNPUBLISHABLE_THEME_IDS.has(theme.id)) {
     return null;
   }
+  const colors = { ...theme.colors };
+  if (Object.keys(colors).length === 0) {
+    return null;
+  }
+  const trimmedName = theme.label.trim().slice(0, 48).trim() || theme.id;
   const hasCss =
     allowCss &&
     typeof theme.css === "string" &&
@@ -616,9 +514,9 @@ function themeDefinitionToEnvironmentThemeFile(
   }
   return {
     version: 1,
-    name: theme.label.slice(0, 48),
+    name: trimmedName,
     appearance: theme.appearance,
-    colors: { ...theme.colors },
+    colors,
     ...(Object.keys(variants).length > 0 ? { variants } : {}),
     ...(hasCss ? { css: theme.css } : {}),
   };
@@ -701,7 +599,7 @@ export function dismissClientPrefMigrationBanner(): void {
 }
 
 /**
- * Starts bidirectional Desktop V2 client preference sync with multi-member HLC merging, live
+ * Starts bidirectional Desktop client preference sync with multi-member HLC merging, live
  * `subscribeClientPrefs` stream pushes, Profile -> Device override layering, and custom theme
  * migration into `ns:"theme"`.
  */
@@ -715,8 +613,15 @@ export function startClientPrefsSync(): () => void {
   let reconcilePendingForce = false;
   let syncQueue: Promise<void> = Promise.resolve();
   let pendingWriteKeys = new Set<string>();
+  let pendingWriteProfileId: ProfileId | null = null;
+  let activeProfileId: ProfileId | null = null;
   let writeTimer: ReturnType<typeof setTimeout> | null = null;
-  let lastCustomThemeSnapshot = new Map<string, string>();
+  const lastCustomThemeSnapshot = new Map<string, string>();
+  if (typeof window !== "undefined") {
+    for (const theme of getCustomThemes()) {
+      lastCustomThemeSnapshot.set(theme.id, canonicalizePrefValue(theme));
+    }
+  }
   let streamGatewayEnvId: EnvironmentId | null = null;
   let unsubscribeStream: (() => void) | null = null;
 
@@ -732,9 +637,12 @@ export function startClientPrefsSync(): () => void {
     }
   };
 
-  const applyPrefMapLocally = async (values: Readonly<Record<string, unknown>>): Promise<void> => {
+  const applyPrefMapLocally = async (
+    values: Readonly<Record<string, unknown>>,
+  ): Promise<ReadonlySet<string>> => {
+    const failedKeys = new Set<string>();
     const entries = Object.entries(values);
-    if (entries.length === 0) return;
+    if (entries.length === 0) return failedKeys;
 
     await withRemoteApplyGuard(async () => {
       const settingsPatch: Record<string, unknown> = {};
@@ -766,13 +674,17 @@ export function startClientPrefsSync(): () => void {
         }
 
         if (key === "appearance") {
-          applyLocalAppearancePreference(value);
+          if (!applyLocalAppearancePreference(value)) {
+            failedKeys.add(key);
+          }
           continue;
         }
 
         const storageBinding = PREF_KEY_TO_LOCAL_STORAGE_BINDING.get(key);
         if (storageBinding !== undefined) {
-          writeLocalStorageJson(storageBinding.storageKey, value);
+          if (!writeLocalStorageJson(storageBinding.storageKey, value)) {
+            failedKeys.add(key);
+          }
           continue;
         }
 
@@ -829,14 +741,28 @@ export function startClientPrefsSync(): () => void {
         }
 
         if (key === "errorReportingEnabled" && typeof value === "boolean") {
-          await window.desktopBridge?.setErrorReportingEnabled?.(value).catch(() => undefined);
+          const applied = await (window.desktopBridge?.setErrorReportingEnabled
+            ? window.desktopBridge
+                .setErrorReportingEnabled(value)
+                .then(() => true)
+                .catch(() => false)
+            : Promise.resolve(false));
+          if (!applied) {
+            failedKeys.add(key);
+          }
         }
       }
 
-      if (Object.keys(settingsPatch).length > 0) {
-        await applySyncedClientSettingsPatch(settingsPatch as ClientSettingsPatch);
+      const patchKeys = Object.keys(settingsPatch);
+      if (patchKeys.length > 0) {
+        try {
+          await applySyncedClientSettingsPatch(settingsPatch as ClientSettingsPatch);
+        } catch {
+          for (const key of patchKeys) failedKeys.add(key);
+        }
       }
     });
+    return failedKeys;
   };
 
   const enqueueSyncWork = (work: () => Promise<void>): Promise<void> => {
@@ -864,15 +790,15 @@ export function startClientPrefsSync(): () => void {
     }
   };
 
-  const writeItemsV2 = async (
+  const writeItems = async (
     members: ReadonlyArray<SyncCandidate>,
-    items: ReadonlyArray<ProfileSyncWriteClientPrefV2Item>,
+    items: ReadonlyArray<ProfileSyncWriteClientPrefItem>,
   ): Promise<SyncCandidate | null> => {
     if (items.length === 0) return members[0] ?? null;
     for (const writer of members) {
       const result = await runAtomCommand(
         appAtomRegistry,
-        profileSyncEnvironment.writeClientPrefsV2,
+        profileSyncEnvironment.writeClientPrefs,
         {
           environmentId: writer.environmentId,
           input: {
@@ -894,36 +820,37 @@ export function startClientPrefsSync(): () => void {
     gateway: SyncCandidate,
   ): Promise<void> => {
     if (typeof window === "undefined") return;
+    if (hasMigratedThemesForProfile(targetProfileId)) return;
     const customThemes = getCustomThemes();
-    const publishedThemes = appAtomRegistry.get(themeServerEnvironmentThemesAtom) ?? [];
-    const publishedIds = new Set(publishedThemes.map((t) => t.id));
+    const gatewayConfig = appAtomRegistry
+      .get(environmentServerConfigsAtom)
+      .get(gateway.environmentId);
+    if (!gatewayConfig) return;
+    const publishedIds = new Set((gatewayConfig.environmentThemes ?? []).map((t) => t.id));
 
-    const migratedProfile = window.localStorage.getItem(THEME_MIGRATION_PROFILE_KEY);
-    if (migratedProfile !== targetProfileId) {
-      for (const theme of customThemes) {
-        if (publishedIds.has(theme.id)) continue;
-        const file = themeDefinitionToEnvironmentThemeFile(theme, gateway.canWriteCss);
-        if (file === null) continue;
-        await runAtomCommand(
-          appAtomRegistry,
-          serverEnvironment.upsertEnvironmentTheme,
-          {
-            environmentId: gateway.environmentId,
-            input: { themeId: theme.id as EnvironmentThemeId, theme: file },
-          },
-          { reportFailure: false },
-        );
-      }
-      try {
-        window.localStorage.setItem(THEME_MIGRATION_PROFILE_KEY, targetProfileId);
-      } catch {}
-    }
-
-    const nextSnapshot = new Map<string, string>();
+    let allSucceeded = true;
     for (const theme of customThemes) {
-      nextSnapshot.set(theme.id, canonicalJson(theme));
+      if (publishedIds.has(theme.id)) continue;
+      const file = themeDefinitionToEnvironmentThemeFile(theme, gateway.canWriteCss);
+      if (file === null) continue;
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.upsertEnvironmentTheme,
+        {
+          environmentId: gateway.environmentId,
+          input: { themeId: theme.id as EnvironmentThemeId, theme: file },
+        },
+        { reportFailure: false },
+      );
+      if (!AsyncResult.isSuccess(result)) {
+        allSucceeded = false;
+      } else {
+        lastCustomThemeSnapshot.set(theme.id, canonicalizePrefValue(theme));
+      }
     }
-    lastCustomThemeSnapshot = nextSnapshot;
+    if (allSucceeded) {
+      markThemesMigratedForProfile(targetProfileId);
+    }
   };
 
   const syncCustomThemeDiffToGateway = async (): Promise<void> => {
@@ -932,14 +859,14 @@ export function startClientPrefsSync(): () => void {
     const gateway = candidates[0];
     if (!gateway) return;
     const currentThemes = getCustomThemes();
-    const nextSnapshot = new Map<string, string>();
+    const currentIds = new Set<string>();
     for (const theme of currentThemes) {
-      const digest = canonicalJson(theme);
-      nextSnapshot.set(theme.id, digest);
+      currentIds.add(theme.id);
+      const digest = canonicalizePrefValue(theme);
       if (lastCustomThemeSnapshot.get(theme.id) !== digest) {
         const file = themeDefinitionToEnvironmentThemeFile(theme, gateway.canWriteCss);
         if (file !== null) {
-          await runAtomCommand(
+          const result = await runAtomCommand(
             appAtomRegistry,
             serverEnvironment.upsertEnvironmentTheme,
             {
@@ -948,16 +875,19 @@ export function startClientPrefsSync(): () => void {
             },
             { reportFailure: false },
           );
+          if (AsyncResult.isSuccess(result)) {
+            lastCustomThemeSnapshot.set(theme.id, digest);
+          }
         }
       }
     }
     for (const previousId of lastCustomThemeSnapshot.keys()) {
       if (
-        !nextSnapshot.has(previousId) &&
+        !currentIds.has(previousId) &&
         isEnvironmentThemeId(previousId) &&
         !UNPUBLISHABLE_THEME_IDS.has(previousId)
       ) {
-        await runAtomCommand(
+        const result = await runAtomCommand(
           appAtomRegistry,
           serverEnvironment.removeEnvironmentTheme,
           {
@@ -966,9 +896,11 @@ export function startClientPrefsSync(): () => void {
           },
           { reportFailure: false },
         );
+        if (AsyncResult.isSuccess(result)) {
+          lastCustomThemeSnapshot.delete(previousId);
+        }
       }
     }
-    lastCustomThemeSnapshot = nextSnapshot;
   };
 
   const syncStreamSubscription = (gatewayEnvId: EnvironmentId | null) => {
@@ -1002,10 +934,22 @@ export function startClientPrefsSync(): () => void {
     const candidates = appAtomRegistry.get(clientPrefsSyncCandidatesAtom);
     if (candidates.length === 0) {
       syncStreamSubscription(null);
+      activeProfileId = null;
+      appAtomRegistry.set(clientDeviceOverridesAtom, new Set<string>());
+      appAtomRegistry.set(clientPrefMigrationBannerAtom, null);
       return;
     }
 
     const targetProfileId = candidates[0]!.profileId;
+    if (
+      (activeProfileId !== null && activeProfileId !== targetProfileId) ||
+      (pendingWriteProfileId !== null && pendingWriteProfileId !== targetProfileId)
+    ) {
+      pendingWriteKeys = new Set();
+      pendingWriteProfileId = null;
+      lastReconciledKey = "";
+    }
+    activeProfileId = targetProfileId;
     const profileMembers = candidates.filter(
       (candidate) => candidate.profileId === targetProfileId,
     );
@@ -1027,13 +971,13 @@ export function startClientPrefsSync(): () => void {
       profileMembers.map((member) =>
         runAtomCommand(
           appAtomRegistry,
-          profileSyncEnvironment.readClientPrefsV2,
+          profileSyncEnvironment.readClientPrefs,
           { environmentId: member.environmentId, input: { clientInstallId } },
           { reportFailure: false },
         ),
       ),
     );
-    const successfulSnapshots: Array<ProfileSyncReadClientPrefsV2Result> = [];
+    const successfulSnapshots: Array<ProfileSyncReadClientPrefsResult> = [];
     for (const res of readResults) {
       if (AsyncResult.isSuccess(res)) {
         successfulSnapshots.push(res.value);
@@ -1048,7 +992,7 @@ export function startClientPrefsSync(): () => void {
 
     // Protect keys currently queued for local flush so in-flight pulls never revert recent edits.
     const filteredManagedKeys = localState.managedKeys.filter((key) => !pendingWriteKeys.has(key));
-    const plan = reconcileClientPrefsV2({
+    const plan = reconcileClientPrefs({
       profileId: targetProfileId,
       nowMs,
       managedKeys: filteredManagedKeys,
@@ -1059,25 +1003,53 @@ export function startClientPrefsSync(): () => void {
       remoteDeviceOverrides: merged.deviceOverrides,
     });
 
-    if (Object.keys(plan.applyToLocal).length > 0) {
-      await applyPrefMapLocally(plan.applyToLocal);
-    }
-
     if (plan.writeItems.length > 0) {
-      const accepted = await writeItemsV2(profileMembers, plan.writeItems);
+      const accepted = await writeItems(profileMembers, plan.writeItems);
       if (accepted === null) return;
     }
 
-    appAtomRegistry.set(clientDeviceOverridesAtom, plan.activeDeviceOverrideKeys);
-    writeStoredBaseline(targetProfileId, plan.nextBaseline);
+    const failedApplyKeys =
+      Object.keys(plan.applyToLocal).length > 0
+        ? await applyPrefMapLocally(plan.applyToLocal)
+        : new Set<string>();
+
+    const nextBaseline: Record<string, ClientPrefBaseline[string]> = { ...plan.nextBaseline };
+    for (const failedKey of failedApplyKeys) {
+      if (baseline !== null && Object.hasOwn(baseline, failedKey)) {
+        nextBaseline[failedKey] = baseline[failedKey]!;
+      } else {
+        delete nextBaseline[failedKey];
+      }
+    }
+
+    // Preserve device-override membership for keys skipped due to pending local writes.
+    const previousOverrides = appAtomRegistry.get(clientDeviceOverridesAtom);
+    const nextOverrides = new Set(plan.activeDeviceOverrideKeys);
+    for (const skippedKey of pendingWriteKeys) {
+      if (previousOverrides.has(skippedKey)) {
+        nextOverrides.add(skippedKey);
+      }
+    }
+
+    appAtomRegistry.set(clientDeviceOverridesAtom, nextOverrides);
+    writeStoredBaseline(targetProfileId, nextBaseline);
     if (plan.migrationRecord !== null) {
       writeStoredMigrationRecord(plan.migrationRecord);
     } else {
-      appAtomRegistry.set(clientPrefMigrationBannerAtom, readStoredMigrationRecord(nowMs));
+      const existingMigration = readStoredMigrationRecord(nowMs);
+      appAtomRegistry.set(
+        clientPrefMigrationBannerAtom,
+        existingMigration !== null && existingMigration.profileId === targetProfileId
+          ? existingMigration
+          : null,
+      );
     }
 
     await migrateAndMirrorCustomThemes(targetProfileId, profileMembers[0]!);
-    lastReconciledKey = reconcileKey;
+    await syncCustomThemeDiffToGateway();
+    if (failedApplyKeys.size === 0) {
+      lastReconciledKey = reconcileKey;
+    }
 
     if (pendingWriteKeys.size > 0) {
       scheduleFlushWrites();
@@ -1113,43 +1085,68 @@ export function startClientPrefsSync(): () => void {
     const candidates = appAtomRegistry.get(clientPrefsSyncCandidatesAtom);
     if (candidates.length === 0) return;
 
+    const targetProfileId = candidates[0]!.profileId;
+    if (pendingWriteProfileId !== null && pendingWriteProfileId !== targetProfileId) {
+      pendingWriteKeys = new Set();
+      pendingWriteProfileId = null;
+      return;
+    }
+
     const keysToPush = [...pendingWriteKeys];
     pendingWriteKeys = new Set();
+    pendingWriteProfileId = null;
 
-    const targetProfileId = candidates[0]!.profileId;
     const profileMembers = candidates.filter(
       (candidate) => candidate.profileId === targetProfileId,
     );
     const localState = collectLocalClientPrefState();
     const deviceOverrides = appAtomRegistry.get(clientDeviceOverridesAtom);
+    const existingBaseline = readStoredBaseline(targetProfileId);
 
-    const writeItems: Array<ProfileSyncWriteClientPrefV2Item> = [];
+    const writeItemsBatch: Array<ProfileSyncWriteClientPrefItem> = [];
+    let needsReconcileForMostPrivate = false;
     for (const key of keysToPush) {
       if (!Object.hasOwn(localState.localValues, key)) continue;
+      const value = localState.localValues[key];
+      if (
+        key === "errorReportingEnabled" &&
+        value === true &&
+        (existingBaseline === null || !Object.hasOwn(existingBaseline, key))
+      ) {
+        needsReconcileForMostPrivate = true;
+        continue;
+      }
       const scope = deviceOverrides.has(key) ? "device" : "profile";
-      writeItems.push({
+      writeItemsBatch.push({
         key,
-        value: localState.localValues[key],
+        value,
         scope,
       });
     }
-    if (writeItems.length === 0) return;
+    if (needsReconcileForMostPrivate) {
+      reconcileNow(true);
+    }
+    if (writeItemsBatch.length === 0) return;
 
-    const accepted = await writeItemsV2(profileMembers, writeItems);
+    const accepted = await writeItems(profileMembers, writeItemsBatch);
     if (accepted === null) {
-      for (const item of writeItems) pendingWriteKeys.add(item.key);
+      for (const item of writeItemsBatch) pendingWriteKeys.add(item.key);
+      pendingWriteProfileId = targetProfileId;
       return;
     }
 
     const currentBaseline = readStoredBaseline(targetProfileId) ?? {};
     const nextBaseline: Record<string, ClientPrefBaseline[string]> = { ...currentBaseline };
-    const nowWall = Date.now();
-    for (const item of writeItems) {
+    for (const item of writeItemsBatch) {
       const existing = nextBaseline[item.key];
+      // Preserve the server-authored HLC stamp so the next read/stream adopts the authoritative stamp.
       nextBaseline[item.key] = {
         value: item.value,
-        hlcWall: Math.max(existing?.hlcWall ?? 0, nowWall),
-        hlcCnt: (existing?.hlcCnt ?? 0) + 1,
+        hlcWall: existing?.hlcWall ?? 0,
+        hlcCnt: existing?.hlcCnt ?? 0,
+        ...(existing?.originMemberId !== undefined
+          ? { originMemberId: existing.originMemberId }
+          : {}),
         source: item.scope === "device" ? "device" : "profile",
       };
     }
@@ -1166,63 +1163,160 @@ export function startClientPrefsSync(): () => void {
 
   const enqueueLocalKey = (key: string) => {
     if (disposed || applyingRemoteDepth > 0) return;
+    if (activeProfileId !== null) {
+      if (pendingWriteProfileId !== null && pendingWriteProfileId !== activeProfileId) {
+        pendingWriteKeys = new Set();
+      }
+      pendingWriteProfileId = activeProfileId;
+    }
     pendingWriteKeys.add(key);
     scheduleFlushWrites();
   };
 
+  const deleteDeviceOverrideAcrossMembers = async (
+    members: ReadonlyArray<SyncCandidate>,
+    keys: ReadonlyArray<string>,
+  ): Promise<boolean> => {
+    if (keys.length === 0) return true;
+    const items = keys.map((key) => ({
+      key,
+      deleted: true as const,
+      scope: "device" as const,
+    }));
+    const results = await Promise.all(
+      members.map((member) =>
+        runAtomCommand(
+          appAtomRegistry,
+          profileSyncEnvironment.writeClientPrefs,
+          {
+            environmentId: member.environmentId,
+            input: { clientInstallId, entries: items },
+          },
+          { reportFailure: false },
+        ),
+      ),
+    );
+    let successCount = 0;
+    const tombstonedKeys = new Set<string>();
+    for (const res of results) {
+      if (AsyncResult.isSuccess(res)) {
+        successCount += 1;
+        for (const writtenKey of res.value.writtenKeys) {
+          tombstonedKeys.add(writtenKey);
+        }
+      }
+    }
+    if (successCount === 0) return false;
+    // Succeed if every connected replica confirmed deletion/absence, or every requested key
+    // received an authored tombstone on at least one replica (which replicates fleet-wide).
+    return successCount === members.length || keys.every((key) => tombstonedKeys.has(key));
+  };
+
   const resetDeviceOverride = async (key: string): Promise<boolean> => {
-    const candidates = appAtomRegistry.get(clientPrefsSyncCandidatesAtom);
-    if (candidates.length === 0) return false;
-    const targetProfileId = candidates[0]!.profileId;
-    const profileMembers = candidates.filter((c) => c.profileId === targetProfileId);
-    const accepted = await writeItemsV2(profileMembers, [{ key, deleted: true, scope: "device" }]);
-    if (accepted === null) return false;
-    const nextOverrides = new Set(appAtomRegistry.get(clientDeviceOverridesAtom));
-    nextOverrides.delete(key);
-    appAtomRegistry.set(clientDeviceOverridesAtom, nextOverrides);
-    reconcileNow(true);
-    return true;
+    let succeeded = false;
+    await enqueueSyncWork(async () => {
+      if (disposed) return;
+      pendingWriteKeys.delete(key);
+      const candidates = appAtomRegistry.get(clientPrefsSyncCandidatesAtom);
+      if (candidates.length === 0) return;
+      const targetProfileId = candidates[0]!.profileId;
+      const profileMembers = candidates.filter((c) => c.profileId === targetProfileId);
+      const deleted = await deleteDeviceOverrideAcrossMembers(profileMembers, [key]);
+      if (!deleted) return;
+      const nextOverrides = new Set(appAtomRegistry.get(clientDeviceOverridesAtom));
+      nextOverrides.delete(key);
+      appAtomRegistry.set(clientDeviceOverridesAtom, nextOverrides);
+      succeeded = true;
+    });
+    if (succeeded) reconcileNow(true);
+    return succeeded;
   };
 
   const resetAllDeviceOverrides = async (): Promise<boolean> => {
-    const keys = [...appAtomRegistry.get(clientDeviceOverridesAtom)];
-    if (keys.length === 0) return true;
-    const candidates = appAtomRegistry.get(clientPrefsSyncCandidatesAtom);
-    if (candidates.length === 0) return false;
-    const targetProfileId = candidates[0]!.profileId;
-    const profileMembers = candidates.filter((c) => c.profileId === targetProfileId);
-    const accepted = await writeItemsV2(
-      profileMembers,
-      keys.map((key) => ({ key, deleted: true as const, scope: "device" as const })),
-    );
-    if (accepted === null) return false;
-    appAtomRegistry.set(clientDeviceOverridesAtom, new Set<string>());
-    const migration = readStoredMigrationRecord(Date.now());
-    if (migration !== null) {
-      writeStoredMigrationRecord({ ...migration, dismissed: true });
-    }
-    reconcileNow(true);
-    return true;
+    let succeeded = false;
+    await enqueueSyncWork(async () => {
+      if (disposed) return;
+      const keys = [...appAtomRegistry.get(clientDeviceOverridesAtom)];
+      if (keys.length === 0) {
+        succeeded = true;
+        return;
+      }
+      for (const key of keys) pendingWriteKeys.delete(key);
+      const candidates = appAtomRegistry.get(clientPrefsSyncCandidatesAtom);
+      if (candidates.length === 0) return;
+      const targetProfileId = candidates[0]!.profileId;
+      const profileMembers = candidates.filter((c) => c.profileId === targetProfileId);
+      const deleted = await deleteDeviceOverrideAcrossMembers(profileMembers, keys);
+      if (!deleted) return;
+      appAtomRegistry.set(clientDeviceOverridesAtom, new Set<string>());
+      const migration = readStoredMigrationRecord(Date.now());
+      if (migration !== null) {
+        writeStoredMigrationRecord({ ...migration, dismissed: true });
+      }
+      succeeded = true;
+    });
+    if (succeeded) reconcileNow(true);
+    return succeeded;
   };
 
   const undoMigration = async (): Promise<boolean> => {
-    const record = readStoredMigrationRecord(Date.now());
-    if (record === null) return false;
-    const candidates = appAtomRegistry.get(clientPrefsSyncCandidatesAtom);
-    const profileMembers = candidates.filter((c) => c.profileId === record.profileId);
-    await applyPrefMapLocally(record.previousLocalValues);
-    if (profileMembers.length > 0 && record.deviceOverrideKeys.length > 0) {
-      await writeItemsV2(
-        profileMembers,
-        record.deviceOverrideKeys.map((key) => ({
+    let succeeded = false;
+    await enqueueSyncWork(async () => {
+      if (disposed) return;
+      const record = readStoredMigrationRecord(Date.now());
+      if (record === null) return;
+      const restoredKeys = Object.keys(record.previousLocalValues);
+      for (const key of restoredKeys) pendingWriteKeys.delete(key);
+      const candidates = appAtomRegistry.get(clientPrefsSyncCandidatesAtom);
+      const profileMembers = candidates.filter((c) => c.profileId === record.profileId);
+
+      // Isolate every reverted shared key as a `client-device` override so undoing this device's
+      // migration never pushes old local defaults to the shared profile for other machines.
+      const deviceOverrideKeysToWrite = new Set<string>(record.deviceOverrideKeys);
+      for (const key of restoredKeys) {
+        if (clientPrefScopeForKey(key) === "shared") {
+          deviceOverrideKeysToWrite.add(key);
+        }
+      }
+      const deviceItems: Array<ProfileSyncWriteClientPrefItem> = [...deviceOverrideKeysToWrite]
+        .filter((key) => Object.hasOwn(record.previousLocalValues, key))
+        .map((key) => ({
           key,
           value: record.previousLocalValues[key],
           scope: "device" as const,
-        })),
-      );
-    }
-    writeStoredMigrationRecord({ ...record, dismissed: true });
-    return true;
+        }));
+      if (deviceItems.length > 0) {
+        if (profileMembers.length === 0) return;
+        const accepted = await writeItems(profileMembers, deviceItems);
+        if (accepted === null) return;
+      }
+
+      await applyPrefMapLocally(record.previousLocalValues);
+      const nextOverrides = new Set(appAtomRegistry.get(clientDeviceOverridesAtom));
+      for (const key of deviceOverrideKeysToWrite) {
+        nextOverrides.add(key);
+      }
+      appAtomRegistry.set(clientDeviceOverridesAtom, nextOverrides);
+
+      const currentBaseline = readStoredBaseline(record.profileId) ?? {};
+      const nextBaseline: Record<string, ClientPrefBaseline[string]> = { ...currentBaseline };
+      for (const [key, value] of Object.entries(record.previousLocalValues)) {
+        const existing = nextBaseline[key];
+        nextBaseline[key] = {
+          value,
+          hlcWall: existing?.hlcWall ?? 0,
+          hlcCnt: existing?.hlcCnt ?? 0,
+          ...(existing?.originMemberId !== undefined
+            ? { originMemberId: existing.originMemberId }
+            : {}),
+          source: deviceOverrideKeysToWrite.has(key) ? "device" : (existing?.source ?? "seeded"),
+        };
+      }
+      writeStoredBaseline(record.profileId, nextBaseline);
+      writeStoredMigrationRecord({ ...record, dismissed: true });
+      succeeded = true;
+    });
+    return succeeded;
   };
 
   const dismissMigration = () => {
@@ -1246,10 +1340,6 @@ export function startClientPrefsSync(): () => void {
     if (applyingRemoteDepth > 0) return;
     const key = (event as CustomEvent<{ key?: string }>).detail?.key;
     if (typeof key !== "string") return;
-    if (key === TYPOGRAPHY_ADVANCED_STORAGE_KEY) {
-      enqueueLocalKey("appearance");
-      return;
-    }
     const prefKey = LOCAL_STORAGE_KEY_TO_PREF_KEY.get(key);
     if (prefKey !== undefined) {
       enqueueLocalKey(prefKey);
@@ -1293,22 +1383,33 @@ export function startClientPrefsSync(): () => void {
       void enqueueSyncWork(syncCustomThemeDiffToGateway);
     }),
     useUiStateStore.subscribe((state) => {
-      if (applyingRemoteDepth > 0) return;
       const next = extractPortableProjectOrder(state.projectOrder);
+      if (applyingRemoteDepth > 0) {
+        prevProjectOrder = next;
+        return;
+      }
       if (!clientPrefValuesEqual(prevProjectOrder, next)) {
         prevProjectOrder = next;
         enqueueLocalKey("projectOrder");
       }
     }),
     useDiffPanelStore.subscribe((state) => {
-      if (applyingRemoteDepth > 0) return;
+      if (applyingRemoteDepth > 0) {
+        prevDiffScope = state.defaultScope;
+        return;
+      }
       if (state.defaultScope !== prevDiffScope) {
         prevDiffScope = state.defaultScope;
         enqueueLocalKey("diffDefaultScope");
       }
     }),
     useComposerDraftStore.subscribe((state) => {
-      if (applyingRemoteDepth > 0) return;
+      if (applyingRemoteDepth > 0) {
+        prevStickyModels = state.stickyModelSelectionByProvider;
+        prevStickyOptions = state.stickyOptionsByModelByProvider;
+        prevStickyProvider = state.stickyActiveProvider;
+        return;
+      }
       if (!clientPrefValuesEqual(prevStickyModels, state.stickyModelSelectionByProvider)) {
         prevStickyModels = state.stickyModelSelectionByProvider;
         enqueueLocalKey("stickyModelSelectionByProvider");

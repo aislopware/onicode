@@ -9,7 +9,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import type { EnvironmentId, ProfileSyncMemberSummary } from "@onicode/contracts";
+import {
+  AuthAccessWriteScope,
+  type EnvironmentId,
+  type ProfileSyncMemberSummary,
+} from "@onicode/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -20,6 +24,7 @@ import { Button } from "../../components/ui/Button";
 import { connectProfileVoucher } from "../../connection/onboarding";
 import { useEnvironments } from "../../state/environments";
 import { profileSyncEnvironment, profileSyncMembersListAtom } from "../../state/profileSync";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { TailnetPairingPrefill } from "./TailnetDevicesSection";
 
@@ -41,6 +46,7 @@ export function ProfileDiscoveredPeersSection(props: {
     (env) => env.connection.phase === "connected" && env.serverConfig !== null,
   );
   const connectedIds = connectedEnvs.map((env) => env.environmentId);
+  const vouchPermittedIds = useEnvironmentsWithScope(connectedEnvs, AuthAccessWriteScope);
   const membersResults = useAtomValue(profileSyncMembersListAtom(environmentIdsKey(connectedIds)));
   const vouchClientSession = useAtomCommand(profileSyncEnvironment.vouchClientSession, {
     reportFailure: false,
@@ -56,9 +62,13 @@ export function ProfileDiscoveredPeersSection(props: {
     const result = membersResults[index];
     const list = result ? AsyncResult.getOrElse(result, () => null)?.members : undefined;
     if (!list) continue;
+    const canVouch = vouchPermittedIds.has(gatewayId);
     for (const member of list) {
       allMembers.push(member);
-      if (!gatewayByMemberId.has(member.memberId)) {
+      const existing = gatewayByMemberId.get(member.memberId);
+      if (canVouch && (existing === undefined || !vouchPermittedIds.has(existing))) {
+        gatewayByMemberId.set(member.memberId, gatewayId);
+      } else if (existing === undefined) {
         gatewayByMemberId.set(member.memberId, gatewayId);
       }
     }

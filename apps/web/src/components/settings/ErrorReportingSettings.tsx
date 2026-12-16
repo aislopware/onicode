@@ -65,9 +65,20 @@ function AppErrorReportingRow() {
           disabled={state === null || saving}
           onCheckedChange={async (checked) => {
             setSaving(true);
-            await bridge.setErrorReportingEnabled?.(checked).catch(() => undefined);
-            notifyErrorReportingChanged(checked);
-            setState(bridge.getErrorReporting?.() ?? null);
+            let saved = false;
+            try {
+              if (bridge.setErrorReportingEnabled) {
+                await bridge.setErrorReportingEnabled(checked);
+                saved = true;
+              }
+            } catch {
+              saved = false;
+            }
+            const nextState = bridge.getErrorReporting?.() ?? null;
+            setState(nextState);
+            if (saved && nextState?.saved === checked) {
+              notifyErrorReportingChanged(checked);
+            }
             setSaving(false);
           }}
         />

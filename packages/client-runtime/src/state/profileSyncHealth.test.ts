@@ -249,5 +249,46 @@ describe("profileSyncHealth", () => {
         profileMemberEnvironmentIds: new Set([EnvironmentId.make("env-b")]),
       }),
     ).toBe(EnvironmentId.make("env-b"));
+
+    // Desktop never pulls profile themes/defaults from arbitrary unjoined remote hosts.
+    expect(
+      selectProfileGatewayEnvironmentId({
+        localEnvironmentId: null,
+        connectedEnvironmentIds: [EnvironmentId.make("env-remote")],
+        profileMemberEnvironmentIds: new Set(),
+      }),
+    ).toBeNull();
+    expect(
+      selectProfileGatewayEnvironmentId({
+        localEnvironmentId: null,
+        connectedEnvironmentIds: [EnvironmentId.make("env-remote")],
+        profileMemberEnvironmentIds: new Set(),
+        allowUnjoinedFallback: true,
+      }),
+    ).toBe(EnvironmentId.make("env-remote"));
+  });
+
+  it("rejects loopback, link-local, credentialed, and non-http origins when ranking peer routes", () => {
+    const discovered = discoverUnaddedProfilePeers({
+      members: [
+        makeMember({
+          memberId: ProfileMemberId.make("m2"),
+          environmentId: EnvironmentId.make("env-2"),
+          label: "Remote",
+          origins: [
+            "http://127.0.0.1:3773",
+            "http://localhost:3773",
+            "http://169.254.169.254/latest",
+            "https://user:pass@evil.ts.net",
+            "http://192.168.1.20:3773",
+            "https://remote.ts.net",
+          ],
+          connected: true,
+        }),
+      ],
+      savedEnvironmentIds: new Set(),
+    });
+    expect(discovered).toHaveLength(1);
+    expect(discovered[0]?.origins).toEqual(["https://remote.ts.net", "http://192.168.1.20:3773"]);
   });
 });

@@ -110,13 +110,24 @@ export function TieredInstructionsEditors({
   const localHeadingId = useId();
   const [shareOpen, setShareOpen] = useState(false);
   const [machineContextOpen, setMachineContextOpen] = useState(false);
-  const [machineEntries, setMachineEntries] =
-    useState<ReadonlyArray<ProfileSyncMachineInstructionEntry> | null>(null);
+  const [machineEntriesState, setMachineEntriesState] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly entries: ReadonlyArray<ProfileSyncMachineInstructionEntry> | null;
+    readonly error: string | null;
+  } | null>(null);
   const [loadingMachineEntries, setLoadingMachineEntries] = useState(false);
   const [promotingMemberId, setPromotingMemberId] = useState<string | null>(null);
   const listMachineInstructions = useAtomCommand(profileSyncEnvironment.listMachineInstructions, {
     reportFailure: false,
   });
+  const machineEntries =
+    machineEntriesState !== null && machineEntriesState.environmentId === environmentId
+      ? machineEntriesState.entries
+      : null;
+  const machineEntriesError =
+    machineEntriesState !== null && machineEntriesState.environmentId === environmentId
+      ? machineEntriesState.error
+      : null;
 
   const query = useEnvironmentQuery(
     instructionsEnvironment.read({
@@ -234,19 +245,33 @@ export function TieredInstructionsEditors({
     return true;
   };
 
+  const loadMachineEntries = () => {
+    if (loadingMachineEntries) return;
+    const requestedEnvId = environmentId;
+    setLoadingMachineEntries(true);
+    void listMachineInstructions({ environmentId: requestedEnvId, input: {} }).then((res) => {
+      setLoadingMachineEntries(false);
+      if (res._tag === "Success") {
+        setMachineEntriesState({
+          environmentId: requestedEnvId,
+          entries: res.value.entries,
+          error: null,
+        });
+      } else {
+        setMachineEntriesState({
+          environmentId: requestedEnvId,
+          entries: null,
+          error: gt`Could not load other machines' local instructions.`,
+        });
+      }
+    });
+  };
+
   const handleToggleMachineContext = () => {
     const nextOpen = !machineContextOpen;
     setMachineContextOpen(nextOpen);
     if (nextOpen && machineEntries === null && !loadingMachineEntries) {
-      setLoadingMachineEntries(true);
-      void listMachineInstructions({ environmentId, input: {} }).then((res) => {
-        setLoadingMachineEntries(false);
-        if (res._tag === "Success") {
-          setMachineEntries(res.value.entries);
-        } else {
-          setMachineEntries([]);
-        }
-      });
+      loadMachineEntries();
     }
   };
 
@@ -266,9 +291,7 @@ export function TieredInstructionsEditors({
       input: {
         scope: { type: "shared" },
         text: diff.mergedSharedText,
-        ...(data.shared?.updatedAt !== undefined
-          ? { expectedUpdatedAt: data.shared.updatedAt }
-          : {}),
+        expectedUpdatedAt: syncedEntry.updatedAt,
       },
     });
     setPromotingMemberId(null);
@@ -437,13 +460,31 @@ export function TieredInstructionsEditors({
               <p className="text-xs text-muted-foreground">
                 <T>Loading machine instructions…</T>
               </p>
-            ) : (machineEntries ?? []).filter((entry) => !entry.isSelf).length === 0 ? (
+            ) : machineEntriesError !== null ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p role="alert" className="text-xs text-destructive">
+                  {machineEntriesError}
+                </p>
+                <Button size="xs" variant="outline" onClick={loadMachineEntries}>
+                  <T>Try again</T>
+                </Button>
+              </div>
+            ) : machineEntries === null ? (
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs text-muted-foreground">
+                  <T>Load local machine instructions for this environment.</T>
+                </p>
+                <Button size="xs" variant="outline" onClick={loadMachineEntries}>
+                  <T>Load</T>
+                </Button>
+              </div>
+            ) : machineEntries.filter((entry) => !entry.isSelf).length === 0 ? (
               <p className="text-xs text-muted-foreground">
                 <T>No other machines have published local machine instructions yet.</T>
               </p>
             ) : (
               <div className="flex flex-col gap-3">
-                {(machineEntries ?? [])
+                {machineEntries
                   .filter((entry) => !entry.isSelf)
                   .map((entry) => {
                     const diff = syncedEntry

@@ -3673,6 +3673,7 @@
     ["host"],
     ", outra máquina. Adicione-a como um ambiente próprio."
   ],
+  "57e42a09e697fb79": "O destino do voucher de sessão não corresponde à máquina selecionada.",
   "ccc8d63bfe9f3c9f": "Nenhum endereço de máquina acessível foi anunciado para este par.",
   "d3c89a8dcf1dcc44": "Não foi possível alcançar esta máquina em nenhum endereço anunciado.",
   "9e0bfb0117e752dd": "A URL do ambiente é inválida.",
@@ -12333,6 +12334,7 @@
   "861572fa2b432c5a": "Tente recarregar as instruções e compartilhar novamente.",
   "1c0c94b39d9fd27c": "Instruções compartilhadas salvas",
   "ce0d7b47f8e060a4": "Seções movidas para Todas as minhas máquinas, mas não foi possível remover de Esta máquina. Recarregue e remova as duplicatas manualmente.",
+  "ac565f7755ebd323": "Não foi possível carregar as instruções locais de outras máquinas.",
   "8785e963cd335c18": "Tente novamente após recarregar.",
   "a90c78326de4d220": "Este repo, todas as máquinas",
   "43bf2eed1c7a7a8e": ["Sincronizado nos checkouts vinculados de ", ["repo"]],
@@ -12344,6 +12346,7 @@
   "e3be2df53ff75347": "Instruções locais de outras máquinas",
   "846e64ce0158043e": "Ocultar contexto das máquinas",
   "d44c6b0b80e1eac0": "Mostrar contexto das máquinas",
+  "7b05ebf223e48427": "Carregar",
   "6b95f0e3c0159cd8": "Promover para Todas as minhas máquinas",
   "862027d9c87bd114": ["Instruções combinadas: ", ["size"]],
   "7db859decf5a9d18": [
@@ -13030,7 +13033,18 @@
   ],
   "6259b6bf43690cf3": "Não foi possível descartar a entrada futura.",
   "b5dfbcaffe0d655a": "Não foi possível resolver a disputa.",
+  "439408409a0e2fd6": [["ok"], " aprovado(s), ", ["failed"], " com falha."],
+  "3331790176d6566f": [["ok"], " rejeitado(s), ", ["failed"], " com falha."],
   "b4733767862ea936": "Não foi possível concluir a ação em lote.",
+  "a77c10340fcb9f12": "Aprovar todas as alterações executáveis pendentes?",
+  "bd5adc28ec242627": [
+    "Aprova ",
+    ["count"],
+    " alteração(ões) executável(is) pendente(s) em ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Aprovar tudo",
   "de4a4a9619fe372d": "Alterações aplicadas automaticamente recentemente",
   "28a6f12ccddf0941": "Aprovações pendentes",
   "2f00cc4d4a0a7695": "Itens executáveis sincronizados permanecem desativados nesta máquina até que você os revise e aprove.",
@@ -13422,6 +13436,12 @@
   "4734127778ddb0cd": "Não foi possível aprovar.",
   "3b4208416eb49149": "Aprovado, mas não foi possível ativar atualizações automáticas desta máquina.",
   "d559f638d5b7aad2": "Rejeitar item sincronizado?",
+  "af1835388401ba47": [
+    ["key"],
+    " permanecerá desativado em ",
+    ["count"],
+    " máquinas até que uma versão mais recente chegue."
+  ],
   "7838948890b19f70": [
     ["key"],
     " permanecerá desativado em ",

@@ -8,7 +8,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@onicode/client-runtime/state/runtime";
-import type { EnvironmentId, ProfileSyncMemberSummary } from "@onicode/contracts";
+import {
+  AuthAccessWriteScope,
+  type EnvironmentId,
+  type ProfileSyncMemberSummary,
+} from "@onicode/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react";
 import { Link2Icon, ServerIcon } from "~/icons";
@@ -17,6 +21,7 @@ import { useState } from "react";
 import { connectProfileVoucher as connectProfileVoucherAtom } from "../../connection/onboarding";
 import { useEnvironments } from "../../state/environments";
 import { profileSyncEnvironment, profileSyncMembersListAtom } from "../../state/profileSync";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -39,6 +44,7 @@ export function RosterDiscoveredPeersSection({
     (env) => env.connection.phase === "connected" && env.serverConfig !== null,
   );
   const connectedIds = connectedEnvs.map((env) => env.environmentId);
+  const vouchPermittedIds = useEnvironmentsWithScope(connectedEnvs, AuthAccessWriteScope);
   const membersResults = useAtomValue(profileSyncMembersListAtom(environmentIdsKey(connectedIds)));
   const vouchClientSession = useAtomCommand(profileSyncEnvironment.vouchClientSession, {
     reportFailure: false,
@@ -50,7 +56,7 @@ export function RosterDiscoveredPeersSection({
 
   const savedEnvironmentIds = new Set<EnvironmentId>(environments.map((env) => env.environmentId));
 
-  // Pair each discovered peer with the connected gateway environment that knows it in its roster.
+  // Pair each discovered peer with a connected gateway holding `access:write` (required for vouching).
   const allMembers: Array<ProfileSyncMemberSummary> = [];
   const gatewayByMemberId = new Map<string, EnvironmentId>();
   for (let index = 0; index < connectedIds.length; index += 1) {
@@ -58,9 +64,13 @@ export function RosterDiscoveredPeersSection({
     const result = membersResults[index];
     const list = result ? AsyncResult.getOrElse(result, () => null)?.members : undefined;
     if (!list) continue;
+    const canVouch = vouchPermittedIds.has(gatewayId);
     for (const member of list) {
       allMembers.push(member);
-      if (!gatewayByMemberId.has(member.memberId)) {
+      const existing = gatewayByMemberId.get(member.memberId);
+      if (canVouch && (existing === undefined || !vouchPermittedIds.has(existing))) {
+        gatewayByMemberId.set(member.memberId, gatewayId);
+      } else if (existing === undefined) {
         gatewayByMemberId.set(member.memberId, gatewayId);
       }
     }
@@ -89,6 +99,7 @@ export function RosterDiscoveredPeersSection({
           title: gt`Could not vouch session for ${{ machine: peer.label }}`,
           description: gt`You can still pair this machine manually with a pairing code.`,
         });
+        onFallbackPair?.(peer);
       }
       return;
     }

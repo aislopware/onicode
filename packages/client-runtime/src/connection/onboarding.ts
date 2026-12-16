@@ -20,6 +20,7 @@ import {
   exchangeProfileSessionVoucher,
 } from "../authorization/remote.ts";
 import { deriveWsBaseUrl, normalizeHttpBaseUrl } from "../environment/endpoint.ts";
+import { validateAndRankPeerOrigins } from "../state/profileSyncHealth.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
@@ -252,28 +253,22 @@ const registerPairingConnection = Effect.fn(
   return registration.target.environmentId;
 });
 
-function normalizeCandidateOrigins(origins: ReadonlyArray<string>): ReadonlyArray<string> {
-  const normalizedOrigins: Array<string> = [];
-  for (const raw of origins) {
-    try {
-      const normalized = normalizeHttpBaseUrl(raw);
-      if (!normalizedOrigins.includes(normalized)) {
-        normalizedOrigins.push(normalized);
-      }
-    } catch {
-      // Skip malformed origins when probing candidate routes.
-    }
-  }
-  return normalizedOrigins;
-}
-
 const registerProfileVoucherConnection = Effect.fn(
   "clientRuntime.connection.onboarding.registerProfileVoucherConnection",
 )(function* (input: ProfileVoucherConnectionInput) {
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const clientVersion = yield* ClientCapabilities.ClientAppVersion;
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  const normalizedOrigins = normalizeCandidateOrigins(input.origins);
+  if (
+    input.expectedEnvironmentId !== undefined &&
+    input.expectedEnvironmentId !== input.voucher.targetEnvironmentId
+  ) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(msg("Session voucher target does not match the selected machine.")),
+    });
+  }
+  const normalizedOrigins = validateAndRankPeerOrigins(input.origins);
   if (normalizedOrigins.length === 0) {
     return yield* new ConnectionBlockedError({
       reason: "configuration",
@@ -281,7 +276,7 @@ const registerProfileVoucherConnection = Effect.fn(
     });
   }
 
-  const expectedId = input.expectedEnvironmentId ?? input.voucher.targetEnvironmentId;
+  const expectedId = input.voucher.targetEnvironmentId;
   let matchedOrigin: string | null = null;
   let matchedDescriptor: Effect.Success<
     ReturnType<typeof fetchRemoteEnvironmentDescriptor>

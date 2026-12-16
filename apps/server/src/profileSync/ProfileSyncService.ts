@@ -11,7 +11,6 @@ import {
   type AuthClientMetadata,
   type AuthEnvironmentScope,
   AuthStandardClientScopes,
-  CLIENT_SETTINGS_SYNC,
   CommandId,
   EnvironmentId,
   type ExecutionEnvironmentPlatform,
@@ -41,7 +40,7 @@ import {
   ProfileReplicaId,
   type ProfileSyncAttentionItem,
   type ProfileSyncAttentionKind,
-  type ProfileSyncClientPrefV2Entry,
+  type ProfileSyncClientPrefEntry,
   type ProfileSyncClientPrefsEvent,
   type ProfileSyncCoverage,
   ProfileSyncError,
@@ -54,8 +53,8 @@ import {
   type ProfileSyncMemberProviderReadiness,
   type ProfileSyncMemberSummary,
   type ProfileSyncPendingApproval,
-  type ProfileSyncReadClientPrefsV2Input,
-  type ProfileSyncReadClientPrefsV2Result,
+  type ProfileSyncReadClientPrefsInput,
+  type ProfileSyncReadClientPrefsResult,
   type ProfileSyncSessionVoucher,
   type ProfileSyncStaticTokenRevokeItem,
   type ProfileSyncStatus,
@@ -63,8 +62,8 @@ import {
   type ProfileSyncVouchClientSessionInput,
   type ProfileSyncVouchClientSessionResult,
   type ProfileSyncVouchExchangeInput,
-  type ProfileSyncWriteClientPrefsV2Input,
-  type ProfileSyncWriteClientPrefsV2Result,
+  type ProfileSyncWriteClientPrefsInput,
+  type ProfileSyncWriteClientPrefsResult,
   type ProjectIconOverride,
   type ProjectId,
   PROJECT_SCOPED_SYNC_RULES,
@@ -311,14 +310,12 @@ const CLIENT_PREF_NAMESPACE = "client-pref";
 const CLIENT_DEVICE_NAMESPACE = "client-device";
 const MEMBER_DIGEST_NAMESPACE = "member-digest";
 const CLIENT_PREF_STREAM_NAMESPACES: ReadonlySet<string> = new Set([
-  "client",
   CLIENT_PREF_NAMESPACE,
   CLIENT_DEVICE_NAMESPACE,
   "theme",
   "keybinding",
 ]);
 const CLIENT_PREF_VALUE_NAMESPACES: ReadonlySet<string> = new Set([
-  "client",
   CLIENT_PREF_NAMESPACE,
   CLIENT_DEVICE_NAMESPACE,
 ]);
@@ -445,15 +442,6 @@ function validateClientPrefKey(key: string): string | null {
     return `Client preference "${key}" is security-restricted and cannot be synced.`;
   }
   return null;
-}
-
-function comparePrefHlc(
-  left: { readonly hlcWall: number; readonly hlcCnt: number; readonly originMemberId: string },
-  right: { readonly hlcWall: number; readonly hlcCnt: number; readonly originMemberId: string },
-): number {
-  if (left.hlcWall !== right.hlcWall) return left.hlcWall - right.hlcWall;
-  if (left.hlcCnt !== right.hlcCnt) return left.hlcCnt - right.hlcCnt;
-  return compareLex(left.originMemberId, right.originMemberId);
 }
 
 // Tight tally helper sharing the enclosing ProfileSync authoring span.
@@ -1002,19 +990,12 @@ export interface ProfileSyncServiceShape {
     ReadonlyArray<{ readonly ns: string; readonly key: string; readonly setAt: string }>,
     ProfileSyncError
   >;
-  readonly readClientPrefs: () => Effect.Effect<
-    Readonly<Record<string, unknown>>,
-    ProfileSyncError
-  >;
-  readonly writeClientPrefs: (input: {
-    readonly entries: Readonly<Record<string, unknown>>;
-  }) => Effect.Effect<{ readonly writtenKeys: ReadonlyArray<string> }, ProfileSyncError>;
-  readonly readClientPrefsV2: (
-    input?: ProfileSyncReadClientPrefsV2Input,
-  ) => Effect.Effect<ProfileSyncReadClientPrefsV2Result, ProfileSyncError>;
-  readonly writeClientPrefsV2: (
-    input: ProfileSyncWriteClientPrefsV2Input,
-  ) => Effect.Effect<ProfileSyncWriteClientPrefsV2Result, ProfileSyncError>;
+  readonly readClientPrefs: (
+    input?: ProfileSyncReadClientPrefsInput,
+  ) => Effect.Effect<ProfileSyncReadClientPrefsResult, ProfileSyncError>;
+  readonly writeClientPrefs: (
+    input: ProfileSyncWriteClientPrefsInput,
+  ) => Effect.Effect<ProfileSyncWriteClientPrefsResult, ProfileSyncError>;
   readonly subscribeClientPrefs: (
     input?: ProfileSyncSubscribeClientPrefsInput,
   ) => Stream.Stream<ProfileSyncClientPrefsEvent, ProfileSyncError>;
@@ -11570,78 +11551,8 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       .pipe(Effect.mapError(mapCauseToProfileSyncError("listMachineOverrideKeys")));
   });
 
-  const readClientPrefs = Effect.fn("ProfileSync.readClientPrefs")(function* () {
-    const ctx = yield* loadActiveContext();
-    if (ctx === null) return {};
-    const entries = yield* ledger
-      .listEntries("client")
-      .pipe(Effect.mapError(mapCauseToProfileSyncError("listClientPrefs")));
-    const wallNowMs = yield* Clock.currentTimeMillis;
-    const result: Record<string, unknown> = {};
-    for (const entry of entries) {
-      if (entry.deleted > 0) continue;
-      if (!Object.hasOwn(CLIENT_SETTINGS_SYNC, entry.key)) continue;
-      if (CLIENT_SETTINGS_SYNC[entry.key as keyof typeof CLIENT_SETTINGS_SYNC] !== "shared") {
-        continue;
-      }
-      const evaluated = evaluateProjectionDetailed({
-        entry,
-        wallNowMs,
-        roster: ctx.roster,
-        duplicateReplicaIds,
-        duplicateMemberIds,
-        managedPolicySummary: policySummary,
-        localClockState: ctx.profile.clockState,
-      });
-      if (evaluated.held !== null) continue;
-      result[entry.key] = decodeEntryJsonPayload(entry.value);
-    }
-    return result as Readonly<Record<string, unknown>>;
-  });
-
-  const writeClientPrefs = Effect.fn("ProfileSync.writeClientPrefs")(function* (input: {
-    readonly entries: Readonly<Record<string, unknown>>;
-  }) {
-    yield* assertPolicyAllows("profileSync");
-    const ctx = yield* requireActiveContext();
-    const batch: Array<AuthorBatchItem> = [];
-    const writtenKeys: Array<string> = [];
-
-    for (const [key, value] of Object.entries(input.entries)) {
-      if (
-        !Object.hasOwn(CLIENT_SETTINGS_SYNC, key) ||
-        CLIENT_SETTINGS_SYNC[key as keyof typeof CLIENT_SETTINGS_SYNC] !== "shared"
-      ) {
-        return yield* new ProfileSyncError({
-          reason: "invalid_input",
-          detail: `Client preference "${key}" is machine-local and cannot be synced.`,
-        });
-      }
-      batch.push({
-        ns: "client",
-        key,
-        value: encodeEntryJsonPayload(value),
-      });
-      writtenKeys.push(key);
-    }
-
-    if (batch.length > 0) {
-      const wallNowMs = yield* Clock.currentTimeMillis;
-      yield* ledger
-        .authorBatch({
-          items: batch,
-          wallNowMs,
-          signPrivDer: ctx.keys.signPrivDer,
-        })
-        .pipe(Effect.mapError(mapCauseToProfileSyncError("writeClientPrefs")));
-      yield* countAuthoredItems(batch);
-    }
-
-    return { writtenKeys };
-  });
-
-  const readClientPrefsV2 = Effect.fn("ProfileSync.readClientPrefsV2")(function* (
-    input?: ProfileSyncReadClientPrefsV2Input,
+  const readClientPrefs = Effect.fn("ProfileSync.readClientPrefs")(function* (
+    input?: ProfileSyncReadClientPrefsInput,
   ) {
     const ctx = yield* loadActiveContext();
     if (ctx === null) {
@@ -11649,7 +11560,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         entries: {},
         deviceOverrides: {},
         feedSeq: 0,
-      } satisfies ProfileSyncReadClientPrefsV2Result;
+      } satisfies ProfileSyncReadClientPrefsResult;
     }
     const clientInstallId = input?.clientInstallId?.trim();
     if (
@@ -11664,13 +11575,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
 
     const wallNowMs = yield* Clock.currentTimeMillis;
-    const [legacyEntries, v2Entries, deviceEntries] = yield* Effect.all([
-      ledger
-        .listEntries("client")
-        .pipe(Effect.mapError(mapCauseToProfileSyncError("listLegacyClientPrefs"))),
+    const [profileEntries, deviceEntries] = yield* Effect.all([
       ledger
         .listEntries(CLIENT_PREF_NAMESPACE)
-        .pipe(Effect.mapError(mapCauseToProfileSyncError("listClientPrefsV2"))),
+        .pipe(Effect.mapError(mapCauseToProfileSyncError("listClientPrefs"))),
       clientInstallId !== undefined && clientInstallId.length > 0
         ? ledger
             .listEntries(CLIENT_DEVICE_NAMESPACE)
@@ -11678,27 +11586,9 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         : Effect.succeed([] as ReadonlyArray<SignedLedgerEntry>),
     ]);
 
-    const mergedByKey = new Map<
-      string,
-      {
-        readonly value: unknown;
-        readonly deleted: boolean;
-        readonly hlcWall: number;
-        readonly hlcCnt: number;
-        readonly originMemberId: ProfileMemberId;
-      }
-    >();
-
-    const absorbProfileEntry = (entry: SignedLedgerEntry, requireLegacyShared: boolean) => {
-      if (validateClientPrefKey(entry.key) !== null) return;
-      if (requireLegacyShared) {
-        if (
-          !Object.hasOwn(CLIENT_SETTINGS_SYNC, entry.key) ||
-          CLIENT_SETTINGS_SYNC[entry.key as keyof typeof CLIENT_SETTINGS_SYNC] !== "shared"
-        ) {
-          return;
-        }
-      }
+    const entries: Record<string, ProfileSyncClientPrefEntry> = {};
+    for (const entry of profileEntries) {
+      if (validateClientPrefKey(entry.key) !== null) continue;
       const evaluated = evaluateProjectionDetailed({
         entry,
         wallNowMs,
@@ -11708,39 +11598,17 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         managedPolicySummary: policySummary,
         localClockState: ctx.profile.clockState,
       });
-      if (evaluated.held !== null) return;
-      const candidate = {
+      if (evaluated.held !== null) continue;
+      setOwnRecordProperty(entries, entry.key, {
         value: entry.deleted > 0 ? null : decodeEntryJsonPayload(entry.value),
-        deleted: entry.deleted > 0,
+        ...(entry.deleted > 0 ? { deleted: true } : {}),
         hlcWall: entry.hlcWall,
         hlcCnt: entry.hlcCnt,
         originMemberId: entry.originMemberId,
-      };
-      const existing = mergedByKey.get(entry.key);
-      if (existing === undefined || comparePrefHlc(candidate, existing) > 0) {
-        mergedByKey.set(entry.key, candidate);
-      }
-    };
-
-    for (const entry of legacyEntries) {
-      absorbProfileEntry(entry, true);
-    }
-    for (const entry of v2Entries) {
-      absorbProfileEntry(entry, false);
-    }
-
-    const entries: Record<string, ProfileSyncClientPrefV2Entry> = {};
-    for (const [key, item] of mergedByKey) {
-      setOwnRecordProperty(entries, key, {
-        value: item.value,
-        ...(item.deleted ? { deleted: true } : {}),
-        hlcWall: item.hlcWall,
-        hlcCnt: item.hlcCnt,
-        originMemberId: item.originMemberId,
       });
     }
 
-    const deviceOverrides: Record<string, ProfileSyncClientPrefV2Entry> = {};
+    const deviceOverrides: Record<string, ProfileSyncClientPrefEntry> = {};
     if (clientInstallId !== undefined && clientInstallId.length > 0) {
       const prefix = `${clientInstallId}/`;
       for (const entry of deviceEntries) {
@@ -11771,11 +11639,11 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
       entries,
       deviceOverrides,
       feedSeq: Math.max(0, ctx.profile.nextFeedSeq - 1),
-    } satisfies ProfileSyncReadClientPrefsV2Result;
+    } satisfies ProfileSyncReadClientPrefsResult;
   });
 
-  const writeClientPrefsV2 = Effect.fn("ProfileSync.writeClientPrefsV2")(function* (
-    input: ProfileSyncWriteClientPrefsV2Input,
+  const writeClientPrefs = Effect.fn("ProfileSync.writeClientPrefs")(function* (
+    input: ProfileSyncWriteClientPrefsInput,
   ) {
     yield* assertPolicyAllows("profileSync");
     if (input.entries.length > PROFILE_SYNC_CLIENT_PREF_MAX_BATCH) {
@@ -11799,13 +11667,10 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     return yield* publishSemaphore.withPermits(1)(
       Effect.gen(function* () {
         const ctx = yield* requireActiveContext();
-        const [existingLegacy, existingV2, existingDevice] = yield* Effect.all([
-          ledger
-            .listEntries("client")
-            .pipe(Effect.mapError(mapCauseToProfileSyncError("listExistingLegacyClientPrefs"))),
+        const [existingProfile, existingDevice] = yield* Effect.all([
           ledger
             .listEntries(CLIENT_PREF_NAMESPACE)
-            .pipe(Effect.mapError(mapCauseToProfileSyncError("listExistingClientPrefsV2"))),
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("listExistingClientPrefs"))),
           ledger
             .listEntries(CLIENT_DEVICE_NAMESPACE)
             .pipe(Effect.mapError(mapCauseToProfileSyncError("listExistingClientDevicePrefs"))),
@@ -11813,12 +11678,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
         const projectedSizes = new Map<string, number>();
         const existingLiveKeys = new Set<string>();
-        for (const entry of existingLegacy) {
-          if (entry.deleted === 0) {
-            existingLiveKeys.add(`client/${entry.key}`);
-          }
-        }
-        for (const entry of existingV2) {
+        for (const entry of existingProfile) {
           if (entry.deleted === 0) {
             const composite = `${CLIENT_PREF_NAMESPACE}/${entry.key}`;
             projectedSizes.set(composite, entry.value?.byteLength ?? 0);
@@ -11861,7 +11721,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
 
           if (item.deleted === true) {
             projectedSizes.delete(compositeKey);
-            let authoredDelete = false;
             if (existingLiveKeys.has(compositeKey)) {
               existingLiveKeys.delete(compositeKey);
               batch.push({
@@ -11870,24 +11729,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                 value: null,
                 deleted: 1,
               });
-              authoredDelete = true;
-            }
-            if (
-              scope === "profile" &&
-              Object.hasOwn(CLIENT_SETTINGS_SYNC, item.key) &&
-              CLIENT_SETTINGS_SYNC[item.key as keyof typeof CLIENT_SETTINGS_SYNC] === "shared" &&
-              existingLiveKeys.has(`client/${item.key}`)
-            ) {
-              existingLiveKeys.delete(`client/${item.key}`);
-              batch.push({
-                ns: "client",
-                key: item.key,
-                value: null,
-                deleted: 1,
-              });
-              authoredDelete = true;
-            }
-            if (authoredDelete) {
               writtenKeys.push(item.key);
             }
           } else {
@@ -11907,20 +11748,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
               value: encoded,
               deleted: 0,
             });
-            // Dual-write legacy shared ClientSettings keys so 0.40.0 peers stay in sync.
-            if (
-              scope === "profile" &&
-              Object.hasOwn(CLIENT_SETTINGS_SYNC, item.key) &&
-              CLIENT_SETTINGS_SYNC[item.key as keyof typeof CLIENT_SETTINGS_SYNC] === "shared"
-            ) {
-              existingLiveKeys.add(`client/${item.key}`);
-              batch.push({
-                ns: "client",
-                key: item.key,
-                value: encoded,
-                deleted: 0,
-              });
-            }
             writtenKeys.push(item.key);
           }
         }
@@ -11952,7 +11779,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
               wallNowMs,
               signPrivDer: ctx.keys.signPrivDer,
             })
-            .pipe(Effect.mapError(mapCauseToProfileSyncError("writeClientPrefsV2")));
+            .pipe(Effect.mapError(mapCauseToProfileSyncError("writeClientPrefs")));
           yield* countAuthoredItems(batch);
         }
 
@@ -11960,7 +11787,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
         return {
           writtenKeys,
           feedSeq: updatedProfile !== null ? Math.max(0, updatedProfile.nextFeedSeq - 1) : 0,
-        } satisfies ProfileSyncWriteClientPrefsV2Result;
+        } satisfies ProfileSyncWriteClientPrefsResult;
       }),
     );
   });
@@ -11971,7 +11798,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(clientPrefsPubSub);
-        const initial = yield* readClientPrefsV2(input);
+        const initial = yield* readClientPrefs(input);
         const lastFeedSeqByNs = new Map<string, number>();
         for (const ns of CLIENT_PREF_STREAM_NAMESPACES) {
           lastFeedSeqByNs.set(ns, initial.feedSeq);
@@ -12006,7 +11833,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
                     feedSeq: signal.feedSeq,
                   } satisfies ProfileSyncClientPrefsEvent;
                 }
-                const fresh = yield* readClientPrefsV2(input);
+                const fresh = yield* readClientPrefs(input);
                 const prefFeedSeq = Math.max(signal.feedSeq, fresh.feedSeq);
                 for (const ns of CLIENT_PREF_VALUE_NAMESPACES) {
                   lastFeedSeqByNs.set(ns, Math.max(lastFeedSeqByNs.get(ns) ?? 0, prefFeedSeq));
@@ -14009,8 +13836,6 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     listMachineOverrides,
     readClientPrefs,
     writeClientPrefs,
-    readClientPrefsV2,
-    writeClientPrefsV2,
     subscribeClientPrefs,
     listMemberDigests,
     refreshSelfOrigins,

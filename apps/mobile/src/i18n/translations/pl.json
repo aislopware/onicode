@@ -4494,6 +4494,7 @@
     ["host"],
     ", innej maszyny. Dodaj go jako osobne środowisko."
   ],
+  "57e42a09e697fb79": "Cel kuponu sesji nie odpowiada wybranej maszynie.",
   "ccc8d63bfe9f3c9f": "Nie rozgłoszono żadnego osiągalnego adresu maszyny dla tego węzła.",
   "d3c89a8dcf1dcc44": "Nie udało się połączyć z tą maszyną pod żadnym z rozgłoszonych adresów.",
   "9e0bfb0117e752dd": "URL środowiska jest nieprawidłowy.",
@@ -13576,6 +13577,7 @@
   "861572fa2b432c5a": "Spróbuj ponownie wczytać instrukcje i udostępnić je jeszcze raz.",
   "1c0c94b39d9fd27c": "Zapisano udostępnione instrukcje",
   "ce0d7b47f8e060a4": "Przeniesiono sekcje do Wszystkie moje maszyny, ale nie udało się przyciąć Ta maszyna. Wczytaj ponownie i ręcznie usuń duplikaty.",
+  "ac565f7755ebd323": "Nie można załadować lokalnych instrukcji innych maszyn.",
   "8785e963cd335c18": "Spróbuj ponownie po ponownym załadowaniu.",
   "a90c78326de4d220": "To repozytorium, wszystkie komputery",
   "43bf2eed1c7a7a8e": ["Synchronizowane między powiązanymi checkoutami ", ["repo"]],
@@ -13587,6 +13589,7 @@
   "e3be2df53ff75347": "Lokalne instrukcje innych maszyn",
   "846e64ce0158043e": "Ukryj kontekst maszyn",
   "d44c6b0b80e1eac0": "Pokaż kontekst maszyn",
+  "7b05ebf223e48427": "Załaduj",
   "6b95f0e3c0159cd8": "Przenieś do Wszystkie moje maszyny",
   "862027d9c87bd114": ["Łączne instrukcje: ", ["size"]],
   "7db859decf5a9d18": [
@@ -14293,7 +14296,18 @@
   ],
   "6259b6bf43690cf3": "Nie udało się odrzucić wpisu z przyszłą datą.",
   "b5dfbcaffe0d655a": "Nie udało się rozwiązać sporu.",
+  "439408409a0e2fd6": ["Zatwierdzono: ", ["ok"], ", niepowodzenia: ", ["failed"], "."],
+  "3331790176d6566f": ["Odrzucono: ", ["ok"], ", niepowodzenia: ", ["failed"], "."],
   "b4733767862ea936": "Nie udało się ukończyć operacji zbiorczej.",
+  "a77c10340fcb9f12": "Zatwierdzić wszystkie oczekujące zmiany wykonywalne?",
+  "bd5adc28ec242627": [
+    "Zatwierdza ",
+    ["count"],
+    " oczekujących zmian wykonywalnych na ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Zatwierdź wszystko",
   "de4a4a9619fe372d": "Ostatnio automatycznie zastosowane zmiany",
   "28a6f12ccddf0941": "Oczekujące zatwierdzenia",
   "2f00cc4d4a0a7695": "Zsynchronizowane elementy wykonywalne pozostają wyłączone na tym komputerze, dopóki ich nie przejrzysz i nie zatwierdzisz.",
@@ -14686,6 +14700,12 @@
   "4734127778ddb0cd": "Nie udało się zatwierdzić.",
   "3b4208416eb49149": "Zatwierdzono, ale nie udało się włączyć automatycznych aktualizacji z tego komputera.",
   "d559f638d5b7aad2": "Odrzucić zsynchronizowany element?",
+  "af1835388401ba47": [
+    ["key"],
+    " pozostanie wyłączone na ",
+    ["count"],
+    " maszynach do czasu pojawienia się nowszej wersji."
+  ],
   "7838948890b19f70": [
     ["key"],
     " pozostanie wyłączone na ",

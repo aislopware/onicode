@@ -2,21 +2,27 @@ import {
   type ClientPrefBaseline,
   clientPrefValuesEqual,
   mergeClientPrefSnapshots,
-  reconcileClientPrefsV2,
+  reconcileClientPrefs,
 } from "@onicode/client-runtime/state/profileClientPrefs";
 import { runAtomCommand } from "@onicode/client-runtime/state/runtime";
 import {
   AuthSettingsWriteScope,
+  clientPrefScopeForKey,
   type EnvironmentId,
   type ProfileId,
-  type ProfileSyncReadClientPrefsV2Result,
-  type ProfileSyncWriteClientPrefV2Item,
+  type ProfileSyncReadClientPrefsResult,
+  type ProfileSyncWriteClientPrefItem,
 } from "@onicode/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect } from "react";
 import { AppState, Platform } from "react-native";
 
 import { environmentCatalog } from "../connection/catalog";
+import * as Runtime from "../lib/runtime";
+import * as MobileDatabase from "../persistence/mobile-database";
+import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "./atom-registry";
 import { mobilePreferencesAtom, saveMobilePreferences } from "./preferences";
 import { environmentPresentations } from "./presentation";
@@ -37,6 +43,11 @@ interface MobileSyncCandidate {
   readonly profileId: ProfileId;
   readonly generation: number;
   readonly feedSeq: number | null;
+}
+
+interface PersistedMobileProfileSyncState {
+  readonly baseline: ClientPrefBaseline;
+  readonly deviceOverrides: ReadonlyArray<string>;
 }
 
 const mobileClientPrefsCandidatesAtom = Atom.make((get): ReadonlyArray<MobileSyncCandidate> => {
@@ -65,33 +76,120 @@ const mobileClientPrefsCandidatesAtom = Atom.make((get): ReadonlyArray<MobileSyn
   );
 }).pipe(Atom.withLabel("mobile-profile-sync:client-prefs-candidates"));
 
-/** Starts bidirectional Mobile V2 client preference sync across all connected Sync Profile hosts. */
+async function loadMobileClientInstallId(): Promise<string> {
+  const deviceId = await Runtime.runtime
+    .runPromise(
+      MobileStorage.MobileStorage.pipe(
+        Effect.flatMap((storage) => storage.loadOrCreateAgentAwarenessDeviceId),
+      ),
+    )
+    .catch(() => null);
+  const sanitized = deviceId?.replace(/[^a-zA-Z0-9._-]/g, "");
+  if (sanitized && sanitized.length > 0) {
+    return `mobile-${Platform.OS}-${sanitized}`.slice(0, 64);
+  }
+  return `mobile-${Platform.OS}-ephemeral`;
+}
+
+async function loadPersistedProfileState(
+  profileId: ProfileId,
+): Promise<PersistedMobileProfileSyncState | null> {
+  const raw = await Runtime.runtime
+    .runPromise(
+      MobileDatabase.MobileDatabase.pipe(
+        Effect.flatMap((db) => db.loadProfileClientPrefsState(profileId)),
+      ),
+    )
+    .catch(() => Option.none<string>());
+  if (Option.isNone(raw)) return null;
+  try {
+    const parsed = JSON.parse(raw.value) as Partial<PersistedMobileProfileSyncState>;
+    if (
+      typeof parsed.baseline === "object" &&
+      parsed.baseline !== null &&
+      Array.isArray(parsed.deviceOverrides)
+    ) {
+      return {
+        baseline: parsed.baseline,
+        deviceOverrides: parsed.deviceOverrides.filter((k): k is string => typeof k === "string"),
+      };
+    }
+  } catch {}
+  return null;
+}
+
+async function savePersistedProfileState(
+  profileId: ProfileId,
+  baseline: ClientPrefBaseline,
+  deviceOverrides: ReadonlySet<string>,
+): Promise<void> {
+  const payload = JSON.stringify({
+    baseline,
+    deviceOverrides: [...deviceOverrides],
+  } satisfies PersistedMobileProfileSyncState);
+  await Runtime.runtime
+    .runPromise(
+      MobileDatabase.MobileDatabase.pipe(
+        Effect.flatMap((db) => db.saveProfileClientPrefsState(profileId, payload, Date.now())),
+      ),
+    )
+    .catch(() => undefined);
+}
+
+/** Starts bidirectional Mobile client preference sync across all connected Sync Profile hosts. */
 export function startMobileClientPrefsSync(): () => void {
   let disposed = false;
   let applyingRemote = false;
   let reconcileInFlight = false;
   let reconcilePending = false;
-  let baselineByProfile = new Map<ProfileId, ClientPrefBaseline>();
-  let deviceOverrides = new Set<string>();
+  let syncQueue: Promise<void> = Promise.resolve();
+  let clientInstallId: string | null = null;
+  const baselineByProfile = new Map<ProfileId, ClientPrefBaseline>();
+  const deviceOverridesByProfile = new Map<ProfileId, Set<string>>();
+  const loadedProfiles = new Set<ProfileId>();
+  let activeProfileId: ProfileId | null = null;
+  let pendingWriteProfileId: ProfileId | null = null;
   let pendingWriteKeys = new Set<string>();
+  const inFlightWriteKeys = new Set<string>();
   let lastSyncedLocalValues: Record<string, unknown> | null = null;
   let writeTimer: ReturnType<typeof setTimeout> | null = null;
   let streamGatewayEnvId: EnvironmentId | null = null;
   let unsubscribeStream: (() => void) | null = null;
 
-  const clientInstallId = `mobile-${Platform.OS}`;
+  const enqueueSyncWork = (work: () => Promise<void>): Promise<void> => {
+    const next = syncQueue.then(work, work);
+    syncQueue = next.catch(() => undefined);
+    return next;
+  };
 
-  const writeItemsV2 = async (
+  const ensureClientInstallId = async (): Promise<string> => {
+    if (clientInstallId !== null) return clientInstallId;
+    clientInstallId = await loadMobileClientInstallId();
+    return clientInstallId;
+  };
+
+  const ensureProfileHydrated = async (profileId: ProfileId): Promise<void> => {
+    if (loadedProfiles.has(profileId)) return;
+    loadedProfiles.add(profileId);
+    const persisted = await loadPersistedProfileState(profileId);
+    if (persisted !== null) {
+      baselineByProfile.set(profileId, persisted.baseline);
+      deviceOverridesByProfile.set(profileId, new Set(persisted.deviceOverrides));
+    }
+  };
+
+  const writeItems = async (
+    installId: string,
     members: ReadonlyArray<MobileSyncCandidate>,
-    items: ReadonlyArray<ProfileSyncWriteClientPrefV2Item>,
+    items: ReadonlyArray<ProfileSyncWriteClientPrefItem>,
   ): Promise<boolean> => {
     for (const member of members) {
       const res = await runAtomCommand(
         appAtomRegistry,
-        profileSyncEnvironment.writeClientPrefsV2,
+        profileSyncEnvironment.writeClientPrefs,
         {
           environmentId: member.environmentId,
-          input: { clientInstallId, entries: items },
+          input: { clientInstallId: installId, entries: items },
         },
         { reportFailure: false },
       );
@@ -100,15 +198,15 @@ export function startMobileClientPrefsSync(): () => void {
     return false;
   };
 
-  const syncStreamSubscription = (gatewayEnvId: EnvironmentId | null) => {
+  const syncStreamSubscription = (gatewayEnvId: EnvironmentId | null, installId: string | null) => {
     if (gatewayEnvId === streamGatewayEnvId) return;
     unsubscribeStream?.();
     unsubscribeStream = null;
     streamGatewayEnvId = gatewayEnvId;
-    if (gatewayEnvId === null || disposed) return;
+    if (gatewayEnvId === null || installId === null || disposed) return;
     const streamAtom = profileSyncEnvironment.clientPrefsStream({
       environmentId: gatewayEnvId,
-      input: { clientInstallId },
+      input: { clientInstallId: installId },
     });
     let lastEventSeq = -1;
     unsubscribeStream = appAtomRegistry.subscribe(
@@ -130,34 +228,53 @@ export function startMobileClientPrefsSync(): () => void {
     if (!AsyncResult.isSuccess(prefsResult)) return;
     const candidates = appAtomRegistry.get(mobileClientPrefsCandidatesAtom);
     if (candidates.length === 0) {
-      syncStreamSubscription(null);
+      syncStreamSubscription(null, null);
+      activeProfileId = null;
       return;
     }
 
+    const installId = await ensureClientInstallId();
+    if (disposed) return;
+
     const targetProfileId = candidates[0]!.profileId;
+    if (
+      (activeProfileId !== null && activeProfileId !== targetProfileId) ||
+      (pendingWriteProfileId !== null && pendingWriteProfileId !== targetProfileId)
+    ) {
+      pendingWriteKeys = new Set();
+      pendingWriteProfileId = null;
+    }
+    activeProfileId = targetProfileId;
+    await ensureProfileHydrated(targetProfileId);
+    if (disposed) return;
+
     const profileMembers = candidates.filter((c) => c.profileId === targetProfileId);
-    syncStreamSubscription(profileMembers[0]!.environmentId);
+    syncStreamSubscription(profileMembers[0]!.environmentId, installId);
 
     const readResults = await Promise.all(
       profileMembers.map((member) =>
         runAtomCommand(
           appAtomRegistry,
-          profileSyncEnvironment.readClientPrefsV2,
-          { environmentId: member.environmentId, input: { clientInstallId } },
+          profileSyncEnvironment.readClientPrefs,
+          { environmentId: member.environmentId, input: { clientInstallId: installId } },
           { reportFailure: false },
         ),
       ),
     );
-    const snapshots: Array<ProfileSyncReadClientPrefsV2Result> = [];
+    const snapshots: Array<ProfileSyncReadClientPrefsResult> = [];
     for (const res of readResults) {
       if (AsyncResult.isSuccess(res)) snapshots.push(res.value);
     }
     if (snapshots.length === 0 || disposed) return;
 
     const merged = mergeClientPrefSnapshots(snapshots);
-    const extracted = extractMobileSyncedPrefs(prefsResult.value);
-    const filteredKeys = extracted.managedKeys.filter((key) => !pendingWriteKeys.has(key));
-    const plan = reconcileClientPrefsV2({
+    const latestPrefsResult = appAtomRegistry.get(mobilePreferencesAtom);
+    if (!AsyncResult.isSuccess(latestPrefsResult)) return;
+    const extracted = extractMobileSyncedPrefs(latestPrefsResult.value);
+    const filteredKeys = extracted.managedKeys.filter(
+      (key) => !pendingWriteKeys.has(key) && !inFlightWriteKeys.has(key),
+    );
+    const plan = reconcileClientPrefs({
       profileId: targetProfileId,
       nowMs: Date.now(),
       managedKeys: filteredKeys,
@@ -168,29 +285,47 @@ export function startMobileClientPrefsSync(): () => void {
       remoteDeviceOverrides: merged.deviceOverrides,
     });
 
+    if (plan.writeItems.length > 0) {
+      const writeOk = await writeItems(installId, profileMembers, plan.writeItems);
+      if (!writeOk || disposed) return;
+    }
+
     if (Object.keys(plan.applyToLocal).length > 0) {
       const patch = mobilePreferencesPatchFromSyncedMap(plan.applyToLocal);
       if (Object.keys(patch).length > 0) {
         applyingRemote = true;
+        let saveOk = false;
         try {
-          await runAtomCommand(appAtomRegistry, saveMobilePreferences, patch, {
+          const saveRes = await runAtomCommand(appAtomRegistry, saveMobilePreferences, patch, {
             reportFailure: false,
           });
+          saveOk = AsyncResult.isSuccess(saveRes);
         } finally {
           applyingRemote = false;
         }
+        if (!saveOk || disposed) return;
       }
     }
 
-    if (plan.writeItems.length > 0) {
-      await writeItemsV2(profileMembers, plan.writeItems);
+    // Preserve device-override membership for keys skipped due to pending or in-flight writes.
+    const previousOverrides = deviceOverridesByProfile.get(targetProfileId) ?? new Set<string>();
+    const nextOverrides = new Set(plan.activeDeviceOverrideKeys);
+    for (const skippedKey of pendingWriteKeys) {
+      if (previousOverrides.has(skippedKey)) nextOverrides.add(skippedKey);
     }
-
-    deviceOverrides = new Set(plan.activeDeviceOverrideKeys);
+    for (const skippedKey of inFlightWriteKeys) {
+      if (previousOverrides.has(skippedKey)) nextOverrides.add(skippedKey);
+    }
+    deviceOverridesByProfile.set(targetProfileId, nextOverrides);
     baselineByProfile.set(targetProfileId, plan.nextBaseline);
+    await savePersistedProfileState(targetProfileId, plan.nextBaseline, nextOverrides);
     const afterPrefs = appAtomRegistry.get(mobilePreferencesAtom);
     if (AsyncResult.isSuccess(afterPrefs)) {
       lastSyncedLocalValues = extractMobileSyncedPrefs(afterPrefs.value).localValues;
+    }
+
+    if (pendingWriteKeys.size > 0) {
+      scheduleFlush();
     }
   };
 
@@ -201,11 +336,15 @@ export function startMobileClientPrefsSync(): () => void {
       return;
     }
     reconcileInFlight = true;
-    void runReconcile().finally(() => {
-      reconcileInFlight = false;
-      if (!disposed && reconcilePending) {
-        reconcilePending = false;
-        reconcileNow();
+    void enqueueSyncWork(async () => {
+      try {
+        await runReconcile();
+      } finally {
+        reconcileInFlight = false;
+        if (!disposed && reconcilePending) {
+          reconcilePending = false;
+          reconcileNow();
+        }
       }
     });
   };
@@ -217,25 +356,76 @@ export function startMobileClientPrefsSync(): () => void {
     const candidates = appAtomRegistry.get(mobileClientPrefsCandidatesAtom);
     if (candidates.length === 0) return;
 
+    const installId = await ensureClientInstallId();
+    if (disposed) return;
+
     const targetProfileId = candidates[0]!.profileId;
+    if (pendingWriteProfileId !== null && pendingWriteProfileId !== targetProfileId) {
+      pendingWriteKeys = new Set();
+      pendingWriteProfileId = null;
+      return;
+    }
+    await ensureProfileHydrated(targetProfileId);
+    if (disposed) return;
+
     const profileMembers = candidates.filter((c) => c.profileId === targetProfileId);
     const keys = [...pendingWriteKeys];
     pendingWriteKeys = new Set();
+    pendingWriteProfileId = null;
+    for (const key of keys) inFlightWriteKeys.add(key);
 
-    const extracted = extractMobileSyncedPrefs(prefsResult.value);
-    const items: Array<ProfileSyncWriteClientPrefV2Item> = [];
-    for (const key of keys) {
-      if (!Object.hasOwn(extracted.localValues, key)) continue;
-      items.push({
-        key,
-        value: extracted.localValues[key],
-        scope: deviceOverrides.has(key) ? "device" : "profile",
-      });
-    }
-    if (items.length === 0) return;
-    const ok = await writeItemsV2(profileMembers, items);
-    if (!ok) {
-      for (const item of items) pendingWriteKeys.add(item.key);
+    try {
+      const extracted = extractMobileSyncedPrefs(prefsResult.value);
+      const profileOverrides = deviceOverridesByProfile.get(targetProfileId) ?? new Set<string>();
+      const existingBaseline = baselineByProfile.get(targetProfileId);
+      const items: Array<ProfileSyncWriteClientPrefItem> = [];
+      let needsReconcileForMostPrivate = false;
+      for (const key of keys) {
+        if (!Object.hasOwn(extracted.localValues, key)) continue;
+        const prefScope = clientPrefScopeForKey(key);
+        if (prefScope === "local" || prefScope === "seed-once") continue;
+        const value = extracted.localValues[key];
+        if (
+          key === "errorReportingEnabled" &&
+          value === true &&
+          (existingBaseline === undefined || !Object.hasOwn(existingBaseline, key))
+        ) {
+          needsReconcileForMostPrivate = true;
+          continue;
+        }
+        items.push({
+          key,
+          value,
+          scope: profileOverrides.has(key) ? "device" : "profile",
+        });
+      }
+      if (needsReconcileForMostPrivate) {
+        reconcileNow();
+      }
+      if (items.length === 0) return;
+      const ok = await writeItems(installId, profileMembers, items);
+      if (!ok) {
+        for (const item of items) pendingWriteKeys.add(item.key);
+        pendingWriteProfileId = targetProfileId;
+        scheduleFlush();
+        return;
+      }
+
+      const nextBaseline: Record<string, ClientPrefBaseline[string]> = { ...existingBaseline };
+      for (const item of items) {
+        const prev = nextBaseline[item.key];
+        nextBaseline[item.key] = {
+          value: item.value,
+          hlcWall: prev?.hlcWall ?? 0,
+          hlcCnt: prev?.hlcCnt ?? 0,
+          ...(prev?.originMemberId !== undefined ? { originMemberId: prev.originMemberId } : {}),
+          source: item.scope === "device" ? "device" : "profile",
+        };
+      }
+      baselineByProfile.set(targetProfileId, nextBaseline);
+      await savePersistedProfileState(targetProfileId, nextBaseline, profileOverrides);
+    } finally {
+      for (const key of keys) inFlightWriteKeys.delete(key);
     }
   };
 
@@ -243,7 +433,7 @@ export function startMobileClientPrefsSync(): () => void {
     if (disposed || writeTimer !== null) return;
     writeTimer = setTimeout(() => {
       writeTimer = null;
-      void flushLocalWrites();
+      void enqueueSyncWork(flushLocalWrites);
     }, WRITE_DEBOUNCE_MS);
   };
 
@@ -252,8 +442,11 @@ export function startMobileClientPrefsSync(): () => void {
   });
   const unsubPrefs = appAtomRegistry.subscribe(mobilePreferencesAtom, (result) => {
     if (!AsyncResult.isSuccess(result)) return;
-    if (applyingRemote) return;
     const nextLocal = extractMobileSyncedPrefs(result.value).localValues;
+    if (applyingRemote) {
+      lastSyncedLocalValues = nextLocal;
+      return;
+    }
     if (lastSyncedLocalValues === null) {
       lastSyncedLocalValues = nextLocal;
       reconcileNow();
@@ -261,7 +454,15 @@ export function startMobileClientPrefsSync(): () => void {
     }
     let changed = false;
     for (const [key, value] of Object.entries(nextLocal)) {
+      const prefScope = clientPrefScopeForKey(key);
+      if (prefScope === "local" || prefScope === "seed-once") continue;
       if (!clientPrefValuesEqual(lastSyncedLocalValues[key], value)) {
+        if (activeProfileId !== null) {
+          if (pendingWriteProfileId !== null && pendingWriteProfileId !== activeProfileId) {
+            pendingWriteKeys = new Set();
+          }
+          pendingWriteProfileId = activeProfileId;
+        }
         pendingWriteKeys.add(key);
         changed = true;
       }
@@ -296,7 +497,7 @@ export function startMobileClientPrefsSync(): () => void {
 
 /** Headless coordinator mounted inside `AppContent` to keep Mobile preferences synced live. */
 export function ProfileClientPrefsSyncCoordinator() {
-  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- subscribes mobile preferences to the live Profile Sync V2 stream for app lifetime
+  // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- subscribes mobile preferences to the live Profile Sync client-prefs stream for app lifetime
   useEffect(() => startMobileClientPrefsSync(), []);
   return null;
 }

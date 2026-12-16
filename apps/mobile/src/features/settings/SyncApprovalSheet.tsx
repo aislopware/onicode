@@ -111,9 +111,8 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
     reportFailure: false,
   });
 
-  // Eligible peers start selected by default so reviewing once can apply across the fleet;
-  // users can toggle any peer off before approving or rejecting.
-  const [deselectedPeerIds, setDeselectedPeerIds] = useState<ReadonlySet<EnvironmentId>>(
+  // Peers start unchecked so exec-bearing changes are opted into explicitly per machine.
+  const [selectedPeersState, setSelectedPeersState] = useState<ReadonlySet<EnvironmentId>>(
     () => new Set(),
   );
   const [autoAcceptUpdates, setAutoAcceptUpdates] = useState(false);
@@ -156,14 +155,14 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
   const selectedPeerIds = new Set(
     eligiblePeers
       .map((peer) => peer.environmentId)
-      .filter((peerId) => !deselectedPeerIds.has(peerId)),
+      .filter((peerId) => selectedPeersState.has(peerId)),
   );
 
   const togglePeer = (peerId: EnvironmentId, enabled: boolean) => {
-    setDeselectedPeerIds((current) => {
+    setSelectedPeersState((current) => {
       const next = new Set(current);
-      if (enabled) next.delete(peerId);
-      else next.add(peerId);
+      if (enabled) next.add(peerId);
+      else next.delete(peerId);
       return next;
     });
   };
@@ -222,9 +221,13 @@ export function SyncApprovalSheet({ route }: StaticScreenProps<SyncApprovalSheet
 
   const handleReject = () => {
     if (approval === null || busyAction !== null || !canReject) return;
+    const totalMachines = selectedPeerIds.size + 1;
     Dialog.confirm({
       title: gt`Reject synced item?`,
-      message: gt`${{ key: approval.key }} will stay disabled on ${{ machine: primaryLabel }} until a newer version arrives.`,
+      message:
+        totalMachines > 1
+          ? gt`${{ key: approval.key }} will stay disabled on ${{ count: totalMachines }} machines until a newer version arrives.`
+          : gt`${{ key: approval.key }} will stay disabled on ${{ machine: primaryLabel }} until a newer version arrives.`,
       confirmText: gt`Reject`,
       destructive: true,
       onConfirm: () => {

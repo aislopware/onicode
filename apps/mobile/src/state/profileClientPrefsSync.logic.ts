@@ -1,17 +1,15 @@
 import {
+  canonicalizeSyncedAppearance,
+  resolveSyncedAppearanceHalves,
+} from "@onicode/client-runtime/state/profileClientPrefs";
+import { BUILT_IN_THEME_ID } from "@onicode/shared/themePalettes";
+import {
   DEFAULT_MOBILE_THEME_ID,
   isValidMobileThemeId,
   normalizeMobileThemeMode,
   type MobileThemeId,
-  type MobileThemeMode,
 } from "../lib/mobileTheme";
 import type { Preferences } from "../persistence/mobile-preferences";
-
-export interface SyncedMobileAppearance {
-  readonly mode: MobileThemeMode;
-  readonly theme: string;
-  readonly halves: { readonly light?: string; readonly dark?: string };
-}
 
 function resolveStoredMobileThemeIds(preferences: Preferences): {
   readonly light: MobileThemeId;
@@ -38,7 +36,7 @@ function resolveStoredMobileThemeIds(preferences: Preferences): {
 
 /**
  * Maps Mobile `Preferences` to canonical `CLIENT_PREF_REGISTRY` keys & defaults for bidirectional
- * V2 reconciliation across Desktop and Mobile.
+ * reconciliation across Desktop and Mobile.
  */
 export function extractMobileSyncedPrefs(preferences: Preferences): {
   readonly managedKeys: ReadonlyArray<string>;
@@ -47,20 +45,11 @@ export function extractMobileSyncedPrefs(preferences: Preferences): {
 } {
   const themeIds = resolveStoredMobileThemeIds(preferences);
   const themeMode = normalizeMobileThemeMode(preferences.themeMode);
-  const activeTheme =
-    themeIds.light === themeIds.dark
-      ? themeIds.dark
-      : themeMode === "light"
-        ? themeIds.light
-        : themeIds.dark;
-  const appearance: SyncedMobileAppearance = {
+  const appearance = canonicalizeSyncedAppearance({
     mode: themeMode,
-    theme: activeTheme,
-    halves: {
-      ...(themeIds.light !== DEFAULT_MOBILE_THEME_ID ? { light: themeIds.light } : {}),
-      ...(themeIds.dark !== DEFAULT_MOBILE_THEME_ID ? { dark: themeIds.dark } : {}),
-    },
-  };
+    light: themeIds.light,
+    dark: themeIds.dark,
+  });
 
   const localValues: Record<string, unknown> = {
     appearance,
@@ -79,7 +68,6 @@ export function extractMobileSyncedPrefs(preferences: Preferences): {
     sidebarProjectGroupingMode: preferences.projectGroupingMode ?? "automatic",
     sidebarRowLayout: preferences.threadRowLayout ?? {},
     sidebarRowLayoutSetAt: preferences.threadRowLayoutSetAt ?? "",
-    voiceRawAudio: preferences.rawAudioEnabled ?? false,
     diffHideTestFiles: preferences.pullRequestHideTestFiles ?? false,
     pullRequestSavedViews: preferences.pullRequestSavedViews ?? [],
     issueSavedViews: preferences.issueSavedViews ?? [],
@@ -90,7 +78,7 @@ export function extractMobileSyncedPrefs(preferences: Preferences): {
   };
 
   const defaults: Record<string, unknown> = {
-    appearance: { mode: "system", theme: DEFAULT_MOBILE_THEME_ID, halves: {} },
+    appearance: { mode: "system", theme: BUILT_IN_THEME_ID, halves: {} },
     language: "en",
     usageLimitsShowUsed: false,
     mathRenderingEnabled: false,
@@ -106,7 +94,6 @@ export function extractMobileSyncedPrefs(preferences: Preferences): {
     sidebarProjectGroupingMode: "automatic",
     sidebarRowLayout: {},
     sidebarRowLayoutSetAt: "",
-    voiceRawAudio: false,
     diffHideTestFiles: false,
     pullRequestSavedViews: [],
     issueSavedViews: [],
@@ -123,13 +110,7 @@ export function extractMobileSyncedPrefs(preferences: Preferences): {
   };
 }
 
-function resolveSyncedMobileThemeId(raw: unknown): MobileThemeId | null {
-  if (typeof raw !== "string") return null;
-  if (raw === "system" || raw === "light" || raw === "dark") return DEFAULT_MOBILE_THEME_ID;
-  return isValidMobileThemeId(raw) ? raw : null;
-}
-
-/** Translates reconciled V2 client-pref entries back into a `Partial<Preferences>` patch. */
+/** Translates reconciled client-pref entries back into a `Partial<Preferences>` patch. */
 export function mobilePreferencesPatchFromSyncedMap(
   values: Readonly<Record<string, unknown>>,
 ): Partial<Preferences> {
@@ -137,17 +118,15 @@ export function mobilePreferencesPatchFromSyncedMap(
   for (const [key, value] of Object.entries(values)) {
     switch (key) {
       case "appearance": {
-        if (typeof value !== "object" || value === null) break;
-        const record = value as Partial<SyncedMobileAppearance>;
-        if (record.mode === "system" || record.mode === "light" || record.mode === "dark") {
-          patch.themeMode = record.mode;
+        const resolved = resolveSyncedAppearanceHalves(value);
+        if (resolved.mode !== null) {
+          patch.themeMode = resolved.mode;
         }
-        const resolvedBase = resolveSyncedMobileThemeId(record.theme);
-        const resolvedLight = resolveSyncedMobileThemeId(record.halves?.light) ?? resolvedBase;
-        const resolvedDark = resolveSyncedMobileThemeId(record.halves?.dark) ?? resolvedBase;
-        if (resolvedLight !== null) patch.lightThemeId = resolvedLight;
-        if (resolvedDark !== null) patch.darkThemeId = resolvedDark;
-        if (resolvedBase !== null) patch.themeId = resolvedBase;
+        if (resolved.light !== null && resolved.dark !== null) {
+          patch.lightThemeId = resolved.light;
+          patch.darkThemeId = resolved.dark;
+          patch.themeId = resolved.mode === "light" ? resolved.light : resolved.dark;
+        }
         break;
       }
       case "language":
@@ -194,9 +173,6 @@ export function mobilePreferencesPatchFromSyncedMap(
         break;
       case "sidebarRowLayoutSetAt":
         if (typeof value === "string") patch.threadRowLayoutSetAt = value;
-        break;
-      case "voiceRawAudio":
-        if (typeof value === "boolean") patch.rawAudioEnabled = value;
         break;
       case "diffHideTestFiles":
         if (typeof value === "boolean") patch.pullRequestHideTestFiles = value;

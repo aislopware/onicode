@@ -33,6 +33,7 @@ import {
   type KeybindingCommand,
   type KeybindingShortcut,
   type KeybindingWhenNode,
+  type ResolvedKeybindingsConfig,
   type ServerRemoveKeybindingInput,
   type ServerUpsertKeybindingInput,
 } from "@onicode/contracts";
@@ -1475,9 +1476,8 @@ function keybindingAnchorIds(rows: ReturnType<typeof buildKeybindingRows>) {
 }
 
 // Cache rows in a separate hook so the compiler does not rebuild them per search keystroke.
-function useKeybindingCatalog() {
+function useKeybindingCatalog(serverKeybindings: ResolvedKeybindingsConfig | undefined) {
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
-  const serverKeybindings = useSettingsScope().environment?.serverConfig?.keybindings;
   const m = useMessages();
   const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
   return {
@@ -1507,6 +1507,32 @@ export function KeybindingsSettingsPanel() {
     profileIdByEnvironment,
     writableIds,
   });
+  // Display bindings from the active writable gateway in primary's (profile, platform) bucket when
+  // primary is read-only, so displayed custom bindings always match the gateway receiving edits.
+  const primaryProfileId =
+    primaryEnvironment !== null
+      ? profileIdByEnvironment.has(primaryEnvironment.environmentId)
+        ? (profileIdByEnvironment.get(primaryEnvironment.environmentId) ?? null)
+        : (primaryEnvironment.serverConfig?.profileId ?? null)
+      : null;
+  const primaryPlatformBucket =
+    primaryEnvironment?.serverConfig?.environment?.platform?.os === "darwin" ? "mac" : "other";
+  const displayEnvironment =
+    primaryEnvironment !== null && writableIds.has(primaryEnvironment.environmentId)
+      ? primaryEnvironment
+      : (connectedEnvironments.find((env) => {
+          if (!keybindingWriteTargets.includes(env.environmentId)) return false;
+          const envProfileId = profileIdByEnvironment.has(env.environmentId)
+            ? (profileIdByEnvironment.get(env.environmentId) ?? null)
+            : (env.serverConfig?.profileId ?? null);
+          const envBucket =
+            env.serverConfig?.environment?.platform?.os === "darwin" ? "mac" : "other";
+          return (
+            primaryProfileId !== null &&
+            envProfileId === primaryProfileId &&
+            envBucket === primaryPlatformBucket
+          );
+        }) ?? primaryEnvironment);
   const canWriteSettings = keybindingWriteTargets.length > 0;
   const keybindingsConfigPath = primaryEnvironment?.serverConfig?.keybindingsConfigPath ?? null;
   const availableEditors = primaryEnvironment?.serverConfig?.availableEditors ?? [];
@@ -1532,7 +1558,9 @@ export function KeybindingsSettingsPanel() {
     if (searchTargetId.startsWith("keybinding-")) setQuery("");
   }
   const whenVariables = buildWhenVariableOptions();
-  const { commandOptions, allRows } = useKeybindingCatalog();
+  const { commandOptions, allRows } = useKeybindingCatalog(
+    displayEnvironment?.serverConfig?.keybindings,
+  );
   const rows = filterKeybindingRows(allRows, query, m);
   const groups = groupKeybindingRows(rows);
   // Building every row takes a long frame, so the page opens at once and the list fills in

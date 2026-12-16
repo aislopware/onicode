@@ -407,8 +407,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.profileSyncListMachineOverrides]: "profileSync",
   [WS_METHODS.profileSyncReadClientPrefs]: "profileSync",
   [WS_METHODS.profileSyncWriteClientPrefs]: "profileSync",
-  [WS_METHODS.profileSyncReadClientPrefsV2]: "profileSync",
-  [WS_METHODS.profileSyncWriteClientPrefsV2]: "profileSync",
   [WS_METHODS.profileSyncSubscribeClientPrefs]: "profileSync",
   [WS_METHODS.profileSyncListMemberDigests]: "profileSync",
   [WS_METHODS.profileSyncListMemberExecTrust]: "profileSync",

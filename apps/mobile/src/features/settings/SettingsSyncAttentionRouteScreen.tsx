@@ -284,6 +284,21 @@ function EnvironmentAttentionBlock(props: {
   const rejectBatchCmd = useAtomCommand(profileSyncEnvironment.rejectBatch, {
     reportFailure: false,
   });
+  const batchApprovalItems = approvals.map((item) => ({
+    ns: item.ns,
+    key: item.key,
+    execHash: item.execHash,
+  }));
+  const canApproveBatch = useAtomValue(
+    profileSyncEnvironment.approveBatch.permissionAtom(environmentId, {
+      items: batchApprovalItems,
+    }),
+  );
+  const canRejectBatch = useAtomValue(
+    profileSyncEnvironment.rejectBatch.permissionAtom(environmentId, {
+      items: batchApprovalItems,
+    }),
+  );
 
   if (statusQuery.data !== null && !joined) {
     return (
@@ -295,20 +310,25 @@ function EnvironmentAttentionBlock(props: {
     );
   }
 
-  const handleBatchApprovals = async (action: "approve" | "reject") => {
+  const executeBatchApprovals = async (action: "approve" | "reject") => {
     if (approvals.length === 0 || busyBatch !== null) return;
     setBusyBatch(action);
     setActionError(null);
-    const items = approvals.map((item) => ({
-      ns: item.ns,
-      key: item.key,
-      execHash: item.execHash,
-    }));
     const result =
       action === "approve"
-        ? await approveBatchCmd({ environmentId, input: { items } })
-        : await rejectBatchCmd({ environmentId, input: { items } });
+        ? await approveBatchCmd({ environmentId, input: { items: batchApprovalItems } })
+        : await rejectBatchCmd({ environmentId, input: { items: batchApprovalItems } });
     setBusyBatch(null);
+    if (result._tag === "Success") {
+      if (result.value.failedCount > 0) {
+        setActionError(
+          action === "approve"
+            ? gt`Approved ${{ ok: "approvedCount" in result.value ? result.value.approvedCount : 0 }}, ${{ failed: result.value.failedCount }} failed.`
+            : gt`Rejected ${{ ok: "rejectedCount" in result.value ? result.value.rejectedCount : 0 }}, ${{ failed: result.value.failedCount }} failed.`,
+        );
+      }
+      return;
+    }
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const cause = squashAtomCommandFailure(result);
       setActionError(
@@ -317,6 +337,20 @@ function EnvironmentAttentionBlock(props: {
           : gt`Could not complete batch action.`,
       );
     }
+  };
+
+  const handleBatchApprovals = (action: "approve" | "reject") => {
+    if (approvals.length === 0 || busyBatch !== null) return;
+    if (action === "approve") {
+      Dialog.confirm({
+        title: gt`Approve all pending executable changes?`,
+        message: gt`Approves ${{ count: approvals.length }} pending executable change(s) on ${{ machine: environment.label }}.`,
+        confirmText: gt`Approve all`,
+        onConfirm: () => void executeBatchApprovals("approve"),
+      });
+      return;
+    }
+    void executeBatchApprovals("reject");
   };
 
   if (
@@ -368,17 +402,17 @@ function EnvironmentAttentionBlock(props: {
                 label={gt`Approve all (${{ count: approvals.length }})`}
                 tone="primary"
                 size="compact"
-                disabled={busyBatch !== null}
+                disabled={!canApproveBatch || busyBatch !== null}
                 loading={busyBatch === "approve"}
-                onPress={() => void handleBatchApprovals("approve")}
+                onPress={() => handleBatchApprovals("approve")}
               />
               <Button
                 label={gt`Reject all`}
                 tone="secondary"
                 size="compact"
-                disabled={busyBatch !== null}
+                disabled={!canRejectBatch || busyBatch !== null}
                 loading={busyBatch === "reject"}
-                onPress={() => void handleBatchApprovals("reject")}
+                onPress={() => handleBatchApprovals("reject")}
               />
             </View>
           ) : null}
@@ -792,6 +826,17 @@ export function AutoAcceptedSkillUpdatesSection(props: {
     });
   };
 
+  const latestIdByTarget = new Map<string, string>();
+  for (const rec of records) {
+    const isSkill = rec.ns === "skill-rollback";
+    const target = isSkill
+      ? `skill/${rec.key}`
+      : `${rec.ns.slice(APPROVAL_ROLLBACK_NS_PREFIX.length)}/${rec.key}`;
+    if (!latestIdByTarget.has(target)) {
+      latestIdByTarget.set(target, rec.id);
+    }
+  }
+
   return (
     <SettingsSection
       title={title}
@@ -807,6 +852,7 @@ export function AutoAcceptedSkillUpdatesSection(props: {
         const targetNs = isSkillRollback
           ? "skill"
           : record.ns.slice(APPROVAL_ROLLBACK_NS_PREFIX.length);
+        const isLatestForTarget = latestIdByTarget.get(`${targetNs}/${record.key}`) === record.id;
         return (
           <View
             key={record.id}
@@ -836,31 +882,60 @@ export function AutoAcceptedSkillUpdatesSection(props: {
                     loading={busyKey === `revoke:${record.id}`}
                     onPress={() => void handleRevoke(record.key, record.byMemberId, record.id)}
                   />
-                  <Button
-                    label={gt`Roll back`}
-                    icon="arrow.uturn.backward"
-                    tone="danger"
-                    size="compact"
-                    disabled={!canRollbackSkill || busyKey !== null}
-                    loading={busyKey === `rollback:${record.id}`}
-                    onPress={() => handleRollback(record.key, record.id)}
-                  />
+                  {isLatestForTarget ? (
+                    <Button
+                      label={gt`Roll back`}
+                      icon="arrow.uturn.backward"
+                      tone="danger"
+                      size="compact"
+                      disabled={!canRollbackSkill || busyKey !== null}
+                      loading={busyKey === `rollback:${record.id}`}
+                      onPress={() => handleRollback(record.key, record.id)}
+                    />
+                  ) : null}
                 </>
-              ) : (
-                <Button
-                  label={gt`Revert`}
-                  icon="arrow.uturn.backward"
-                  tone="danger"
-                  size="compact"
+              ) : isLatestForTarget ? (
+                <MobileGenericRevertButton
+                  environmentId={environmentId}
+                  targetNs={targetNs}
+                  entryKey={record.key}
                   disabled={busyKey !== null}
                   loading={busyKey === `revert:${record.id}`}
                   onPress={() => handleRevertGeneric(targetNs, record.key, record.id)}
                 />
-              )}
+              ) : null}
             </View>
           </View>
         );
       })}
     </SettingsSection>
+  );
+}
+
+function MobileGenericRevertButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly targetNs: string;
+  readonly entryKey: string;
+  readonly disabled: boolean;
+  readonly loading: boolean;
+  readonly onPress: () => void;
+}) {
+  const gt = useGT();
+  const canRevert = useAtomValue(
+    profileSyncEnvironment.revertEntry.permissionAtom(props.environmentId, {
+      ns: props.targetNs,
+      key: props.entryKey,
+    }),
+  );
+  return (
+    <Button
+      label={gt`Revert`}
+      icon="arrow.uturn.backward"
+      tone="danger"
+      size="compact"
+      disabled={props.disabled || !canRevert}
+      loading={props.loading}
+      onPress={props.onPress}
+    />
   );
 }

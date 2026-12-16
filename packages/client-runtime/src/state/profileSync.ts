@@ -329,18 +329,6 @@ export function createProfileSyncEnvironmentAtoms<R, E>(
           registry.refresh(status({ environmentId, input: {} }));
         }),
     }),
-    readClientPrefsV2: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:profile-sync:read-client-prefs-v2",
-      tag: WS_METHODS.profileSyncReadClientPrefsV2,
-    }),
-    writeClientPrefsV2: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:profile-sync:write-client-prefs-v2",
-      tag: WS_METHODS.profileSyncWriteClientPrefsV2,
-      onSuccess: ({ environmentId }, registry) =>
-        Effect.sync(() => {
-          registry.refresh(status({ environmentId, input: {} }));
-        }),
-    }),
     vouchClientSession: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:profile-sync:vouch-client-session",
       tag: WS_METHODS.profileSyncVouchClientSession,

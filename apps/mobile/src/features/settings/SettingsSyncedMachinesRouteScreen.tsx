@@ -239,13 +239,16 @@ function EnvironmentSyncSection(props: {
   const otherStatuses = useAtomValue(profileSyncStatusesAtom(otherCapableKey));
   const admitterPermitted = useEnvironmentsWithScope(otherCapable, PROFILE_ADMIN_SCOPES);
 
+  const [trustAdmitterDraft, setTrustAdmitterDraft] = useState(true);
   const canReconcile = useAtomValue(profileSyncEnvironment.reconcile.permissionAtom(environmentId));
   const canCreate = useAtomValue(profileSyncEnvironment.create.permissionAtom(environmentId));
   const canPrepareJoin = useAtomValue(
     profileSyncEnvironment.prepareJoin.permissionAtom(environmentId),
   );
   const canCompleteJoin = useAtomValue(
-    profileSyncEnvironment.completeJoin.permissionAtom(environmentId),
+    profileSyncEnvironment.completeJoin.permissionAtom(environmentId, {
+      trustAdmitter: trustAdmitterDraft,
+    }),
   );
   const canRemoveMember = useAtomValue(
     profileSyncEnvironment.removeMember.permissionAtom(environmentId),
@@ -263,8 +266,11 @@ function EnvironmentSyncSection(props: {
   const canSetCredentialSync = useAtomValue(
     profileSyncEnvironment.setCredentialSync.permissionAtom(environmentId),
   );
-  const canSetMemberExecTrust = useAtomValue(
-    profileSyncEnvironment.setMemberExecTrust.permissionAtom(environmentId),
+  const canGrantMemberExecTrust = useAtomValue(
+    profileSyncEnvironment.setMemberExecTrust.permissionAtom(environmentId, { enabled: true }),
+  );
+  const canRevokeMemberExecTrust = useAtomValue(
+    profileSyncEnvironment.setMemberExecTrust.permissionAtom(environmentId, { enabled: false }),
   );
   const canUnlinkRepo = useAtomValue(
     profileSyncEnvironment.unlinkRepo.permissionAtom(environmentId),
@@ -307,7 +313,6 @@ function EnvironmentSyncSection(props: {
     getReachabilityClockBucket,
   );
   const reachabilityNowMs = reachabilityClockBucket * REACHABILITY_TICK_MS;
-  const [trustAdmitterDraft, setTrustAdmitterDraft] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [joinProgress, setJoinProgress] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -541,7 +546,8 @@ function EnvironmentSyncSection(props: {
     label: string,
     enabled: boolean,
   ) => {
-    if (!canSetMemberExecTrust || busyAction !== null) return;
+    const allowed = enabled ? canGrantMemberExecTrust : canRevokeMemberExecTrust;
+    if (!allowed || busyAction !== null) return;
     setBusyAction(`trust:${originMemberId}`);
     setError(null);
     const result = await setMemberExecTrustCmd({
@@ -1187,7 +1193,9 @@ function EnvironmentSyncSection(props: {
                     }
                     value={trustedMemberIds.has(member.memberId)}
                     disabled={
-                      !canSetMemberExecTrust ||
+                      !(trustedMemberIds.has(member.memberId)
+                        ? canRevokeMemberExecTrust
+                        : canGrantMemberExecTrust) ||
                       trustPolicyDeniedReason !== undefined ||
                       busyAction !== null
                     }
@@ -1231,7 +1239,7 @@ function EnvironmentSyncSection(props: {
               <Text className="font-oni-medium text-base text-foreground">
                 {fleetDrift.isFullyAligned
                   ? gt`All machines aligned`
-                  : gt`${{ count: fleetDrift.divergedKeys.length + fleetDrift.membersWithOverrides.length }} differences found`}
+                  : gt`${{ count: fleetDrift.divergedKeys.length + fleetDrift.membersWithOverrides.length + fleetDrift.providerReadiness.filter((row) => row.hasMismatch).length }} differences found`}
               </Text>
               <StatusPill
                 size="compact"

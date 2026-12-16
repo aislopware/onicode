@@ -3673,6 +3673,7 @@
     ["host"],
     ", outra máquina. Adicione-a como um ambiente próprio."
   ],
+  "57e42a09e697fb79": "O destino do voucher de sessão não corresponde à máquina selecionada.",
   "ccc8d63bfe9f3c9f": "Nenhum endereço de máquina acessível foi anunciado para este par.",
   "d3c89a8dcf1dcc44": "Não foi possível alcançar esta máquina em nenhum endereço anunciado.",
   "9e0bfb0117e752dd": "A URL do ambiente é inválida.",
@@ -9075,6 +9076,7 @@
   "9c4a80be44de520e": "Não foi possível salvar as instruções compartilhadas",
   "c0fb996ab31881cf": "Seções movidas para Todas as minhas máquinas, mas não foi possível reduzir Esta máquina",
   "b0646578d11ae56f": "Seções selecionadas movidas para Todas as minhas máquinas",
+  "ac565f7755ebd323": "Não foi possível carregar as instruções locais de outras máquinas.",
   "e30a131d629aa594": ["Todas as linhas de ", ["machine"], " já estão em Todas as minhas máquinas"],
   "edba31a4282eb4fc": ["Promovidas ", ["count"], " linha(s) de ", ["machine"]],
   "7991d6b46a9aa575": [["size"], " / ", ["limit"]],
@@ -9126,6 +9128,8 @@
   "e463b7f35978c7c5": "Instruções locais de outras máquinas",
   "99ae412dfa6973fe": "Contexto somente leitura",
   "8157842744376fb1": "Carregando instruções das máquinas…",
+  "b9f73f2bdc27d752": "Carregar instruções locais da máquina para este ambiente.",
+  "b4d66bc37d4ef86d": "Carregar",
   "74730ca518c6ad81": "Nenhuma outra máquina publicou instruções locais ainda.",
   "7a44be86070f736c": "Nenhuma instrução local definida nesta máquina.",
   "160021de94ea8b62": "Alteradas em outro lugar",
@@ -15200,6 +15204,13 @@
   "c907b6efd188f726": ["Rejeitados ", ["ok"], ", ", ["failed"], " falharam"],
   "8e404d1f448fab07": ["Aprovadas ", ["count"], " alterações pendentes"],
   "40945b86a31cd80c": ["Rejeitadas ", ["count"], " alterações pendentes"],
+  "04a9baf1812648c5": [
+    "Isso aprovará ",
+    ["count"],
+    " alteração(ões) executável(is) pendente(s) em ",
+    ["machines"],
+    " máquina(s)."
+  ],
   "0d8575616776bfe0": ["Precisa de atenção em ", ["machine"]],
   "a49ecbc88f576902": "Falha ao aprovar",
   "c92065f33747a216": ["Não foi possível aprovar em ", ["machines"], "."],
@@ -15254,8 +15265,9 @@
   "735542d8d73db394": "Tudo está atualizado",
   "0a9cb552b65d8cda": "Nenhum item sincronizado aguarda aprovação ou ação local nas suas máquinas conectadas.",
   "a92923b576023ae3": "Aprovações pendentes",
-  "a153730e91820e54": "Rejeitar tudo",
+  "b781363b076c6e04": "Aprovar todas as alterações executáveis pendentes?",
   "423eb2ed73839df5": "Aprovar tudo",
+  "a153730e91820e54": "Rejeitar tudo",
   "6b1da89bf7daab6e": "Atualizar",
   "2769ade1e5eccf30": "Novo",
   "ec08cb4df58d9df2": "Ocultar prévia",
@@ -15271,6 +15283,14 @@
     }
   ],
   "d6ba972c07d1dd73": "Ativar também em:",
+  "e223b73b9c252765": [
+    "Rejeitar em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " máquinas"
+  ],
   "b8cdfff5c128f754": "Rejeitar",
   "a10df7112f643dc8": [
     "Aprovar em ",
@@ -24231,6 +24251,8 @@
   "84fa83b8efce4497": ["Herdado de ", ["environment"]],
   "c57cf74f4032f4ac": "Definido no ambiente",
   "ddc3377ea8cd893d": "Padrão integrado",
+  "1b58cbc7a1fdc839": "Não foi possível redefinir a preferência para o perfil compartilhado",
+  "5019f7ff88ec80d3": "Não foi possível redefinir a substituição da máquina para o perfil compartilhado",
   "ee3a7b625ec7399d": "Esta conexão não tem permissão para alterar configurações no ambiente principal.",
   "68449937bfdab97c": "Reconecte o ambiente selecionado para alterar esta configuração.",
   "2e31de228d8d4aa6": "Configuração do ambiente inteiro. Selecione um ambiente para alterá-la.",

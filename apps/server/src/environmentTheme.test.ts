@@ -696,4 +696,69 @@ describe("environment theme sync hooks", () => {
       );
     },
   );
+
+  it.effect(
+    "preserves Class B CSS on upsert and blocks delete when canManageCss is false, and clears dangling defaultTheme on delete",
+    () => {
+      const patches: Array<ServerSettingsPatch> = [];
+      return withEnvironmentThemes(
+        {},
+        Effect.gen(function* () {
+          const service = yield* EnvironmentTheme.EnvironmentThemeService;
+          yield* service.upsertTheme({
+            themeId: "styled-theme",
+            theme: {
+              version: 1,
+              name: "Styled",
+              appearance: "dark",
+              canvas: "#111111",
+              accent: "#4488ff",
+              css: ".foo { color: red; }",
+            },
+            select: true,
+            canManageCss: true,
+          });
+
+          // A settings:write-only caller updating the palette without css preserves existing CSS.
+          const afterPaletteUpdate = yield* service.upsertTheme({
+            themeId: "styled-theme",
+            theme: {
+              version: 1,
+              name: "Styled v2",
+              appearance: "dark",
+              canvas: "#121212",
+              accent: "#5599ff",
+            },
+            canManageCss: false,
+          });
+          assert.equal(
+            afterPaletteUpdate.find((t) => t.id === "styled-theme")?.css,
+            ".foo { color: red; }",
+          );
+
+          // Deleting a CSS-bearing theme without canManageCss is rejected.
+          const deniedDelete = yield* service
+            .deleteTheme("styled-theme", { canManageCss: false })
+            .pipe(Effect.result);
+          assert.equal(deniedDelete._tag, "Failure");
+          if (deniedDelete._tag === "Failure") {
+            assert.equal(deniedDelete.failure._tag, "EnvironmentThemeCssPermissionError");
+          }
+
+          // Deleting with canManageCss succeeds and clears dangling defaultTheme.
+          const deleted = yield* service.deleteTheme("styled-theme", { canManageCss: true });
+          assert.equal(deleted.removed, true);
+          assert.isTrue(patches.some((patch) => patch.defaultTheme === ""));
+        }),
+        {
+          patches,
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            defaultTheme: "styled-theme",
+            defaultThemeSetAt: "2026-12-09T01:00:00.000Z",
+          },
+        },
+      );
+    },
+  );
 });

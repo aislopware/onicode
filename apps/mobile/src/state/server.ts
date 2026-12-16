@@ -55,6 +55,7 @@ export const publishedEnvironmentThemesAtom = Atom.make((get): ReadonlyArray<Env
     localEnvironmentId: null,
     connectedEnvironmentIds: connectedIds,
     profileMemberEnvironmentIds: profileMemberIds,
+    allowUnjoinedFallback: true,
   });
   const preferredThemes =
     gatewayId !== null ? (configs.get(gatewayId)?.environmentThemes ?? []) : [];

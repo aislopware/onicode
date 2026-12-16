@@ -67,7 +67,8 @@ A few behaviors are worth knowing up front:
   overrides** in **Settings → Synced machines**. When joining a profile for the first time, any
   differing client preferences are preserved in a 24-hour review banner with one-click undo.
   Privacy-sensitive telemetry (`Error reporting`) always follows a **most-private-wins** rule:
-  turning it off on any device turns it off everywhere.
+  turning it off on any device syncs the saved setting everywhere (other running desktop apps apply
+  the change on restart).
 - **Fleet alignment & readiness:** **Settings → Synced machines** displays each machine's live
   transport link (direct peer, relay, or offline), sync alignment summary, and per-host provider
   readiness so you can spot drift or missing local sign-ins at a glance.

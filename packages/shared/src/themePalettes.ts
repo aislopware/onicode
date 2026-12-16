@@ -229,6 +229,11 @@ export const ONICODE_CODE_DARK_THEME_COLORS: ThemeColors = {
 
 const THEME_COLOR_ROLE_SET: ReadonlySet<string> = new Set(THEME_COLOR_ROLES);
 const SHORT_OR_FULL_HEX_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+const HEX_ALPHA_RE = /^#([0-9a-fA-F]{6})([0-9a-fA-F]{2})$/;
+const RGB_OR_RGBA_RE =
+  /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/i;
+const OKLCH_COLOR_RE =
+  /^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+(-?[\d.]+)(?:deg)?(?:\s*\/\s*([\d.]+)(%?))?\s*\)$/i;
 
 export interface ResolvableEnvironmentTheme {
   readonly appearance: ThemeAppearance;
@@ -243,17 +248,108 @@ export interface ResolvableEnvironmentTheme {
     | undefined;
 }
 
+function linearChannelToSrgbByte(value: number): number {
+  const converted = value <= 0.0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055;
+  return Math.round(Math.min(1, Math.max(0, converted)) * 255);
+}
+
+function oklabToSrgbChannels(
+  lightness: number,
+  a: number,
+  b: number,
+): readonly [number, number, number] {
+  const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const red = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+  const green = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+  const blue = -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s;
+  return [
+    linearChannelToSrgbByte(red),
+    linearChannelToSrgbByte(green),
+    linearChannelToSrgbByte(blue),
+  ] as const;
+}
+
 function normalizeThemeHex(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
-  if (!SHORT_OR_FULL_HEX_RE.test(trimmed)) return null;
-  if (trimmed.length === 4) {
-    const r = trimmed[1]!;
-    const g = trimmed[2]!;
-    const b = trimmed[3]!;
-    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  if (SHORT_OR_FULL_HEX_RE.test(trimmed)) {
+    if (trimmed.length === 4) {
+      const r = trimmed[1]!;
+      const g = trimmed[2]!;
+      const b = trimmed[3]!;
+      return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+    }
+    return trimmed.toLowerCase();
   }
-  return trimmed.toLowerCase();
+  const oklch = OKLCH_COLOR_RE.exec(trimmed);
+  if (oklch) {
+    const rawL = Number(oklch[1]);
+    const lightness = oklch[2] === "%" ? rawL / 100 : rawL;
+    const chroma = Number(oklch[3]);
+    const hue = (Number(oklch[4]) * Math.PI) / 180;
+    const [r, g, b] = oklabToSrgbChannels(
+      lightness,
+      chroma * Math.cos(hue),
+      chroma * Math.sin(hue),
+    );
+    return rgbTupleToHex(r, g, b);
+  }
+  return null;
+}
+
+/**
+ * Normalizes any desktop/server theme token (`#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(...)`,
+ * `rgba(...)`, `oklch(...)`) into a React-Native-safe `#rrggbb` or `rgba(r, g, b, a)` string.
+ */
+function normalizeThemeColorToken(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (SHORT_OR_FULL_HEX_RE.test(trimmed)) {
+    return normalizeThemeHex(trimmed);
+  }
+  const hexAlpha = HEX_ALPHA_RE.exec(trimmed);
+  if (hexAlpha) {
+    const rgb = hexToRgbTuple(`#${hexAlpha[1]!}`);
+    const alpha = Number((Number.parseInt(hexAlpha[2]!, 16) / 255).toFixed(4));
+    return alpha >= 1
+      ? `#${hexAlpha[1]!.toLowerCase()}`
+      : `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+  }
+  const rgba = RGB_OR_RGBA_RE.exec(trimmed);
+  if (rgba) {
+    const r = Math.max(0, Math.min(255, Math.round(Number(rgba[1]))));
+    const g = Math.max(0, Math.min(255, Math.round(Number(rgba[2]))));
+    const b = Math.max(0, Math.min(255, Math.round(Number(rgba[3]))));
+    const alpha =
+      rgba[4] === undefined
+        ? 1
+        : Math.max(0, Math.min(1, rgba[5] === "%" ? Number(rgba[4]) / 100 : Number(rgba[4])));
+    return alpha >= 1
+      ? rgbTupleToHex(r, g, b)
+      : `rgba(${r}, ${g}, ${b}, ${Number(alpha.toFixed(4))})`;
+  }
+  const oklch = OKLCH_COLOR_RE.exec(trimmed);
+  if (oklch) {
+    const rawL = Number(oklch[1]);
+    const lightness = oklch[2] === "%" ? rawL / 100 : rawL;
+    const chroma = Number(oklch[3]);
+    const hue = (Number(oklch[4]) * Math.PI) / 180;
+    const alpha =
+      oklch[5] === undefined
+        ? 1
+        : Math.max(0, Math.min(1, oklch[6] === "%" ? Number(oklch[5]) / 100 : Number(oklch[5])));
+    const [r, g, b] = oklabToSrgbChannels(
+      lightness,
+      chroma * Math.cos(hue),
+      chroma * Math.sin(hue),
+    );
+    return alpha >= 1
+      ? rgbTupleToHex(r, g, b)
+      : `rgba(${r}, ${g}, ${b}, ${Number(alpha.toFixed(4))})`;
+  }
+  return null;
 }
 
 function hexToRgbTuple(hex: string): readonly [number, number, number] {
@@ -376,9 +472,9 @@ export function resolveEnvironmentThemeColors(
   const overrides: Partial<Record<ThemeColorRole, string>> = {};
   for (const [role, value] of Object.entries(rawOverrides)) {
     if (!THEME_COLOR_ROLE_SET.has(role)) continue;
-    const hex = normalizeThemeHex(value);
-    if (hex !== null) {
-      overrides[role as ThemeColorRole] = hex;
+    const normalized = normalizeThemeColorToken(value);
+    if (normalized !== null) {
+      overrides[role as ThemeColorRole] = normalized;
     }
   }
   return { ...base, ...overrides };

@@ -685,14 +685,20 @@ describe("ProfileSyncService", () => {
         });
         const statusA = yield* nodeA.sync.createProfile({ profileName: "Backup Fleet" });
 
-        // Client prefs: shared keys succeed, local keys fail invalid_input.
-        yield* nodeA.sync.writeClientPrefs({ entries: { diffLayout: "split", wordWrap: true } });
+        // Client prefs: shared keys succeed, security-denylisted keys fail invalid_input.
+        yield* nodeA.sync.writeClientPrefs({
+          entries: [
+            { key: "diffLayout", value: "split" },
+            { key: "wordWrap", value: true },
+          ],
+        });
         const prefs = yield* nodeA.sync.readClientPrefs();
-        expect(prefs).toEqual({ diffLayout: "split", wordWrap: true });
-        const localPrefErr = yield* nodeA.sync
-          .writeClientPrefs({ entries: { fontSizeCode: 16 } })
+        expect(prefs.entries.diffLayout?.value).toBe("split");
+        expect(prefs.entries.wordWrap?.value).toBe(true);
+        const deniedPrefErr = yield* nodeA.sync
+          .writeClientPrefs({ entries: [{ key: "remoteDesktopHostEnabled", value: true }] })
           .pipe(Effect.flip);
-        expect(localPrefErr.reason).toBe("invalid_input");
+        expect(deniedPrefErr.reason).toBe("invalid_input");
 
         // S3 relay SSRF protection blocks loopback/private endpoints.
         const ssrfErr = yield* nodeA.sync
@@ -1020,7 +1026,7 @@ describe("ProfileSyncService", () => {
           },
         });
         const prefErr = yield* deniedNode.sync
-          .writeClientPrefs({ entries: { diffLayout: "split" } })
+          .writeClientPrefs({ entries: [{ key: "diffLayout", value: "split" }] })
           .pipe(Effect.flip);
         expect(prefErr.reason).toBe("policy_denied");
         expect(
@@ -4247,8 +4253,8 @@ describe("ProfileSyncService", () => {
         );
         yield* Deferred.await(snapshotReady);
 
-        // Write both a legacy shared ClientSettings key (dual-written to ns:"client") and a new opaque V2 key + device override.
-        const writeRes = yield* nodeA.sync.writeClientPrefsV2({
+        // Write profile-scoped client preferences and a device override.
+        const writeRes = yield* nodeA.sync.writeClientPrefs({
           clientInstallId: "laptop-1",
           entries: [
             { key: "language", value: "vi" },
@@ -4258,12 +4264,9 @@ describe("ProfileSyncService", () => {
         });
         expect(writeRes.writtenKeys).toEqual(["language", "appearance", "fontSizePx"]);
 
-        // Legacy ns:"client" received the dual-written shared key for 0.40.0 compatibility!
-        const legacyLang = yield* nodeA.ledger.getEntry("client", "language");
-        expect(legacyLang).not.toBeNull();
-        expect(decodeEntryJsonPayload(legacyLang!.value)).toBe("vi");
-        // New opaque key is NOT written to legacy ns:"client".
-        expect(yield* nodeA.ledger.getEntry("client", "appearance")).toBeNull();
+        const storedLang = yield* nodeA.ledger.getEntry("client-pref", "language");
+        expect(storedLang).not.toBeNull();
+        expect(decodeEntryJsonPayload(storedLang!.value)).toBe("vi");
 
         // Live stream received initial snapshot + changed event with fresh entries & deviceOverrides.
         yield* Deferred.await(firstChangeDeferred);
@@ -4284,7 +4287,7 @@ describe("ProfileSyncService", () => {
           "bar.prototype",
         ]) {
           const deniedRes = yield* Effect.result(
-            nodeA.sync.writeClientPrefsV2({
+            nodeA.sync.writeClientPrefs({
               entries: [{ key: badKey, value: true }],
             }),
           );
@@ -4295,7 +4298,7 @@ describe("ProfileSyncService", () => {
         }
 
         // Deleting a nonexistent key does not author a spam tombstone.
-        const noopDelete = yield* nodeA.sync.writeClientPrefsV2({
+        const noopDelete = yield* nodeA.sync.writeClientPrefs({
           entries: [{ key: "neverExistedPref", deleted: true }],
         });
         expect(noopDelete.writtenKeys).toEqual([]);
@@ -4303,17 +4306,17 @@ describe("ProfileSyncService", () => {
 
         // Per-value 64 KiB cap is enforced.
         const oversizedRes = yield* Effect.result(
-          nodeA.sync.writeClientPrefsV2({
+          nodeA.sync.writeClientPrefs({
             entries: [{ key: "bigPref", value: "x".repeat(70 * 1024) }],
           }),
         );
         expect(oversizedRes._tag).toBe("Failure");
 
-        // Tombstone deletion propagates cleanly in readClientPrefsV2 with deleted: true.
-        yield* nodeA.sync.writeClientPrefsV2({
+        // Tombstone deletion propagates cleanly in readClientPrefs with deleted: true.
+        yield* nodeA.sync.writeClientPrefs({
           entries: [{ key: "appearance", deleted: true }],
         });
-        const afterDelete = yield* nodeA.sync.readClientPrefsV2({ clientInstallId: "laptop-1" });
+        const afterDelete = yield* nodeA.sync.readClientPrefs({ clientInstallId: "laptop-1" });
         expect(afterDelete.entries.appearance?.deleted).toBe(true);
         expect(afterDelete.deviceOverrides.fontSizePx?.value).toBe(15);
 
@@ -4483,7 +4486,7 @@ describe("ProfileSyncService", () => {
   );
 
   it.effect(
-    "Wave 2: persistent session reports truthful connectedPeerCount=1 and pushes local clientPrefsV2 edits live via 50ms coalesced nudge to peer subscribeClientPrefs stream",
+    "Wave 2: persistent session reports truthful connectedPeerCount=1 and pushes local clientPrefs edits live via 50ms coalesced nudge to peer subscribeClientPrefs stream",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(1_760_000_000_000);
@@ -4578,7 +4581,7 @@ describe("ProfileSyncService", () => {
         );
         yield* Deferred.await(snapshotReadyB);
 
-        yield* nodeA.sync.writeClientPrefsV2({
+        yield* nodeA.sync.writeClientPrefs({
           entries: [{ key: "liveThemeMode", value: "sunset" }],
         });
         // Advance TestClock past the 50ms direct nudge coalesce window so Node A pushes to Node B.

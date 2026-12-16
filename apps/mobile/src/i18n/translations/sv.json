@@ -3684,6 +3684,7 @@
     ["host"],
     ", en annan dator. Lägg till den som en egen miljö i stället."
   ],
+  "57e42a09e697fb79": "Sessionskupongens mål matchar inte den valda datorn.",
   "ccc8d63bfe9f3c9f": "Ingen nåbar maskinadress har annonserats för denna peer.",
   "d3c89a8dcf1dcc44": "Kunde inte nå den här maskinen på någon annonserad adress.",
   "9e0bfb0117e752dd": "Miljöns URL är ogiltig.",
@@ -12249,6 +12250,7 @@
   "861572fa2b432c5a": "Försök ladda om instruktionerna och dela igen.",
   "1c0c94b39d9fd27c": "Delade instruktioner sparade",
   "ce0d7b47f8e060a4": "Avsnitt flyttades till Alla mina datorer, men Denna dator kunde inte rensas. Ladda om och ta bort dubbletter manuellt.",
+  "ac565f7755ebd323": "Kunde inte läsa in andra datorers lokala instruktioner.",
   "8785e963cd335c18": "Försök igen efter omladdning.",
   "a90c78326de4d220": "Det här repot, alla datorer",
   "43bf2eed1c7a7a8e": ["Synkas över kopplade utcheckningar av ", ["repo"]],
@@ -12260,6 +12262,7 @@
   "e3be2df53ff75347": "Andra maskiners lokala instruktioner",
   "846e64ce0158043e": "Dölj maskinkontext",
   "d44c6b0b80e1eac0": "Visa maskinkontext",
+  "7b05ebf223e48427": "Läs in",
   "6b95f0e3c0159cd8": "Befordra till Alla mina maskiner",
   "862027d9c87bd114": ["Kombinerade instruktioner: ", ["size"]],
   "7db859decf5a9d18": [
@@ -12952,7 +12955,18 @@
   ],
   "6259b6bf43690cf3": "Kunde inte kassera framtidsdaterad post.",
   "b5dfbcaffe0d655a": "Kunde inte lösa konflikten.",
+  "439408409a0e2fd6": [["ok"], " godkända, ", ["failed"], " misslyckades."],
+  "3331790176d6566f": [["ok"], " avvisade, ", ["failed"], " misslyckades."],
   "b4733767862ea936": "Kunde inte slutföra massåtgärden.",
+  "a77c10340fcb9f12": "Godkänna alla väntande körbara ändringar?",
+  "bd5adc28ec242627": [
+    "Godkänner ",
+    ["count"],
+    " väntande körbara ändring(ar) på ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Godkänn alla",
   "de4a4a9619fe372d": "Nyligen automatiskt tillämpade ändringar",
   "28a6f12ccddf0941": "Väntande godkännanden",
   "2f00cc4d4a0a7695": "Synkade körbara objekt förblir inaktiverade på den här datorn tills du granskar och godkänner dem.",
@@ -13331,6 +13345,12 @@
   "4734127778ddb0cd": "Kunde inte godkänna.",
   "3b4208416eb49149": "Godkänd, men kunde inte aktivera automatiska uppdateringar från den här datorn.",
   "d559f638d5b7aad2": "Avvisa synkat objekt?",
+  "af1835388401ba47": [
+    ["key"],
+    " förblir inaktiverad på ",
+    ["count"],
+    " datorer tills en nyare version kommer."
+  ],
   "7838948890b19f70": [
     ["key"],
     " förblir inaktiverad på ",

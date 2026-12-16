@@ -15,10 +15,8 @@ import { getClientSettings, setClientSettings } from "./methods/clientSettings.t
 import {
   connectProfilePipe,
   disconnectProfilePipe,
-  getClientSyncShadow,
   getSyncPolicy,
   listProfilePipes,
-  setClientSyncShadow,
 } from "./methods/profileSync.ts";
 import {
   getConnectionCatalog,
@@ -153,8 +151,6 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(restartAudioService);
   yield* ipc.handle(getClientSettings);
   yield* ipc.handle(setClientSettings);
-  yield* ipc.handle(getClientSyncShadow);
-  yield* ipc.handle(setClientSyncShadow);
   yield* ipc.handle(getSyncPolicy);
   yield* ipc.handle(connectProfilePipe);
   yield* ipc.handle(disconnectProfilePipe);

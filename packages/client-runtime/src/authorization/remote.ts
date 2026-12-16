@@ -8,11 +8,14 @@ import {
   type AuthEnvironmentScope,
   type AuthWebSocketTicketUse,
   CLIENT_VERSION_HEADER,
+  EnvironmentHttpCommonError,
   type ProfileSyncVouchExchangeInput,
 } from "@onicode/contracts";
 import { encodeOAuthScope } from "@onicode/shared/oauthScope";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import { ClientAppVersion } from "../platform/capabilities.ts";
@@ -20,11 +23,16 @@ import {
   executeEnvironmentHttpRequest,
   hedgeIdempotentRequest,
   makeEnvironmentHttpApiGroupClient,
+  RemoteEnvironmentAuthUndeclaredStatusError,
+  RemoteEnvironmentAuthVoucherRejectedError,
   type RemoteEnvironmentRequestError,
 } from "../rpc/http.ts";
 
 export { RemoteEnvironmentAuthUndeclaredStatusError } from "../rpc/http.ts";
 export type RemoteEnvironmentAuthError = RemoteEnvironmentRequestError;
+
+const decodeEnvironmentHttpCommonError = Schema.decodeUnknownOption(EnvironmentHttpCommonError);
+const decodeUnknownJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 const DEFAULT_REMOTE_REQUEST_TIMEOUT_MS = 10_000;
 
@@ -91,12 +99,62 @@ export const exchangeProfileSessionVoucher = Effect.fn(
   return yield* executeEnvironmentHttpRequest(
     requestUrl,
     input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
-    httpClient
-      .execute(request)
-      .pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(AuthAccessTokenResult)),
+    httpClient.execute(request).pipe(
+      Effect.flatMap((response) =>
+        Effect.gen(function* () {
+          if (response.status >= 200 && response.status < 300) {
+            return yield* HttpClientResponse.schemaBodyJson(AuthAccessTokenResult)(response);
+          }
+          const rawText = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
+          const parsedJson =
+            rawText.length > 0
+              ? Option.getOrElse(decodeUnknownJsonString(rawText), () => null)
+              : null;
+          const commonError = decodeEnvironmentHttpCommonError(parsedJson);
+          if (Option.isSome(commonError)) {
+            return yield* commonError.value;
+          }
+          const jsonDetail =
+            parsedJson !== null &&
+            typeof parsedJson === "object" &&
+            typeof (parsedJson as { message?: unknown }).message === "string"
+              ? (parsedJson as { message: string }).message.trim()
+              : "";
+          const trimmedText = rawText.trim();
+          const textDetail =
+            jsonDetail.length > 0
+              ? jsonDetail
+              : trimmedText.length > 0 && trimmedText.length <= 240 && !trimmedText.startsWith("<")
+                ? trimmedText
+                : undefined;
+          if (
+            response.status === 400 ||
+            response.status === 401 ||
+            response.status === 403 ||
+            response.status === 404 ||
+            response.status === 413 ||
+            response.status === 429
+          ) {
+            return yield* new RemoteEnvironmentAuthVoucherRejectedError({
+              status: response.status,
+              message:
+                textDetail ??
+                (response.status === 403
+                  ? "Automatic trust is not enabled for the vouching machine on this host."
+                  : response.status === 404
+                    ? "Voucher exchange endpoint not available on this host."
+                    : response.status === 401
+                      ? "Voucher authentication failed."
+                      : "Invalid or rate-limited session voucher."),
+            });
+          }
+          return yield* new RemoteEnvironmentAuthUndeclaredStatusError({
+            requestUrl,
+            status: response.status,
+          });
+        }),
       ),
+    ),
   );
 });
 

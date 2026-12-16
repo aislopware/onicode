@@ -3704,6 +3704,7 @@
     ["host"],
     ", une autre machine. Ajoutez-la plutôt comme environnement distinct."
   ],
+  "57e42a09e697fb79": "La cible du bon de session ne correspond pas à la machine sélectionnée.",
   "ccc8d63bfe9f3c9f": "Aucune adresse de machine accessible n'a été annoncée pour ce pair.",
   "d3c89a8dcf1dcc44": "Impossible de joindre cette machine sur les adresses annoncées.",
   "9e0bfb0117e752dd": "L’URL de l’environnement n’est pas valide.",
@@ -12360,6 +12361,7 @@
   "861572fa2b432c5a": "Essayez de recharger les instructions et de partager à nouveau.",
   "1c0c94b39d9fd27c": "Instructions partagées enregistrées",
   "ce0d7b47f8e060a4": "Les sections ont été déplacées vers Toutes mes machines, mais Cette machine n'a pas pu être nettoyée. Rechargez et supprimez les doublons manuellement.",
+  "ac565f7755ebd323": "Impossible de charger les instructions locales des autres machines.",
   "8785e963cd335c18": "Réessayez après avoir rechargé.",
   "a90c78326de4d220": "Ce dépôt, toutes les machines",
   "43bf2eed1c7a7a8e": ["Synchronisé sur les checkouts associés de ", ["repo"]],
@@ -12371,6 +12373,7 @@
   "e3be2df53ff75347": "Instructions locales des autres machines",
   "846e64ce0158043e": "Masquer le contexte des machines",
   "d44c6b0b80e1eac0": "Afficher le contexte des machines",
+  "7b05ebf223e48427": "Charger",
   "6b95f0e3c0159cd8": "Promouvoir vers Toutes mes machines",
   "862027d9c87bd114": ["Instructions combinées : ", ["size"]],
   "7db859decf5a9d18": [
@@ -13074,7 +13077,18 @@
   ],
   "6259b6bf43690cf3": "Impossible d’écarter l’entrée future.",
   "b5dfbcaffe0d655a": "Impossible de résoudre le conflit.",
+  "439408409a0e2fd6": [["ok"], " approuvé(s), ", ["failed"], " échec(s)."],
+  "3331790176d6566f": [["ok"], " refusé(s), ", ["failed"], " échec(s)."],
   "b4733767862ea936": "Impossible de terminer l'action groupée.",
+  "a77c10340fcb9f12": "Approuver toutes les modifications exécutables en attente ?",
+  "bd5adc28ec242627": [
+    "Approuve ",
+    ["count"],
+    " modification(s) exécutable(s) en attente sur ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Tout approuver",
   "de4a4a9619fe372d": "Modifications appliquées automatiquement récemment",
   "28a6f12ccddf0941": "Approbations en attente",
   "2f00cc4d4a0a7695": "Les éléments exécutables synchronisés restent désactivés sur cette machine jusqu’à ce que vous les examiniez et les approuviez.",
@@ -13462,6 +13476,12 @@
   "4734127778ddb0cd": "Impossible d’approuver.",
   "3b4208416eb49149": "Approuvé, mais impossible d’activer les mises à jour automatiques depuis cette machine.",
   "d559f638d5b7aad2": "Rejeter l’élément synchronisé ?",
+  "af1835388401ba47": [
+    ["key"],
+    " restera désactivé sur ",
+    ["count"],
+    " machines jusqu’à l’arrivée d’une version plus récente."
+  ],
   "7838948890b19f70": [
     ["key"],
     " restera désactivé sur ",

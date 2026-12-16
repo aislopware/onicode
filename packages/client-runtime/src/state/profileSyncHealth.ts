@@ -513,6 +513,35 @@ export function computeFleetDriftSummary(
   };
 }
 
+const MAX_CANDIDATE_PEER_ORIGINS = 8;
+
+function isForbiddenPeerHostname(rawHost: string): boolean {
+  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    host === "" ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "0.0.0.0" ||
+    host === "::" ||
+    host === "::1" ||
+    host === "0:0:0:0:0:0:0:1" ||
+    host === "0:0:0:0:0:0:0:0"
+  ) {
+    return true;
+  }
+  if (host.startsWith("127.") || host.startsWith("169.254.") || host.startsWith("0.")) {
+    return true;
+  }
+  if (
+    /^fe[89ab][0-9a-f]:/.test(host) ||
+    host.startsWith("::ffff:127.") ||
+    host.startsWith("::ffff:169.254.")
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function rankDiscoveredOrigin(origin: string): number {
   try {
     const parsed = new URL(origin);
@@ -523,6 +552,35 @@ function rankDiscoveredOrigin(origin: string): number {
   } catch {
     return 3;
   }
+}
+
+/**
+ * Validates, deduplicates, ranks (`https://*.ts.net` > `https://` > `http://`), and bounds
+ * candidate peer origins, rejecting embedded credentials and loopback/link-local hosts.
+ */
+export function validateAndRankPeerOrigins(origins: ReadonlyArray<string>): ReadonlyArray<string> {
+  const seen = new Set<string>();
+  const valid: Array<string> = [];
+  for (const raw of origins) {
+    try {
+      const parsed = new URL(raw.trim());
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
+      if (parsed.username !== "" || parsed.password !== "") continue;
+      if (isForbiddenPeerHostname(parsed.hostname)) continue;
+      const normalized = `${parsed.protocol}//${parsed.host}`;
+      if (seen.has(normalized)) continue;
+      seen.add(normalized);
+      valid.push(normalized);
+    } catch {
+      continue;
+    }
+  }
+  return valid
+    .sort((left, right) => {
+      const diff = rankDiscoveredOrigin(left) - rankDiscoveredOrigin(right);
+      return diff !== 0 ? diff : left.localeCompare(right);
+    })
+    .slice(0, MAX_CANDIDATE_PEER_ORIGINS);
 }
 
 export interface DiscoveredProfilePeer {
@@ -538,7 +596,7 @@ export interface DiscoveredProfilePeer {
 
 /**
  * Returns active profile roster peers that are not yet saved in the client's connection catalog
- * and advertise at least one HTTP(S) origin.
+ * and advertise at least one safe, reachable HTTP(S) origin.
  */
 export function discoverUnaddedProfilePeers(input: {
   readonly members: ReadonlyArray<ProfileSyncMemberSummary>;
@@ -550,19 +608,7 @@ export function discoverUnaddedProfilePeers(input: {
     if (member.status !== "active" || member.isSelf) continue;
     if (input.savedEnvironmentIds.has(member.environmentId)) continue;
     if (seenEnvIds.has(member.environmentId)) continue;
-    const validOrigins = member.origins
-      .filter((origin) => {
-        try {
-          const parsed = new URL(origin);
-          return parsed.protocol === "http:" || parsed.protocol === "https:";
-        } catch {
-          return false;
-        }
-      })
-      .sort((left, right) => {
-        const diff = rankDiscoveredOrigin(left) - rankDiscoveredOrigin(right);
-        return diff !== 0 ? diff : left.localeCompare(right);
-      });
+    const validOrigins = validateAndRankPeerOrigins(member.origins);
     const preferredOrigin = validOrigins[0];
     if (preferredOrigin === undefined) continue;
     seenEnvIds.add(member.environmentId);
@@ -586,12 +632,15 @@ export function discoverUnaddedProfilePeers(input: {
 
 /**
  * Deterministically picks the gateway environment for profile-scoped operations (themes, client
- * prefs stream, keybindings). Works identically in local-desktop, remote-only-desktop, and mobile.
+ * prefs stream, keybindings). Only falls back to unjoined remote hosts when `allowUnjoinedFallback`
+ * is true (mobile without a local server), never pulling default themes/CSS from arbitrary remotes
+ * on desktop.
  */
 export function selectProfileGatewayEnvironmentId(input: {
   readonly localEnvironmentId: EnvironmentId | null;
   readonly connectedEnvironmentIds: ReadonlyArray<EnvironmentId>;
   readonly profileMemberEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly allowUnjoinedFallback?: boolean;
 }): EnvironmentId | null {
   const connectedSet = new Set(input.connectedEnvironmentIds);
   if (
@@ -611,5 +660,8 @@ export function selectProfileGatewayEnvironmentId(input: {
   if (input.localEnvironmentId !== null && connectedSet.has(input.localEnvironmentId)) {
     return input.localEnvironmentId;
   }
-  return [...input.connectedEnvironmentIds].sort()[0] ?? null;
+  if (input.allowUnjoinedFallback === true) {
+    return [...input.connectedEnvironmentIds].sort()[0] ?? null;
+  }
+  return null;
 }

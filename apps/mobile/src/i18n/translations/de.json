@@ -3698,6 +3698,7 @@
     ["host"],
     ", einem anderen Rechner. Füge sie stattdessen als eigene Umgebung hinzu."
   ],
+  "57e42a09e697fb79": "Das Ziel des Sitzungsgutscheins stimmt nicht mit dem ausgewählten Gerät überein.",
   "ccc8d63bfe9f3c9f": "Für diesen Peer wurde keine erreichbare Maschinenadresse bekannt gegeben.",
   "d3c89a8dcf1dcc44": "Diese Maschine konnte unter keiner bekannten Adresse erreicht werden.",
   "9e0bfb0117e752dd": "Die URL der Umgebung ist ungültig.",
@@ -12323,6 +12324,7 @@
   "861572fa2b432c5a": "Lade die Anweisungen neu und versuche das Teilen erneut.",
   "1c0c94b39d9fd27c": "Geteilte Anweisungen gespeichert",
   "ce0d7b47f8e060a4": "Abschnitte wurden in „Alle meine Rechner“ verschoben, aber „Dieser Rechner“ konnte nicht gekürzt werden. Lade neu und entferne Duplikate manuell.",
+  "ac565f7755ebd323": "Lokale Anweisungen anderer Geräte konnten nicht geladen werden.",
   "8785e963cd335c18": "Nach dem Neuladen erneut versuchen.",
   "a90c78326de4d220": "Dieses Repo, alle Rechner",
   "43bf2eed1c7a7a8e": ["Synchronisiert über verknüpfte Checkouts von ", ["repo"]],
@@ -12334,6 +12336,7 @@
   "e3be2df53ff75347": "Lokale Anweisungen anderer Maschinen",
   "846e64ce0158043e": "Maschinenkontext ausblenden",
   "d44c6b0b80e1eac0": "Maschinenkontext anzeigen",
+  "7b05ebf223e48427": "Laden",
   "6b95f0e3c0159cd8": "Zu „Alle meine Maschinen“ übernehmen",
   "862027d9c87bd114": ["Kombinierte Anweisungen: ", ["size"]],
   "7db859decf5a9d18": [
@@ -13027,7 +13030,18 @@
   ],
   "6259b6bf43690cf3": "Vordatierter Eintrag konnte nicht verworfen werden.",
   "b5dfbcaffe0d655a": "Konflikt konnte nicht gelöst werden.",
+  "439408409a0e2fd6": [["ok"], " genehmigt, ", ["failed"], " fehlgeschlagen."],
+  "3331790176d6566f": [["ok"], " abgelehnt, ", ["failed"], " fehlgeschlagen."],
   "b4733767862ea936": "Stapelaktion konnte nicht abgeschlossen werden.",
+  "a77c10340fcb9f12": "Alle ausstehenden ausführbaren Änderungen genehmigen?",
+  "bd5adc28ec242627": [
+    "Genehmigt ",
+    ["count"],
+    " ausstehende ausführbare Änderung(en) auf ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Alle genehmigen",
   "de4a4a9619fe372d": "Kürzlich automatisch angewendete Änderungen",
   "28a6f12ccddf0941": "Ausstehende Genehmigungen",
   "2f00cc4d4a0a7695": "Synchronisierte ausführbare Elemente bleiben auf diesem Rechner deaktiviert, bis du sie prüfst und genehmigst.",
@@ -13411,6 +13425,12 @@
   "4734127778ddb0cd": "Konnte nicht genehmigt werden.",
   "3b4208416eb49149": "Genehmigt, aber automatische Updates von diesem Rechner konnten nicht aktiviert werden.",
   "d559f638d5b7aad2": "Synchronisiertes Element ablehnen?",
+  "af1835388401ba47": [
+    ["key"],
+    " bleibt auf ",
+    ["count"],
+    " Geräten deaktiviert, bis eine neuere Version eintrifft."
+  ],
   "7838948890b19f70": [
     ["key"],
     " bleibt auf ",

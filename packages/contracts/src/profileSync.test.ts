@@ -18,7 +18,6 @@ import {
 import {
   CLIENT_PREF_REGISTRY,
   CLIENT_SETTINGS_PREF_REGISTRY,
-  CLIENT_SETTINGS_SYNC,
   clientPrefScopeForKey,
   PROFILE_SYNC_CLIENT_PREF_KEY_PATTERN,
   PROFILE_SYNC_CLIENT_PREF_SECURITY_DENYLIST,
@@ -44,7 +43,7 @@ describe("profileSync contracts", () => {
     expect(Object.keys(SERVER_SETTINGS_SYNC).sort()).toEqual(
       Object.keys(ServerSettings.fields).sort(),
     );
-    expect(Object.keys(CLIENT_SETTINGS_SYNC).sort()).toEqual(
+    expect(Object.keys(CLIENT_SETTINGS_PREF_REGISTRY).sort()).toEqual(
       Object.keys(ClientSettingsSchema.fields).sort(),
     );
     expect(Object.keys(PROJECT_SCOPED_SYNC_RULES).sort()).toEqual(
@@ -426,12 +425,12 @@ describe("profileSync contracts", () => {
 
     for (const key of PINNED_SHARED_CLIENT_KEYS) {
       expect(
-        CLIENT_SETTINGS_SYNC[key],
+        CLIENT_SETTINGS_PREF_REGISTRY[key],
         `client key "${key}" must remain "shared"; introduce a new key to reclassify it`,
       ).toBe("shared");
     }
     expect(
-      Object.entries(CLIENT_SETTINGS_SYNC)
+      Object.entries(CLIENT_SETTINGS_PREF_REGISTRY)
         .filter(([, kind]) => kind === "shared")
         .map(([key]) => key)
         .sort(),
@@ -455,13 +454,10 @@ describe("profileSync contracts", () => {
     expect(clientPrefScopeForKey("mobile.hapticsEnabled")).toBe("shared");
     expect(clientPrefScopeForKey("mobile.fontScale")).toBe("seed-once");
     expect(clientPrefScopeForKey("unknownKey")).toBe("local");
-    expect(Object.keys(CLIENT_SETTINGS_PREF_REGISTRY).sort()).toEqual(
-      Object.keys(CLIENT_SETTINGS_SYNC).sort(),
-    );
   });
 
-  it("keeps server-owned settings out of CLIENT_SETTINGS_SYNC and pins wire-compatible ProfileSyncStatus & RepoBindingVia", () => {
-    const clientKeys = new Set(Object.keys(CLIENT_SETTINGS_SYNC));
+  it("keeps server-owned settings out of CLIENT_SETTINGS_PREF_REGISTRY and pins wire-compatible ProfileSyncStatus & RepoBindingVia", () => {
+    const clientKeys = new Set(Object.keys(CLIENT_SETTINGS_PREF_REGISTRY));
     expect(clientKeys.has("favorites")).toBe(false);
     expect(clientKeys.has("githubStarPromptDismissed")).toBe(false);
     expect(clientKeys.has("providerModelPreferences")).toBe(false);

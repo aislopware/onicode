@@ -3704,6 +3704,7 @@
     ["host"],
     ", une autre machine. Ajoutez-la plutôt comme environnement distinct."
   ],
+  "57e42a09e697fb79": "La cible du bon de session ne correspond pas à la machine sélectionnée.",
   "ccc8d63bfe9f3c9f": "Aucune adresse de machine accessible n'a été annoncée pour ce pair.",
   "d3c89a8dcf1dcc44": "Impossible de joindre cette machine sur les adresses annoncées.",
   "9e0bfb0117e752dd": "L’URL de l’environnement n’est pas valide.",
@@ -9110,6 +9111,7 @@
   "9c4a80be44de520e": "Impossible d’enregistrer les instructions partagées",
   "c0fb996ab31881cf": "Sections déplacées vers Toutes mes machines, mais impossible d’alléger Cette machine",
   "b0646578d11ae56f": "Sections sélectionnées déplacées vers Toutes mes machines",
+  "ac565f7755ebd323": "Impossible de charger les instructions locales des autres machines.",
   "e30a131d629aa594": ["Toutes les lignes de ", ["machine"], " sont déjà dans Toutes mes machines"],
   "edba31a4282eb4fc": [["count"], " ligne(s) promue(s) depuis ", ["machine"]],
   "7991d6b46a9aa575": [["size"], " / ", ["limit"]],
@@ -9161,6 +9163,8 @@
   "e463b7f35978c7c5": "Instructions locales des autres machines",
   "99ae412dfa6973fe": "Contexte en lecture seule",
   "8157842744376fb1": "Chargement des instructions des machines…",
+  "b9f73f2bdc27d752": "Charger les instructions locales de la machine pour cet environnement.",
+  "b4d66bc37d4ef86d": "Charger",
   "74730ca518c6ad81": "Aucune autre machine n'a encore publié d'instructions locales.",
   "7a44be86070f736c": "Aucune instruction locale définie sur cette machine.",
   "160021de94ea8b62": "Modifiées ailleurs",
@@ -15246,6 +15250,13 @@
   "c907b6efd188f726": [["ok"], " rejeté(s), ", ["failed"], " en échec"],
   "8e404d1f448fab07": [["count"], " modifications en attente approuvées"],
   "40945b86a31cd80c": [["count"], " modifications en attente rejetées"],
+  "04a9baf1812648c5": [
+    "Cela approuvera ",
+    ["count"],
+    " modification(s) exécutable(s) en attente sur ",
+    ["machines"],
+    " machine(s)."
+  ],
   "0d8575616776bfe0": ["Requiert votre attention sur ", ["machine"]],
   "a49ecbc88f576902": "Échec de l’approbation",
   "c92065f33747a216": ["Impossible d’approuver sur ", ["machines"], "."],
@@ -15307,8 +15318,9 @@
   "735542d8d73db394": "Tout est à jour",
   "0a9cb552b65d8cda": "Aucun élément synchronisé n’attend d’approbation ou d’action locale sur vos machines connectées.",
   "a92923b576023ae3": "Approbations en attente",
-  "a153730e91820e54": "Tout rejeter",
+  "b781363b076c6e04": "Approuver toutes les modifications exécutables en attente ?",
   "423eb2ed73839df5": "Tout approuver",
+  "a153730e91820e54": "Tout rejeter",
   "6b1da89bf7daab6e": "Mettre à jour",
   "2769ade1e5eccf30": "Nouveau",
   "ec08cb4df58d9df2": "Masquer l’aperçu",
@@ -15324,6 +15336,14 @@
     }
   ],
   "d6ba972c07d1dd73": "Activer aussi sur :",
+  "e223b73b9c252765": [
+    "Refuser sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " machines"
+  ],
   "b8cdfff5c128f754": "Rejeter",
   "a10df7112f643dc8": [
     "Approuver sur ",
@@ -24347,6 +24367,8 @@
   "84fa83b8efce4497": ["Hérité de ", ["environment"]],
   "c57cf74f4032f4ac": "Défini sur l’environnement",
   "ddc3377ea8cd893d": "Valeur intégrée par défaut",
+  "1b58cbc7a1fdc839": "Impossible de réinitialiser la préférence sur le profil partagé",
+  "5019f7ff88ec80d3": "Impossible de réinitialiser la dérogation de la machine sur le profil partagé",
   "ee3a7b625ec7399d": "Cette connexion n’est pas autorisée à modifier les paramètres de l’environnement principal.",
   "68449937bfdab97c": "Reconnectez l’environnement sélectionné pour modifier ce paramètre.",
   "2e31de228d8d4aa6": "Paramètre propre à l’environnement. Sélectionnez un environnement pour le modifier.",

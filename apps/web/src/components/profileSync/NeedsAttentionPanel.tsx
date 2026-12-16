@@ -35,6 +35,15 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -163,6 +172,11 @@ export function NeedsAttentionPanel({
     reportFailure: false,
   });
   const [batchBusy, setBatchBusy] = useState<"approve" | "reject" | null>(null);
+  const [pendingBatchConfirm, setPendingBatchConfirm] = useState<{
+    readonly buckets: ReadonlyArray<EnvironmentAttentionBucket>;
+    readonly itemCount: number;
+    readonly machineCount: number;
+  } | null>(null);
   const allBuckets = bucketsOverride ?? liveSummary.buckets;
   const visibleBuckets =
     environmentId === null
@@ -313,29 +327,21 @@ export function NeedsAttentionPanel({
                 </Badge>
               </div>
               {groupedApprovals.length > 1 ? (
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={batchBusy !== null}
-                    onClick={() => void handleBatchApprovals("reject", visibleBuckets)}
-                  >
-                    {batchBusy === "reject" ? <Spinner size="sm" /> : <XIcon className="size-3" />}
-                    <T>Reject all</T>
-                  </Button>
-                  <Button
-                    size="xs"
-                    disabled={batchBusy !== null}
-                    onClick={() => void handleBatchApprovals("approve", visibleBuckets)}
-                  >
-                    {batchBusy === "approve" ? (
-                      <Spinner size="sm" />
-                    ) : (
-                      <CheckCheckIcon className="size-3.5" />
-                    )}
-                    <T>Approve all</T>
-                  </Button>
-                </div>
+                <BatchApprovalButtons
+                  buckets={visibleBuckets}
+                  batchBusy={batchBusy}
+                  hasApproveOverride={onApproveOverride !== undefined}
+                  hasRejectOverride={onRejectOverride !== undefined}
+                  onReject={() => void handleBatchApprovals("reject", visibleBuckets)}
+                  onRequestApprove={() => {
+                    const targetBuckets = visibleBuckets.filter((b) => b.approvals.length > 0);
+                    setPendingBatchConfirm({
+                      buckets: targetBuckets,
+                      itemCount: targetBuckets.reduce((sum, b) => sum + b.approvals.length, 0),
+                      machineCount: targetBuckets.length,
+                    });
+                  }}
+                />
               ) : null}
             </div>
             {groupedApprovals.map((group) => {
@@ -348,7 +354,6 @@ export function NeedsAttentionPanel({
                   machineLabel={primaryMachine.label}
                   approval={group.approval}
                   peerCandidates={peers}
-                  defaultSelectPeers
                   {...(onApproveOverride ? { onApproveOverride } : {})}
                   {...(onRejectOverride ? { onRejectOverride } : {})}
                   {...(onTrustSkillOriginOverride ? { onTrustSkillOriginOverride } : {})}
@@ -356,6 +361,42 @@ export function NeedsAttentionPanel({
               );
             })}
           </section>
+        ) : null}
+
+        {pendingBatchConfirm !== null ? (
+          <AlertDialog
+            open
+            onOpenChange={(open) => {
+              if (!open) setPendingBatchConfirm(null);
+            }}
+          >
+            <AlertDialogPopup>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  <T>Approve all pending executable changes?</T>
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  {gt`This will approve ${{ count: pendingBatchConfirm.itemCount }} pending executable change(s) across ${{ machines: pendingBatchConfirm.machineCount }} machine(s).`}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogClose render={<Button variant="outline" size="sm" />}>
+                  <T>Cancel</T>
+                </AlertDialogClose>
+                <Button
+                  size="sm"
+                  disabled={batchBusy !== null}
+                  onClick={() => {
+                    const target = pendingBatchConfirm.buckets;
+                    setPendingBatchConfirm(null);
+                    void handleBatchApprovals("approve", target);
+                  }}
+                >
+                  <T>Approve all</T>
+                </Button>
+              </AlertDialogFooter>
+            </AlertDialogPopup>
+          </AlertDialog>
         ) : null}
 
         {attentionBuckets.map((bucket) => (
@@ -430,29 +471,20 @@ export function NeedsAttentionPanel({
                 </Badge>
               </div>
               {bucket.approvals.length > 1 ? (
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={batchBusy !== null}
-                    onClick={() => void handleBatchApprovals("reject", [bucket])}
-                  >
-                    {batchBusy === "reject" ? <Spinner size="sm" /> : <XIcon className="size-3" />}
-                    <T>Reject all</T>
-                  </Button>
-                  <Button
-                    size="xs"
-                    disabled={batchBusy !== null}
-                    onClick={() => void handleBatchApprovals("approve", [bucket])}
-                  >
-                    {batchBusy === "approve" ? (
-                      <Spinner size="sm" />
-                    ) : (
-                      <CheckCheckIcon className="size-3.5" />
-                    )}
-                    <T>Approve all</T>
-                  </Button>
-                </div>
+                <BatchApprovalButtons
+                  buckets={[bucket]}
+                  batchBusy={batchBusy}
+                  hasApproveOverride={onApproveOverride !== undefined}
+                  hasRejectOverride={onRejectOverride !== undefined}
+                  onReject={() => void handleBatchApprovals("reject", [bucket])}
+                  onRequestApprove={() => {
+                    setPendingBatchConfirm({
+                      buckets: [bucket],
+                      itemCount: bucket.approvals.length,
+                      machineCount: 1,
+                    });
+                  }}
+                />
               ) : null}
             </div>
 
@@ -499,6 +531,95 @@ export function NeedsAttentionPanel({
           {...(onRollbackSkillOverride ? { onRollbackSkillOverride } : {})}
         />
       ))}
+      {pendingBatchConfirm !== null ? (
+        <AlertDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setPendingBatchConfirm(null);
+          }}
+        >
+          <AlertDialogPopup>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                <T>Approve all pending executable changes?</T>
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {gt`This will approve ${{ count: pendingBatchConfirm.itemCount }} pending executable change(s) across ${{ machines: pendingBatchConfirm.machineCount }} machine(s).`}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogClose render={<Button variant="outline" size="sm" />}>
+                <T>Cancel</T>
+              </AlertDialogClose>
+              <Button
+                size="sm"
+                disabled={batchBusy !== null}
+                onClick={() => {
+                  const target = pendingBatchConfirm.buckets;
+                  setPendingBatchConfirm(null);
+                  void handleBatchApprovals("approve", target);
+                }}
+              >
+                <T>Approve all</T>
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogPopup>
+        </AlertDialog>
+      ) : null}
+    </div>
+  );
+}
+
+function BatchApprovalButtons({
+  buckets,
+  batchBusy,
+  hasApproveOverride,
+  hasRejectOverride,
+  onReject,
+  onRequestApprove,
+}: {
+  readonly buckets: ReadonlyArray<EnvironmentAttentionBucket>;
+  readonly batchBusy: "approve" | "reject" | null;
+  readonly hasApproveOverride: boolean;
+  readonly hasRejectOverride: boolean;
+  readonly onReject: () => void;
+  readonly onRequestApprove: () => void;
+}) {
+  const firstBucket = buckets.find((b) => b.approvals.length > 0);
+  const firstItems = (firstBucket?.approvals ?? []).map((item) => ({
+    ns: item.ns,
+    key: item.key,
+    execHash: item.execHash,
+  }));
+  const canApproveBatch = useAtomValue(
+    profileSyncEnvironment.approveBatch.permissionAtom(firstBucket?.environmentId ?? null, {
+      items: firstItems,
+    }),
+  );
+  const canRejectBatch = useAtomValue(
+    profileSyncEnvironment.rejectBatch.permissionAtom(firstBucket?.environmentId ?? null, {
+      items: firstItems,
+    }),
+  );
+  return (
+    <div className="flex items-center gap-1.5">
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={batchBusy !== null || (!hasRejectOverride && !canRejectBatch)}
+        onClick={onReject}
+      >
+        {batchBusy === "reject" ? <Spinner size="sm" /> : <XIcon className="size-3" />}
+        <T>Reject all</T>
+      </Button>
+      <Button
+        size="xs"
+        disabled={batchBusy !== null || (!hasApproveOverride && !canApproveBatch)}
+        onClick={onRequestApprove}
+      >
+        {batchBusy === "approve" ? <Spinner size="sm" /> : <CheckCheckIcon className="size-3.5" />}
+        <T>Approve all</T>
+      </Button>
     </div>
   );
 }
@@ -549,7 +670,6 @@ function PendingApprovalCard({
   machineLabel,
   approval,
   peerCandidates,
-  defaultSelectPeers = false,
   onApproveOverride,
   onRejectOverride,
   onTrustSkillOriginOverride,
@@ -558,7 +678,6 @@ function PendingApprovalCard({
   readonly machineLabel: string;
   readonly approval: ProfileSyncPendingApproval;
   readonly peerCandidates: ReadonlyArray<PeerApprovalCandidate>;
-  readonly defaultSelectPeers?: boolean;
   readonly onApproveOverride?: NeedsAttentionPanelProps["onApproveOverride"];
   readonly onRejectOverride?: NeedsAttentionPanelProps["onRejectOverride"];
   readonly onTrustSkillOriginOverride?: NeedsAttentionPanelProps["onTrustSkillOriginOverride"];
@@ -582,17 +701,13 @@ function PendingApprovalCard({
     reportFailure: false,
   });
 
-  // Track deselected peers (when defaultSelectPeers is true) or explicitly selected peers (when false)
-  // so live peer changes never leave stale or duplicate target IDs.
+  // Peers start unchecked so exec-bearing changes are opted into explicitly per machine.
   const [peerOverrides, setPeerOverrides] = useState<ReadonlyMap<EnvironmentId, boolean>>(
     () => new Map(),
   );
   const selectedPeers = new Set(
     peerCandidates
-      .filter((peer) => {
-        const override = peerOverrides.get(peer.environmentId);
-        return override !== undefined ? override : defaultSelectPeers;
-      })
+      .filter((peer) => peerOverrides.get(peer.environmentId) === true)
       .map((peer) => peer.environmentId),
   );
   const [autoAcceptUpdates, setAutoAcceptUpdates] = useState(false);
@@ -880,7 +995,13 @@ function PendingApprovalCard({
           onClick={() => void handleReject()}
         >
           {busy === "reject" ? <Spinner size="sm" /> : <XIcon className="size-3.5" />}
-          <T>Reject</T>
+          {selectedPeers.size > 0 ? (
+            <T>
+              Reject on <Var>{selectedPeers.size + 1}</Var> machines
+            </T>
+          ) : (
+            <T>Reject</T>
+          )}
         </Button>
         <Button size="sm" disabled={approveDisabled} onClick={() => void handleApprove()}>
           {busy === "approve" ? <Spinner size="sm" /> : <CheckIcon className="size-3.5" />}
@@ -1329,6 +1450,17 @@ function AutoAcceptedSkillHistory({
     }
   };
 
+  const latestIdByTarget = new Map<string, string>();
+  for (const rec of records) {
+    const isSkill = rec.ns === "skill-rollback";
+    const target = isSkill
+      ? `skill/${rec.key}`
+      : `${rec.ns.slice(APPROVAL_ROLLBACK_NS_PREFIX.length)}/${rec.key}`;
+    if (!latestIdByTarget.has(target)) {
+      latestIdByTarget.set(target, rec.id);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3.5">
       <h4 className="text-xs font-medium text-muted-foreground">
@@ -1344,6 +1476,7 @@ function AutoAcceptedSkillHistory({
           const targetNs = isSkillRollback
             ? "skill"
             : record.ns.slice(APPROVAL_ROLLBACK_NS_PREFIX.length);
+          const isLatestForTarget = latestIdByTarget.get(`${targetNs}/${record.key}`) === record.id;
           return (
             <li
               key={record.id}
@@ -1373,33 +1506,62 @@ function AutoAcceptedSkillHistory({
                     >
                       <T>Revoke auto-accept</T>
                     </Button>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      disabled={busyId !== null || (!onRollbackSkillOverride && !canRollbackSkill)}
-                      onClick={() => void handleRollback(record.key, record.id)}
-                    >
-                      <RotateCcwIcon className="size-3" />
-                      <T>Roll back</T>
-                    </Button>
+                    {isLatestForTarget ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={
+                          busyId !== null || (!onRollbackSkillOverride && !canRollbackSkill)
+                        }
+                        onClick={() => void handleRollback(record.key, record.id)}
+                      >
+                        <RotateCcwIcon className="size-3" />
+                        <T>Roll back</T>
+                      </Button>
+                    ) : null}
                   </>
-                ) : (
-                  <Button
-                    size="xs"
-                    variant="outline"
+                ) : isLatestForTarget ? (
+                  <GenericRevertButton
+                    environmentId={environmentId}
+                    targetNs={targetNs}
+                    entryKey={record.key}
                     disabled={busyId !== null}
-                    onClick={() => void handleRevertGeneric(targetNs, record.key, record.id)}
-                  >
-                    <RotateCcwIcon className="size-3" />
-                    <T>Revert</T>
-                  </Button>
-                )}
+                    onRevert={() => void handleRevertGeneric(targetNs, record.key, record.id)}
+                  />
+                ) : null}
               </div>
             </li>
           );
         })}
       </ul>
     </div>
+  );
+}
+
+function GenericRevertButton({
+  environmentId,
+  targetNs,
+  entryKey,
+  disabled,
+  onRevert,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly targetNs: string;
+  readonly entryKey: string;
+  readonly disabled: boolean;
+  readonly onRevert: () => void;
+}) {
+  const canRevert = useAtomValue(
+    profileSyncEnvironment.revertEntry.permissionAtom(environmentId, {
+      ns: targetNs,
+      key: entryKey,
+    }),
+  );
+  return (
+    <Button size="xs" variant="outline" disabled={disabled || !canRevert} onClick={onRevert}>
+      <RotateCcwIcon className="size-3" />
+      <T>Revert</T>
+    </Button>
   );
 }
 

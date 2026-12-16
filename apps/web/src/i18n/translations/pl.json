@@ -4545,6 +4545,7 @@
     ["host"],
     ", innej maszyny. Dodaj go zamiast tego jako osobne środowisko."
   ],
+  "57e42a09e697fb79": "Cel kuponu sesji nie odpowiada wybranej maszynie.",
   "ccc8d63bfe9f3c9f": "Nie rozgłoszono żadnego osiągalnego adresu maszyny dla tego węzła.",
   "d3c89a8dcf1dcc44": "Nie udało się połączyć z tą maszyną pod żadnym z rozgłoszonych adresów.",
   "9e0bfb0117e752dd": "Adres URL środowiska jest nieprawidłowy.",
@@ -10034,6 +10035,7 @@
   "9c4a80be44de520e": "Nie udało się zapisać współdzielonych instrukcji",
   "c0fb996ab31881cf": "Przeniesiono sekcje do Wszystkie moje komputery, ale nie udało się przyciąć Ten komputer",
   "b0646578d11ae56f": "Przeniesiono wybrane sekcje do Wszystkie moje komputery",
+  "ac565f7755ebd323": "Nie można załadować lokalnych instrukcji innych maszyn.",
   "e30a131d629aa594": ["Wszystkie wiersze z ", ["machine"], " są już w Wszystkie moje maszyny"],
   "edba31a4282eb4fc": ["Przeniesiono ", ["count"], " wiersz(e) z ", ["machine"]],
   "7991d6b46a9aa575": [["size"], " / ", ["limit"]],
@@ -10085,6 +10087,8 @@
   "e463b7f35978c7c5": "Lokalne instrukcje innych maszyn",
   "99ae412dfa6973fe": "Kontekst tylko do odczytu",
   "8157842744376fb1": "Ładowanie instrukcji maszyn…",
+  "b9f73f2bdc27d752": "Załaduj lokalne instrukcje maszyny dla tego środowiska.",
+  "b4d66bc37d4ef86d": "Załaduj",
   "74730ca518c6ad81": "Żadne inne maszyny nie opublikowały jeszcze lokalnych instrukcji.",
   "7a44be86070f736c": "Na tej maszynie nie ustawiono lokalnych instrukcji.",
   "160021de94ea8b62": "Zmieniono w innym miejscu",
@@ -16536,6 +16540,13 @@
   "c907b6efd188f726": ["Odrzucono ", ["ok"], ", błędy: ", ["failed"]],
   "8e404d1f448fab07": ["Zatwierdzono ", ["count"], " oczekujących zmian"],
   "40945b86a31cd80c": ["Odrzucono ", ["count"], " oczekujących zmian"],
+  "04a9baf1812648c5": [
+    "Spowoduje to zatwierdzenie ",
+    ["count"],
+    " oczekujących zmian wykonywalnych na ",
+    ["machines"],
+    " maszynach."
+  ],
   "0d8575616776bfe0": ["Wymaga uwagi na ", ["machine"]],
   "a49ecbc88f576902": "Zatwierdzenie nie powiodło się",
   "c92065f33747a216": ["Nie udało się zatwierdzić na ", ["machines"], "."],
@@ -16598,8 +16609,9 @@
   "735542d8d73db394": "Wszystko jest aktualne",
   "0a9cb552b65d8cda": "Żadne zsynchronizowane elementy nie czekają na zatwierdzenie ani działanie lokalne na połączonych komputerach.",
   "a92923b576023ae3": "Oczekujące zatwierdzenia",
-  "a153730e91820e54": "Odrzuć wszystkie",
+  "b781363b076c6e04": "Zatwierdzić wszystkie oczekujące zmiany wykonywalne?",
   "423eb2ed73839df5": "Zatwierdź wszystkie",
+  "a153730e91820e54": "Odrzuć wszystkie",
   "6b1da89bf7daab6e": "Zaktualizuj",
   "2769ade1e5eccf30": "Nowy",
   "ec08cb4df58d9df2": "Ukryj podgląd",
@@ -16615,6 +16627,14 @@
     }
   ],
   "d6ba972c07d1dd73": "Włącz także na:",
+  "e223b73b9c252765": [
+    "Odrzuć na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " maszynach"
+  ],
   "b8cdfff5c128f754": "Odrzuć",
   "a10df7112f643dc8": [
     "Zatwierdź na komputerach (",
@@ -26004,6 +26024,8 @@
   "84fa83b8efce4497": ["Dziedziczone z ", ["environment"]],
   "c57cf74f4032f4ac": "Ustawione w środowisku",
   "ddc3377ea8cd893d": "Wbudowane domyślne",
+  "1b58cbc7a1fdc839": "Nie można zresetować preferencji do wspólnego profilu",
+  "5019f7ff88ec80d3": "Nie można zresetować nadpisania maszyny do wspólnego profilu",
   "ee3a7b625ec7399d": "To połączenie nie ma uprawnień do zmiany ustawień w głównym środowisku.",
   "68449937bfdab97c": "Połącz ponownie wybrane środowisko, aby zmienić to ustawienie.",
   "2e31de228d8d4aa6": "Ustawienie dla całego środowiska. Wybierz środowisko, aby je zmienić.",

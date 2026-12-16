@@ -68,4 +68,25 @@ describe("resolveEnvironmentThemeColors", () => {
     );
     expect(withoutVariant).toEqual(ONICODE_CODE_LIGHT_THEME_COLORS);
   });
+
+  it("converts desktop oklch, rgba, and 8-digit hex tokens into native-safe sRGB colors", () => {
+    const colors = resolveEnvironmentThemeColors(
+      {
+        appearance: "dark",
+        colors: {
+          canvas: "oklch(0 0 0)",
+          text: "oklch(1 0 0)",
+          accent: "oklch(0.6 0.2 260 / 0.5)",
+          border: "#11223380",
+          surface: "rgba(16, 32, 48, 0.75)",
+        },
+      },
+      "dark",
+    );
+    expect(colors.canvas).toBe("#000000");
+    expect(colors.text).toBe("#ffffff");
+    expect(colors.accent).toMatch(/^rgba\(\d+, \d+, \d+, 0\.5\)$/);
+    expect(colors.border).toBe("rgba(17, 34, 51, 0.502)");
+    expect(colors.surface).toBe("rgba(16, 32, 48, 0.75)");
+  });
 });

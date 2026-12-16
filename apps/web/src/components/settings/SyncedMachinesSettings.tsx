@@ -271,8 +271,11 @@ function SyncedMachinesBody({
   const canResetAllToShared = useAtomValue(
     profileSyncEnvironment.resetAllToShared.permissionAtom(environmentId),
   );
-  const canSetMemberExecTrust = useAtomValue(
-    profileSyncEnvironment.setMemberExecTrust.permissionAtom(environmentId),
+  const canGrantMemberExecTrust = useAtomValue(
+    profileSyncEnvironment.setMemberExecTrust.permissionAtom(environmentId, { enabled: true }),
+  );
+  const canRevokeMemberExecTrust = useAtomValue(
+    profileSyncEnvironment.setMemberExecTrust.permissionAtom(environmentId, { enabled: false }),
   );
 
   const reconcileCommand = useAtomCommand(profileSyncEnvironment.reconcile, {
@@ -1253,7 +1256,9 @@ function SyncedMachinesBody({
                     onRemove={() => setRemovingMember(member)}
                     execTrusted={trustedMemberIds.has(member.memberId)}
                     execTrustDisabled={
-                      !canSetMemberExecTrust ||
+                      !(trustedMemberIds.has(member.memberId)
+                        ? canRevokeMemberExecTrust
+                        : canGrantMemberExecTrust) ||
                       trustPolicyDeniedReason !== undefined ||
                       togglingTrustMemberIds.has(member.memberId)
                     }
@@ -1319,7 +1324,7 @@ function SyncedMachinesBody({
                     {fleetDrift.isFullyAligned ? (
                       <T>All aligned</T>
                     ) : (
-                      gt`${{ count: fleetDrift.divergedKeys.length + fleetDrift.membersWithOverrides.length }} differences`
+                      gt`${{ count: fleetDrift.divergedKeys.length + fleetDrift.membersWithOverrides.length + fleetDrift.providerReadiness.filter((row) => row.hasMismatch).length }} differences`
                     )}
                   </Badge>
                 }
@@ -1807,9 +1812,16 @@ const canPrepareJoinListAtom = environmentAtomList(
   (environmentId) => profileSyncEnvironment.prepareJoin.permissionAtom(environmentId),
 );
 
-const canCompleteJoinListAtom = environmentAtomList(
-  "synced-machines:can-complete-join",
-  (environmentId) => profileSyncEnvironment.completeJoin.permissionAtom(environmentId),
+const canCompleteJoinTrustListAtom = environmentAtomList(
+  "synced-machines:can-complete-join:trust",
+  (environmentId) =>
+    profileSyncEnvironment.completeJoin.permissionAtom(environmentId, { trustAdmitter: true }),
+);
+
+const canCompleteJoinNoTrustListAtom = environmentAtomList(
+  "synced-machines:can-complete-join:no-trust",
+  (environmentId) =>
+    profileSyncEnvironment.completeJoin.permissionAtom(environmentId, { trustAdmitter: false }),
 );
 
 function JoinProfileWizardDialog({
@@ -1865,7 +1877,11 @@ function JoinProfileWizardDialog({
   const activeJoinerIdsKey = environmentIdsKey(activeJoinerIds);
   const preparePermissions = useAtomValue(canPrepareJoinListAtom(activeJoinerIdsKey));
   const canAdmit = useAtomValue(profileSyncEnvironment.admit.permissionAtom(admitterId));
-  const completePermissions = useAtomValue(canCompleteJoinListAtom(activeJoinerIdsKey));
+  const completeTrustPermissions = useAtomValue(canCompleteJoinTrustListAtom(activeJoinerIdsKey));
+  const completeNoTrustPermissions = useAtomValue(
+    canCompleteJoinNoTrustListAtom(activeJoinerIdsKey),
+  );
+  const completePermissions = trustAdmitter ? completeTrustPermissions : completeNoTrustPermissions;
   const canPrepare = activeJoinerIds.length > 0 && preparePermissions.every(Boolean);
   const canComplete = activeJoinerIds.length > 0 && completePermissions.every(Boolean);
 
@@ -1884,6 +1900,7 @@ function JoinProfileWizardDialog({
       if (prepared._tag !== "Success") {
         setStep("idle");
         setError(formatEnvironmentQueryError(prepared.cause, messages));
+        if (joinedLabels.length > 0) onJoined?.(joinedLabels);
         return;
       }
 
@@ -1895,6 +1912,7 @@ function JoinProfileWizardDialog({
       if (admitted._tag !== "Success") {
         setStep("idle");
         setError(formatEnvironmentQueryError(admitted.cause, messages));
+        if (joinedLabels.length > 0) onJoined?.(joinedLabels);
         return;
       }
 
@@ -1906,6 +1924,7 @@ function JoinProfileWizardDialog({
       if (completed._tag !== "Success") {
         setStep("idle");
         setError(formatEnvironmentQueryError(completed.cause, messages));
+        if (joinedLabels.length > 0) onJoined?.(joinedLabels);
         return;
       }
       succeeded += 1;

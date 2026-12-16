@@ -3698,6 +3698,7 @@
     ["host"],
     ", einem anderen Rechner. Füge sie stattdessen als eigene Umgebung hinzu."
   ],
+  "57e42a09e697fb79": "Das Ziel des Sitzungsgutscheins stimmt nicht mit dem ausgewählten Gerät überein.",
   "ccc8d63bfe9f3c9f": "Für diesen Peer wurde keine erreichbare Maschinenadresse bekannt gegeben.",
   "d3c89a8dcf1dcc44": "Diese Maschine konnte unter keiner bekannten Adresse erreicht werden.",
   "9e0bfb0117e752dd": "Die URL der Umgebung ist ungültig.",
@@ -9109,6 +9110,7 @@
   "9c4a80be44de520e": "Geteilte Anweisungen konnten nicht gespeichert werden",
   "c0fb996ab31881cf": "Abschnitte nach „Alle meine Rechner“ verschoben, aber „Dieser Rechner“ konnte nicht gekürzt werden",
   "b0646578d11ae56f": "Ausgewählte Abschnitte nach „Alle meine Rechner“ verschoben",
+  "ac565f7755ebd323": "Lokale Anweisungen anderer Geräte konnten nicht geladen werden.",
   "e30a131d629aa594": [
     "Alle Zeilen aus ",
     ["machine"],
@@ -9164,6 +9166,8 @@
   "e463b7f35978c7c5": "Lokale Anweisungen anderer Maschinen",
   "99ae412dfa6973fe": "Schreibgeschützter Kontext",
   "8157842744376fb1": "Maschinenanweisungen werden geladen…",
+  "b9f73f2bdc27d752": "Lokale Geräteanweisungen für diese Umgebung laden.",
+  "b4d66bc37d4ef86d": "Laden",
   "74730ca518c6ad81": "Andere Maschinen haben noch keine lokalen Maschinenanweisungen veröffentlicht.",
   "7a44be86070f736c": "Auf dieser Maschine sind keine lokalen Anweisungen festgelegt.",
   "160021de94ea8b62": "An anderer Stelle geändert",
@@ -15271,6 +15275,13 @@
   "c907b6efd188f726": [["ok"], " abgelehnt, ", ["failed"], " fehlgeschlagen"],
   "8e404d1f448fab07": [["count"], " ausstehende Änderungen genehmigt"],
   "40945b86a31cd80c": [["count"], " ausstehende Änderungen abgelehnt"],
+  "04a9baf1812648c5": [
+    "Dadurch werden ",
+    ["count"],
+    " ausstehende ausführbare Änderung(en) auf ",
+    ["machines"],
+    " Gerät(en) genehmigt."
+  ],
   "0d8575616776bfe0": ["Erfordert Aufmerksamkeit auf ", ["machine"]],
   "a49ecbc88f576902": "Genehmigung fehlgeschlagen",
   "c92065f33747a216": ["Konnte auf ", ["machines"], " nicht genehmigt werden."],
@@ -15333,8 +15344,9 @@
   "735542d8d73db394": "Alles ist auf dem neuesten Stand",
   "0a9cb552b65d8cda": "Auf deinen verbundenen Rechnern warten keine synchronisierten Elemente auf Genehmigung oder lokale Aktionen.",
   "a92923b576023ae3": "Ausstehende Genehmigungen",
-  "a153730e91820e54": "Alle ablehnen",
+  "b781363b076c6e04": "Alle ausstehenden ausführbaren Änderungen genehmigen?",
   "423eb2ed73839df5": "Alle genehmigen",
+  "a153730e91820e54": "Alle ablehnen",
   "6b1da89bf7daab6e": "Aktualisieren",
   "2769ade1e5eccf30": "Neu",
   "ec08cb4df58d9df2": "Vorschau ausblenden",
@@ -15350,6 +15362,14 @@
     }
   ],
   "d6ba972c07d1dd73": "Auch aktivieren auf:",
+  "e223b73b9c252765": [
+    "Auf ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Geräten ablehnen"
+  ],
   "b8cdfff5c128f754": "Ablehnen",
   "a10df7112f643dc8": [
     "Auf ",
@@ -24259,6 +24279,8 @@
   "84fa83b8efce4497": ["Von ", ["environment"], " übernommen"],
   "c57cf74f4032f4ac": "In der Umgebung festgelegt",
   "ddc3377ea8cd893d": "Integrierter Standard",
+  "1b58cbc7a1fdc839": "Einstellung konnte nicht auf das gemeinsame Profil zurückgesetzt werden",
+  "5019f7ff88ec80d3": "Geräteüberschreibung konnte nicht auf das gemeinsame Profil zurückgesetzt werden",
   "ee3a7b625ec7399d": "Dieser Verbindung fehlt die Berechtigung, Einstellungen in der primären Umgebung zu ändern.",
   "68449937bfdab97c": "Verbinde die ausgewählte Umgebung erneut, um diese Einstellung zu ändern.",
   "2e31de228d8d4aa6": "Umgebungsweite Einstellung. Wähle eine Umgebung, um sie zu ändern.",

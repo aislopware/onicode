@@ -101,18 +101,23 @@ describe("instructions editor state", () => {
 });
 
 describe("diffNewInstructionLines", () => {
-  it("deduplicates existing lines and merges only genuinely new lines into shared text", () => {
-    const result = diffNewInstructionLines(
-      "Always use bun\n  Use strict TypeScript  \n\nPrefer pure functions\nAlways use bun",
-      "Use strict TypeScript\n",
-    );
-    expect(result.newLines).toEqual(["Always use bun", "Prefer pure functions"]);
+  it("deduplicates existing blocks while keeping fenced code blocks balanced", () => {
+    const peer = [
+      "Use strict TypeScript",
+      "",
+      "```ts\nconst x = 1;\n```",
+      "",
+      "```ts\nconst y = 2;\n```",
+    ].join("\n");
+    const shared = "Use strict TypeScript\n\n```ts\nconst x = 1;\n```\n";
+    const result = diffNewInstructionLines(peer, shared);
+    expect(result.newLines).toEqual(["```ts\nconst y = 2;\n```"]);
     expect(result.mergedSharedText).toBe(
-      "Use strict TypeScript\n\nAlways use bun\nPrefer pure functions\n",
+      "Use strict TypeScript\n\n```ts\nconst x = 1;\n```\n\n```ts\nconst y = 2;\n```\n",
     );
   });
 
-  it("returns unchanged shared text when peer has no new lines", () => {
+  it("returns unchanged shared text when peer has no new blocks", () => {
     const result = diffNewInstructionLines("Line A\n", "Line A\n");
     expect(result.newLines).toEqual([]);
     expect(result.mergedSharedText).toBe("Line A\n");
