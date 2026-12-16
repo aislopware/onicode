@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
+  CLIENT_VERSION_HEADER,
   EnvironmentAuthInvalidError,
   EnvironmentId,
   ProfileId,
@@ -17,7 +18,12 @@ import {
   issueRemoteWebSocketTicket,
   resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
+import {
+  RemoteEnvironmentAuthorization,
+  layer as layerRemoteEnvironmentAuthorization,
+} from "./service.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import { ClientAppVersion } from "../platform/capabilities.ts";
 import * as RpcHttp from "../rpc/http.ts";
 
 const isEnvironmentAuthInvalidError = Schema.is(EnvironmentAuthInvalidError);
@@ -237,5 +243,96 @@ describe("remote environment authorization", () => {
       expect(httpsFetch.calls).toHaveLength(1);
       expect(httpsFetch.calls[0]?.[1].redirect).toBe("error");
     }),
+  );
+
+  it.effect(
+    "omits x-oni-client-version on descriptor discovery and legacy pre-version-sync update tickets",
+    () => {
+      const fetch = recordedFetch(
+        Response.json({
+          environmentId: "env-legacy",
+          label: "Legacy Mac",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.40.0",
+          capabilities: { repositoryIdentity: true },
+        }),
+        Response.json({ ticket: "legacy-rpc-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+        Response.json({
+          environmentId: "env-current",
+          label: "Current Mac",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.40.5",
+          minClientVersion: "0.40.5",
+          capabilities: { repositoryIdentity: true },
+        }),
+        Response.json({ ticket: "update-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+        Response.json({
+          access_token: "legacy-token",
+          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+          token_type: "Bearer",
+          expires_in: 3600,
+          scope: "orchestration:read",
+        }),
+      );
+      return Effect.gen(function* () {
+        const auth = yield* RemoteEnvironmentAuthorization;
+        const legacy = yield* auth.authorizeBearer({
+          expectedEnvironmentId: EnvironmentId.make("env-legacy"),
+          httpBaseUrl: "https://legacy.example.com/",
+          wsBaseUrl: "wss://legacy.example.com/",
+          bearerToken: "legacy-bearer",
+          ticketUse: "update",
+        });
+        expect(legacy.updateOnly).toBe(false);
+
+        const current = yield* auth.authorizeBearer({
+          expectedEnvironmentId: EnvironmentId.make("env-current"),
+          httpBaseUrl: "https://current.example.com/",
+          wsBaseUrl: "wss://current.example.com/",
+          bearerToken: "current-bearer",
+          ticketUse: "update",
+        });
+        expect(current.updateOnly).toBe(true);
+
+        yield* bootstrapRemoteBearerSession({
+          httpBaseUrl: "https://legacy.example.com/",
+          credential: "pairing-code",
+          omitClientVersionHeader: true,
+        });
+
+        const headerValue = (index: number) =>
+          new Headers(fetch.calls[index]?.[1].headers).get(CLIENT_VERSION_HEADER);
+
+        expect(String(fetch.calls[0]?.[0])).toBe(
+          "https://legacy.example.com/.well-known/onicode/environment",
+        );
+        expect(headerValue(0)).toBeNull();
+        expect(String(fetch.calls[1]?.[0])).toBe(
+          "https://legacy.example.com/api/auth/websocket-ticket/rpc",
+        );
+        expect(headerValue(1)).toBeNull();
+
+        expect(String(fetch.calls[2]?.[0])).toBe(
+          "https://current.example.com/.well-known/onicode/environment",
+        );
+        expect(headerValue(2)).toBeNull();
+        expect(String(fetch.calls[3]?.[0])).toBe(
+          "https://current.example.com/api/auth/websocket-ticket/update",
+        );
+        expect(headerValue(3)).toBe("0.41.0");
+
+        expect(String(fetch.calls[4]?.[0])).toBe("https://legacy.example.com/oauth/token");
+        expect(headerValue(4)).toBeNull();
+        expectFetchCall(fetch.calls, 5, {
+          url: "https://legacy.example.com/oauth/token",
+          method: "POST",
+          body: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=pairing-code&subject_token_type=urn%3Aonicode%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&client_version=0.41.0",
+        });
+      }).pipe(
+        Effect.provide(layerRemoteEnvironmentAuthorization),
+        provideRemoteHttp(fetch.fetchFn),
+        Effect.provideService(ClientAppVersion, "0.41.0"),
+      );
+    },
   );
 });

@@ -137,16 +137,29 @@ export const makeEnvironmentHttpApiClient = (httpBaseUrl: string) =>
 
 type EnvironmentHttpApiGroup = keyof typeof EnvironmentHttpApi.groups;
 
+export interface EnvironmentHttpApiGroupClientOptions {
+  /**
+   * Omits `x-oni-client-version` when talking to pre-version-sync hosts (e.g. `0.40.0`) whose
+   * CORS `Access-Control-Allow-Headers` predate it, so discovery and remote self-update succeed.
+   */
+  readonly omitClientVersionHeader?: boolean;
+}
+
 const buildGroupClient = <Group extends EnvironmentHttpApiGroup>(
   httpClient: HttpClient.HttpClient,
   group: Group,
   baseUrl: string,
-  clientVersion: string,
+  clientVersion: string | null,
 ) =>
   HttpApiClient.group(EnvironmentHttpApi, {
-    httpClient: httpClient.pipe(
-      HttpClient.mapRequest(HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, clientVersion)),
-    ),
+    httpClient:
+      clientVersion === null
+        ? httpClient
+        : httpClient.pipe(
+            HttpClient.mapRequest(
+              HttpClientRequest.setHeader(CLIENT_VERSION_HEADER, clientVersion),
+            ),
+          ),
     group,
     baseUrl,
   });
@@ -158,11 +171,19 @@ const groupClients = new WeakMap<HttpClient.HttpClient, Map<string, unknown>>();
 const urlBuilders = new Map<string, HttpApiClient.UrlBuilder<typeof EnvironmentHttpApi>>();
 
 export const makeEnvironmentHttpApiGroupClient = Effect.fn("makeEnvironmentHttpApiGroupClient")(
-  function* <Group extends EnvironmentHttpApiGroup>(httpBaseUrl: string, group: Group) {
+  function* <Group extends EnvironmentHttpApiGroup>(
+    httpBaseUrl: string,
+    group: Group,
+    options?: EnvironmentHttpApiGroupClientOptions,
+  ) {
     const httpClient = yield* HttpClient.HttpClient;
-    const clientVersion = yield* ClientAppVersion;
+    // `metadata` (`/.well-known/onicode/environment`) is unversioned discovery and must stay a
+    // zero-preflight CORS simple request so older hosts without `x-oni-client-version` in
+    // `Access-Control-Allow-Headers` still answer.
+    const includeVersionHeader = group !== "metadata" && options?.omitClientVersionHeader !== true;
+    const clientVersion = includeVersionHeader ? yield* ClientAppVersion : null;
     const baseUrl = remoteApiBaseUrl(httpBaseUrl);
-    const key = `${group} ${baseUrl} ${clientVersion}`;
+    const key = `${group} ${baseUrl} ${clientVersion ?? "unversioned"}`;
     let clients = groupClients.get(httpClient);
     if (clients === undefined) {
       clients = new Map();

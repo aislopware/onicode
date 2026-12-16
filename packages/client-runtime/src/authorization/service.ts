@@ -118,14 +118,19 @@ const make = Effect.gen(function* () {
     const supportsUpdateTicket =
       input.ticketUse === "update" && descriptor.minClientVersion !== undefined;
     const requestedUse: "rpc" | "update" = supportsUpdateTicket ? "update" : "rpc";
-    const resolveSocket = (use: "rpc" | "update") =>
+    const omitLegacyVersionHeader = input.ticketUse === "update" && !supportsUpdateTicket;
+    const resolveSocket = (use: "rpc" | "update", omitClientVersionHeader: boolean) =>
       resolveRemoteWebSocketConnectionUrl({
         wsBaseUrl: input.wsBaseUrl,
         httpBaseUrl: input.httpBaseUrl,
         bearerToken: input.bearerToken,
         use,
+        ...(omitClientVersionHeader ? { omitClientVersionHeader: true } : {}),
       }).pipe(Effect.map((socketUrl) => ({ socketUrl, updateOnly: use === "update" })));
-    const { socketUrl, updateOnly } = yield* resolveSocket(requestedUse).pipe(
+    const { socketUrl, updateOnly } = yield* resolveSocket(
+      requestedUse,
+      omitLegacyVersionHeader,
+    ).pipe(
       Effect.catchIf(
         (error) =>
           requestedUse === "update" &&
@@ -135,7 +140,7 @@ const make = Effect.gen(function* () {
               (error.status === 400 || error.status === 404))),
         // Pre-version-sync servers predate `/api/auth/websocket-ticket/update`; fall back to an
         // `rpc` ticket solely to run the self-update bootstrap on those legacy hosts.
-        () => resolveSocket("rpc"),
+        () => resolveSocket("rpc", true),
       ),
       Effect.mapError(mapRemoteEnvironmentError),
       Effect.provideService(HttpClient.HttpClient, httpClient),

@@ -59,8 +59,13 @@ export const bootstrapRemoteBearerSession = Effect.fn(
   readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
   readonly clientMetadata?: AuthClientPresentationMetadata;
   readonly timeoutMs?: number;
+  readonly omitClientVersionHeader?: boolean;
 }) {
-  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const client = yield* makeEnvironmentHttpApiGroupClient(
+    input.httpBaseUrl,
+    "auth",
+    input.omitClientVersionHeader ? { omitClientVersionHeader: true } : undefined,
+  );
   const clientVersion = yield* ClientAppVersion;
   const tailnet = typeof input.credential !== "string";
   return yield* executeEnvironmentHttpRequest(
@@ -195,8 +200,13 @@ export const issueRemoteWebSocketTicket = Effect.fn(
   readonly bearerToken: string;
   readonly use: AuthWebSocketTicketUse;
   readonly timeoutMs?: number;
+  readonly omitClientVersionHeader?: boolean;
 }) {
-  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+  const client = yield* makeEnvironmentHttpApiGroupClient(
+    input.httpBaseUrl,
+    "auth",
+    input.omitClientVersionHeader ? { omitClientVersionHeader: true } : undefined,
+  );
   const headers = { authorization: `Bearer ${input.bearerToken}` };
   return yield* executeEnvironmentHttpRequest(
     environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(input.use)),
@@ -222,12 +232,14 @@ export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
   readonly bearerToken: string;
   readonly use?: "rpc" | "update";
   readonly timeoutMs?: number;
+  readonly omitClientVersionHeader?: boolean;
 }) {
   const issued = yield* issueRemoteWebSocketTicket({
     httpBaseUrl: input.httpBaseUrl,
     bearerToken: input.bearerToken,
     use: input.use ?? "rpc",
     ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+    ...(input.omitClientVersionHeader ? { omitClientVersionHeader: true } : {}),
   });
 
   const url = rpcSocketUrl(input.wsBaseUrl);

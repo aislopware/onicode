@@ -228,6 +228,7 @@ const preparePairingRegistration = Effect.fn(
     httpBaseUrl: target.httpBaseUrl,
     credential: target.credential,
     clientMetadata: presentation.metadata,
+    ...(descriptor.minClientVersion === undefined ? { omitClientVersionHeader: true } : {}),
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
 
   return new BearerConnectionRegistration({
