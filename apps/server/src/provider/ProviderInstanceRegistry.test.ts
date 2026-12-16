@@ -509,6 +509,10 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const claude = yield* registry.getInstance(claudeId);
       expect(codex).toBeDefined();
       expect(claude).toBeDefined();
+      expect(claude!.orchestrationAdapter.viewedIdlePolicy?.().timeoutMs).toBe(10 * 60 * 1000);
+      expect((yield* codex!.orchestrationAdapter.getCapabilities()).turns.supportsNativeGoals).toBe(
+        true,
+      );
 
       const [codexSnapshot, claudeSnapshot] = yield* Effect.all(
         [codex!.snapshot.refresh, claude!.snapshot.refresh],

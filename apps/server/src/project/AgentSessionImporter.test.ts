@@ -36,7 +36,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CheckpointRefCleanup from "../orchestration-v2/CheckpointRefCleanup.ts";
 import * as CheckpointService from "../orchestration-v2/CheckpointService.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";

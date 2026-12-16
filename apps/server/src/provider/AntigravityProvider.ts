@@ -1,3 +1,4 @@
+import { ANTIGRAVITY_BUILTIN_SKILL_SCOPE } from "./Drivers/AntigravitySkills.ts";
 import { resolveProviderProbeTimeoutMs } from "@onicode/provider-core/server/snapshotProbe";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
@@ -28,8 +29,10 @@ import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import type * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRuntime";
-import { parseSessionModeState } from "@onicode/provider-acp/server/runtimeModel";
-import { acpProviderOptionDescriptors } from "@onicode/provider-acp/server/sessionConfig";
+import {
+  acpProviderOptionDescriptors,
+  parseSessionModeState,
+} from "@onicode/provider-acp/server/sessionConfig";
 import {
   DeferringFailedCheck,
   makeManagedServerProvider,
@@ -49,8 +52,7 @@ import {
   withUsageAccess,
 } from "@onicode/provider-core/server/usageLimits";
 
-import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
-import { ANTIGRAVITY_BUILTIN_SKILL_SCOPE } from "./Drivers/AntigravitySkills.ts";
+import { antigravityThinkingConfig } from "./acp/AntigravityConfig.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;

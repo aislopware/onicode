@@ -26,12 +26,13 @@ import {
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { resolveMediaSource } from "../mediaSource.ts";
-import { createProjectFaviconCache } from "../projectFaviconCache.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import * as Story from "../../testkit/story/Story.ts";
+import { type HostRef, makeAtomRuntime } from "../../testkit/story/Runner.ts";
 import {
-  ASSET_URL_MAX_IN_FLIGHT,
   assetFileRevisionKey,
   assetUrlStateFromResult,
+  AssetUrlMinter,
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   makeRevisionedAssetUrlFamily,
@@ -39,48 +40,83 @@ import {
   retainShownAssetUrl,
 } from "./assets.ts";
 
-describe("project favicon URL state", () => {
-  it("is undefined while the icon is pending and null once the server says it is missing", async () => {
-    const registry = AtomRegistry.make();
-    const result = Atom.make<AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>>(
-      AsyncResult.initial(true),
+describe("project favicon URLs", () => {
+  it.effect("mints one URL per environment, folder and icon path, shared by its readers", () => {
+    const remote = Story.Host.define("remote", {
+      label: "Remote",
+      httpBaseUrl: "https://remote.example.test",
+    });
+    const other = Story.Host.define("other", {
+      label: "Other",
+      httpBaseUrl: "https://other.example.test",
+    });
+    const mints: Array<string> = [];
+    const serveAssets = (box: HostRef) =>
+      Story.do(`serve assetsCreateUrl on ${box.environmentId}`, (state) =>
+        Effect.sync(() => {
+          state.host(box).setRpcHandler(WS_METHODS.assetsCreateUrl, ({ socket, request }) =>
+            Effect.sync(() => {
+              const payload = request.payload as { readonly resource: AssetResource };
+              const name =
+                payload.resource._tag === "project-favicon"
+                  ? `${box.environmentId}-${payload.resource.cwd.replaceAll("/", "")}/${payload.resource.path ?? "icon"}`
+                  : "other/icon";
+              mints.push(name);
+              socket.sendExitSuccess(request.id, {
+                relativeUrl: `/api/assets/${name}`,
+                expiresAt: 4e12,
+              });
+            }),
+          );
+        }),
+      );
+
+    return Story.make({ name: "project-favicon-urls", hosts: [remote, other] })(
+      serveAssets(remote),
+      serveAssets(other),
+      Story.Client.registerBearer(remote),
+      Story.Client.registerBearer(other),
+      Story.Client.awaitConnected(remote),
+      Story.Client.awaitConnected(other),
+      Story.do("deduplicate favicon mints per environment, folder, and path", (state) =>
+        Effect.gen(function* () {
+          const atomRuntime = yield* makeAtomRuntime(state);
+          const favicon = createProjectFaviconUrlAtomFamily({ runtime: atomRuntime });
+          const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+            Effect.sync(() => value.dispose()),
+          );
+          const target = { environmentId: remote.environmentId, cwd: "/workspace" };
+          const read = (value: Parameters<typeof favicon>[0]) =>
+            Stream.runHead(
+              AtomRegistry.toStream(registry, favicon(value)).pipe(
+                Stream.filter((url) => url !== null),
+              ),
+            );
+
+          expect(
+            yield* Effect.all([
+              read(target),
+              read({ ...target, faviconPath: null }),
+              read({ ...target, environmentId: other.environmentId }),
+              read({ ...target, cwd: "/other" }),
+              read({ ...target, faviconPath: "brand.svg" }),
+            ]),
+          ).toEqual([
+            Option.some("https://remote.example.test/api/assets/remote-workspace/icon"),
+            Option.some("https://remote.example.test/api/assets/remote-workspace/icon"),
+            Option.some("https://other.example.test/api/assets/other-workspace/icon"),
+            Option.some("https://remote.example.test/api/assets/remote-other/icon"),
+            Option.some("https://remote.example.test/api/assets/remote-workspace/brand.svg"),
+          ]);
+          expect(mints.toSorted()).toEqual([
+            "other-workspace/icon",
+            "remote-other/icon",
+            "remote-workspace/brand.svg",
+            "remote-workspace/icon",
+          ]);
+        }),
+      ),
     );
-    const image = "data:image/png;base64,aWNvbg==";
-    let finishLoad!: (dataUrl: string) => void;
-    const loaded = new Promise<string>((resolve) => {
-      finishLoad = resolve;
-    });
-    const favicon = createProjectFaviconUrlAtomFamily({
-      imageCache: createProjectFaviconCache({
-        storage: { list: async () => [], put: async () => {}, remove: async () => {} },
-        load: () => loaded,
-      }),
-      createUrl: () => result,
-      preparedConnection: () => Atom.make(Option.some({ httpBaseUrl: "https://remote.test" })),
-    });
-    const atom = favicon({ environmentId: EnvironmentId.make("remote"), cwd: "/workspace" });
-    let shown!: () => void;
-    const imageShown = new Promise<void>((resolve) => {
-      shown = resolve;
-    });
-    const stop = registry.subscribe(atom, (url) => {
-      if (url === image) shown();
-    });
-    try {
-      expect(registry.get(atom)).toBeUndefined();
-      const answer = (relativeUrl: string) =>
-        registry.set(result, AsyncResult.success({ expiresAt: 4_000_000_000_000, relativeUrl }));
-      answer("/api/assets/token/project-favicon-missing");
-      expect(registry.get(atom)).toBeNull();
-      answer("/api/assets/token/icon.png");
-      expect(registry.get(atom)).toBeUndefined();
-      finishLoad(image);
-      await imageShown;
-      expect(registry.get(atom)).toBe(image);
-    } finally {
-      stop();
-      registry.dispose();
-    }
   });
 });
 
@@ -176,7 +212,13 @@ const makeAssetUrlHarness = Effect.fn("TestAssetUrl.makeHarness")(function* (
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
   const atoms = createAssetEnvironmentAtoms(
-    Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry)),
+    Atom.runtime(
+      AssetUrlMinter.layer.pipe(
+        Layer.provideMerge(
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+        ),
+      ),
+    ),
   );
   return {
     started,
@@ -256,36 +298,37 @@ describe("asset URL requests", () => {
   it.effect("keeps a thread of images from flooding one environment with requests", () =>
     Effect.gen(function* () {
       const harness = yield* makeAssetUrlHarness([remote]);
-      const total = ASSET_URL_MAX_IN_FLIGHT * 3;
+      const total = AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT * 3;
       harness.mountImages(remote, total);
 
-      for (let call = 0; call < ASSET_URL_MAX_IN_FLIGHT; call += 1) {
+      for (let call = 0; call < AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT; call += 1) {
         yield* Queue.take(harness.started);
       }
-      expect(harness.inFlight(remote)).toBe(ASSET_URL_MAX_IN_FLIGHT);
+      expect(harness.inFlight(remote)).toBe(AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT);
 
       // Each answer admits the next waiting request.
       for (let call = 0; call < total; call += 1) {
         yield* harness.release(remote);
-        if (call < total - ASSET_URL_MAX_IN_FLIGHT) yield* Queue.take(harness.started);
+        if (call < total - AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT)
+          yield* Queue.take(harness.started);
       }
-      expect(harness.maxInFlight(remote)).toBe(ASSET_URL_MAX_IN_FLIGHT);
+      expect(harness.maxInFlight(remote)).toBe(AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT);
     }),
   );
 
   it.effect("frees the limit when the session behind the requests is replaced", () =>
     Effect.gen(function* () {
       const harness = yield* makeAssetUrlHarness([remote]);
-      harness.mountImages(remote, ASSET_URL_MAX_IN_FLIGHT * 2);
-      for (let call = 0; call < ASSET_URL_MAX_IN_FLIGHT; call += 1) {
+      harness.mountImages(remote, AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT * 2);
+      for (let call = 0; call < AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT; call += 1) {
         yield* Queue.take(harness.started);
       }
 
       yield* harness.replaceSession(remote);
-      for (let call = 0; call < ASSET_URL_MAX_IN_FLIGHT; call += 1) {
+      for (let call = 0; call < AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT; call += 1) {
         yield* Queue.take(harness.started);
       }
-      expect(harness.maxInFlight(remote)).toBe(ASSET_URL_MAX_IN_FLIGHT);
+      expect(harness.maxInFlight(remote)).toBe(AssetUrlMinter.ASSET_URL_MAX_IN_FLIGHT);
     }),
   );
 });
@@ -358,7 +401,13 @@ describe("desktop-local media fallback", () => {
     const registry = AtomRegistry.make();
     yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
     const atoms = createAssetEnvironmentAtoms(
-      Atom.runtime(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry)),
+      Atom.runtime(
+        AssetUrlMinter.layer.pipe(
+          Layer.provideMerge(
+            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+          ),
+        ),
+      ),
       Atom.make({ environmentId: local, httpBaseUrl: "https://media-local.test" }),
     );
     const load = (source: string) => {

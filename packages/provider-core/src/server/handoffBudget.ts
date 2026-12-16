@@ -544,12 +544,15 @@ export function selectHistory(input: {
       message.kind === "dynamic_tool" ||
       message.kind === "subagent");
 
+  // A usage-limit resume is still history, but it carries no new user instruction.
+  const isInstruction = (message: OrchestrationV2HistoricalMessage) =>
+    message.kind === "user_message" && !message.usageLimitResume;
   // Always prioritize the latest turn, latest compaction summary, latest todo list, and first prompt.
-  tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
+  tryAdd(messages.findLastIndex(isInstruction));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findLastIndex((message) => message.kind === "compaction"));
   tryAdd(messages.findLastIndex((message) => message.kind === "todo_list"));
-  tryAdd(messages.findIndex((message) => message.kind === "user_message"));
+  tryAdd(messages.findIndex(isInstruction));
   tryAdd(messages.findLastIndex((message) => !isTurn(message)));
   tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
   // Guarantee recent/non-terminal side-effect ledger entries (up to 25) before conversation fills,

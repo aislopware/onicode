@@ -53,7 +53,7 @@ import { shouldExcludeChildProcessEnvKey } from "@onicode/shared/childProcessEnv
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { SpawnExecutableResolution, mergePathEntries } from "@onicode/shared/shell";
 
-import { acpRegistryManagedBinaryDirectories } from "@onicode/provider-acp-registry/server";
+import { acpRegistryManagedBinaryDirectories } from "@onicode/provider-acp-registry/server/AcpRegistrySupport";
 import { getTerminalLabel } from "@onicode/shared/terminalLabels";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";

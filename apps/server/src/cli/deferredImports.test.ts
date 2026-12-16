@@ -59,8 +59,7 @@ const [
   FileSystem,
   Layer,
   FetchHttpClient,
-  { Command },
-  { cli },
+  { runCliWith },
   SqlitePersistence,
 ] = await Promise.all([
   import("@effect/platform-node/NodeCrypto"),
@@ -73,7 +72,6 @@ const [
   import("effect/FileSystem"),
   import("effect/Layer"),
   import("effect/http/FetchHttpClient"),
-  import("effect/cli"),
   import("./src/binCli.ts"),
   import("./src/persistence/Sqlite.ts"),
 ]);
@@ -96,7 +94,7 @@ const runCli = (args, customFetch) => {
         FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, customFetch))),
       )
     : layer;
-  return Command.runWith(cli, { version: "0.0.0" })(args).pipe(
+  return runCliWith(args, { version: "0.0.0" }).pipe(
     Effect.provideService(SqlitePersistence.SqliteClientLayer, inlineSqlite),
     Effect.provide(cliLayer),
   );

@@ -8,9 +8,9 @@ import type {
 } from "@onicode/contracts";
 import * as Effect from "effect/Effect";
 
-import { cancelledBeforeStart, neverStarted } from "./RestartBackgroundNote.ts";
+import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 
-/** A fresh run that never reached a provider discarded nothing, also once a rollback rewound it. */
+/** A fresh run that reached a provider and was not rolled back. */
 export function startedFreshRun(
   run: Pick<
     OrchestrationV2Run,
@@ -20,8 +20,8 @@ export function startedFreshRun(
   return (
     run.freshContext === true &&
     run.status !== "queued" &&
-    !cancelledBeforeStart(run) &&
-    !(run.status === "rolled_back" && neverStarted(run))
+    run.status !== "rolled_back" &&
+    !cancelledBeforeStart(run)
   );
 }
 
@@ -78,7 +78,7 @@ export function scheduledFreshRunOrdinals(
   return ordinals;
 }
 
-/** Ordinal of the latest started fresh-context run. Runs before it never reach a provider again. */
+/** Ordinal of the latest started, not rolled back, fresh-context run. Runs before it never reach a provider again. */
 export function contextBoundaryOrdinal(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
   promptIndex?: PromptTurnItemIndex,

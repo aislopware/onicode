@@ -5,7 +5,6 @@ import {
   releaseAssetUrl,
   updateFeedFileName,
 } from "@onicode/shared/cliRelease";
-import { fromYaml } from "@onicode/shared/schemaYaml";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -97,6 +96,7 @@ export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(funct
       orElse: () => Effect.fail(unreadable),
     }),
   );
+  const { fromYaml } = yield* Effect.promise(() => import("@onicode/shared/schemaYaml"));
   const { version } = yield* Schema.decodeEffect(
     fromYaml(Schema.Struct({ version: Schema.String })),
   )(body).pipe(Effect.mapError(() => unreadable));

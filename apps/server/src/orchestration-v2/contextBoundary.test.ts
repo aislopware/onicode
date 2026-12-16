@@ -1,5 +1,13 @@
-import type { OrchestrationV2ThreadProjection } from "@onicode/contracts";
-import { assert, it } from "vite-plus/test";
+import {
+  MessageId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+} from "@onicode/contracts";
+import * as DateTime from "effect/DateTime";
+import { assert, describe, it } from "vite-plus/test";
 
 import {
   contextBoundaryOrdinal,
@@ -67,7 +75,7 @@ it("reads turn items once however many fresh-session scheduled runs a thread has
   assert.equal(itemReads, 0);
 });
 
-it("ignores fresh runs that never reached a provider, also after a rollback rewound them", () => {
+it("ignores fresh runs that never reached a provider or were rolled back", () => {
   const run = (ordinal: number, status: string, startedAt: string | null) => ({
     ordinal,
     status,
@@ -80,7 +88,8 @@ it("ignores fresh runs that never reached a provider, also after a rollback rewo
 
   assert.equal(boundary([run(2, "cancelled", null)]), 0);
   assert.equal(boundary([run(2, "rolled_back", null)]), 0);
-  assert.equal(boundary([run(2, "rolled_back", "2026-11-19T00:00:00.000Z")]), 2);
+  assert.equal(boundary([run(2, "rolled_back", "2026-11-19T00:00:00.000Z")]), 0);
+  assert.equal(boundary([run(2, "completed", "2026-11-19T00:00:00.000Z")]), 2);
 });
 
 it("keeps a scheduled fresh session's conversation to its own runs, its wakes included", () => {
@@ -135,4 +144,45 @@ it("keeps a scheduled fresh session's conversation to its own runs, its wakes in
     withScheduledRuns: true,
   });
   assert.deepEqual([...sideChatView.runIds].toSorted(), ["run-1", "run-2", "run-3", "run-4"]);
+});
+
+const now = DateTime.makeUnsafe("2026-12-16T00:00:00.000Z");
+const instanceId = ProviderInstanceId.make("claude");
+
+function makeRun(
+  ordinal: number,
+  status: OrchestrationV2Run["status"],
+  freshContext?: boolean,
+): OrchestrationV2Run {
+  return {
+    id: RunId.make(`run-${ordinal}`),
+    threadId: ThreadId.make("thread-1"),
+    ordinal,
+    providerInstanceId: instanceId,
+    modelSelection: { instanceId, model: "claude-haiku-5-5" },
+    providerThreadId: null,
+    userMessageId: MessageId.make(`message-${ordinal}`),
+    rootNodeId: null,
+    activeAttemptId: null,
+    status,
+    requestedAt: now,
+    startedAt: now,
+    completedAt: now,
+    checkpointId: null,
+    contextHandoffId: null,
+    ...(freshContext === undefined ? {} : { freshContext }),
+  };
+}
+
+describe("contextBoundaryOrdinal", () => {
+  it("ignores a /clear run that Edit from here rolled back", () => {
+    const projection = {
+      runs: [makeRun(1, "rolled_back"), makeRun(2, "rolled_back", true), makeRun(3, "running")],
+      turnItems: [],
+      providerThreads: [],
+    };
+
+    assert.strictEqual(contextBoundaryOrdinal(projection), 0);
+    assert.strictEqual(conversationRuns(projection, projection.runs[2]).boundary, 0);
+  });
 });

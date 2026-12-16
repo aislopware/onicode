@@ -166,6 +166,7 @@ export const cleanupFixture = (
     let outboxStatus: string | null = null;
     let scheduledThreadIds: string[] = [];
     let branchPullRequests: Record<string, GitManager.GitBranchPullRequest> = {};
+    let duringPullRequestLookup: (cwd: string) => Effect.Effect<unknown> = () => Effect.void;
     let fullStatusCalls = 0;
     let statusCommands = 0;
     let pullRequestLookups = 0;
@@ -346,11 +347,18 @@ export const cleanupFixture = (
       ),
       Effect.provideService(GitManager.GitManager, {
         invalidateStatus: () => Effect.void,
-        branchPullRequest: (input: { branch: string }) =>
-          Effect.sync(() => {
-            pullRequestLookups++;
-            return branchPullRequests[input.branch] ?? null;
-          }),
+        branchPullRequest: (input: { cwd: string; branch: string }) =>
+          Effect.andThen(
+            duringPullRequestLookup(input.cwd),
+            Effect.sync(() => {
+              pullRequestLookups++;
+              return (
+                branchPullRequests[`${input.cwd}#${input.branch}`] ??
+                branchPullRequests[input.branch] ??
+                null
+              );
+            }),
+          ),
         commitPullRequest: (input: { commit: string }) =>
           Effect.sync(() => {
             pullRequestLookups++;
@@ -433,6 +441,9 @@ export const cleanupFixture = (
       },
       setThreads: (next: typeof threads) => {
         threads = next;
+      },
+      setDuringPullRequestLookup: (next: typeof duringPullRequestLookup) => {
+        duringPullRequestLookup = next;
       },
       setBranchPullRequests: (next: typeof branchPullRequests) => {
         branchPullRequests = next;

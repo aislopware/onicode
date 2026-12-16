@@ -1,15 +1,15 @@
 import {
   AcpRegistryDriver,
   type AcpRegistryDriverEnv,
-} from "@onicode/provider-acp-registry/server";
+} from "@onicode/provider-acp-registry/server/driver";
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
 import { CursorDriver, type CursorDriverEnv } from "@onicode/provider-cursor/server";
 import { FxDriver, type FxDriverEnv } from "@onicode/provider-fx/server";
-import { OpenCodeDriver, type OpenCodeDriverEnv } from "@onicode/provider-opencode/server";
-import { MuseDriver, type MuseDriverEnv } from "@onicode/provider-muse/server";
-import { PiDriver, type PiDriverEnv } from "@onicode/provider-pi/server";
+import { OpenCodeDriver, type OpenCodeDriverEnv } from "@onicode/provider-opencode/server/driver";
+import { MuseDriver, type MuseDriverEnv } from "@onicode/provider-muse/server/driver";
+import { PiDriver, type PiDriverEnv } from "@onicode/provider-pi/server/driver";
 import type {
   AnyProviderDriver,
   ProviderUsageReaderEnv,

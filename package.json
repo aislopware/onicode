@@ -15,6 +15,7 @@
     "icons:export": "node scripts/export-brand-icons.ts",
     "icons:check": "node scripts/export-brand-icons.ts --check",
     "docs:check": "node scripts/docs-check.ts",
+    "html-render:generate": "node scripts/generate-html-render.ts",
     "model-manifest:check": "node scripts/check-model-manifest.ts",
     "i18n:check": "node scripts/i18n-check.ts",
     "licenses:sync": "node scripts/sync-third-party-license-notices.ts",
@@ -71,6 +72,7 @@
     "@sentry/cli": "3.8.4",
     "@shadcn/lint": "0.2.5",
     "@types/node": "catalog:",
+    "esbuild": "0.28.2",
     "knip": "6.56.2",
     "vite-plus": "catalog:"
   },

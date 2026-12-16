@@ -1,10 +1,11 @@
 import { HTML_RENDER_DEFAULT_FONTS, htmlRenderTheme } from "@onicode/shared/htmlRender";
-import { useAtomMount } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@onicode/contracts";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId, ScopedThreadRef } from "@onicode/contracts";
+import { Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 
 import { appearanceFontStack } from "../appearanceFonts";
-import { useServerConfig } from "../state/entities";
+import { environmentPresentations } from "../state/presentation";
 import { previewEnvironment } from "../state/preview";
 import {
   getStandardThemeColors,
@@ -53,8 +54,14 @@ export function useHtmlRenderTheme() {
   );
 }
 
+const htmlPreviewThemeEnabledAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => get(environmentPresentations.serverConfigsAtom).has(environmentId)).pipe(
+    Atom.withLabel(`html-preview-theme:enabled:${environmentId}`),
+  ),
+);
+
 export function useThreadHtmlPreviewTheme(threadRef: ScopedThreadRef) {
   const theme = useHtmlRenderTheme();
-  const supported = useServerConfig(threadRef.environmentId, (config) => config != null);
-  useAtomMount(previewEnvironment.htmlPreviewTheme(supported ? threadRef : null, theme));
+  const enabled = useAtomValue(htmlPreviewThemeEnabledAtom(threadRef.environmentId));
+  useAtomMount(previewEnvironment.htmlPreviewTheme(enabled ? threadRef : null, theme));
 }

@@ -1,3 +1,4 @@
+import * as ClientState from "@onicode/client-runtime/state/client-state";
 import { Connection, type ConnectionTarget } from "@onicode/client-runtime/connection";
 import { ClientCapabilities, ClientDiagnostics } from "@onicode/client-runtime/platform";
 import type { ServerConfigSubscriptionOptions } from "@onicode/client-runtime/state/server";
@@ -47,7 +48,10 @@ const layerSnapshotLoader = Layer.mergeAll(
   Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
 );
 
+const layerClientState = ClientState.layer();
+
 type ConnectionLayerSource =
+  | typeof layerClientState
   | typeof Connection.layer
   | typeof layerSnapshotLoader
   | typeof Runtime.layer
@@ -56,7 +60,8 @@ type ConnectionLayerSource =
   | typeof layerDiagnostics
   | typeof BackgroundActivityReporter.layer;
 
-const layerProvidedClientConnection = layerSnapshotLoader.pipe(
+const layerProvidedClientConnection = layerClientState.pipe(
+  Layer.provideMerge(layerSnapshotLoader),
   Layer.provideMerge(
     Connection.layerWithOptions({
       ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,

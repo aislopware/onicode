@@ -8957,8 +8957,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ${sql.join(" UNION ALL ", false)(sections)}
             ORDER BY section, position
           `;
-          const readRows = (section: keyof typeof queries) =>
-            rows.filter((row) => row.section === section);
+          const bySection = Map.groupBy(rows, (row) => row.section);
+          const readRows = (section: keyof typeof queries) => bySection.get(section) ?? [];
           const [
             runs,
             attempts,
@@ -9700,8 +9700,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE run.thread_id = ${threadId} AND run.status = 'rolled_back'
               AND attempt.thread_id = ${threadId}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoints
-            WHERE thread_id = ${threadId} AND status = 'ready'
-              AND ((scope_id = ${scope.id} AND app_run_ordinal > ${targetOrdinal})
+            WHERE thread_id = ${threadId} AND status <> 'stale'
+              -- Baselines carry no app run ordinal; theirs is the run's ordinal.
+              AND ((scope_id = ${scope.id}
+                  AND COALESCE(app_run_ordinal, ordinal_within_scope) > ${targetOrdinal})
                 -- Repository checkpoints carry no app run ordinal; theirs is the run's ordinal.
                 OR (ordinal_within_scope > ${targetOrdinal} AND scope_id IN (
                   SELECT scope_id FROM orchestration_v2_projection_checkpoint_scopes

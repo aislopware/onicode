@@ -310,13 +310,10 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
       splitMarkdownLinkSearchAndHash(withoutPosition).path,
     );
     if (/[&',!#%?]/.test(decodedPath)) return null;
-    const firstSegment = withoutPosition.split("/")[0] ?? withoutPosition;
+    const firstSegment = withoutPosition.split("/", 1)[0] ?? withoutPosition;
     if (looksLikeHostname(firstSegment, hasPosition)) return null;
-    const basename =
-      withoutPosition
-        .replace(/[/\\]+$/, "")
-        .split(/[\\/]/)
-        .at(-1) ?? "";
+    const path = stripTrailingPathSeparators(withoutPosition);
+    const basename = path.slice(nameStart(path, true));
     if (VERSION_SUFFIX_PATTERN.test(basename)) return null;
     if (!FILE_EXTENSION_PATTERN.test(basename)) {
       if (!hasPosition) return EXTENSIONLESS_FILE_NAMES.has(basename) ? candidate : null;
@@ -331,6 +328,14 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
     }
   }
   return candidate;
+}
+
+function stripTrailingPathSeparators(value: string): string {
+  let end = value.length;
+  while (end > 0 && (value[end - 1] === "/" || value[end - 1] === "\\")) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
 }
 
 export function safeDecodeURIComponent(value: string): string {

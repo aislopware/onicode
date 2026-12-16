@@ -210,6 +210,17 @@ export interface RpcSessionOptions {
   readonly onInitialConfig?: () => void;
 }
 
+export type ServerConfigSubscriptionDefaults = Omit<
+  RpcSessionOptions,
+  "pingInterval" | "onInitialConfig"
+>;
+
+/** Config subscription options the connection's sessions were opened with. */
+export const ServerConfigSubscription = Context.Reference<ServerConfigSubscriptionDefaults>(
+  "@onicode/client-runtime/rpc/session/ServerConfigSubscription",
+  { defaultValue: () => ({}) },
+);
+
 export class RpcSessionFactory extends Context.Service<
   RpcSessionFactory,
   {

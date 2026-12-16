@@ -45,8 +45,8 @@ import {
   CLAUDE_ATTACHMENT_MAX_BYTES,
   claudeImageBlockBytes,
   claudeImageMediaType,
-  readClaudeLaunchArgSettings,
 } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";

@@ -23,16 +23,15 @@ import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import * as LaunchedChild from "../process/launchedChild.ts";
 import * as SpawnWorker from "../process/SpawnWorker.ts";
 import { resolveSpawnCommand } from "@onicode/shared/shell";
-import {
-  query as claudeQuery,
-  type FastModeDisabledReason,
-  type ModelInfo as ClaudeModelInfo,
-  type Options as ClaudeQueryOptions,
-  type SlashCommand as ClaudeSlashCommand,
-  type SDKControlGetUsageResponse,
-  type SDKUserMessage,
-  type SettingSource,
-  type SpawnOptions as ClaudeSpawnOptions,
+import type {
+  FastModeDisabledReason,
+  ModelInfo as ClaudeModelInfo,
+  Options as ClaudeQueryOptions,
+  SlashCommand as ClaudeSlashCommand,
+  SDKControlGetUsageResponse,
+  SDKUserMessage,
+  SettingSource,
+  SpawnOptions as ClaudeSpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
 
 import {
@@ -63,7 +62,7 @@ import {
   CLAUDE_RUN_CODE_MIN_VERSION,
   claudeCliTooOld,
 } from "../orchestration-v2/Adapters/ClaudeCodeMode.ts";
-import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
+import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import type { ProviderWorkspaceSnapshot } from "@onicode/provider-core/server/driver";
 import { makeUnavailableUsageLimits } from "@onicode/provider-core/server/usageLimits";
 import {
@@ -635,6 +634,11 @@ const probeClaudeCapabilities = (
         : platform === "linux"
           ? LaunchedChild.makeLaunch(yield* ChildProcessSpawner.ChildProcessSpawner)
           : undefined;
+    // Load before calling the SDK: a timeout here interrupts the probe before any CLI spawns.
+    const { query: claudeQuery } = yield* Effect.tryPromise({
+      try: () => import("@anthropic-ai/claude-agent-sdk"),
+      catch: (cause) => new ClaudeCapabilitiesProbeSdkError({ operation: "initialize", cause }),
+    });
     return yield* Effect.tryPromise({
       try: async () => {
         const q = claudeQuery({

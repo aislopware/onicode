@@ -101,10 +101,9 @@ export function hasWebhookWildcard(expression: string): boolean {
 }
 
 /**
- * Walks `segments` from `root`. A segment ending in `[]` names an array and
- * the rest of the path applies to each element, so `labels[].name` resolves
- * to the list of every label's name. Elements without the rest of the path
- * are dropped; a wildcard on a non-array resolves to undefined.
+ * Walks `segments`; a `[]` segment maps the rest of the path over an array,
+ * dropping elements that lack it. Bare `[]` on an array fans out that array, on
+ * an object it names the `""` key. A wildcard on a non-array resolves to undefined.
  */
 function lookup(root: unknown, segments: ReadonlyArray<string>): unknown {
   let current = root;
@@ -113,8 +112,10 @@ function lookup(root: unknown, segments: ReadonlyArray<string>): unknown {
       return undefined;
     const wildcard = WILDCARD.exec(segment);
     const key = wildcard ? wildcard[1]! : segment;
-    if (!Object.hasOwn(current, key)) return undefined;
-    current = (current as Record<string, unknown>)[key];
+    if (!(wildcard && key === "" && Array.isArray(current))) {
+      if (!Object.hasOwn(current, key)) return undefined;
+      current = (current as Record<string, unknown>)[key];
+    }
     if (!wildcard) continue;
     if (!Array.isArray(current)) return undefined;
     const rest = segments.slice(index + 1);

@@ -16,6 +16,7 @@ export function ModelPickerProviderTabs(props: {
   onValueChange: (tab: ModelPickerTab) => void;
   items: ReadonlyArray<ModelPickerRailItem>;
   badgedInstanceIds: ReadonlySet<ProviderInstanceId>;
+  badgeTextByInstanceId: ReadonlyMap<ProviderInstanceId, string>;
   isLockedOut: (entry: ProviderInstanceEntry) => boolean;
   /** Pins an Add provider action under the scrolling provider list. */
   onAddProvider?: () => void;
@@ -67,6 +68,11 @@ export function ModelPickerProviderTabs(props: {
               acpRegistryAgentId={entry.acpRegistryAgentId}
               acpRegistryIconUrl={entry.acpRegistryIconUrl}
               showBadge={item.kind === "instance" && props.badgedInstanceIds.has(entry.instanceId)}
+              badgeText={
+                item.kind === "instance"
+                  ? props.badgeTextByInstanceId.get(entry.instanceId)
+                  : undefined
+              }
               // Brand colour marks the chosen provider; the rest stay quiet until pointed at.
               className={
                 props.value === item.tab

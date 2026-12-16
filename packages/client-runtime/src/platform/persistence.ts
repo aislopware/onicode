@@ -59,6 +59,10 @@ export class ConnectionTargetStore extends Context.Service<
     readonly list: Effect.Effect<ReadonlyArray<ConnectionTarget>, ConnectionPersistenceError>;
     readonly listDisabled: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     readonly listPinned: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
+    readonly listLastConnectedRoutes: Effect.Effect<
+      ReadonlyMap<EnvironmentId, string>,
+      ConnectionPersistenceError
+    >;
   }
 >()("@onicode/client-runtime/platform/persistence/ConnectionTargetStore") {}
 
@@ -91,6 +95,10 @@ export class ConnectionRegistrationStore extends Context.Service<
     readonly setPinned: (
       environmentId: EnvironmentId,
       pinned: boolean,
+    ) => Effect.Effect<void, ConnectionPersistenceError>;
+    readonly setLastConnectedRoute: (
+      environmentId: EnvironmentId,
+      routeId: string | null,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
   }
 >()("@onicode/client-runtime/platform/persistence/ConnectionRegistrationStore") {}

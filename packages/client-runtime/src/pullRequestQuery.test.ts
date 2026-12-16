@@ -158,6 +158,20 @@ describe("colon-namespaced labels typed as a search", () => {
 
   // regression: #19934 negated key:value qualifiers become namespaced label exclusions
 
+  it("keeps Windows drive paths as search text unless explicitly named as labels", () => {
+    const path = "C:\\Users\\test\\report.md";
+    expect(parsePullRequestQuery(path)).toEqual({
+      text: path,
+      filters: {},
+      ignoredQualifiers: [],
+    });
+    expect(parsePullRequestQuery(`size:S ${path} label:${path}`)).toEqual({
+      text: path,
+      filters: { labels: [["size:S"], [path]] },
+      ignoredQualifiers: [],
+    });
+  });
+
   it("leaves a pasted link alone rather than naming a label after its scheme", () => {
     const parsed = parsePullRequestQuery("https://github.com/aislopware/onicode/pull/1");
     expect(parsed.filters.labels).toBeUndefined();

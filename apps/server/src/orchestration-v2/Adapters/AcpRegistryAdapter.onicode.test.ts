@@ -41,7 +41,7 @@ import * as AcpSessionRuntime from "@onicode/provider-acp/server/AcpSessionRunti
 import * as IdAllocator from "@onicode/provider-core/server/IdAllocator";
 import { decodeAcpReplayTranscript, makeAcpReplayRuntime } from "./AcpAdapter.testkit.ts";
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
-import { AcpRegistryDriver } from "@onicode/provider-acp-registry/server";
+import { AcpRegistryDriver } from "@onicode/provider-acp-registry/server/driver";
 import {
   ACP_REGISTRY_PROVIDER,
   makeAcpRegistryAdapter,

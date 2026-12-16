@@ -1,3 +1,4 @@
+import * as ClientState from "@onicode/client-runtime/state/client-state";
 import { Connection } from "@onicode/client-runtime/connection";
 import { ClientCapabilities, ClientDiagnostics } from "@onicode/client-runtime/platform";
 import { ShellSnapshotLoader } from "@onicode/client-runtime/state/shell";
@@ -32,7 +33,25 @@ const layerSnapshotLoader = Layer.mergeAll(
   Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
 );
 
+// The sessions' config subscription options; the server config state reuses that subscription.
+const serverConfigOptions = {
+  omitKeybindings: true,
+  sparseSettings: true,
+  usageLimitSources: true,
+  hostPressure: true,
+  usageLimitsCommand: true,
+  providerCatalogsOnDemand: true,
+  providerCatalogDigests: true,
+  providerStatusDeltas: true,
+  editorUpdates: true,
+  modelCapabilityProfiles: true,
+  environmentThemes: true,
+};
+
+const layerClientState = ClientState.layer();
+
 type ConnectionLayerSource =
+  | typeof layerClientState
   | typeof Connection.layer
   | typeof layerSnapshotLoader
   | typeof Runtime.layer
@@ -41,21 +60,12 @@ type ConnectionLayerSource =
   | typeof layerDiagnostics
   | typeof BackgroundActivity.layerReporter;
 
-const layerProvidedClientConnection = layerSnapshotLoader.pipe(
+const layerProvidedClientConnection = layerClientState.pipe(
+  Layer.provideMerge(layerSnapshotLoader),
   Layer.provideMerge(
     Connection.layerWithOptions({
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
-      omitKeybindings: true,
-      sparseSettings: true,
-      usageLimitSources: true,
-      hostPressure: true,
-      usageLimitsCommand: true,
-      providerCatalogsOnDemand: true,
-      providerCatalogDigests: true,
-      providerStatusDeltas: true,
-      editorUpdates: true,
-      modelCapabilityProfiles: true,
-      environmentThemes: true,
+      ...serverConfigOptions,
       // Halves idle pings. The timeout is checked on ping ticks, after an unanswered ping
       // and 15 s with no frame: within 25 s of the last frame (20 s at the 5 s default),
       // and a host stalled for 10 s can lose the socket (15 s at the default).

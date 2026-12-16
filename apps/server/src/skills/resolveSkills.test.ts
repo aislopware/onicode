@@ -216,6 +216,7 @@ describe("unified skill resolution across all four consumers", () => {
           }),
           Layer.succeed(ProviderRegistry.ProviderRegistry, {
             getProviders: Effect.succeed(decoratedProviders),
+            preloadAdapter: () => Effect.void,
             refresh: () => Effect.succeed(decoratedProviders),
             refreshInstance: () => Effect.succeed(decoratedProviders),
             prepareUpdate: () => Effect.void,

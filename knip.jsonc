@@ -169,6 +169,15 @@
       "entry": ["vitest.oracles.config.ts"],
       "ignoreIssues": { "vitest.oracles.config.ts": ["exports"] },
     },
+    "packages/shared": {
+      "includeEntryExports": true,
+      // The HTML render generator bundles these entries by path; oracle-gaps loads package-local oracle configs.
+      "entry": [
+        "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!",
+        "vitest.oracles.config.ts",
+      ],
+      "ignoreIssues": { "vitest.oracles.config.ts": ["exports"] },
+    },
     "packages/effect-acp": {
       "includeEntryExports": true,
       "entry": ["test/fixtures/*.ts"],

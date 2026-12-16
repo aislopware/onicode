@@ -66,6 +66,7 @@ import { createIssueEnvironmentAtoms } from "../src/state/issues.ts";
 import { createLinkedPullRequestSummaryAtomFamily } from "../src/state/pullRequests.ts";
 import { createReviewEnvironmentAtoms } from "../src/state/review.ts";
 import { createServerEnvironmentAtoms } from "../src/state/server.ts";
+import { makeThreadOpenLedger } from "../src/state/threadSearch.ts";
 import { createThreadVisitTracker } from "../src/state/threadVisits.ts";
 
 interface ClientWireEfficiencyMetric {
@@ -753,6 +754,7 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
       const dispatches: Array<VisitThreadInput> = [];
       const visitQueue = yield* Queue.unbounded<VisitThreadInput>();
       const tracker = createThreadVisitTracker({
+        threadOpens: makeThreadOpenLedger(),
         threadShellAtom: () => shellAtom,
         sessionGenerationAtom: () => sessionGenerationAtom,
         visit: {

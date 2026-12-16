@@ -81,6 +81,8 @@ describe("findStoredHtmlRenderBootstrap", () => {
   const current = injected.slice(injected.indexOf("<style"));
   const older = (id: string) =>
     `<style id="${id}">:root{}</style><script>(function(){var s=document.getElementById("${id}"),n=0;})();</script>`;
+  const olderBundled = (id: string) =>
+    `<style id="${id}">:root{}</style><style>body{margin:0}</style><script>"use strict";(()=>{})();</script>`;
 
   it.each([
     "<!doctype html><html><head><title>Report</title></head><body>x</body></html>",
@@ -90,11 +92,16 @@ describe("findStoredHtmlRenderBootstrap", () => {
     const published = injectHtmlRenderBootstrap(page);
     const at = published.lastIndexOf(current);
     expect(findStoredHtmlRenderBootstrap(published)).toBeUndefined();
-    for (const id of ["oni-theme", "t3-theme"]) {
-      const stored = published.slice(0, at) + older(id) + published.slice(at + current.length);
+    for (const old of [
+      older("oni-theme"),
+      older("t3-theme"),
+      olderBundled("oni-theme"),
+      olderBundled("t3-theme"),
+    ]) {
+      const stored = published.slice(0, at) + old + published.slice(at + current.length);
       expect(findStoredHtmlRenderBootstrap(stored)).toEqual({
         start: at,
-        end: at + older(id).length,
+        end: at + old.length,
         current,
       });
     }

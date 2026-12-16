@@ -50,6 +50,7 @@ import { createOrchestrationEnvironmentAtoms } from "./orchestration.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import { createIssueEnvironmentAtoms } from "./issues.ts";
+import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2Project, v2ThreadId, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
@@ -153,8 +154,9 @@ const makeEnvironmentQueryHarness = Effect.fn("TestEnvironmentQuery.makeHarness"
     followStream,
     stateChanges: () => SubscriptionRef.changes(supervisorState),
   } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+  const registryLayer = Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry);
   const runtime = Atom.runtime(
-    Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+    Layer.mergeAll(registryLayer, Layer.provide(PullRequestRefreshes.layer, registryLayer)),
   );
   const family = createEnvironmentQueryAtomFamily(runtime, {
     label: "test.environment-query",

@@ -93,8 +93,12 @@ export interface DisplayedPlan {
 /** The title and the body shown under it, from one parse: callers render on every streamed delta. */
 export function displayedPlanMarkdown(planMarkdown: string): DisplayedPlan {
   const source = planMarkdown.replace(/^\uFEFF/, "").replace(/\r\n?|\n/g, "\n");
-  const lines = source.trimEnd().split("\n");
-  const { headings, emptyHeadingEnds } = parsePlanHeadings(source, source.split("\n"));
+  const trimmed = source.trimEnd();
+  const lines = trimmed.split("\n");
+  const { headings, emptyHeadingEnds } = parsePlanHeadings(
+    source,
+    trimmed === source ? lines : source.split("\n"),
+  );
   const [found, nextHeading] = headings;
   return {
     title: found?.title ?? null,

@@ -1,76 +1,97 @@
 import type {
   EnvironmentId,
   OrchestrationV2ShellSnapshot,
-  OrchestrationV2ThreadShell,
   ScopedThreadRef,
   ThreadId,
 } from "@onicode/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import { Atom } from "effect/reactivity";
+import * as Stream from "effect/Stream";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import type {
+  PendingThreadTriage,
+  PendingThreadTriages,
+} from "../platform/threadTriageOutboxStore.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
-import type { AtomCommand } from "./runtime.ts";
+import { type AtomCommand, provideAtomRuntime } from "./runtime.ts";
 import {
-  type EnvironmentShellState,
-  type ShellCommandReceipt,
-  shellCommandHistoryInvalidated,
-} from "./shell.ts";
+  applyPendingThreadUpdates,
+  type OptimisticThreadUpdateOptions,
+  type PendingThreadUpdate,
+  pendingThreadIds,
+  ThreadCommandQueue,
+  type ThreadShellUpdate,
+} from "./threadCommandQueue.ts";
+import {
+  applyQueuedTriages,
+  pendingSyncThreadIds,
+  type ThreadRowSequenceLookup,
+  type ThreadSnapshotSource,
+} from "./threadTriageOutbox.ts";
 
-interface PendingThreadUpdate {
-  readonly threadId: ThreadId;
-  readonly apply: (thread: OrchestrationV2ThreadShell) => OrchestrationV2ThreadShell;
-  readonly trackPending: boolean;
-  readonly kind: string | undefined;
-  sequence?: number;
-}
+type Target<Input> = { readonly environmentId: EnvironmentId; readonly input: Input };
 
-export function createOptimisticThreadLifecycle(
+const EMPTY_PENDING: ReadonlyArray<PendingThreadUpdate> = [];
+const EMPTY_QUEUED: PendingThreadTriages = [];
+
+/**
+ * Atoms over `ThreadCommandQueue`: its queued and pending updates shown on top of
+ * `sourceSnapshotAtom`, and commands that go through it.
+ */
+export function createOptimisticThreadLifecycle<R, E>(
+  runtime: Atom.AtomRuntime<ThreadCommandQueue | R, E>,
   sourceSnapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
-  commandHistoryAtom: (
-    environmentId: EnvironmentId,
-  ) => Atom.Atom<EnvironmentShellState["commandHistory"]>,
+  rowSequence?: ThreadRowSequenceLookup,
 ) {
-  const pendingAtom = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.make<ReadonlyArray<PendingThreadUpdate>>([]).pipe(Atom.keepAlive),
+  const sourceForRegistry = (registry: AtomRegistry.AtomRegistry): ThreadSnapshotSource => ({
+    get: (environmentId) => registry.get(sourceSnapshotAtom(environmentId)),
+    changes: (environmentId) => AtomRegistry.toStream(registry, sourceSnapshotAtom(environmentId)),
+    ...(rowSequence !== undefined ? { rowSequence } : {}),
+  });
+  let currentSource: ThreadSnapshotSource | undefined;
+  const streamAtom = <A>(
+    stream: (queue: ThreadCommandQueue["Service"]) => Stream.Stream<A>,
+    empty: A,
+  ) => {
+    const base = runtime.atom(
+      Stream.unwrap(
+        Effect.map(ThreadCommandQueue, (queue) => {
+          if (currentSource !== undefined) queue.registerSnapshotSource(currentSource);
+          return stream(queue);
+        }),
+      ),
+      { initialValue: empty },
+    );
+    return Atom.make((get) => {
+      currentSource = sourceForRegistry(get.registry);
+      return AsyncResult.getOrElse(get(base), () => empty);
+    });
+  };
+  const pendingAtom = Atom.family((environmentId: EnvironmentId) =>
+    streamAtom((queue) => queue.pending(environmentId), EMPTY_PENDING),
   );
+  // Reading it keeps the device's queued changes syncing while the environment is live.
+  const queuedAtom = Atom.family((environmentId: EnvironmentId) =>
+    streamAtom((queue) => queue.queued(environmentId), EMPTY_QUEUED),
+  );
+
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const snapshot = get(sourceSnapshotAtom(environmentId));
-      const pending = get(pendingAtom(environmentId));
-      if (snapshot === null || pending.length === 0) return snapshot;
-      const byThread = new Map<ThreadId, PendingThreadUpdate[]>();
-      for (const update of pending) {
-        if (update.sequence !== undefined && update.sequence <= snapshot.snapshotSequence) continue;
-        const updates = byThread.get(update.threadId) ?? [];
-        updates.push(update);
-        byThread.set(update.threadId, updates);
-      }
-      if (byThread.size === 0) return snapshot;
-      return {
-        ...snapshot,
-        threads: snapshot.threads.map((thread) =>
-          (byThread.get(thread.id) ?? []).reduce(
-            (current, update) => update.apply(current),
-            thread,
-          ),
-        ),
-      };
+      if (snapshot === null) return snapshot;
+      return applyPendingThreadUpdates(
+        applyQueuedTriages(snapshot, get(queuedAtom(environmentId))),
+        get(pendingAtom(environmentId)),
+      );
     }),
   );
 
   // Until the durable snapshot catches up, an older pending update can still replace what shows.
   const pendingThreadIdsAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make(
-      (get): ReadonlySet<ThreadId> =>
-        new Set(
-          get(pendingAtom(environmentId))
-            .filter((update) => update.trackPending)
-            .map((update) => update.threadId),
-        ),
+    Atom.make((get): ReadonlySet<ThreadId> =>
+      pendingThreadIds(get(sourceSnapshotAtom(environmentId)), get(pendingAtom(environmentId))),
     ),
   );
 
@@ -91,78 +112,82 @@ export function createOptimisticThreadLifecycle(
     (ref: ScopedThreadRef): Atom.Atom<boolean> =>
       unconfirmedByKindAndThread(`${kind}\0${threadKey(ref)}`);
 
-  function wrap<Input extends { readonly threadId: ThreadId }, E>(
-    command: AtomCommand<
-      { readonly environmentId: EnvironmentId; readonly input: Input },
-      ShellCommandReceipt,
-      E
-    >,
-    apply: (
-      thread: OrchestrationV2ThreadShell,
-      input: Input,
-      now: DateTime.Utc,
-      accepted: boolean,
-    ) => OrchestrationV2ThreadShell,
-    options?: { readonly trackPending?: boolean; readonly kind?: string },
-  ): AtomCommand<
-    { readonly environmentId: EnvironmentId; readonly input: Input },
-    ShellCommandReceipt["value"],
-    E
-  > {
-    const trackPending = options?.trackPending ?? true;
-    const kind = options?.kind;
-    return {
-      label: command.label,
-      run: (registry, target) =>
-        Effect.suspend(() => {
-          const now = DateTime.nowUnsafe();
-          const pending = pendingAtom(target.environmentId);
-          const source = sourceSnapshotAtom(target.environmentId);
-          const history = commandHistoryAtom(target.environmentId);
-          let latestSequence = registry.get(source)?.snapshotSequence ?? -Infinity;
-          const update: PendingThreadUpdate = {
-            threadId: target.input.threadId,
-            apply: (thread) => apply(thread, target.input, now, update.sequence !== undefined),
-            trackPending,
-            kind,
-          };
-          const remove = () =>
-            registry.update(pending, (current) => current.filter((item) => item !== update));
-          // Stays applied after the reply until a snapshot at or past its sequence replaces it,
-          // or the shell rewinds (a restored backup) past the event log the reply refers to.
-          const confirm = ({ value: { sequence }, dispatched }: ShellCommandReceipt) => {
-            update.sequence = sequence;
-            registry.update(pending, (current) => [...current]);
-            const reconcile = () => {
-              const snapshot = registry.get(source);
-              const currentHistory = registry.get(history);
-              if (
-                shellCommandHistoryInvalidated(dispatched, currentHistory) ||
-                snapshot === null ||
-                snapshot.snapshotSequence >= sequence ||
-                (currentHistory === undefined && snapshot.snapshotSequence < latestSequence)
-              ) {
-                remove();
-                unsubscribeSource();
-                unsubscribeHistory();
-              } else {
-                latestSequence = snapshot.snapshotSequence;
-              }
-            };
-            const unsubscribeSource = registry.subscribe(source, reconcile);
-            const unsubscribeHistory = registry.subscribe(history, reconcile);
-            reconcile();
-          };
-          registry.update(pending, (current) => [...current, update]);
-          return command.run(registry, target).pipe(
-            Effect.onExit((exit) =>
-              Effect.sync(() => (Exit.isSuccess(exit) ? confirm(exit.value) : remove())),
-            ),
-            Effect.map(({ value }) => value),
-          );
-        }),
-    };
-  }
+  /** Threads with a change kept on the device until the environment is reachable. */
+  const pendingSyncAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      pendingSyncThreadIds(get(sourceSnapshotAtom(environmentId)), get(queuedAtom(environmentId))),
+    ),
+  );
 
-  return { snapshotAtom, pendingThreadIdsAtom, hasUnconfirmedUpdateAtom, wrap };
+  const through = <Input extends { readonly threadId: ThreadId }, A, CE, B, BE>(
+    command: AtomCommand<Target<Input>, A, CE>,
+    run: (
+      queue: ThreadCommandQueue["Service"],
+      target: Target<Input>,
+      sent: Effect.Effect<A, CE>,
+      registry: Parameters<AtomCommand<Target<Input>, A, CE>["run"]>[0],
+    ) => Effect.Effect<B, BE>,
+  ): AtomCommand<Target<Input>, B, BE | E> => ({
+    label: command.label,
+    run: (registry, target) =>
+      ThreadCommandQueue.use((queue) => {
+        currentSource = sourceForRegistry(registry);
+        queue.registerSnapshotSource(currentSource);
+        return run(queue, target, command.run(registry, target), registry);
+      }).pipe(provideAtomRuntime(registry, runtime)),
+  });
+  const threadOf = (target: Target<{ readonly threadId: ThreadId }>) => ({
+    environmentId: target.environmentId,
+    threadId: target.input.threadId,
+  });
+
+  const wrap = <
+    Input extends { readonly threadId: ThreadId },
+    A extends { readonly sequence: number },
+    CE,
+  >(
+    command: AtomCommand<Target<Input>, A, CE>,
+    update: (input: Input) => ThreadShellUpdate,
+    options?: OptimisticThreadUpdateOptions,
+  ) =>
+    through(command, (queue, target, sent) =>
+      queue.optimistic(threadOf(target), update(target.input), sent, options),
+    );
+
+  const queueWhenOffline = <
+    Input extends { readonly threadId: ThreadId },
+    A extends { readonly sequence: number },
+    CE,
+  >(
+    command: AtomCommand<Target<Input>, A, CE>,
+    toAction: (input: Input) => PendingThreadTriage["action"],
+  ) =>
+    through(command, (queue, target, sent, registry) =>
+      queue.queueWhenOffline(
+        threadOf(target),
+        toAction(target.input),
+        sent,
+        registry.get(sourceSnapshotAtom(target.environmentId)),
+      ),
+    );
+
+  const cancelQueued = <
+    Input extends { readonly threadId: ThreadId },
+    A extends { readonly sequence: number },
+    CE,
+  >(
+    command: AtomCommand<Target<Input>, A, CE>,
+    cancels: PendingThreadTriage["action"]["type"],
+  ) =>
+    through(command, (queue, target, sent) => queue.cancelQueued(threadOf(target), cancels, sent));
+
+  return {
+    snapshotAtom,
+    pendingThreadIdsAtom,
+    hasUnconfirmedUpdateAtom,
+    pendingSyncAtom,
+    wrap,
+    queueWhenOffline,
+    cancelQueued,
+  };
 }

@@ -442,6 +442,9 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       knip:
         specifier: 6.56.2
         version: 6.56.2(patch_hash=ec11e9f81653976545b4eb71cd59ff1035c32a679a69a9156270e27114b4b81d)(@clack/prompts@1.9.0)

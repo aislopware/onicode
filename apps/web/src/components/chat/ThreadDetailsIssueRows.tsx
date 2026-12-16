@@ -9,7 +9,7 @@ import { useSeenOnce } from "~/hooks/useSeenOnce";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { useQuietThreadShell } from "~/state/entities";
+import { useThreadIssueLinks } from "~/state/entities";
 import { environmentPresentations } from "~/state/presentation";
 import { useLinkedIssueSummary } from "~/state/issues";
 import { textDirection } from "~/textDirection";
@@ -222,8 +222,8 @@ export function ThreadDetailsIssueRows({
   const hidden = links.length - COLLAPSED_ISSUE_ROWS;
   const row = (link: ThreadIssueLink, index: number) => (
     <LinkedIssueRow
-      // Links made before keys compared case-insensitively may repeat an issue.
-      key={`${threadIssueKeyOf(link)} ${link.key}`}
+      // Legacy threads can hold one issue under two key spellings until it is unlinked.
+      key={`${threadIssueKeyOf(link)}\u0000${link.key}`}
       link={link}
       threadRef={threadRef}
       compact={compact}
@@ -276,7 +276,13 @@ export function ThreadDetailsIssueRows({
   );
 }
 
-export function ThreadDetailsThreadIssueRows({ threadRef }: { threadRef: ScopedThreadRef }) {
-  const links = useQuietThreadShell(threadRef)?.issues ?? [];
-  return <ThreadDetailsIssueRows links={links} threadRef={threadRef} />;
-}
+// Panel parents re-render on every shell and config change; only the issue links matter here.
+export const ThreadDetailsThreadIssueRows = memo(
+  function ThreadDetailsThreadIssueRows({ threadRef }: { threadRef: ScopedThreadRef }) {
+    const links = useThreadIssueLinks(threadRef);
+    return <ThreadDetailsIssueRows links={links} threadRef={threadRef} />;
+  },
+  (previous, next) =>
+    previous.threadRef.environmentId === next.threadRef.environmentId &&
+    previous.threadRef.threadId === next.threadRef.threadId,
+);

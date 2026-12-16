@@ -40,6 +40,9 @@ import {
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import * as TextGenerationOperations from "@onicode/provider-core/server/textGenerationOperations";
 
+import { isAntigravityTextGenerationAvailable } from "../provider/acp/AntigravityConfig.ts";
+export { isAntigravityTextGenerationAvailable };
+
 const ANTIGRAVITY_TIMEOUT_MS = 180_000;
 const MAX_OUTPUT_CHARS = 128_000;
 const ANTIGRAVITY_TEXT_ATTACHMENT_MAX_BYTES = 28 * 1024 * 1024;
@@ -56,26 +59,8 @@ const isTextGenerationError = Schema.is(TextGenerationError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isAcpRequestError = Schema.is(AcpRequestError);
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
-const decodeJsonValue = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
-const PluginPreferences = Schema.Struct({
-  plugins: Schema.optionalKey(
-    Schema.Record(
-      Schema.String,
-      Schema.Struct({
-        enabled: Schema.optionalKey(Schema.Boolean),
-      }),
-    ),
-  ),
-});
-const decodePluginPreferences = Schema.decodeUnknownOption(
-  Schema.fromJsonString(PluginPreferences),
-);
 const LOWEST_THINKING_LEVELS = ["none", "off", "minimal", "low", "medium"] as const;
 const THINKING_SUFFIX_PATTERN = /-(?:none|off|minimal|low|medium|high|xhigh|max)$/i;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function lowestThinkingLevel(values: ReadonlyArray<string>): string | undefined {
   for (const candidate of LOWEST_THINKING_LEVELS) {
@@ -196,95 +181,6 @@ export interface AntigravityTextGenerationOptions {
     task: Effect.Effect<A, E, R>,
   ) => Effect.Effect<A, E | ProviderSetupError, R | Scope.Scope>;
 }
-
-const isEmptyConfigurationFile = Effect.fn("AntigravityTextGeneration.isEmptyConfigurationFile")(
-  function* (configurationPath: string, wrapperKey: string) {
-    const fs = yield* FileSystem.FileSystem;
-    if (!(yield* fs.exists(configurationPath))) {
-      return true;
-    }
-    const info = yield* fs.stat(configurationPath).pipe(Effect.option);
-    if (Option.isNone(info) || info.value.type !== "File" || info.value.size > 64_000n) {
-      return false;
-    }
-    // CLI 1.5.8 writes a 0-byte mcp_config.json before any server exists.
-    return yield* fs.readFileString(configurationPath).pipe(
-      Effect.flatMap((text) =>
-        text.trim().length === 0
-          ? Effect.succeed(true)
-          : decodeJsonValue(text).pipe(
-              Effect.map((decoded) => {
-                if (Array.isArray(decoded)) return decoded.length === 0;
-                if (!isRecord(decoded)) return false;
-                const target = decoded[wrapperKey] ?? decoded;
-                if (Array.isArray(target)) return target.length === 0;
-                return isRecord(target) && Object.keys(target).length === 0;
-              }),
-            ),
-      ),
-      Effect.orElseSucceed(() => false),
-    );
-  },
-);
-
-/** Global and plugin hooks, MCP servers, and sidecars can run before a helper can deny a tool request. */
-export const isAntigravityTextGenerationAvailable = Effect.fn(
-  "isAntigravityTextGenerationAvailable",
-)(function* (profileDirectory: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const configDirectory = path.join(profileDirectory, "config");
-  for (const [name, wrapperKey] of [
-    ["hooks.json", "hooks"],
-    ["mcp_config.json", "mcpServers"],
-  ] as const) {
-    if (!(yield* isEmptyConfigurationFile(path.join(configDirectory, name), wrapperKey))) {
-      return false;
-    }
-  }
-
-  const pluginsDirectory = path.join(configDirectory, "plugins");
-  if (!(yield* fs.exists(pluginsDirectory))) {
-    return true;
-  }
-  const pluginsInfo = yield* fs.stat(pluginsDirectory).pipe(Effect.option);
-  if (Option.isNone(pluginsInfo) || pluginsInfo.value.type !== "Directory") {
-    return false;
-  }
-  const configPath = path.join(configDirectory, "config.json");
-  const disabledPlugins = yield* fs.readFileString(configPath).pipe(
-    Effect.map((contents) => {
-      const parsed = decodePluginPreferences(contents);
-      if (Option.isNone(parsed)) return new Set<string>();
-      return new Set(
-        Object.entries(parsed.value.plugins ?? {}).flatMap(([name, plugin]) =>
-          plugin.enabled === false ? [name] : [],
-        ),
-      );
-    }),
-    Effect.orElseSucceed(() => new Set<string>()),
-  );
-  const plugins = yield* fs.readDirectory(pluginsDirectory).pipe(Effect.option);
-  if (Option.isNone(plugins)) {
-    return false;
-  }
-  for (const plugin of plugins.value) {
-    if (disabledPlugins.has(plugin)) continue;
-    const pluginDirectory = path.join(pluginsDirectory, plugin);
-    const pluginInfo = yield* fs.stat(pluginDirectory).pipe(Effect.option);
-    if (Option.isNone(pluginInfo) || pluginInfo.value.type !== "Directory") continue;
-    for (const [name, wrapperKey] of [
-      ["hooks.json", "hooks"],
-      ["mcp_config.json", "mcpServers"],
-      ["sidecars.json", "sidecars"],
-    ] as const) {
-      if (!(yield* isEmptyConfigurationFile(path.join(pluginDirectory, name), wrapperKey))) {
-        return false;
-      }
-    }
-  }
-  return true;
-});
 
 export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGeneration")(function* (
   options: AntigravityTextGenerationOptions,

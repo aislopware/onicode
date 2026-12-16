@@ -7,6 +7,7 @@ import {
 import { assistantCitationsToPlainText } from "@onicode/shared/assistantCitations";
 import { isAttachmentOnlyBootstrapPrompt } from "@onicode/shared/composerContextReferences";
 import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
+import { voiceMessageDuration } from "@onicode/shared/speech";
 
 export type ThreadTitleMessage = {
   readonly role: "user" | "assistant" | "system" | "reasoning";
@@ -20,6 +21,8 @@ const isAutomatedNotice = (message: ThreadTitleMessage) =>
   isCompactionCommandMessage(message) ||
   (message.role === "user" && message.createdBy === "agent" && message.creationSource === "server");
 
+// The title model cannot hear a recording, so it is named for what it is, not its file name.
+export const VOICE_MESSAGE = "voice message (not transcribed)";
 const MAX_CONTEXT = 8_000;
 const MAX_MESSAGE = 2_000;
 const MIN_LATER_USER_MESSAGE = 160;
@@ -53,7 +56,11 @@ export function formatThreadTitleContext(messages: ReadonlyArray<ThreadTitleMess
     const cached = formatted.get(section.index);
     if (cached !== undefined) return cached;
     const text = assistantCitationsToPlainText(section.message.text).trim();
-    const names = section.message.attachments?.map((attachment) => attachment.name).join(", ");
+    const names = section.message.attachments
+      ?.map((attachment) =>
+        voiceMessageDuration(attachment) === null ? attachment.name : VOICE_MESSAGE,
+      )
+      .join(", ");
     const contents = [text, ...(names ? [`[Attachments: ${names}]`] : [])]
       .filter(Boolean)
       .join("\n");

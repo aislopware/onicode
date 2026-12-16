@@ -47,6 +47,7 @@ import {
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
+import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
@@ -386,9 +387,14 @@ describe("createIssueEnvironmentAtoms summaries & detail coordination", () => {
       followStream,
       stateChanges: () => SubscriptionRef.changes(supervisorState),
     } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+    const registryLayer = Layer.succeed(
+      EnvironmentRegistry.EnvironmentRegistry,
+      environmentRegistry,
+    );
     const runtime = Atom.runtime(
       Layer.mergeAll(
-        Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+        registryLayer,
+        Layer.provide(PullRequestRefreshes.layer, registryLayer),
         Layer.succeed(Persistence.EnvironmentCacheStore, NOOP_CACHE_STORE),
         Layer.succeed(EnvironmentQueryStore, null),
         Layer.succeed(HttpClient.HttpClient, testHttpClient),
