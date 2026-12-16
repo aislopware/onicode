@@ -10262,3 +10262,4 @@ d0f12a15a6	take	fix(web): skip AltGr text when recording shortcuts (#57125)
 ed1442d739	take	fix(shared): preview Literate Haskell, PureScript, Lean, Agda, Idris and TLA+ files as text (#57153)
 2120ce3344	take	kept PROJECT_FOLDER_PREVIEW_COUNT import in Sidebar.logic.ts
 6f1fd4a076	take	preserved combining-mark guard \p{M}* before apostrophe in FILE_PATH_PATTERN
+1bb435765e	take	fix(web): Escape closes the terminal, preview and file find bars before cancelling dictation (#57159)
