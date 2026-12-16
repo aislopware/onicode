@@ -10284,3 +10284,4 @@ d090570a14	take	adapted: bumped unified DocumentText.ts VERSION 49->50 instead o
 b52b23d024	skip	Unified Code Mode (#968/#3585) retired deferred tool_call MCP proxy in McpHttpServer.ts
 13373bc8b6	take	resolved conflict (useQuietThreadShell -> useThreadWorkspace)
 a5224cb3c0	take	resolved conflict in FILE_PATH_PATTERN preserving combining-mark apostrophe guard
+3910d5a8e6	take	fix(shared): preview WebVTT and ASS subtitles, calendar and contact files as text (#57223)
