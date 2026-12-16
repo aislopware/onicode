@@ -10548,3 +10548,4 @@ df6c25e53b	take	perf(client-runtime): avoid allocating identity offsets for top-
 333d190293	take	fix(web): the shortcut recorder accepts the Insert key (#57818)
 68838732fc	take	fix(web): SnapShot shows portal shortcuts that use punctuation or Print (#57821)
 625762495e	take	perf(web): skip Unicode line joining for plain ASCII PDF pages (#57835)
+9fa1ccae8a	take	fix(web): Ctrl+Shift+F opens terminal find on non-Latin keyboard layouts (#57861)
