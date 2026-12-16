@@ -10377,3 +10377,4 @@ c13587e6e3	take	omitted 2 removed mobile-nitro files
 10635d1846	take	ported to classic RN apps/mobile/src/lib/threadActivity.{ts,test.ts}
 8f52da1d59	take	preserved Onicode workspace-aware linkedThreads.ts and threadIssueKeyOf
 6d4e1d4b7f	take	omitted retired attachmentPaths.ts (covered by DocumentText.VERSION=51)
+a8993f9e38	take	fix(opencode): keep diffs and line counts for OpenCode 2 edits (#57386)
