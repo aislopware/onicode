@@ -134,6 +134,9 @@ import {
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
 
+/** Reopening `agy` after idle injects a misleading server-restart notice, kills daemon tasks, and drops prompt-cache stickiness. */
+const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60_000;
+
 const AntigravityProviderCapabilities = {
   ...AcpProviderCapabilities,
   sessions: {
@@ -1049,6 +1052,7 @@ export function makeAntigravityAcpAdapterFlavor(
       ),
     // Loading history replays tool calls; resume avoids replay.
     preferSessionResume: true,
+    idleTimeoutMs: ANTIGRAVITY_IDLE_TIMEOUT_MS,
     // agy auto-resumes interrupted sessions during startup before session/resume attaches Onicode MCP;
     // cancelling before the restart continuation keeps MCP tools bound to the resumed turn.
     cancelResumedSessionBeforeRestartContinuation: true,
