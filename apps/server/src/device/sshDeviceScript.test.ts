@@ -7,7 +7,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
+import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
 import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -253,6 +253,166 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
             process.kill(pid, "SIGKILL");
           } catch {}
         }
+        await NodeFSP.rm(home, { recursive: true, force: true });
+      }
+    });
+  }),
+);
+
+it.effect(
+  "repairs ancestor permissions under .onicode/device to 0o700 and rejects symlinked device dirs",
+  () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      yield* Effect.promise(async () => {
+        const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "oni-ssh-perms-"));
+        const run = (mode: "start" | "agent-start" | "stop") =>
+          NodeChildProcess.spawnSync(process.execPath, [], {
+            input: remoteDeviceScript("owner", mode),
+            env: {
+              HOME: home,
+              PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
+              ANDROID_HOME: NodePath.join(home, "sdk"),
+            },
+            encoding: "utf8",
+          });
+        try {
+          const base = NodePath.join(home, ".onicode");
+          const deviceDir = NodePath.join(base, "device");
+          const hostsDir = NodePath.join(deviceDir, "hosts");
+          const state = NodePath.join(hostsDir, "owner");
+          const toolsDir = NodePath.join(deviceDir, "tools");
+          const hubInstall = NodePath.join(toolsDir, `expo-device-hub@${DEVICE_HUB_VERSION}`);
+          const hubEntry = NodePath.join(
+            hubInstall,
+            "node_modules/expo-device-hub/dist/server/cli.mjs",
+          );
+          const agentInstall = NodePath.join(toolsDir, `agent-device@${AGENT_DEVICE_VERSION}`);
+          const agentEntry = NodePath.join(
+            agentInstall,
+            "node_modules/agent-device/bin/agent-device.mjs",
+          );
+          await completeSdk(NodePath.join(home, "sdk"));
+          await NodeFSP.mkdir(NodePath.dirname(hubEntry), { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(hubInstall, ".install-complete"),
+            DEVICE_HUB_VERSION,
+          );
+          await NodeFSP.writeFile(
+            hubEntry,
+            `import * as http from "node:http";
+const args = process.argv.slice(2);
+http.createServer((_request, response) => response.end("ok")).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1", () => {
+  console.log("  Local:   http://localhost/?token=printed-token");
+});`,
+          );
+          await NodeFSP.mkdir(NodePath.dirname(agentEntry), { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(agentInstall, ".install-complete"),
+            AGENT_DEVICE_VERSION,
+          );
+          // Stub agent-device that spawns a detached health server and exits (mirroring the real CLI).
+          await NodeFSP.writeFile(
+            agentEntry,
+            `import * as childProcess from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+const args = process.argv.slice(2);
+if (args[0] === "daemon" && args[1] === "stop") {
+  const dir = args[args.indexOf("--state-dir") + 1];
+  try {
+    const info = JSON.parse(fs.readFileSync(path.join(dir, "daemon.json"), "utf8"));
+    if (info.pid) process.kill(info.pid, "SIGTERM");
+  } catch {}
+  process.exit(0);
+}
+const stateDir = process.env.AGENT_DEVICE_STATE_DIR;
+const daemonPath = path.join(stateDir, "daemon.json");
+const child = childProcess.spawn(
+  process.execPath,
+  [
+    "-e",
+    \`const fs = require("node:fs");
+const http = require("node:http");
+const server = http.createServer((_req, res) => res.end("ok"));
+server.listen(0, "127.0.0.1", () => {
+  fs.writeFileSync(\${JSON.stringify(daemonPath)}, JSON.stringify({ httpPort: server.address().port, token: "agent-token", pid: process.pid }));
+});
+process.on("SIGTERM", () => process.exit(0));\`,
+  ],
+  { detached: true, stdio: "ignore" },
+);
+child.unref();
+const deadline = Date.now() + 5000;
+while (!fs.existsSync(daemonPath) && Date.now() < deadline) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+}
+console.log("[]");`,
+          );
+
+          // Simulate an older script or umask 0002 leaving every ancestor group-writable/world-readable.
+          await NodeFSP.mkdir(state, { recursive: true });
+          await NodeFSP.chmod(base, 0o775);
+          await NodeFSP.chmod(deviceDir, 0o775);
+          await NodeFSP.chmod(hostsDir, 0o775);
+          await NodeFSP.chmod(state, 0o755);
+          await NodeFSP.chmod(toolsDir, 0o775);
+
+          const started = run("agent-start");
+          expect(started.stderr).toBe("");
+          expect(started.status).toBe(0);
+          expect(JSON.parse(started.stdout).token).toBe("agent-token");
+          expect((await NodeFSP.stat(base)).mode & 0o022).toBe(0);
+          expect((await NodeFSP.stat(deviceDir)).mode & 0o777).toBe(0o700);
+          expect((await NodeFSP.stat(hostsDir)).mode & 0o777).toBe(0o700);
+          expect((await NodeFSP.stat(state)).mode & 0o777).toBe(0o700);
+          expect((await NodeFSP.stat(toolsDir)).mode & 0o777).toBe(0o700);
+
+          expect(run("stop").status).toBe(0);
+
+          // A planted symlink inside .onicode/device must be rejected without chmodding its target.
+          const outside = NodePath.join(home, "outside-target");
+          await NodeFSP.mkdir(outside, { mode: 0o755 });
+          await NodeFSP.chmod(outside, 0o755);
+          await NodeFSP.rm(hostsDir, { recursive: true, force: true });
+          await NodeFSP.symlink(outside, hostsDir);
+          const rejected = run("start");
+          expect(rejected.status).not.toBe(0);
+          expect(rejected.stderr).toContain("Expected a device state directory");
+          expect((await NodeFSP.stat(outside)).mode & 0o777).toBe(0o755);
+        } finally {
+          run("stop");
+          await NodeFSP.rm(home, { recursive: true, force: true });
+        }
+      });
+    }),
+);
+
+it.effect("install() creates .onicode/device/tools with 0o700 permissions", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    yield* Effect.promise(async () => {
+      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "oni-ssh-install-perms-"));
+      try {
+        const binDir = NodePath.join(home, "bin");
+        await completeSdk(NodePath.join(home, "sdk"));
+        // Stub npm to fail right after install() creates the tools directory so we verify mode without network access.
+        await executable(NodePath.join(binDir, "npm"), "exit 1");
+        const result = NodeChildProcess.spawnSync(process.execPath, [], {
+          input: remoteDeviceScript("owner", "start"),
+          env: {
+            HOME: home,
+            PATH: `${binDir}:/usr/bin:/bin`,
+            ANDROID_HOME: NodePath.join(home, "sdk"),
+          },
+          encoding: "utf8",
+        });
+        expect(result.status).not.toBe(0);
+        const deviceDir = NodePath.join(home, ".onicode/device");
+        const toolsDir = NodePath.join(deviceDir, "tools");
+        expect((await NodeFSP.stat(deviceDir)).mode & 0o777).toBe(0o700);
+        expect((await NodeFSP.stat(toolsDir)).mode & 0o777).toBe(0o700);
+      } finally {
         await NodeFSP.rm(home, { recursive: true, force: true });
       }
     });

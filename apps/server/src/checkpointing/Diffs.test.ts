@@ -29,4 +29,67 @@ describe("parseTurnDiffFilesFromNumstat", () => {
       { path: "src/new.ts", previousPath: "src/old.ts", additions: 0, deletions: 0 },
     ]);
   });
+
+  it("counts target line changes for symlinks named like binary formats when --raw modes are present", () => {
+    const numstat = [
+      ":000000 120000 0000000 639c7d9 A",
+      "added.png",
+      ":120000 120000 cd7870c... 2bfbccc... M",
+      "logo.png",
+      ":120000 000000 3d474a3 0000000 D",
+      "removed.pdf",
+      ":120000 120000 8016bce 9127cdf R080",
+      "old.png",
+      "renamed.png",
+      ":100644 120000 332420f b53321a T",
+      "file-to-link.pdf",
+      ":120000 100644 ac3ec70 332420f T",
+      "link-to-file.pdf",
+      ":000000 100644 0000000 332420f A",
+      "regular.pdf",
+      ":100644 100644 7898192 422c2b7 M",
+      ":colon.ts",
+      "1\t0\tadded.png",
+      "1\t1\tlogo.png",
+      "0\t1\tremoved.pdf",
+      "1\t1\t",
+      "old.png",
+      "renamed.png",
+      "1\t3\tfile-to-link.pdf",
+      "3\t1\tlink-to-file.pdf",
+      "4\t0\tregular.pdf",
+      "1\t0\t:colon.ts",
+      "",
+    ].join("\0");
+
+    expect(parseTurnDiffFilesFromNumstat(numstat)).toEqual([
+      { path: ":colon.ts", additions: 1, deletions: 0 },
+      { path: "added.png", additions: 1, deletions: 0 },
+      { path: "file-to-link.pdf", additions: 0, deletions: 0 },
+      { path: "link-to-file.pdf", additions: 0, deletions: 0 },
+      { path: "logo.png", additions: 1, deletions: 1 },
+      { path: "regular.pdf", additions: 0, deletions: 0 },
+      { path: "removed.pdf", additions: 0, deletions: 1 },
+      { path: "renamed.png", previousPath: "old.png", additions: 1, deletions: 1 },
+    ]);
+  });
+
+  it("still treats a symlink as binary when numstat reports binary counts or any raw record is non-symlink", () => {
+    const numstat = [
+      ":120000 120000 cd7870c 2bfbccc M",
+      "binary-count.png",
+      ":100644 000000 332420f 0000000 D",
+      "split-typechange.png",
+      ":000000 120000 0000000 b53321a A",
+      "split-typechange.png",
+      "-\t-\tbinary-count.png",
+      "1\t3\tsplit-typechange.png",
+      "",
+    ].join("\0");
+
+    expect(parseTurnDiffFilesFromNumstat(numstat)).toEqual([
+      { path: "binary-count.png", additions: 0, deletions: 0 },
+      { path: "split-typechange.png", additions: 0, deletions: 0 },
+    ]);
+  });
 });
