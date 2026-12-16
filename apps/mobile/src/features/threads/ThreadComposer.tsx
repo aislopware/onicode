@@ -539,7 +539,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     // A recalled prompt can end in a mention or slash trigger; stepping past it should not search.
     enabled: !recallingPrompt,
     environmentId: props.environmentId,
-    threadShells: useVisibleThreadShells(),
+    threadShells: useVisibleThreadShells(draftMessage.includes("@")),
     environments: offersLinkedEnvironments(props.serverConfig)
       ? mentionableEnvironments
       : NO_MACHINES,

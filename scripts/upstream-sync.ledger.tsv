@@ -10536,3 +10536,4 @@ e603cf43a5	take	fix(web): screen readers hear why Add provider would not continu
 036b42fc93	take	kept Onicode's version-independent for-each-ref (refs/heads+remotes+tags+replace with symref/upstream), adopted upstream's stderr warning filter + per-gitCommonDir exit-128 invalidation + readStatusRefreshRefs cleanup
 c3a7395a48	take	adopted upstream single-pass ASCII foldSearchField with charMask/wordStartMask/bigramMask + preserved Onicode ReDoS-safe LINK/parseLinkedItemQuery and onicode/ branch prefix
 5f0c1a74be	take	preserved fff 0.12 glob semantics (matchBasename, segment-scoped */?, globstar) inside zero-alloc slab NFA; kept withWorkspaceRemovalReservation + findProjectInsideWorkspaceTargets in storageCleanup.ts; replaced conflict marker regex with O(n) ReDoS-safe parser in GitVcsDriverCore.ts
+3043c08313	take	omitted 3 removed apps/mobile-nitro files; ported classic RN useVisibleThreadShells mention gating
