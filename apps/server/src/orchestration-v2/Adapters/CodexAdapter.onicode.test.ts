@@ -57,6 +57,7 @@ import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.t
 import * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@onicode/provider-core/server/ProviderContinuationRequests";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
 import { withCodexReplayChildMetadata } from "./CodexAdapter.testkit.ts";
 import * as CodexAdapterTestkit from "./CodexAdapter.testkit.ts";
@@ -66,9 +67,11 @@ const encodeReplayTranscriptJson = Schema.encodeEffect(replayTranscriptJson);
 const decodeReplayTranscriptJson = Schema.decodeUnknownEffect(replayTranscriptJson);
 const encodeStringJson = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
-const layerAdapterTest = Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
+const layerAdapterTest = Layer.mergeAll(
+  IdAllocator.layer,
+  McpProviderSessions.layer,
+  ServerSettings.ServerSettingsService.layerTest(),
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
 const CODEX_TEST_MODEL_SELECTION = {

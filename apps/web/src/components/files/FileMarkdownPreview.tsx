@@ -4,12 +4,16 @@ import ChatMarkdown from "~/components/ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { resolvePathLinkTarget } from "@onicode/shared/fileLinks";
 import { withMarkdownDefinitions } from "@onicode/shared/markdownChunks";
+import { isWindowsAbsolutePath } from "@onicode/shared/path";
 import { maskMarkdownFrontmatter } from "@onicode/shared/markdownFrontmatter";
 import { lineCutMarkdown, useMoreCharactersLabel } from "./shownText";
 
 /** The folder a Markdown file's relative links and images resolve from. */
 export function fileMarkdownBaseDir(cwd: string, relativePath: string): string {
-  const lastSeparator = Math.max(relativePath.lastIndexOf("/"), relativePath.lastIndexOf("\\"));
+  const slash = relativePath.lastIndexOf("/");
+  const lastSeparator = isWindowsAbsolutePath(cwd)
+    ? Math.max(slash, relativePath.lastIndexOf("\\"))
+    : slash;
   return lastSeparator >= 0
     ? resolvePathLinkTarget(relativePath.slice(0, lastSeparator + 1), cwd)
     : cwd;

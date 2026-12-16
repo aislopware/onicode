@@ -43,6 +43,7 @@ export async function removeWorktreeContents(
 
   // Async moves yield to the event loop so SIGTERM/SIGINT can interrupt and roll back cleanly.
   // Links move as links, so nothing outside the tree is followed. `from` goes only once empty.
+  const movedLinks: string[] = [];
   const moveTree = async (from: string, to: string) => {
     throwIfCancelled();
     const { mode } = await fsp.stat(from);
@@ -55,7 +56,10 @@ export async function removeWorktreeContents(
       const source = NodePath.join(from, entry.name);
       const target = NodePath.join(to, entry.name);
       if (entry.isDirectory()) await moveTree(source, target);
-      else await fsp.rename(source, target);
+      else {
+        await fsp.rename(source, target);
+        if (entry.isSymbolicLink()) movedLinks.push(target);
+      }
     }
     throwIfCancelled();
     if (created) await fsp.chmod(to, mode);
@@ -131,14 +135,30 @@ export async function removeWorktreeContents(
     // so cancellation during deletion exits immediately instead of waiting on the rollback window.
     process.off("SIGTERM", onSigterm);
     process.off("SIGINT", onSigint);
+    // A link into the worktree, such as a junction Next.js keeps in `.next`, now points nowhere.
+    // Electron 44's rm on Windows returns without deleting anything from a tree that holds one.
+    const unlinkMovedLinks = async () => {
+      for (const link of movedLinks) {
+        try {
+          await fsp.unlink(link);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException | null)?.code !== "ENOENT") throw error;
+        }
+      }
+    };
+    const removeAside = async () => {
+      await unlinkMovedLinks();
+      await fsp.rm(aside, { recursive: true, force: true, maxRetries: 3 });
+      if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
+    };
     // Clear read-only bits on failure and treat a still-locked staging folder (e.g., transient
     // Windows AV lock) as best-effort so Git metadata still cleans up.
     try {
-      await fsp.rm(aside, { recursive: true, force: true, maxRetries: 3 });
+      await removeAside();
     } catch {
       makeTreeWritable(aside);
       try {
-        await fsp.rm(aside, { recursive: true, force: true, maxRetries: 3 });
+        await removeAside();
       } catch (cleanupError) {
         process.stderr.write(
           `warning: failed to remove staging folder '${aside}': ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}\n`,

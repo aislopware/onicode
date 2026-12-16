@@ -315,6 +315,54 @@ it.effect.each([
   ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("finds a subagent's launch call under the instance's own CLAUDE_CONFIG_DIR", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const configDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "oni-claude-subagent-config-",
+      });
+      const subagentsDir = path.join(
+        yield* writeClaudeSession(configDir),
+        FORK_SESSION_ID,
+        "subagents",
+      );
+      yield* fileSystem.makeDirectory(subagentsDir, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(subagentsDir, "agent-a1.jsonl"),
+        JSON.stringify({
+          ...sessionEntry("bbbbbbbb-0000-4000-8000-000000000001", null, {
+            role: "user",
+            content: "launch brief",
+          }),
+          isSidechain: true,
+          agentId: "a1",
+        }),
+      );
+      // Current CLIs record the launch call only in this sidecar, not in the transcript.
+      yield* fileSystem.writeFileString(
+        path.join(subagentsDir, "agent-a1.meta.json"),
+        JSON.stringify({ agentType: "general-purpose", toolUseId: "toolu_launch" }),
+      );
+
+      const toolUseId = yield* Effect.gen(function* () {
+        const runner = yield* ClaudeAgentSdkQueryRunner;
+        return yield* runner.subagentLaunchToolUseId({
+          sessionId: FORK_SESSION_ID,
+          agentId: "a1",
+          dir: "/repo",
+          environment: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+          threadId: ThreadId.make("thread-subagent-config-dir"),
+          providerSessionId: ProviderSessionId.make("session-subagent-config-dir"),
+        });
+      }).pipe(Effect.provide(makeTestQueryRunner()));
+
+      assert.equal(toolUseId, "toolu_launch");
+    }),
+  ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 const realQueryRunner = makeTestQueryRunner();
 
 const resumedMcpQueryInput = {

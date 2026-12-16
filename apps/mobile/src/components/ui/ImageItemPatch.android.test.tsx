@@ -92,8 +92,14 @@ function loadPatchedImageItem(): ComponentType<ImageItemProps> {
         Value: FakeAnimatedValue,
         ValueXY: FakeAnimatedValueXY,
         createAnimatedComponent: <T,>(Component: T) => Component,
-        Image: (props: { readonly source?: { readonly uri?: string } }) => (
-          <div data-rn-image={props.source?.uri ?? ""} />
+        Image: (props: {
+          readonly source?: { readonly uri?: string };
+          readonly resizeMethod?: string;
+        }) => (
+          <div
+            data-rn-image={props.source?.uri ?? ""}
+            data-resize-method={props.resizeMethod ?? ""}
+          />
         ),
       },
       ScrollView: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
@@ -246,10 +252,27 @@ describe("react-native-image-viewing Android SVG fallback patch", () => {
       rerender("file:///photo.png");
       await Promise.resolve();
     });
-    expect(container.querySelector("[data-rn-image]")?.getAttribute("data-rn-image")).toBe(
-      "file:///photo.png",
-    );
+    // Image defers mounting until dimensions resolve so Fresco does not lock in resizeMethod="auto".
+    expect(container.querySelector("[data-rn-image]")).toBeNull();
     expect(container.querySelector("[data-loading]")).not.toBeNull();
+
+    dimensionsByUri.set("file:///photo.png", { width: 800, height: 600 });
+    await act(async () => {
+      rerender("file:///photo.png");
+      await Promise.resolve();
+    });
+    const renderedPng = container.querySelector("[data-rn-image]");
+    expect(renderedPng?.getAttribute("data-rn-image")).toBe("file:///photo.png");
+    expect(renderedPng?.getAttribute("data-resize-method")).toBe("none");
+
+    dimensionsByUri.set("file:///huge.png", { width: 6000, height: 5000 });
+    await act(async () => {
+      rerender("file:///huge.png");
+      await Promise.resolve();
+    });
+    expect(container.querySelector("[data-rn-image]")?.getAttribute("data-resize-method")).toBe(
+      "auto",
+    );
   });
 
   it("releases zero-dimension fallback images without dividing by zero or spinning forever", async () => {

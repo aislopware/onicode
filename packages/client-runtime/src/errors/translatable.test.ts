@@ -17,7 +17,7 @@ const decodeDefect = Schema.decodeUnknownSync(Schema.Defect());
 describe("error display messages", () => {
   it("show a Git failure in the active language, without the operation and cwd", () => {
     const resolve = ((message, options) => `[fr] ${mSource(message, options)}`) as M;
-    const failure = (reason?: "branch_already_exists") =>
+    const failure = (reason?: "branch_already_exists" | "push_hook_failed") =>
       new GitCommandError({
         operation: "GitVcsDriver.createRef",
         command: "git",
@@ -29,6 +29,9 @@ describe("error display messages", () => {
     for (const display of [thrownErrorMessage, errorDisplayMessage]) {
       expect(display(failure("branch_already_exists"), resolve)).toBe(
         "[fr] A branch with this name already exists.",
+      );
+      expect(display(failure("push_hook_failed"), resolve)).toBe(
+        "Commit, stash, or discard them, then switch again.",
       );
       expect(display(failure(), resolve)).toBe(
         "Commit, stash, or discard them, then switch again.",

@@ -5034,6 +5034,8 @@
   "0ba7966abb97cdd6": ["Aktualizacja onicode@", ["version"], " została wycofana."],
   "d3c7cd1eab8e4c60": ["Aktualizacja onicode@", ["version"], " nie powiodła się."],
   "271334d88b8554f9": "Aktualizacja serwera nie powiodła się.",
+  "618f40aa645e4eeb": "Narzędzia Onicode",
+  "4794fd5ae2302a97": ["Zawsze dozwolone: ", ["count"]],
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",
   "1f18ce565b54190e": [
     [
@@ -5198,6 +5200,7 @@
     ]
   ],
   "a413c99814db28ad": "Zatwierdzanie hooków push",
+  "c28f422543af48ca": "Zawsze zezwalaj w tym projekcie",
   "a27e1df3756e7612": "Uruchomić hooki push tego repozytorium?",
   "cd0fd292769f4198": "Plik hooka",
   "86fd5e56fce46f08": "Skonfigurowany hook",
@@ -14208,6 +14211,7 @@
   "080216bcb7953282": "Przeglądarka podglądu",
   "cc274ca68179cb42": "Dostęp agenta do przeglądarki",
   "f10b70ce3d236ea6": "Pozwalaj agentom używać przeglądarki podglądu w aplikacji.",
+  "87fb3f6be3f8e816": ["Cofnij zgodę na użycie ", ["tool"]],
   "e2c145d54ad3df58": "Usuwaj informacje o autorstwie agentów przy scalaniu",
   "a3fb8ed4e97fd182": "Usuwa rozpoznane informacje o autorstwie agentów z komunikatów scalenia i squasha na hostach, które to obsługują, zachowując ludzkich współautorów. Obejmuje automatyczne scalanie. Nie obejmuje kolejek scalania, scalania stosów i istniejących commitów.",
   "5dd232f61ab522d2": "Automatycznie pulluj",
@@ -14907,6 +14911,7 @@
   "79729cd89c9c2464": "Synchronizuj sejf",
   "454ae824ead1e753": "sealed",
   "c3634a39f8c033a6": "Cofnij",
+  "fffe0c4762768026": "Resetuj wszystkie",
   "ce329f267fe8d040": ["Morning Digest (", ["count"], ")"],
   "607cce73affd6d74": "Tier A",
   "8040cbe8a1653e9b": "Tier B",

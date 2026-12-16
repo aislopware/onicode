@@ -2535,6 +2535,12 @@ async function readParentInbox(profileRoot: string, rootSessionId: string) {
 
 type ParentInbox = Awaited<ReturnType<typeof readParentInbox>>;
 
+function parentInboxReader(profileRoot: string, rootSessionId: string) {
+  let inbox: Promise<ParentInbox | null> | undefined;
+  // Fail closed for classic children without discarding confirmed roster matches.
+  return () => (inbox ??= readParentInbox(profileRoot, rootSessionId).catch(() => null));
+}
+
 function childReportToFailure(report: ChildReport): AcpOutlivingSubagentFailure {
   const occurredAt = parseTranscriptTimestamp(report.timestamp);
   const keySuffix =
@@ -2779,18 +2785,7 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
           childIds.add(convId);
         }
       }
-      let parent: ParentInbox | null | undefined;
-      const getParent = async (): Promise<ParentInbox | null> => {
-        if (parent === undefined) {
-          try {
-            parent = await readParentInbox(profileRoot, input.rootSessionId);
-          } catch {
-            // Fail closed for classic children without discarding confirmed roster matches.
-            parent = null;
-          }
-        }
-        return parent;
-      };
+      const getParent = parentInboxReader(profileRoot, input.rootSessionId);
       const collectTaskIds = async (
         childId: string,
         swarmMember: DiskSwarmMember | undefined,
@@ -2928,7 +2923,7 @@ export const readAntigravityChildrenWorkState = Effect.fn("readAntigravityChildr
               continue;
             }
           }
-          if (parentInbox !== null && parentInbox.stoppedAt !== undefined) {
+          if (swarmMember.working && parentInbox !== null && parentInbox.stoppedAt !== undefined) {
             childMessages ??= await readInbox(profileRoot, childId).catch(() => undefined);
             if (
               childMessages !== undefined &&
@@ -3090,7 +3085,7 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       input.rootSessionId,
     );
     const launchIds = new Map<string, (typeof children)[number]>();
-    let parent: ParentInbox | undefined;
+    const getParent = parentInboxReader(profileRoot, input.rootSessionId);
     for (const childId of childIds) {
       const record = await readDetachedSubagent(profileRoot, input.rootSessionId, childId);
       if (record === undefined || record.state === "SUBAGENT_STATE_KILLED") continue;
@@ -3101,10 +3096,10 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
       if (childInbox === undefined) continue;
       // Board posts are not completion notices. The roster decides for swarm workers unless halted.
       if (swarmMember !== undefined) {
-        parent ??= await readParentInbox(profileRoot, input.rootSessionId).catch(() => undefined);
+        const parent = await getParent();
         const halt = parent?.systemHalts.get(childId);
         if (
-          parent !== undefined &&
+          parent !== null &&
           halt !== undefined &&
           !(await childAtWorkSinceReport(
             profileRoot,
@@ -3117,13 +3112,16 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
           continue;
         }
         if (
-          parent?.stoppedAt !== undefined &&
+          swarmMember.working &&
+          parent !== null &&
+          parent.stoppedAt !== undefined &&
           (await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt))
         ) {
           continue;
         }
       } else {
-        parent ??= await readParentInbox(profileRoot, input.rootSessionId);
+        const parent = await getParent();
+        if (parent === null) continue;
         const report = parent.reported.get(childId);
         const working =
           (await childAtWorkSinceReport(

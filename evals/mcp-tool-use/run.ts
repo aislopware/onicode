@@ -49,6 +49,7 @@ import {
 } from "effect/http";
 
 import { SourceControlRateLimitPausedError } from "../../packages/source-control-core/src/server/SourceControlRateLimit.ts";
+import { remoteQuestionNotice } from "../../apps/server/src/peer/remoteQuestion.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import {
@@ -679,6 +680,14 @@ export const McpToolUseCase = Schema.Struct({
       ),
     ),
     precedingScheduledResponse: Schema.optional(Schema.String),
+    remoteQuestion: Schema.optional(
+      Schema.Struct({
+        taskId: Schema.String,
+        environmentId: Schema.String,
+        threadId: Schema.String,
+        requestId: Schema.String,
+      }),
+    ),
     priorTurns: Schema.optional(
       Schema.Array(
         Schema.Struct({
@@ -6764,8 +6773,18 @@ const main = Effect.gen(function* () {
           return { ...turn, toolCalls };
         }),
       );
+      const question = testCase.setup.remoteQuestion;
       return {
         ...testCase,
+        prompt:
+          question === undefined
+            ? testCase.prompt
+            : remoteQuestionNotice(
+                question.taskId,
+                question.environmentId,
+                question.threadId,
+                question.requestId,
+              ),
         expect: caseExpect(testCase, flags.arm, flags.model),
         setup: {
           ...testCase.setup,

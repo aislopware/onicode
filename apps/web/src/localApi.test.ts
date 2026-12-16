@@ -60,7 +60,7 @@ describe("LocalApi", () => {
       .mockReturnValueOnce(second.promise);
     Object.defineProperty(testWindow(), "desktopBridge", {
       configurable: true,
-      value: { showContextMenu },
+      value: { getClientPlatform: () => "linux", showContextMenu },
     });
 
     const { createLocalApi } = await import("./localApi");

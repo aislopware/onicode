@@ -210,6 +210,9 @@ press returns to the previous thread; hold Ctrl to see the list, press Tab to
 move, and release to open (`Escape` cancels). A custom binding without Ctrl
 switches straight to the previous thread.
 
+`thread.toggleRead` marks the focused thread's latest result read or unread. It has no default
+shortcut.
+
 `chat.citeSelection` cites the text selected in an assistant message, like clicking
 **Cite**. It has no default shortcut.
 

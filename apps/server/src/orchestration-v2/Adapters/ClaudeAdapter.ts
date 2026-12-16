@@ -79,6 +79,7 @@ import {
   type ForkSessionResult,
   getSessionMessages,
   getSubagentMessages,
+  type GetSubagentMessagesOptions,
   type HookCallback,
   type HookCallbackMatcher,
   type HookInput,
@@ -188,6 +189,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
+import { directoryCandidateNames } from "@onicode/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
@@ -1169,6 +1171,7 @@ export interface ClaudeAgentSdkSubagentLookupInput {
   readonly sessionId: string;
   readonly agentId: string;
   readonly dir: string | null;
+  readonly environment: NodeJS.ProcessEnv;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
 }
@@ -1599,6 +1602,18 @@ const decodeClaudeHistoryMessages = Schema.decodeUnknownEffect(
   ),
 );
 
+const decodeClaudeSubagentMessages = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({
+        type: Schema.String,
+        parent_tool_use_id: Schema.NullOr(Schema.String),
+        message: Schema.Unknown,
+      }),
+    ),
+  ),
+);
+
 interface ClaudeHistoryMessage {
   readonly type: string;
   readonly uuid: string;
@@ -1749,12 +1764,25 @@ const claudeEnvironmentIn = (
   return configDir === undefined ? environment : { ...environment, CLAUDE_CONFIG_DIR: configDir };
 };
 
-// The SDK reads CLAUDE_CONFIG_DIR from process.env. Isolate custom homes in a
+// The SDK reads CLAUDE_CONFIG_DIR from process.env. Read other Claude homes in the history
 // worker so concurrent providers keep the server's environment.
+const sharesServerClaudeHome = Effect.fnUntraced(function* (
+  path: Path.Path,
+  environment: NodeJS.ProcessEnv,
+) {
+  const homeDirectory = yield* HostProcess.HomeDirectory;
+  return (
+    claudeConfigDirOf(path, environment, homeDirectory) ===
+    claudeConfigDirOf(path, yield* HostProcess.Environment, homeDirectory)
+  );
+});
+
 const runClaudeWorker = Effect.fn("runClaudeWorker")(function* (input: {
-  readonly method: "forkSession" | "getSessionMessages" | "deleteSession";
+  readonly method: "forkSession" | "getSessionMessages" | "getSubagentMessages" | "deleteSession";
   readonly sessionId: string;
-  readonly options?: ForkSessionOptions;
+  readonly options?:
+    | ForkSessionOptions
+    | (GetSubagentMessagesOptions & { readonly agentId: string });
   readonly environment: NodeJS.ProcessEnv;
   readonly timeout?: Duration.Input;
 }) {
@@ -1786,7 +1814,7 @@ const runClaudeWorker = Effect.fn("runClaudeWorker")(function* (input: {
       },
     ),
     // Complete session histories have no status-probe size limit; stderr stays bounded.
-    input.method === "getSessionMessages"
+    input.method === "getSessionMessages" || input.method === "getSubagentMessages"
       ? { maxStdoutBytes: Number.POSITIVE_INFINITY }
       : undefined,
   ).pipe(Effect.timeout(input.timeout ?? "30 seconds"));
@@ -2669,6 +2697,34 @@ export const makeLayerQueryRunner = (
         } satisfies ClaudeAgentSdkQuerySession;
       });
 
+      const readSubagentMessages = Effect.fnUntraced(function* (
+        input: ClaudeAgentSdkSubagentLookupInput,
+        limit?: number,
+      ) {
+        const options = {
+          ...(input.dir === null ? {} : { dir: input.dir }),
+          ...(limit === undefined ? {} : { limit }),
+        };
+        const environment = claudeEnvironmentIn(path, input.environment, input.dir);
+        if (yield* sharesServerClaudeHome(path, environment)) {
+          return yield* Effect.tryPromise({
+            try: () => getSubagentMessages(input.sessionId, input.agentId, options),
+            catch: (cause) => queryRunnerError(cause, "getSubagentMessages"),
+          });
+        }
+        return yield* runClaudeWorker({
+          method: "getSubagentMessages",
+          sessionId: input.sessionId,
+          options: { ...options, agentId: input.agentId },
+          environment,
+        }).pipe(
+          Effect.flatMap(decodeClaudeSubagentMessages),
+          Effect.mapError((cause) => queryRunnerError(cause, "getSubagentMessages")),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(Path.Path, path),
+        );
+      });
+
       return ClaudeAgentSdkQueryRunner.of({
         allocateSessionId: random.uuidV4(),
         open: Effect.fn("ClaudeAgentSdkQueryRunner.open")(function* (
@@ -2735,11 +2791,7 @@ export const makeLayerQueryRunner = (
               options: input.options,
             },
           });
-          const hostEnvironment = yield* HostProcess.Environment;
-          const homeDirectory = yield* HostProcess.HomeDirectory;
-          const usesHostConfig =
-            claudeConfigDirOf(path, input.environment, homeDirectory) ===
-            claudeConfigDirOf(path, hostEnvironment, homeDirectory);
+          const usesHostConfig = yield* sharesServerClaudeHome(path, input.environment);
           const fork: Effect.Effect<
             ForkSessionResult & { readonly headMessageId?: string },
             ClaudeAgentSdkQueryRunnerError
@@ -2856,14 +2908,7 @@ export const makeLayerQueryRunner = (
                 agentId: input.agentId,
               },
             });
-            const messages = yield* Effect.tryPromise({
-              try: () =>
-                getSubagentMessages(input.sessionId, input.agentId, {
-                  ...(input.dir === null ? {} : { dir: input.dir }),
-                  limit: 1,
-                }),
-              catch: (cause) => queryRunnerError(cause, "getSubagentMessages"),
-            });
+            const messages = yield* readSubagentMessages(input, 1);
             const toolUseId = messages[0]?.parent_tool_use_id ?? null;
             yield* logProtocolEvent({
               direction: "incoming",
@@ -2876,15 +2921,7 @@ export const makeLayerQueryRunner = (
         subagentModel: Effect.fn("ClaudeAgentSdkQueryRunner.subagentModel")(function* (
           input: ClaudeAgentSdkSubagentLookupInput,
         ) {
-          const messages = yield* Effect.tryPromise({
-            try: () =>
-              getSubagentMessages(
-                input.sessionId,
-                input.agentId,
-                input.dir === null ? {} : { dir: input.dir },
-              ),
-            catch: (cause) => queryRunnerError(cause, "getSubagentMessages"),
-          });
+          const messages = yield* readSubagentMessages(input);
           return (
             messages
               .toReversed()
@@ -5059,6 +5096,7 @@ const CLAUDE_KNOWN_TOOL_CLASSIFICATIONS: Record<
   monitor: { itemType: "dynamic_tool", requestKind: "command" },
   multiedit: { itemType: "file_change", requestKind: "file-change" },
   notebookedit: { itemType: "file_change", requestKind: "file-change" },
+  powershell: { itemType: "command_execution", requestKind: "command" },
   read: { itemType: "dynamic_tool", requestKind: "file-read" },
   sendmessage: { itemType: "dynamic_tool", requestKind: "command" },
   task: { itemType: "dynamic_tool", requestKind: "command" },
@@ -7632,6 +7670,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       : yield* resolveClaudeHomePath(adapterOptions.settings, adapterOptions.environment).pipe(
           Effect.provideService(Path.Path, path),
         );
+  const claudeTranscriptEnvironment = (cwd: string | null | undefined): NodeJS.ProcessEnv =>
+    adapterOptions.transcriptHome !== undefined
+      ? {
+          ...adapterOptions.environment,
+          CLAUDE_CONFIG_DIR: adapterOptions.transcriptHome,
+        }
+      : claudeEnvironmentIn(path, adapterOptions.environment, cwd);
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
   const hostHome = yield* HostProcess.HomeDirectory;
@@ -10083,6 +10128,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               sessionId: nativeThreadId,
               agentId: taskId,
               dir: context.input.runtimePolicy.cwd,
+              environment: claudeTranscriptEnvironment(context.input.runtimePolicy.cwd),
               threadId: context.input.threadId,
               providerSessionId: input.providerSessionId,
             })
@@ -10119,6 +10165,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               sessionId: resume.nativeThreadId,
               agentId: resume.taskId,
               dir: resume.context.input.runtimePolicy.cwd,
+              environment: claudeTranscriptEnvironment(resume.context.input.runtimePolicy.cwd),
               threadId: resume.context.input.threadId,
               providerSessionId: input.providerSessionId,
             })
@@ -10718,9 +10765,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
           // Claude names the project folder after the resolved, possibly hashed, cwd; find the session instead.
           let found: string | undefined;
-          for (const project of yield* fileSystem
-            .readDirectory(projectsDir)
-            .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))) {
+          for (const project of yield* fileSystem.readDirectoryEntries(projectsDir).pipe(
+            Effect.map(directoryCandidateNames),
+            Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          )) {
             const candidate = path.join(projectsDir, project, context.nativeThreadId, "subagents");
             if (
               yield* fileSystem
@@ -17070,13 +17118,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
         });
 
-        const claudeForkEnvironment = (cwd: string | null | undefined): NodeJS.ProcessEnv =>
-          adapterOptions.transcriptHome !== undefined
-            ? {
-                ...adapterOptions.environment,
-                CLAUDE_CONFIG_DIR: adapterOptions.transcriptHome,
-              }
-            : claudeEnvironmentIn(path, adapterOptions.environment, cwd);
+        const claudeForkEnvironment = claudeTranscriptEnvironment;
 
         const locateClaudeTranscript = Effect.fnUntraced(function* (
           live: Pick<ClaudeLiveQueryContext, "nativeThreadId" | "settingsCwd" | "transcriptPath">,
@@ -17110,7 +17152,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           if (live.transcriptPath === null) return null;
           let newest: { readonly path: string; readonly mtime: number } | undefined;
-          for (const project of yield* fileSystem.readDirectory(projectsDir)) {
+          for (const project of directoryCandidateNames(
+            yield* fileSystem.readDirectoryEntries(projectsDir),
+          )) {
             const candidate = path.join(projectsDir, project, fileName);
             const mtime = yield* fileTime(candidate);
             if (mtime === undefined) continue;
@@ -19385,9 +19429,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // Any message in any transcript copy means Claude may still resume it.
           let found = false;
           let unreadable = false;
-          for (const project of yield* fileSystem.readDirectory(projectsDir)) {
+          for (const project of directoryCandidateNames(
+            yield* fileSystem.readDirectoryEntries(projectsDir),
+          )) {
             const transcriptPath = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
-            // Stray files beside the project dirs fail with ENOTDIR.
             if (
               !(yield* fileSystem.exists(transcriptPath).pipe(Effect.orElseSucceed(() => false)))
             ) {

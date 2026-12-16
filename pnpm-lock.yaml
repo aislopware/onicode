@@ -415,9 +415,9 @@ patchedDependencies:
   micromark-extension-gfm-table@2.1.2: 2c12521ff3ac86c7e7b6e76d8b4d9470f6bcd8552c948d9dae00e37c9d33af45
   micromark-extension-llm-math@3.1.0: 0ac034238b662e56c3a5bda79d499ff8e2a2bf8b6ac33fc78bfa1e367fffaa25
   micromark@4.0.3: cb79edde7eca83bbcaaafb6ceb7b044b81b987314cde4910823b15257ecada67
-  node-pty@1.2.0-beta.19: ef50360bede887399afa997f0803bb05c4c50b6ef238abc7e8a115ab5f0fe8c1
+  node-pty@1.2.0-beta.19: 91103c985d230bb96a6e9c82e956728b379d453607aaaa1831435f80956e666a
   react-native-gesture-handler@3.5.1: 171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98
-  react-native-image-viewing@0.3.0: 714a22a1cba23343717de950810a586db3593c475ed6090471d03ebc1b618b1a
+  react-native-image-viewing@0.3.0: 95e96570af43a7a93d8cf93bf91d945c20d0b06f3a46beccb23317197211e62e
   react-native-keyboard-controller@1.25.1: 3be96acd92538a0b09891b4a63ec86fb4b2a9cd1d4bd32ecf12a00377c1b5ec7
   react-native-pdf-jsi@6.2.2: bce44e7dfd823c6f7676cfd5f4c068c9ea5b9340222856fbc933b0571cd29b18
   react-native-reanimated@4.8.1: db905565fb5bd6f0fa7196d5bc417466556aba0abcd81487e84e8e1d1a2f68f7
@@ -501,6 +501,9 @@ importers:
       gt-i18n:
         specifier: 12.0.0-samsara.21
         version: 12.0.0-samsara.21(typescript@7.0.2)
+      koffi:
+        specifier: 3.5.0
+        version: 3.5.0
       playwright-core:
         specifier: 1.66.0
         version: 1.66.0
@@ -784,7 +787,7 @@ importers:
         version: 3.5.1(patch_hash=171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98)(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       react-native-image-viewing:
         specifier: 0.3.0
-        version: 0.3.0(patch_hash=714a22a1cba23343717de950810a586db3593c475ed6090471d03ebc1b618b1a)(expo-image@58.0.19(expo@58.1.3)(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-safe-area-context@5.11.1(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        version: 0.3.0(patch_hash=95e96570af43a7a93d8cf93bf91d945c20d0b06f3a46beccb23317197211e62e)(expo-image@58.0.19(expo@58.1.3)(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-safe-area-context@5.11.1(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       react-native-keyboard-controller:
         specifier: 1.25.1
         version: 1.25.1(patch_hash=3be96acd92538a0b09891b4a63ec86fb4b2a9cd1d4bd32ecf12a00377c1b5ec7)(d20949d6bbb8884de0864a29b4acf646)
@@ -1010,7 +1013,7 @@ importers:
         version: 3.5.0
       node-pty:
         specifier: 1.2.0-beta.19
-        version: 1.2.0-beta.19(patch_hash=ef50360bede887399afa997f0803bb05c4c50b6ef238abc7e8a115ab5f0fe8c1)
+        version: 1.2.0-beta.19(patch_hash=91103c985d230bb96a6e9c82e956728b379d453607aaaa1831435f80956e666a)
       onnxruntime-node:
         specifier: 1.31.1
         version: 1.31.1
@@ -2340,6 +2343,9 @@ importers:
       hast-util-to-html:
         specifier: ^9.0.7
         version: 9.0.7
+      koffi:
+        specifier: 3.5.0
+        version: 3.5.0
       micromark-util-types:
         specifier: 'catalog:'
         version: 2.0.3
@@ -21184,7 +21190,7 @@ snapshots:
 
   node-int64@0.4.0: {}
 
-  node-pty@1.2.0-beta.19(patch_hash=ef50360bede887399afa997f0803bb05c4c50b6ef238abc7e8a115ab5f0fe8c1):
+  node-pty@1.2.0-beta.19(patch_hash=91103c985d230bb96a6e9c82e956728b379d453607aaaa1831435f80956e666a):
     dependencies:
       node-addon-api: 7.1.1
 
@@ -21981,7 +21987,7 @@ snapshots:
       react: 19.3.0
       react-native: 0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1)
 
-  react-native-image-viewing@0.3.0(patch_hash=714a22a1cba23343717de950810a586db3593c475ed6090471d03ebc1b618b1a)(expo-image@58.0.19(expo@58.1.3)(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-safe-area-context@5.11.1(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0):
+  react-native-image-viewing@0.3.0(patch_hash=95e96570af43a7a93d8cf93bf91d945c20d0b06f3a46beccb23317197211e62e)(expo-image@58.0.19(expo@58.1.3)(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native-safe-area-context@5.11.1(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0):
     dependencies:
       expo-image: 58.0.19(expo@58.1.3)(react-native@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(@react-native/metro-config@0.88.2(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.3)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       react: 19.3.0

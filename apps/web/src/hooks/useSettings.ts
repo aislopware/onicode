@@ -756,7 +756,7 @@ export function usePrimarySettings<T = UnifiedSettings>(
   return useMergedSettings(settings, selector);
 }
 
-const PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE = msg(
+export const PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE = msg(
   "This setting is saved on a server, and no server is connected to save it. Connect an environment first.",
 );
 

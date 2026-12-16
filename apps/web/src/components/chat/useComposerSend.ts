@@ -601,7 +601,7 @@ export function useComposerSend(input: ComposerSendInput) {
     if ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();
-      } else {
+      } else if (promptAtSend.trim().length > 0 || !draftHoldsOnlyText(composerDraftTarget)) {
         toastManager.add(
           stackedThreadToast({
             type: "info",

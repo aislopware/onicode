@@ -27,7 +27,9 @@ URL and setup commands or steps.
 
 To copy the MCP URL of the machine you are on without the dialog, use **MCP URL**
 in **Settings → Sharing & access**. It shows the public address when public agents
-are on, otherwise a `localhost` or `https` address.
+are on, otherwise a `localhost` or `https` address. On a headless host, run
+`onicode mcp url` to print the running server's MCP endpoint (or
+`onicode mcp url --json` to also see whether it uses public access).
 
 ## Approve a sign-in
 

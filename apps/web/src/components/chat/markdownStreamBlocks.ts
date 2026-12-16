@@ -233,6 +233,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   // Code spans can cross soft line breaks within a non-blank chunk; if an earlier line left an
   // unmatched backtick, treat raw HTML on a later line as potentially exposed.
   let chunkHasUnmatchedBacktick = false;
+  let previousLine = "";
   for (const line of source.split("\n")) {
     const match: RegExpExecArray | null =
       hasFences && (!fence || line.includes(fence)) ? FENCE_PATTERN.exec(line) : null;
@@ -284,7 +285,14 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         checkpointHadFormattedHeading = hadFormattedHeading;
         checkpointMayHaveHtml = mayHaveHtml;
       }
-      if (headingNeedsWholeDocument(line, mayUnderline)) return null;
+      // A trailing dash below a dash item starts its sibling. Keep the whole document for
+      // possible raw HTML, whose ids can change the slugs of earlier headings.
+      const opensEmptyItem =
+        lineStart + line.length === source.length &&
+        !mayHaveHtml &&
+        /^-[ \t]*$/.test(line) &&
+        /^-(?:[ \t]|$)/.test(previousLine);
+      if (headingNeedsWholeDocument(line, mayUnderline && !opensEmptyItem)) return null;
       const insightOpener = INSIGHT_OPEN_PATTERN.exec(line)?.[1];
       const scanned =
         line.includes("`") || line.includes("<") || line.includes("](")
@@ -328,6 +336,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       mayHaveHtml = true;
     }
     lineStart += line.length + 1;
+    previousLine = line;
   }
   // Raw HTML can supply its own ids, which renumber the slugs the formatted headings were given.
   if (hadFormattedHeading && mayHaveHtml) return null;

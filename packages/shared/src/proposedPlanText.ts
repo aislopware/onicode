@@ -30,6 +30,10 @@ function headingNodeText(node: PhrasingContent, source: string, decodeText: bool
     : original;
 }
 
+function isSelfContainedTitle(line: string): boolean {
+  return !line.includes("[") && Boolean(headingText(line));
+}
+
 function renderHeading(node: Heading, source: string, decodeText: boolean): string | null {
   return (
     node.children
@@ -47,8 +51,7 @@ function parsePlanHeadings(source: string, lines: readonly string[]) {
   // Only link references can need later definitions in an ATX title. The body
   // handles ATX summaries itself, but an underlined Summary needs the parser.
   const titleOnly =
-    headingText(first) &&
-    !first.includes("[") &&
+    isSelfContainedTitle(first) &&
     lines
       .find((line, index) => index > 0 && line.trim())
       ?.trim()
