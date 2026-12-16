@@ -78,7 +78,7 @@ export function diffFileTreeModel(paths: ReadonlyArray<string>) {
   };
 }
 
-function collectDirectoryPaths(paths: ReadonlyArray<string>): ReadonlyArray<string> {
+export function collectDirectoryPaths(paths: ReadonlyArray<string>): ReadonlyArray<string> {
   const directories = new Set<string>();
   for (const path of paths) {
     for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {

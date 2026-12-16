@@ -1517,7 +1517,7 @@ describe("rendered Markdown select all", () => {
   });
 
   it("copies only a word selected inside the preview", async () => {
-    using _settings = setup();
+    await using _settings = setup();
     await using screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
         {markdownPreview(false, "---\ntitle: Internal draft\n---\n\nHello\n", "draft.md")}
@@ -1537,7 +1537,7 @@ describe("rendered Markdown select all", () => {
   });
 
   it("copies every section when the native Select All command runs", async () => {
-    using _settings = setup();
+    await using _settings = setup();
     const style = document.createElement("style");
     style.textContent = appCss;
     document.head.append(style);
@@ -1575,7 +1575,7 @@ describe("rendered Markdown select all", () => {
   });
 
   it("keeps a selection's start while it is dragged across offscreen sections", async () => {
-    using _settings = setup();
+    await using _settings = setup();
     const style = document.createElement("style");
     style.textContent = appCss;
     document.head.append(style);
