@@ -10506,3 +10506,4 @@ fe37e54b8d	take	kept Onicode's workspaceUsesColumns(tab): single source of truth
 52d2a4b6be	take	perf(client-runtime): parse each valid settlement date once (#57769)
 c7a6f43eae	take	fix(web): sent videos keep their thumbnail while uploading (#57782)
 afbc5554d2	take	perf(web): avoid Unicode folding for ASCII search labels (#57758)
+f6531e4484	take	deleted MusicPlayback.ts and minimapAudioSync.ts, removed 3 i18n keys across 11 locales, kept ~/icons, rendererRecoveryFiber, useViewportValue, @particle/dbus-next, and Sidebar scenery docs
