@@ -10534,3 +10534,4 @@ b2c44cf425	take	kept Onicode's Intl.Segmenter + graphemeFloor String.ts and adop
 e603cf43a5	take	fix(web): screen readers hear why Add provider would not continue (#57809)
 842d323572	take	applied review-index cache preserving .oni-refresh- and onicode-review-indexes-; applied 2 test assertions cleanly without 3-way conflict noise
 036b42fc93	take	kept Onicode's version-independent for-each-ref (refs/heads+remotes+tags+replace with symref/upstream), adopted upstream's stderr warning filter + per-gitCommonDir exit-128 invalidation + readStatusRefreshRefs cleanup
+c3a7395a48	take	adopted upstream single-pass ASCII foldSearchField with charMask/wordStartMask/bigramMask + preserved Onicode ReDoS-safe LINK/parseLinkedItemQuery and onicode/ branch prefix
