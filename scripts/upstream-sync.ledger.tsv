@@ -10216,3 +10216,4 @@ fde83ccda4	skip	--reason 100% apps/mobile-nitro ArchiveScreen using nitro-ui-ren
 8c8060e859	take	fix(web): open Odin terminal diagnostics at the reported line and column (#57029)
 57db2172c1	take	preserve Onicode accountRouting strip alongside upstream group strip in subagentProjection.ts
 56c4cb9403	take	preserve StoredClientSettingsSchema/LegacyClientSettings in clientSettingsFile.ts, drop removed FeedbackReport.ts/traceRelayRequest.ts/updateChannels.ts, scrub docs
+0b4ff48f24	take	preserve fullAccess/trackAgentClose/clientRequestId in pullRequests MCP handlers & tools, update 6-key agentContextBudget.json
