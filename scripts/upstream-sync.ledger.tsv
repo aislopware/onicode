@@ -10271,3 +10271,4 @@ ec0e25443b	take	preserved cloudTranscribeClientTimeoutMs and merged 929573e3cfc8
 9f0513b9e5	take	fix(web): subagent rows no longer cut off the provider logo and account initials (#57189)
 fe80ae4e53	take	fix(web): keep HTML checkboxes from toggling Markdown tasks (#57182)
 6782b7d5a6	take	preserved profileSync imports in ScheduledTasksSettings.tsx
+0d33aab4ed	take	fix(server): extract Windows archives with System32 tar (#57188)
