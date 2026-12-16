@@ -22,9 +22,16 @@ export function isSidebarUtilityPage(pathname: string) {
 }
 
 let mainAppHref: string | null = null;
-let appModalReturnHref: string | null = null;
-let appModalReturnHistoryIndex: number | null = null;
-let appModalReturnThreadTarget: ThreadRouteTarget | null = null;
+interface AppModalReturnLocation {
+  readonly href: string;
+  readonly historyIndex: number;
+  /** Whether the history entry is exactly `href`, so it can be stepped back to. */
+  readonly isHistoryEntry: boolean;
+  readonly threadTarget: ThreadRouteTarget | null;
+}
+// Pages a modal can return to, in history order; the last one is under the current entry. A
+// stack, because a page opened from a modal (the project importer) can be left back to that modal.
+let appModalReturnLocations: AppModalReturnLocation[] = [];
 let initialHistoryIndex = 0;
 let mainAppLocationVersion = 0;
 let appModalFocusSettled = false;
@@ -57,8 +64,16 @@ function dismissAppModalEntries(keys: readonly string[]) {
 /** Remembers where Settings, Usage, and the utility pages lead back to. */
 export function startMainAppLocationTracking(router: AnyRouter): () => void {
   initialHistoryIndex = router.state.location.state.__TSR_index;
+  appModalReturnLocations = [];
   const record = () => {
     const { pathname } = router.state.location;
+    if (isShellLessPage(pathname)) return;
+    const historyIndex = router.state.location.state.__TSR_index;
+    // A page at or after this entry was replaced or left by going back, so it is no longer
+    // under the current entry.
+    while ((appModalReturnLocations.at(-1)?.historyIndex ?? Number.NaN) >= historyIndex) {
+      appModalReturnLocations.pop();
+    }
     if (isAppModalPage(pathname)) {
       appModalFocusSettled = false;
       const key = router.state.location.state.__TSR_key;
@@ -68,13 +83,12 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     mainAppLocationVersion++;
     appModalEntryKeys = [];
     const href = withoutAssistantCitationHash(router.state.location.href);
-    appModalReturnHref = href;
-    // Only an entry that is exactly the return location can be stepped back to.
-    appModalReturnHistoryIndex =
-      href === router.state.location.href ? router.state.location.state.__TSR_index : null;
-    appModalReturnThreadTarget = resolveThreadRouteTarget(
-      router.state.matches.at(-1)?.params ?? {},
-    );
+    appModalReturnLocations.push({
+      href,
+      historyIndex,
+      isHistoryEntry: href === router.state.location.href,
+      threadTarget: resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}),
+    });
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
   };
   record();
@@ -94,7 +108,7 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
 
 /** The thread Settings or Usage opened over, for views mounted while the modal is open. */
 export function getAppModalReturnThreadTarget() {
-  return appModalReturnThreadTarget;
+  return appModalReturnLocations.at(-1)?.threadTarget ?? null;
 }
 
 export function useNavigateToMainApp() {
@@ -123,8 +137,9 @@ export function useCloseAppModal() {
       (closedOn !== undefined && router.history.location.state.__TSR_key !== closedOn)
     )
       return false;
-    const href = appModalReturnHref ?? mainAppHref ?? "/";
-    const returnIndex = appModalReturnHistoryIndex ?? Number.NaN;
+    const returnLocation = appModalReturnLocations.at(-1);
+    const href = returnLocation?.href ?? mainAppHref ?? "/";
+    const returnIndex = returnLocation?.isHistoryEntry ? returnLocation.historyIndex : Number.NaN;
     const steps = router.state.location.state.__TSR_index - returnIndex;
     // Written as a negated comparison so a missing (NaN) history index also falls back to
     // client navigation.
