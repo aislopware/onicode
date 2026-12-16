@@ -10386,3 +10386,4 @@ a2f2761bed	take	placed status tests in split GitVcsDriverCore.statusAndWorktrees
 ad5eacafd5	take	preserved CPU_SAMPLE_MAX_AGE_MS=60s + LOAD_AVERAGE_MS/VOLUME_REFRESH_MS
 75ed8a1edb	take	omitted 5 removed mobile-nitro/Nitro-only files
 5626029915	skip	removed mobile-nitro + nitro-ui-navigation patch only
+4ad69daeb0	take	fix(web): open GNU Make recipe failures at the makefile line in the terminal (#57482)
