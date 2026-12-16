@@ -19,7 +19,6 @@ const JS_TS_IGNORED = [
   /^oxlint-plugin-onicode\//,
   /^packages\/(?:provider-testing|source-control-testing)\//,
   /^apps\/mobile\/deps\//,
-  /^packages\/locator-engine\/src\/dom\/vendor\//,
   /(?:^|\/)_generated\//,
   /(?:\.gen|\.graphql)\.ts$/i,
   /(?:^|\/)routeTree\.gen\.ts$/,
@@ -60,13 +59,19 @@ function main() {
   const eventIndex = args.indexOf("--event");
   const eventName = eventIndex !== -1 ? args[eventIndex + 1] : process.env.GITHUB_EVENT_NAME || "";
   const pathsIndex = args.indexOf("--paths");
-  const files =
-    pathsIndex === -1
-      ? null
-      : fs
-          .readFileSync(args[pathsIndex + 1], "utf8")
-          .split("\n")
-          .filter(Boolean);
+  const delimiter = args.includes("--nul") ? "\0" : "\n";
+  let files = null;
+  if (pathsIndex !== -1 && args[pathsIndex + 1]) {
+    try {
+      files = fs
+        .readFileSync(args[pathsIndex + 1], "utf8")
+        .split(delimiter)
+        .filter(Boolean);
+    } catch {
+      // Fail open to all CodeQL languages when the changed-paths file cannot be read.
+      files = null;
+    }
+  }
   const { languages, hasLanguages } = decide(files, { eventName });
   console.log(`languages=${JSON.stringify(languages)}`);
   console.log(`has_languages=${hasLanguages}`);

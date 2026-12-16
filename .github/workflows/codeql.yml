@@ -40,7 +40,6 @@ on:
       - "!packages/provider-testing/**"
       - "!packages/source-control-testing/**"
       - "!apps/mobile/deps/**"
-      - "!packages/locator-engine/src/dom/vendor/**"
       - "!**/_generated/**"
       - "!**/*.gen.ts"
       - "!**/*.graphql.ts"
@@ -90,7 +89,6 @@ on:
       - "!packages/provider-testing/**"
       - "!packages/source-control-testing/**"
       - "!apps/mobile/deps/**"
-      - "!packages/locator-engine/src/dom/vendor/**"
       - "!**/_generated/**"
       - "!**/*.gen.ts"
       - "!**/*.graphql.ts"
@@ -154,8 +152,8 @@ jobs:
             # cannot drop a JS/TS scan behind a workflow-only push; push.paths still skips inert commits.
             decide
           elif git rev-parse --verify --quiet HEAD^1 >/dev/null \
-            && git diff --name-only --no-renames HEAD^1 HEAD > "$changed"; then
-            decide --paths "$changed"
+            && git diff -z --name-only --no-renames HEAD^1 HEAD > "$changed"; then
+            decide --nul --paths "$changed"
           fi
           echo "Could not resolve diff; failing open to all CodeQL languages."
           decide

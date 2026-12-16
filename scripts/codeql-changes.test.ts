@@ -1,3 +1,8 @@
+// oxlint-disable effecttsgo/node-builtin-import -- spawns the standalone CLI script against temporary NUL-delimited path lists.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -80,10 +85,39 @@ describe("codeql-changes", () => {
   it("classifies individual files accurately", () => {
     expect(affectsJavaScript("apps/web/src/components/ChatView.tsx")).toBe(true);
     expect(affectsJavaScript("apps/server/src/http.test.ts")).toBe(false);
-    // Production injected page scripts must stay scanned by CodeQL.
+    // Production injected page scripts and shipped DOM matchers must stay scanned by CodeQL.
     expect(affectsJavaScript("packages/obu-core/src/page-js/inject.js")).toBe(true);
     expect(affectsJavaScript("packages/obu-core/src/pageScripts.generated.ts")).toBe(true);
+    expect(affectsJavaScript("packages/locator-engine/src/dom/vendor/playwright/ariaRole.ts")).toBe(
+      true,
+    );
     expect(affectsActions(".github/workflows/release.yml")).toBe(true);
     expect(affectsActions(".github/scripts/ci-changes.cjs")).toBe(false);
+  });
+
+  it("handles NUL-delimited non-ASCII paths and fails open when --paths is unreadable", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onicode-codeql-changes-"));
+    try {
+      const script = NodePath.resolve(import.meta.dirname, "../.github/scripts/codeql-changes.cjs");
+      const nulFile = NodePath.join(dir, "changed.nul");
+      NodeFS.writeFileSync(nulFile, "apps/web/src/tệp với dấu cách.ts\0docs/README.md\0", "utf8");
+      const nulOut = NodeChildProcess.execFileSync(
+        process.execPath,
+        [script, "--event", "pull_request", "--nul", "--paths", nulFile],
+        { encoding: "utf8" },
+      );
+      expect(nulOut).toContain('languages=["javascript-typescript"]');
+      expect(nulOut).toContain("has_languages=true");
+
+      const missingOut = NodeChildProcess.execFileSync(
+        process.execPath,
+        [script, "--event", "pull_request", "--nul", "--paths", NodePath.join(dir, "missing.nul")],
+        { encoding: "utf8" },
+      );
+      expect(missingOut).toContain('languages=["javascript-typescript","actions"]');
+      expect(missingOut).toContain("has_languages=true");
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

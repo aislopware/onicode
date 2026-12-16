@@ -28,7 +28,6 @@ paths-ignore:
   - "packages/provider-testing/**"
   - "packages/source-control-testing/**"
   - "apps/mobile/deps/**"
-  - "packages/locator-engine/src/dom/vendor/**"
   - "**/_generated/**"
   - "**/*.gen.ts"
   - "**/*.graphql.ts"

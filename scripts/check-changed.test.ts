@@ -535,3 +535,34 @@ it("reports which input category changed when files mutate during a passing run"
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
 });
+
+it("selects sibling test suites when a *.testkit.ts helper changes", () => {
+  using project = launcherFixture();
+  project.write("packages/example/feature.testkit.ts", "export const fixture = 1;\n");
+  project.write("packages/example/feature.test.ts", "export const a = 1;\n");
+  project.write("packages/example/feature.extra.test.ts", "export const b = 2;\n");
+  const gitInProject = (...args: Array<string>) =>
+    NodeChildProcess.execFileSync("git", args, { cwd: project.root, stdio: "pipe", env });
+  gitInProject("add", ".");
+  gitInProject(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=",
+    "commit",
+    "-m",
+    "add feature tests",
+  );
+  // Edit only the shared testkit so both unchanged sibling test suites must be selected by prefix.
+  project.write("packages/example/feature.testkit.ts", "export const fixture = 2;\n");
+
+  const result = project.run("", ["--compact"]);
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  const testCall = project.calls().find(({ args }) => args[0] === "test");
+  expect(testCall?.args).toContain("packages/example/feature.test.ts");
+  expect(testCall?.args).toContain("packages/example/feature.extra.test.ts");
+});
