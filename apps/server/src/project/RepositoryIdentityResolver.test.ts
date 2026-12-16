@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -857,8 +858,8 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
-  it.effect.each(["root-timeout", "spawn-error", "safe-directory", "remote-timeout"] as const)(
-    "retries %s after 1 minute instead of caching it for 15 minutes",
+  it.effect.each(["root-timeout", "spawn-error", "remote-timeout"] as const)(
+    "fails with RepositoryIdentityUnavailableError on %s and retries immediately without caching",
     (failureMode) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -870,12 +871,10 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
 
         const runner = yield* ProcessRunner.ProcessRunner;
         let failOnce = true;
-        let gitCalls = 0;
         const resolver = yield* RepositoryIdentityResolver.make().pipe(
           Effect.provideService(ProcessRunner.ProcessRunner, {
             run: (input) =>
               Effect.suspend(() => {
-                gitCalls += 1;
                 const isRootProbe = input.args.includes("--show-toplevel");
                 const isRemoteProbe = input.args.includes("remote");
                 if (failOnce && failureMode === "root-timeout" && isRootProbe) {
@@ -901,19 +900,6 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
                     }),
                   );
                 }
-                if (failOnce && failureMode === "safe-directory" && isRootProbe) {
-                  failOnce = false;
-                  return Effect.succeed({
-                    stdout: "",
-                    stderr: `fatal: detected dubious ownership in repository at '${cwd}'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory ${cwd}\n`,
-                    code: ChildProcessSpawner.ExitCode(128),
-                    timedOut: false,
-                    stdoutTruncated: false,
-                    stderrTruncated: false,
-                    stdoutInvalidUtf8: false,
-                    stderrInvalidUtf8: false,
-                  });
-                }
                 if (failOnce && failureMode === "remote-timeout" && isRemoteProbe) {
                   failOnce = false;
                   return Effect.succeed({
@@ -932,19 +918,64 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
           }),
         );
 
-        expect(yield* resolver.resolve(cwd)).toBeNull();
-        const callsAfterFailure = gitCalls;
+        const error = yield* Effect.flip(resolver.resolve(cwd));
+        expect(error._tag).toBe("RepositoryIdentityUnavailableError");
 
-        // Still cached as Unknown before 1 minute elapses.
-        yield* TestClock.adjust("59 seconds");
-        expect(yield* resolver.resolve(cwd)).toBeNull();
-        expect(gitCalls).toBe(callsAfterFailure);
-
-        // Retried once the 1-minute Unknown TTL expires.
-        yield* TestClock.adjust("2 seconds");
+        // Failure is not cached, so the next resolve succeeds immediately.
         const identity = yield* resolver.resolve(cwd);
         expect(identity?.canonicalKey).toBe("github.com/onicode/onicode");
       }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect("retries safe-directory after 1 minute instead of caching it for 15 minutes", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "oni-repository-identity-safe-directory-",
+      });
+      yield* git(cwd, ["init"]);
+      yield* git(cwd, ["remote", "add", "origin", "git@github.com:Onicode/onicode.git"]);
+
+      const runner = yield* ProcessRunner.ProcessRunner;
+      let failOnce = true;
+      let gitCalls = 0;
+      const resolver = yield* RepositoryIdentityResolver.make().pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.suspend(() => {
+              gitCalls += 1;
+              const isRootProbe = input.args.includes("--show-toplevel");
+              if (failOnce && isRootProbe) {
+                failOnce = false;
+                return Effect.succeed({
+                  stdout: "",
+                  stderr: `fatal: detected dubious ownership in repository at '${cwd}'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory ${cwd}\n`,
+                  code: ChildProcessSpawner.ExitCode(128),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                });
+              }
+              return runner.run(input);
+            }),
+        }),
+      );
+
+      expect(yield* resolver.resolve(cwd)).toBeNull();
+      const callsAfterFailure = gitCalls;
+
+      // Still cached as Unknown before 1 minute elapses.
+      yield* TestClock.adjust("59 seconds");
+      expect(yield* resolver.resolve(cwd)).toBeNull();
+      expect(gitCalls).toBe(callsAfterFailure);
+
+      // Retried once the 1-minute Unknown TTL expires.
+      yield* TestClock.adjust("2 seconds");
+      const identity = yield* resolver.resolve(cwd);
+      expect(identity?.canonicalKey).toBe("github.com/onicode/onicode");
+    }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
   it.effect("unsets LC_ALL (case-insensitively on win32) when invoking git probes", () =>
@@ -1346,6 +1377,52 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         expect((yield* resolver.resolve(scratchDir))?.canonicalKey).toBe(
           "github.com/onicode/scratch-promoted",
         );
+      }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  // A stalled filesystem (a FUSE mount, a slow disk) makes Git time out. That says nothing about
+  // the repository, so it must not read as a confirmed "no identity" that splits a project group.
+  it.effect.each([["rev-parse"], ["remote"]] as const)(
+    "does not report a timed-out git %s as a resolved folder without a repository",
+    ([stalledCommand]) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-repository-identity-timeout-test-",
+        });
+        yield* git(cwd, ["init"]);
+        yield* git(cwd, ["remote", "add", "origin", "git@github.com:Onicode/onicode.git"]);
+
+        const runner = yield* ProcessRunner.ProcessRunner;
+        let stalled = false;
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              stalled && input.command === "git" && input.args.includes(stalledCommand)
+                ? Effect.succeed({
+                    stdout: "",
+                    stderr: "",
+                    code: null,
+                    timedOut: true,
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                    stdoutInvalidUtf8: false,
+                    stderrInvalidUtf8: false,
+                  })
+                : runner.run(input),
+          }),
+        );
+
+        const resolved = yield* resolver.resolve(cwd);
+        expect(resolved?.canonicalKey).toBe("github.com/onicode/onicode");
+
+        stalled = true;
+        const exit = yield* Effect.exit(resolver.resolve(cwd, { refresh: true }));
+
+        expect(
+          Exit.isSuccess(exit) && exit.value === null,
+          "a Git timeout should not succeed as a confirmed null identity",
+        ).toBe(false);
       }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 });
