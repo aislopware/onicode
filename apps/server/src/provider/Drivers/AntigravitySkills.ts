@@ -6,7 +6,6 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { parse as parseYamlDocument } from "yaml";
 
 import { ANTIGRAVITY_PLUGIN_MARKER } from "../../plugins/PluginViews.ts";
 import { quoteColonPlainScalars } from "./skillFrontmatter.ts";
@@ -138,7 +137,13 @@ const readIfPresent = <A, R>(
     }),
   );
 
-function parseSkillFrontmatter(contents: string, fallbackName: string) {
+type ParseYamlDocument = typeof import("yaml").parse;
+
+function parseSkillFrontmatter(
+  contents: string,
+  fallbackName: string,
+  parseYamlDocument: ParseYamlDocument,
+) {
   const start = contents.indexOf("---");
   if (start === -1) return undefined;
   const end = contents.indexOf("---", start + 3);
@@ -344,8 +349,13 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     const fileName = path.basename(skillPath);
     if (fileName.toLowerCase() !== "skill.md" || !fileName.endsWith(".md")) return;
     const contents = yield* readSkillFrontmatter(skillPath, budget);
-    if (contents === undefined) return;
-    const skill = parseSkillFrontmatter(contents, path.basename(path.dirname(skillPath)));
+    if (contents === undefined || !contents.includes("---")) return;
+    const { parse: parseYamlDocument } = yield* Effect.promise(() => import("yaml"));
+    const skill = parseSkillFrontmatter(
+      contents,
+      path.basename(path.dirname(skillPath)),
+      parseYamlDocument,
+    );
     if (!skill || skillsByName.has(skill.name)) return;
     skillsByName.set(skill.name, {
       ...skill,
