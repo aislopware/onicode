@@ -4,7 +4,7 @@ import { mSource, msg, type M } from "gt-i18n";
 
 const isGitCommandError = Schema.is(GitCommandError);
 
-const GIT_FAILURE_REASON_MESSAGES: Partial<Record<GitCommandFailureReason, string>> = {
+const GIT_FAILURE_REASON_MESSAGES = {
   authentication_failed: msg(
     "Git could not sign in to the remote. Check your credentials, then try again.",
   ),
@@ -21,6 +21,8 @@ const GIT_FAILURE_REASON_MESSAGES: Partial<Record<GitCommandFailureReason, strin
   ),
   not_a_repository: msg("This folder is not a Git repository."),
   path_already_exists: msg("Something already exists at that path."),
+  // Pre-push hook output already carries the hook's exact exit status and failure detail.
+  push_hook_failed: null,
   push_rejected_by_remote: msg(
     "The remote rejected the push. Push this branch from a terminal to see the server's message.",
   ),
@@ -33,7 +35,7 @@ const GIT_FAILURE_REASON_MESSAGES: Partial<Record<GitCommandFailureReason, strin
     "Could not reach the remote repository. Check its address and your network, then try again.",
   ),
   tag_would_be_clobbered: msg("A tag with this name already exists and would be overwritten."),
-};
+} as const satisfies Record<GitCommandFailureReason, string | null>;
 
 /**
  * A Git failure in the active language when its reason is known, else its sanitized detail; never
@@ -41,7 +43,6 @@ const GIT_FAILURE_REASON_MESSAGES: Partial<Record<GitCommandFailureReason, strin
  */
 export function gitCommandErrorMessage(error: unknown, resolve: M = mSource): string | null {
   if (!isGitCommandError(error)) return null;
-  const message =
-    error.reason === undefined ? undefined : GIT_FAILURE_REASON_MESSAGES[error.reason];
-  return message === undefined ? error.detail : resolve(message);
+  const message = error.reason === undefined ? null : GIT_FAILURE_REASON_MESSAGES[error.reason];
+  return message === null ? error.detail : resolve(message);
 }

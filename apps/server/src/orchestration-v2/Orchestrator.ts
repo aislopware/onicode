@@ -3415,6 +3415,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // reads the whole history before planning the handoff.
       if (
         activeProviderDiffers ||
+        queuedContinuationKeyChanged ||
         (selectionChanged &&
           projection.thread.modelSelection.instanceId !== queuedRun.providerInstanceId)
       ) {
@@ -3559,7 +3560,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         contextBoundary === 0 &&
         sessionStart === undefined &&
         (coveredRuns.length > 0 ||
-          (activeProviderDiffers && pendingForkTransferForThread(projection) === undefined))
+          ((activeProviderDiffers || queuedContinuationKeyChanged) &&
+            pendingForkTransferForThread(projection) === undefined))
           ? (yield* readInheritedItems(projection.thread)).items
           : [];
       const hasHandoffHistory = coveredRuns.length > 0 || inheritedItems.length > 0;

@@ -258,19 +258,13 @@ export function resolveChunkedMarkdownTarget(input: {
       if (refIndex !== null) return { index: refIndex, id: ids.id };
     }
   }
-  const exact = markdownHeadingPiece(chunks, ids.id);
+  const exact = markdownHeadingPiece(chunks, ids.decodedId);
   if (exact !== null) return exact;
   if (ids.fallbackId === "") return null;
-  if (ids.fallbackId !== ids.id) {
-    const stripped = markdownHeadingPiece(chunks, ids.fallbackId);
-    if (stripped !== null) return stripped;
-  }
-  const prefixedId = SANITIZED_FRAGMENT_PREFIX + ids.fallbackId;
-  if (prefixedId !== ids.id) {
-    const prefixed = markdownHeadingPiece(chunks, prefixedId);
-    if (prefixed !== null) return prefixed;
-  }
-  return null;
+  return markdownHeadingPiece(
+    chunks,
+    (fileId) => legacyMarkdownFragmentId(fileId) === ids.fallbackId,
+  );
 }
 
 function findScopedFragmentTarget(container: Element, normalizedId: string): HTMLElement | null {

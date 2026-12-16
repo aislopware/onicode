@@ -63,7 +63,7 @@ for (const [operation, optional] of [
   ["listComments", true],
   ["listCommits", false],
 ] as const) {
-  it.effect.each(["response", "anonymous"])(
+  it.effect.each(["response", "body read", "anonymous"])(
     `preserves rate limits from ${operation} on %s errors while ${optional ? "recovering" : "failing on"} other read failures`,
     (variant) =>
       Effect.gen(function* () {
@@ -77,7 +77,7 @@ for (const [operation, optional] of [
             "links": { "html": { "href": "https://bitbucket.org/acme/web/pull-requests/1" } }
           }`),
         );
-        for (const status of variant === "response" ? ([429, 403] as const) : ([429] as const)) {
+        for (const status of variant === "anonymous" ? ([429] as const) : ([429, 403] as const)) {
           const provider = yield* make.pipe(
             Effect.provide(
               Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
@@ -90,18 +90,31 @@ for (const [operation, optional] of [
                 listCommits: () => Effect.succeed([]),
                 [operation]: () =>
                   Effect.fail(
-                    status === 403 || variant === "anonymous"
+                    variant === "anonymous"
                       ? new BitbucketApi.BitbucketAuthenticationError({
                           operation: "request",
                           status,
-                          credentialed: status === 403,
+                          credentialed: false,
                         })
-                      : new BitbucketApi.BitbucketResponseError({
-                          operation: "request",
-                          status,
-                          responseBodyLength: 0,
-                          retryAt: 120_000,
-                        }),
+                      : variant === "body read"
+                        ? new BitbucketApi.BitbucketResponseBodyReadError({
+                            operation: "request",
+                            status,
+                            cause: new Error("response stream failed"),
+                            retryAt: 120_000,
+                          })
+                        : status === 403
+                          ? new BitbucketApi.BitbucketAuthenticationError({
+                              operation: "request",
+                              status,
+                              credentialed: true,
+                            })
+                          : new BitbucketApi.BitbucketResponseError({
+                              operation: "request",
+                              status,
+                              responseBodyLength: 0,
+                              retryAt: 120_000,
+                            }),
                   ),
               }),
             ),

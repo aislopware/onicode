@@ -110,6 +110,43 @@ it("preserves legacy aliases but does not treat an empty fallback as a match", (
     id: "user-content-deployment",
   });
   expect(resolveDocTarget("# User Content", "#user-content-user-content-").target).toBeNull();
+  // Legacy fallback handles repeated user-content- prefixes and preserves document order.
+  expect(resolveDocTarget("# User Content User Content Foo", "#foo").target).toEqual({
+    index: 0,
+    id: "user-content-user-content-foo",
+  });
+  expect(
+    resolveDocTarget(
+      "# User Content Deployment\n\n# Deployment",
+      "#user-content-user-content-deployment",
+    ).target,
+  ).toEqual({
+    index: 0,
+    id: "user-content-deployment",
+  });
+});
+
+it("prefers exact decoded heading IDs when falling through from a missing footnote link", () => {
+  const markdown = [
+    "Note[^a].",
+    "Words. ".repeat(1100),
+    "# fn-2",
+    "# User Content fn-2",
+    "[^a]: Only note.",
+  ].join("\n\n");
+  const { chunks, footnotes } = splitDoc(markdown);
+  expect(footnotes).toBeDefined();
+  expect(
+    resolveChunkedMarkdownTarget({
+      href: "#fn-2",
+      chunks,
+      footnotes,
+      footnotesIndex: chunks.length,
+    }),
+  ).toEqual({
+    index: chunks.length - 1,
+    id: "fn-2",
+  });
 });
 
 it("uses the file preview lookup IDs for both directions of a footnote link and ignores missing notes", () => {

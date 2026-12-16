@@ -4027,7 +4027,7 @@ export const layer: Layer.Layer<
         effectiveHandoffs.length === 0 &&
         retryHandoff.handoffs.length === 0 &&
         retryHandoff.attachments.length === 0 &&
-        sideChatHandoff === undefined &&
+        sideChatHandoffForThread(runningProviderThread) === undefined &&
         turnContext === "" &&
         !noteContinuation &&
         !instructionsTurn.mayDeliver
