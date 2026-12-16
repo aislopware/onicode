@@ -10398,3 +10398,4 @@ b16f308f1a	skip	adopt-vs-keep: Onicode ExpandedImageDialog.tsx already measures 
 fed7e03c69	take	fix(web): match ½ and 1/2 in both directions in PDF find (#57497)
 94d5bd56a3	take	wired badgeTextByInstanceId into Onicode ModelPickerProviderTabs.tsx + ModelPickerContent.tsx (omitted absent ModelPickerSidebar.tsx)
 1319a26e51	take	preserved withWorkspaceRemovalReservation + localChangesChecked and updated split storageCleanup.testkit.ts
+3035abee89	take	fix(web): Resolve and Fix on a repo thread's PR row stay in the thread (#57483)
