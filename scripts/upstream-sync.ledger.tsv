@@ -10348,3 +10348,4 @@ be03a9aebb	take	fix(shared): start Read from here after quoted sentences (#57367
 5862e45845	take	clean port
 91063adcc3	take	fix(opencode): OpenCode 2 edit and apply_patch items keep their patch and line counts (#57387)
 c69157bd5d	take	fix(server): keep PR watches waiting when a push still shows the previous commit (#57390)
+ca9acf868e	take	fix(github): stack rebase no longer fails on signed-commit git configs or calls it a conflict (#57402)
