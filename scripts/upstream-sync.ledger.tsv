@@ -10269,3 +10269,4 @@ ec0e25443b	take	preserved cloudTranscribeClientTimeoutMs and merged 929573e3cfc8
 09adba8036	take	fix(mobile): model picker names two accounts of one provider apart (#57186)
 18dd1807b2	take	preserved useProjectIconFallbacks and Capy text-sidebar-foreground in SidebarProjectFolderHeader.tsx
 9f0513b9e5	take	fix(web): subagent rows no longer cut off the provider logo and account initials (#57189)
+fe80ae4e53	take	fix(web): keep HTML checkboxes from toggling Markdown tasks (#57182)
