@@ -10546,3 +10546,4 @@ bd709b3f55	take	fix(server): local MCP sign-in links opened on another computer 
 751f9ef2b4	take	fix(web): tool-call diffs rebuilt from file contents show created and deleted files as such (#57850)
 df6c25e53b	take	perf(client-runtime): avoid allocating identity offsets for top-level command text (#57799)
 333d190293	take	fix(web): the shortcut recorder accepts the Insert key (#57818)
+68838732fc	take	fix(web): SnapShot shows portal shortcuts that use punctuation or Print (#57821)
