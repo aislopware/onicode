@@ -20,7 +20,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
-  useQuietThreadShell,
+  useQuietThreadShellSelector,
   useServerConfig,
 } from "~/state/entities";
 import { issueEnvironment } from "~/state/issues";
@@ -53,14 +53,6 @@ export function IssueThreadLinks({
 }) {
   const m = useMessages();
   const gt = useGT();
-  const thread = useQuietThreadShell(threadRef?.environmentId === environmentId ? threadRef : null);
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const listsThreads = useServerConfig(environmentId, (config) => config != null);
-  const link = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
-  const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: false });
-  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
-  const hidingAnywhere = useAnyEnvironmentHiding();
-  const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
   // Stored under the canonical URL's workspace, as the agent tools store it. After a rename the
   // reference may still name the old key, which an earlier link may be saved under.
   const workspace = issueLinkWorkspace(issue.url) ?? reference.workspace;
@@ -71,6 +63,32 @@ export function IssueThreadLinks({
     key: reference.key,
     ...(workspace === undefined ? {} : { workspace }),
   };
+  const sameEnvThreadRef = threadRef?.environmentId === environmentId ? threadRef : null;
+  const linkSnapshot = useQuietThreadShellSelector(sameEnvThreadRef, (shell) => {
+    if (shell === null) return "missing";
+    const found = findThreadIssueLink(shell.issues ?? [], key, reference.workspace);
+    if (found === undefined) return "unlinked";
+    return found.workspace === undefined
+      ? `linked\0${found.key}`
+      : `linked\0${found.key}\0${found.workspace}`;
+  });
+  const threadExists = linkSnapshot !== "missing";
+  const linkedParts = linkSnapshot.startsWith("linked\0") ? linkSnapshot.split("\0") : null;
+  const hereLink =
+    linkedParts === null
+      ? undefined
+      : {
+          key: linkedParts[1]!,
+          ...(linkedParts.length > 2 ? { workspace: linkedParts[2]! } : {}),
+        };
+  const linkedHere = hereLink !== undefined;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const listsThreads = useServerConfig(environmentId, (config) => config != null);
+  const link = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
+  const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: false });
+  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  const hidingAnywhere = useAnyEnvironmentHiding();
+  const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
   const relationsAtom = issueEnvironment.linkedThreads({
     environmentId,
     input: { ...key, url: issue.url },
@@ -84,9 +102,6 @@ export function IssueThreadLinks({
   const [pending, setPending] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-
-  const hereLink = findThreadIssueLink(thread?.issues ?? [], key, reference.workspace);
-  const linkedHere = hereLink !== undefined;
   const changeLink = async (threadId: ThreadId, remove: boolean) => {
     if (pending) return;
     setPending(true);
@@ -191,18 +206,18 @@ export function IssueThreadLinks({
               size="icon-xs"
               variant="ghost"
               aria-label={linkedHere ? gt`Unlink from thread` : gt`Link to thread`}
-              aria-pressed={thread === null ? undefined : linkedHere}
+              aria-pressed={!threadExists ? undefined : linkedHere}
               disabled={pending}
               onClick={() => {
-                if (thread === null) setPickerOpen(true);
-                else void changeLink(thread.id, linkedHere);
+                if (!threadExists || sameEnvThreadRef === null) setPickerOpen(true);
+                else void changeLink(sameEnvThreadRef.threadId, linkedHere);
               }}
             />
           }
           label={
             linkedHere ? (
               <T>Unlink from this thread</T>
-            ) : thread === null ? (
+            ) : !threadExists ? (
               gt`Link to thread`
             ) : (
               <T>Link to this thread</T>
