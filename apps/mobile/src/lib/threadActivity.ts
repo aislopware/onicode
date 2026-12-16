@@ -2200,8 +2200,7 @@ function startsResponse(entry: ThreadFeedEntry): boolean {
   return (
     (entry.type === "message" && entry.message.role === "user" && !isSteerMessage(entry.message)) ||
     (entry.type === "activity-group" &&
-      entry.activities.length === 1 &&
-      entry.activities[0]!.projectedItem.item.type === "notification")
+      entry.activities[0]?.projectedItem.item.type === "notification")
   );
 }
 

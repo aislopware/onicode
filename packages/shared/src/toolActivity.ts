@@ -11,7 +11,7 @@ export function commandNotificationLabel(
     );
   if (
     !match ||
-    /"(?: (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?)?(?:,| and) command "/u.test(
+    /"(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))?(?:,| and) command(?: "| (?:and|finished|failed|was stopped|updated|\(exit ))/u.test(
       match[2]!,
     )
   ) {

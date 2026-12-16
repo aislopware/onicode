@@ -4391,4 +4391,76 @@ it("groups completed command notifications during active attempts and splits the
         : entry.id,
     ),
   ).toEqual([["cmd-1"], ["notice-ok"], ["notice-fail"]]);
+
+  // A command completion that wakes a new run stays a response boundary even after tools join its group.
+  const wakeRunId = RunId.make("run-wake-zen");
+  const wakeAttemptId = RunAttemptId.make("attempt-wake-zen");
+  const wakeNodeId = NodeId.make("node-wake-zen");
+  const wakeAttempt: OrchestrationV2RunAttempt = {
+    ...runningAttempt,
+    id: wakeAttemptId,
+    runId: wakeRunId,
+    rootNodeId: wakeNodeId,
+  } as unknown as OrchestrationV2RunAttempt;
+  const wakeFeed = buildThreadFeed(
+    [
+      projected({ ...userMessage(), id: TurnItemId.make("u-1"), runId, ordinal: 0 }, 0),
+      projected(
+        {
+          ...assistantMessage(),
+          id: TurnItemId.make("a-1"),
+          messageId: MessageId.make("a-1"),
+          runId,
+          ordinal: 1,
+          text: "Previous answer",
+        },
+        1,
+      ),
+      projected(
+        {
+          ...completedNotice,
+          id: TurnItemId.make("wake-notice"),
+          runId: wakeRunId,
+          nodeId: wakeNodeId,
+          ordinal: 2,
+        },
+        2,
+      ),
+      projected(
+        {
+          ...cmdItem,
+          id: TurnItemId.make("wake-cmd"),
+          runId: wakeRunId,
+          nodeId: wakeNodeId,
+          ordinal: 3,
+        },
+        3,
+      ),
+    ],
+    { attempts: [wakeAttempt] },
+  );
+  const zenPresented = deriveThreadFeedPresentation(
+    wakeFeed,
+    {
+      runId: wakeRunId,
+      status: "running",
+      startedAt: "2026-06-20T00:00:01.000Z",
+      completedAt: null,
+    },
+    new Set(),
+    new Set(),
+    "2026-06-20T00:00:01.000Z",
+    false,
+    undefined,
+    { toolCallVisibility: "zen", revealedMessageId: null },
+  );
+  expect(
+    zenPresented.map((entry) =>
+      entry.type === "message"
+        ? entry.message.text
+        : entry.type === "thinking"
+          ? `thinking:${entry.label ?? ""}`
+          : entry.type,
+    ),
+  ).toEqual(["Run checks", "Previous answer", "activity-group", "thinking:"]);
 });

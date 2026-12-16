@@ -160,6 +160,16 @@ describe("VcsProcess.run", () => {
         "win32",
       ),
     ).toEqual({ GIT_CEILING_DIRECTORIES: "C:\\onicode;D:\\work" });
+    expect(
+      VcsProcess.ceilingDirectoriesEnv(
+        { Git_Ceiling_Directories: "D:\\work" },
+        "C:\\onicode",
+        "win32",
+      ),
+    ).toEqual({
+      Git_Ceiling_Directories: "C:\\onicode;D:\\work",
+      GIT_CEILING_DIRECTORIES: "C:\\onicode;D:\\work",
+    });
   });
 
   // Without LANG, macOS Git follows the system language, as in an app launched from Finder.
