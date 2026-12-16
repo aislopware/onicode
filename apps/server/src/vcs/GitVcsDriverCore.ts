@@ -49,6 +49,7 @@ import {
   foldRefSearchText,
   refSearchMatches,
 } from "@onicode/shared/git";
+import { RAISE_OOM_SCORE_LINE } from "@onicode/shared/AgentScope";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import * as KeyedLock from "@onicode/shared/KeyedLock";
 import { compactTraceAttributes } from "@onicode/shared/observability";
@@ -298,6 +299,7 @@ interface ExecuteGitOptions {
   progress?: GitVcsDriver.ExecuteGitProgress | undefined;
   writesSharedConfig?: boolean | undefined;
   pushes?: boolean | undefined;
+  raisesOomScore?: boolean | undefined;
 }
 
 function parseBranchAb(value: string): { ahead: number; behind: number } {
@@ -1700,9 +1702,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           });
         // cmd wrappers truncate multiline commits; leave git.cmd handling to Node lookup.
         const executable = resolved.shell ? "git" : resolved.command;
+        // Git would otherwise inherit the server's own score, which `onicode service protect` lowers.
+        const [spawnCommand, spawnCommandArgs] =
+          input.raisesOomScore && hostPlatform === "linux"
+            ? [
+                "/bin/sh",
+                ["-c", `${RAISE_OOM_SCORE_LINE}\nexec "$@"`, "git", executable, ...spawnArgs],
+              ]
+            : [executable, spawnArgs];
         const child = yield* commandSpawner
           .spawn(
-            ChildProcess.make(executable, spawnArgs, {
+            ChildProcess.make(spawnCommand, spawnCommandArgs, {
               cwd: commandInput.cwd,
               env: spawnEnv,
               // SIGTERM first lets git remove its lock files; SIGKILL ends one that ignores it.
@@ -1946,6 +1956,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...(options.progress ? { progress: options.progress } : {}),
       ...(options.writesSharedConfig ? { writesSharedConfig: true } : {}),
       ...(options.pushes ? { pushes: true } : {}),
+      ...(options.raisesOomScore ? { raisesOomScore: true } : {}),
     }).pipe(
       Effect.flatMap((result) => {
         if (options.allowNonZeroExit || result.exitCode === 0) {
@@ -2312,7 +2323,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "GitVcsDriver.repackFetchedObjects",
       cwd,
       ["--git-dir", gitCommonDir, "repack", "-d", "-l", "-q", "--geometric=2"],
-      { timeoutMs: Duration.toMillis(FETCHED_OBJECTS_REPACK_TIMEOUT) },
+      { timeoutMs: Duration.toMillis(FETCHED_OBJECTS_REPACK_TIMEOUT), raisesOomScore: true },
     );
   });
 
