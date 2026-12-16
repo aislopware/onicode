@@ -262,10 +262,13 @@ describe("EnvironmentRegistry.followStream", () => {
           })
           .pipe(
             Stream.runForEach((value) => Queue.offer(observed, value)),
-            // Start synchronously so followStream handles the initial missing-entry None
-            // before register() runs.
+            // Start synchronously so switchMap's pump fiber is queued first; one yieldNow then
+            // deterministically drives the initial missing-entry None through switchMap before register().
             Effect.forkScoped({ startImmediately: true }),
           );
+
+        yield* Effect.yieldNow;
+        expect(removedRuns).toBe(0);
 
         yield* registry.register(
           makeBearerRegistration({
