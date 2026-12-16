@@ -451,15 +451,11 @@ const make = Effect.gen(function* () {
     const resolved = path.resolve(target);
     return isWindows ? resolved.toLowerCase() : resolved;
   };
-  const inside = (root: string, target: string) => {
-    const relative = path.relative(pathKey(root), pathKey(target));
-    return (
-      relative !== "" &&
-      relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative)
-    );
-  };
+  const insideKey = (rootKey: string, targetKey: string) =>
+    targetKey.length > rootKey.length &&
+    targetKey.startsWith(rootKey) &&
+    (rootKey.endsWith(path.sep) || targetKey[rootKey.length] === path.sep);
+  const inside = (root: string, target: string) => insideKey(pathKey(root), pathKey(target));
   // pnpm imports packages by clone or reflink when its store shares a device
   // with the worktree. Those files have one link but share blocks with the
   // store, so removing them frees almost nothing. A store on another device
@@ -1506,10 +1502,19 @@ const make = Effect.gen(function* () {
             .realPath(scratchFolderRoot(config.baseDir, path))
             .pipe(Effect.orElseSucceed(() => null));
     // Nothing can bring a scratch folder's files back, so these hold whatever the retention says.
+    let cachedScheduledThreadIds: ReadonlySet<string> | undefined;
+    const readScheduledThreadIds = Effect.fn("StorageCleanup.readScheduledThreadIds")(function* () {
+      const scheduled = yield* sql<{ threadId: string }>`
+        SELECT thread_id AS "threadId" FROM scheduled_tasks
+        WHERE enabled = 1 AND thread_id IS NOT NULL
+      `.pipe(NodeSqliteClient.readOnly);
+      return new Set(scheduled.map((task) => task.threadId));
+    });
     const scratchKeepReason = Effect.fn("StorageCleanup.scratchKeepReason")(function* (
       folder: string,
       threadIds: ReadonlyArray<string>,
       rules: WorktreeCleanupRules,
+      fresh = true,
     ) {
       const realParent = yield* fs.realPath(path.dirname(folder));
       if ((yield* fs.realPath(folder)) !== path.join(realParent, path.basename(folder)))
@@ -1520,11 +1525,10 @@ const make = Effect.gen(function* () {
         if (file !== undefined) return `has local files (${file})`;
       }
       // Each run of a scheduled task works on what its earlier runs left in the folder.
-      const scheduled = yield* sql<{ threadId: string }>`
-        SELECT thread_id AS "threadId" FROM scheduled_tasks
-        WHERE enabled = 1 AND thread_id IS NOT NULL
-      `.pipe(NodeSqliteClient.readOnly);
-      if (scheduled.some((task) => threadIds.includes(task.threadId)))
+      const scheduledIds = fresh
+        ? yield* readScheduledThreadIds()
+        : (cachedScheduledThreadIds ??= yield* readScheduledThreadIds());
+      if (threadIds.some((threadId) => scheduledIds.has(threadId)))
         return "thread has a scheduled task";
       return null;
     });
@@ -1722,6 +1726,7 @@ const make = Effect.gen(function* () {
     );
     const snapshot = yield* readThreads();
     const threadsById = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
+    const projectsById = new Map(snapshot.projects.map((entry) => [entry.id, entry]));
     // Failures are cached too, so one broken repository costs one fetch per sweep.
     const refreshedDefaultRefs = new Map<string, Map<string, Exit.Exit<void, GitCommandError>>>();
     const defaultBranches = new Map<string, string | null>();
@@ -1758,10 +1763,19 @@ const make = Effect.gen(function* () {
       worktreePaths: ReadonlyArray<string>,
       target: string,
     ) {
-      const targets = [path.resolve(target), yield* canonical(target)];
-      return worktreePaths.some((worktree) =>
-        targets.some((cwd) => pathKey(cwd) === pathKey(worktree) || inside(worktree, cwd)),
-      );
+      const targetKey = pathKey(target);
+      const canonicalKey = yield* canonical(target);
+      for (const worktree of worktreePaths) {
+        const worktreeKey = pathKey(worktree);
+        if (
+          targetKey === worktreeKey ||
+          canonicalKey === worktreeKey ||
+          insideKey(worktreeKey, targetKey) ||
+          insideKey(worktreeKey, canonicalKey)
+        )
+          return true;
+      }
+      return false;
     });
     const hasTerminal = Effect.fnUntraced(function* (worktreePaths: ReadonlyArray<string>) {
       for (const terminal of yield* terminals.list) {
@@ -1775,6 +1789,14 @@ const make = Effect.gen(function* () {
       }
       return false;
     });
+    const readActiveSessions = Effect.fn("StorageCleanup.readActiveSessions")(function* () {
+      const sessionRows = yield* sql<{ payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_provider_sessions
+        WHERE status != 'stopped'
+      `.pipe(NodeSqliteClient.readOnly);
+      return yield* Effect.forEach(sessionRows, (row) => decodeCleanupSession(row.payload_json));
+    });
+    let sweepSessions: Effect.Success<ReturnType<typeof readActiveSessions>> | undefined;
     const liveThreads = snapshot.threads.filter((thread) => thread.worktreePath !== null);
     const liveKeys = yield* Effect.forEach(liveThreads, (thread) =>
       canonical(thread.worktreePath!),
@@ -1817,7 +1839,7 @@ const make = Effect.gen(function* () {
       const members = deleted ? [thread, ...group] : group;
       const project = deleted
         ? { workspaceRoot: thread.workspaceRoot }
-        : snapshot.projects.find((entry) => entry.id === thread.projectId);
+        : projectsById.get(thread.projectId);
       const scratch = yield* isScratchFolder(thread, project?.workspaceRoot);
       const entry: StorageCleanupReportEntry = {
         kind: "worktree",
@@ -1929,16 +1951,20 @@ const make = Effect.gen(function* () {
           );
         // Only Git-based rules can make a not-yet-due worktree eligible, so skip Git otherwise.
         if (!eligible && !unchangedApplies && !settings.worktreeOnMerge) return keep(notDueReason);
-        // Re-read this path's threads and sessions so new activity cancels removal; full per-worktree snapshots take seconds.
+        // Re-read this path's threads and sessions so new activity cancels removal. Screening before
+        // the lease reuses the sweep's snapshot; the check under the lease reads everything again.
         const blockedSinceCheck = Effect.fnUntraced(function* (
+          fresh: boolean,
           removalTargets: ReadonlyArray<WorkspacePathTarget> = taskFolder === null
             ? [{ path: worktreePath, followLeafSymlink: true }]
             : taskFolderRemovalTargets(taskFolder),
         ) {
-          const latestProjects = yield* projectStore.listShells();
+          const latestProjects = fresh ? yield* projectStore.listShells() : snapshot.projects;
           if (yield* containsProjectRoot(removalTargets, [project, ...latestProjects]))
             return "contains a project checkout";
-          const bindings = yield* projections.getThreadWorktreePaths({ includeArchived: true });
+          const bindings = fresh
+            ? yield* projections.getThreadWorktreePaths({ includeArchived: true })
+            : [];
           const bindingKeys = yield* Effect.forEach(bindings, (binding) =>
             canonical(binding.worktreePath),
           );
@@ -1946,7 +1972,10 @@ const make = Effect.gen(function* () {
           const latestElsewhere = yield* threadsElsewhereInFolder(bindingKeys);
           if (latestElsewhere > 0) return `shared by ${members.length + latestElsewhere} threads`;
           if (yield* hasTerminal(guardedPaths)) return waitForStop("open terminal");
-          if (latest.some((binding) => pendingSettleScripts.has(binding.threadId)))
+          const latestThreadIds = fresh
+            ? latest.map((binding) => binding.threadId)
+            : group.map((member) => member.id);
+          if (latestThreadIds.some((threadId) => pendingSettleScripts.has(threadId)))
             return waitForStop("settle script is queued");
           if (deleted) {
             if (
@@ -1964,61 +1993,64 @@ const make = Effect.gen(function* () {
               return waitForStop("thread deletion is still pending");
             if (pendingCleanup.length > 0) return "thread deletion is still pending";
           }
-          const latestShells = yield* Effect.forEach(latest, (entry) =>
-            projections.getThreadShell(entry.threadId),
-          );
-          const latestGroup = latestShells.filter((shell) => shell !== null);
-          const latestKeys = yield* Effect.forEach(latestGroup, (shell) =>
-            shell.worktreePath === null ? Effect.succeed(null) : canonical(shell.worktreePath),
-          );
-          const latestOwner = worktreeOwner(deleted ? [thread, ...latestGroup] : latestGroup);
-          if (
-            latestGroup.length !== group.length ||
-            latestOwner?.id !== thread.id ||
-            latestOwner?.branch !== thread.branch ||
-            latestGroup.some((shell, index) => {
-              const previous = group.find((member) => member.id === shell.id);
-              return (
-                previous === undefined ||
-                shell.branch !== thread.branch ||
-                !Equal.equals(shell.settledAt, previous.settledAt) ||
-                (shell.settledAt !== null && !Equal.equals(shell.updatedAt, previous.updatedAt)) ||
-                !storageCleanupThreadIdle(shell, now, serverSettings) ||
-                latestKeys[index] !== worktreeKey ||
-                storageCleanupActivityAt(shell) !== storageCleanupActivityAt(previous)
-              );
-            })
-          )
-            return waitForStop("thread activity or shared worktree changed since check");
-          if (settlementChain.length > 1) {
-            const ancestors = yield* Effect.forEach(settlementChain.slice(1), (ancestor) =>
-              projections.getThreadShell(ancestor.id),
+          if (fresh) {
+            const latestShells = yield* Effect.forEach(
+              latest,
+              (entry) => projections.getThreadShell(entry.threadId),
+              { concurrency: 8 },
             );
-            const latestSettlement = worktreeSettlementChain(
-              latestGroup.find((shell) => shell.id === thread.id)!,
-              new Map(
-                [...latestGroup, ...ancestors.filter((ancestor) => ancestor !== null)].map(
-                  (ancestor) => [ancestor.id, ancestor],
-                ),
-              ),
-              now,
-              serverSettings,
-            ).at(-1);
+            const latestGroup = latestShells.filter((shell) => shell !== null);
+            const latestKeys = yield* Effect.forEach(latestGroup, (shell) =>
+              shell.worktreePath === null ? Effect.succeed(null) : canonical(shell.worktreePath),
+            );
+            const latestOwner = worktreeOwner(deleted ? [thread, ...latestGroup] : latestGroup);
             if (
-              latestSettlement?.id !== settledThread?.id ||
-              !Equal.equals(latestSettlement?.settledAt, settledThread?.settledAt) ||
-              !Equal.equals(latestSettlement?.updatedAt, settledThread?.updatedAt)
+              latestGroup.length !== group.length ||
+              latestOwner?.id !== thread.id ||
+              latestOwner?.branch !== thread.branch ||
+              latestGroup.some((shell, index) => {
+                const previous = group.find((member) => member.id === shell.id);
+                return (
+                  previous === undefined ||
+                  shell.branch !== thread.branch ||
+                  !Equal.equals(shell.settledAt, previous.settledAt) ||
+                  (shell.settledAt !== null &&
+                    !Equal.equals(shell.updatedAt, previous.updatedAt)) ||
+                  !storageCleanupThreadIdle(shell, now, serverSettings) ||
+                  latestKeys[index] !== worktreeKey ||
+                  storageCleanupActivityAt(shell) !== storageCleanupActivityAt(previous)
+                );
+              })
             )
-              return "parent settlement changed since check";
+              return waitForStop("thread activity or shared worktree changed since check");
+            if (settlementChain.length > 1) {
+              const ancestors = yield* Effect.forEach(
+                settlementChain.slice(1),
+                (ancestor) => projections.getThreadShell(ancestor.id),
+                { concurrency: 8 },
+              );
+              const latestSettlement = worktreeSettlementChain(
+                latestGroup.find((shell) => shell.id === thread.id)!,
+                new Map(
+                  [...latestGroup, ...ancestors.filter((ancestor) => ancestor !== null)].map(
+                    (ancestor) => [ancestor.id, ancestor],
+                  ),
+                ),
+                now,
+                serverSettings,
+              ).at(-1);
+              if (
+                latestSettlement?.id !== settledThread?.id ||
+                !Equal.equals(latestSettlement?.settledAt, settledThread?.settledAt) ||
+                !Equal.equals(latestSettlement?.updatedAt, settledThread?.updatedAt)
+              )
+                return "parent settlement changed since check";
+            }
           }
           // Sessions can outlive their run and can be shared across app threads.
-          const sessionRows = yield* sql<{ payload_json: string }>`
-            SELECT payload_json FROM orchestration_v2_projection_provider_sessions
-            WHERE status != 'stopped'
-          `.pipe(NodeSqliteClient.readOnly);
-          const sessions = yield* Effect.forEach(sessionRows, (row) =>
-            decodeCleanupSession(row.payload_json),
-          );
+          const sessions = fresh
+            ? yield* readActiveSessions()
+            : (sweepSessions ??= yield* readActiveSessions());
           // Ready persisted sessions may have released their runtime; only live sessions protect the path.
           for (const session of sessions) {
             if (
@@ -2044,8 +2076,8 @@ const make = Effect.gen(function* () {
         if (scratch) {
           const threadIds = members.map((member) => member.id);
           const blocked =
-            (yield* scratchKeepReason(worktreePath, threadIds, settings)) ??
-            (yield* blockedSinceCheck());
+            (yield* scratchKeepReason(worktreePath, threadIds, settings, false)) ??
+            (yield* blockedSinceCheck(false));
           if (blocked !== null) return keep(blocked);
           const inspection = yield* measureWorktreeBounded(worktreePath, "plain-folder");
           if (inspection.reason !== null) return keep(inspection.reason);
@@ -2064,8 +2096,8 @@ const make = Effect.gen(function* () {
                 if (finalInspection.reason !== null) return keep(finalInspection.reason);
                 // The walk takes time, so the cheap checks run last, right before removal.
                 const blockedWhileMeasuring =
-                  (yield* scratchKeepReason(worktreePath, threadIds, settings)) ??
-                  (yield* blockedSinceCheck());
+                  (yield* scratchKeepReason(worktreePath, threadIds, settings, true)) ??
+                  (yield* blockedSinceCheck(true));
                 if (blockedWhileMeasuring !== null) return keep(blockedWhileMeasuring);
                 if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
                 yield* fs.remove(worktreePath, { recursive: true });
@@ -2094,7 +2126,7 @@ const make = Effect.gen(function* () {
           mergedHead?: string,
           trackedHeads: ReadonlyMap<string, string> | null = null,
         ) {
-          const blockedTaskFolder = yield* blockedSinceCheck();
+          const blockedTaskFolder = yield* blockedSinceCheck(false);
           if (blockedTaskFolder !== null) return keep(blockedTaskFolder);
           // Every checkout goes, so every lease on one is held: a repository being added holds the
           // project folder's, a turn start its thread's checkout, and a Git action its repository's.
@@ -2126,7 +2158,7 @@ const make = Effect.gen(function* () {
                 path,
                 removalTargets,
                 Effect.gen(function* () {
-                  const blockedSinceLease = yield* blockedSinceCheck(removalTargets);
+                  const blockedSinceLease = yield* blockedSinceCheck(true, removalTargets);
                   if (blockedSinceLease !== null) return keep(blockedSinceLease);
                   if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
                   const checkoutBytes = new Map<string, number | null>();
@@ -2494,7 +2526,7 @@ const make = Effect.gen(function* () {
           const changes = yield* localChangesReason(worktreePath, settings);
           if (changes !== null) return keep(changes);
         }
-        const blocked = yield* blockedSinceCheck();
+        const blocked = yield* blockedSinceCheck(false);
         if (blocked !== null) return keep(blocked);
         // Inspect before the lease; provider startup must not wait for directory traversal.
         const inspection = yield* measureWorktree(worktreePath, true);
@@ -2511,7 +2543,7 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               const pathReason = yield* worktreePathReason(worktreePath);
               if (pathReason !== null) return keep(pathReason);
-              const blockedWhileMeasuring = yield* blockedSinceCheck();
+              const blockedWhileMeasuring = yield* blockedSinceCheck(true);
               if (blockedWhileMeasuring !== null) return keep(blockedWhileMeasuring);
               if (yield* branchChanged(worktreePath, thread.branch, mergedHead))
                 return keep("repository or branch changed since check");

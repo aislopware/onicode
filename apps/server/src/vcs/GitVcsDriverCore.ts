@@ -5336,19 +5336,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             appendTruncationMarker: true,
           },
         );
-        const reports = check.stdout.split("\n");
+        const markerLinesByFile = new Map<string, Set<number>>();
+        const conflictMarkerSuffix = ": leftover conflict marker";
+        for (const report of check.stdout.split("\n")) {
+          if (!report.endsWith(conflictMarkerSuffix)) continue;
+          const fileAndLine = report.slice(0, -conflictMarkerSuffix.length);
+          const colon = fileAndLine.lastIndexOf(":");
+          if (colon < 0) continue;
+          const lineText = fileAndLine.slice(colon + 1);
+          if (!/^\d+$/.test(lineText)) continue;
+          const file = fileAndLine.slice(0, colon);
+          const lines = markerLinesByFile.get(file) ?? new Set<number>();
+          lines.add(Number(lineText) - 1);
+          markerLinesByFile.set(file, lines);
+        }
         const conflicted: string[] = [];
         let emptyTree: string | undefined;
         for (const file of unmergedPaths) {
-          const markerLines = new Set(
-            reports.flatMap((line) => {
-              const match = line.startsWith(`${file}:`)
-                ? /^(\d+): leftover conflict marker$/.exec(line.slice(file.length + 1))
-                : null;
-              return match ? [Number(match[1]) - 1] : [];
-            }),
-          );
-          if (markerLines.size === 0) continue;
+          const markerLines = markerLinesByFile.get(file);
+          if (markerLines === undefined) continue;
           emptyTree ??= yield* readEmptyTreeHash(cwd);
           // --check numbers lines after working-tree-encoding and clean filters; a diff from the
           // empty tree prints that view. Read it in full so large resolved files can still commit.
@@ -5380,15 +5386,35 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 }),
             ),
           );
-          const diffLines = fileDiff.split("\n");
-          const lines = diffLines
-            .slice(diffLines.findIndex((line) => line.startsWith("@@")) + 1)
-            .filter((line) => line.startsWith("+"))
-            .map((line) => line.slice(1));
           // Git also reports a lone "=======", which is valid content such as a heading underline.
-          const reported = (marker: string) =>
-            lines.some((line, index) => markerLines.has(index) && line.startsWith(marker));
-          if (reported("<") && reported(">")) conflicted.push(file);
+          let maxMarkerLine = -1;
+          for (const lineIndex of markerLines) {
+            if (lineIndex > maxMarkerLine) maxMarkerLine = lineIndex;
+          }
+          let hasOpen = false;
+          let hasClose = false;
+          const hunkStart = fileDiff.startsWith("@@") ? 0 : fileDiff.indexOf("\n@@");
+          const afterHunk = hunkStart === -1 ? 0 : fileDiff.indexOf("\n", hunkStart + 1) + 1;
+          if (hunkStart === -1 || afterHunk > 0) {
+            let addedIndex = 0;
+            for (let cursor = afterHunk; cursor <= fileDiff.length;) {
+              const nextNl = fileDiff.indexOf("\n", cursor);
+              const lineEnd = nextNl === -1 ? fileDiff.length : nextNl;
+              if (cursor < lineEnd && fileDiff[cursor] === "+") {
+                if (markerLines.has(addedIndex) && cursor + 1 < lineEnd) {
+                  const marker = fileDiff[cursor + 1];
+                  if (marker === "<") hasOpen = true;
+                  else if (marker === ">") hasClose = true;
+                  if (hasOpen && hasClose) break;
+                }
+                addedIndex += 1;
+                if (addedIndex > maxMarkerLine) break;
+              }
+              if (nextNl === -1) break;
+              cursor = nextNl + 1;
+            }
+          }
+          if (hasOpen && hasClose) conflicted.push(file);
         }
         if (conflicted.length > 0) {
           return yield* new GitCommandError({
