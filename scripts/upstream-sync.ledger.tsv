@@ -10429,3 +10429,4 @@ d5c5f5708a	take	kept both limitRecoveryResumeTiming and formatSelectedEffort des
 917bd8fa60	take	fix(shared): preview clangd, swift-format and yamllint attachments as text (#57558)
 71971a0658	take	applied speedIcon in ComposerModelEffort.tsx (SpeedControl lives in TraitsSpeed.tsx)
 9bb27ecf60	take	preserved reasoning branch while changing panel/compact-panel/default from ms-7.5 to ms-1
+494e65f828	take	rebranded protocol.ts/bootstrap.js, preserved macOS Option layout in shortcuts.js, exported shiftedBracketKey, added esbuild 0.28.2 devDep, regenerated assets.generated.ts, wired html-render check into CI run_bg

@@ -127,7 +127,7 @@ export function duplicateSymbolLetterKey(
 }
 
 // Shift+"[" types "{" (US, JIS, ABNT2); AltGr and unshifted (Programmer Dvorak) braces stay braces.
-function shiftedBracketKey(event: Pick<ShortcutEventLike, "key" | "shiftKey" | "altKey">) {
+export function shiftedBracketKey(event: Pick<ShortcutEventLike, "key" | "shiftKey" | "altKey">) {
   if (!event.shiftKey || event.altKey) return undefined;
   return event.key === "{" ? "[" : event.key === "}" ? "]" : undefined;
 }
