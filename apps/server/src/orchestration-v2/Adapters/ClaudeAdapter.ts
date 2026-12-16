@@ -16049,6 +16049,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     usageLimited,
                     context.networkRetryEvidence,
                   );
+            const activeProviderRetry = (yield* Ref.get(providerRetries)).get(
+              context.providerTurnId,
+            );
             const resultResetAt =
               resultFailure?.class === "usage_limit" ? resultFailure.resetAt : null;
             const gatewayResetAt = isGatewayCooldown(message) ? resultResetAt : null;
@@ -16081,12 +16084,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ) {
               resetTimes.push(context.fiveHourRateLimitResetAt);
             }
+            // Fall back to an unrecovered usage_limit api_retry's reset time only when no later
+            // rate-limit event, assistant frame, or result text supplied one.
+            if (
+              resetTimes.length === 0 &&
+              activeProviderRetry?.failure.class === "usage_limit" &&
+              activeProviderRetry.failure.resetAt != null
+            ) {
+              resetTimes.push(activeProviderRetry.failure.resetAt);
+            }
             const resetAt =
               resetTimes.length > 0 && resetTimes.every((time) => time !== null)
                 ? resetTimes.reduce((latest, time) => (time! > latest ? time! : latest), "")
                 : null;
             const isQuotaLimit =
               message.terminal_reason === "five_hour_line_reached" ||
+              (activeProviderRetry?.failure.class === "usage_limit" &&
+                activeProviderRetry.failure.limitKind === "quota") ||
               context.rejectedRateLimitTypes.has("five_hour") ||
               context.rejectedRateLimitTypes.has("seven_day") ||
               Array.from(context.rejectedRateLimitTypes).some((type) =>
