@@ -29,6 +29,12 @@ export const MOBILE_REACT_COMPILER_WORKER_KIND = "mobile-react-compiler-worker" 
 
 export type WorkerMessage =
   | { readonly type: "report"; readonly report: CompiledFileReport }
+  | {
+      readonly type: "error";
+      readonly file: string;
+      readonly message: string;
+      readonly stack?: string;
+    }
   | { readonly type: "done" };
 
 export interface WorkerPayload {
@@ -253,12 +259,22 @@ if (
   const analyzeFile = createMobileCompiler(payload.mobileRoot);
   const allocationSet = new Set(payload.allocationFiles);
   for (const file of payload.files) {
-    const report = analyzeFile(file, {
-      cachedCallCallees: payload.cachedCallTargets[file],
-      collectAllocations: allocationSet.has(file),
-    });
-    const message: WorkerMessage = { type: "report", report };
-    NodeWorkerThreads.parentPort?.postMessage(message);
+    try {
+      const report = analyzeFile(file, {
+        cachedCallCallees: payload.cachedCallTargets[file],
+        collectAllocations: allocationSet.has(file),
+      });
+      const message: WorkerMessage = { type: "report", report };
+      NodeWorkerThreads.parentPort?.postMessage(message);
+    } catch (error) {
+      const message: WorkerMessage = {
+        type: "error",
+        file,
+        message: error instanceof Error ? error.message : String(error),
+        ...(error instanceof Error && error.stack ? { stack: error.stack } : {}),
+      };
+      NodeWorkerThreads.parentPort?.postMessage(message);
+    }
   }
   const done: WorkerMessage = { type: "done" };
   NodeWorkerThreads.parentPort?.postMessage(done);

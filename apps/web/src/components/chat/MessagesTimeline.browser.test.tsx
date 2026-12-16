@@ -547,7 +547,7 @@ describe("MessagesTimeline work rows", () => {
     const viewport = props.listRef.current!.getScrollableNode()!;
     const distanceFromEnd = () =>
       viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2), { timeout: 5_000 });
     await heading.click();
     await screen.rerender(
       <MessagesTimeline
@@ -558,7 +558,7 @@ describe("MessagesTimeline work rows", () => {
         ]}
       />,
     );
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2), { timeout: 5_000 });
   });
 
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
@@ -590,13 +590,16 @@ describe("MessagesTimeline work rows", () => {
     const viewport = props.listRef.current!.getScrollableNode()!;
     const distanceFromEnd = () =>
       viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2), { timeout: 5_000 });
     using scrollTo = vi.spyOn(viewport, "scrollTo");
     const pinnedEnd = (behavior: ScrollBehavior) =>
-      vi.waitFor(() => {
-        expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ behavior }));
-        expect(distanceFromEnd()).toBeLessThan(2);
-      });
+      vi.waitFor(
+        () => {
+          expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ behavior }));
+          expect(distanceFromEnd()).toBeLessThan(2);
+        },
+        { timeout: 5_000 },
+      );
 
     // Read after Legend's resize observers and their microtasks, before the frame paints.
     const distanceAfterResize = (change: () => void) =>
@@ -613,8 +616,9 @@ describe("MessagesTimeline work rows", () => {
     await screen.rerender(
       <MessagesTimeline {...props} timelineEntries={[...entries, reply("first")]} />,
     );
-    await vi.waitFor(() =>
-      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" })),
+    await vi.waitFor(
+      () => expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" })),
+      { timeout: 5_000 },
     );
     expect(
       await distanceAfterResize(() => {

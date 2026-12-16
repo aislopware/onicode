@@ -145,6 +145,16 @@ function startWorkerPool(): void {
           pending.settled = true;
           pending.resolve(report);
         }
+      } else if (message.type === "error") {
+        const pending = getOrCreatePending(message.file);
+        if (!pending.settled) {
+          pending.settled = true;
+          const error = new Error(
+            `Failed to compile ${message.file} in React Compiler worker: ${message.message}`,
+          );
+          if (message.stack) error.stack = message.stack;
+          pending.reject(error);
+        }
       } else if (message.type === "done") {
         done = true;
       }
