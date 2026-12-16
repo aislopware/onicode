@@ -10290,3 +10290,4 @@ c0d7f9adb2	take	fix(web): keep sidebar status icons the same size across thread 
 199e6c6a6e	skip	removed guest links surface (GuestShareControls.tsx absent)
 6e8f385ae6	take	adapted: ONICODE_MCP_SERVER, preserved IsServerChild/IsCodeModeProcess/leaderLookupFailed retry in PortScanner and unified MCP hub + computer stdio env in CodexAdapter
 45108ffa52	take	adapted: omitted mobile-nitro; preserved currentSubagentModel/remoteChild lookup in SubagentRow, familyReadState empty states and server-clock elapsed timing in ThreadAgentsSheet
+063c2cb62c	take	perf(web): replace O(N) project and provider lookups with Maps in ThreadSubagentsPanel (#56986)
