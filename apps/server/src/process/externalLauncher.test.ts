@@ -130,7 +130,6 @@ const layerTest = (input: {
   );
 };
 
-// macOS command lookup cannot search a Windows drive-letter PATH.
 it.effect.each([
   { lookup: "SYSTEMROOT", env: { SYSTEMROOT: "D:\\Windows", windir: "E:\\Windows" }, drive: "D" },
   { lookup: "PATH", env: { SYSTEMROOT: "D:\\Windows" }, drive: "D" },
@@ -177,6 +176,7 @@ it.effect.each([
   }),
 );
 
+// macOS command lookup cannot search a Windows drive-letter PATH.
 it.effect.skipIf(windowsHost)("opens home-relative targets using the server home directory", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

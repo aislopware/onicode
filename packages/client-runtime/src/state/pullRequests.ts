@@ -965,7 +965,7 @@ export interface PullRequestRefreshLog {
   readonly events: ReadonlyArray<PullRequestRefreshEvent>;
 }
 
-const EMPTY_PULL_REQUEST_REFRESH_LOG: PullRequestRefreshLog = {
+export const EMPTY_PULL_REQUEST_REFRESH_LOG: PullRequestRefreshLog = {
   latestRevision: 0,
   evictedRevision: 0,
   lastSignal: undefined,
@@ -1024,7 +1024,7 @@ function samePullRequestRefreshScope(
   );
 }
 
-function appendPullRequestRefreshLog(
+export function appendPullRequestRefreshLog(
   log: PullRequestRefreshLog,
   raw: PullRequestRefreshEvent,
 ): PullRequestRefreshLog {
@@ -1078,7 +1078,7 @@ function appendPullRequestRefreshLog(
   };
 }
 
-function advanceScopedPullRequestRefreshState(
+export function advanceScopedPullRequestRefreshState(
   previous: ScopedPullRequestRefreshState | undefined,
   log: PullRequestRefreshLog,
   matches: (event: PullRequestRefreshEvent) => boolean,
@@ -1179,7 +1179,7 @@ function scopeMatchesUnknownServingHost(
   return scope.repositories.some((entry) => entry.host.toLowerCase() === targetHost);
 }
 
-function pullRequestRefreshMatchesRef(
+export function pullRequestRefreshMatchesRef(
   event: PullRequestRefreshEvent,
   target: PullRequestRef,
   resolvedProjectId?: ProjectId,
@@ -1209,7 +1209,7 @@ function pullRequestRefreshMatchesRef(
   return true;
 }
 
-function pullRequestRefreshMatchesStack(
+export function pullRequestRefreshMatchesStack(
   event: PullRequestRefreshEvent,
   target: PullRequestRef,
   resolvedProjectId?: ProjectId,
@@ -1250,7 +1250,7 @@ function pullRequestRefreshMatchesStack(
   return true;
 }
 
-function pullRequestRefreshMatchesList(
+export function pullRequestRefreshMatchesList(
   event: PullRequestRefreshEvent,
   input: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
 ): boolean {
@@ -1298,7 +1298,7 @@ function pullRequestRefreshMatchesList(
   return true;
 }
 
-function pullRequestRefreshMatchesListStats(
+export function pullRequestRefreshMatchesListStats(
   event: PullRequestRefreshEvent,
   input: Pick<PullRequestListStatsInput, "refs">,
   resolveProjectId?: (ref: PullRequestRef) => ProjectId | undefined,
