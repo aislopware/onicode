@@ -10496,3 +10496,4 @@ e438c03ebb	take	bumped USAGE_SCAN_CACHE_VERSION=21 & Grok legacy threshold (<21)
 f49c682b42	take	split pending positions into companion PluginKey so Tiptap 3.33 isInputRules state stays intact
 a77fade4a2	take	fix(web): Add hub and Add HTTP source wrap instead of running off a narrow Settings window (#57746)
 4b5201a2a0	take	perf(shared): preserve search offsets without rebuilding every character (#57748)
+ab00d615a6	take	fix(web): screen readers hear why the action editor would not save (#57736)
