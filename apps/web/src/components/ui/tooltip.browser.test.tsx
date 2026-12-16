@@ -243,3 +243,30 @@ it("shows a disabled-reason tooltip on a disabled trigger that opts in", async (
   await userEvent.hover(screen.getByRole("option", { name: "Disabled item" }));
   await expect.element(page.getByText("Unavailable on another environment")).toBeVisible();
 });
+
+it("opens a hovered shared tooltip when enabled changes while the pointer stays over the trigger", async () => {
+  const tree = (disabled: boolean) => (
+    <SharedTooltipProvider>
+      <SharedTooltipTrigger
+        label="Full folder name"
+        disabled={disabled}
+        render={<button type="button" />}
+      >
+        Folder
+      </SharedTooltipTrigger>
+    </SharedTooltipProvider>
+  );
+  await using screen = await render(tree(true));
+  const trigger = screen.getByRole("button", { name: "Folder" });
+  await userEvent.hover(trigger);
+  await expect.element(page.getByText("Full folder name")).not.toBeInTheDocument();
+
+  await screen.rerender(tree(false));
+  await expect.element(page.getByText("Full folder name")).toBeVisible();
+
+  await screen.rerender(tree(true));
+  await expect.element(page.getByText("Full folder name")).not.toBeInTheDocument();
+
+  await screen.rerender(tree(false));
+  await expect.element(page.getByText("Full folder name")).toBeVisible();
+});

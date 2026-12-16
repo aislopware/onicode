@@ -16829,5 +16829,6 @@
     "Återställ färdigheter, tillägg, MCP-servrar och arbetsflöden skapade av ",
     ["machine"],
     " under de senaste 24 timmarna."
-  ]
+  ],
+  "929573e3cfc82ae9": "Endast en modell kan laddas ned eller ändras åt gången. Vänta tills den pågående åtgärden är klar och försök igen."
 }

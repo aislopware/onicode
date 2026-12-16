@@ -10259,3 +10259,17 @@ f85d80f8ae	take	fix(web): a short error banner keeps its dismiss button on the s
 14d6e097a7	take	kept Onicode \p{M}* lookbehind in terminal-links.ts
 d0f12a15a6	take	fix(web): skip AltGr text when recording shortcuts (#57125)
 1019012e50	take	kept Onicode undecodable-row recovery fallback in ScheduledTaskService.ts
+ed1442d739	take	fix(shared): preview Literate Haskell, PureScript, Lean, Agda, Idris and TLA+ files as text (#57153)
+2120ce3344	take	kept PROJECT_FOLDER_PREVIEW_COUNT import in Sidebar.logic.ts
+6f1fd4a076	take	preserved combining-mark guard \p{M}* before apostrophe in FILE_PATH_PATTERN
+1bb435765e	take	fix(web): Escape closes the terminal, preview and file find bars before cancelling dictation (#57159)
+47060ed799	take	fix(github): stop autolinking UUIDs, filenames, paths, and tags as commit SHAs (#57162)
+474c51807d	take	fix(web): dropping files on an unsent draft in the sidebar attaches them (#57175)
+ec0e25443b	take	preserved cloudTranscribeClientTimeoutMs and merged 929573e3cfc82ae9 cleanly across 11 web + 11 mobile locales
+09adba8036	take	fix(mobile): model picker names two accounts of one provider apart (#57186)
+18dd1807b2	take	preserved useProjectIconFallbacks and Capy text-sidebar-foreground in SidebarProjectFolderHeader.tsx
+9f0513b9e5	take	fix(web): subagent rows no longer cut off the provider logo and account initials (#57189)
+fe80ae4e53	take	fix(web): keep HTML checkboxes from toggling Markdown tasks (#57182)
+6782b7d5a6	take	preserved profileSync imports in ScheduledTasksSettings.tsx
+0d33aab4ed	take	fix(server): extract Windows archives with System32 tar (#57188)
+42d8c0373e	take	preserved combining-mark guard \p{M}* before apostrophe in FILE_PATH_PATTERN

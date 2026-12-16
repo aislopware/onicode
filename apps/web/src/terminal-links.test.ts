@@ -218,6 +218,26 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it("opens the script of a GNU sed error at its line", () => {
+    expect(extractTerminalLinks("sed: file fix.sed line 2: unterminated `s' command")).toEqual([
+      { kind: "path", text: "fix.sed:2", start: 10, end: 17 },
+    ]);
+  });
+
+  it.each([
+    ['gawk: prog.awk:3:   print "x', "prog.awk:3", "prog.awk:3"],
+    ['mawk: prog.awk: line 3: runaway string constant "x ...', "prog.awk", "prog.awk:3"],
+  ])("opens the program of the awk error %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it("links nothing in an awk error about an inline program", () => {
+    expect(extractTerminalLinks('gawk: cmd. line:1: BEGIN { print "x }')).toEqual([]);
+  });
+
   it.each([
     ["test_app.py:12: AssertionError", "test_app.py:12"],
     ['app.py:12: error: Name "x" is not defined  [name-defined]', "app.py:12"],

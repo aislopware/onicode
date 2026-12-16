@@ -16,6 +16,7 @@ import {
   resolveChangeRequestMediaUrl,
 } from "@onicode/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@onicode/shared/markdownListIndentation";
+import { taskListMarkerOffset } from "@onicode/shared/markdownTaskEdits";
 import { GITHUB_ALERT_MARKER } from "@onicode/shared/markdownGithubAlerts";
 import { isWindowsDrivePath } from "@onicode/shared/path";
 import { absoluteFilePathMatches, escapeFileLinkDollars } from "@onicode/shared/markdownLinks";
@@ -1092,6 +1093,15 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         props.className = ["task-list-item"];
         const { checked } = checkbox.properties;
         checkbox.properties = { type: "checkbox", checked, disabled: true };
+        // Only the generated checkbox owns the marker, not raw HTML inputs in the same item.
+        const start = child.position?.start.offset;
+        const marker = start === undefined ? null : taskListMarkerOffset(walk.source, start);
+        if (marker !== null) {
+          checkbox.position = {
+            start: { line: 1, column: marker + 1, offset: marker },
+            end: { line: 1, column: marker + 4, offset: marker + 3 },
+          };
+        }
         if (node.type === "element") node.properties.className = ["contains-task-list"];
       }
       if (child.position) breakLines(child, walk.options.breaks);
