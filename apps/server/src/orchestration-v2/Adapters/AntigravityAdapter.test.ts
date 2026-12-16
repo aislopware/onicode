@@ -45,6 +45,7 @@ import {
   toolOutputImages,
 } from "@onicode/shared/toolOutput";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -52,6 +53,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -3440,8 +3442,15 @@ describe("AntigravityAdapter compaction CHECKPOINT & idle handoff regressions", 
         const nextTurn = yield* agy.thread.turn("follow-up", { appContext });
         assert.equal(nextTurn.terminal.status, "completed");
         assert.isTrue(
-          deliveredPrompts.some((text) => text.includes("Remember: check compaction.")),
+          deliveredPrompts[0]?.includes("Remember: check compaction."),
           "expected compacted session to resend appContext on next turn",
+        );
+        // A third turn does NOT resend appContext (proving postCompactionUsage did not re-mark).
+        const thirdTurn = yield* agy.thread.turn("second follow-up", { appContext });
+        assert.equal(thirdTurn.terminal.status, "completed");
+        assert.isFalse(
+          deliveredPrompts[1]?.includes("Remember: check compaction.") ?? true,
+          "expected post-compaction usage drop not to double-mark compaction",
         );
       }).pipe(Effect.provide(layerSession)),
   );
@@ -3487,6 +3496,10 @@ describe("AntigravityAdapter compaction CHECKPOINT & idle handoff regressions", 
         assert.equal(terminal.status, "failed");
         assert.equal(terminal.failure?.code, "provider_unresponsive");
         assert.equal(agy.spawnCount(), 1);
+        // Old runtime callbacks are quarantined and background work is cleared on teardown.
+        yield* agy.send(u.msg("late ghost output from wedged process"));
+        assert.lengthOf(agy.offers, 0, "quarantined runtime must not offer ghost continuations");
+        assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
         const nextTurn = yield* agy.thread.turn("after unresponsive");
         assert.equal(nextTurn.terminal.status, "completed");
         assert.equal(agy.spawnCount(), 2, "must restart runtime on the next turn after cap");
@@ -3951,6 +3964,230 @@ describe("AntigravityAdapter compaction CHECKPOINT & idle handoff regressions", 
         assert.isTrue(yield* agy.harness.session.holdsIdleRelease!);
         yield* TestClock.adjust("15 minutes");
         assert.isFalse(yield* agy.harness.session.holdsIdleRelease!);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "treats host sleep during a deferred quiet wait as a clock reset rather than provider_unresponsive",
+    () =>
+      Effect.gen(function* () {
+        const testClock = yield* TestClock.testClockWith(Effect.succeed);
+        const awake = yield* Latch.make(true);
+        const hostClock: TestClock.TestClock = {
+          ...testClock,
+          sleep: (d) => testClock.sleep(d).pipe(Effect.andThen(awake.await)),
+        };
+        yield* Effect.gen(function* () {
+          const profile = yield* makeAgyProfile("oni-agy-host-sleep-");
+          const agy = yield* openRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            { profileDirectory: profile.dir, agentVersion: "1.5.29" },
+          );
+          const turn = yield* agy.thread.startTurn("run checks");
+          yield* agy.awaitPromptSettled();
+
+          yield* profile.writeTranscript(SESSION_ID, [
+            tStep(1, "GENERIC", "Command exited with code 0."),
+            tStep(2, "CHECKPOINT", "# Resuming from a compaction"),
+          ]);
+          yield* Queue.clear(agy.scheduledFinalizes);
+          yield* agy.send(u.cmdDone(agy.command));
+          yield* Queue.takeAll(agy.scheduledFinalizes);
+          yield* agy.send({ sessionUpdate: "usage_update", used: 520_016, size: 1_048_576 });
+          assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+
+          // Pause timers while wall clock jumps 20 minutes (simulating laptop lid closed > 15m cap).
+          yield* awake.close;
+          yield* TestClock.adjust("20 minutes");
+          yield* awake.open;
+          assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+          assert.lengthOf(agy.harness.terminals(), 0, "host sleep must not fail the turn");
+
+          yield* agy.send(u.msg("Resumed cleanly after wake."));
+          yield* Queue.takeAll(agy.scheduledFinalizes);
+          yield* profile.writeTranscript(SESSION_ID, [
+            tStep(1, "GENERIC", "Command exited with code 0."),
+            tStep(2, "CHECKPOINT", "# Resuming from a compaction"),
+            tStep(3, "PLANNER_RESPONSE", "Resumed cleanly after wake."),
+          ]);
+          yield* agy.send({ sessionUpdate: "usage_update", used: 30_000, size: 1_048_576 });
+          assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+          yield* TestClock.adjust("3 seconds");
+          assert.equal((yield* turn.awaitTerminal()).status, "completed");
+          assert.include(agy.harness.assistantText(turn), "Resumed cleanly after wake.");
+        }).pipe(Effect.provideService(Clock.Clock, hostClock));
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "clears deferredQuietWaitStartedAt while foreground/background work runs >15m after CHECKPOINT",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("oni-agy-long-work-after-ckpt-");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          { profileDirectory: profile.dir, agentVersion: "1.5.29" },
+        );
+        const turn = yield* agy.thread.startTurn("long build");
+        yield* agy.awaitPromptSettled();
+
+        yield* profile.writeTranscript(SESSION_ID, [
+          tStep(1, "GENERIC", "Command exited with code 0."),
+          tStep(2, "CHECKPOINT", "# Compaction"),
+        ]);
+        yield* Queue.clear(agy.scheduledFinalizes);
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* Queue.takeAll(agy.scheduledFinalizes);
+        yield* agy.send({ sessionUpdate: "usage_update", used: 520_016, size: 1_048_576 });
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+
+        // A long foreground tool starts and runs for 20 minutes (> 15m cap).
+        const longBuild = {
+          toolCallId: "call_long_build",
+          kind: "execute",
+          title: "cargo build --release",
+          rawInput: { CommandLine: "cargo build --release" },
+        } as const;
+        yield* agy.send({ sessionUpdate: "tool_call", ...longBuild, status: "in_progress" });
+        yield* TestClock.adjust("20 minutes");
+        yield* profile.writeTranscript(SESSION_ID, [
+          tStep(1, "GENERIC", "Command exited with code 0."),
+          tStep(2, "CHECKPOINT", "# Compaction"),
+          tStep(3, "GENERIC", "Finished release target(s)"),
+        ]);
+        yield* Queue.clear(agy.scheduledFinalizes);
+        yield* agy.send(u.cmdDone(longBuild));
+        // Must get a fresh full 2-minute slice (not a 1ms expired remainder).
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+        yield* TestClock.adjust("5 seconds");
+        assert.lengthOf(agy.harness.terminals(), 0);
+
+        yield* agy.send(u.msg("Build succeeded."));
+        yield* Queue.takeAll(agy.scheduledFinalizes);
+        yield* profile.writeTranscript(SESSION_ID, [
+          tStep(3, "GENERIC", "Finished release target(s)"),
+          tStep(4, "PLANNER_RESPONSE", "Build succeeded."),
+        ]);
+        yield* agy.send({ sessionUpdate: "usage_update", used: 35_000, size: 1_048_576 });
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "finalizes post-reply CHECKPOINT and lagged GENERIC final replies in 3s while preserving compaction marking",
+    () =>
+      Effect.gen(function* () {
+        // (1) Final PLANNER_RESPONSE + CHECKPOINT + usage_update closes in 3s AND marks compacted.
+        const profile1 = yield* makeAgyProfile("oni-agy-post-reply-ckpt-");
+        const deliveredPrompts: Array<string> = [];
+        const agy1 = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile1.dir,
+            agentVersion: "1.5.29",
+            onFollowUpPrompt: ({ prompt }) =>
+              Effect.sync(() => {
+                deliveredPrompts.push(
+                  prompt.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n"),
+                );
+                return END_TURN;
+              }),
+          },
+        );
+        const appContext = [{ key: "memory", text: "Remember: post-reply." }] as const;
+        const turn1 = yield* agy1.thread.startTurn("check", { appContext });
+        yield* agy1.awaitPromptSettled();
+        yield* Queue.clear(agy1.scheduledFinalizes);
+        yield* agy1.send(u.cmdDone(agy1.command));
+        yield* Queue.takeAll(agy1.scheduledFinalizes);
+        yield* profile1.writeTranscript(SESSION_ID, [
+          tStep(1, "PLANNER_RESPONSE", "Final reply."),
+          tStep(2, "CHECKPOINT", "# Post-reply compaction"),
+        ]);
+        yield* agy1.send({ sessionUpdate: "usage_update", used: 520_000, size: 1_048_576 });
+        assert.equal(yield* Queue.take(agy1.scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        const followUp = yield* agy1.thread.turn("next", { appContext });
+        assert.equal(followUp.terminal.status, "completed");
+        assert.isTrue(deliveredPrompts[0]?.includes("Remember: post-reply."));
+
+        // (2) Final reply text + usage_update with lagged GENERIC transcript finalizes in 3s.
+        const profile2 = yield* makeAgyProfile("oni-agy-lagged-generic-");
+        const agy2 = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          { profileDirectory: profile2.dir, agentVersion: "1.5.29" },
+        );
+        const turn2 = yield* agy2.thread.startTurn("check lagged");
+        yield* agy2.awaitPromptSettled();
+        yield* profile2.writeTranscript(SESSION_ID, [tStep(1, "GENERIC", "cmd done")]);
+        yield* Queue.clear(agy2.scheduledFinalizes);
+        yield* agy2.send(u.cmdDone(agy2.command));
+        yield* agy2.send(u.msg("All green."));
+        yield* Queue.takeAll(agy2.scheduledFinalizes);
+        yield* agy2.send({ sessionUpdate: "usage_update", used: 32_000, size: 1_048_576 });
+        assert.equal(yield* Queue.take(agy2.scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+        assert.include(agy2.harness.assistantText(turn2), "All green.");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "detects CHECKPOINT after a known tool_call completion and enforces the 15m cap across repeated empty usage_updates",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("oni-agy-known-tc-empty-usage-");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            onFollowUpPrompt: () => Effect.succeed(END_TURN),
+          },
+        );
+        const turn = yield* agy.thread.startTurn("run checks");
+        yield* agy.awaitPromptSettled();
+
+        const tool = {
+          toolCallId: "call_known_tc",
+          kind: "execute",
+          title: "ls",
+          rawInput: { CommandLine: "ls" },
+        } as const;
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.send({ sessionUpdate: "tool_call", ...tool, status: "in_progress" });
+        yield* agy.send({ sessionUpdate: "usage_update", used: 508_000, size: 1_048_576 });
+        yield* Queue.clear(agy.scheduledFinalizes);
+        // Antigravity can emit `sessionUpdate: "tool_call"` (not `tool_call_update`) on completion.
+        yield* agy.send({ sessionUpdate: "tool_call", ...tool, status: "completed" });
+        yield* Queue.takeAll(agy.scheduledFinalizes);
+        yield* profile.writeTranscript(SESSION_ID, [
+          tStep(1, "GENERIC", "README.md"),
+          tStep(2, "CHECKPOINT", "# Compaction after known tool_call"),
+        ]);
+        yield* agy.send({ sessionUpdate: "usage_update", used: 520_000, size: 1_048_576 });
+        // Must recognize CHECKPOINT and arm 2 minutes (not 3s).
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+
+        // Repeated empty usage_updates every 2m must NOT reset deferredQuietWaitStartedAt.
+        for (let step = 0; step < 6; step += 1) {
+          yield* TestClock.adjust("2 minutes");
+          assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+          yield* agy.send({ sessionUpdate: "usage_update", used: 520_000, size: 1_048_576 });
+          assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+          yield* TestClock.adjust("3 seconds");
+          assert.equal(yield* Queue.take(agy.scheduledFinalizes), "2 minutes");
+        }
+        yield* TestClock.adjust("2 minutes");
+        const finalSlice = yield* Queue.take(agy.scheduledFinalizes);
+        assert.isBelow(Duration.toMillis(finalSlice), 120_000);
+        yield* TestClock.adjust(finalSlice);
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "failed");
+        assert.equal(terminal.failure?.code, "provider_unresponsive");
       }).pipe(Effect.provide(layerSession)),
   );
 });

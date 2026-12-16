@@ -3868,7 +3868,11 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         { step_index: 374, type: "GENERIC", status: "DONE", content: "ok" },
         { step_index: 375, type: "CHECKPOINT", status: "DONE", content: "# Summary" },
       ]);
-      expect(yield* checkBoth()).toEqual([false, true, { compactionId: "checkpoint:375" }]);
+      expect(yield* checkBoth()).toEqual([
+        false,
+        true,
+        { compactionId: "checkpoint:375", continuesReply: true },
+      ]);
 
       yield* writeSteps([
         {
@@ -3879,7 +3883,11 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         },
         { step_index: 2, type: "CHECKPOINT", status: "DONE", content: "# Summary" },
       ]);
-      expect(yield* checkBoth()).toEqual([false, true, { compactionId: "checkpoint:2" }]);
+      expect(yield* checkBoth()).toEqual([
+        false,
+        true,
+        { compactionId: "checkpoint:2", continuesReply: true },
+      ]);
 
       yield* writeSteps([
         {
@@ -3890,17 +3898,25 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         },
         { step_index: 2, type: "CHECKPOINT", status: "DONE", content: "# Summary" },
       ]);
-      expect(yield* checkBoth()).toEqual([false, true, { compactionId: "checkpoint:2" }]);
+      expect(yield* checkBoth()).toEqual([
+        false,
+        true,
+        { compactionId: "checkpoint:2", continuesReply: true },
+      ]);
 
       yield* writeSteps([
         { step_index: 1, type: "GENERIC", status: "DONE", content: "ok" },
         { step_index: 2, type: "CHECKPOINT", status: "DONE", content: "# Summary 1" },
         { step_index: 3, type: "CHECKPOINT", status: "DONE", content: "# Summary 2" },
       ]);
-      expect(yield* checkBoth()).toEqual([false, true, { compactionId: "checkpoint:3" }]);
+      expect(yield* checkBoth()).toEqual([
+        false,
+        true,
+        { compactionId: "checkpoint:3", continuesReply: true },
+      ]);
 
-      // CHECKPOINT after manual /compact or final PLANNER_RESPONSE does NOT expect another reply,
-      // though readAntigravityPendingCompaction still reports it so appContext can be resent.
+      // CHECKPOINT after manual /compact, final PLANNER_RESPONSE, or terminal/canceled steps does
+      // NOT expect another reply, though readAntigravityPendingCompaction still reports compactionId.
       yield* writeSteps([
         {
           step_index: 1,
@@ -3910,13 +3926,39 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         },
         { step_index: 2, type: "CHECKPOINT", status: "DONE", content: "# Compacted" },
       ]);
-      expect(yield* checkBoth()).toEqual([false, false, { compactionId: "checkpoint:2" }]);
-
-      yield* writeSteps([
-        { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "All done." },
-        { step_index: 2, type: "CHECKPOINT", status: "DONE", content: "# Post-reply" },
+      expect(yield* checkBoth()).toEqual([
+        false,
+        false,
+        { compactionId: "checkpoint:2", continuesReply: false },
       ]);
-      expect(yield* checkBoth()).toEqual([false, false, { compactionId: "checkpoint:2" }]);
+
+      for (const nonWakingPredecessor of [
+        { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "All done." },
+        { step_index: 1, type: "ERROR_MESSAGE", status: "DONE", error: "503" },
+        {
+          step_index: 1,
+          type: "SYSTEM_MESSAGE",
+          status: "DONE",
+          content: "priority=MESSAGE_PRIORITY_LOW notice",
+        },
+        { step_index: 1, type: "GENERIC", status: "CANCELED", content: "stopped" },
+        {
+          step_index: 1,
+          type: "PLANNER_RESPONSE",
+          status: "CANCELED",
+          tool_calls: [{ name: "run_command" }],
+        },
+      ]) {
+        yield* writeSteps([
+          nonWakingPredecessor,
+          { step_index: 2, type: "CHECKPOINT", status: "DONE", content: "# Post-terminal" },
+        ]);
+        expect(yield* checkBoth()).toEqual([
+          false,
+          false,
+          { compactionId: "checkpoint:2", continuesReply: false },
+        ]);
+      }
 
       // Expands past the 64 KiB fast-path window when the predecessor step is large (>64 KiB).
       yield* writeSteps([
@@ -3928,7 +3970,44 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         },
         { step_index: 2, type: "CHECKPOINT", status: "DONE", content: "# Post-large-reply" },
       ]);
-      expect(yield* checkBoth()).toEqual([false, false, { compactionId: "checkpoint:2" }]);
+      expect(yield* checkBoth()).toEqual([
+        false,
+        false,
+        { compactionId: "checkpoint:2", continuesReply: false },
+      ]);
+
+      // RUNNING CHECKPOINT still expects a reply (pendingReply=true), but is not yet a completed
+      // compaction record so it cannot be recorded in completedCompactionIds early.
+      yield* writeSteps([
+        { step_index: 1, type: "GENERIC", status: "DONE", content: "ok" },
+        { step_index: 2, type: "CHECKPOINT", status: "RUNNING" },
+      ]);
+      expect(yield* checkBoth()).toEqual([false, true, undefined]);
+
+      // Corrupt line before CHECKPOINT stops backward scan rather than pairing across the gap.
+      yield* fs.writeFileString(
+        transcriptFile,
+        [
+          JSON.stringify({
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            content: "old",
+          }),
+          "{corrupt-gap",
+          JSON.stringify({
+            step_index: 3,
+            type: "CHECKPOINT",
+            status: "DONE",
+            content: "# Summary",
+          }),
+        ].join("\n") + "\n",
+      );
+      expect(yield* checkBoth()).toEqual([
+        false,
+        true,
+        { compactionId: "checkpoint:3", continuesReply: true },
+      ]);
 
       // Failed or canceled CHECKPOINT fails closed for both helpers.
       for (const status of ["ERROR", "FAILED", "CANCELED", "CANCELLED"]) {
@@ -3961,6 +4040,18 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
 
       yield* writeSteps([{ step_index: 1, type: "PLANNER_RESPONSE", status: "RUNNING" }]);
       expect(yield* checkBoth()).toEqual([false, true, undefined]);
+
+      for (const status of ["CANCELED", "ERROR", "FAILED"]) {
+        yield* writeSteps([
+          {
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status,
+            tool_calls: [{ name: "run_command" }],
+          },
+        ]);
+        expect(yield* checkBoth()).toEqual([false, false, undefined]);
+      }
 
       for (const terminal of [
         { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Final" },
@@ -4123,15 +4214,31 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       yield* TestClock.setTime(Date.parse("2026-12-16T10:15:08Z"));
       expect(yield* check()).toBe(false);
 
-      // Invalid maxAgeMillis or session id fails closed.
-      expect(
-        yield* readAntigravityIdleHold({
-          profileDirectory,
-          sessionId: ROOT,
-          runtimeStartedAt: baseMs,
-          maxAgeMillis: 0,
-        }),
-      ).toBe(false);
+      // Untimed inbox message fails closed; unread message without id holds when fresh.
+      yield* writeInbox("untimed.json", {
+        id: "untimed",
+        priority: "MESSAGE_PRIORITY_HIGH",
+      });
+      yield* TestClock.setTime(baseMs + 10_000);
+      yield* fs.remove(path.join(messagesDir, "fresh.json"));
+      expect(yield* check()).toBe(false);
+      yield* writeInbox("no-id-fresh.json", {
+        priority: "MESSAGE_PRIORITY_HIGH",
+        timestamp: "2026-12-16T10:00:08Z",
+      });
+      expect(yield* check()).toBe(true);
+
+      // Invalid, zero, or NaN maxAgeMillis fails closed.
+      for (const badAge of [0, -1, Number.NaN]) {
+        expect(
+          yield* readAntigravityIdleHold({
+            profileDirectory,
+            sessionId: ROOT,
+            runtimeStartedAt: baseMs,
+            maxAgeMillis: badAge,
+          }),
+        ).toBe(false);
+      }
     }),
   );
 });

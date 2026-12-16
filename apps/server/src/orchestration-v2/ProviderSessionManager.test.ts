@@ -3884,6 +3884,161 @@ it.effect(
 );
 
 it.effect(
+  "ProviderSessionManagerV2 preserves newly arrived process-bound work when a holdsIdleRelease pin expires",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const pendingWork = yield* Ref.make(false);
+      const enteredExpiredHold = yield* Deferred.make<void>();
+      const releaseExpiredHold = yield* Deferred.make<void>();
+      let holdProbeCount = 0;
+      // After maxIdlePinMs elapses (2nd probe at t=12m), pause inside holdsIdleRelease while
+      // genuine process-bound work appears before removeLiveEntry runs.
+      const holdsIdleRelease = Effect.suspend(() => {
+        holdProbeCount += 1;
+        if (holdProbeCount !== 2) return Effect.succeed(true);
+        return Deferred.succeed(enteredExpiredHold, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseExpiredHold)),
+          Effect.as(true),
+        );
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-expired-hold-process-bound");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        // 1st probe at 2m pins via holdsIdleRelease (pinnedSinceMs = 2m).
+        yield* TestClock.adjust("2 minutes");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        // 2nd probe at 4m (> maxIdlePinMs = 90s) hits pinExpired; pause and inject process-bound work.
+        const advanceFiber = yield* TestClock.adjust("2 minutes").pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* Deferred.await(enteredExpiredHold);
+        yield* Ref.set(pendingWork, true);
+        yield* Deferred.succeed(releaseExpiredHold, undefined);
+        yield* Fiber.join(advanceFiber);
+        assert.isTrue(
+          yield* manager.isLive(providerSessionId),
+          "process-bound work arriving during pin expiry must not be killed",
+        );
+
+        // Once process-bound work finishes, the next idle cycle releases the session.
+        yield* Ref.set(pendingWork, false);
+        yield* TestClock.adjust("2 minutes");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            hasPendingBackgroundWork: Ref.get(pendingWork),
+            holdsIdleRelease,
+            backgroundTasksEndWithProcess: true,
+            maxIdlePinMs: 90_000,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 still reopens an exclusive runtime on skill refresh when only holdsIdleRelease is true",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const makeSkill = (slug: string): SkillStore.StoredSkill => ({
+        slug,
+        name: slug,
+        directory: `/state/skills/${slug}`,
+        source: { _tag: "git", url: `https://example.com/acme/${slug}.git` },
+        installedAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+        contentHash: `hash-${slug}`,
+      });
+      const skillsRef = yield* Ref.make<ReadonlyArray<SkillStore.StoredSkill>>([
+        makeSkill("alpha-skill"),
+      ]);
+      const revisionRef = yield* Ref.make(1);
+      const skillStoreLayer = Layer.succeed(
+        SkillStore.SkillStore,
+        SkillStore.SkillStore.of({
+          list: Ref.get(skillsRef),
+          get: (slug) =>
+            Ref.get(skillsRef).pipe(
+              Effect.map((skills) => Option.fromNullishOr(skills.find((s) => s.slug === slug))),
+            ),
+          read: () => Effect.die("unused in test"),
+          preview: () => Effect.die("unused in test"),
+          install: () => Effect.die("unused in test"),
+          checkUpdate: () => Effect.die("unused in test"),
+          applyUpdate: () => Effect.die("unused in test"),
+          remove: () => Effect.die("unused in test"),
+          importNative: () => Effect.die("unused in test"),
+          registerPluginSkills: () => Effect.die("unused in test"),
+          unregisterPluginSkills: () => Effect.void,
+          linkNative: () => Effect.void,
+          reloadFromDisk: () => Effect.succeed(false),
+          applySyncedSkill: () => Effect.die("unused in test"),
+          removeSyncedSkill: () => Effect.die("unused in test"),
+          exportSyncableSkills: () => Effect.succeed([]),
+          subscribeSyncChanges: Effect.succeed(Stream.empty),
+          revision: Ref.get(revisionRef),
+          changes: Stream.empty,
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-exclusive-skill-refresh");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+
+        // Skills change while holdsIdleRelease is true (e.g. Claude warm cache on old CLI build).
+        yield* Ref.set(skillsRef, [makeSkill("alpha-skill"), makeSkill("beta-skill")]);
+        yield* Ref.set(revisionRef, 2);
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        assert.equal(
+          (yield* Ref.get(state)).openCount,
+          2,
+          "holdsIdleRelease must not block exclusive runtime reopen on skill refresh",
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ClaudeProviderCapabilities,
+            holdsIdleRelease: Effect.succeed(true),
+            hasPendingBackgroundWork: Effect.succeed(false),
+            canResumeAfterRestart: true,
+            serverSettingsLayer: ServerSettings.layerTest(),
+            skillStoreLayer,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
   "ProviderSessionManagerV2 keeps a reused credential the running process holds when re-attaching fails",
   () =>
     Effect.gen(function* () {

@@ -2246,6 +2246,9 @@ async function readTrailingTranscriptSteps(
         } else if (decoded.length === 0) {
           // The trailing line itself failed to decode; fail closed rather than looking past it.
           return [];
+        } else {
+          // Stop scanning at a corrupt gap so we never pair a step with an unrelated earlier one.
+          break;
         }
       }
       if (decoded.length < limit && start > 0 && byteCap < TRANSCRIPT_BYTE_CAP) {
@@ -2303,6 +2306,7 @@ function transcriptTailHasPendingReply(
   }
   if (!betweenSteps) return false;
   if (lastStep.type === "PLANNER_RESPONSE") {
+    if (isFailedOrCanceledStep(lastStep)) return false;
     return isRunningStep(lastStep) || (lastStep.tool_calls?.length ?? 0) > 0;
   }
   if (lastStep.type === "CHECKPOINT") {
@@ -2310,18 +2314,12 @@ function transcriptTailHasPendingReply(
     for (let index = steps.length - 2; index >= 0; index -= 1) {
       const previous = steps[index]!;
       if (previous.type === "CHECKPOINT") continue;
-      if (
-        previous.type === "PLANNER_RESPONSE" &&
-        !isRunningStep(previous) &&
-        (previous.tool_calls?.length ?? 0) === 0
-      ) {
-        return false;
+      if (previous.type === "USER_INPUT") {
+        return !isCanceledStep(previous) && !isCompactUserInput(previous.content);
       }
-      if (previous.type === "USER_INPUT" && isCompactUserInput(previous.content)) {
-        return false;
-      }
-      break;
+      return transcriptTailHasPendingReply(steps.slice(0, index + 1), true);
     }
+    // Predecessor exceeded the 256 KiB tail window (typically a large tool result that triggered compaction).
     return true;
   }
   if (NON_TOOL_RESULT_STEP_TYPES.has(lastStep.type)) return false;
@@ -2434,7 +2432,11 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return false;
       if (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId, true)) return true;
-      const steps = await readTrailingTranscriptSteps(profileRoot, input.sessionId);
+      const steps = await readTrailingTranscriptSteps(
+        profileRoot,
+        input.sessionId,
+        input.betweenSteps === true ? 8 : 1,
+      );
       return transcriptTailHasPendingReply(steps, input.betweenSteps === true);
     };
     return yield* Effect.tryPromise({
@@ -2452,12 +2454,24 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
 export const readAntigravityPendingCompaction = Effect.fn("readAntigravityPendingCompaction")(
   function* (input: { readonly profileDirectory: string; readonly sessionId: string }) {
     if (!NATIVE_ID.test(input.sessionId)) return undefined;
-    const read = async (): Promise<{ readonly compactionId: string } | undefined> => {
+    const read = async (): Promise<
+      { readonly compactionId: string; readonly continuesReply: boolean } | undefined
+    > => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
       if (profileRoot === undefined) return undefined;
-      const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId);
-      if (lastStep?.type !== "CHECKPOINT" || isFailedOrCanceledStep(lastStep)) return undefined;
-      return { compactionId: `checkpoint:${lastStep.step_index}` };
+      const steps = await readTrailingTranscriptSteps(profileRoot, input.sessionId);
+      const lastStep = steps.at(-1);
+      if (
+        lastStep?.type !== "CHECKPOINT" ||
+        isFailedOrCanceledStep(lastStep) ||
+        isRunningStep(lastStep)
+      ) {
+        return undefined;
+      }
+      return {
+        compactionId: `checkpoint:${lastStep.step_index}`,
+        continuesReply: transcriptTailHasPendingReply(steps, true),
+      };
     };
     return yield* Effect.tryPromise({
       try: read,
@@ -2478,7 +2492,12 @@ export const readAntigravityIdleHold = Effect.fn("readAntigravityIdleHold")(func
   readonly runtimeStartedAt: number;
   readonly maxAgeMillis: number;
 }) {
-  if (!NATIVE_ID.test(input.sessionId) || input.maxAgeMillis <= 0) return false;
+  if (
+    !NATIVE_ID.test(input.sessionId) ||
+    !Number.isFinite(input.maxAgeMillis) ||
+    input.maxAgeMillis <= 0
+  )
+    return false;
   const nowMillis = yield* Clock.currentTimeMillis;
   const minTimestampMs = Math.floor(input.runtimeStartedAt / 1000) * 1000;
   const recency: InboxRecencyWindow = {
