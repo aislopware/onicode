@@ -28,6 +28,9 @@ import {
   unavailable,
 } from "../../threadAccess.ts";
 import { firstLineTitle } from "@onicode/shared/firstLineTitle";
+import { resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
@@ -46,6 +49,7 @@ const threadConfiguration = Effect.fn("ThreadToolkit.threadConfiguration")(funct
   return {
     threadId: thread.id,
     modelSelection: thread.modelSelection,
+    ...(thread.accountRouting == null ? {} : { accountRouting: thread.accountRouting }),
     runtimeMode: thread.runtimeMode,
     interactionMode: thread.interactionMode,
     tools: {
@@ -334,7 +338,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   oni_thread_configure: McpToolAccess.either(
-    (input) => input.modelSelection === undefined && input.toolOverrides === undefined,
+    (input) =>
+      input.modelSelection === undefined &&
+      input.accountRouting === undefined &&
+      input.toolOverrides === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const {
@@ -370,7 +377,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             })
             .pipe(Effect.mapError(dispatchFailure))).sequence;
         }
-        if (input.modelSelection !== undefined) {
+        if (input.modelSelection !== undefined || input.accountRouting !== undefined) {
           // The thread runs in this folder, whose own provider config can add models.
           const cwd =
             thread.worktreePath ??
@@ -379,25 +386,87 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
               Effect.orElseSucceed(() => undefined),
             ));
-          const requested = input.modelSelection;
-          const modelSelection = yield* OrchestrationMcp.validateModelSelection(requested, cwd, {
-            agentMode: {
-              callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
-              held:
-                thread.modelSelection.instanceId === requested.instanceId
-                  ? thread.modelSelection.options
-                  : undefined,
-            },
-          });
-          const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
-          sequence = (yield* threads
-            .dispatch({
-              type,
-              threadId: thread.id,
-              commandId: yield* newCommandId(),
-              modelSelection,
-            })
-            .pipe(Effect.mapError(dispatchFailure))).sequence;
+          const requested = input.modelSelection ?? thread.modelSelection;
+          const modelSelection =
+            input.modelSelection === undefined
+              ? thread.modelSelection
+              : yield* OrchestrationMcp.validateModelSelection(requested, cwd, {
+                  agentMode: {
+                    callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
+                    held:
+                      thread.modelSelection.instanceId === requested.instanceId
+                        ? thread.modelSelection.options
+                        : undefined,
+                  },
+                });
+          if (input.accountRouting != null) {
+            const settings = yield* ServerSettings.ServerSettingsService.pipe(
+              Effect.flatMap((svc) => svc.getSettings),
+              Effect.mapError(unavailable),
+            );
+            const providers = yield* ProviderRegistry.ProviderRegistry.pipe(
+              Effect.flatMap((registry) => registry.getProviders),
+            );
+            const pools = resolveEffectiveProviderPools({
+              settings,
+              providers,
+              projectId: thread.projectId,
+            });
+            const pool = pools.find(
+              (candidate) => candidate.poolId === input.accountRouting?.poolId,
+            );
+            if (pool === undefined) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: `Unknown provider pool "${input.accountRouting.poolId}".`,
+              });
+            }
+            const targetProvider = providers.find(
+              (provider) => provider.instanceId === modelSelection.instanceId,
+            );
+            if (targetProvider === undefined || targetProvider.driver !== pool.driver) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: `Provider pool "${pool.poolId}" (${pool.driver}) does not match modelSelection provider "${modelSelection.instanceId}" (${targetProvider?.driver ?? "unknown"}).`,
+              });
+            }
+            if (
+              input.accountRouting.mode === "pinned" &&
+              !pool.members.some((member) => member.instanceId === modelSelection.instanceId)
+            ) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: `Provider instance "${modelSelection.instanceId}" is not a member of pool "${pool.poolId}".`,
+              });
+            }
+          }
+          if (input.modelSelection === undefined) {
+            sequence = (yield* threads
+              .dispatch({
+                type: "thread.model-selection.set",
+                threadId: thread.id,
+                commandId: yield* newCommandId(),
+                modelSelection: thread.modelSelection,
+                keepModelSelection: true,
+                ...(input.accountRouting === undefined
+                  ? {}
+                  : { accountRouting: input.accountRouting }),
+              })
+              .pipe(Effect.mapError(dispatchFailure))).sequence;
+          } else {
+            const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
+            sequence = (yield* threads
+              .dispatch({
+                type,
+                threadId: thread.id,
+                commandId: yield* newCommandId(),
+                modelSelection,
+                ...(input.accountRouting === undefined
+                  ? {}
+                  : { accountRouting: input.accountRouting }),
+              })
+              .pipe(Effect.mapError(dispatchFailure))).sequence;
+          }
         }
         return sequence === undefined ? yield* threadConfiguration(thread) : { sequence };
       }),

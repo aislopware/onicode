@@ -225,6 +225,26 @@ function SegmentPopover({
               .join(" · ")}
           </Row>
         ) : null}
+        {account.poolTier && account.poolTier !== "balanced" ? (
+          <Row label={gt({ context: "provider pool priority tier" })`Tier`}>
+            {account.poolTier === "burn_first"
+              ? gt({ context: "provider pool priority tier" })`Burn First`
+              : account.poolTier === "reserve"
+                ? gt({ context: "provider pool priority tier" })`Reserve`
+                : gt({ context: "provider pool priority tier" })`Paused`}
+          </Row>
+        ) : null}
+        {account.poolHealth?.some((mark) => mark.state !== "open") ? (
+          <Row label={gt`Status`}>
+            {account.poolHealth.some(
+              (mark) => mark.kind === "auth_broken" && mark.state === "closed",
+            )
+              ? gt`Sign-in expired`
+              : account.poolHealth.some((mark) => mark.state === "unproven")
+                ? gt`Checking reset…`
+                : gt`Exhausted (live refusal)`}
+          </Row>
+        ) : null}
         {where ? (
           <Row
             label={
@@ -858,7 +878,7 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const sections = collectLimitSections(collectLimitAccounts(presentations), now);
+  const sections = collectLimitSections(collectLimitAccounts(presentations, now), now);
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);

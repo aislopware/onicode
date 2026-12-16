@@ -88,6 +88,7 @@ export const KNOWN_PROFILE_NAMESPACES = [
   "settings-exec",
   "provider",
   "provider-exec",
+  "provider-pool",
   "model-favorite",
   "model-pref",
   "instructions",
@@ -420,7 +421,11 @@ export function serverSettingsKeysForPatch(
   return keys;
 }
 
-export const CLIENT_SETTINGS_SYNC = {
+/** Client preference sync scope: shared, seed-once on join, most-private-wins, or local. */
+export type ClientPrefScopeKind = "shared" | "seed-once" | "most-private-wins" | "local";
+
+/** Classification for every `ClientSettings` key. */
+export const CLIENT_SETTINGS_PREF_REGISTRY = {
   // Portable desktop client preferences (synced)
   diffColorScheme: "shared",
   diffFilesCollapsed: "shared",
@@ -433,20 +438,34 @@ export const CLIENT_SETTINGS_SYNC = {
   loadBalancingEnabled: "shared",
   loadBalancingWeights: "shared",
   appearanceContrast: "shared",
+  panelAnimationDurationMs: "shared",
   browserDefaultViewport: "shared",
   browserDefaultAppearance: "shared",
   browserRecordingFrameRate: "shared",
   browserRecordingShowKeyPresses: "shared",
   browserRecordingShowMousePresses: "shared",
   browserLinkTarget: "shared",
+  browserSearchEngine: "shared",
+  browserCustomSearchUrl: "shared",
   browserAutoShowFloatingPreview: "shared",
+  browserProfiles: "shared",
+  browserDefaultProfileId: "shared",
   confirmQuit: "shared",
   confirmThreadArchive: "shared",
   confirmTerminalClose: "shared",
   confirmThreadDelete: "shared",
   confirmThreadUnpin: "shared",
   environmentIdentificationMode: "shared",
+  glassOpacity: "shared",
+  fontFamilyCode: "shared",
+  fontFamilyComposer: "shared",
+  fontFamilySans: "shared",
+  fontFamilyTerminal: "shared",
+  fontSmoothing: "shared",
+  onboardingCompletedAt: "shared",
+  labsWarningAccepted: "shared",
   persistComposerContextStrip: "shared",
+  pullRequestMergeMethodOverrides: "shared",
   pullRequestLinksOpenInApp: "shared",
   composerRichTextEnabled: "shared",
   followUpBehavior: "shared",
@@ -471,6 +490,8 @@ export const CLIENT_SETTINGS_SYNC = {
   sidebarProjectSortOrder: "shared",
   sidebarThreadSortOrder: "shared",
   timestampFormat: "shared",
+  voiceShortcutMode: "shared",
+  readAloud: "shared",
   speechLanguage: "shared",
   speechTranslateToEnglish: "shared",
   speechCustomWords: "shared",
@@ -480,50 +501,118 @@ export const CLIENT_SETTINGS_SYNC = {
   speechPostProcessingPrompt: "shared",
   speechCorrectionWord: "shared",
   language: "shared",
+  snapShotIncludeAccessibility: "shared",
+  snapShotShortcut: "shared",
+  snapShotPlaySound: "shared",
+  snapShotSound: "shared",
+  snapShotFlash: "shared",
+  snapShotAnimations: "shared",
   wordWrap: "shared",
   mathRenderingEnabled: "shared",
   sendShortcut: "shared",
   openThreadsAtLastUserMessage: "shared",
 
-  // Device-local (never synced — 34 fields)
-  // Kept device-local so profile sync cannot remotely toggle outbound IP/weather requests or break older servers.
+  // Seeded once on join when still at default, then stays device-local (display DPI / per-device focus)
+  notificationMode: "seed-once",
+  inAppNotificationsEnabled: "seed-once",
+  browserDefaultZoomFactor: "seed-once",
+  fontSizeInterface: "seed-once",
+  fontSizePrompt: "seed-once",
+  fontSizeCode: "seed-once",
+  fontSizeTerminal: "seed-once",
+
+  // Strictly device-local (hardware IDs, outbound IP/location, Tier C security switches)
   sidebarSkyWeatherEnabled: "local",
   sidebarSkyWeatherLocation: "local",
-  notificationMode: "local",
-  inAppNotificationsEnabled: "local",
-  panelAnimationDurationMs: "local",
-  browserDefaultZoomFactor: "local",
-  browserSearchEngine: "local",
-  browserCustomSearchUrl: "local",
-  // Kept device-local so profile sync cannot remotely enable screen sharing on another host.
   remoteDesktopHostEnabled: "local",
-  browserProfiles: "local",
-  browserDefaultProfileId: "local",
-  glassOpacity: "local",
-  fontSizeInterface: "local",
-  fontSizePrompt: "local",
-  fontSizeCode: "local",
-  fontSizeTerminal: "local",
-  fontFamilyCode: "local",
-  fontFamilyComposer: "local",
-  fontFamilySans: "local",
-  fontFamilyTerminal: "local",
-  fontSmoothing: "local",
-  onboardingCompletedAt: "local",
-  labsWarningAccepted: "local",
-  pullRequestMergeMethodOverrides: "local",
   voiceMicrophone: "local",
   voiceMicrophones: "local",
-  voiceShortcutMode: "local",
-  readAloud: "local",
   snapShotEnabled: "local",
-  snapShotIncludeAccessibility: "local",
-  snapShotShortcut: "local",
-  snapShotPlaySound: "local",
-  snapShotSound: "local",
-  snapShotFlash: "local",
-  snapShotAnimations: "local",
-} as const satisfies { readonly [K in keyof ClientSettings]: "shared" | "local" };
+} as const satisfies { readonly [K in keyof ClientSettings]: ClientPrefScopeKind };
+
+/** Promoted client preferences persisted outside `ClientSettings` (desktop stores & mobile prefs). */
+const STANDALONE_CLIENT_PREF_REGISTRY = {
+  appearance: "shared",
+  typographyAdvanced: "shared",
+  hiddenNavigationEntries: "shared",
+  preferredEditor: "shared",
+  projectOrder: "shared",
+  pullRequestSavedViews: "shared",
+  pullRequestListPreferences: "shared",
+  pullRequestCommentFilter: "shared",
+  pullRequestFileTreeOpen: "shared",
+  issueSavedViews: "shared",
+  issueListPreferences: "shared",
+  usagePagePreferences: "shared",
+  diffHideTestFiles: "shared",
+  diffFileTreeOpen: "shared",
+  diffDefaultScope: "shared",
+  fileExplorerOpen: "shared",
+  renderMarkdown: "shared",
+  renderBrowserFile: "shared",
+  renderTable: "shared",
+  renderMermaid: "shared",
+  resizeImageAttachments: "shared",
+  voiceRawAudio: "local",
+  stickyModelSelectionByProvider: "shared",
+  stickyOptionsByModelByProvider: "shared",
+  stickyActiveProvider: "shared",
+  errorReportingEnabled: "most-private-wins",
+  // Mobile preferences synced via client-pref / client-device
+  "mobile.hapticsEnabled": "shared",
+  "mobile.autoFocusComposer": "shared",
+  "mobile.compactThreads": "shared",
+  "mobile.showToolDetails": "shared",
+  "mobile.showThinkingBlocks": "shared",
+  "mobile.showTimestamps": "shared",
+  "mobile.defaultDiffMode": "shared",
+  "mobile.voiceDictationLanguage": "shared",
+  "mobile.pullRequestSavedViews": "shared",
+  "mobile.issueSavedViews": "shared",
+  "mobile.fontScale": "seed-once",
+  "mobile.composerFontSize": "seed-once",
+  "mobile.notificationsEnabled": "seed-once",
+} as const satisfies Record<string, ClientPrefScopeKind>;
+
+/** Single source of truth for all desktop & mobile client preference sync scopes. */
+export const CLIENT_PREF_REGISTRY = {
+  ...CLIENT_SETTINGS_PREF_REGISTRY,
+  ...STANDALONE_CLIENT_PREF_REGISTRY,
+} as const satisfies Record<string, ClientPrefScopeKind>;
+export type ClientPrefKey = keyof typeof CLIENT_PREF_REGISTRY;
+
+/** Returns the declared sync scope for a client preference key, defaulting unknown keys to `"local"`. */
+export function clientPrefScopeForKey(key: string): ClientPrefScopeKind {
+  return Object.hasOwn(CLIENT_PREF_REGISTRY, key)
+    ? CLIENT_PREF_REGISTRY[key as ClientPrefKey]
+    : "local";
+}
+
+const CUSTOM_SEARCH_URL_CREDENTIAL_PARAM_RE =
+  /^(?:token|auth|api[_-]?key|key|secret|password|passwd|pwd|access[_-]?token|session|bearer)$/i;
+
+/**
+ * Returns true when a `browserCustomSearchUrl` template is empty or an HTTP(S) URL with no
+ * embedded userinfo (`user:pass@`) and no credential-like query parameter, keeping authenticated
+ * search templates strictly local across the profile sync boundary.
+ */
+export function isSyncableCustomSearchUrl(value: unknown): boolean {
+  if (value === null || value === undefined || value === "") return true;
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return true;
+  try {
+    const parsed = new URL(trimmed.replaceAll("%s", "query"));
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    if (parsed.username !== "" || parsed.password !== "") return false;
+    for (const key of parsed.searchParams.keys()) {
+      if (CUSTOM_SEARCH_URL_CREDENTIAL_PARAM_RE.test(key)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Dynamic scope authorization for `profileSync.approve` by target namespace and key. */
 export function requiredScopesForProfileSyncApproval(
@@ -1227,73 +1316,44 @@ export type ProfileSyncListMachineOverridesResult =
 
 export const ProfileSyncClientPrefEntry = Schema.Struct({
   value: Schema.Unknown,
+  deleted: Schema.optionalKey(Schema.Boolean),
   hlcWall: NonNegativeInt,
   hlcCnt: NonNegativeInt,
+  originMemberId: Schema.optionalKey(ProfileMemberId),
 });
 export type ProfileSyncClientPrefEntry = typeof ProfileSyncClientPrefEntry.Type;
 
+export const ProfileSyncReadClientPrefsInput = Schema.Struct({
+  clientInstallId: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ProfileSyncReadClientPrefsInput = typeof ProfileSyncReadClientPrefsInput.Type;
+
 export const ProfileSyncReadClientPrefsResult = Schema.Struct({
   entries: Schema.Record(Schema.String, ProfileSyncClientPrefEntry),
+  deviceOverrides: Schema.Record(Schema.String, ProfileSyncClientPrefEntry),
+  feedSeq: NonNegativeInt,
 });
 export type ProfileSyncReadClientPrefsResult = typeof ProfileSyncReadClientPrefsResult.Type;
 
 export const ProfileSyncWriteClientPrefItem = Schema.Struct({
   key: TrimmedNonEmptyString,
-  value: Schema.Unknown,
+  value: Schema.optionalKey(Schema.Unknown),
   deleted: Schema.optionalKey(Schema.Boolean),
+  scope: Schema.optionalKey(Schema.Literals(["profile", "device"])),
 });
 export type ProfileSyncWriteClientPrefItem = typeof ProfileSyncWriteClientPrefItem.Type;
 
 export const ProfileSyncWriteClientPrefsInput = Schema.Struct({
+  clientInstallId: Schema.optionalKey(TrimmedNonEmptyString),
   entries: Schema.Array(ProfileSyncWriteClientPrefItem),
 });
 export type ProfileSyncWriteClientPrefsInput = typeof ProfileSyncWriteClientPrefsInput.Type;
 
 export const ProfileSyncWriteClientPrefsResult = Schema.Struct({
   writtenKeys: Schema.Array(Schema.String),
+  feedSeq: NonNegativeInt,
 });
 export type ProfileSyncWriteClientPrefsResult = typeof ProfileSyncWriteClientPrefsResult.Type;
-
-export const ProfileSyncClientPrefV2Entry = Schema.Struct({
-  value: Schema.Unknown,
-  deleted: Schema.optionalKey(Schema.Boolean),
-  hlcWall: NonNegativeInt,
-  hlcCnt: NonNegativeInt,
-  originMemberId: Schema.optionalKey(ProfileMemberId),
-});
-export type ProfileSyncClientPrefV2Entry = typeof ProfileSyncClientPrefV2Entry.Type;
-
-export const ProfileSyncReadClientPrefsV2Input = Schema.Struct({
-  clientInstallId: Schema.optionalKey(TrimmedNonEmptyString),
-});
-export type ProfileSyncReadClientPrefsV2Input = typeof ProfileSyncReadClientPrefsV2Input.Type;
-
-export const ProfileSyncReadClientPrefsV2Result = Schema.Struct({
-  entries: Schema.Record(Schema.String, ProfileSyncClientPrefV2Entry),
-  deviceOverrides: Schema.Record(Schema.String, ProfileSyncClientPrefV2Entry),
-  feedSeq: NonNegativeInt,
-});
-export type ProfileSyncReadClientPrefsV2Result = typeof ProfileSyncReadClientPrefsV2Result.Type;
-
-export const ProfileSyncWriteClientPrefV2Item = Schema.Struct({
-  key: TrimmedNonEmptyString,
-  value: Schema.optionalKey(Schema.Unknown),
-  deleted: Schema.optionalKey(Schema.Boolean),
-  scope: Schema.optionalKey(Schema.Literals(["profile", "device"])),
-});
-export type ProfileSyncWriteClientPrefV2Item = typeof ProfileSyncWriteClientPrefV2Item.Type;
-
-export const ProfileSyncWriteClientPrefsV2Input = Schema.Struct({
-  clientInstallId: Schema.optionalKey(TrimmedNonEmptyString),
-  entries: Schema.Array(ProfileSyncWriteClientPrefV2Item),
-});
-export type ProfileSyncWriteClientPrefsV2Input = typeof ProfileSyncWriteClientPrefsV2Input.Type;
-
-export const ProfileSyncWriteClientPrefsV2Result = Schema.Struct({
-  writtenKeys: Schema.Array(Schema.String),
-  feedSeq: NonNegativeInt,
-});
-export type ProfileSyncWriteClientPrefsV2Result = typeof ProfileSyncWriteClientPrefsV2Result.Type;
 
 export const ProfileSyncSubscribeClientPrefsInput = Schema.Struct({
   clientInstallId: Schema.optionalKey(TrimmedNonEmptyString),
@@ -1304,8 +1364,8 @@ export const ProfileSyncClientPrefsEvent = Schema.Struct({
   kind: Schema.Literals(["snapshot", "changed"]),
   namespaces: Schema.Array(Schema.String),
   feedSeq: NonNegativeInt,
-  entries: Schema.optionalKey(Schema.Record(Schema.String, ProfileSyncClientPrefV2Entry)),
-  deviceOverrides: Schema.optionalKey(Schema.Record(Schema.String, ProfileSyncClientPrefV2Entry)),
+  entries: Schema.optionalKey(Schema.Record(Schema.String, ProfileSyncClientPrefEntry)),
+  deviceOverrides: Schema.optionalKey(Schema.Record(Schema.String, ProfileSyncClientPrefEntry)),
 });
 export type ProfileSyncClientPrefsEvent = typeof ProfileSyncClientPrefsEvent.Type;
 

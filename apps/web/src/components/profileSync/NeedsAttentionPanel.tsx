@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { describeSyncKey } from "@onicode/client-runtime/state/profileSyncHealth";
 import {
   type EnvironmentId,
   type ProfileMemberId,
@@ -9,6 +10,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
+  CheckCheckIcon,
   CheckIcon,
   ClockAlertIcon,
   ExternalLinkIcon,
@@ -33,6 +35,15 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -154,6 +165,18 @@ export function NeedsAttentionPanel({
 }: NeedsAttentionPanelProps) {
   const gt = useGT();
   const liveSummary = useProfileSyncAttentionSummary();
+  const approveBatchCommand = useAtomCommand(profileSyncEnvironment.approveBatch, {
+    reportFailure: false,
+  });
+  const rejectBatchCommand = useAtomCommand(profileSyncEnvironment.rejectBatch, {
+    reportFailure: false,
+  });
+  const [batchBusy, setBatchBusy] = useState<"approve" | "reject" | null>(null);
+  const [pendingBatchConfirm, setPendingBatchConfirm] = useState<{
+    readonly buckets: ReadonlyArray<EnvironmentAttentionBucket>;
+    readonly itemCount: number;
+    readonly machineCount: number;
+  } | null>(null);
   const allBuckets = bucketsOverride ?? liveSummary.buckets;
   const visibleBuckets =
     environmentId === null
@@ -198,9 +221,95 @@ export function NeedsAttentionPanel({
   }
 
   // In fleet view (`environmentId === null`), deduplicate identical approvals across machines
-  // into one card so each exec-bearing change is reviewed individually before approving.
+  // into one card so each exec-bearing change can be reviewed or batch-applied fleet-wide.
   const groupedApprovals =
     environmentId === null ? groupPendingApprovalsAcrossMachines(visibleBuckets) : [];
+
+  const handleBatchApprovals = async (
+    action: "approve" | "reject",
+    targetBuckets: ReadonlyArray<EnvironmentAttentionBucket>,
+  ) => {
+    setBatchBusy(action);
+    let succeededCount = 0;
+    let failedCount = 0;
+    for (const bucket of targetBuckets) {
+      if (bucket.approvals.length === 0) continue;
+      if (action === "approve" && onApproveOverride) {
+        for (const item of bucket.approvals) {
+          const ok = await onApproveOverride({
+            environmentId: bucket.environmentId,
+            ns: item.ns,
+            key: item.key,
+            execHash: item.execHash,
+          });
+          if (ok) succeededCount += 1;
+          else failedCount += 1;
+        }
+      } else if (action === "reject" && onRejectOverride) {
+        for (const item of bucket.approvals) {
+          const ok = await onRejectOverride({
+            environmentId: bucket.environmentId,
+            ns: item.ns,
+            key: item.key,
+          });
+          if (ok) succeededCount += 1;
+          else failedCount += 1;
+        }
+      } else if (action === "approve") {
+        const res = await approveBatchCommand({
+          environmentId: bucket.environmentId,
+          input: {
+            items: bucket.approvals.map((item) => ({
+              ns: item.ns,
+              key: item.key,
+              execHash: item.execHash,
+            })),
+          },
+        });
+        if (res._tag === "Success") {
+          succeededCount += res.value.approvedCount;
+          failedCount += res.value.failedCount;
+        } else {
+          failedCount += bucket.approvals.length;
+        }
+      } else {
+        const res = await rejectBatchCommand({
+          environmentId: bucket.environmentId,
+          input: {
+            items: bucket.approvals.map((item) => ({
+              ns: item.ns,
+              key: item.key,
+              execHash: item.execHash,
+            })),
+          },
+        });
+        if (res._tag === "Success") {
+          succeededCount += res.value.rejectedCount;
+          failedCount += res.value.failedCount;
+        } else {
+          failedCount += bucket.approvals.length;
+        }
+      }
+    }
+    setBatchBusy(null);
+    if (failedCount > 0) {
+      toastManager.add({
+        type: "warning",
+        title:
+          action === "approve"
+            ? gt`Approved ${{ ok: succeededCount }}, ${{ failed: failedCount }} failed`
+            : gt`Rejected ${{ ok: succeededCount }}, ${{ failed: failedCount }} failed`,
+      });
+    } else if (succeededCount > 0) {
+      toastManager.add({
+        type: "success",
+        title:
+          action === "approve"
+            ? gt`Approved ${{ count: succeededCount }} pending changes`
+            : gt`Rejected ${{ count: succeededCount }} pending changes`,
+      });
+    }
+  };
 
   if (environmentId === null) {
     const attentionBuckets = visibleBuckets.filter((bucket) => bucket.attention.length > 0);
@@ -217,6 +326,23 @@ export function NeedsAttentionPanel({
                   <span className="tabular-nums">{groupedApprovals.length}</span>
                 </Badge>
               </div>
+              {groupedApprovals.length > 1 ? (
+                <BatchApprovalButtons
+                  buckets={visibleBuckets}
+                  batchBusy={batchBusy}
+                  hasApproveOverride={onApproveOverride !== undefined}
+                  hasRejectOverride={onRejectOverride !== undefined}
+                  onReject={() => void handleBatchApprovals("reject", visibleBuckets)}
+                  onRequestApprove={() => {
+                    const targetBuckets = visibleBuckets.filter((b) => b.approvals.length > 0);
+                    setPendingBatchConfirm({
+                      buckets: targetBuckets,
+                      itemCount: targetBuckets.reduce((sum, b) => sum + b.approvals.length, 0),
+                      machineCount: targetBuckets.length,
+                    });
+                  }}
+                />
+              ) : null}
             </div>
             {groupedApprovals.map((group) => {
               const primaryMachine = group.machines[0]!;
@@ -235,6 +361,42 @@ export function NeedsAttentionPanel({
               );
             })}
           </section>
+        ) : null}
+
+        {pendingBatchConfirm !== null ? (
+          <AlertDialog
+            open
+            onOpenChange={(open) => {
+              if (!open) setPendingBatchConfirm(null);
+            }}
+          >
+            <AlertDialogPopup>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  <T>Approve all pending executable changes?</T>
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  {gt`This will approve ${{ count: pendingBatchConfirm.itemCount }} pending executable change(s) across ${{ machines: pendingBatchConfirm.machineCount }} machine(s).`}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogClose render={<Button variant="outline" size="sm" />}>
+                  <T>Cancel</T>
+                </AlertDialogClose>
+                <Button
+                  size="sm"
+                  disabled={batchBusy !== null}
+                  onClick={() => {
+                    const target = pendingBatchConfirm.buckets;
+                    setPendingBatchConfirm(null);
+                    void handleBatchApprovals("approve", target);
+                  }}
+                >
+                  <T>Approve all</T>
+                </Button>
+              </AlertDialogFooter>
+            </AlertDialogPopup>
+          </AlertDialog>
         ) : null}
 
         {attentionBuckets.map((bucket) => (
@@ -299,13 +461,31 @@ export function NeedsAttentionPanel({
 
         return (
           <section key={bucket.environmentId} className="flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-medium text-foreground">
-                {gt`Needs attention on ${{ machine: bucket.label }}`}
-              </h3>
-              <Badge size="sm" variant={bucket.hasCritical ? "warning" : "secondary"}>
-                <span className="tabular-nums">{bucket.totalCount}</span>
-              </Badge>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-medium text-foreground">
+                  {gt`Needs attention on ${{ machine: bucket.label }}`}
+                </h3>
+                <Badge size="sm" variant={bucket.hasCritical ? "warning" : "secondary"}>
+                  <span className="tabular-nums">{bucket.totalCount}</span>
+                </Badge>
+              </div>
+              {bucket.approvals.length > 1 ? (
+                <BatchApprovalButtons
+                  buckets={[bucket]}
+                  batchBusy={batchBusy}
+                  hasApproveOverride={onApproveOverride !== undefined}
+                  hasRejectOverride={onRejectOverride !== undefined}
+                  onReject={() => void handleBatchApprovals("reject", [bucket])}
+                  onRequestApprove={() => {
+                    setPendingBatchConfirm({
+                      buckets: [bucket],
+                      itemCount: bucket.approvals.length,
+                      machineCount: 1,
+                    });
+                  }}
+                />
+              ) : null}
             </div>
 
             {bucket.approvals.map((approval) => (
@@ -351,6 +531,95 @@ export function NeedsAttentionPanel({
           {...(onRollbackSkillOverride ? { onRollbackSkillOverride } : {})}
         />
       ))}
+      {pendingBatchConfirm !== null ? (
+        <AlertDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setPendingBatchConfirm(null);
+          }}
+        >
+          <AlertDialogPopup>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                <T>Approve all pending executable changes?</T>
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {gt`This will approve ${{ count: pendingBatchConfirm.itemCount }} pending executable change(s) across ${{ machines: pendingBatchConfirm.machineCount }} machine(s).`}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogClose render={<Button variant="outline" size="sm" />}>
+                <T>Cancel</T>
+              </AlertDialogClose>
+              <Button
+                size="sm"
+                disabled={batchBusy !== null}
+                onClick={() => {
+                  const target = pendingBatchConfirm.buckets;
+                  setPendingBatchConfirm(null);
+                  void handleBatchApprovals("approve", target);
+                }}
+              >
+                <T>Approve all</T>
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogPopup>
+        </AlertDialog>
+      ) : null}
+    </div>
+  );
+}
+
+function BatchApprovalButtons({
+  buckets,
+  batchBusy,
+  hasApproveOverride,
+  hasRejectOverride,
+  onReject,
+  onRequestApprove,
+}: {
+  readonly buckets: ReadonlyArray<EnvironmentAttentionBucket>;
+  readonly batchBusy: "approve" | "reject" | null;
+  readonly hasApproveOverride: boolean;
+  readonly hasRejectOverride: boolean;
+  readonly onReject: () => void;
+  readonly onRequestApprove: () => void;
+}) {
+  const firstBucket = buckets.find((b) => b.approvals.length > 0);
+  const firstItems = (firstBucket?.approvals ?? []).map((item) => ({
+    ns: item.ns,
+    key: item.key,
+    execHash: item.execHash,
+  }));
+  const canApproveBatch = useAtomValue(
+    profileSyncEnvironment.approveBatch.permissionAtom(firstBucket?.environmentId ?? null, {
+      items: firstItems,
+    }),
+  );
+  const canRejectBatch = useAtomValue(
+    profileSyncEnvironment.rejectBatch.permissionAtom(firstBucket?.environmentId ?? null, {
+      items: firstItems,
+    }),
+  );
+  return (
+    <div className="flex items-center gap-1.5">
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={batchBusy !== null || (!hasRejectOverride && !canRejectBatch)}
+        onClick={onReject}
+      >
+        {batchBusy === "reject" ? <Spinner size="sm" /> : <XIcon className="size-3" />}
+        <T>Reject all</T>
+      </Button>
+      <Button
+        size="xs"
+        disabled={batchBusy !== null || (!hasApproveOverride && !canApproveBatch)}
+        onClick={onRequestApprove}
+      >
+        {batchBusy === "approve" ? <Spinner size="sm" /> : <CheckCheckIcon className="size-3.5" />}
+        <T>Approve all</T>
+      </Button>
     </div>
   );
 }
@@ -401,7 +670,6 @@ function PendingApprovalCard({
   machineLabel,
   approval,
   peerCandidates,
-  defaultSelectPeers = false,
   onApproveOverride,
   onRejectOverride,
   onTrustSkillOriginOverride,
@@ -410,7 +678,6 @@ function PendingApprovalCard({
   readonly machineLabel: string;
   readonly approval: ProfileSyncPendingApproval;
   readonly peerCandidates: ReadonlyArray<PeerApprovalCandidate>;
-  readonly defaultSelectPeers?: boolean;
   readonly onApproveOverride?: NeedsAttentionPanelProps["onApproveOverride"];
   readonly onRejectOverride?: NeedsAttentionPanelProps["onRejectOverride"];
   readonly onTrustSkillOriginOverride?: NeedsAttentionPanelProps["onTrustSkillOriginOverride"];
@@ -434,17 +701,13 @@ function PendingApprovalCard({
     reportFailure: false,
   });
 
-  // Track deselected peers (when defaultSelectPeers is true) or explicitly selected peers (when false)
-  // so live peer changes never leave stale or duplicate target IDs.
+  // Peers start unchecked so exec-bearing changes are opted into explicitly per machine.
   const [peerOverrides, setPeerOverrides] = useState<ReadonlyMap<EnvironmentId, boolean>>(
     () => new Map(),
   );
   const selectedPeers = new Set(
     peerCandidates
-      .filter((peer) => {
-        const override = peerOverrides.get(peer.environmentId);
-        return override !== undefined ? override : defaultSelectPeers;
-      })
+      .filter((peer) => peerOverrides.get(peer.environmentId) === true)
       .map((peer) => peer.environmentId),
   );
   const [autoAcceptUpdates, setAutoAcceptUpdates] = useState(false);
@@ -550,22 +813,28 @@ function PendingApprovalCard({
 
   const handleReject = async () => {
     setBusy("reject");
-    let ok = true;
-    if (onRejectOverride) {
-      ok = await onRejectOverride({
-        environmentId,
-        ns: approval.ns,
-        key: approval.key,
-      });
-    } else {
-      const result = await rejectCommand({
-        environmentId,
-        input: { ns: approval.ns, key: approval.key },
-      });
-      ok = result._tag === "Success";
+    const targetIds: ReadonlyArray<EnvironmentId> = Array.from(
+      new Set<EnvironmentId>([environmentId, ...selectedPeers]),
+    );
+    let anyFailed = false;
+    for (const targetId of targetIds) {
+      if (onRejectOverride) {
+        const ok = await onRejectOverride({
+          environmentId: targetId,
+          ns: approval.ns,
+          key: approval.key,
+        });
+        if (!ok) anyFailed = true;
+      } else {
+        const result = await rejectCommand({
+          environmentId: targetId,
+          input: { ns: approval.ns, key: approval.key, execHash: approval.execHash },
+        });
+        if (result._tag !== "Success") anyFailed = true;
+      }
     }
     setBusy(null);
-    if (!ok) {
+    if (anyFailed) {
       toastManager.add({
         type: "error",
         title: gt`Could not reject ${{ item: approval.key }}`,
@@ -726,7 +995,13 @@ function PendingApprovalCard({
           onClick={() => void handleReject()}
         >
           {busy === "reject" ? <Spinner size="sm" /> : <XIcon className="size-3.5" />}
-          <T>Reject</T>
+          {selectedPeers.size > 0 ? (
+            <T>
+              Reject on <Var>{selectedPeers.size + 1}</Var> machines
+            </T>
+          ) : (
+            <T>Reject</T>
+          )}
         </Button>
         <Button size="sm" disabled={approveDisabled} onClick={() => void handleApprove()}>
           {busy === "approve" ? <Spinner size="sm" /> : <CheckIcon className="size-3.5" />}
@@ -1043,10 +1318,10 @@ function AttentionNoticeCard({
   );
 }
 
-const SKILL_ROLLBACK_HISTORY_INPUT = {
+const AUTO_APPLIED_HISTORY_INPUT = {
   kind: "settings",
-  ns: "skill-rollback",
 } as const;
+const APPROVAL_ROLLBACK_NS_PREFIX = "approval-rollback:";
 
 function AutoAcceptedSkillHistory({
   environmentId,
@@ -1062,13 +1337,13 @@ function AutoAcceptedSkillHistory({
   const gt = useGT();
   const messages = useMessages();
   const canReadHistory = useAtomValue(
-    profileSyncEnvironment.history.permissionAtom(environmentId, SKILL_ROLLBACK_HISTORY_INPUT),
+    profileSyncEnvironment.history.permissionAtom(environmentId, AUTO_APPLIED_HISTORY_INPUT),
   );
   const historyQuery = useEnvironmentQuery(
     canReadHistory
       ? profileSyncEnvironment.history({
           environmentId,
-          input: SKILL_ROLLBACK_HISTORY_INPUT,
+          input: AUTO_APPLIED_HISTORY_INPUT,
         })
       : null,
     messages,
@@ -1085,10 +1360,13 @@ function AutoAcceptedSkillHistory({
   const rollbackSkill = useAtomCommand(profileSyncEnvironment.rollbackSkill, {
     reportFailure: false,
   });
+  const revertEntry = useAtomCommand(profileSyncEnvironment.revertEntry, {
+    reportFailure: false,
+  });
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const records = (historyQuery.data?.settings ?? []).filter(
-    (record) => record.ns === "skill-rollback",
+    (record) => record.ns === "skill-rollback" || record.ns.startsWith(APPROVAL_ROLLBACK_NS_PREFIX),
   );
   if (records.length === 0) return null;
 
@@ -1151,57 +1429,139 @@ function AutoAcceptedSkillHistory({
     }
   };
 
+  const handleRevertGeneric = async (targetNs: string, key: string, id: string) => {
+    setBusyId(`revert:${id}`);
+    const result = await revertEntry({
+      environmentId,
+      input: { ns: targetNs, key },
+    });
+    setBusyId(null);
+    if (result._tag === "Success") {
+      toastManager.add({
+        type: "success",
+        title: gt`Reverted ${{ item: describeSyncKey(targetNs, key) }}`,
+      });
+      historyQuery.refresh();
+    } else {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not revert ${{ item: describeSyncKey(targetNs, key) }}`,
+      });
+    }
+  };
+
+  const latestIdByTarget = new Map<string, string>();
+  for (const rec of records) {
+    const isSkill = rec.ns === "skill-rollback";
+    const target = isSkill
+      ? `skill/${rec.key}`
+      : `${rec.ns.slice(APPROVAL_ROLLBACK_NS_PREFIX.length)}/${rec.key}`;
+    if (!latestIdByTarget.has(target)) {
+      latestIdByTarget.set(target, rec.id);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3.5">
       <h4 className="text-xs font-medium text-muted-foreground">
         {machineLabel ? (
-          gt`Recent skill updates on ${{ machine: machineLabel }}`
+          gt`Recent auto-applied changes on ${{ machine: machineLabel }}`
         ) : (
-          <T>Recent skill updates</T>
+          <T>Recent auto-applied changes</T>
         )}
       </h4>
       <ul className="divide-y divide-border">
-        {records.slice(0, 5).map((record) => (
-          <li
-            key={record.id}
-            className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="font-mono text-xs font-medium text-foreground truncate">
-                  {record.key}
-                </p>
-                <span className="text-2xs text-muted-foreground tabular-nums">
-                  {formatRelativeTimeLabel(record.replacedAt, undefined, messages)}
-                </span>
+        {records.slice(0, 8).map((record) => {
+          const isSkillRollback = record.ns === "skill-rollback";
+          const targetNs = isSkillRollback
+            ? "skill"
+            : record.ns.slice(APPROVAL_ROLLBACK_NS_PREFIX.length);
+          const isLatestForTarget = latestIdByTarget.get(`${targetNs}/${record.key}`) === record.id;
+          return (
+            <li
+              key={record.id}
+              className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-mono text-xs font-medium text-foreground truncate">
+                    {isSkillRollback ? record.key : describeSyncKey(targetNs, record.key)}
+                  </p>
+                  <span className="text-2xs text-muted-foreground tabular-nums">
+                    {formatRelativeTimeLabel(record.replacedAt, undefined, messages)}
+                  </span>
+                </div>
+                {record.diffSummary ? (
+                  <p className="text-xs text-muted-foreground">{record.diffSummary}</p>
+                ) : null}
               </div>
-              {record.diffSummary ? (
-                <p className="text-xs text-muted-foreground">{record.diffSummary}</p>
-              ) : null}
-            </div>
-            <div className="flex items-center gap-1.5">
-              <Button
-                size="xs"
-                variant="ghost"
-                disabled={busyId !== null || (!onTrustSkillOriginOverride && !canTrustSkill)}
-                onClick={() => void handleRevoke(record.key, record.byMemberId, record.id)}
-              >
-                <T>Revoke auto-accept</T>
-              </Button>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={busyId !== null || (!onRollbackSkillOverride && !canRollbackSkill)}
-                onClick={() => void handleRollback(record.key, record.id)}
-              >
-                <RotateCcwIcon className="size-3" />
-                <T>Roll back</T>
-              </Button>
-            </div>
-          </li>
-        ))}
+              <div className="flex items-center gap-1.5">
+                {isSkillRollback ? (
+                  <>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={busyId !== null || (!onTrustSkillOriginOverride && !canTrustSkill)}
+                      onClick={() => void handleRevoke(record.key, record.byMemberId, record.id)}
+                    >
+                      <T>Revoke auto-accept</T>
+                    </Button>
+                    {isLatestForTarget ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={
+                          busyId !== null || (!onRollbackSkillOverride && !canRollbackSkill)
+                        }
+                        onClick={() => void handleRollback(record.key, record.id)}
+                      >
+                        <RotateCcwIcon className="size-3" />
+                        <T>Roll back</T>
+                      </Button>
+                    ) : null}
+                  </>
+                ) : isLatestForTarget ? (
+                  <GenericRevertButton
+                    environmentId={environmentId}
+                    targetNs={targetNs}
+                    entryKey={record.key}
+                    disabled={busyId !== null}
+                    onRevert={() => void handleRevertGeneric(targetNs, record.key, record.id)}
+                  />
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </div>
+  );
+}
+
+function GenericRevertButton({
+  environmentId,
+  targetNs,
+  entryKey,
+  disabled,
+  onRevert,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly targetNs: string;
+  readonly entryKey: string;
+  readonly disabled: boolean;
+  readonly onRevert: () => void;
+}) {
+  const canRevert = useAtomValue(
+    profileSyncEnvironment.revertEntry.permissionAtom(environmentId, {
+      ns: targetNs,
+      key: entryKey,
+    }),
+  );
+  return (
+    <Button size="xs" variant="outline" disabled={disabled || !canRevert} onClick={onRevert}>
+      <RotateCcwIcon className="size-3" />
+      <T>Revert</T>
+    </Button>
   );
 }
 

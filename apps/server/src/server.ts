@@ -1652,9 +1652,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       ProviderPoolRouter.layer.pipe(Layer.provide(ProviderHostLive.layer)),
     ),
   ),
-  Layer.provideMerge(
-    Layer.mergeAll(PoolHealthTracker.layer, layerTaskFolders, LayoutCommandApprovalWrites.layer),
-  ),
+  Layer.provideMerge(Layer.mergeAll(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.
   Layer.provideMerge(
@@ -1681,10 +1679,14 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(HistoryReads.layer.pipe(Layer.provideMerge(layerPersistence))),
   Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
   Layer.provideMerge(ProviderRegistry.layer),
+  // Below ProviderRegistry so snapshots carry live poolHealth summaries and stream updates.
   Layer.provideMerge(
-    ProviderInstanceRegistryHydration.layer.pipe(
-      Layer.provide(SqlitePersistence.layerConfig),
-      Layer.provide(layerNativeTelemetry),
+    Layer.mergeAll(
+      PoolHealthTracker.layer.pipe(Layer.provide(SqlitePersistence.layerConfig)),
+      ProviderInstanceRegistryHydration.layer.pipe(
+        Layer.provide(SqlitePersistence.layerConfig),
+        Layer.provide(layerNativeTelemetry),
+      ),
     ),
   ),
   // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by

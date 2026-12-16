@@ -12,6 +12,8 @@ import * as DateTime from "effect/DateTime";
 import {
   childThreadRequest,
   childThreadRequestDetail,
+  formatUsageLimitFailureDetail,
+  formatUsageLimitFailureHeadline,
   projectThreadAwarenessV2,
 } from "./agentAwareness.ts";
 
@@ -482,5 +484,70 @@ describe("childThreadRequest", () => {
         lineage: { rootThreadId: parent, parentThreadId: null, relationshipToParent: null },
       }),
     ).toBeNull();
+  });
+});
+
+describe("formatUsageLimitFailureHeadline and formatUsageLimitFailureDetail", () => {
+  const baseMs = Date.parse("2026-12-16T10:00:00.000Z");
+
+  it("keeps headline static for Live Activity and formats account-free reset details separately", () => {
+    expect(formatUsageLimitFailureHeadline()).toBe("Usage limit reached");
+    expect(formatUsageLimitFailureDetail(null, baseMs)).toBe(
+      "Open Onicode to switch accounts or retry.",
+    );
+    expect(formatUsageLimitFailureDetail("2026-12-16T09:59:00.000Z", baseMs)).toBe(
+      "Open Onicode to switch accounts or retry.",
+    );
+    expect(formatUsageLimitFailureDetail("2026-12-16T10:00:45.000Z", baseMs)).toBe(
+      "Resets in 45s.",
+    );
+    expect(formatUsageLimitFailureDetail("2026-12-16T10:42:00.000Z", baseMs)).toBe(
+      "Resets in 42m.",
+    );
+    expect(formatUsageLimitFailureDetail("2026-12-16T13:15:00.000Z", baseMs)).toBe(
+      "Resets in 3h 15m.",
+    );
+    expect(formatUsageLimitFailureDetail("2026-12-18T12:00:00.000Z", baseMs)).toBe(
+      "Resets in 2d 2h.",
+    );
+  });
+
+  it("applies distinct sanitized failureHeadline and failureDetail on failed threads without leaking account names", () => {
+    const state = projectThreadAwarenessV2({
+      environmentId: "env-1" as EnvironmentId,
+      project,
+      failureHeadline: formatUsageLimitFailureHeadline(),
+      failureDetail: formatUsageLimitFailureDetail("2026-12-16T10:42:00.000Z", baseMs),
+      thread: {
+        id: "thread-limit" as ThreadId,
+        title: "Investigate pools",
+        lineage: {
+          rootThreadId: "thread-limit" as ThreadId,
+          parentThreadId: null,
+          relationshipToParent: null,
+        },
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("antigravity-3"),
+          model: "gemini-4-neon",
+        },
+        status: "failed",
+        activityRunStatus: null,
+        lastVisitedAt: null,
+        latestRunCompletedAt: DateTime.makeUnsafe(NOW),
+        latestRunStopRequested: false,
+        latestRunBackgroundWake: false,
+        latestRunQuiet: false,
+        pendingRuntimeRequest: null,
+        pendingBackgroundTasks: [],
+        settledOverride: null,
+        updatedAt: DateTime.makeUnsafe(NOW),
+      },
+    });
+    expect(state?.phase).toBe("failed");
+    expect(state?.headline).toBe("Usage limit reached");
+    expect(state?.detail).toBe("Resets in 42m.");
+    expect(state?.detail).not.toBe(state?.headline);
+    expect(state?.headline).not.toContain("antigravity");
+    expect(state?.detail).not.toContain("antigravity");
   });
 });

@@ -4,11 +4,6 @@ import * as Schema from "effect/Schema";
 
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopProfilePipe from "../../profileSync/DesktopProfilePipe.ts";
-import {
-  DesktopClientSyncShadowSchema,
-  readClientSyncShadow,
-  writeClientSyncShadow,
-} from "../../settings/DesktopClientSyncShadow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 
@@ -18,24 +13,6 @@ const DesktopSyncPolicyResultSchema = Schema.Struct({
   allowSkillAutoAccept: Schema.Boolean,
   organization: Schema.optionalKey(Schema.String),
   reason: Schema.optionalKey(Schema.String),
-});
-
-export const getClientSyncShadow = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.GET_CLIENT_SYNC_SHADOW_CHANNEL,
-  payload: Schema.Void,
-  result: Schema.NullOr(DesktopClientSyncShadowSchema),
-  handler: Effect.fn("desktop.ipc.profileSync.getClientSyncShadow")(function* () {
-    return yield* readClientSyncShadow();
-  }),
-});
-
-export const setClientSyncShadow = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.SET_CLIENT_SYNC_SHADOW_CHANNEL,
-  payload: DesktopClientSyncShadowSchema,
-  result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.profileSync.setClientSyncShadow")(function* (shadow) {
-    yield* writeClientSyncShadow(shadow);
-  }),
 });
 
 export const getSyncPolicy = DesktopIpc.makeIpcMethod({

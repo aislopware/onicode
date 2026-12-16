@@ -240,17 +240,19 @@ const make = Effect.gen(function* () {
       const available = yield* providers.getProviders;
       const descriptorsOf = (instanceId: string) =>
         providerOptionDescriptors(available.find((provider) => provider.instanceId === instanceId));
-      const defaulted =
+      const defaultedResolution =
         input.model === undefined
-          ? (resolveNewThreadModelSelection({
+          ? resolveNewThreadModelSelection({
               defaultSelection: defaults.defaultModelSelection,
               fallbackSelection: defaults.fallbackModelSelection,
               providers: available,
               settings: defaults,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),
-            }).selection ?? undefined)
-          : undefined;
+            })
+          : null;
+      const defaulted = defaultedResolution?.selection ?? undefined;
+      const accountRouting = defaultedResolution?.accountRouting ?? undefined;
       if (input.model !== undefined && ceiling !== "full-access") {
         yield* refuseAgentModePick({
           callerRuntimeMode: ceiling,
@@ -287,6 +289,7 @@ const make = Effect.gen(function* () {
           title: input.title,
           titleRenamed: true,
           modelSelection,
+          ...(accountRouting == null ? {} : { accountRouting }),
           runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
           interactionMode: input.launch?.interactionMode ?? "default",
           workspaceStrategy: input.launch?.workspace ?? { type: "root" },

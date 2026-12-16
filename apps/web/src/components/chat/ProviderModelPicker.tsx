@@ -8,7 +8,8 @@ import {
   type ServerSettings,
   type ThreadAccountRouting,
 } from "@onicode/contracts";
-import { RegistryContext } from "@effect/atom-react";
+import * as Atom from "effect/reactivity/Atom";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { T, useGT, plural, part } from "gt-react";
 import {
   memo,
@@ -36,6 +37,9 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ThreadHoverCardTrigger } from "../ThreadHoverCard";
+
+const NULL_CONFIG_ATOM = Atom.make(null);
 
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(popup: HTMLElement | null) {
@@ -113,8 +117,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         model?: string,
       ) => void)
     | undefined;
-  /** Quiet pool/account label shown after the model name in the trigger (e.g. "AU" or "Auto"). */
+  /** Quiet pool/account label shown after the model name in the trigger (e.g. "AU" when pinned). */
   accountBadge?: string | null;
+  /** Suppresses the per-instance accent badge when Auto routing is active in a pool. */
+  hideInstanceBadge?: boolean;
+  /** Rich ThreadHoverCard rendered on hover over the composer model trigger. */
+  triggerHoverCard?: ReactNode;
   keybindings?: ResolvedKeybindingsConfig;
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   activeProviderIconClassName?: string;
@@ -160,6 +168,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
   const isMenuOpen = props.open ?? uncontrolledIsMenuOpen;
   const registry = useContext(RegistryContext);
+  const envConfig = useAtomValue(
+    props.environmentId !== null
+      ? serverEnvironment.configValueAtom(props.environmentId)
+      : NULL_CONFIG_ATOM,
+  );
+  const effectiveSettings = props.settings ?? envConfig?.settings;
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -209,7 +223,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     ? withUnavailable(getDisplayModelName(selectedModel), selectedModel.isUnavailable)
     : triggerTitle;
   const showInstanceBadge =
-    activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
+    !props.hideInstanceBadge &&
+    activeEntry !== null &&
+    shouldShowInstanceBadge(activeEntry, props.instanceEntries);
 
   const setIsMenuOpen = (open: boolean) => {
     props.onOpenChange?.(open);
@@ -347,7 +363,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       lockedProvider={props.lockedProvider}
       lockedContinuationGroupKey={props.lockedContinuationGroupKey ?? null}
       instanceEntries={props.instanceEntries}
-      {...(props.settings ? { settings: props.settings } : {})}
+      {...(effectiveSettings ? { settings: effectiveSettings } : {})}
       {...(props.projectId !== undefined ? { projectId: props.projectId } : {})}
       {...(props.accountRouting !== undefined ? { accountRouting: props.accountRouting } : {})}
       {...(props.onAccountRoutingChange
@@ -410,10 +426,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 >
                   {props.effortColumn}
                 </div>
-                {/* Access belongs to the thread, so it closes the column, apart from the model. */}
-                <div className="shrink-0 empty:hidden min-[45rem]:mt-auto">{props.footer}</div>
               </>
             ),
+            ...(props.footer !== undefined ? { sideFooter: props.footer } : {}),
             onFocusEffort: () => void focusEffort("any"),
             ...(props.selectedModels === undefined
               ? { listFooter: <ChatGptSharingControl provider={activeEntry?.snapshot ?? null} /> }
@@ -521,7 +536,16 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               />
             </span>
           ) : null}
-          {props.isComposerOwned ? (
+          {props.isComposerOwned && props.triggerHoverCard ? (
+            <ThreadHoverCardTrigger
+              render={<span {...triggerTextProps} />}
+              card={props.triggerHoverCard}
+              side="top"
+              align="end"
+            >
+              {triggerText}
+            </ThreadHoverCardTrigger>
+          ) : props.isComposerOwned ? (
             <span {...triggerTextProps}>{triggerText}</span>
           ) : (
             <SharedTooltipTrigger

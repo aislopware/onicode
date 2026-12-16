@@ -213,6 +213,17 @@ describe("mobile themes", () => {
         darkThemeId: "material-you",
       }),
     ).toEqual({ light: DEFAULT_MOBILE_THEME_ID, dark: "material-you" });
+    // Published synced environment themes resolve when known and fall back otherwise.
+    expect(
+      resolveMobileThemeIds(
+        {
+          themeId: "midnight-rose",
+          lightThemeId: "solarized-light",
+          darkThemeId: "midnight-rose",
+        },
+        new Set(["midnight-rose", "solarized-light"]),
+      ),
+    ).toEqual({ light: "solarized-light", dark: "midnight-rose" });
   });
 
   it("keeps placeholders readable on inputs", () => {

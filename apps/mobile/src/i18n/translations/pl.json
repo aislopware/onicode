@@ -8608,6 +8608,7 @@
   "643ce90b70e3e880": "Worktree'y",
   "65be55ab7a5695a0": "Labs",
   "c77fb2068a5a56ec": "Dostawcy",
+  "6d0a71d103db9a55": "Pula kont",
   "0e41d5b23fff4d46": "Instrukcje",
   "bc8eac5a8919c85d": "Konserwacja",
   "09c824c2dfe2fb8c": "Powiadomienia",
@@ -13942,6 +13943,7 @@
     ["environment"],
     ", ale nie może zmieniać ich ustawień."
   ],
+  "66b5a20ff87bbfd0": "Pule kont",
   "f9a768e751e25eae": [
     [
       "count",
@@ -14025,6 +14027,52 @@
     },
     " na stronie logowania."
   ],
+  "bbeaee0fc7ddfbb5": "Nie udało się zaktualizować puli kont",
+  "9631cf8665d3b9e7": ["Zużyć ", ["account"], " do 100%?"],
+  "33f7f62ca84f9c2d": "Tryb „Zużyj najpierw” całkowicie wykorzystuje to konto przed przełączeniem na inne. Upewnij się, że płatne przekroczenia lub rozliczanie za użycie są wyłączone na tym koncie Google.",
+  "27bf7466ecf859f0": "Ustaw jako Zużyj najpierw",
+  "7a5f67f0a5d21dab": "Wymagane logowanie",
+  "d0a4b10dfa1114a5": "Sprawdzanie resetu…",
+  "ba0ff579fea4b1bf": "Reset gotowy · weryfikacja w następnej turze",
+  "a450e05248d87b47": ["Tymczasowo wstrzymano · ", ["time"]],
+  "0d2a7b7ec315fd17": "Tymczasowo wstrzymano",
+  "f8c14cac0b5ba82d": ["Wyczerpano · reset za ", ["time"]],
+  "c4ca5ba3bd6676de": "Wyczerpano",
+  "10ae9b820765fc24": "Zużyj najpierw",
+  "61918b75e76d6335": "Zrównoważony",
+  "e11b37e6bd5d58b4": "Rezerwa",
+  "dc096214c9acd5c7": "Ustawienia konta",
+  "11a4dfda8a1228f3": "Usuń z puli",
+  "2cae5c1ac63aa101": ["5 godz. ", ["percent"], "%"],
+  "6a76aa87db5b8ad9": ["7 dni ", ["percent"], "%"],
+  "62bdf2efa3c6ccd4": ["Zaloguj się do ", ["account"]],
+  "9753bd69ae2878aa": ["Priorytet dla ", ["account"], ": ", ["tier"]],
+  "da9c9b5ffd08926d": [
+    ["label"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " konto"],
+        "other": [["count"], " konta"]
+      }
+    ]
+  ],
+  "3d1597a41bae2638": "Całkowicie wykorzystuje konta „Zużyj najpierw”, a następnie równoważy pozostałe konta.",
+  "2bf4f0c0dc7e2db4": "Automatycznie równoważy nowe wątki, subagentów i przełączenia awaryjne między sprawnymi kontami.",
+  "997bf3bcd22f6e86": "Add account to pool",
+  "bea8da9ebd65efe0": "Polityka",
+  "98a72bda5f8d979d": "Automatic routing",
+  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
+  "64327ac090326f74": "Automatyczne przełączanie po wyczerpaniu limitu",
+  "d694f241873cd2f2": "Automatycznie kontynuuje wątki Auto na kolejnym koncie po wyczerpaniu limitu.",
+  "10b2164945954689": ["Automatyczny powrót do „Zużyj najpierw”: ", ["mode"]],
+  "d7e65cbe49fc435f": "Zezwalaj na przełączanie między regionami",
+  "3dc0792a597f29cf": "Zezwala na przełączenie do innych regionów wyjściowych po wyczerpaniu wszystkich kont w bieżącym regionie.",
+  "7a5964d0fd3ac0f8": "Czekaj na cache",
+  "70e2210d46d4b9df": "Tylko nowe wątki",
+  "b8523a306ca4ac34": "Ta pula kont nie jest już dostępna w tym środowisku.",
   "6fa3bc4a1dd7206f": "Nie dołączono",
   "776b57ff6b80a04d": "Szukaj ustawień",
   "b35682794f0edef1": "Połączenia",
@@ -14306,11 +14354,6 @@
     " i wstrzymuje automatyczne aktualizacje."
   ],
   "2c2613721b3f9d01": "Nie udało się wycofać umiejętności.",
-  "1cfe802e69c79864": [
-    "Ostatnio zaktualizowane umiejętności na ",
-    ["machine"],
-    " można przywrócić do poprzedniej zatwierdzonej wersji lub cofnąć ich automatyczne akceptowanie."
-  ],
   "4a23617c29ecbe77": "Cofnij automatyczne akceptowanie",
   "af3b4e84f72a4aa4": "Nie dołączono jeszcze do profilu synchronizacji.",
   "4aa0de9665ef4c3d": "Wszystko jest aktualne.",
@@ -14461,7 +14504,6 @@
   "38e3dd905a62005d": "Zawsze online",
   "b700919b0b439148": "Online",
   "968bc154dca86a5b": "Przez przekaźnik",
-  "6a83528b6d58fdf6": "Przez aplikację",
   "a3774a17a70ddeed": "Niedawno zsynchronizowano",
   "63017a5a1c6eb4e8": "Offline",
   "0e36a73f51f30816": "Sporny",
@@ -16511,7 +16553,12 @@
   ],
   "de533f3b7a625f7b": "Model niedostępny",
   "a7a253c5faa4cd0d": "Skonfiguruj tego dostawcę na webie lub desktopie albo wybierz inny model.",
+  "79b5e076bcc33e3e": ["Auto · ", ["account"]],
   "5b0fafedfe294202": "Account",
+  "b28e537d482b0d09": ["Automatycznie · ", ["account"]],
+  "e4f818973a36f7cc": "Pozostało 0%",
+  "dc2dba10a4ff852d": ["Pozostało ", ["percent"], "%"],
+  "9efba9a9cd8a2ba4": "Konfiguruj pulę…",
   "e29e9bdea318f13b": "Auto",
   "8f650c2c0ab967fd": "Rozumowanie sterowane przez prompt",
   "0492d000917ad57f": "Twój prompt zawiera w tekście „ultrathink”. Usuń to, aby zmienić tę opcję.",
@@ -16925,6 +16972,11 @@
   "83be7aade7ff6360": "Zalogowano",
   "2f534072153fe558": "Wyłączony",
   "ec21b232e0eacd4a": "Zaloguj się",
+  "8178739fd27303e2": "Wykryto duplikat konta",
+  "54e6357a3699021b": "Dwa konta w tej puli są zalogowane do tej samej subskrypcji. Usuń lub wstrzymaj duplikat, aby uniknąć podwójnego zliczania limitu.",
+  "6aae135c26da2db1": "Add account to pool",
+  "9fe183e230468bae": "Automatyczny powrót do „Zużyj najpierw”",
+  "b9049833f410b65a": "Przenosi wątki Auto z powrotem, gdy konto „Zużyj najpierw” odzyska limit.",
   "fb0dd04bced1d557": "Pokaż mniej",
   "44ac2acedecb3119": "Pokaż pełny skrypt",
   "24eea689f67a94a3": "Workflow uruchomiony",
@@ -17316,6 +17368,9 @@
   "1d27750e85c2b8dc": "Konto",
   "d0fa717d49d42313": "Ukryj adres e-mail konta",
   "9028c87074e02483": "Odkryj adres e-mail konta",
+  "b133f61bb986ae95": "Priorytet puli: Zużyj najpierw",
+  "88aecc2ee7942b9b": "Priorytet puli: Rezerwa",
+  "1ee892e8b1a39994": "Priorytet puli: Wstrzymano",
   "07937f191225f79b": [
     [
       "count",
@@ -17326,8 +17381,17 @@
       }
     ]
   ],
+  "e60a6b12a5c19df7": [["count"], " · Wymagane logowanie"],
+  "320adb83f23032e5": [["count"], " · Zużyj najpierw: ", ["account"]],
+  "98b7684daf3e191a": [["count"], " · Zrównoważony"],
+  "45e2714fe7151536": [["pool"], ", ", ["detail"]],
   "fb2fe827fc0ce688": "Zalogowano",
   "689e6589f69aad05": "Źródło",
+  "f6a8a0a31eb41e8c": "Zużyj najpierw",
+  "d6bdb17c15012c2a": "Rezerwa",
+  "6e1cf7870eb5af9c": "Wstrzymano",
+  "8bd309fc6f7d4f9e": "Wymagane logowanie",
+  "8f889f91be0b7b5d": "Sprawdzanie resetu…",
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -17336,6 +17400,8 @@
     " nie udało się odświeżyć limitów. Wyświetlam ostatnie znane wartości."
   ],
   "726ece0c7139ce8a": "To konto nie zgłasza już limitów w wybranych środowiskach.",
+  "a556928e99f78f84": "Wymagane logowanie, zanim to konto będzie mogło obsługiwać wątki Auto.",
+  "7ee05ea5a25a7f28": "Reset zostanie sprawdzony w następnej turze.",
   "e888395725d21116": [
     {
       "i": 1,
@@ -18167,5 +18233,93 @@
   "d6515e16e908a762": "Zrób zdjęcie lub nagraj film",
   "140118abcfb24271": "Nagrywanie wideo",
   "551ac50634a4b00e": "Nagraj wideo",
-  "3191668c53a48a74": "Zatrzymaj nagrywanie wideo"
+  "3191668c53a48a74": "Zatrzymaj nagrywanie wideo",
+  "57e42a09e697fb79": "Cel kuponu sesji nie odpowiada wybranej maszynie.",
+  "52b81645cf60a64c": "Automatyczne logowanie wymaga adresu HTTPS. Sparuj ręcznie, aby połączyć się przez zwykły protokół HTTP.",
+  "ccc8d63bfe9f3c9f": "Nie rozgłoszono żadnego osiągalnego adresu maszyny dla tego węzła.",
+  "d3c89a8dcf1dcc44": "Nie udało się połączyć z tą maszyną pod żadnym z rozgłoszonych adresów.",
+  "518fed34a48338a0": ["Wprowadź kod parowania z ", ["machine"], ", aby zakończyć łączenie."],
+  "582eb6781e6e2098": [
+    "Nie udało się połączyć automatycznie. Wprowadź kod parowania dla ",
+    ["machine"],
+    "."
+  ],
+  "75ddfd38aa20373e": "Maszyny w Twoim profilu synchronizacji",
+  "ac565f7755ebd323": "Nie można załadować lokalnych instrukcji innych maszyn.",
+  "8785e963cd335c18": "Spróbuj ponownie po ponownym załadowaniu.",
+  "e3be2df53ff75347": "Lokalne instrukcje innych maszyn",
+  "846e64ce0158043e": "Ukryj kontekst maszyn",
+  "d44c6b0b80e1eac0": "Pokaż kontekst maszyn",
+  "7b05ebf223e48427": "Załaduj",
+  "6b95f0e3c0159cd8": "Przenieś do Wszystkie moje maszyny",
+  "8157842744376fb1": "Ładowanie instrukcji maszyn…",
+  "485df6cf1e36df2a": "Żadne inne maszyny nie opublikowały jeszcze lokalnych instrukcji.",
+  "a8279b2db73d00c9": "Brak lokalnych instrukcji na tej maszynie.",
+  "439408409a0e2fd6": ["Zatwierdzono: ", ["ok"], ", niepowodzenia: ", ["failed"], "."],
+  "3331790176d6566f": ["Odrzucono: ", ["ok"], ", niepowodzenia: ", ["failed"], "."],
+  "b4733767862ea936": "Nie udało się ukończyć operacji zbiorczej.",
+  "a77c10340fcb9f12": "Zatwierdzić wszystkie oczekujące zmiany wykonywalne?",
+  "bd5adc28ec242627": [
+    "Zatwierdza ",
+    ["count"],
+    " oczekujących zmian wykonywalnych na ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Zatwierdź wszystko",
+  "de4a4a9619fe372d": "Ostatnio automatycznie zastosowane zmiany",
+  "e86f2ee9078b83d8": ["Zatwierdź wszystkie (", ["count"], ")"],
+  "1e72f879bb2d76e5": "Odrzuć wszystkie",
+  "64b22ee90e90f27f": ["Przywrócić ", ["item"], "?"],
+  "b89706d10ee55c06": ["Przywraca poprzednią wartość na ", ["machine"], "."],
+  "9138e1b425cc768c": "Przywróć",
+  "ee126b3819362ed4": "Nie udało się przywrócić zmiany.",
+  "08048c49cae7c578": [
+    "Ostatnio automatycznie zastosowane zmiany na ",
+    ["machine"],
+    " można przywrócić do poprzedniego stanu jednym stuknięciem."
+  ],
+  "2fa5626141c6ddff": ["Zaufano automatycznym aktualizacjom z ", ["machine"], "."],
+  "21def8909d454b1c": ["Cofnięto zaufanie dla automatycznych aktualizacji z ", ["machine"], "."],
+  "245af8c1140c35e1": "Nie udało się zaktualizować zaufania maszyny.",
+  "518d09bdd13313d5": "Zaufaj maszynie źródłowej przy automatycznym stosowaniu",
+  "ba576a3a31276bb4": "Automatycznie stosuj skille, wtyczki, serwery MCP i przepływy pracy z maszyny przyjmującej tego hosta.",
+  "47961551e4a8e574": [
+    ["syncedSettings"],
+    " z ",
+    ["totalSettings"],
+    " ustawień zsynchr. · ",
+    ["bound"],
+    " powiązanych repo"
+  ],
+  "fe715df1d87439f9": "Automatycznie stosuj zaufane zmiany",
+  "db1de292e6a69da4": [
+    "Stosuj aktualizacje wykonywalne utworzone przez ",
+    ["machine"],
+    " bez pytania."
+  ],
+  "7eef35c2bad370a2": "Spójność i gotowość floty",
+  "d44c9aba982f914f": "Wszystkie maszyny odpowiadają udostępnionemu profilowi, a włączeni dostawcy są gotowi.",
+  "002865b974643aa6": "Sprawdź różnice ustawień i gotowość dostawców na poszczególnych maszynach.",
+  "72f975ac9d8a4a9f": "Wszystkie maszyny spójne",
+  "013612796f138e55": ["Znaleziono różnice: ", ["count"]],
+  "15fba8fb587c62f2": "Spójne",
+  "69a4ae3f3532caab": "Rozbieżność",
+  "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
+  "af1835388401ba47": [
+    ["key"],
+    " pozostanie wyłączone na ",
+    ["count"],
+    " maszynach do czasu pojawienia się nowszej wersji."
+  ],
+  "b1c43095e9e730e5": [" Cofnięto ", ["rolledBack"], " ostatnich zmian wykonywalnych."],
+  "985752667d0b811f": "Statyczne tokeny i klucze API do rotacji",
+  "e267275bee892f51": "Zrotuj te poświadczenia bezpośrednio w ustawieniach każdego dostawcy.",
+  "369617f1f4ef4694": "Ostatnie zmiany wykonywalne",
+  "7407c755d8bdac7e": "Cofnij ostatnie zmiany (24 godz.)",
+  "728bf17640e689b2": [
+    "Cofnij skille, wtyczki, serwery MCP i przepływy pracy utworzone przez ",
+    ["machine"],
+    " w ciągu ostatnich 24 godzin."
+  ]
 }

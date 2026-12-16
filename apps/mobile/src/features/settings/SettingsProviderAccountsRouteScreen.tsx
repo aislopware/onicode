@@ -8,7 +8,6 @@ import {
 } from "@onicode/client-runtime/state/runtime";
 import {
   AuthProvidersManageScope,
-  AuthSettingsWriteScope,
   isManagedDriverAllowed,
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
@@ -17,7 +16,10 @@ import {
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@onicode/contracts";
-import type { StaticScreenProps } from "@react-navigation/native";
+import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
+import { resolveMemberHealthStatus } from "@onicode/client-runtime/state/provider-pool-ui";
+import { resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
@@ -28,14 +30,17 @@ import type { MenuAction } from "@react-native-menu/menu";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { useNowMinuteMs } from "../../lib/clock";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
@@ -82,29 +87,117 @@ export function SettingsProviderAccountsRouteScreen({
             <T>Select a connected environment.</T>
           </Text>
         ) : (
-          visibleTargets.map((environment) => (
-            <SettingsSection key={environment.environmentId} title={environment.label}>
-              {!permittedEnvironments.has(environment.environmentId) ? (
-                <View className="gap-1 p-4">
-                  <Text className="text-base text-foreground">
-                    <T>Limited permissions</T>
-                  </Text>
-                  <Text className="text-sm text-foreground-muted">
-                    {gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`}
-                  </Text>
-                </View>
-              ) : (
-                <EnvironmentProviders
-                  environment={environment}
-                  providers={managedProviders(environment, providersByEnvironment)}
-                  focusedInstanceId={focusedInstanceId}
-                />
-              )}
-            </SettingsSection>
-          ))
+          visibleTargets.map((environment) => {
+            const envProviders = managedProviders(environment, providersByEnvironment);
+            return (
+              <View key={environment.environmentId} className="gap-5">
+                {permittedEnvironments.has(environment.environmentId) ? (
+                  <EnvironmentPoolsSection environment={environment} providers={envProviders} />
+                ) : null}
+                <SettingsSection title={environment.label}>
+                  {!permittedEnvironments.has(environment.environmentId) ? (
+                    <View className="gap-1 p-4">
+                      <Text className="text-base text-foreground">
+                        <T>Limited permissions</T>
+                      </Text>
+                      <Text className="text-sm text-foreground-muted">
+                        {gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`}
+                      </Text>
+                    </View>
+                  ) : (
+                    <EnvironmentProviders
+                      environment={environment}
+                      providers={envProviders}
+                      focusedInstanceId={focusedInstanceId}
+                    />
+                  )}
+                </SettingsSection>
+              </View>
+            );
+          })
         )}
       </ScreenScrollView>
     </SettingsScreen>
+  );
+}
+
+function EnvironmentPoolsSection({
+  environment,
+  providers,
+}: {
+  readonly environment: SettingsTarget;
+  readonly providers: ReadonlyArray<ServerProvider>;
+}) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const nowMs = useNowMinuteMs();
+  const pools = resolveEffectiveProviderPools({
+    settings: environment.serverConfig.settings,
+    providers,
+  }).filter((pool) => pool.members.length >= 2 || !pool.isImplicit);
+  if (pools.length === 0) return null;
+
+  return (
+    <SettingsSection title={gt`Account pools`}>
+      {pools.map((pool, index) => {
+        const burnFirstMember = pool.members.find((member) => member.tier === "burn_first");
+        const hasAuthBroken = pool.members.some(
+          (member) => resolveMemberHealthStatus(member, nowMs).kind === "auth_broken",
+        );
+        const countText = gt`${plural(
+          { count: pool.members.length },
+          {
+            one: part`${{ count: pool.members.length }} account`,
+            other: part`${{ count: pool.members.length }} accounts`,
+          },
+        )}`;
+        const detail = hasAuthBroken
+          ? gt`${{ count: countText }} · Sign in required`
+          : burnFirstMember !== undefined
+            ? gt`${{ count: countText }} · Burn First: ${{ account: resolveProviderInstanceDisplayName(burnFirstMember.provider) }}`
+            : gt`${{ count: countText }} · Balanced`;
+        return (
+          <RowPressable
+            key={pool.poolId}
+            accessibilityRole="button"
+            accessibilityLabel={gt`${{ pool: pool.label }}, ${{ detail }}`}
+            onPress={() =>
+              navigation.navigate("SettingsProviderPool", {
+                environmentId: environment.environmentId,
+                poolId: pool.poolId,
+              })
+            }
+            className={
+              index > 0 ? "border-t border-border-subtle bg-grouped-card" : "bg-grouped-card"
+            }
+          >
+            <View className="min-h-[56px] flex-row items-center gap-3 px-4 py-3">
+              <ProviderIcon provider={pool.driver} size={20} />
+              <View className="min-w-0 flex-1 gap-0.5">
+                <Text className="text-base font-oni-medium text-foreground" numberOfLines={1}>
+                  {pool.label}
+                </Text>
+                <Text
+                  className={
+                    hasAuthBroken
+                      ? "text-xs text-danger-foreground"
+                      : "text-xs text-foreground-muted"
+                  }
+                  numberOfLines={1}
+                >
+                  {detail}
+                </Text>
+              </View>
+              <SymbolView
+                name="chevron.right"
+                size={13}
+                tintColorClassName="accent-foreground-tertiary"
+              />
+            </View>
+          </RowPressable>
+        );
+      })}
+    </SettingsSection>
   );
 }
 
@@ -288,34 +381,10 @@ function AddGoogleAccountRow({
       MOBILE_ANTIGRAVITY_SWATCHES[
         antigravityProviders.length % MOBILE_ANTIGRAVITY_SWATCHES.length
       ]!;
-    const canWriteSettings = readEnvironmentScope(
-      environment.environmentId,
-      AuthSettingsWriteScope,
-    );
-    const existingAgPoolEntry = canWriteSettings
-      ? Object.entries(environment.serverConfig.settings.providerPools ?? {}).find(
-          ([, config]) => config.driver === "antigravity",
-        )
-      : undefined;
-    const poolPatch =
-      existingAgPoolEntry &&
-      !existingAgPoolEntry[1].members.some((member) => member.instanceId === instanceId)
-        ? {
-            providerPools: {
-              [existingAgPoolEntry[0]]: {
-                ...existingAgPoolEntry[1],
-                members: [
-                  ...existingAgPoolEntry[1].members,
-                  { instanceId, role: "primary" as const },
-                ],
-              },
-            },
-          }
-        : {};
     const createResult = await mutate({
       environmentId: environment.environmentId,
       input: {
-        patch: poolPatch,
+        patch: {},
         providerInstanceMutation: {
           operation: "upsert",
           instanceId,

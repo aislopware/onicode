@@ -7734,6 +7734,7 @@
   "643ce90b70e3e880": "Worktrees",
   "65be55ab7a5695a0": "Labs",
   "c77fb2068a5a56ec": "Provedores",
+  "6d0a71d103db9a55": "Pool de contas",
   "0e41d5b23fff4d46": "Instruções",
   "bc8eac5a8919c85d": "Manutenção",
   "09c824c2dfe2fb8c": "Notificações",
@@ -12675,6 +12676,7 @@
     ["environment"],
     ", mas não pode alterar as configurações deles."
   ],
+  "66b5a20ff87bbfd0": "Pools de contas",
   "f9a768e751e25eae": [
     [
       "count",
@@ -12758,6 +12760,52 @@
     },
     " na página de login."
   ],
+  "bbeaee0fc7ddfbb5": "Não foi possível atualizar o pool de contas",
+  "9631cf8665d3b9e7": ["Consumir ", ["account"], " até 100%?"],
+  "33f7f62ca84f9c2d": "Consumir primeiro esgota totalmente esta conta antes de alternar para outras. Verifique se a cobrança paga por excedente ou por uso está desativada nesta conta do Google.",
+  "27bf7466ecf859f0": "Definir como Consumir primeiro",
+  "7a5f67f0a5d21dab": "Login necessário",
+  "d0a4b10dfa1114a5": "Verificando redefinição…",
+  "ba0ff579fea4b1bf": "Redefinição pronta · verificando no próximo turno",
+  "a450e05248d87b47": ["Pausado temporariamente · ", ["time"]],
+  "0d2a7b7ec315fd17": "Pausado temporariamente",
+  "f8c14cac0b5ba82d": ["Esgotado · redefine em ", ["time"]],
+  "c4ca5ba3bd6676de": "Esgotado",
+  "10ae9b820765fc24": "Consumir primeiro",
+  "61918b75e76d6335": "Equilibrado",
+  "e11b37e6bd5d58b4": "Reserva",
+  "dc096214c9acd5c7": "Configurações da conta",
+  "11a4dfda8a1228f3": "Remover do pool",
+  "2cae5c1ac63aa101": ["5h ", ["percent"], "%"],
+  "6a76aa87db5b8ad9": ["7d ", ["percent"], "%"],
+  "62bdf2efa3c6ccd4": ["Entrar em ", ["account"]],
+  "9753bd69ae2878aa": ["Prioridade de ", ["account"], ": ", ["tier"]],
+  "da9c9b5ffd08926d": [
+    ["label"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conta"],
+        "other": [["count"], " contas"]
+      }
+    ]
+  ],
+  "3d1597a41bae2638": "Consome totalmente as contas de Consumir primeiro e depois equilibra as restantes.",
+  "2bf4f0c0dc7e2db4": "Equilibra automaticamente novas conversas, subagentes e failovers entre contas saudáveis.",
+  "997bf3bcd22f6e86": "Add account to pool",
+  "bea8da9ebd65efe0": "Política",
+  "98a72bda5f8d979d": "Automatic routing",
+  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
+  "64327ac090326f74": "Failover automático no limite de cota",
+  "d694f241873cd2f2": "Continua automaticamente conversas Auto na próxima conta quando a cota acabar.",
+  "10b2164945954689": ["Retornar automaticamente para Consumir primeiro: ", ["mode"]],
+  "d7e65cbe49fc435f": "Permitir transbordo entre regiões",
+  "3dc0792a597f29cf": "Permite failover para outras regiões quando todas as contas da região atual estiverem esgotadas.",
+  "7a5964d0fd3ac0f8": "Aguardar cache",
+  "70e2210d46d4b9df": "Apenas novas conversas",
+  "b8523a306ca4ac34": "Este pool de contas não está mais disponível neste ambiente.",
   "6fa3bc4a1dd7206f": "Não conectado ao perfil",
   "776b57ff6b80a04d": "Buscar configurações",
   "b35682794f0edef1": "Conexões",
@@ -13043,11 +13091,6 @@
     " e pausa as atualizações automáticas."
   ],
   "2c2613721b3f9d01": "Não foi possível reverter a skill.",
-  "1cfe802e69c79864": [
-    "Skills atualizados recentemente em ",
-    ["machine"],
-    " podem ser revertidos para a versão aprovada anterior ou ter a aceitação automática revogada."
-  ],
   "4a23617c29ecbe77": "Revogar aceitação automática",
   "af3b4e84f72a4aa4": "Ainda não entrou em um perfil de sincronização.",
   "4aa0de9665ef4c3d": "Tudo está atualizado.",
@@ -13193,7 +13236,6 @@
   "38e3dd905a62005d": "Sempre ativa",
   "b700919b0b439148": "Online",
   "968bc154dca86a5b": "Via relay",
-  "6a83528b6d58fdf6": "Via app",
   "a3774a17a70ddeed": "Sincronizado recentemente",
   "63017a5a1c6eb4e8": "Offline",
   "0e36a73f51f30816": "Em disputa",
@@ -15182,7 +15224,12 @@
   ],
   "de533f3b7a625f7b": "Modelo indisponível",
   "a7a253c5faa4cd0d": "Configure este provedor pela web ou pelo desktop, ou selecione outro modelo.",
+  "79b5e076bcc33e3e": ["Auto · ", ["account"]],
   "5b0fafedfe294202": "Account",
+  "b28e537d482b0d09": ["Automático · ", ["account"]],
+  "e4f818973a36f7cc": "0% restante",
+  "dc2dba10a4ff852d": [["percent"], "% restante"],
+  "9efba9a9cd8a2ba4": "Configurar pool…",
   "e29e9bdea318f13b": "Auto",
   "8f650c2c0ab967fd": "Raciocínio controlado pelo prompt",
   "0492d000917ad57f": "Seu prompt contém \"ultrathink\" no texto. Remova para mudar esta opção.",
@@ -15569,6 +15616,11 @@
   "83be7aade7ff6360": "Conectado",
   "2f534072153fe558": "Desativado",
   "ec21b232e0eacd4a": "Entrar",
+  "8178739fd27303e2": "Conta duplicada detectada",
+  "54e6357a3699021b": "Duas contas neste pool estão conectadas à mesma assinatura. Remova ou pause a duplicata para evitar contagem dupla da cota.",
+  "6aae135c26da2db1": "Add account to pool",
+  "9fe183e230468bae": "Retornar automaticamente para Consumir primeiro",
+  "b9049833f410b65a": "Move conversas Auto de volta assim que uma conta de Consumir primeiro recuperar cota.",
   "fb0dd04bced1d557": "Mostrar menos",
   "44ac2acedecb3119": "Mostrar script completo",
   "24eea689f67a94a3": "Workflow iniciado",
@@ -15948,6 +16000,9 @@
   "1d27750e85c2b8dc": "Conta",
   "d0fa717d49d42313": "Ocultar e-mail da conta",
   "9028c87074e02483": "Mostrar e-mail da conta",
+  "b133f61bb986ae95": "Prioridade do pool: Consumir primeiro",
+  "88aecc2ee7942b9b": "Prioridade do pool: Reserva",
+  "1ee892e8b1a39994": "Prioridade do pool: Pausado",
   "07937f191225f79b": [
     [
       "count",
@@ -15958,8 +16013,17 @@
       }
     ]
   ],
+  "e60a6b12a5c19df7": [["count"], " · Login necessário"],
+  "320adb83f23032e5": [["count"], " · Consumir primeiro: ", ["account"]],
+  "98b7684daf3e191a": [["count"], " · Equilibrado"],
+  "45e2714fe7151536": [["pool"], ", ", ["detail"]],
   "fb2fe827fc0ce688": "Conectado",
   "689e6589f69aad05": "Origem",
+  "f6a8a0a31eb41e8c": "Consumir primeiro",
+  "d6bdb17c15012c2a": "Reserva",
+  "6e1cf7870eb5af9c": "Pausado",
+  "8bd309fc6f7d4f9e": "Login necessário",
+  "8f889f91be0b7b5d": "Verificando redefinição…",
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -15968,6 +16032,8 @@
     " não conseguiu atualizar os limites. Mostrando os últimos valores conhecidos."
   ],
   "726ece0c7139ce8a": "Esta conta não está mais informando limites nos ambientes selecionados.",
+  "a556928e99f78f84": "É necessário fazer login antes que esta conta possa atender conversas Auto.",
+  "7ee05ea5a25a7f28": "Verificando a redefinição no próximo turno.",
   "e888395725d21116": [
     {
       "i": 1,
@@ -16790,5 +16856,101 @@
   "d6515e16e908a762": "Tirar foto ou gravar vídeo",
   "140118abcfb24271": "Gravando vídeo",
   "551ac50634a4b00e": "Gravar vídeo",
-  "3191668c53a48a74": "Parar de gravar vídeo"
+  "3191668c53a48a74": "Parar de gravar vídeo",
+  "57e42a09e697fb79": "O destino do voucher de sessão não corresponde à máquina selecionada.",
+  "52b81645cf60a64c": "O login automático requer um endereço HTTPS. Emparelhe manualmente para conectar via HTTP simples.",
+  "ccc8d63bfe9f3c9f": "Nenhum endereço de máquina acessível foi anunciado para este par.",
+  "d3c89a8dcf1dcc44": "Não foi possível alcançar esta máquina em nenhum endereço anunciado.",
+  "518fed34a48338a0": [
+    "Digite um código de pareamento de ",
+    ["machine"],
+    " para concluir a conexão."
+  ],
+  "582eb6781e6e2098": [
+    "Não foi possível conectar automaticamente. Digite um código de pareamento para ",
+    ["machine"],
+    "."
+  ],
+  "75ddfd38aa20373e": "Máquinas no seu perfil de sincronização",
+  "ac565f7755ebd323": "Não foi possível carregar as instruções locais de outras máquinas.",
+  "8785e963cd335c18": "Tente novamente após recarregar.",
+  "e3be2df53ff75347": "Instruções locais de outras máquinas",
+  "846e64ce0158043e": "Ocultar contexto das máquinas",
+  "d44c6b0b80e1eac0": "Mostrar contexto das máquinas",
+  "7b05ebf223e48427": "Carregar",
+  "6b95f0e3c0159cd8": "Promover para Todas as minhas máquinas",
+  "8157842744376fb1": "Carregando instruções das máquinas…",
+  "485df6cf1e36df2a": "Nenhuma outra máquina publicou instruções locais ainda.",
+  "a8279b2db73d00c9": "Nenhuma instrução local nesta máquina.",
+  "439408409a0e2fd6": [["ok"], " aprovado(s), ", ["failed"], " com falha."],
+  "3331790176d6566f": [["ok"], " rejeitado(s), ", ["failed"], " com falha."],
+  "b4733767862ea936": "Não foi possível concluir a ação em lote.",
+  "a77c10340fcb9f12": "Aprovar todas as alterações executáveis pendentes?",
+  "bd5adc28ec242627": [
+    "Aprova ",
+    ["count"],
+    " alteração(ões) executável(is) pendente(s) em ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Aprovar tudo",
+  "de4a4a9619fe372d": "Alterações aplicadas automaticamente recentemente",
+  "e86f2ee9078b83d8": ["Aprovar tudo (", ["count"], ")"],
+  "1e72f879bb2d76e5": "Rejeitar tudo",
+  "64b22ee90e90f27f": ["Reverter ", ["item"], "?"],
+  "b89706d10ee55c06": ["Restaura o valor anterior em ", ["machine"], "."],
+  "9138e1b425cc768c": "Reverter",
+  "ee126b3819362ed4": "Não foi possível reverter a alteração.",
+  "08048c49cae7c578": [
+    "Alterações aplicadas automaticamente recentemente em ",
+    ["machine"],
+    " podem ser revertidas ao estado anterior com um toque."
+  ],
+  "2fa5626141c6ddff": ["Atualizações automáticas de ", ["machine"], " marcadas como confiáveis."],
+  "21def8909d454b1c": ["Atualizações automáticas de ", ["machine"], " revogadas."],
+  "245af8c1140c35e1": "Não foi possível atualizar a confiança da máquina.",
+  "518d09bdd13313d5": "Confiar na máquina de origem para aplicação automática",
+  "ba576a3a31276bb4": "Aplicar automaticamente skills, plugins, servidores MCP e fluxos de trabalho da máquina que admite este host.",
+  "47961551e4a8e574": [
+    ["syncedSettings"],
+    " de ",
+    ["totalSettings"],
+    " config. sincr. · ",
+    ["bound"],
+    " repos vinculados"
+  ],
+  "fe715df1d87439f9": "Aplicar automaticamente alterações confiáveis",
+  "db1de292e6a69da4": [
+    "Aplicar atualizações executáveis criadas por ",
+    ["machine"],
+    " sem perguntar."
+  ],
+  "7eef35c2bad370a2": "Alinhamento e prontidão da frota",
+  "d44c9aba982f914f": "Todas as máquinas correspondem ao perfil compartilhado e os provedores ativados estão prontos.",
+  "002865b974643aa6": "Inspecione diferenças de configuração e prontidão dos provedores por máquina.",
+  "72f975ac9d8a4a9f": "Todas as máquinas alinhadas",
+  "013612796f138e55": [["count"], " diferenças encontradas"],
+  "15fba8fb587c62f2": "Alinhado",
+  "69a4ae3f3532caab": "Desvio",
+  "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
+  "af1835388401ba47": [
+    ["key"],
+    " permanecerá desativado em ",
+    ["count"],
+    " máquinas até que uma versão mais recente chegue."
+  ],
+  "b1c43095e9e730e5": [
+    " Revertidas ",
+    ["rolledBack"],
+    " alteração(ões) executável(is) recente(s)."
+  ],
+  "985752667d0b811f": "Tokens estáticos e chaves de API para rotacionar",
+  "e267275bee892f51": "Rotacione estas credenciais diretamente nas configurações de cada provedor.",
+  "369617f1f4ef4694": "Alterações executáveis recentes",
+  "7407c755d8bdac7e": "Reverter alterações recentes (24h)",
+  "728bf17640e689b2": [
+    "Reverter skills, plugins, servidores MCP e fluxos de trabalho criados por ",
+    ["machine"],
+    " nas últimas 24 horas."
+  ]
 }

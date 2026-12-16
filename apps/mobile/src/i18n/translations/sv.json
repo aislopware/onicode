@@ -7694,6 +7694,7 @@
   "643ce90b70e3e880": "Worktrees",
   "65be55ab7a5695a0": "Labs",
   "c77fb2068a5a56ec": "Leverantörer",
+  "6d0a71d103db9a55": "Kontopool",
   "0e41d5b23fff4d46": "Instruktioner",
   "bc8eac5a8919c85d": "Underhåll",
   "09c824c2dfe2fb8c": "Aviseringar",
@@ -12594,6 +12595,7 @@
     ["environment"],
     " men inte ändra deras inställningar."
   ],
+  "66b5a20ff87bbfd0": "Kontopooler",
   "f9a768e751e25eae": [
     [
       "count",
@@ -12677,6 +12679,52 @@
     },
     " på inloggningssidan."
   ],
+  "bbeaee0fc7ddfbb5": "Kunde inte uppdatera kontopoolen",
+  "9631cf8665d3b9e7": ["Förbruka ", ["account"], " till 100 %?"],
+  "33f7f62ca84f9c2d": "Förbruka först tömmer detta konto helt innan växling till andra konton. Kontrollera att betald överförbrukning eller användningsbaserad fakturering är inaktiverad på detta Google-konto.",
+  "27bf7466ecf859f0": "Ange som Förbruka först",
+  "7a5f67f0a5d21dab": "Inloggning krävs",
+  "d0a4b10dfa1114a5": "Kontrollerar återställning…",
+  "ba0ff579fea4b1bf": "Återställd · verifieras vid nästa tur",
+  "a450e05248d87b47": ["Tillfälligt pausad · ", ["time"]],
+  "0d2a7b7ec315fd17": "Tillfälligt pausad",
+  "f8c14cac0b5ba82d": ["Förbrukad · återställs om ", ["time"]],
+  "c4ca5ba3bd6676de": "Förbrukad",
+  "10ae9b820765fc24": "Förbruka först",
+  "61918b75e76d6335": "Balanserad",
+  "e11b37e6bd5d58b4": "Reserv",
+  "dc096214c9acd5c7": "Kontoinställningar",
+  "11a4dfda8a1228f3": "Ta bort från pool",
+  "2cae5c1ac63aa101": ["5 tim ", ["percent"], " %"],
+  "6a76aa87db5b8ad9": ["7 d ", ["percent"], " %"],
+  "62bdf2efa3c6ccd4": ["Logga in på ", ["account"]],
+  "9753bd69ae2878aa": ["Prioritetsnivå för ", ["account"], ": ", ["tier"]],
+  "da9c9b5ffd08926d": [
+    ["label"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " konto"],
+        "other": [["count"], " konton"]
+      }
+    ]
+  ],
+  "3d1597a41bae2638": "Förbrukar först konton i Förbruka först helt och balanserar sedan återstående konton.",
+  "2bf4f0c0dc7e2db4": "Balanserar nya trådar, subagenter och failover automatiskt mellan friska konton.",
+  "997bf3bcd22f6e86": "Add account to pool",
+  "bea8da9ebd65efe0": "Policy",
+  "98a72bda5f8d979d": "Automatic routing",
+  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
+  "64327ac090326f74": "Automatisk failover vid kvotgräns",
+  "d694f241873cd2f2": "Fortsätter automatiskt Auto-trådar på nästa konto när kvoten tar slut.",
+  "10b2164945954689": ["Återta Förbruka först automatiskt: ", ["mode"]],
+  "d7e65cbe49fc435f": "Tillåt spill över regioner",
+  "3dc0792a597f29cf": "Tillåter failover till andra utgångsregioner när alla konton i aktuell region är förbrukade.",
+  "7a5964d0fd3ac0f8": "Vänta på cache",
+  "70e2210d46d4b9df": "Endast nya trådar",
+  "b8523a306ca4ac34": "Den här kontopoolen är inte längre tillgänglig i den här miljön.",
   "6fa3bc4a1dd7206f": "Inte ansluten",
   "776b57ff6b80a04d": "Sök i inställningar",
   "b35682794f0edef1": "Anslutningar",
@@ -12961,11 +13009,6 @@
     " och pausar automatiska uppdateringar."
   ],
   "2c2613721b3f9d01": "Kunde inte återställa skillen.",
-  "1cfe802e69c79864": [
-    "Nyligen uppdaterade skills på ",
-    ["machine"],
-    " kan återställas till sin föregående godkända version eller få automatiskt godkännande återkallat."
-  ],
   "4a23617c29ecbe77": "Återkalla automatiskt godkännande",
   "af3b4e84f72a4aa4": "Inte ansluten till någon synkprofil ännu.",
   "4aa0de9665ef4c3d": "Allt är uppdaterat.",
@@ -13102,7 +13145,6 @@
   "38e3dd905a62005d": "Alltid på",
   "b700919b0b439148": "Online",
   "968bc154dca86a5b": "Via relä",
-  "6a83528b6d58fdf6": "Via app",
   "a3774a17a70ddeed": "Nyligen synkad",
   "63017a5a1c6eb4e8": "Offline",
   "0e36a73f51f30816": "Konflikt",
@@ -15082,7 +15124,12 @@
   ],
   "de533f3b7a625f7b": "Modellen är inte tillgänglig",
   "a7a253c5faa4cd0d": "Konfigurera leverantören på webben eller skrivbordet, eller välj en annan modell.",
+  "79b5e076bcc33e3e": ["Auto · ", ["account"]],
   "5b0fafedfe294202": "Account",
+  "b28e537d482b0d09": ["Automatiskt · ", ["account"]],
+  "e4f818973a36f7cc": "0 % kvar",
+  "dc2dba10a4ff852d": [["percent"], " % kvar"],
+  "9efba9a9cd8a2ba4": "Konfigurera pool…",
   "e29e9bdea318f13b": "Auto",
   "8f650c2c0ab967fd": "Resonerande styrs av prompten",
   "0492d000917ad57f": "Din prompt innehåller ”ultrathink” i texten. Ta bort det för att ändra det här alternativet.",
@@ -15462,6 +15509,11 @@
   "83be7aade7ff6360": "Inloggad",
   "2f534072153fe558": "Avstängd",
   "ec21b232e0eacd4a": "Logga in",
+  "8178739fd27303e2": "Dubblettkonto upptäckt",
+  "54e6357a3699021b": "Två konton i poolen är inloggade på samma prenumeration. Ta bort eller pausa dubbletten för att undvika dubbelräkning av kvot.",
+  "6aae135c26da2db1": "Add account to pool",
+  "9fe183e230468bae": "Återta Förbruka först automatiskt",
+  "b9049833f410b65a": "Flyttar tillbaka Auto-trådar så snart ett Förbruka först-konto återfår kvot.",
   "fb0dd04bced1d557": "Visa mindre",
   "44ac2acedecb3119": "Visa hela skriptet",
   "24eea689f67a94a3": "Arbetsflödet startades",
@@ -15838,6 +15890,9 @@
   "1d27750e85c2b8dc": "Konto",
   "d0fa717d49d42313": "Dölj kontots e-postadress",
   "9028c87074e02483": "Visa kontots e-postadress",
+  "b133f61bb986ae95": "Poolprioritet: Förbruka först",
+  "88aecc2ee7942b9b": "Poolprioritet: Reserv",
+  "1ee892e8b1a39994": "Poolprioritet: Pausad",
   "07937f191225f79b": [
     [
       "count",
@@ -15848,8 +15903,17 @@
       }
     ]
   ],
+  "e60a6b12a5c19df7": [["count"], " · Inloggning krävs"],
+  "320adb83f23032e5": [["count"], " · Förbruka först: ", ["account"]],
+  "98b7684daf3e191a": [["count"], " · Balanserad"],
+  "45e2714fe7151536": [["pool"], ", ", ["detail"]],
   "fb2fe827fc0ce688": "Inloggad",
   "689e6589f69aad05": "Källa",
+  "f6a8a0a31eb41e8c": "Förbruka först",
+  "d6bdb17c15012c2a": "Reserv",
+  "6e1cf7870eb5af9c": "Pausad",
+  "8bd309fc6f7d4f9e": "Inloggning krävs",
+  "8f889f91be0b7b5d": "Kontrollerar återställning…",
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -15858,6 +15922,8 @@
     " kunde inte uppdatera gränserna. Visar de senast kända värdena."
   ],
   "726ece0c7139ce8a": "Kontot rapporterar inte längre gränser i de valda miljöerna.",
+  "a556928e99f78f84": "Inloggning krävs innan det här kontot kan hantera Auto-trådar.",
+  "7ee05ea5a25a7f28": "Återställningen kontrolleras vid nästa tur.",
   "e888395725d21116": [
     {
       "i": 1,
@@ -16671,5 +16737,97 @@
   "d6515e16e908a762": "Ta foto eller spela in video",
   "140118abcfb24271": "Spelar in video",
   "551ac50634a4b00e": "Spela in video",
-  "3191668c53a48a74": "Stoppa videoinspelning"
+  "3191668c53a48a74": "Stoppa videoinspelning",
+  "57e42a09e697fb79": "Sessionskupongens mål matchar inte den valda datorn.",
+  "52b81645cf60a64c": "Automatisk inloggning kräver en HTTPS-adress. Parkoppla manuellt för att ansluta via vanlig HTTP.",
+  "ccc8d63bfe9f3c9f": "Ingen nåbar maskinadress har annonserats för denna peer.",
+  "d3c89a8dcf1dcc44": "Kunde inte nå den här maskinen på någon annonserad adress.",
+  "518fed34a48338a0": [
+    "Ange en parkopplingskod från ",
+    ["machine"],
+    " för att slutföra anslutningen."
+  ],
+  "582eb6781e6e2098": [
+    "Kunde inte ansluta automatiskt. Ange en parkopplingskod för ",
+    ["machine"],
+    "."
+  ],
+  "75ddfd38aa20373e": "Maskiner i din synkroniseringsprofil",
+  "ac565f7755ebd323": "Kunde inte läsa in andra datorers lokala instruktioner.",
+  "8785e963cd335c18": "Försök igen efter omladdning.",
+  "e3be2df53ff75347": "Andra maskiners lokala instruktioner",
+  "846e64ce0158043e": "Dölj maskinkontext",
+  "d44c6b0b80e1eac0": "Visa maskinkontext",
+  "7b05ebf223e48427": "Läs in",
+  "6b95f0e3c0159cd8": "Befordra till Alla mina maskiner",
+  "8157842744376fb1": "Läser in maskininstruktioner…",
+  "485df6cf1e36df2a": "Inga andra maskiner har publicerat lokala instruktioner ännu.",
+  "a8279b2db73d00c9": "Inga lokala instruktioner på denna maskin.",
+  "439408409a0e2fd6": [["ok"], " godkända, ", ["failed"], " misslyckades."],
+  "3331790176d6566f": [["ok"], " avvisade, ", ["failed"], " misslyckades."],
+  "b4733767862ea936": "Kunde inte slutföra massåtgärden.",
+  "a77c10340fcb9f12": "Godkänna alla väntande körbara ändringar?",
+  "bd5adc28ec242627": [
+    "Godkänner ",
+    ["count"],
+    " väntande körbara ändring(ar) på ",
+    ["machine"],
+    "."
+  ],
+  "6b1dedda33927008": "Godkänn alla",
+  "de4a4a9619fe372d": "Nyligen automatiskt tillämpade ändringar",
+  "e86f2ee9078b83d8": ["Godkänn alla (", ["count"], ")"],
+  "1e72f879bb2d76e5": "Avvisa alla",
+  "64b22ee90e90f27f": ["Återställa ", ["item"], "?"],
+  "b89706d10ee55c06": ["Återställer föregående värde på ", ["machine"], "."],
+  "9138e1b425cc768c": "Återställ",
+  "ee126b3819362ed4": "Kunde inte återställa ändringen.",
+  "08048c49cae7c578": [
+    "Nyligen automatiskt tillämpade ändringar på ",
+    ["machine"],
+    " kan återställas till föregående läge med ett tryck."
+  ],
+  "2fa5626141c6ddff": ["Litar nu på automatiska uppdateringar från ", ["machine"], "."],
+  "21def8909d454b1c": ["Återkallade automatiska uppdateringar från ", ["machine"], "."],
+  "245af8c1140c35e1": "Kunde inte uppdatera maskinförtroende.",
+  "518d09bdd13313d5": "Lita på källmaskinen för automatisk tillämpning",
+  "ba576a3a31276bb4": "Tillämpa färdigheter, tillägg, MCP-servrar och arbetsflöden automatiskt från maskinen som lägger till denna värd.",
+  "47961551e4a8e574": [
+    ["syncedSettings"],
+    " av ",
+    ["totalSettings"],
+    " inställningar synkade · ",
+    ["bound"],
+    " arkiv länkade"
+  ],
+  "fe715df1d87439f9": "Tillämpa betrodda ändringar automatiskt",
+  "db1de292e6a69da4": [
+    "Tillämpa körbara uppdateringar skapade av ",
+    ["machine"],
+    " utan att fråga."
+  ],
+  "7eef35c2bad370a2": "Flottsynkronisering och beredskap",
+  "d44c9aba982f914f": "Alla maskiner matchar den delade profilen och aktiverade leverantörer är redo.",
+  "002865b974643aa6": "Granska inställningsskillnader och leverantörsberedskap per maskin.",
+  "72f975ac9d8a4a9f": "Alla maskiner i synk",
+  "013612796f138e55": [["count"], " skillnader hittades"],
+  "15fba8fb587c62f2": "I synk",
+  "69a4ae3f3532caab": "Avvikelse",
+  "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
+  "af1835388401ba47": [
+    ["key"],
+    " förblir inaktiverad på ",
+    ["count"],
+    " datorer tills en nyare version kommer."
+  ],
+  "b1c43095e9e730e5": [" Återställde ", ["rolledBack"], " nyligen körbara ändring(ar)."],
+  "985752667d0b811f": "Statiska token och API-nycklar att rotera",
+  "e267275bee892f51": "Rotera dessa uppgifter direkt i varje leverantörs inställningar.",
+  "369617f1f4ef4694": "Nyligen gjorda körbara ändringar",
+  "7407c755d8bdac7e": "Återställ senaste ändringar (24 tim)",
+  "728bf17640e689b2": [
+    "Återställ färdigheter, tillägg, MCP-servrar och arbetsflöden skapade av ",
+    ["machine"],
+    " under de senaste 24 timmarna."
+  ]
 }

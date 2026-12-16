@@ -1,6 +1,7 @@
 import {
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderPoolId,
   type ServerProvider,
   type ServerProviderUsageLimits,
   type UsageLimitSourceSnapshot,
@@ -159,5 +160,95 @@ describe("resolveThreadDetailsLimits", () => {
       kind: "pool",
       rows: [{ label: "Session", left: 80, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
+  });
+
+  it("shows aggregated pool headroom for Auto-routed threads and excludes Paused accounts", () => {
+    const agDriver = ProviderDriverKind.make("antigravity");
+    const ag1: ServerProvider = {
+      ...claudeInstance(limitsAt(100)),
+      driver: agDriver,
+      instanceId: ProviderInstanceId.make("antigravity"),
+      auth: { status: "authenticated", type: "oauth-personal", email: "family@gmail.com" },
+      usageLimits: {
+        checkedAt: "2026-10-30T11:59:00.000Z",
+        windows: [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Session",
+            usedPercent: 100,
+            windowDurationMins: 300,
+            resetsAt: "2026-10-30T14:00:00.000Z",
+          },
+        ],
+      },
+    };
+    const ag2: ServerProvider = {
+      ...ag1,
+      instanceId: ProviderInstanceId.make("antigravity-2"),
+      auth: { status: "authenticated", type: "oauth-personal", email: "personal@gmail.com" },
+      usageLimits: {
+        checkedAt: "2026-10-30T11:59:00.000Z",
+        windows: [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Session",
+            usedPercent: 20,
+            windowDurationMins: 300,
+            resetsAt: "2026-10-30T15:00:00.000Z",
+          },
+        ],
+      },
+    };
+    const agPaused: ServerProvider = {
+      ...ag1,
+      instanceId: ProviderInstanceId.make("antigravity-paused"),
+      auth: { status: "authenticated", type: "oauth-personal", email: "paused@gmail.com" },
+      usageLimits: {
+        checkedAt: "2026-10-30T11:59:00.000Z",
+        windows: [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Session",
+            usedPercent: 0,
+            windowDurationMins: 300,
+            resetsAt: "2026-10-30T15:00:00.000Z",
+          },
+        ],
+      },
+    };
+    const poolId = ProviderPoolId.make("antigravity-accounts");
+    const resolved = resolveThreadDetailsLimits(
+      ag1.instanceId,
+      "gemini-4-neon",
+      [ag1, ag2, agPaused],
+      [],
+      Date.parse("2026-10-30T12:00:00.000Z"),
+      {
+        accountRouting: { mode: "auto", poolId },
+        settings: {
+          providerPools: {
+            [poolId]: {
+              driver: agDriver,
+              mode: "priority_drain",
+              autoFailover: true,
+              members: [
+                { instanceId: ag1.instanceId, role: "primary", tier: "burn_first" },
+                { instanceId: ag2.instanceId, role: "primary", tier: "balanced" },
+                { instanceId: agPaused.instanceId, role: "manual_only", tier: "paused" },
+              ],
+            },
+          },
+          projectSettingsOverrides: {},
+        },
+      },
+    );
+    expect(resolved?.kind).toBe("pool");
+    if (resolved?.kind === "pool") {
+      expect(resolved.windows[0]?.members).toHaveLength(2);
+      expect(resolved.windows[0]?.usedPercent).toBe(60);
+    }
   });
 });

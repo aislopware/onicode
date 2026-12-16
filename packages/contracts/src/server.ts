@@ -1110,6 +1110,44 @@ export function environmentThemeFileHasColors(file: EnvironmentThemeFile): boole
   );
 }
 
+export const ServerUpsertEnvironmentThemeInput = Schema.Struct({
+  themeId: EnvironmentThemeId,
+  theme: EnvironmentThemeFile,
+  /** When true, also select this theme as the environment default. */
+  select: Schema.optionalKey(Schema.Boolean),
+});
+export type ServerUpsertEnvironmentThemeInput = typeof ServerUpsertEnvironmentThemeInput.Type;
+
+export const ServerUpsertEnvironmentThemeResult = Schema.Struct({
+  themeId: EnvironmentThemeId,
+  themes: Schema.Array(EnvironmentTheme),
+});
+export type ServerUpsertEnvironmentThemeResult = typeof ServerUpsertEnvironmentThemeResult.Type;
+
+export const ServerRemoveEnvironmentThemeInput = Schema.Struct({
+  themeId: EnvironmentThemeId,
+});
+export type ServerRemoveEnvironmentThemeInput = typeof ServerRemoveEnvironmentThemeInput.Type;
+
+export const ServerRemoveEnvironmentThemeResult = Schema.Struct({
+  themeId: EnvironmentThemeId,
+  removed: Schema.Boolean,
+  themes: Schema.Array(EnvironmentTheme),
+});
+export type ServerRemoveEnvironmentThemeResult = typeof ServerRemoveEnvironmentThemeResult.Type;
+
+export class ServerEnvironmentThemeError extends Schema.TaggedError<ServerEnvironmentThemeError>()(
+  "ServerEnvironmentThemeError",
+  {
+    themeId: Schema.String,
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
 /** tailnet means this machine's Tailscale interface; other private addresses are lan. */
 export const ServerDirectEndpointKind = Schema.Literals(["lan", "tailnet"]);
 export type ServerDirectEndpointKind = typeof ServerDirectEndpointKind.Type;

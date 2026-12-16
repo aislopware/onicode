@@ -49,6 +49,20 @@ export const connectSshEnvironment = createRuntimeCommand(connectionAtomRuntime,
     ),
 });
 
+export const connectProfileVoucher = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:connection:connect-profile-voucher",
+  scheduler: onboardingScheduler,
+  concurrency: {
+    mode: "singleFlight",
+    key: (input: ConnectionOnboarding.ProfileVoucherConnectionInput) =>
+      `${input.voucher.targetEnvironmentId}:${input.voucher.nonce}`,
+  },
+  execute: (input: ConnectionOnboarding.ProfileVoucherConnectionInput) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.registerProfileVoucher(input)),
+    ),
+});
+
 export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:connection:reaches-environment",
   execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>

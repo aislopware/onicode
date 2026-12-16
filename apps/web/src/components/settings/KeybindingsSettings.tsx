@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@onicode/client-runtime/errors";
 
 import { useEnvironmentScope } from "../../state/session";
@@ -32,6 +33,7 @@ import {
   type KeybindingCommand,
   type KeybindingShortcut,
   type KeybindingWhenNode,
+  type ResolvedKeybindingsConfig,
   type ServerRemoveKeybindingInput,
   type ServerUpsertKeybindingInput,
 } from "@onicode/contracts";
@@ -48,6 +50,7 @@ import { useOpenInPreferredEditor } from "../../editorPreferences";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
+import { profileSyncEnvironment } from "../../state/profileSync";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useClientSettings } from "../../hooks/useSettings";
 import { Badge } from "../ui/badge";
@@ -92,6 +95,7 @@ import {
   keybindingFromKeyboardEvent,
   parseWhenExpressionDraft,
   groupKeybindingRows,
+  selectKeybindingWriteTargets,
   type KeybindingCommandOption,
   type KeybindingGroup,
   type KeybindingRow,
@@ -1474,9 +1478,8 @@ function keybindingAnchorIds(rows: ReturnType<typeof buildKeybindingRows>) {
 }
 
 // Cache rows in a separate hook so the compiler does not rebuild them per search keystroke.
-function useKeybindingCatalog() {
+function useKeybindingCatalog(serverKeybindings: ResolvedKeybindingsConfig | undefined) {
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
-  const serverKeybindings = useSettingsScope().environment?.serverConfig?.keybindings;
   const m = useMessages();
   const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
   return {
@@ -1495,9 +1498,48 @@ export function KeybindingsSettingsPanel() {
     AuthOrchestrationOperateScope,
   );
   const writableIds = useEnvironmentsWithScope(connectedEnvironments, AuthSettingsWriteScope);
-  const canWriteSettings =
-    connectedEnvironments.length > 0 &&
-    connectedEnvironments.every((target) => writableIds.has(target.environmentId));
+  const profileIdByEnvironment = useAtomValue(
+    profileSyncEnvironment.environmentProfileIdMapAtom(
+      connectedEnvironments.map((target) => target.environmentId),
+    ),
+  );
+  const keybindingWriteTargets = selectKeybindingWriteTargets({
+    connectedEnvironments,
+    primaryEnvironmentId: primaryEnvironment?.environmentId ?? null,
+    profileIdByEnvironment,
+    writableIds,
+  });
+  // Display bindings from the active writable gateway in primary's (profile, platform) bucket when
+  // primary is read-only, so displayed custom bindings always match the gateway receiving edits.
+  const primaryProfileId =
+    primaryEnvironment !== null
+      ? profileIdByEnvironment.has(primaryEnvironment.environmentId)
+        ? (profileIdByEnvironment.get(primaryEnvironment.environmentId) ?? null)
+        : (primaryEnvironment.serverConfig?.profileId ?? null)
+      : null;
+  const primaryPlatformBucket =
+    primaryEnvironment?.serverConfig?.environment?.platform?.os === "darwin" ? "mac" : "other";
+  const displayEnvironment =
+    primaryEnvironment !== null && writableIds.has(primaryEnvironment.environmentId)
+      ? primaryEnvironment
+      : (connectedEnvironments.find((env) => {
+          if (!keybindingWriteTargets.includes(env.environmentId)) return false;
+          const envProfileId = profileIdByEnvironment.has(env.environmentId)
+            ? (profileIdByEnvironment.get(env.environmentId) ?? null)
+            : (env.serverConfig?.profileId ?? null);
+          const envBucket =
+            env.serverConfig?.environment?.platform?.os === "darwin" ? "mac" : "other";
+          return (
+            primaryProfileId !== null &&
+            envProfileId === primaryProfileId &&
+            envBucket === primaryPlatformBucket
+          );
+        }) ?? primaryEnvironment);
+  const displayHasWritableGateway =
+    displayEnvironment !== null &&
+    (writableIds.has(displayEnvironment.environmentId) ||
+      keybindingWriteTargets.includes(displayEnvironment.environmentId));
+  const canWriteSettings = displayHasWritableGateway && keybindingWriteTargets.length > 0;
   const keybindingsConfigPath = primaryEnvironment?.serverConfig?.keybindingsConfigPath ?? null;
   const availableEditors = primaryEnvironment?.serverConfig?.availableEditors ?? [];
   const upsertKeybinding = useAtomCommand(serverEnvironment.upsertKeybinding, {
@@ -1522,7 +1564,9 @@ export function KeybindingsSettingsPanel() {
     if (searchTargetId.startsWith("keybinding-")) setQuery("");
   }
   const whenVariables = buildWhenVariableOptions();
-  const { commandOptions, allRows } = useKeybindingCatalog();
+  const { commandOptions, allRows } = useKeybindingCatalog(
+    displayEnvironment?.serverConfig?.keybindings,
+  );
   const rows = filterKeybindingRows(allRows, query, m);
   const groups = groupKeybindingRows(rows);
   // Building every row takes a long frame, so the page opens at once and the list fills in
@@ -1555,13 +1599,11 @@ export function KeybindingsSettingsPanel() {
 
   // Only the new keybinding row's own save closes it; saving another row keeps its draft.
   const saveKeybinding = (input: ServerUpsertKeybindingInput, closesNewRow = false) => {
-    if (
-      !primaryEnvironment ||
-      !connectedEnvironments.every((target) =>
-        readEnvironmentScope(target.environmentId, AuthSettingsWriteScope),
-      )
-    )
-      return;
+    if (!displayHasWritableGateway) return;
+    const liveTargets = keybindingWriteTargets.filter((environmentId) =>
+      readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+    );
+    if (liveTargets.length === 0) return;
     setSavingCommand(input.command);
     const payload: ServerUpsertKeybindingInput = {
       command: input.command,
@@ -1571,9 +1613,7 @@ export function KeybindingsSettingsPanel() {
     };
     void (async () => {
       const results = await Promise.all(
-        connectedEnvironments.map((target) =>
-          upsertKeybinding({ environmentId: target.environmentId, input: payload }),
-        ),
+        liveTargets.map((environmentId) => upsertKeybinding({ environmentId, input: payload })),
       );
       setSavingCommand(null);
       const failed = results.find((result) => result._tag === "Failure");
@@ -1596,19 +1636,17 @@ export function KeybindingsSettingsPanel() {
   };
 
   const removeKeybinding = (row: KeybindingRow) => {
-    if (
-      !primaryEnvironment ||
-      !connectedEnvironments.every((target) =>
-        readEnvironmentScope(target.environmentId, AuthSettingsWriteScope),
-      )
-    )
-      return;
+    if (!displayHasWritableGateway) return;
+    const liveTargets = keybindingWriteTargets.filter((environmentId) =>
+      readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+    );
+    if (liveTargets.length === 0) return;
     setSavingCommand(row.command);
     void (async () => {
       const results = await Promise.all(
-        connectedEnvironments.map((target) =>
+        liveTargets.map((environmentId) =>
           removeKeybindingMutation({
-            environmentId: target.environmentId,
+            environmentId,
             input: rowKeybindingTarget(row),
           }),
         ),

@@ -101,9 +101,8 @@ import {
   OrchestrationGetTurnDiffError,
   ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-  CLIENT_SETTINGS_SYNC,
   ProfileSyncError,
-  type ProfileSyncClientPrefEntry,
+  ServerEnvironmentThemeError,
   RepoBindingError,
   ORCHESTRATION_PROTOCOL_VERSION,
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
@@ -1295,6 +1294,8 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverGetConfig,
   WS_METHODS.subscribeServerConfig,
   WS_METHODS.serverUpdateSettings,
+  WS_METHODS.serverUpsertEnvironmentTheme,
+  WS_METHODS.serverRemoveEnvironmentTheme,
   WS_METHODS.serverUpsertKeybinding,
   WS_METHODS.serverRemoveKeybinding,
   WS_METHODS.serverRefreshProviders,
@@ -2908,6 +2909,91 @@ export const layerServerConfigWsRpc = (options: {
               ? { ...redacted, sparseWire: true as const }
               : redacted;
           }),
+        [WS_METHODS.serverUpsertEnvironmentTheme]: Effect.fnUntraced(function* ({
+          themeId,
+          theme,
+          select,
+        }) {
+          const themes = yield* environmentTheme
+            .upsertTheme({
+              themeId,
+              theme,
+              canManageCss: canManageProviders,
+              ...(select !== undefined ? { select } : {}),
+            })
+            .pipe(
+              Effect.mapError((error) =>
+                error._tag === "EnvironmentThemeCssPermissionError"
+                  ? rpcAuthorizationError(AuthProvidersManageScope)
+                  : new ServerEnvironmentThemeError({
+                      themeId,
+                      detail: error.message,
+                    }),
+              ),
+            );
+          if (Option.isSome(profileSyncOpt) && (yield* profileSyncOpt.value.isActive)) {
+            const exported = yield* environmentTheme.exportSyncableThemes();
+            const saved = exported.find((item) => item.themeId === themeId);
+            if (saved !== undefined) {
+              const cssInput =
+                saved.css !== undefined && saved.css.length > 0
+                  ? saved.css
+                  : canManageProviders
+                    ? null
+                    : undefined;
+              yield* profileSyncOpt.value
+                .publishLocalThemeChange({
+                  themeId: saved.themeId,
+                  theme: saved.theme,
+                  ...(cssInput !== undefined ? { css: cssInput } : {}),
+                  ...(saved.background !== undefined ? { background: saved.background } : {}),
+                })
+                .pipe(
+                  Effect.mapError(
+                    (error) =>
+                      new ServerEnvironmentThemeError({
+                        themeId,
+                        detail: error.message,
+                      }),
+                  ),
+                );
+            }
+          }
+          return { themeId, themes };
+        }),
+        [WS_METHODS.serverRemoveEnvironmentTheme]: Effect.fnUntraced(function* ({ themeId }) {
+          const { removed, themes } = yield* environmentTheme
+            .deleteTheme(themeId, { canManageCss: canManageProviders })
+            .pipe(
+              Effect.mapError((error) =>
+                error._tag === "EnvironmentThemeCssPermissionError"
+                  ? rpcAuthorizationError(AuthProvidersManageScope)
+                  : new ServerEnvironmentThemeError({
+                      themeId,
+                      detail: error.message,
+                    }),
+              ),
+            );
+          if (Option.isSome(profileSyncOpt) && (yield* profileSyncOpt.value.isActive)) {
+            yield* profileSyncOpt.value
+              .publishLocalThemeChange({
+                themeId,
+                theme: null,
+                css: null,
+                background: null,
+              })
+              .pipe(
+                Effect.mapError(
+                  (error) =>
+                    new ServerEnvironmentThemeError({
+                      themeId,
+                      detail: error.message,
+                    }),
+                ),
+              );
+          }
+          return { themeId, removed, themes };
+        }),
         [WS_METHODS.subscribeServerConfig]: (input) =>
           Stream.unwrap(
             Effect.gen(function* () {
@@ -5534,109 +5620,10 @@ const layerWsRpc = (
               Effect.flatMap((sync) => sync.listMachineOverrides()),
               Effect.map((overrides) => ({ overrides: [...overrides] })),
             ),
-          [WS_METHODS.profileSyncReadClientPrefs]: () =>
-            requireProfileSync.pipe(
-              Effect.flatMap(
-                // Request instrumentation already owns the span.
-                Effect.fnUntraced(function* (sync) {
-                  const prefs = yield* sync.readClientPrefs();
-                  const ctx = yield* sync.getTransportContext();
-                  const hlcByKey = new Map<
-                    string,
-                    { readonly hlcWall: number; readonly hlcCnt: number }
-                  >();
-                  if (ctx !== null) {
-                    const rawEntries = yield* ctx.ledger
-                      .listEntries("client")
-                      .pipe(Effect.orElseSucceed(() => []));
-                    for (const entry of rawEntries) {
-                      if (entry.deleted === 0) {
-                        hlcByKey.set(entry.key, { hlcWall: entry.hlcWall, hlcCnt: entry.hlcCnt });
-                      }
-                    }
-                  }
-                  const entries: Record<string, ProfileSyncClientPrefEntry> = {};
-                  for (const [key, value] of Object.entries(prefs)) {
-                    const hlc = hlcByKey.get(key);
-                    entries[key] = {
-                      value,
-                      hlcWall: hlc?.hlcWall ?? 0,
-                      hlcCnt: hlc?.hlcCnt ?? 0,
-                    };
-                  }
-                  return { entries };
-                }),
-              ),
-            ),
+          [WS_METHODS.profileSyncReadClientPrefs]: (input) =>
+            requireProfileSync.pipe(Effect.flatMap((sync) => sync.readClientPrefs(input))),
           [WS_METHODS.profileSyncWriteClientPrefs]: (input) =>
-            requireProfileSync.pipe(
-              Effect.flatMap(
-                // Request instrumentation already owns the span.
-                Effect.fnUntraced(function* (sync) {
-                  const liveEntries: Record<string, unknown> = {};
-                  const deletedKeys: Array<string> = [];
-                  for (const item of input.entries) {
-                    if (
-                      !Object.hasOwn(CLIENT_SETTINGS_SYNC, item.key) ||
-                      CLIENT_SETTINGS_SYNC[item.key as keyof typeof CLIENT_SETTINGS_SYNC] !==
-                        "shared"
-                    ) {
-                      return yield* new ProfileSyncError({
-                        reason: "invalid_input",
-                        detail: `Client preference "${item.key}" is machine-local and cannot be synced.`,
-                      });
-                    }
-                    if (item.deleted === true) {
-                      deletedKeys.push(item.key);
-                    } else {
-                      liveEntries[item.key] = item.value;
-                    }
-                  }
-                  const writtenKeys: Array<string> = [];
-                  if (Object.keys(liveEntries).length > 0) {
-                    const result = yield* sync.writeClientPrefs({ entries: liveEntries });
-                    writtenKeys.push(...result.writtenKeys);
-                  }
-                  if (deletedKeys.length > 0) {
-                    const ctx = yield* sync.getTransportContext();
-                    if (ctx === null) {
-                      return yield* new ProfileSyncError({
-                        reason: "not_in_profile",
-                        detail: "This environment is not part of a Sync Profile.",
-                      });
-                    }
-                    const wallNowMs = yield* Clock.currentTimeMillis;
-                    yield* ctx.ledger
-                      .authorBatch({
-                        items: deletedKeys.map((key) => ({
-                          ns: "client",
-                          key,
-                          value: null,
-                          deleted: 1 as const,
-                        })),
-                        wallNowMs,
-                        signPrivDer: ctx.keys.signPrivDer,
-                      })
-                      .pipe(
-                        Effect.mapError(
-                          (cause) =>
-                            new ProfileSyncError({
-                              reason: "storage_error",
-                              detail: "Failed to record deleted client preferences.",
-                              cause,
-                            }),
-                        ),
-                      );
-                    writtenKeys.push(...deletedKeys);
-                  }
-                  return { writtenKeys };
-                }),
-              ),
-            ),
-          [WS_METHODS.profileSyncReadClientPrefsV2]: (input) =>
-            requireProfileSync.pipe(Effect.flatMap((sync) => sync.readClientPrefsV2(input))),
-          [WS_METHODS.profileSyncWriteClientPrefsV2]: (input) =>
-            requireProfileSync.pipe(Effect.flatMap((sync) => sync.writeClientPrefsV2(input))),
+            requireProfileSync.pipe(Effect.flatMap((sync) => sync.writeClientPrefs(input))),
           [WS_METHODS.profileSyncSubscribeClientPrefs]: (input) =>
             Stream.unwrap(
               requireProfileSync.pipe(Effect.map((sync) => sync.subscribeClientPrefs(input))),

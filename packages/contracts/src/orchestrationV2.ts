@@ -3976,6 +3976,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     modelSelection: ModelSelection,
+    keepModelSelection: Schema.optionalKey(Schema.Boolean),
     accountRouting: Schema.optionalKey(Schema.NullOr(ThreadAccountRouting)),
   }),
   Schema.Struct({
@@ -4251,6 +4252,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     modelSelection: ModelSelection,
+    accountRouting: Schema.optionalKey(Schema.NullOr(ThreadAccountRouting)),
   }),
 ]);
 export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;

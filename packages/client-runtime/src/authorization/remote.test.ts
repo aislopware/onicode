@@ -5,9 +5,15 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import { EnvironmentAuthInvalidError } from "@onicode/contracts";
+import {
+  EnvironmentAuthInvalidError,
+  EnvironmentId,
+  ProfileId,
+  ProfileMemberId,
+} from "@onicode/contracts";
 import {
   bootstrapRemoteBearerSession,
+  exchangeProfileSessionVoucher,
   issueRemoteWebSocketTicket,
   resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
@@ -186,6 +192,50 @@ describe("remote environment authorization", () => {
         }),
       );
       expect(yield* Fiber.join(fiber)).toMatchObject({ environmentId: "environment-remote" });
+    }),
+  );
+
+  it.effect("enforces HTTPS and redirect:'error' on session voucher exchange", () =>
+    Effect.gen(function* () {
+      const samplePayload = {
+        voucher: {
+          v: 1 as const,
+          profileId: ProfileId.make("prof-1"),
+          voucherMemberId: ProfileMemberId.make("mem-1"),
+          targetMemberId: ProfileMemberId.make("mem-2"),
+          targetEnvironmentId: EnvironmentId.make("env-target"),
+          nonce: "nonce-1234567890",
+          clientLabel: "iPhone",
+          scopes: ["orchestration:read" as const],
+          issuedAtMs: 1_760_000_000_000,
+          expiresAtMs: 1_760_000_300_000,
+        },
+        signatureB64: "sig-b64",
+      };
+
+      const plaintextFetch = recordedFetch();
+      const rejected = yield* exchangeProfileSessionVoucher({
+        httpBaseUrl: "http://192.168.1.20:3773",
+        payload: samplePayload,
+      }).pipe(provideRemoteHttp(plaintextFetch.fetchFn), Effect.flip);
+      expect(rejected._tag).toBe("RemoteEnvironmentAuthVoucherRejectedError");
+      expect(plaintextFetch.calls).toHaveLength(0);
+
+      const httpsFetch = recordedFetch(
+        Response.json({
+          access_token: "bearer-token",
+          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+          token_type: "Bearer",
+          scope: "orchestration:read",
+          expires_in: 3600,
+        }),
+      );
+      yield* exchangeProfileSessionVoucher({
+        httpBaseUrl: "https://remote.ts.net/",
+        payload: samplePayload,
+      }).pipe(provideRemoteHttp(httpsFetch.fetchFn));
+      expect(httpsFetch.calls).toHaveLength(1);
+      expect(httpsFetch.calls[0]?.[1].redirect).toBe("error");
     }),
   );
 });

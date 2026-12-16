@@ -251,8 +251,10 @@ describe("ProfileSync & Broker Transport Security Invariants", () => {
           userSettings: pooledSettings,
           explicitlyChangedKeys: new Set(["providerPools"]),
         });
-        const poolEntry = yield* nodeA.ledger.getEntry("settings", "providerPools");
+        const poolEntry = yield* nodeA.ledger.getEntry("provider-pool", poolId);
         assert.isNotNull(poolEntry);
+        const legacyAggregate = yield* nodeA.ledger.getEntry("settings", "providerPools");
+        assert.isNull(legacyAggregate);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

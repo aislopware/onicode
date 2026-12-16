@@ -1,9 +1,11 @@
 import {
   STATIC_KEYBINDING_COMMANDS,
   type ClientSettings,
+  type EnvironmentId,
   type KeybindingCommand,
   type KeybindingShortcut,
   type KeybindingWhenNode,
+  type ProfileId,
   type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
 } from "@onicode/contracts";
@@ -769,4 +771,53 @@ export function keybindingFromKeyboardEvent(
   if (event.shiftKey) parts.push("shift");
   parts.push(keyToken);
   return parts.join("+");
+}
+
+/**
+ * Collapses synced profile members to one writable gateway per `(profileId, platformBucket)` so
+ * keybindings are written once per platform bucket (`mac` vs `other`) instead of racing concurrent
+ * fan-out writes, getting blocked by a read-only peer, or skipping a Linux/Mac sibling in the same
+ * Sync Profile.
+ */
+export function selectKeybindingWriteTargets(input: {
+  readonly connectedEnvironments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly serverConfig: {
+      readonly profileId?: ProfileId | null;
+      readonly environment?: { readonly platform?: { readonly os?: string } };
+    } | null;
+  }>;
+  readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly profileIdByEnvironment: ReadonlyMap<EnvironmentId, ProfileId | null>;
+  readonly writableIds: ReadonlySet<EnvironmentId>;
+}): ReadonlyArray<EnvironmentId> {
+  const targets: Array<EnvironmentId> = [];
+  const profileBuckets = new Map<string, Array<EnvironmentId>>();
+  for (const env of input.connectedEnvironments) {
+    const profileId = input.profileIdByEnvironment.has(env.environmentId)
+      ? (input.profileIdByEnvironment.get(env.environmentId) ?? null)
+      : (env.serverConfig?.profileId ?? null);
+    if (profileId === null) {
+      if (input.writableIds.has(env.environmentId)) {
+        targets.push(env.environmentId);
+      }
+      continue;
+    }
+    const platformBucket =
+      env.serverConfig?.environment?.platform?.os === "darwin" ? "mac" : "other";
+    const bucketKey = `${profileId}:${platformBucket}`;
+    const list = profileBuckets.get(bucketKey) ?? [];
+    list.push(env.environmentId);
+    profileBuckets.set(bucketKey, list);
+  }
+  for (const memberIds of profileBuckets.values()) {
+    const writableMembers = memberIds.filter((id) => input.writableIds.has(id)).toSorted();
+    if (writableMembers.length === 0) continue;
+    const preferred =
+      input.primaryEnvironmentId !== null && writableMembers.includes(input.primaryEnvironmentId)
+        ? input.primaryEnvironmentId
+        : writableMembers[0]!;
+    targets.push(preferred);
+  }
+  return targets;
 }

@@ -30,6 +30,7 @@ import {
   hasProviderUsageLimits,
   isUsageLimitsCommand,
 } from "@onicode/shared/usageLimits";
+import { findPoolForInstance, resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import {
   composerProviderSessionViews,
   providerSessionViewForPrompt,
@@ -1050,6 +1051,32 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
+  const effectiveAccountRouting =
+    draftAccountRouting !== undefined
+      ? draftAccountRouting
+      : (props.selectedThread.accountRouting ?? null);
+  const activePoolForComposer =
+    props.serverConfig && currentModelSelection
+      ? findPoolForInstance(
+          resolveEffectiveProviderPools({
+            settings: props.serverConfig.settings,
+            providers: props.serverConfig.providers,
+            projectId: props.selectedThread.projectId,
+          }),
+          currentModelSelection.instanceId,
+        )
+      : undefined;
+  const isAutoInActivePool =
+    activePoolForComposer !== undefined &&
+    activePoolForComposer.members.length >= 2 &&
+    ((effectiveAccountRouting?.mode === "auto" &&
+      effectiveAccountRouting.poolId === activePoolForComposer.poolId) ||
+      (activePoolForComposer.mode !== "manual" &&
+        !(
+          effectiveAccountRouting?.mode === "pinned" &&
+          effectiveAccountRouting.poolId === activePoolForComposer.poolId
+        )));
+
   const modelControl = (
     // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
     <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
@@ -1062,6 +1089,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         prompt={draftMessage}
         surfaceColor={composerPanel}
         iconOnly={!compactEditor.isExpanded}
+        hideInstanceBadge={isAutoInActivePool}
         onPress={openSettings}
       />
     </View>

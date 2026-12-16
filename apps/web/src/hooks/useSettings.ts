@@ -258,7 +258,7 @@ function emitLocalClientSettingsPatch(patch: ClientSettingsPatch): void {
 export function applySyncedClientSettingsPatch(
   patch: ClientSettingsPatch,
   persist: (settings: StoredClientSettings) => Promise<void> = defaultClientSettingsPersistence,
-): Promise<void> {
+): Promise<boolean> {
   return persistClientSettingsPatchInternal(patch, persist, false);
 }
 
@@ -266,14 +266,49 @@ export function persistClientSettingsPatch(
   patch: ClientSettingsPatch,
   persist: (settings: StoredClientSettings) => Promise<void> = defaultClientSettingsPersistence,
 ): Promise<void> {
-  return persistClientSettingsPatchInternal(patch, persist, true);
+  return persistClientSettingsPatchInternal(patch, persist, true).then(() => undefined);
 }
 
 function persistClientSettingsPatchInternal(
   patch: ClientSettingsPatch,
   persist: (settings: StoredClientSettings) => Promise<void>,
   notifyLocalSync: boolean,
-): Promise<void> {
+): Promise<boolean> {
+  // Remote sync patches commit to in-memory state only after durable persistence succeeds so a
+  // failed save never advances local state past storage and blocks subsequent sync retries.
+  if (!notifyLocalSync) {
+    return enqueueClientSettingsPersistence(async () => {
+      if (clientSettingsHydrationStatus !== "ready") {
+        await hydrateClientSettings();
+      }
+      const before = getClientSettingsSnapshot();
+      const next: ClientSettings = { ...before, ...patch };
+      await persist(withLegacyClientSettings(next));
+      const latest = getClientSettingsSnapshot();
+      const merged: ClientSettings = { ...latest };
+      let changed = false;
+      for (const [key, value] of Object.entries(patch) as Array<
+        [keyof ClientSettings, ClientSettings[keyof ClientSettings]]
+      >) {
+        // Preserve any concurrent user edit that landed while durable persistence was awaiting.
+        if (Equal.equals(latest[key], before[key]) && !Equal.equals(latest[key], value)) {
+          (merged as Record<string, unknown>)[key] = value;
+          changed = true;
+        }
+      }
+      if (changed) {
+        replaceClientSettingsSnapshot(merged);
+      }
+      return true;
+    }).catch((error) => {
+      console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} persist failed`, {
+        operation: "persist",
+        ...safeErrorLogAttributes(error),
+      });
+      return false;
+    });
+  }
+
   // Patches queued before hydration must publish before newer optimistic patches.
   const deferPatch =
     clientSettingsHydrationStatus !== "ready" || deferredClientSettingsPatchCount > 0;
@@ -302,14 +337,14 @@ function persistClientSettingsPatchInternal(
       replaceClientSettingsSnapshot({ ...current, ...patch });
     }
     await persist(withLegacyClientSettings(getClientSettingsSnapshot()));
-    if (notifyLocalSync) {
-      emitLocalClientSettingsPatch(patch);
-    }
+    emitLocalClientSettingsPatch(patch);
+    return true;
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} persist failed`, {
       operation: "persist",
       ...safeErrorLogAttributes(error),
     });
+    return false;
   });
 }
 

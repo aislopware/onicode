@@ -1,15 +1,3 @@
-export interface DesktopClientSyncShadowEntry {
-  readonly hlcWall: number;
-  readonly hlcCnt: number;
-  readonly valueHash: string;
-}
-
-export interface DesktopClientSyncShadow {
-  readonly version: 1;
-  readonly profileId: string | null;
-  readonly keys: Readonly<Record<string, DesktopClientSyncShadowEntry>>;
-}
-
 export interface DesktopSyncPolicyState {
   readonly enabled: boolean;
   readonly allowRelay: boolean;
@@ -42,8 +30,6 @@ export interface DesktopProfilePipeStatus {
 
 declare module "@onicode/contracts" {
   interface DesktopBridge {
-    getClientSyncShadow?: () => Promise<DesktopClientSyncShadow | null>;
-    setClientSyncShadow?: (shadow: DesktopClientSyncShadow) => Promise<void>;
     getSyncPolicy?: () => Promise<DesktopSyncPolicyState>;
     profilePipe?: {
       readonly connect: (

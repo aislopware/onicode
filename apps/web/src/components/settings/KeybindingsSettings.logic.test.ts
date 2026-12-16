@@ -1,6 +1,6 @@
 import { mSource } from "gt-react";
 import { assert, describe, expect, it } from "vite-plus/test";
-import { type ResolvedKeybindingsConfig } from "@onicode/contracts";
+import { EnvironmentId, ProfileId, type ResolvedKeybindingsConfig } from "@onicode/contracts";
 import {
   compileResolvedKeybindingsConfig,
   parseKeybindingShortcut,
@@ -16,6 +16,7 @@ import {
   keybindingConflictLabels,
   keybindingFromKeyboardEvent,
   parseWhenExpressionDraft,
+  selectKeybindingWriteTargets,
   shortcutToKeybindingInput,
   unknownWhenVariables,
   whenAstToExpression,
@@ -320,5 +321,64 @@ describe("KeybindingsSettings.logic", () => {
         when: "",
       }),
     ).toEqual(["Chat: New Local"]);
+  });
+
+  it("collapses synced profile members per platform bucket to one writable gateway and tolerates read-only peers", () => {
+    const envA = EnvironmentId.make("env-a");
+    const envB = EnvironmentId.make("env-b");
+    const envLinux = EnvironmentId.make("env-linux");
+    const envStandalone = EnvironmentId.make("env-standalone");
+    const profile = ProfileId.make("prof-1");
+
+    expect(
+      selectKeybindingWriteTargets({
+        connectedEnvironments: [
+          {
+            environmentId: envA,
+            serverConfig: { profileId: profile, environment: { platform: { os: "darwin" } } },
+          },
+          {
+            environmentId: envB,
+            serverConfig: { profileId: profile, environment: { platform: { os: "darwin" } } },
+          },
+          {
+            environmentId: envLinux,
+            serverConfig: { profileId: profile, environment: { platform: { os: "linux" } } },
+          },
+          { environmentId: envStandalone, serverConfig: { profileId: null } },
+        ],
+        primaryEnvironmentId: envB,
+        profileIdByEnvironment: new Map([
+          [envA, profile],
+          [envB, profile],
+          [envLinux, profile],
+          [envStandalone, null],
+        ]),
+        // envB is read-only; envA serves mac bucket, envLinux serves other bucket.
+        writableIds: new Set([envA, envLinux, envStandalone]),
+      }),
+    ).toEqual([envStandalone, envA, envLinux]);
+
+    // When primary is writable, it is chosen as the single gateway for its platform bucket.
+    expect(
+      selectKeybindingWriteTargets({
+        connectedEnvironments: [
+          {
+            environmentId: envA,
+            serverConfig: { profileId: profile, environment: { platform: { os: "darwin" } } },
+          },
+          {
+            environmentId: envB,
+            serverConfig: { profileId: profile, environment: { platform: { os: "darwin" } } },
+          },
+        ],
+        primaryEnvironmentId: envB,
+        profileIdByEnvironment: new Map([
+          [envA, profile],
+          [envB, profile],
+        ]),
+        writableIds: new Set([envA, envB]),
+      }),
+    ).toEqual([envB]);
   });
 });

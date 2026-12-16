@@ -1,10 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
-import { environmentIdsKey } from "@onicode/client-runtime/state/environment-atom-list";
+import {
+  environmentAtomList,
+  environmentIdsKey,
+} from "@onicode/client-runtime/state/environment-atom-list";
 import { machineOverrideMatchesServerSettingKey } from "@onicode/client-runtime/state/profileSyncHealth";
 import { AsyncResult } from "effect/reactivity";
 import { SettingsGroup } from "./SettingsGroup";
 import {
   AuthSettingsWriteScope,
+  clientPrefScopeForKey,
+  type EnvironmentId,
   isManagedSettingPath,
   SERVER_SETTINGS_SYNC,
   type ServerSettings,
@@ -14,7 +19,13 @@ import {
   usePrimaryEnvironmentId,
   usePrimaryEnvironment,
 } from "../../state/environments";
-import { profileSyncMachineOverridesListAtom } from "../../state/profileSync";
+import { clientDeviceOverridesAtom, resetClientPrefToShared } from "../../state/clientPrefsSync";
+import {
+  profileSyncEnvironment,
+  profileSyncMachineOverridesListAtom,
+} from "../../state/profileSync";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { SettingsScopeGlyph, type SettingsScopeGlyphKind } from "./SettingsScopeGlyph";
 import { textDirection } from "../../textDirection";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useManagedPolicy } from "../../state/managedPolicy";
@@ -28,12 +39,13 @@ import {
   type ReactNode,
   useContext,
   useId,
+  useState,
 } from "react";
 
 import { cn } from "../../lib/utils";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
@@ -57,6 +69,10 @@ import {
 } from "./SettingInheritance";
 
 const EMPTY_SETTING_KEYS: readonly (keyof ServerSettings)[] = [];
+const canResetToSharedListAtom = environmentAtomList(
+  "settings-layout:can-reset-to-shared",
+  (environmentId) => profileSyncEnvironment.resetToShared.permissionAtom(environmentId),
+);
 const EMPTY_MANAGED_PATHS: readonly string[] = [];
 
 declare module "@tanstack/react-router" {
@@ -347,6 +363,7 @@ export function SettingsRow({
   control,
   serverScoped = false,
   devicePreference = false,
+  clientPrefKey,
   settingKeys = EMPTY_SETTING_KEYS,
   managedPaths = EMPTY_MANAGED_PATHS,
   settingField,
@@ -365,6 +382,8 @@ export function SettingsRow({
   serverScoped?: boolean;
   /** Saved on this device, so a project cannot override it and the row is read-only there. */
   devicePreference?: boolean;
+  /** Optional `CLIENT_PREF_REGISTRY` key when this row edits a client preference. */
+  clientPrefKey?: string;
   settingKeys?: readonly (keyof ServerSettings)[];
   /** Dot paths inside a setting, such as `storageCleanup.logsAfterDays`, an administrator can lock. */
   managedPaths?: readonly string[];
@@ -480,33 +499,115 @@ export function SettingsRow({
             : { state: "default", summary: gt`Built-in default` };
   const syncEnvIds =
     context && serverScoped && settingKeys.length > 0
-      ? context.connectedEnvironments
-          .filter((env) => env.serverConfig !== null)
-          .map((env) => env.environmentId)
+      ? context.targets
+          .filter((target) => target.projectId === null)
+          .map((target) => target.environmentId)
       : [];
   const hasJoinedSyncProfile =
     context?.connectedEnvironments.some(
       (env) => env.serverConfig !== null && env.serverConfig.profileId != null,
     ) ?? false;
-  const machineOverridesResults = useAtomValue(
-    profileSyncMachineOverridesListAtom(environmentIdsKey(syncEnvIds)),
-  );
-  const hasMachineOverrideForRow =
-    settingKeys.length > 0 &&
-    machineOverridesResults.some((result) => {
-      const overrides = AsyncResult.getOrElse(result, () => null)?.overrides;
-      return (
-        overrides?.some((record) =>
-          settingKeys.some((key) => machineOverrideMatchesServerSettingKey(record, String(key))),
-        ) ?? false
-      );
-    });
-  const isMachineLocalOnlyRow =
-    hasJoinedSyncProfile &&
-    settingKeys.length > 0 &&
-    settingKeys.every(
-      (key) => Object.hasOwn(SERVER_SETTINGS_SYNC, key) && SERVER_SETTINGS_SYNC[key] === "local",
-    );
+  const syncEnvIdsKey = environmentIdsKey(syncEnvIds);
+  const machineOverridesResults = useAtomValue(profileSyncMachineOverridesListAtom(syncEnvIdsKey));
+  const resetToSharedPermissions = useAtomValue(canResetToSharedListAtom(syncEnvIdsKey));
+  const clientDeviceOverrides = useAtomValue(clientDeviceOverridesAtom);
+  const resetServerOverrideCommand = useAtomCommand(profileSyncEnvironment.resetToShared, {
+    reportFailure: false,
+  });
+  const [resettingSyncScope, setResettingSyncScope] = useState(false);
+
+  const matchedMachineOverrides: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly ns: string;
+    readonly key: string;
+    readonly permitted: boolean;
+  }> = [];
+  if (settingKeys.length > 0) {
+    for (let idx = 0; idx < syncEnvIds.length; idx += 1) {
+      const envId = syncEnvIds[idx]!;
+      const overrideResult = machineOverridesResults[idx];
+      const overrides = overrideResult
+        ? AsyncResult.getOrElse(overrideResult, () => null)?.overrides
+        : null;
+      if (!overrides) continue;
+      const permitted = resetToSharedPermissions[idx] === true;
+      for (const record of overrides) {
+        if (
+          settingKeys.some((key) => machineOverrideMatchesServerSettingKey(record, String(key)))
+        ) {
+          matchedMachineOverrides.push({
+            environmentId: envId,
+            ns: record.ns,
+            key: record.key,
+            permitted,
+          });
+        }
+      }
+    }
+  }
+  const hasMachineOverrideForRow = matchedMachineOverrides.length > 0;
+  const canResetMatchedMachineOverrides =
+    matchedMachineOverrides.length > 0 && matchedMachineOverrides.every((entry) => entry.permitted);
+  const scopeGlyphKind: SettingsScopeGlyphKind | null = (() => {
+    if (!hasJoinedSyncProfile) return null;
+    if (settingKeys.length > 0) {
+      if (hasMachineOverrideForRow) return "machine-override";
+      const rules = settingKeys
+        .filter((key) => Object.hasOwn(SERVER_SETTINGS_SYNC, key))
+        .map((key) => SERVER_SETTINGS_SYNC[key]);
+      if (rules.length === 0) return null;
+      if (rules.every((rule) => rule === "local" || rule === "legacy")) return "local";
+      if (rules.some((rule) => rule === "approval")) return "approval";
+      return "synced";
+    }
+    if (clientPrefKey !== undefined) {
+      if (clientDeviceOverrides.has(clientPrefKey)) return "device-override";
+      const prefScope = clientPrefScopeForKey(clientPrefKey);
+      if (prefScope === "shared") return "synced";
+      if (prefScope === "seed-once") return "seed-once";
+      if (prefScope === "most-private-wins") return "most-private";
+      return "local";
+    }
+    return null;
+  })();
+
+  const handleResetSyncScope =
+    scopeGlyphKind === "device-override" && clientPrefKey !== undefined
+      ? () => {
+          setResettingSyncScope(true);
+          void resetClientPrefToShared(clientPrefKey)
+            .then((ok) => {
+              if (!ok) {
+                toastManager.add({
+                  type: "error",
+                  title: gt`Could not reset preference to shared profile`,
+                });
+              }
+            })
+            .finally(() => setResettingSyncScope(false));
+        }
+      : scopeGlyphKind === "machine-override" && canResetMatchedMachineOverrides
+        ? () => {
+            setResettingSyncScope(true);
+            void Promise.all(
+              matchedMachineOverrides.map((entry) =>
+                resetServerOverrideCommand({
+                  environmentId: entry.environmentId,
+                  input: { ns: entry.ns, key: entry.key },
+                }),
+              ),
+            )
+              .then((results) => {
+                if (results.some((res) => res._tag !== "Success")) {
+                  toastManager.add({
+                    type: "error",
+                    title: gt`Could not reset machine override to shared profile`,
+                  });
+                }
+              })
+              .finally(() => setResettingSyncScope(false));
+          }
+        : undefined;
   const renderedInheritance =
     context && serverScoped && settingKeys.length > 0 ? (
       <SettingInheritance
@@ -573,10 +674,12 @@ export function SettingsRow({
             <h3 id={titleId} className="min-w-0 text-ui font-medium text-foreground">
               {title}
             </h3>
-            {isMachineLocalOnlyRow ? (
-              <Badge size="sm" variant="outline" className="shrink-0">
-                {gt`This machine only`}
-              </Badge>
+            {scopeGlyphKind !== null ? (
+              <SettingsScopeGlyph
+                kind={scopeGlyphKind}
+                resetting={resettingSyncScope}
+                {...(handleResetSyncScope ? { onResetToShared: handleResetSyncScope } : {})}
+              />
             ) : null}
             {renderedReset ? (
               <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">

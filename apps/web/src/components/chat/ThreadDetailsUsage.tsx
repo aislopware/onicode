@@ -1,9 +1,12 @@
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
+  type ProjectId,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageWindow,
+  type ServerSettings,
+  type ThreadAccountRouting,
   type UsageLimitSourceSnapshots,
 } from "@onicode/contracts";
 import {
@@ -76,6 +79,11 @@ export interface ThreadDetailsUsageInput {
   readonly providers: readonly ServerProvider[];
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
+  readonly accountRouting?: ThreadAccountRouting | null | undefined;
+  readonly settings?:
+    | Pick<ServerSettings, "providerPools" | "projectSettingsOverrides">
+    | undefined;
+  readonly projectId?: ProjectId | null | undefined;
 }
 
 export type UsageTone = "error" | "warning" | null;
@@ -96,6 +104,9 @@ export function ThreadDetailsUsage({
   model,
   providers,
   sources,
+  accountRouting,
+  settings,
+  projectId,
 }: Omit<ThreadDetailsUsageInput, "contextWindow"> & { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const m = useMessages();
@@ -103,7 +114,11 @@ export function ThreadDetailsUsage({
   const limitsRef = useRef<HTMLDivElement>(null);
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
-  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
+  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now, {
+    accountRouting,
+    settings,
+    projectId,
+  });
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
 
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);

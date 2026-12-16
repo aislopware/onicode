@@ -101,6 +101,7 @@ import {
 import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
 import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
+import { ProfileClientPrefsSyncCoordinator } from "./state/profileClientPrefsSync";
 import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage";
 import { GlobalVoiceInputControl } from "./features/voice-input/GlobalVoiceInputControl";
 import {
@@ -498,6 +499,7 @@ function AppContent() {
       <QuickActionsLanguage />
       <AndroidNotificationLanguage />
       <SubscriptionUsageCoordinator />
+      <ProfileClientPrefsSyncCoordinator />
       <GestureHandlerRootView
         className="flex-1"
         {...replayScrollPauseTouchHandlers}

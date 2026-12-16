@@ -17,7 +17,7 @@ import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@onicode/shared/usageLimits";
-import { GaugeIcon } from "~/icons";
+import { GaugeIcon, ZapIcon } from "~/icons";
 import { useState } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { OpenAI } from "../Icons";
@@ -39,6 +39,8 @@ type RecoveryProps = {
   runId: RunId;
   errorCode: string | null;
   resetAt: string | null;
+  /** Optional earliest reset timestamp across the Auto pool for display only; recovery identity stays `resetAt`. */
+  displayResetAt?: string | null;
   stoppedAt: string;
   settled: boolean;
   requestPending: boolean;
@@ -46,6 +48,7 @@ type RecoveryProps = {
   recovery: OrchestrationV2LimitRecovery | null;
   timestampFormat: TimestampFormat;
   resetPassed?: boolean;
+  shownResetPassed?: boolean;
   displayPassed?: boolean;
   switchSuggestion?: LimitRecoverySwitchSuggestion | null;
   onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
@@ -84,6 +87,43 @@ function limitRecoveryScheduleState(
   return { canSchedule, resumes, displayAt };
 }
 
+export function burnFirstSnapBackBannerItem(
+  input: {
+    readonly id: string;
+    readonly targetName: string;
+    readonly currentName: string;
+    readonly headroomPercent: number | null;
+    readonly onSwitch: () => void;
+    readonly onDismiss: () => void;
+  },
+  resolve: MessageResolver,
+): ComposerBannerStackItem {
+  const title =
+    input.headroomPercent !== null
+      ? resolve(
+          msg`${{ account: input.targetName }} recovered (${{ percent: Math.round(input.headroomPercent) }}%)`,
+        )
+      : resolve(msg`${{ account: input.targetName }} recovered`);
+  return {
+    id: `burn-first-snap-back:${input.id}`,
+    variant: "info",
+    group: "environment",
+    icon: <ZapIcon className="text-warning" />,
+    title,
+    description: resolve(msg("Switch this thread back to your Burn First account?")),
+    actions: (
+      <>
+        <Button size="xs" variant="outline" onClick={input.onSwitch}>
+          {resolve(msg`Switch to ${{ account: input.targetName }}`)}
+        </Button>
+        <Button size="xs" variant="ghost" onClick={input.onDismiss}>
+          {resolve(msg`Stay on ${{ account: input.currentName }}`)}
+        </Button>
+      </>
+    ),
+  };
+}
+
 export function useUsageLimitRecoveryBannerItem(
   props: RecoveryProps | null,
   providedResolve?: MessageResolver,
@@ -91,10 +131,15 @@ export function useUsageLimitRecoveryBannerItem(
   const currentMessages = useMessages();
   const resolve = providedResolve ?? currentMessages;
   const displayAt = props === null ? null : limitRecoveryScheduleState(props).displayAt;
+  const shownResetAt = props === null ? null : (props.displayResetAt ?? props.resetAt);
   const resetPassed = useDeadlinePassed(props === null ? null : parseEpochMs(props.resetAt));
+  const shownResetPassed = useDeadlinePassed(parseEpochMs(shownResetAt));
   const displayPassed = useDeadlinePassed(parseEpochMs(displayAt));
   if (props === null) return null;
-  return usageLimitRecoveryBannerItem({ ...props, resetPassed, displayPassed }, resolve);
+  return usageLimitRecoveryBannerItem(
+    { ...props, resetPassed, shownResetPassed, displayPassed },
+    resolve,
+  );
 }
 
 function usageLimitRecoveryBannerItem(
@@ -103,9 +148,11 @@ function usageLimitRecoveryBannerItem(
 ): ComposerBannerStackItem {
   const { runId, errorCode, resetAt, timestampFormat } = props;
   const { canSchedule, resumes, displayAt } = limitRecoveryScheduleState(props);
-  const resetAtMs = parseEpochMs(resetAt);
+  const shownResetAt = props.displayResetAt ?? resetAt;
+  const shownResetAtMs = parseEpochMs(shownResetAt);
   const displayAtMs = parseEpochMs(displayAt);
-  const resetPassed = props.resetPassed ?? (resetAtMs !== null && resetAtMs <= Date.now());
+  const shownResetPassed =
+    props.shownResetPassed ?? (shownResetAtMs !== null && shownResetAtMs <= Date.now());
   const displayPassed = props.displayPassed ?? (displayAtMs !== null && displayAtMs <= Date.now());
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
@@ -120,7 +167,7 @@ function usageLimitRecoveryBannerItem(
       />
     ) : null;
   const resumesUpcoming = resumes && !displayPassed;
-  const shownAt = resumesUpcoming ? displayAt : resetAt;
+  const shownAt = resumesUpcoming ? displayAt : shownResetAt;
   const formattedTime = shownAt
     ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
     : null;
@@ -130,7 +177,7 @@ function usageLimitRecoveryBannerItem(
       : formattedTime !== null
         ? resumesUpcoming
           ? resolve(msg`Resumes ${{ time: formattedTime }}`)
-          : resetPassed
+          : shownResetPassed
             ? resolve(msg`Reset ${{ time: formattedTime }}`)
             : resolve(msg`Resets ${{ time: formattedTime }}`)
         : resolve(msg("Reset time unavailable; retry manually"));

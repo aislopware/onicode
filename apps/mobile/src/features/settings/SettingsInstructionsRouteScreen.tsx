@@ -19,6 +19,7 @@ import {
   type EnvironmentId,
   type IsoDateTime,
   type ProfileId,
+  type ProfileSyncMachineInstructionEntry,
   type ProjectId,
   type SyncedInstructionsEntry,
   type SyncedInstructionsScope,
@@ -27,9 +28,10 @@ import * as Schema from "effect/Schema";
 import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useMemo, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -251,6 +253,26 @@ function InstructionsTierGroup(props: {
   );
   const writeSharedCmd = useAtomCommand(instructionsEnvironment.writeShared);
   const writeLocalCmd = useAtomCommand(instructionsEnvironment.write);
+  const listMachineInstructionsCmd = useAtomCommand(
+    profileSyncEnvironment.listMachineInstructions,
+    { reportFailure: false },
+  );
+  const [machineContextOpen, setMachineContextOpen] = useState(false);
+  const [machineEntriesState, setMachineEntriesState] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly entries: ReadonlyArray<ProfileSyncMachineInstructionEntry> | null;
+    readonly error: string | null;
+  } | null>(null);
+  const [loadingMachineEntries, setLoadingMachineEntries] = useState(false);
+  const [promotingMemberId, setPromotingMemberId] = useState<string | null>(null);
+  const machineEntries =
+    machineEntriesState !== null && machineEntriesState.environmentId === environmentId
+      ? machineEntriesState.entries
+      : null;
+  const machineEntriesError =
+    machineEntriesState !== null && machineEntriesState.environmentId === environmentId
+      ? machineEntriesState.error
+      : null;
   const query = useEnvironmentQuery(
     canWriteLocal || canWriteShared
       ? instructionsEnvironment.read({
@@ -420,6 +442,126 @@ function InstructionsTierGroup(props: {
     return true;
   };
 
+  const loadMachineEntries = () => {
+    if (loadingMachineEntries) return;
+    const requestedEnvId = environmentId;
+    setLoadingMachineEntries(true);
+    void listMachineInstructionsCmd({ environmentId: requestedEnvId, input: {} }).then((res) => {
+      setLoadingMachineEntries(false);
+      if (res._tag === "Success") {
+        setMachineEntriesState({
+          environmentId: requestedEnvId,
+          entries: res.value.entries,
+          error: null,
+        });
+      } else {
+        setMachineEntriesState({
+          environmentId: requestedEnvId,
+          entries: null,
+          error: gt`Could not load other machines' local instructions.`,
+        });
+      }
+    });
+  };
+
+  const handleToggleMachineContext = () => {
+    const nextOpen = !machineContextOpen;
+    setMachineContextOpen(nextOpen);
+    if (nextOpen && machineEntries === null && !loadingMachineEntries) {
+      loadMachineEntries();
+    }
+  };
+
+  const splitInstructionBlocks = (text: string): ReadonlyArray<string> => {
+    const blocks: Array<string> = [];
+    let current: Array<string> = [];
+    let openFence: { readonly char: "`" | "~"; readonly length: number } | null = null;
+    const flush = () => {
+      const joined = current
+        .map((line) => line.trimEnd())
+        .join("\n")
+        .trim();
+      if (joined.length > 0) blocks.push(joined);
+      current = [];
+    };
+    for (const line of text.split(/\r?\n/)) {
+      const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+      if (openFence !== null) {
+        current.push(line);
+        if (
+          fenceMatch !== null &&
+          fenceMatch[1]![0] === openFence.char &&
+          fenceMatch[1]!.length >= openFence.length &&
+          line.trim().slice(fenceMatch[1]!.length).trim().length === 0
+        ) {
+          openFence = null;
+        }
+        continue;
+      }
+      if (fenceMatch !== null) {
+        openFence = { char: fenceMatch[1]![0] as "`" | "~", length: fenceMatch[1]!.length };
+        current.push(line);
+        continue;
+      }
+      if (line.trim().length === 0) {
+        flush();
+        continue;
+      }
+      current.push(line);
+    }
+    flush();
+    return blocks;
+  };
+
+  const diffPeerBlocks = (peerText: string, baseSharedText: string) => {
+    const existing = new Set(splitInstructionBlocks(baseSharedText));
+    const addedBlocks: Array<string> = [];
+    for (const block of splitInstructionBlocks(peerText)) {
+      if (existing.has(block)) continue;
+      existing.add(block);
+      addedBlocks.push(block);
+    }
+    const base = baseSharedText.trimEnd();
+    const addition = addedBlocks.join("\n\n");
+    const mergedText =
+      addition.length === 0
+        ? baseSharedText
+        : base.length === 0
+          ? `${addition}\n`
+          : `${base}\n\n${addition}\n`;
+    return { addedBlocks, mergedText };
+  };
+
+  const currentSharedDraft = props.drafts[sharedKey];
+  const currentSharedText = currentSharedDraft?.text ?? shownSharedEntry?.text ?? "";
+
+  const handlePromotePeerLines = async (entry: ProfileSyncMachineInstructionEntry) => {
+    if (shownSharedEntry === undefined || promotingMemberId !== null) return;
+    const { addedBlocks, mergedText } = diffPeerBlocks(entry.text, currentSharedText);
+    if (addedBlocks.length === 0) return;
+    // If the user has unsaved edits in the shared draft, merge into the draft instead of discarding it.
+    if (currentSharedDraft !== undefined && currentSharedDraft.text !== shownSharedEntry.text) {
+      props.onDraft(sharedKey, { ...currentSharedDraft, text: mergedText });
+      return;
+    }
+    setPromotingMemberId(entry.memberId);
+    const res = await writeSharedCmd({
+      environmentId,
+      input: {
+        scope: { type: "shared" },
+        text: mergedText,
+        expectedUpdatedAt: shownSharedEntry.updatedAt,
+      },
+    });
+    setPromotingMemberId(null);
+    if (res._tag === "Success") {
+      setSharedWritten({ entry: res.value.entry, over: shownSharedEntry });
+      query.refresh();
+    } else if (!isAtomCommandInterrupted(res)) {
+      Dialog.alert(gt`Could not save shared instructions`, gt`Try again after reloading.`);
+    }
+  };
+
   return (
     <View className="gap-5">
       {isProjectView ? (
@@ -502,6 +644,99 @@ function InstructionsTierGroup(props: {
               onClose={() => setShareSnapshot(null)}
               onApply={handleApplyShareSplit}
             />
+          ) : null}
+          {isJoinedToProfile ? (
+            <SettingsSection title={gt`Other machines' local instructions`}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={handleToggleMachineContext}
+                className="flex-row items-center justify-between px-4 py-3 active:opacity-70"
+              >
+                <Text className="font-oni-medium text-sm text-foreground">
+                  {machineContextOpen ? gt`Hide machine context` : gt`Show machine context`}
+                </Text>
+                <Text className="text-xs text-foreground-muted">
+                  <T>Read-only</T>
+                </Text>
+              </Pressable>
+              {machineContextOpen ? (
+                loadingMachineEntries ? (
+                  <Text className="border-t border-border-subtle px-4 py-3 text-sm text-foreground-muted">
+                    <T>Loading machine instructions…</T>
+                  </Text>
+                ) : machineEntriesError !== null ? (
+                  <View className="gap-2 border-t border-border-subtle px-4 py-3">
+                    <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
+                      {machineEntriesError}
+                    </Text>
+                    <Button
+                      label={gt`Try again`}
+                      tone="secondary"
+                      size="compact"
+                      onPress={loadMachineEntries}
+                    />
+                  </View>
+                ) : machineEntries === null ? (
+                  <View className="gap-2 border-t border-border-subtle px-4 py-3">
+                    <Button
+                      label={gt`Load`}
+                      tone="secondary"
+                      size="compact"
+                      onPress={loadMachineEntries}
+                    />
+                  </View>
+                ) : machineEntries.filter((e) => !e.isSelf).length === 0 ? (
+                  <Text className="border-t border-border-subtle px-4 py-3 text-sm text-foreground-muted">
+                    <T>No other machines have published local instructions yet.</T>
+                  </Text>
+                ) : (
+                  machineEntries
+                    .filter((e) => !e.isSelf)
+                    .map((entry) => {
+                      const peerDiff =
+                        shownSharedEntry !== undefined
+                          ? diffPeerBlocks(entry.text, currentSharedText)
+                          : { addedBlocks: [], mergedText: currentSharedText };
+                      return (
+                        <View
+                          key={entry.memberId}
+                          className="gap-2 border-t border-border-subtle px-4 py-3"
+                        >
+                          <View className="flex-row items-center justify-between gap-2">
+                            <Text className="font-oni-medium text-sm text-foreground">
+                              {entry.label}
+                            </Text>
+                            <Text className="text-xs text-foreground-muted">
+                              <RelativeTime timestamp={entry.updatedAt} />
+                            </Text>
+                          </View>
+                          {entry.text.trim().length > 0 ? (
+                            <Text className="text-xs text-foreground-muted">{entry.text}</Text>
+                          ) : (
+                            <Text className="text-xs text-foreground-muted">
+                              <T>No local instructions on this machine.</T>
+                            </Text>
+                          )}
+                          {canWriteShared &&
+                          shownSharedEntry !== undefined &&
+                          peerDiff.addedBlocks.length > 0 ? (
+                            <View className="pt-1">
+                              <Button
+                                label={gt`Promote to All my machines`}
+                                tone="secondary"
+                                size="compact"
+                                disabled={promotingMemberId !== null}
+                                loading={promotingMemberId === entry.memberId}
+                                onPress={() => void handlePromotePeerLines(entry)}
+                              />
+                            </View>
+                          ) : null}
+                        </View>
+                      );
+                    })
+                )
+              ) : null}
+            </SettingsSection>
           ) : null}
         </>
       )}

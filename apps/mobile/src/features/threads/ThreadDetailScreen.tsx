@@ -25,7 +25,12 @@ import {
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
-import { resolveLimitRecoveryPoolSuggestion } from "@onicode/shared/providerPools";
+import {
+  earliestPoolResetAt,
+  findPoolForInstance,
+  resolveEffectiveProviderPools,
+  resolveLimitRecoveryPoolSuggestion,
+} from "@onicode/shared/providerPools";
 import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
 import { MessageId as MessageIdSchema } from "@onicode/contracts";
 import { uuidv4 } from "../../lib/uuid";
@@ -2313,11 +2318,46 @@ function ThreadLimitRecoveryCard({
           nowMs,
         })
       : null;
+  const activePool =
+    serverConfig !== null && thread.accountRouting?.mode === "auto"
+      ? (resolveEffectiveProviderPools({
+          settings: serverConfig.settings,
+          providers: serverConfig.providers,
+          projectId: thread.projectId,
+        }).find((pool) => pool.poolId === thread.accountRouting?.poolId) ??
+        findPoolForInstance(
+          resolveEffectiveProviderPools({
+            settings: serverConfig.settings,
+            providers: serverConfig.providers,
+            projectId: thread.projectId,
+          }),
+          thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
+        ))
+      : undefined;
+  const earliestPoolReset =
+    activePool !== undefined && activePool.autoFailover
+      ? (earliestPoolResetAt({
+          pool: activePool,
+          model: thread.modelSelection.model,
+          nowMs,
+        })?.resetsAt ?? null)
+      : null;
+  const displayResetAt = (() => {
+    const runtimeReset = thread.runtime?.usageLimitResetAt ?? null;
+    if (runtimeReset === null) return earliestPoolReset;
+    if (earliestPoolReset === null) return runtimeReset;
+    const runtimeMs = Date.parse(runtimeReset);
+    const poolMs = Date.parse(earliestPoolReset);
+    if (!Number.isFinite(runtimeMs)) return earliestPoolReset;
+    if (!Number.isFinite(poolMs)) return runtimeReset;
+    return poolMs < runtimeMs ? earliestPoolReset : runtimeReset;
+  })();
   return (
     <UsageLimitRecoveryCard
       thread={thread}
       environmentId={environmentId}
       requestPending={requestPending}
+      displayResetAt={displayResetAt}
       switchSuggestion={
         suggestion !== null && runId !== undefined
           ? {

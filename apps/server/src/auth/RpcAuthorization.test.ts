@@ -976,8 +976,6 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
       WS_METHODS.profileSyncOfferRoute,
       WS_METHODS.profileSyncReadClientPrefs,
       WS_METHODS.profileSyncWriteClientPrefs,
-      WS_METHODS.profileSyncReadClientPrefsV2,
-      WS_METHODS.profileSyncWriteClientPrefsV2,
       WS_METHODS.profileSyncSubscribeClientPrefs,
       WS_METHODS.profileSyncSetMachineOverride,
       WS_METHODS.profileSyncResetToShared,

@@ -7,6 +7,8 @@ import { isAtomCommandInterrupted } from "@onicode/client-runtime/state/runtime"
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { findPoolForInstance, resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
+import { resolvePoolStickyModelOptions } from "./modelPickerPools";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import {
   type EnvironmentId,
@@ -237,8 +239,19 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
     }
-    const rememberedOptions =
-      useComposerDraftStore.getState().stickyOptionsByModelByProvider[instanceId]?.[resolvedModel];
+    const effectivePools = resolveEffectiveProviderPools({
+      settings,
+      providers: providerStatuses,
+      projectId: activeThread.projectId,
+    });
+    const targetPool = findPoolForInstance(effectivePools, instanceId);
+    const rememberedOptions = resolvePoolStickyModelOptions({
+      stickyOptionsByModelByProvider:
+        useComposerDraftStore.getState().stickyOptionsByModelByProvider,
+      instanceId,
+      model: resolvedModel,
+      poolMemberInstanceIds: targetPool?.members.map((member) => member.instanceId),
+    });
     const threadSelection = activeThread.modelSelection;
     // This pick replaces the stored options, so the thread's own model carries them over.
     const pickOptions =

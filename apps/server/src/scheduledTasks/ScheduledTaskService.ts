@@ -7,6 +7,7 @@ import {
   ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskId,
+  ThreadAccountRouting,
   ThreadId,
   ScheduledTaskWebhookDeliveryId,
   type ScheduledTaskDeleteInput,
@@ -215,6 +216,9 @@ const decodeWorkspaceStrategyJson = Schema.decodeUnknownEffect(
 const decodeModelSelectionJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.modelSelection),
 );
+const decodeAccountRoutingJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(ThreadAccountRouting),
+);
 const HeadersJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const MissingFieldsJson = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeHeadersJson = Schema.decodeUnknownOption(HeadersJson);
@@ -247,6 +251,7 @@ interface ScheduledTaskRow {
   readonly send_mode: string;
   readonly workspace_strategy_json: string;
   readonly model_selection_json: string;
+  readonly account_routing_json: string | null;
   readonly runtime_mode: string;
   readonly interaction_mode: string;
   readonly created_by: string;
@@ -414,6 +419,8 @@ export class ScheduledTaskService extends Context.Service<
         readonly keepWorkspace?: boolean;
         /** The input's model is one the caller read earlier: keep the stored one. */
         readonly keepModelSelection?: boolean;
+        /** The input's account routing is one the caller read earlier: keep the stored one. */
+        readonly keepAccountRouting?: boolean;
         /**
          * Refuse the save unless the task still has the project and modes the caller checked,
          * and the given fields it left alone.
@@ -531,6 +538,7 @@ const CHECKED_FIELDS = [
   "threadMode",
   "workspaceStrategy",
   "modelSelection",
+  "accountRouting",
   "runtimeMode",
   "interactionMode",
   "gateScript",
@@ -544,6 +552,7 @@ function matchesExpectation(task: ScheduledTask, expected: ScheduledTaskExpectat
   const stored: ScheduledTaskExpectation = {
     ...task,
     threadMode: scheduledTaskThreadMode(task),
+    accountRouting: task.accountRouting ?? null,
     gateScript: task.gateScript ?? null,
   };
   return CHECKED_FIELDS.every(
@@ -655,6 +664,10 @@ const decodeRow = Effect.fnUntraced(
     const webhook = schedule.type === "webhook" ? webhookEndpoint(row, origin) : undefined;
     const workspaceStrategy = yield* decodeWorkspaceStrategyJson(row.workspace_strategy_json);
     const modelSelection = yield* decodeModelSelectionJson(row.model_selection_json);
+    const accountRouting =
+      row.account_routing_json === null
+        ? undefined
+        : yield* decodeAccountRoutingJson(row.account_routing_json);
     return yield* decodeTask({
       id: row.task_id,
       title: row.title,
@@ -667,6 +680,7 @@ const decodeRow = Effect.fnUntraced(
       sendMode: row.send_mode,
       workspaceStrategy,
       modelSelection,
+      ...(accountRouting === undefined ? {} : { accountRouting }),
       runtimeMode: row.runtime_mode,
       interactionMode: row.interaction_mode,
       createdBy: row.created_by,
@@ -842,6 +856,7 @@ export const layer = Layer.effect(
         send_mode,
         workspace_strategy_json,
         model_selection_json,
+        account_routing_json,
         runtime_mode,
         interaction_mode,
         created_by,
@@ -888,6 +903,7 @@ export const layer = Layer.effect(
         send_mode,
         workspace_strategy_json,
         model_selection_json,
+        account_routing_json,
         runtime_mode,
         interaction_mode,
         created_by,
@@ -979,6 +995,7 @@ export const layer = Layer.effect(
         readonly keepsThread: boolean;
         readonly keepsWorkspace: boolean;
         readonly keepsModelSelection: boolean;
+        readonly keepsAccountRouting: boolean;
         readonly expectedThreadId: ThreadId | null | undefined;
         readonly expected: ScheduledTaskExpectation | undefined;
         /** The row `expected` was compared with. Its JSON text must be unchanged at commit. */
@@ -1003,6 +1020,7 @@ export const layer = Layer.effect(
           send_mode,
           workspace_strategy_json,
           model_selection_json,
+          account_routing_json,
           runtime_mode,
           interaction_mode,
           created_by,
@@ -1030,6 +1048,7 @@ export const layer = Layer.effect(
           ${task.sendMode},
           ${JSON.stringify(task.workspaceStrategy)},
           ${JSON.stringify(task.modelSelection)},
+          ${task.accountRouting == null ? null : JSON.stringify(task.accountRouting)},
           ${task.runtimeMode},
           ${task.interactionMode},
           ${task.createdBy},
@@ -1081,6 +1100,12 @@ export const layer = Layer.effect(
               AND excluded.project_id = scheduled_tasks.project_id
             THEN scheduled_tasks.model_selection_json
             ELSE excluded.model_selection_json
+          END,
+          account_routing_json = CASE
+            WHEN ${destination.keepsAccountRouting ? 1 : 0} = 1
+              AND excluded.project_id = scheduled_tasks.project_id
+            THEN scheduled_tasks.account_routing_json
+            ELSE excluded.account_routing_json
           END,
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
@@ -1136,6 +1161,8 @@ export const layer = Layer.effect(
                 OR scheduled_tasks.workspace_strategy_json = ${destination.readRow?.workspace_strategy_json ?? null})
               AND (${destination.expected?.modelSelection === undefined ? 1 : 0} = 1
                 OR scheduled_tasks.model_selection_json = ${destination.readRow?.model_selection_json ?? null})
+              AND (${destination.expected?.accountRouting === undefined ? 1 : 0} = 1
+                OR scheduled_tasks.account_routing_json IS ${destination.readRow?.account_routing_json ?? null})
               AND (${destination.expected?.gateScript === undefined ? 1 : 0} = 1
                 OR scheduled_tasks.gate_script IS ${destination.expected?.gateScript ?? null})
             )
@@ -1890,6 +1917,9 @@ export const layer = Layer.effect(
                     title: active.title,
                     titleRenamed: true,
                     modelSelection: active.modelSelection,
+                    ...(active.accountRouting == null
+                      ? {}
+                      : { accountRouting: active.accountRouting }),
                     runtimeMode: active.runtimeMode,
                     interactionMode: active.interactionMode,
                     workspaceStrategy,
@@ -2406,9 +2436,20 @@ export const layer = Layer.effect(
       const existingTask = stored?.task ?? null;
       const sameProject = existingTask?.projectId === input.projectId ? existingTask : null;
       const keepsModelSelection = options?.keepModelSelection === true && sameProject !== null;
+      const keepsAccountRouting =
+        (options?.keepAccountRouting ?? options?.keepModelSelection) === true &&
+        sameProject !== null;
       const modelSelection = keepsModelSelection
         ? sameProject.modelSelection
         : input.modelSelection;
+      const accountRouting = keepsAccountRouting
+        ? sameProject.accountRouting
+        : input.accountRouting !== undefined
+          ? input.accountRouting
+          : sameProject !== null &&
+              sameProject.modelSelection.instanceId === modelSelection.instanceId
+            ? sameProject.accountRouting
+            : null;
       const requestedWorkspace =
         options?.keepWorkspace === true && sameProject !== null
           ? sameProject.workspaceStrategy
@@ -2574,6 +2615,7 @@ export const layer = Layer.effect(
         sendMode: input.sendMode ?? existingTask?.sendMode ?? "queue",
         workspaceStrategy,
         modelSelection,
+        ...(accountRouting == null ? {} : { accountRouting }),
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
         createdBy: input.createdBy ?? existingTask?.createdBy ?? "user",
@@ -2609,6 +2651,7 @@ export const layer = Layer.effect(
             existingTask !== null &&
             NodeUtil.isDeepStrictEqual(workspaceStrategy, existingTask.workspaceStrategy),
           keepsModelSelection,
+          keepsAccountRouting,
           expectedThreadId,
           expected,
           readRow: stored?.row ?? null,

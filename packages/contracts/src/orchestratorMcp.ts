@@ -54,6 +54,13 @@ import {
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import {
+  ProviderPoolId,
+  ProviderPoolMemberHealthState,
+  ProviderPoolMemberTier,
+  ProviderPoolSnapBackMode,
+  ThreadAccountRouting,
+} from "./providerPool.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
 const OrchestratorMcpTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
@@ -130,9 +137,17 @@ export const OrchestratorMcpTarget = Schema.Struct({
       }),
     ),
   ),
+  poolId: Schema.optional(
+    ProviderPoolId.pipe(
+      Schema.annotateEncoded({
+        description:
+          "Provider pool id from `orchestrator_capabilities` `pools`. Routes automatically without pinning one account.",
+      }),
+    ),
+  ),
   driverKind: Schema.optional(
     ProviderDriverKind.pipe(
-      Schema.annotateEncoded({ description: "Prefer `providerInstanceId`." }),
+      Schema.annotateEncoded({ description: "Prefer `poolId` or `providerInstanceId`." }),
     ),
   ),
   model: Schema.optional(TrimmedNonEmptyString),
@@ -943,6 +958,29 @@ export const OrchestratorMcpEnvironmentLinksResult = Schema.Struct({
 export type OrchestratorMcpEnvironmentLinksResult =
   typeof OrchestratorMcpEnvironmentLinksResult.Type;
 
+export const OrchestratorMcpPoolMemberCapability = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  displayName: Schema.NullOr(Schema.String),
+  tier: ProviderPoolMemberTier,
+  headroomPercent: Schema.NullOr(Schema.Number),
+  healthState: ProviderPoolMemberHealthState,
+  resetsAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+});
+export type OrchestratorMcpPoolMemberCapability = typeof OrchestratorMcpPoolMemberCapability.Type;
+
+export const OrchestratorMcpPoolCapability = Schema.Struct({
+  poolId: ProviderPoolId,
+  driverKind: ProviderDriverKind,
+  label: Schema.String,
+  autoFailover: Schema.Boolean,
+  snapBackMode: ProviderPoolSnapBackMode,
+  memberCount: NonNegativeInt,
+  burnFirstCount: NonNegativeInt,
+  healthyCount: NonNegativeInt,
+  members: Schema.Array(OrchestratorMcpPoolMemberCapability),
+});
+export type OrchestratorMcpPoolCapability = typeof OrchestratorMcpPoolCapability.Type;
+
 export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   inheritedProviderInstanceId: Schema.NullOr(ProviderInstanceId),
@@ -951,6 +989,7 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   providers: Schema.Array(OrchestratorMcpProviderCapability),
+  pools: Schema.optional(Schema.Array(OrchestratorMcpPoolCapability)),
   features: Schema.Struct({
     appOwnedSubagents: Schema.Boolean,
     asyncPolling: Schema.Boolean,
@@ -985,6 +1024,12 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   sendMode: Schema.optional(
     Schema.Literals(["queue", "auto"]).annotate({
       description: "Use `auto` when the bound thread's agent waits in one long turn.",
+    }),
+  ),
+  accountRouting: Schema.optional(
+    Schema.NullOr(ThreadAccountRouting).annotate({
+      description:
+        "Account pool routing for unbound tasks that launch new threads (set `bindToCurrentThread: false`; rejected for bound tasks).",
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
@@ -1060,6 +1105,12 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   bindToCurrentThread: Schema.optional(Schema.Boolean),
   freshSession: Schema.optional(Schema.Boolean),
   sendMode: OrchestratorMcpScheduleTaskInput.fields.sendMode,
+  accountRouting: Schema.optional(
+    Schema.NullOr(ThreadAccountRouting).annotate({
+      description:
+        "Account pool routing for unbound tasks that launch new threads (set `bindToCurrentThread: false`; rejected for bound tasks).",
+    }),
+  ),
 });
 export type OrchestratorMcpUpdateScheduledTaskInput =
   typeof OrchestratorMcpUpdateScheduledTaskInput.Type;

@@ -441,9 +441,17 @@
       "types": "./src/state/profileSyncHealth.ts",
       "default": "./src/state/profileSyncHealth.ts"
     },
+    "./state/profileClientPrefs": {
+      "types": "./src/state/profileClientPrefs.ts",
+      "default": "./src/state/profileClientPrefs.ts"
+    },
     "./state/provider-instance-display": {
       "types": "./src/state/providerInstanceDisplay.ts",
       "default": "./src/state/providerInstanceDisplay.ts"
+    },
+    "./state/provider-pool-ui": {
+      "types": "./src/state/providerPoolUi.ts",
+      "default": "./src/state/providerPoolUi.ts"
     },
     "./state/issues": {
       "types": "./src/state/issues.ts",

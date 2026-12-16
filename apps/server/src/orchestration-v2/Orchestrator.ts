@@ -6121,10 +6121,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const skillOverridesChanged =
       toolOverridesChanged &&
       !threadSkillOverridesEqual(command.toolOverrides, thread.toolOverrides);
+    const isRoutingOnlyModelSelectionCommand =
+      command.type === "thread.model-selection.set" && command.keepModelSelection === true;
     const needsProviderState =
       skillOverridesChanged ||
       command.type === "thread.runtime-mode.set" ||
-      command.type === "thread.model-selection.set" ||
+      (command.type === "thread.model-selection.set" && !isRoutingOnlyModelSelectionCommand) ||
       command.type === "provider.switch" ||
       command.type === "thread.archive" ||
       command.type === "thread.settle" ||
@@ -6133,14 +6135,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ? yield* projectionStore
           .getThreadProviderContext(
             command.threadId,
-            command.type === "thread.model-selection.set" || command.type === "provider.switch"
+            (command.type === "thread.model-selection.set" &&
+              !isRoutingOnlyModelSelectionCommand) ||
+              command.type === "provider.switch"
               ? command.modelSelection.instanceId
               : undefined,
           )
           .pipe(mapDispatchError(command))
       : null;
     let providerSwitchPlan = null;
-    if (command.type === "thread.model-selection.set" || command.type === "provider.switch") {
+    if (
+      (command.type === "thread.model-selection.set" && !isRoutingOnlyModelSelectionCommand) ||
+      command.type === "provider.switch"
+    ) {
       yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
@@ -7087,9 +7094,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return { ...thread, interactionMode: command.interactionMode, updatedAt: now };
         case "thread.model-selection.set":
         case "provider.switch": {
+          if (isRoutingOnlyModelSelectionCommand) {
+            return {
+              ...thread,
+              ...(command.accountRouting === undefined
+                ? {}
+                : { accountRouting: command.accountRouting }),
+              updatedAt: now,
+            };
+          }
           const nextAccountRouting = resolveNextAccountRouting(
             thread.accountRouting,
-            command.type === "thread.model-selection.set" ? command.accountRouting : undefined,
+            command.accountRouting,
             thread.providerInstanceId,
             command.modelSelection.instanceId,
           );
@@ -7194,7 +7210,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.interaction-mode.set":
           return "thread.interaction-mode-updated" as const;
         case "thread.model-selection.set":
-          return thread.providerInstanceId === command.modelSelection.instanceId
+          return isRoutingOnlyModelSelectionCommand ||
+            thread.providerInstanceId === command.modelSelection.instanceId
             ? ("thread.model-selection-updated" as const)
             : ("thread.provider-switched" as const);
         case "provider.switch":
