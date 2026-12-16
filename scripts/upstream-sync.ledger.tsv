@@ -10045,3 +10045,4 @@ e55d33109e	take	test(web): inline confirm tests no longer disarm during a slow c
 562c3e8ce3	take	Ported MiddleTruncate copy without line break preserving graphemeFloor
 54595428c8	take	Ported .apng image preview keeping all existing image test extensions
 5be1af763f	take	preserve trackNativeContextMenu for non-darwin desktopBridge and stub getClientPlatform in localApi.test.ts
+a3c54203db	take	fix(shared): preview TeX, BibTeX, reStructuredText, AsciiDoc and Org files as text (#56921)
