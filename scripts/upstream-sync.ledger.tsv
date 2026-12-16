@@ -10311,3 +10311,4 @@ feb8f0253c	skip	Onicode EffortFrame/EffortSection in ComposerModelEffort.tsx doe
 014ece3066	take	resolved import conflict in TimelineUserMessageRow.tsx
 dcc42cce7a	take	adapted: kept Onicode's ReDoS-safe TAG_ATTRIBUTES and added linear HTML_COMMENT_UNIT prefix
 061c2f5bc0	take	adapted: updated docked side header in ProviderModelPicker.tsx to h-3.5 for inline badge placement, kept border-border in V2LifecycleRow.tsx and h-3.5 in ModelListRow.tsx
+d0f809d4fd	take	fix(shared): preview Fortran 95+, D, Pascal, Ada and COBOL files as text (#57287)
