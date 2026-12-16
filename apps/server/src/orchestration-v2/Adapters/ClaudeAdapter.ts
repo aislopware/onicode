@@ -1887,7 +1887,9 @@ export const makeClaudeQueryRunner = (
         stderrTail = (stderrTail + text).slice(-CLAUDE_STDERR_TAIL_LENGTH);
       };
       let descendants: ReturnType<typeof trackDescendants> | undefined;
-      const windowsNodeExecutable = yield* resolveWindowsClaudeNodeExecutable(queryOptions.env);
+      const windowsNodeExecutable = yield* resolveWindowsClaudeNodeExecutable(
+        queryOptions.env,
+      ).pipe(Effect.provideService(HostProcess.Platform, platform));
       const spawnProcess =
         options.spawnClaudeCodeProcess ??
         ((spawnOptions: ClaudeSpawnOptions): ClaudeSpawnedProcess => {

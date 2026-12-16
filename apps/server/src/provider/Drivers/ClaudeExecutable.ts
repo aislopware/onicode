@@ -26,8 +26,17 @@ export function normalizeWindowsClaudeSpawn(
   nodeExecutable?: string,
 ): { readonly command: string; readonly args: ReadonlyArray<string> } {
   const runtime = nodeExecutable ?? "node";
-  if (WINDOWS_NODE_SCRIPT_EXTENSIONS.has(NodePath.win32.extname(command).toLowerCase())) {
-    return { command: runtime, args: [command, ...args] };
+  const extension = NodePath.win32.extname(command);
+  const lowerExtension = extension.toLowerCase();
+  if (WINDOWS_NODE_SCRIPT_EXTENSIONS.has(lowerExtension)) {
+    // Node's ESM format loader matches `.js`/`.mjs`/`.cjs` case-sensitively and throws
+    // ERR_UNKNOWN_FILE_EXTENSION on uppercase `.MJS`/`.JS`/`.CJS`. Lowercasing only the
+    // extension opens the same file on Windows while letting Node detect the module format.
+    const normalizedScript =
+      extension === lowerExtension
+        ? command
+        : `${command.slice(0, -extension.length)}${lowerExtension}`;
+    return { command: runtime, args: [normalizedScript, ...args] };
   }
   if (
     nodeExecutable !== undefined &&
@@ -63,7 +72,7 @@ export const resolveWindowsClaudeNodeExecutable = Effect.fn("resolveWindowsClaud
     if (
       resolvedFromPath !== undefined &&
       NodePath.win32.isAbsolute(resolvedFromPath) &&
-      NodePath.win32.extname(resolvedFromPath).toLowerCase() === ".exe" &&
+      NodePath.win32.basename(resolvedFromPath).toLowerCase() === "node.exe" &&
       (!isElectronOrPackaged || resolvedFromPath.toLowerCase() !== executablePathLower)
     ) {
       return resolvedFromPath;

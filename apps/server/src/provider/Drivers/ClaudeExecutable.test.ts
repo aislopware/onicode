@@ -355,22 +355,37 @@ describe("normalizeWindowsClaudeSpawn", () => {
   const WINDOWS_NODE_EXE = "C:\\Program Files\\nodejs\\node.exe";
 
   it.each([
-    "C:\\npm\\node_modules\\pkg\\bin\\wrapper.cjs",
-    "C:\\npm\\node_modules\\pkg\\bin\\WRAPPER.JS",
-    "C:\\npm\\node_modules\\pkg\\bin\\WRAPPER.MJS",
-    "C:\\npm\\node_modules\\pkg\\bin\\WRAPPER.CJS",
-  ])("wraps %s with the resolved node runtime when available", (scriptPath) => {
-    expect(
-      normalizeWindowsClaudeSpawn(scriptPath, ["--output-format", "stream-json"], WINDOWS_NODE_EXE),
-    ).toEqual({
-      command: WINDOWS_NODE_EXE,
-      args: [scriptPath, "--output-format", "stream-json"],
-    });
-    expect(normalizeWindowsClaudeSpawn(scriptPath, ["--output-format", "stream-json"])).toEqual({
-      command: "node",
-      args: [scriptPath, "--output-format", "stream-json"],
-    });
-  });
+    {
+      input: "C:\\npm\\node_modules\\pkg\\bin\\wrapper.cjs",
+      expected: "C:\\npm\\node_modules\\pkg\\bin\\wrapper.cjs",
+    },
+    {
+      input: "C:\\npm\\node_modules\\pkg\\bin\\WRAPPER.JS",
+      expected: "C:\\npm\\node_modules\\pkg\\bin\\WRAPPER.js",
+    },
+    {
+      input: "C:\\npm\\node_modules\\pkg\\bin\\WRAPPER.MJS",
+      expected: "C:\\npm\\node_modules\\pkg\\bin\\WRAPPER.mjs",
+    },
+    {
+      input: "C:\\npm\\node_modules\\pkg\\bin\\WRAPPER.CJS",
+      expected: "C:\\npm\\node_modules\\pkg\\bin\\WRAPPER.cjs",
+    },
+  ])(
+    "wraps $input with the resolved node runtime and lowercases the script extension",
+    ({ input, expected }) => {
+      expect(
+        normalizeWindowsClaudeSpawn(input, ["--output-format", "stream-json"], WINDOWS_NODE_EXE),
+      ).toEqual({
+        command: WINDOWS_NODE_EXE,
+        args: [expected, "--output-format", "stream-json"],
+      });
+      expect(normalizeWindowsClaudeSpawn(input, ["--output-format", "stream-json"])).toEqual({
+        command: "node",
+        args: [expected, "--output-format", "stream-json"],
+      });
+    },
+  );
 
   it.each(["node", "NODE", "node.exe", "NODE.EXE"])(
     "replaces bare %s with the resolved absolute node.exe to avoid cwd lookup",
