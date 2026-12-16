@@ -10355,3 +10355,4 @@ ca9acf868e	take	fix(github): stack rebase no longer fails on signed-commit git c
 e27ae497c5	take	perf(server): skip message classification for fewer than two queued runs (#57392)
 b8a813f744	take	preserved inlineContextLength arg
 96c629090b	take	fix(server): Edit from here stales every discarded checkpoint and stops re-warning about restored repositories (#57404)
+8ecb9ffb9c	take	adapted startedFreshRun + McpAppModelContext + contextBoundary tests

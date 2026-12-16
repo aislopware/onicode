@@ -245,7 +245,7 @@ export const layer = Layer.effect(
       runId: RunId,
     ) {
       // Match by id across fork lineage; later source rollbacks leave the fork's copy intact,
-      // while a started /clear (fresh, not scheduled) run on this thread drops older notes. A
+      // while a started, not rolled back, /clear (fresh, not scheduled) run on this thread drops older notes. A
       // scheduled fresh session sees only its own notes, and the main conversation none of them.
       // Runs carry the event sink's `scheduled_session` mark (see migration 131).
       return yield* sql<McpAppModelContextEntry>`
@@ -266,8 +266,8 @@ export const layer = Layer.effect(
           FROM orchestration_v2_projection_runs AS b
           WHERE b.thread_id = ${threadId}
             AND json_extract(b.payload_json, '$.freshContext') = 1
-            AND b.status <> 'queued'
-            -- Mirrors startedFreshRun: a run that never started cleared nothing.
+            AND b.status NOT IN ('queued', 'rolled_back')
+            -- Mirrors startedFreshRun: a run that never started or was rolled back cleared nothing.
             AND NOT (
               b.status IN ('cancelled', 'rolled_back')
               AND json_extract(b.payload_json, '$.startedAt') IS NULL
