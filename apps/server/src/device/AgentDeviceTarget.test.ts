@@ -207,7 +207,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-device-endpoint-" });
       const entryPath = path.join(dir, "cli.mjs");
       yield* fs.writeFileString(entryPath, "console.log(JSON.stringify(process.argv.slice(2)));");
-      const configPath = path.join(dir, "host.json");
+      const configPath = path.join(dir, "device", "targets", "host.json");
       // A port that was just free: nothing listens on it, so a connect is refused.
       const port = yield* Effect.promise(
         () =>
@@ -219,7 +219,7 @@ exec '${process.execPath.replaceAll("'", "'\"'\"'")}' "$@"
             });
           }),
       );
-      yield* writeAgentDeviceConfig(configPath, {
+      yield* writeAgentDeviceConfig(dir, configPath, {
         baseUrl: `http://127.0.0.1:${port}`,
         token: "secret",
       });
@@ -320,7 +320,7 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
       );
       const ports = [yield* listeningPort, yield* listeningPort, yield* listeningPort];
       for (const [index, file] of files.entries())
-        yield* writeAgentDeviceConfig(file, {
+        yield* writeAgentDeviceConfig(dir, file, {
           baseUrl: `http://127.0.0.1:${ports[index]}`,
           token: `token-${index}`,
         });
@@ -346,7 +346,7 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
         { daemonBaseUrl: `http://127.0.0.1:${ports[1]}`, daemonAuthToken: "token-1" },
       ]);
       const second = yield* fs.readFileString(files[1]!);
-      yield* writeAgentDeviceConfig(files[0]!, {
+      yield* writeAgentDeviceConfig(dir, files[0]!, {
         baseUrl: `http://127.0.0.1:${ports[2]}`,
         token: "new",
       });
@@ -392,18 +392,18 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
           entryPath,
           "console.log(JSON.stringify({ allow: process.env.AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT ?? null }));",
         );
-        const httpConfig = path.join(dir, "farm-http.json");
-        const httpsConfig = path.join(dir, "farm-https.json");
-        const otherHttpConfig = path.join(dir, "other-http.json");
-        yield* writeAgentDeviceConfig(httpConfig, {
+        const httpConfig = path.join(dir, "device", "targets", "farm-http.json");
+        const httpsConfig = path.join(dir, "device", "targets", "farm-https.json");
+        const otherHttpConfig = path.join(dir, "device", "targets", "other-http.json");
+        yield* writeAgentDeviceConfig(dir, httpConfig, {
           baseUrl: "http://100.64.0.1:8787/agent-device",
           token: "farm-token",
         });
-        yield* writeAgentDeviceConfig(httpsConfig, {
+        yield* writeAgentDeviceConfig(dir, httpsConfig, {
           baseUrl: "https://farm.example.com/agent-device",
           token: "farm-token",
         });
-        yield* writeAgentDeviceConfig(otherHttpConfig, {
+        yield* writeAgentDeviceConfig(dir, otherHttpConfig, {
           baseUrl: "http://100.64.0.2:8787/agent-device",
           token: "other-token",
         });

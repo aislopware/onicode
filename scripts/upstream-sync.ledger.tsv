@@ -10329,3 +10329,4 @@ cc551753f2	take	fix(web): Enter keeps the checkbox on a task item with extra spa
 cf4e7236d4	take	fix(web): a C# code block no longer shows C# twice in the language picker (#57316)
 ae5fa3049f	take	fix(shared): find thread titles with decomposed kana in the command palette (#57309)
 2290b3755a	take	fix(web): keep the first duplicate HTML attribute in Markdown links (#57336)
+0c45b40c47	take	adapted: kept Onicode refreshSingleHost and reconcileFibers cleanup in applySettings, wired syncSettings in listHost/retryHost, updated Onicode-only AgentDeviceTarget.test.ts writeAgentDeviceConfig calls, omitted absent SimlockDeviceHost

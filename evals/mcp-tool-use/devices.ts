@@ -22,6 +22,7 @@ import {
   ThreadId,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -750,6 +751,23 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
   }
   const config = ServerConfig.layerTest(environment.cwd, `${home}/.onicode`);
   const files = FileSystem.layerNoop({
+    lstat: () =>
+      Effect.succeed({
+        type: "Directory" as const,
+        mode: 0o700,
+        size: ByteSize.zero,
+        dev: 0n,
+        mtime: Option.none(),
+        atime: Option.none(),
+        birthtime: Option.none(),
+        ino: Option.none(),
+        nlink: Option.none(),
+        uid: Option.none(),
+        gid: Option.none(),
+        rdev: Option.none(),
+        blksize: Option.none(),
+        blocks: Option.none(),
+      }),
     makeDirectory: () => Effect.void,
     writeFileString: () => Effect.void,
     chmod: () => Effect.void,
