@@ -10259,3 +10259,4 @@ f85d80f8ae	take	fix(web): a short error banner keeps its dismiss button on the s
 14d6e097a7	take	kept Onicode \p{M}* lookbehind in terminal-links.ts
 d0f12a15a6	take	fix(web): skip AltGr text when recording shortcuts (#57125)
 1019012e50	take	kept Onicode undecodable-row recovery fallback in ScheduledTaskService.ts
+ed1442d739	take	fix(shared): preview Literate Haskell, PureScript, Lean, Agda, Idris and TLA+ files as text (#57153)
