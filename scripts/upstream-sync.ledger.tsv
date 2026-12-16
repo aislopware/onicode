@@ -10427,3 +10427,4 @@ b4eb3c4436	take	fix(shared): preview .bun-version, .deno-version and rust-toolch
 d5c5f5708a	take	kept both limitRecoveryResumeTiming and formatSelectedEffort describes
 639d0b472d	take	preserved CodeExecStopAction + activeExec alongside ShellCommandBlock
 917bd8fa60	take	fix(shared): preview clangd, swift-format and yamllint attachments as text (#57558)
+71971a0658	take	applied speedIcon in ComposerModelEffort.tsx (SpeedControl lives in TraitsSpeed.tsx)
