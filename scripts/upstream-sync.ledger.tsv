@@ -10237,3 +10237,4 @@ b0300e44e9	take	fix(shared): preview Tcl, awk, sed, ksh, csh and CoffeeScript fi
 1a03499a29	take	kept Onicode unified DocumentText.VERSION (bumped 48->49) instead of upstream per-extension attachmentPaths.ts
 346e9b9b1e	take	fix(claude): a delegated task waits for its child's wake after a background Agent ends (#57071)
 e8980ca5c1	take	perf(server): automatic worktree cleanup no longer realpaths every file before removal (#57088)
+f15e4fb533	take	fix(web,mobile): ./ file chips open files a delegate wrote in its worktree (#57069)
