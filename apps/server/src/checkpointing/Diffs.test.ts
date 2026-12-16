@@ -92,4 +92,38 @@ describe("parseTurnDiffFilesFromNumstat", () => {
       { path: "split-typechange.png", additions: 0, deletions: 0 },
     ]);
   });
+
+  it("handles pure symlink renames, SHA-256 OIDs, and symlink filenames containing tabs or newlines", () => {
+    const sha256Old = "a".repeat(64);
+    const sha256New = "b".repeat(64);
+    const numstat = [
+      `:120000 120000 ${sha256Old} ${sha256New} M`,
+      "tab\tname\nlogo.png",
+      `:120000 120000 ${sha256Old} ${sha256Old} R100`,
+      "pure-old.png",
+      "pure-new.png",
+      `:120000 120000 ${sha256Old} ${sha256New} R080`,
+      "old\tlink\n1.pdf",
+      "new\tlink\n2.pdf",
+      "1\t1\ttab\tname\nlogo.png",
+      "0\t0\t",
+      "pure-old.png",
+      "pure-new.png",
+      "1\t1\t",
+      "old\tlink\n1.pdf",
+      "new\tlink\n2.pdf",
+      "",
+    ].join("\0");
+
+    expect(parseTurnDiffFilesFromNumstat(numstat)).toEqual([
+      {
+        path: "new\tlink\n2.pdf",
+        previousPath: "old\tlink\n1.pdf",
+        additions: 1,
+        deletions: 1,
+      },
+      { path: "pure-new.png", previousPath: "pure-old.png", additions: 0, deletions: 0 },
+      { path: "tab\tname\nlogo.png", additions: 1, deletions: 1 },
+    ]);
+  });
 });
