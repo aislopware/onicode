@@ -22,7 +22,7 @@ import * as Schema from "effect/Schema";
 import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ChevronDownIcon, TrendingUpIcon } from "~/icons";
-import { type KeyboardEvent, type ReactNode, type RefObject, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, type RefObject, useRef, useState } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
@@ -531,8 +531,7 @@ function LimitRow({
           time: formatUpcomingTimestamp(resetsAt, timestampFormat, now, undefined, m),
         }
       : null;
-  const details = [
-    identity || accountLabel || null,
+  const timing = [
     pace && timeLeft !== null
       ? `${m(PACE_LABEL[pace])} · ${gt`${{ timeLeft }}% of the window left`}`
       : null,
@@ -543,6 +542,8 @@ function LimitRow({
       : null,
     sourceLabels.length > 0 ? gt`From ${{ sources: sourceLabels.join(", ") }}` : null,
   ].filter((detail) => detail !== null);
+  const account = identity || accountLabel;
+  const details = account ? [account, ...timing] : timing;
   const title = showUsed
     ? accounts > 1
       ? gt`${{ label: window.label }}: ${{ used: displayed }}% used across ${{ accounts }} accounts`
@@ -551,7 +552,6 @@ function LimitRow({
       ? gt`${{ label: window.label }}: ${{ left }}% left across ${{ accounts }} accounts`
       : gt`${{ label: window.label }}: ${{ left }}% left`;
   const ariaValue = showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`;
-  const descriptionId = useId();
   const wide = member !== undefined || window.label.length > 9 || window.label.includes("·");
   return (
     <Tooltip>
@@ -560,10 +560,12 @@ function LimitRow({
           <Link
             to="/usage"
             onClick={openUsageLimits}
-            aria-label={
-              accounts > 1 ? title : gt`${{ label: window.label }}: ${{ value: ariaValue }}`
-            }
-            aria-describedby={details.length > 0 ? descriptionId : undefined}
+            // A description is only read on focus, so NVDA browse mode would skip these details.
+            aria-label={[
+              accounts > 1 ? title : gt`${{ label: window.label }}: ${{ value: ariaValue }}`,
+              ...timing,
+              ...(account ? [account] : []),
+            ].join(". ")}
             className={cn(
               "relative isolate flex min-h-8 min-w-[min(7rem,100%)] grow items-center justify-between gap-1 rounded-md px-2 py-1 text-foreground/80 outline-none hover:text-foreground hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-black/[0.06] data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:active:bg-white/[0.12] dark:data-popup-open:bg-white/[0.08]",
               wide ? "basis-full" : "basis-[45%]",
@@ -611,11 +613,6 @@ function LimitRow({
           {ahead ? <TrendingUpIcon className="size-3" aria-hidden /> : null}
           {displayed}%
         </span>
-        {details.length > 0 ? (
-          <span id={descriptionId} hidden>
-            {details.join(". ")}
-          </span>
-        ) : null}
       </TooltipTrigger>
       <TooltipPopup anchor={anchor} side="left" sideOffset={16}>
         <div className="flex flex-col gap-0.5 text-muted-foreground">
@@ -660,7 +657,7 @@ export function UsageRow({
   }> | null;
   readonly value: string;
   readonly ariaValue?: string;
-  /** Tooltip details a screen reader announces after the row's name. */
+  /** Tooltip details a screen reader reads after the value, as part of the row's name. */
   readonly description?: readonly string[];
   readonly tooltip: ReactNode;
   readonly muted?: boolean;
@@ -669,10 +666,9 @@ export function UsageRow({
   readonly opensUsage?: boolean;
 }) {
   const gt = useGT();
-  const descriptionId = useId();
+  // A description is only read on focus, so NVDA browse mode would skip these details.
   const rowProps = {
-    "aria-label": gt`${{ label }}: ${{ value: ariaValue }}`,
-    "aria-describedby": description.length > 0 ? descriptionId : undefined,
+    "aria-label": [gt`${{ label }}: ${{ value: ariaValue }}`, ...description].join(". "),
     className: cn(
       "col-span-3 grid h-6 grid-cols-subgrid items-center rounded-lg px-2.5 outline-none hover:bg-row-highlight focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-row-highlight",
       opensUsage
@@ -765,11 +761,6 @@ export function UsageRow({
         >
           {value}
         </span>
-        {description.length > 0 ? (
-          <span id={descriptionId} hidden>
-            {description.join(". ")}
-          </span>
-        ) : null}
       </TooltipTrigger>
       {/* Rows sit 8px inside the card; clear its edge instead of overlapping it. */}
       <TooltipPopup side="left" sideOffset={16}>

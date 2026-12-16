@@ -5004,6 +5004,8 @@
   "0ba7966abb97cdd6": ["Aktualizacja onicode@", ["version"], " została wycofana."],
   "d3c7cd1eab8e4c60": ["Aktualizacja onicode@", ["version"], " nie powiodła się."],
   "271334d88b8554f9": "Aktualizacja serwera nie powiodła się.",
+  "618f40aa645e4eeb": "Narzędzia Onicode",
+  "4794fd5ae2302a97": ["Zawsze dozwolone: ", ["count"]],
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",
   "1f18ce565b54190e": [
     [
@@ -5163,6 +5165,7 @@
     ]
   ],
   "a413c99814db28ad": "Zatwierdzanie hooków push",
+  "c28f422543af48ca": "Zawsze zezwalaj w tym projekcie",
   "a27e1df3756e7612": "Uruchomić hooki push tego repozytorium?",
   "cd0fd292769f4198": "Plik hooka",
   "86fd5e56fce46f08": "Skonfigurowany hook",
@@ -20749,6 +20752,7 @@
   "7e162f5e585f704e": "Wątek: Zatrzymaj",
   "fc6b079f314157b8": "Wątek: Poprzedni",
   "1c49865d3474a6fc": "Wątek: Następny",
+  "30d79ff11cedf981": "Wątek: Przełącz stan przeczytania",
   "f3d8f81de0f3f663": "Wątek: Dokończ",
   "81af34b9e2bb4ed7": "Wątek: Przypnij",
   "33f48a29f21532b7": "Wątek: Otwórz w osobnym oknie",
@@ -23141,7 +23145,7 @@
   ],
   "0c12243b96d6ea87": [["overrideSummary"], ". Pokaż, skąd pochodzi ta wartość"],
   "c8587e0c341ca0d0": "Zresetuj to",
-  "fffe0c4762768026": "Zresetuj wszystkie",
+  "fffe0c4762768026": "Resetuj wszystkie",
   "043a87001611e99a": "Przywróć wspólne",
   "3fa51936e068fcb4": "To samo na wszystkich komputerach",
   "fd8f43bc63f03412": "Nadpisane przez",
@@ -25297,6 +25301,7 @@
   "987a5347ee934741": "Status serwera:",
   "20ddf247eea5c25a": "Ukryte monity logowania",
   "b6b16f486b5df425": ["Pokaż ponownie monit logowania dla ", ["server"]],
+  "87fb3f6be3f8e816": ["Cofnij zgodę na użycie ", ["tool"]],
   "50c4ca8304c74866": ["Nie udało się usunąć ", ["server"]],
   "e63d54d19bfab6c5": ["Usunięto ", ["server"]],
   "bdd62a8bfb353e67": ["Usuń ", ["server"], " z Onicode"],

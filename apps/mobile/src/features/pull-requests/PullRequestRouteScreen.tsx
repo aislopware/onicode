@@ -155,7 +155,10 @@ import {
   hidesTestFile,
   type PullRequestFileFilterChoice,
 } from "./pullRequestFileFilters";
-import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
+import {
+  pullRequestAuthenticationSettingsProvider,
+  sourceControlClients,
+} from "@onicode/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 
@@ -398,7 +401,6 @@ function PullRequestOverview(props: {
         />
       </Animated.View>
       <WorkflowRunsAbout
-        environmentId={EnvironmentId.make(props.params.environmentId)}
         item={{
           subject: pr.url,
           pullRequest: {
@@ -564,6 +566,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const pendingFilesJump = useRef(false);
   const detailAtom = composerPullRequests.detail(requestTarget(params));
   const result = useEnvironmentQuery(detailAtom);
+  const settingsProvider = pullRequestAuthenticationSettingsProvider(result.failure);
   const pullRefresh = usePullToRefresh(detailAtom);
   const { refresh: refreshDetail } = result;
   useFocusEffect(refreshDetail);
@@ -962,6 +965,15 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                         pending={result.isPending && !identity}
                         error={result.error}
                         terminology={terminology}
+                        {...(settingsProvider === undefined
+                          ? {}
+                          : {
+                              onOpenSettings: () =>
+                                navigation.navigate("SettingsSourceControlProvider", {
+                                  environmentId: requestTarget(params).environmentId,
+                                  kind: settingsProvider,
+                                }),
+                            })}
                       />
                       {identity ? (
                         <View

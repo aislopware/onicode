@@ -9889,6 +9889,111 @@ e575d0165d	take	Preserved draftThreadHasTerminal alongside sendingDraftsByThread
 22ebdc041e	take	fix(desktop): preview clicks no longer interrupt IME composition (#56372)
 0725763bd2	take	Kept all NUL-interleaved and character-erase notebookOutput test cases
 2a1b5e565f	take	Kept Schema import in WorkspaceEntries.test.ts and added PASSIVE_REFRESH_ACTIVE_WINDOW without moved symlink constants
+3e93f059a7	take	Ported workspace scan & readDirectoryEntries perf preserving stalled-mount guards, ClaudeSkills watchedPaths/archive, and omitting 3 removed files
+38de7cbfb6	take	fix(web): keep checkbox states when copying tables (#56407)
+15ae5ee209	take	fix(web): show keyboard focus outlines in forced-colors mode (#47774)
+53a55f7c46	take	Ported NVDA usage row aria-label preserving KeyboardEvent import and ~/icons
+b4d0bff3c3	take	fix(mobile): Android Usage header no longer exposes an unnamed button (#47214)
+aaf30df482	take	fix(web): the active right panel tab shows in Windows contrast themes (#53924)
+9d204ba501	take	perf(web): score each pull request once per search (#56420)
+b5b53b97d9	take	perf(web): avoid splitting file paths on every tree sort comparison (#56419)
+d99ee43f0f	take	fix(web): keep the quote markers when copying inside a quote (#56413)
+59557c9706	take	perf(web): skip retry folding on chat updates without superseded attempts (#56423)
+68e71cd458	take	perf(web): collect diff folders without rebuilding each path (#56422)
+c635788f87	take	Ported useDestinationThreadShells preserving profileSync imports and omitting removed mobile-nitro
+7d3d0e979b	take	perf(web): DiffPanel no longer re-renders on non-workspace shell updates (#56415)
+f26018db36	take	fix(server): imported Codex sessions are titled after the request, not a shell command or image tag (#56418)
+832de1b1a4	take	fix(voice): dictation no longer glues words to spaced French guillemets or a German „ (#56421)
+ab590d076e	take	fix(web): an open file the agent renamed or deleted no longer comes back on the next keystroke (#56435)
+a8448eff49	take	Adapted Codex project approvals to CODEX_ONI_MCP_SERVER, re-hashed Onicode tools across 11 locales, omitted 2 mobile-nitro files
+b80749a640	take	Ported thread.toggleRead shortcut preserving Onicode keybindings doc style
+b9289ff0af	take	Ported NativeTelemetryClient live ring cache (resourceTelemetry grep hits benign)
+d80877f41b	take	fix(shared): preview version pin dotfiles as text (#56411)
+e58e7cbfbc	take	perf(web): decode inline media escapes in place (#56431)
+14c5c15ac0	take	Ported push_hook_failed handling updating client-runtime errors/git.ts and omitting removed telemetry
+030ccc6962	take	perf(client-runtime): scheduled task rows reuse their time zone formatter (#56445)
+09ef5266b2	skip	Adopt-vs-Keep: origin/main fileHeaderMimeType.ts:25-48 already uses basename() and handles -S/--split-string= and quoted args
+d5bda09f5f	take	perf(server): skip redundant lookups for macOS app icons (#56438)
+d7097c3000	take	fix(web): grep matches without a line number become terminal links (#56442)
+fa3b1f6edc	take	fix(web): copy large tables without exceeding the argument limit (#56434)
+f8d2c1c586	take	Ported SvelteKit param matcher terminal links preserving combining-mark apostrophe guard
+d92852d9e0	take	Adapted ghostty row decoder optimization to libghostty-vt 1.0.3 dynamic layout
+ba20e03593	take	perf(oxlint): batch rule fixtures by test file (#56436)
+10f8963c67	take	fix(shared): read aloud keeps nested closing quotes with their Chinese or Japanese sentence (#56333)
+ec5262f5cf	take	Retargeted Windows ConPTY worker/pipe cleanup onto patches/node-pty@1.2.0-beta.19.patch
+cd044d407b	take	fix(mobile): a <br> that opens an HTML link inside an HTML block stays a line break (#56448)
+8d07ae70e3	take	perf(shared): split ASCII socket prefixes at fixed byte offsets (#56437)
+216113fd14	take	fix(web,mobile): let Tab leave the device screen when input is disconnected (#46925)
+992fb8ba2c	take	Ported ChunkedMarkdown keyboard scrolling preserving rootRef and await using setup()
+a1f7c539a3	take	fix(web): warning and error text in the transcript is readable in light theme (#34660)
+b5fa4b4e3a	take	Ported custom model field screen reader naming keeping existing reorder test
+1969a32c21	take	Ported AnchoredToasts NVDA fix preserving Capy shadow-popup/text-pretty
+b1f3cc0c9c	take	Ported UsageLimitsPooled <dl>/<dt>/<dd> preserving Capy border-border and managedPool
+1f12f9eaae	take	Ported CJK wrapped PDF find without pulling unrelated Turkish I test
+1783b78a8c	take	Ported Word Symbol/Wingdings RTF bullets keeping fonts map name
+f4e4e8df7f	take	Ported AppImage ONICODE_HOME preservation across 5 desktop files
+f66f15bc09	take	fix(shared): preview Terraform, Protocol Buffers and Prisma files as text (#56454)
+699315f5b9	take	perf(shared): open saved command output faster after progress redraws (#56469)
+0c3fd5a18c	take	fix(pi): keep extension footers out of prompt suggestions (#56481)
+7ba1693701	take	fix(web): keep the callout when copying a list inside it (#56477)
+7a0e1878c8	take	Ported RTL file name dir attribute omitting removed GuestMessageAttachments.tsx
+6ba4bfbe17	take	Adopted upstream READY_STATUS=1 numeric check and tunnel.test.ts coverage
+1a19387c7c	take	Ported same-host bare PR target resolution preserving PullRequestHostInvalidError and port-safe .host comparison
+846aa0ad4a	take	perf(server): reuse unchanged review patches when Git normalizes CRLF (#56453)
+56845d544e	take	fix(cli): onicode uninstall no longer creates userdata directories (#56495)
+65c5912e60	take	Ported dash list streaming fix preserving chunkHasUnmatchedBacktick and insightOpener
+b66f706e6e	take	Ported Windows PATH koffi FFI pinned to workspace koffi@3.5.0 preserving layerEnvironment(stateDir)
+808c5956bc	take	Ported side-chat parent history preservation with PR #1046/Cold Payloads and Onicode scenario selector
+d52358c64f	take	fix(markdown): file links in folders named with $ stay clickable when math is on (#56491)
+079c75a483	take	fix(client-runtime): thread row preview shuffles its sample titles evenly (#56465)
+4cea0ff11b	take	fix(desktop): keep stuck settings helpers from blocking Linux startup (#56464)
+8525bd89d9	take	fix(web): keep Mermaid source visible while diagrams load (#56497)
+493708a5f3	take	perf(server): avoid repeated node scans when rewinding long threads (#56471)
+f0f5cc9a3f	take	Ported POSIX backslash markdown image baseDir preserving withMarkdownDefinitions and omitting removed mobile-nitro
+e536901279	skip	Removed GuestPage hosted share surface (GuestPage.tsx absent)
+a0597f621f	take	Hybrid PortScanner: kept PR #1112 lifecycle and adopted listeners.size===0 guard + post-read agentScansDone
+8087f0b731	take	perf(shared): skip printenv for unset login variables (#56482)
+856c4f36d0	take	Ported RTF ISO-8859 decoding bumping DocumentText.VERSION 44->45
+6b64497aef	take	Ported live stream perf preserving ShellStream active-streaming throttle and PR #1163
+cb2725b7b3	take	fix(voice): dictation no longer glues a word to an opening French guillemet (#56521)
+f555f5662c	take	fix(web): show the text of RTF placeholder fields saved as MACROBUTTON (#56501)
+c555ad9bce	take	Ported no-mock-soup-in-tests stub-bag ban (45 files), omitted 12 removed/clean files, cleared Onicode test lint, and broke EnvironmentAuth.layerRuntime TDZ cycle
+19430c503c	take	fix(web): find a PDF word whose line ends in a hyphen before a digit (#56512)
+d5d7094f3a	skip	Removed T3 Connect surface (apps/server/src/cloud/ConnectReachability.ts absent)
+4028185ae2	take	Preserved Capy text-foreground while adding dir={textDirection(title)}
+710bcb938c	take	Preserved useOpenLink import alongside textDirection in PullRequestTimelineTab
+2e20f3d9dc	take	Remapped pullRequestList timestamp/label perf and tests to classic RN apps/mobile/src/features/pull-requests/pullRequestList.{ts,test.ts}
+b526409b39	skip	Zero-diff revert pair with Wave 125f #4127 (7093fa2887); origin/main already post-revert (a154aa7192)
+aa6a3d91e2	take	fix(web): right-to-left plan titles keep their opening words (#56518)
+93cf57479e	take	fix(shared): preview Bazel, Nix, Astro and ERB files as text (#56500)
+161b1546cd	take	Ported wire shell & shared fast-paths preserving toolOutput installed/memory/htmlRenders
+e233cbec04	take	perf(web): skip whitespace removal for identical lines when expanding diffs (#56533)
+9f958a48fd	take	fix(web): keep PDF Fit when pinching past zoom limits (#56532)
+de41c45bcb	take	fix(web): right-to-left created and subagent thread titles keep their opening words in the timeline (#56537)
+9e5b804b49	take	fix(web): grep matches on a comment line link to their file (#56531)
+2939698ab1	take	Ported Claude PowerShell command mapping and test cleanly
+0025e0ff03	take	fix(shared): link SvelteKit param matcher routes in Markdown and inline code (#56528)
+b3f514a82f	take	fix(web): terminal links open Sass stack frames at their line and column (#56539)
+3f72e615d9	take	Added textDirection to LinkedThreadPage without unused isElectron import
+a63d17a330	take	fix(web): right-to-left agent titles keep their opening words in the Subagents panel (#56545)
+f55844c0cb	take	fix(web): right-to-left project names keep their opening words in the project icon picker (#56554)
+9a97fececf	take	Ported Bitbucket missing-credentials error preserving useEnvironmentQueryError and Relay-free test
+f217caf54d	take	Ported multi-server workflowRunsAboutEverywhere preserving secretBrokerGrants and omitting removed mobile-nitro
+5b0a0a88c4	take	fix(web): right-to-left titles keep their opening words in the expanded HTML render (#56552)
+300d889711	take	Preserved ~/icons XIcon alongside textDirection in GlobalVoiceInputIndicator
+ec38160c7a	take	fix(web): right-to-left pull request titles keep their opening words while details load (#56547)
+0e3f80124b	take	fix(web): show WordPad pntext list bullets in RTF previews (#56558)
+3c670d8c5c	take	fix(web): right-to-left group names keep their opening words in the group icon editor (#56549)
+87bef3a7fa	take	fix(server): subagent children no longer copy the parent's issue links (#56571)
+acddcb4dcb	take	fix(server): environment descriptor answers gzip clients when libuv workers are wedged (#56570)
+5524979833	take	perf(web): avoid rescanning whitespace when restoring a stashed prompt (#56534)
+695890a455	skip	Onicode derives apps/mobile/app.config.ts version from serverPackageJson.version; upstream release bump
+7cc9bb6eb4	take	fix(bitbucket): pull request reads reuse diffstat and conflicts until a commit moves (#56330)
+653bc1558a	take	Preserved Capy border-border while adding dir={textDirection(pageLabel)}
+db52ad54d4	take	fix(web): keep a checkbox cell at the edge of a copied table selection (#56567)
+2116097685	take	Hybrid ChunkedMarkdown: kept O(text) markdownHeadingPiece and ported #56562 fragment/footnote resolution
+3694fff9c1	take	fix(web): PDF find joins Japanese words wrapped at 々 or halfwidth kana (#56566)
+136fc05d6e	take	fix(cli): keep incomplete custom multiselect answers pending (#56573)
 7125f83582	take	Ported Fastlane and version pin text previews (included earlier version pins cleanly for merge with Waves 126-130)
 a96d2185e8	take	Ported dash shell error line extraction in terminal path links
 812201944e	take	Ported folded prompt scrollbar clip preserving formatAttachmentSize and Capy focus ring

@@ -130,10 +130,13 @@ const withBundledCompatibility = (snapshot: ServerProvider) =>
     ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
   );
 
-// Every refresh asks about the host PATH, which these tests leave alone.
-const layerUnusedMutator = Layer.mock(
+const layerUnusedMutator = Layer.effect(
   ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
-)({ rebuildOnHostPathChange: () => Effect.void });
+  ProviderInstanceRegistry.makeProviderInstanceRegistry<never>({
+    drivers: [],
+    configMap: {},
+  }).pipe(Effect.map(({ mutator }) => mutator)),
+).pipe(Layer.provide(SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) })));
 
 const layerTestHttpClient = Layer.succeed(
   HttpClient.HttpClient,

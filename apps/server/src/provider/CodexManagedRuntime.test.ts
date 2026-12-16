@@ -21,6 +21,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import { makeCodexManagedRuntime } from "./CodexManagedRuntime.ts";
 import { TOKEN_RENEWAL_MARGIN_MS } from "./CodexManagedTokenProtocol.ts";
+import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
 import { codexAppServerArgs } from "./codexLaunchArgs.ts";
 
@@ -68,7 +69,52 @@ it.live.each(
         source,
         version: "0.156.1",
       };
-      const layerInstaller = Layer.mock(CodexInstallation.CodexInstallation)({
+      const httpClient = HttpClient.make((request) =>
+        Effect.sync(() => {
+          assert.isTrue(
+            [
+              "https://auth.openai.com/.well-known/openid-configuration",
+              "https://auth.openai.com/revoke",
+              "https://auth.openai.com/api/accounts/oauth/token",
+            ].includes(request.url),
+          );
+          if (request.url.endsWith("/token")) {
+            renewals++;
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                access_token: "renewed-access",
+                refresh_token: "renewed-refresh",
+                token_type: "Bearer",
+                expires_in: 3600,
+                scope: "chatgpt.tokens.use.direct",
+              }),
+            );
+          }
+          return HttpClientResponse.fromWeb(
+            request,
+            request.url.endsWith("/revoke")
+              ? new Response(null, { status: 200 })
+              : Response.json({
+                  issuer: "https://auth.openai.com",
+                  authorization_endpoint: "https://auth.openai.com/api/accounts/authorize",
+                  token_endpoint: "https://auth.openai.com/api/accounts/oauth/token",
+                  jwks_uri: "https://auth.openai.com/jwks",
+                  revocation_endpoint: "https://auth.openai.com/revoke",
+                }),
+          );
+        }),
+      );
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const baseInstaller = yield* CodexInstallation.makeCodexInstallation({
+        baseDir: serverConfig.baseDir,
+      }).pipe(
+        Effect.provide(ModelManifest.layerTest),
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+      );
+      const installer = CodexInstallation.CodexInstallation.of({
+        ...baseInstaller,
         managedDirectory: "/isolated/tools/codex",
         resolve: () => Effect.succeed(executable),
         acquire: () =>
@@ -250,46 +296,8 @@ it.live.each(
             EnvironmentId.make("00000000-0000-4000-8000-000000000001"),
           ),
         }),
-        Effect.provide(layerInstaller),
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.sync(() => {
-              assert.isTrue(
-                [
-                  "https://auth.openai.com/.well-known/openid-configuration",
-                  "https://auth.openai.com/revoke",
-                  "https://auth.openai.com/api/accounts/oauth/token",
-                ].includes(request.url),
-              );
-              if (request.url.endsWith("/token")) {
-                renewals++;
-                return HttpClientResponse.fromWeb(
-                  request,
-                  Response.json({
-                    access_token: "renewed-access",
-                    refresh_token: "renewed-refresh",
-                    token_type: "Bearer",
-                    expires_in: 3600,
-                    scope: "chatgpt.tokens.use.direct",
-                  }),
-                );
-              }
-              return HttpClientResponse.fromWeb(
-                request,
-                request.url.endsWith("/revoke")
-                  ? new Response(null, { status: 200 })
-                  : Response.json({
-                      issuer: "https://auth.openai.com",
-                      authorization_endpoint: "https://auth.openai.com/api/accounts/authorize",
-                      token_endpoint: "https://auth.openai.com/api/accounts/oauth/token",
-                      jwks_uri: "https://auth.openai.com/jwks",
-                      revocation_endpoint: "https://auth.openai.com/revoke",
-                    }),
-              );
-            }),
-          ),
-        ),
+        Effect.provideService(CodexInstallation.CodexInstallation, installer),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
       );
     }).pipe(
       Effect.scoped,

@@ -1697,16 +1697,24 @@ const layerMakeServer = Layer.unwrap(
         // The CLI can read this machine's public address without creating a client session.
         const publicAccess = yield* PublicAccess.PublicAccess;
         const serverSettings = yield* ServerSettings.ServerSettingsService;
+        const settingsChanges = yield* serverSettings.subscribeChanges;
         const publishPublicOrigin = Effect.gen(function* () {
           const [origin, settings] = yield* Effect.all([
             publicAccess.origin,
-            serverSettings.getSettings,
+            serverSettings.getSettings.pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to read server settings for runtime state", {
+                  cause,
+                }).pipe(Effect.as(null)),
+              ),
+            ),
           ]);
-          const publicOrigin = settings.publicAgentsEnabled && origin !== null ? origin : undefined;
+          const publicOrigin =
+            settings?.publicAgentsEnabled === true && origin !== null ? origin : undefined;
           yield* publish(publicOrigin !== undefined ? { ...state, publicOrigin } : state);
         });
         yield* publishPublicOrigin;
-        yield* Stream.merge(publicAccess.changes, serverSettings.streamChanges).pipe(
+        yield* Stream.merge(publicAccess.changes, settingsChanges).pipe(
           Stream.runForEach(() => publishPublicOrigin),
           Effect.forkScoped,
         );

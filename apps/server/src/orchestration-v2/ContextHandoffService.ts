@@ -178,13 +178,11 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
     withScheduledRuns: boolean,
     fork: OrchestrationV2AppThread,
   ) {
-    const inheritedRunIds = fork.lineage.sideChat
-      ? null
-      : new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
+    const inheritedRunIds = new Set(yield* projectionStore.getForkSourceRunIds(fork.id));
     const runs = source.runs
-      .filter((run) => run.ordinal <= throughRun.ordinal && (inheritedRunIds?.has(run.id) ?? true))
+      .filter((run) => run.ordinal <= throughRun.ordinal && inheritedRunIds.has(run.id))
       .map((run) =>
-        run.status === "rolled_back" && inheritedRunIds !== null
+        run.status === "rolled_back"
           ? {
               ...run,
               status: run.startedAt === null ? ("cancelled" as const) : ("completed" as const),
@@ -227,8 +225,8 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
 );
 
 /**
- * History `thread` shows from its fork ancestors, oldest first, with the ancestor runs of scheduled
- * fresh sessions among it only `withScheduledRuns`. Side chats inherit no rows.
+ * History `thread` inherited from its fork ancestors, oldest first, with the ancestor runs of
+ * scheduled fresh sessions among it only `withScheduledRuns`.
  */
 export const readInheritedHandoffItems = Effect.fn(
   "orchestrationV2.contextHandoff.readInheritedHandoffItems",
@@ -254,7 +252,6 @@ export const readInheritedHandoffItems = Effect.fn(
       : [];
   while (
     current.forkedFrom?.type === "run" &&
-    current.lineage.sideChat !== true &&
     !seen.has(current.forkedFrom.threadId) &&
     !forkContextSuperseded(current.id, contextTransfers)
   ) {

@@ -17,6 +17,7 @@ import { fromLenientJson } from "@onicode/shared/schemaJson";
 import { ONICODE_PROJECT_FILE_NAME } from "@onicode/contracts";
 import { parseOniProjectFile } from "@onicode/shared/oniProjectFile";
 import * as Context from "effect/Context";
+import { directoryCandidateNames } from "@onicode/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -188,6 +189,14 @@ const readRegularFile = (fileSystem: FileSystem.FileSystem, filePath: string) =>
     Effect.flatMap(() => fileSystem.readFileString(filePath)),
   );
 
+const folderNames = (entries: ReadonlyArray<FileSystem.DirectoryEntry>, includeHidden = false) =>
+  directoryCandidateNames(entries)
+    .filter(
+      (name) =>
+        (includeHidden ? name !== ".git" : !name.startsWith(".")) && name !== "node_modules",
+    )
+    .toSorted();
+
 // Built once per operation: the probes share the caller's file system and path services.
 const folderProbes = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -227,19 +236,21 @@ const folderProbes = Effect.gen(function* () {
   });
 
   // A linked worktree and a submodule keep `.git` as a file; both follow another repository.
-  const ownsHistory = (folder: string, root: string) => {
+  const gitEntryType = (folder: string, root: string) => {
     const git = path.join(folder, ".git");
     return reachesShare(path, git, root).pipe(
       Effect.flatMap((reached) =>
         reached
-          ? Effect.succeed(false)
+          ? Effect.undefined
           : fileSystem.stat(git).pipe(
-              Effect.map((info) => info.type === "Directory"),
-              Effect.orElseSucceed(() => false),
+              Effect.map((info) => info.type),
+              Effect.orElseSucceed(() => undefined),
             ),
       ),
     );
   };
+  const ownsHistory = (folder: string, root: string) =>
+    gitEntryType(folder, root).pipe(Effect.map((type) => type === "Directory"));
 
   // A link to a stalled network mount would hang every probe below it and hold libuv's workers.
   // One that does not answer in time is left out of this scan; a later scan finds it again.
@@ -248,13 +259,28 @@ const folderProbes = Effect.gen(function* () {
       Effect.map((linked) => linked?.kind === "directory"),
     );
 
+  // Node may lstat an entry of unknown type. If it vanished, retry by name so siblings survive.
+  const readEntries = (folder: string) =>
+    fileSystem
+      .readDirectoryEntries(folder)
+      .pipe(
+        Effect.catchReason("PlatformError", "NotFound", () =>
+          fileSystem
+            .readDirectory(folder)
+            .pipe(Effect.map((names) => names.map((name) => ({ name, type: "Unknown" as const })))),
+        ),
+      );
+
   const childFolders = (folder: string, root: string) =>
-    fileSystem.readDirectoryEntries(folder).pipe(
+    readEntries(folder).pipe(
       Effect.orElseSucceed((): ReadonlyArray<FileSystem.DirectoryEntry> => []),
       Effect.flatMap((entries) =>
         Effect.filter(
           entries
-            .filter(({ name }) => !name.startsWith(".") && name !== "node_modules")
+            .filter(
+              ({ name, type }) =>
+                type !== "File" && !name.startsWith(".") && name !== "node_modules",
+            )
             .toSorted((left, right) =>
               left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
             ),
@@ -274,8 +300,10 @@ const folderProbes = Effect.gen(function* () {
     readWithin,
     realPath,
     classify,
+    gitEntryType,
     ownsHistory,
     linksToFolder,
+    readEntries,
     childFolders,
   };
 });
@@ -318,14 +346,22 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   WorkspaceFoldersError,
   FileSystem.FileSystem | Path.Path
 > {
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const { existsWithin, readWithin, realPath, classify, ownsHistory, linksToFolder, childFolders } =
-    yield* folderProbes;
+  const {
+    existsWithin,
+    readWithin,
+    realPath,
+    classify,
+    gitEntryType,
+    ownsHistory,
+    linksToFolder,
+    readEntries,
+    childFolders,
+  } = yield* folderProbes;
   const root = path.resolve(
     expandHomePath(input.workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
   );
-  const entries = yield* fileSystem.readDirectoryEntries(root).pipe(
+  const entries = yield* readEntries(root).pipe(
     Effect.tapError((cause) =>
       Effect.logDebug("workspace_folders.scan_read_failed", { root, cause }),
     ),
@@ -333,14 +369,17 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
       () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
     ),
   );
-  const names = entries.map((entry) => entry.name).toSorted();
   const links = new Set(
     entries.flatMap((entry) => (entry.type === "SymbolicLink" ? [entry.name] : [])),
   );
   // The first workspace file that reads is used: a broken one must not hide a valid one after it.
   let codeWorkspaceFile: string | null = null;
   let listed: ReadonlyArray<{ readonly path: string; readonly name: string }> | null = null;
-  for (const name of names.filter((name) => name.endsWith(CODE_WORKSPACE_EXTENSION))) {
+  const workspaceFiles = entries
+    .map(({ name }) => name)
+    .filter((name) => name.endsWith(CODE_WORKSPACE_EXTENSION))
+    .toSorted();
+  for (const name of workspaceFiles) {
     listed = yield* readCodeWorkspaceFolders(root, name);
     if (listed !== null) {
       codeWorkspaceFile = name;
@@ -350,21 +389,16 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   // A worktree of another repository is that repository's, so only folders with their own
   // history are offered. A plain child is looked into once: wrappers keep repositories under
   // folders such as `src` or `packages`. Mix clones git dependencies into `deps`.
-  const isMixProject = names.includes("mix.exs");
+  const isMixProject = entries.some(({ name }) => name === "mix.exs");
   const children = yield* Effect.forEach(
-    names.filter(
-      (name) => name !== ".git" && name !== "node_modules" && !(isMixProject && name === "deps"),
-    ),
+    folderNames(entries, true).filter((name) => !isMixProject || name !== "deps"),
     (name) => {
       const folderPath = path.join(root, name);
       return Effect.gen(function* () {
         if (links.has(name) && !(yield* linksToFolder(folderPath, root))) return [];
-        if (yield* ownsHistory(folderPath, root)) {
-          return [{ path: folderPath, name: boundedName(name) }];
-        }
-        if (name.startsWith(".") || (yield* existsWithin(path.join(folderPath, ".git"), root))) {
-          return [];
-        }
+        const gitType = yield* gitEntryType(folderPath, root);
+        if (gitType === "Directory") return [{ path: folderPath, name: boundedName(name) }];
+        if (gitType !== undefined || name.startsWith(".")) return [];
         const nested = yield* Effect.filter(
           yield* childFolders(folderPath, root),
           (nestedPath) => ownsHistory(nestedPath, root),

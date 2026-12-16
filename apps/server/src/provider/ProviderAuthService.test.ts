@@ -1,15 +1,19 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  EventId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderSetupError,
   ProviderThreadId,
   ThreadId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ProviderSession,
-  type OrchestrationV2ThreadShell,
   type ProviderAuthState,
 } from "@onicode/contracts";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -21,6 +25,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { AcpProviderCapabilities } from "@onicode/provider-acp/server/adapter";
 import type { ProviderInstance } from "@onicode/provider-core/server/driver";
 import * as ProviderAuthService from "./ProviderAuthService.ts";
@@ -75,20 +80,45 @@ function makeInstance(input: {
 
 const nowUtc = DateTime.makeUnsafe(now);
 
+const makeProjectionStoreLayer = () =>
+  ProjectionStore.layer.pipe(
+    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provide(NodeCrypto.layerDigest),
+  );
 function makeThread(
   thread: string,
   input: { readonly providerInstanceId?: ProviderInstanceId; readonly active?: boolean } = {},
-): OrchestrationV2ThreadShell {
-  const shell: Pick<
-    OrchestrationV2ThreadShell,
-    "id" | "providerInstanceId" | "activeProviderThreadId"
-  > = {
-    id: ThreadId.make(thread),
-    providerInstanceId: input.providerInstanceId ?? instanceId,
+): OrchestrationV2AppThread {
+  const id = ThreadId.make(thread);
+  const threadInstanceId = input.providerInstanceId ?? instanceId;
+  return {
+    id,
+    projectId: ProjectId.make("project-provider-auth-test"),
+    title: thread,
+    providerInstanceId: threadInstanceId,
+    modelSelection: { instanceId: threadInstanceId, model: "gemini-2.5-pro" },
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
     activeProviderThreadId:
       input.active === false ? null : ProviderThreadId.make(`${thread}:native`),
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: id,
+    },
+    forkedFrom: null,
+    createdBy: "user",
+    creationSource: "web",
+    createdAt: nowUtc,
+    updatedAt: nowUtc,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    deletedAt: null,
   };
-  return shell as unknown as OrchestrationV2ThreadShell;
 }
 
 function makeSession(
@@ -120,7 +150,7 @@ function sessionThreads(list: ReadonlyArray<OrchestrationV2ProviderSession>) {
 const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* (
   input: {
     enabled?: boolean;
-    threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
+    threads?: ReadonlyArray<OrchestrationV2AppThread>;
     sessions?: ReadonlyMap<ThreadId, ReadonlyArray<OrchestrationV2ProviderSession>>;
     shellError?: boolean;
     stopError?: boolean;
@@ -236,67 +266,106 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
         ]
       : []),
   ];
-  const service = yield* ProviderAuthService.makeProviderAuthService.pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-          getInstance: (id) =>
-            Effect.gen(function* () {
-              const found = instances.find((instance) => instance.instanceId === id);
-              yield* input.onLookup ?? Effect.void;
-              return found;
-            }),
-          listInstances: Effect.succeed(instances),
-          subscribeChanges: PubSub.subscribe(registryChanges),
+  const projectionsLayer = Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.gen(function* () {
+      const real = yield* ProjectionStore.ProjectionStoreV2;
+      let eventOrdinal = 0;
+      for (const [index, thread] of threads.entries()) {
+        const occurredAt = DateTime.add(nowUtc, { seconds: index });
+        yield* real
+          .apply({
+            id: EventId.make(`auth-test:thread:${++eventOrdinal}`),
+            type: "thread.created",
+            threadId: thread.id,
+            occurredAt,
+            payload: { ...thread, createdAt: occurredAt, updatedAt: occurredAt },
+          })
+          .pipe(Effect.orDie);
+        for (const session of sessions.get(thread.id) ?? []) {
+          yield* real
+            .apply({
+              id: EventId.make(`auth-test:session:${++eventOrdinal}`),
+              type: "provider-session.attached",
+              threadId: thread.id,
+              occurredAt,
+              payload: session,
+            })
+            .pipe(Effect.orDie);
+        }
+      }
+      return ProjectionStore.ProjectionStoreV2.of({
+        ...real,
+        getRecoveryThreadIds: (kind, projects) =>
+          Effect.gen(function* () {
+            assert.isTrue(gateClosed);
+            actions.push("list-threads");
+            input.onListThreads?.(instances);
+            yield* input.beforeListSessions ?? Effect.void;
+            return yield* input.shellError
+              ? Effect.fail(
+                  new ProjectionStore.ProjectionStoreReadError({
+                    threadId: ThreadId.make("shell"),
+                    cause: new Error("private database diagnostics"),
+                  }),
+                )
+              : real.getRecoveryThreadIds(kind, projects);
+          }),
+        getThreadRecords: (threadId, fields, filter) =>
+          Effect.sync(() => {
+            actions.push(`sessions:${threadId}`);
+          }).pipe(Effect.andThen(real.getThreadRecords(threadId, fields, filter))),
+      });
+    }),
+  ).pipe(Layer.provide(makeProjectionStoreLayer()));
+
+  const context = yield* Layer.build(
+    Layer.effect(
+      ProviderAuthService.ProviderAuthService,
+      ProviderAuthService.makeWithRelease(({ providerSessionId, reason }) =>
+        Effect.gen(function* () {
+          assert.isTrue(gateClosed);
+          actions.push(`stop:${providerSessionId}`);
+          yield* input.beforeStop ?? Effect.void;
+          if (input.stopError) {
+            return yield* new ProviderSessionManager.ProviderSessionReleaseError({
+              providerSessionId,
+              reason,
+              cause: new Error("private process diagnostics"),
+            });
+          }
+          released.push(providerSessionId);
+          for (const [threadId, list] of sessions) {
+            const remaining = list.filter((session) => session.id !== providerSessionId);
+            if (remaining.length === 0) sessions.delete(threadId);
+            else sessions.set(threadId, remaining);
+          }
         }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getRecoveryThreadIds: () =>
-            Effect.gen(function* () {
-              assert.isTrue(gateClosed);
-              actions.push("list-threads");
-              input.onListThreads?.(instances);
-              yield* input.beforeListSessions ?? Effect.void;
-              return yield* input.shellError
-                ? Effect.fail(
-                    new ProjectionStore.ProjectionStoreReadError({
-                      threadId: ThreadId.make("shell"),
-                      cause: new Error("private database diagnostics"),
-                    }),
-                  )
-                : Effect.succeed(threads.map((thread) => thread.id));
+      ),
+    ).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+              getInstance: (id) =>
+                Effect.gen(function* () {
+                  const found = instances.find((instance) => instance.instanceId === id);
+                  yield* input.onLookup ?? Effect.void;
+                  return found;
+                }),
+              listInstances: Effect.succeed(instances),
+              listUnavailable: Effect.succeed([]),
+              streamChanges: Stream.fromPubSub(registryChanges),
+              subscribeChanges: PubSub.subscribe(registryChanges),
             }),
-          getThreadRecords: (threadId) =>
-            Effect.sync(() => {
-              actions.push(`sessions:${threadId}`);
-              return {
-                providerSessions: sessions.get(threadId) ?? [],
-              } as never;
-            }),
-        }),
-        Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-          release: ({ providerSessionId, reason }) =>
-            Effect.gen(function* () {
-              assert.isTrue(gateClosed);
-              actions.push(`stop:${providerSessionId}`);
-              yield* input.beforeStop ?? Effect.void;
-              if (input.stopError) {
-                return yield* new ProviderSessionManager.ProviderSessionReleaseError({
-                  providerSessionId,
-                  reason,
-                  cause: new Error("private process diagnostics"),
-                });
-              }
-              released.push(providerSessionId);
-              for (const [threadId, list] of sessions) {
-                const remaining = list.filter((session) => session.id !== providerSessionId);
-                if (remaining.length === 0) sessions.delete(threadId);
-                else sessions.set(threadId, remaining);
-              }
-            }),
-        }),
+          ),
+          projectionsLayer,
+        ),
       ),
     ),
   );
+  const service = Context.get(context, ProviderAuthService.ProviderAuthService);
   return {
     service,
     actions,
@@ -350,32 +419,46 @@ const makeSubscriptionHarness = Effect.fn("ProviderAuthService.test.makeSubscrip
     let current: ProviderInstance | undefined = initial;
     let pendingReplacement = replaceDuringFirstLookup;
     let subscribed = false;
-    const service = yield* ProviderAuthService.makeProviderAuthService.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-            subscribeChanges: Effect.gen(function* () {
-              const subscription = yield* PubSub.subscribe(changes);
-              subscribed = true;
-              return subscription;
-            }),
-            getInstance: () =>
-              Effect.gen(function* () {
-                const instance = current;
-                if (pendingReplacement) {
-                  assert.isTrue(subscribed, "Registry changes must be subscribed before lookup.");
-                  current = pendingReplacement;
-                  pendingReplacement = undefined;
-                  yield* PubSub.publish(changes, undefined);
-                }
-                return instance;
+    const context = yield* Layer.build(
+      Layer.effect(
+        ProviderAuthService.ProviderAuthService,
+        ProviderAuthService.makeWithRelease(() => Effect.die("Unexpected session release.")),
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(
+              ProviderInstanceRegistry.ProviderInstanceRegistry,
+              ProviderInstanceRegistry.ProviderInstanceRegistry.of({
+                subscribeChanges: Effect.gen(function* () {
+                  const subscription = yield* PubSub.subscribe(changes);
+                  subscribed = true;
+                  return subscription;
+                }),
+                streamChanges: Stream.fromPubSub(changes),
+                listInstances: Effect.sync(() => (current ? [current] : [])),
+                listUnavailable: Effect.succeed([]),
+                getInstance: () =>
+                  Effect.gen(function* () {
+                    const instance = current;
+                    if (pendingReplacement) {
+                      assert.isTrue(
+                        subscribed,
+                        "Registry changes must be subscribed before lookup.",
+                      );
+                      current = pendingReplacement;
+                      pendingReplacement = undefined;
+                      yield* PubSub.publish(changes, undefined);
+                    }
+                    return instance;
+                  }),
               }),
-          }),
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
-          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
+            ),
+            makeProjectionStoreLayer(),
+          ),
         ),
       ),
     );
+    const service = Context.get(context, ProviderAuthService.ProviderAuthService);
     return {
       service,
       replace: Effect.fn(function* (replacement: ProviderInstance | undefined) {

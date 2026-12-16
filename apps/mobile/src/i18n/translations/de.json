@@ -4161,6 +4161,8 @@
   "0ba7966abb97cdd6": ["Das Update auf onicode@", ["version"], " wurde zurückgerollt."],
   "d3c7cd1eab8e4c60": ["Das Update auf onicode@", ["version"], " ist fehlgeschlagen."],
   "271334d88b8554f9": "Server-Update fehlgeschlagen.",
+  "618f40aa645e4eeb": "Onicode-Tools",
+  "4794fd5ae2302a97": [["count"], " immer erlaubt"],
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",
   "1f18ce565b54190e": [
     [
@@ -4307,6 +4309,7 @@
     ]
   ],
   "a413c99814db28ad": "Genehmigung für Push-Hooks",
+  "c28f422543af48ca": "In diesem Projekt immer erlauben",
   "a27e1df3756e7612": "Push-Hooks dieses Repositorys ausführen?",
   "cd0fd292769f4198": "Hook-Datei",
   "86fd5e56fce46f08": "Konfigurierter Hook",
@@ -12902,6 +12905,7 @@
   "080216bcb7953282": "Vorschau-Browser",
   "cc274ca68179cb42": "Browserzugriff für Agenten",
   "f10b70ce3d236ea6": "Agenten den In-App-Vorschau-Browser nutzen lassen.",
+  "87fb3f6be3f8e816": ["Genehmigung für ", ["tool"], " widerrufen"],
   "e2c145d54ad3df58": "Agenten-Credits beim Mergen entfernen",
   "a3fb8ed4e97fd182": "Erkannte Agenten-Credits aus Merge- und Squash-Nachrichten entfernen, sofern der Host das unterstützt; menschliche Co-Autoren bleiben erhalten. Gilt auch für Auto-Merge. Ausgenommen sind Merge-Queues, Stack-Merges und bestehende Commits.",
   "5dd232f61ab522d2": "Automatisch pullen",
@@ -13590,6 +13594,7 @@
   "79729cd89c9c2464": "Tresor synchronisieren",
   "454ae824ead1e753": "sealed",
   "c3634a39f8c033a6": "Widerrufen",
+  "fffe0c4762768026": "Alle zurücksetzen",
   "ce329f267fe8d040": ["Morning Digest (", ["count"], ")"],
   "607cce73affd6d74": "Tier A",
   "8040cbe8a1653e9b": "Tier B",

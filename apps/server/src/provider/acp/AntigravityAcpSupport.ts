@@ -9,6 +9,7 @@ import {
   type ThreadId,
 } from "@onicode/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { directoryCandidateNames } from "@onicode/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse } from "effect/http";
@@ -890,9 +891,10 @@ export const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileM
     const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
 
     const pluginsDirectory = path.join(configDirectory, "plugins");
-    const plugins = yield* fs
-      .readDirectory(pluginsDirectory)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    const plugins = yield* fs.readDirectoryEntries(pluginsDirectory).pipe(
+      Effect.map(directoryCandidateNames),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
     if (plugins.length === 0) return names;
     const preferences = yield* fs
       .readFileString(path.join(configDirectory, "config.json"))

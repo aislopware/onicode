@@ -1321,6 +1321,7 @@ describe("ChatMarkdown copy", () => {
     const html = new DOMParser().parseFromString(payload?.html ?? "", "text/html");
     expect(html.querySelectorAll("li:not(ul > li, ol > li)")).toHaveLength(0);
   });
+
   it("copies matching footnote labels from separate rendered file chunks", async () => {
     setup();
     const markdown = splitMarkdown(
@@ -1679,6 +1680,25 @@ describe("ChatMarkdown copy", () => {
     };
 
     expect([copied(cells[1]!), copied(cells[3]!)]).toEqual(["[ ]", "[x]"]);
+  });
+
+  it("keeps a checkbox cell the selection ends at", async () => {
+    setup();
+    await using screen = await renderText(
+      '| Task | Done |\n| --- | --- |\n| Alpha | <input type="checkbox"> |\n| Beta | <input type="checkbox" checked> |',
+    );
+    const cells = screen.container.querySelectorAll("th, td");
+    const end = cells[3]!;
+    const range = document.createRange();
+    range.setStart(cells[0]!, 0);
+    range.setEnd(end, end.childNodes.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(
+      "| Task | Done |\n| --- | --- |\n| Alpha | [ ] |",
+    );
   });
 });
 

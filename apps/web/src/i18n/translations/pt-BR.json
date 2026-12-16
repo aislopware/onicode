@@ -4128,6 +4128,8 @@
   "0ba7966abb97cdd6": ["A atualização onicode@", ["version"], " foi revertida."],
   "d3c7cd1eab8e4c60": ["A atualização onicode@", ["version"], " falhou."],
   "271334d88b8554f9": "Falha ao atualizar o servidor.",
+  "618f40aa645e4eeb": "Ferramentas do Onicode",
+  "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
   "1f18ce565b54190e": [
     [
@@ -4272,6 +4274,7 @@
     ]
   ],
   "a413c99814db28ad": "Aprovação de hooks de push",
+  "c28f422543af48ca": "Sempre permitir neste projeto",
   "a27e1df3756e7612": "Executar os hooks de push deste repositório?",
   "cd0fd292769f4198": "Arquivo de hook",
   "86fd5e56fce46f08": "Hook configurado",
@@ -19122,6 +19125,7 @@
   "7e162f5e585f704e": "Thread: parar",
   "fc6b079f314157b8": "Thread: anterior",
   "1c49865d3474a6fc": "Thread: próxima",
+  "30d79ff11cedf981": "Thread: alternar entre lida e não lida",
   "f3d8f81de0f3f663": "Thread: concluir",
   "81af34b9e2bb4ed7": "Thread: fixar",
   "33f48a29f21532b7": "Thread: abrir em janela separada",
@@ -23551,6 +23555,7 @@
   "987a5347ee934741": "Status do servidor:",
   "20ddf247eea5c25a": "Avisos de login dispensados",
   "b6b16f486b5df425": ["Mostrar novamente o aviso de login para ", ["server"]],
+  "87fb3f6be3f8e816": ["Revogar a aprovação de ", ["tool"]],
   "50c4ca8304c74866": ["Não foi possível remover ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " removido"],
   "bdd62a8bfb353e67": ["Remover ", ["server"], " do Onicode"],

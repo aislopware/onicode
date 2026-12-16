@@ -15,10 +15,12 @@ import {
   ProjectId,
   ProviderInstanceId,
   SourceControlProviderKind,
+  TextGenerationError,
   type PullRequestActivity,
   type PullRequestRef,
   type RepositoryIdentity,
 } from "@onicode/contracts";
+import * as TextGenerationOperations from "@onicode/provider-core/server/textGenerationOperations";
 import type {
   ProviderChangeRequestDetail,
   ProviderChangeRequestStack,
@@ -231,11 +233,14 @@ const makeService = (input: {
       ],
     });
     const textGeneration = TextGeneration.TextGeneration.of({
-      generateTranscriptionPostProcessing: () => Effect.die("unused"),
-      generateCommitMessage: () => Effect.die("unused"),
-      generatePrContent: () => Effect.die("unused"),
-      generateBranchName: () => Effect.die("unused"),
-      generateThreadTitle: () => Effect.die("unused"),
+      ...TextGenerationOperations.fromRunner("Test", (request) =>
+        Effect.fail(
+          new TextGenerationError({
+            operation: request.operation,
+            detail: `Test runner does not handle ${request.operation}.`,
+          }),
+        ),
+      ),
       generateReviewGuide: input.generate,
     });
     const baseLayer = PullRequestReviewGuideService.layer.pipe(

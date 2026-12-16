@@ -4096,6 +4096,8 @@
   "0ba7966abb97cdd6": ["Uppdateringen till onicode@", ["version"], " återställdes."],
   "d3c7cd1eab8e4c60": ["Uppdateringen till onicode@", ["version"], " misslyckades."],
   "271334d88b8554f9": "Serveruppdateringen misslyckades.",
+  "618f40aa645e4eeb": "Onicode-verktyg",
+  "4794fd5ae2302a97": ["Alltid tillåtna: ", ["count"]],
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",
   "1f18ce565b54190e": [
     [
@@ -4240,6 +4242,7 @@
     ]
   ],
   "a413c99814db28ad": "Godkännande av push-hooks",
+  "c28f422543af48ca": "Tillåt alltid i det här projektet",
   "a27e1df3756e7612": "Köra det här repositoryts push-hooks?",
   "cd0fd292769f4198": "Hook-fil",
   "86fd5e56fce46f08": "Konfigurerad hook",
@@ -19012,6 +19015,7 @@
   "7e162f5e585f704e": "Tråd: stoppa",
   "fc6b079f314157b8": "Tråd: föregående",
   "1c49865d3474a6fc": "Tråd: nästa",
+  "30d79ff11cedf981": "Tråd: Växla mellan läst och oläst",
   "f3d8f81de0f3f663": "Tråd: markera som klar",
   "81af34b9e2bb4ed7": "Tråd: fäst",
   "33f48a29f21532b7": "Tråd: öppna i eget fönster",
@@ -23442,6 +23446,7 @@
   "987a5347ee934741": "Serverstatus:",
   "20ddf247eea5c25a": "Avfärdade inloggningsuppmaningar",
   "b6b16f486b5df425": ["Visa inloggningsuppmaningen igen för ", ["server"]],
+  "87fb3f6be3f8e816": ["Återkalla godkännandet för ", ["tool"]],
   "50c4ca8304c74866": ["Det gick inte att ta bort ", ["server"]],
   "e63d54d19bfab6c5": [["server"], " togs bort"],
   "bdd62a8bfb353e67": ["Ta bort ", ["server"], " från Onicode"],

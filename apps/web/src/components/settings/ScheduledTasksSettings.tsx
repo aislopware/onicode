@@ -97,7 +97,7 @@ import {
   profileSyncStatusesAtom,
   repoBindingsListAtom,
 } from "../../state/profileSync";
-import { useProjects, useQuietThreadShell, useVisibleThreadShells } from "../../state/entities";
+import { useProjects, useQuietThreadShell, useDestinationThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { scopeThreadRef } from "@onicode/client-runtime/environment";
 import {
@@ -1533,7 +1533,7 @@ function ScheduledTaskDestination({
       : threadMode === "new_thread"
         ? gt`New thread each run`
         : gt`Started by the first run`;
-  const shells = useVisibleThreadShells(open);
+  const shells = useDestinationThreadShells(open);
   // Mounts older settled threads matching the query, which shells may leave out.
   useThreadSearch(open && projectId ? [environmentId] : [], query, {
     titlesOnly: true,

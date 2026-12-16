@@ -4146,6 +4146,8 @@
   "0ba7966abb97cdd6": ["Das Update auf onicode@", ["version"], " wurde zurückgerollt."],
   "d3c7cd1eab8e4c60": ["Das Update auf onicode@", ["version"], " ist fehlgeschlagen."],
   "271334d88b8554f9": "Server-Update fehlgeschlagen.",
+  "618f40aa645e4eeb": "Onicode-Tools",
+  "4794fd5ae2302a97": [["count"], " immer erlaubt"],
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",
   "1f18ce565b54190e": [
     [
@@ -4290,6 +4292,7 @@
     ]
   ],
   "a413c99814db28ad": "Genehmigung für Push-Hooks",
+  "c28f422543af48ca": "In diesem Projekt immer erlauben",
   "a27e1df3756e7612": "Push-Hooks dieses Repositorys ausführen?",
   "cd0fd292769f4198": "Hook-Datei",
   "86fd5e56fce46f08": "Konfigurierter Hook",
@@ -19153,6 +19156,7 @@
   "7e162f5e585f704e": "Thread: Stoppen",
   "fc6b079f314157b8": "Thread: Vorheriger",
   "1c49865d3474a6fc": "Thread: Nächster",
+  "30d79ff11cedf981": "Thread: Zwischen gelesen und ungelesen wechseln",
   "f3d8f81de0f3f663": "Thread: Erledigen",
   "81af34b9e2bb4ed7": "Thread: Anheften",
   "33f48a29f21532b7": "Thread: In eigenem Fenster öffnen",
@@ -23590,6 +23594,7 @@
   "987a5347ee934741": "Serverstatus:",
   "20ddf247eea5c25a": "Ausgeblendete Anmeldeaufforderungen",
   "b6b16f486b5df425": ["Anmeldeaufforderung für ", ["server"], " wieder anzeigen"],
+  "87fb3f6be3f8e816": ["Genehmigung für ", ["tool"], " widerrufen"],
   "50c4ca8304c74866": [["server"], " konnte nicht entfernt werden"],
   "e63d54d19bfab6c5": [["server"], " entfernt"],
   "bdd62a8bfb353e67": [["server"], " aus Onicode entfernen"],

@@ -235,8 +235,15 @@ export function resolveTranscriptCommit(
       : /^[\p{L}\p{M}\p{N}([{'"]/u;
     // Curly quotes and guillemets point either way across languages (»…« in German, ”…” in
     // Swedish), so a mark closes when it hugs the text before it and opens when it hugs the text after.
-    const closesQuote = /[^\s\p{Ps}\p{Pi}][“”«»‹›…]$/u;
-    const opensQuote = /^[“”«»‹›][\p{L}\p{N}]/u;
+    // French spaces « and » from their word, so a no-break space still hugs, and in French any space does.
+    // A French « or ‹ before the caret always opens, so the dictated word is spaced from it.
+    const french = language === "fr";
+    const closesQuote = french
+      ? /(?:[^\s\p{Ps}\p{Pi}](?:[“”»›…]|\p{Zs}[»›])|[«‹])$/u
+      : /[^\s\p{Ps}\p{Pi}](?:[“”«»‹›…]|[\u00A0\u202F][»›])$/u;
+    const opensQuote = french
+      ? /^(?:[“”«»‹›„]|[«‹]\p{Zs})[\p{L}\p{N}]/u
+      : /^(?:[“”«»‹›„]|[«‹][\u00A0\u202F])[\p{L}\p{N}]/u;
     const leftNeedsBoundary =
       (!auto ||
         /^(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(

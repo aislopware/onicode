@@ -378,6 +378,7 @@ export const RawEventId = makeEntityId("RawEventId");
 export type RawEventId = typeof RawEventId.Type;
 export const PlanId = makeEntityId("PlanId");
 export type PlanId = typeof PlanId.Type;
+
 export const ProfileId = TrimmedNonEmptyString.check(Schema.isMaxLength(128)).pipe(
   Schema.brand("ProfileId"),
 );

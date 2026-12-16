@@ -501,15 +501,9 @@ describe("pull request list answers across a reload", () => {
   });
 
   it("names the environment whose list failed while the others' rows still show", () => {
+    const failure = translatableError(msg("Could not reach the environment endpoint."));
     listAnswers.set(local, Atom.make(AsyncResult.success(answer([listEntry(1)]))));
-    listAnswers.set(
-      remote,
-      Atom.make(
-        AsyncResult.failure(
-          Cause.fail(translatableError(msg("Could not reach the environment endpoint."))),
-        ),
-      ),
-    );
+    listAnswers.set(remote, Atom.make(AsyncResult.failure(Cause.fail(failure))));
 
     const view = usePullRequestList([
       { environmentId: local, input },
@@ -520,6 +514,7 @@ describe("pull request list answers across a reload", () => {
     expect(view.error).toEqual({
       environmentId: remote,
       message: "[Could not reach the environment endpoint.]",
+      failure,
     });
   });
 

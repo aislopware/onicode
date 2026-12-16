@@ -113,7 +113,6 @@ export const SERVER_SETTINGS_SYNC = {
   providerModelPreferences: "shared",
   responseStreamingMode: "shared",
   enableProviderUpdateChecks: "shared",
-  autoUpdateProviders: "approval",
   continueThreadsAfterServerUpdate: "shared",
   speechModelId: "shared",
   speechProjectCustomWords: "shared",
@@ -218,6 +217,8 @@ export const SERVER_SETTINGS_SYNC = {
   mcpGatewayEnabled: "local",
   dismissedMcpSignIns: "local",
   disabledAgentMcpServers: "local",
+  codexMcpToolApprovals: "local",
+  autoUpdateProviders: "local",
   backgroundActivity: "local",
   automaticGitFetchInterval: "local",
   providerHealthRefreshInterval: "local",
@@ -273,6 +274,8 @@ export const PROJECT_SCOPED_SYNC_RULES = {
  * Enforced at compile time so new patch ops can never silently skip profile sync publishing.
  */
 export const SERVER_SETTINGS_PATCH_TARGET_KEYS = {
+  rememberCodexMcpToolApproval: ["codexMcpToolApprovals"],
+  revokeCodexMcpToolApprovals: ["codexMcpToolApprovals"],
   setModelFavorites: ["favorites"],
   setModelsHidden: ["providerModelPreferences"],
   setProviderModelOrder: ["providerModelPreferences"],

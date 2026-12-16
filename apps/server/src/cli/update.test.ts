@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ManagedUpdatesPolicy } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -48,19 +49,44 @@ const unrelatedLsof = ProcessRunner.ProcessRunner.of({
     }),
 });
 
-const makeBootServiceLayer = (
-  status: Effect.Effect<BootService.BootServiceStatus> = Effect.die(
-    "unexpected boot service status",
-  ),
-) =>
-  Layer.succeed(
-    BootService.BootService,
-    BootService.BootService.of({
-      status,
-      withStopped: (operation) => operation,
-      restart: Effect.die("unexpected boot service restart"),
-      install: () => Effect.die("unexpected boot service install"),
-      uninstall: Effect.die("unexpected boot service uninstall"),
+const emptyBootServiceLayer = (input: { readonly baseDir: string; readonly logsDir: string }) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const homeDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-update-service-home-" });
+      const runner = ProcessRunner.ProcessRunner.of({
+        run: (command) =>
+          command.command === "busctl"
+            ? Effect.succeed({
+                stdout: "",
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(1),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              })
+            : Effect.die(`unexpected boot service command: ${command.command}`),
+      });
+      return BootService.layer({
+        baseDir: input.baseDir,
+        logsDir: input.logsDir,
+        cliVersion: "0.0.0",
+      }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(ProcessRunner.ProcessRunner, runner),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make(() => Effect.die("unexpected boot service http request")),
+            ),
+            Layer.succeed(HostProcess.Platform, "linux"),
+            Layer.succeed(HostProcess.UserId, 1000),
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: homeDir } })),
+          ),
+        ),
+      );
     }),
   );
 
@@ -155,7 +181,7 @@ it.layer(NodeServices.layer)("onicode update under a managed policy", (it) => {
             limits: { updates },
           }),
           // Refusals happen before the update touches the network, the service, or a process.
-          makeBootServiceLayer(),
+          emptyBootServiceLayer({ baseDir: "/unused", logsDir: "/unused" }),
           unusedProcessRunnerLayer,
           Layer.succeed(HttpClient.HttpClient, httpClient),
         ),
@@ -736,40 +762,62 @@ it.layer(NodeServices.layer)("onicode update with a background service", (it) =>
       const unitPath = path.join(baseDir, "onicode.service");
       const logPath = path.join(baseDir, "boot-service.log");
       // An earlier `onicode update` pointed the service at this version without restarting it.
-      const service = Layer.succeed(
+      const service = Layer.effect(
         BootService.BootService,
-        BootService.BootService.of({
-          status: Effect.succeed<BootService.BootServiceStatus>({
-            supported: true,
-            installed: true,
-            current: false,
-            installedVersion: version,
-            installedBaseDir: baseDir,
-            problems: ["restart-pending"],
-            unitPath,
-            logPath,
+        Effect.map(BootService.BootService, (real) =>
+          BootService.BootService.of({
+            ...real,
+            status: Effect.succeed<BootService.BootServiceStatus>({
+              supported: true,
+              installed: true,
+              current: false,
+              installedVersion: version,
+              installedBaseDir: baseDir,
+              problems: ["restart-pending"],
+              unitPath,
+              logPath,
+            }),
+            install: () =>
+              Effect.succeed({ program: [runtime.entryPath], baseDir, unitPath, logPath }),
           }),
-          withStopped: (operation) => operation,
-          restart: Effect.die("unexpected boot service restart"),
-          install: () =>
-            Effect.succeed({ program: [runtime.entryPath], baseDir, unitPath, logPath }),
-          uninstall: Effect.die("unexpected boot service uninstall"),
-        }),
-      );
+        ),
+      ).pipe(Layer.provide(emptyBootServiceLayer({ baseDir, logsDir: baseDir })));
       const runner = ProcessRunner.ProcessRunner.of({
         run: (input) =>
-          input.args?.includes("__service-preflight") === true
-            ? unrelatedLsof.run(input).pipe(
-                Effect.map((result) => ({
-                  ...result,
-                  stdout: JSON.stringify({
-                    status: "ready",
-                    version,
-                    launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-                  }),
-                })),
-              )
-            : unrelatedLsof.run(input),
+          input.command === "busctl"
+            ? Effect.succeed({
+                stdout: "",
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(1),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              })
+            : input.command === "loginctl"
+              ? Effect.succeed({
+                  stdout: "yes\n",
+                  stderr: "",
+                  code: ChildProcessSpawner.ExitCode(0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                })
+              : input.args?.includes("__service-preflight") === true
+                ? unrelatedLsof.run(input).pipe(
+                    Effect.map((result) => ({
+                      ...result,
+                      stdout: JSON.stringify({
+                        status: "ready",
+                        version,
+                        launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+                      }),
+                    })),
+                  )
+                : unrelatedLsof.run(input),
       });
 
       const output = yield* runUpdate({
@@ -788,6 +836,8 @@ it.layer(NodeServices.layer)("onicode update with a background service", (it) =>
             service,
             Layer.succeed(ProcessRunner.ProcessRunner, runner),
             ManagedPolicy.layerTest(),
+            Layer.succeed(HostProcess.HomeDirectory, baseDir),
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: baseDir } })),
             Layer.succeed(
               HttpClient.HttpClient,
               HttpClient.make(() => Effect.die("unexpected release lookup")),
@@ -828,16 +878,22 @@ it.layer(NodeServices.layer)("onicode update with a service whose home it cannot
         yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
         const unitPath = path.join(baseDir, "onicode.service");
         // A unit that names no home Onicode can read, such as one set only through a drop-in.
-        const service = makeBootServiceLayer(
-          Effect.succeed<BootService.BootServiceStatus>({
-            supported: true,
-            installed: true,
-            current: false,
-            problems: [],
-            unitPath,
-            logPath: path.join(baseDir, "boot-service.log"),
-          }),
-        );
+        const service = Layer.effect(
+          BootService.BootService,
+          Effect.map(BootService.BootService, (real) =>
+            BootService.BootService.of({
+              ...real,
+              status: Effect.succeed<BootService.BootServiceStatus>({
+                supported: true,
+                installed: true,
+                current: false,
+                problems: [],
+                unitPath,
+                logPath: path.join(baseDir, "boot-service.log"),
+              }),
+            }),
+          ),
+        ).pipe(Layer.provide(emptyBootServiceLayer({ baseDir, logsDir: baseDir })));
         const runner = ProcessRunner.ProcessRunner.of({
           run: (input) =>
             input.args?.includes("__service-preflight") === true
@@ -969,15 +1025,7 @@ it.layer(NodeServices.layer)("onicode update checks the database before switchin
       yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
       yield* fs.writeFileString(runtime.entryPath, "");
       yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
-      const service = makeBootServiceLayer(
-        Effect.succeed<BootService.BootServiceStatus>({
-          supported: true,
-          installed: false,
-          current: false,
-          unitPath: path.join(baseDir, "onicode.service"),
-          logPath: path.join(baseDir, "boot-service.log"),
-        }),
-      );
+      const service = emptyBootServiceLayer({ baseDir, logsDir: baseDir });
       const preflightArgs: Array<ReadonlyArray<string>> = [];
       const runner = ProcessRunner.ProcessRunner.of({
         run: (input) => {
@@ -1007,6 +1055,8 @@ it.layer(NodeServices.layer)("onicode update checks the database before switchin
             service,
             Layer.succeed(ProcessRunner.ProcessRunner, runner),
             ManagedPolicy.layerTest(),
+            Layer.succeed(HostProcess.HomeDirectory, baseDir),
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: baseDir } })),
             Layer.succeed(
               HttpClient.HttpClient,
               HttpClient.make(() => Effect.die("unexpected release lookup")),
@@ -1038,15 +1088,7 @@ it.layer(NodeServices.layer)("onicode update checks the database before switchin
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "oni-update-mirror-401-" });
-      const service = makeBootServiceLayer(
-        Effect.succeed<BootService.BootServiceStatus>({
-          supported: true,
-          installed: false,
-          current: false,
-          unitPath: path.join(baseDir, "onicode.service"),
-          logPath: path.join(baseDir, "boot-service.log"),
-        }),
-      );
+      const service = emptyBootServiceLayer({ baseDir, logsDir: baseDir });
 
       const error = yield* runUpdate({
         baseDir,

@@ -4044,6 +4044,8 @@
   "0ba7966abb97cdd6": ["The onicode@", ["version"], " update rolled-back."],
   "d3c7cd1eab8e4c60": ["The onicode@", ["version"], " update failed."],
   "271334d88b8554f9": "Server update failed.",
+  "618f40aa645e4eeb": "Onicode tools",
+  "4794fd5ae2302a97": [["count"], " always allowed"],
   "7d58eea9b7b3617b": "Could not synchronize environment data.",
   "1f18ce565b54190e": [
     [
@@ -4188,6 +4190,7 @@
     ]
   ],
   "a413c99814db28ad": "Push hooks approval",
+  "c28f422543af48ca": "Always allow in this project",
   "a27e1df3756e7612": "Run this repository's push hooks?",
   "cd0fd292769f4198": "Hook file",
   "86fd5e56fce46f08": "Configured hook",
@@ -18896,6 +18899,7 @@
   "7e162f5e585f704e": "Thread: Stop",
   "fc6b079f314157b8": "Thread: Previous",
   "1c49865d3474a6fc": "Thread: Next",
+  "30d79ff11cedf981": "Thread: Toggle Read/Unread",
   "f3d8f81de0f3f663": "Thread: Settle",
   "81af34b9e2bb4ed7": "Thread: Pin",
   "33f48a29f21532b7": "Thread: Pop Out into Window",
@@ -23283,6 +23287,7 @@
   "987a5347ee934741": "Server status:",
   "20ddf247eea5c25a": "Dismissed sign-in prompts",
   "b6b16f486b5df425": ["Show sign-in prompt again for ", ["server"]],
+  "87fb3f6be3f8e816": ["Revoke approval for ", ["tool"]],
   "50c4ca8304c74866": ["Couldn't remove ", ["server"]],
   "e63d54d19bfab6c5": ["Removed ", ["server"]],
   "bdd62a8bfb353e67": ["Remove ", ["server"], " from Onicode"],

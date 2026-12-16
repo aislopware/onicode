@@ -1,13 +1,26 @@
-import { EnvironmentId, OrchestratorMcpFailure, type RuntimeMode } from "@onicode/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import {
+  EnvironmentId,
+  OrchestratorMcpFailure,
+  type RuntimeMode,
+  TrimmedNonEmptyString,
+} from "@onicode/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as PeerNameLookup from "../peer/PeerNameLookup.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 
@@ -22,25 +35,42 @@ interface Call {
 
 const TIMESTAMP = "2026-07-01T00:00:00.000Z";
 
-const unexpectedPeerLink = (method: string) => () =>
-  Effect.die(new Error(`Unexpected call to PeerLinks.${method}`));
-
-const peerLinksLayer = (disabled?: string) =>
-  Layer.succeed(
-    PeerLinks.PeerLinks,
-    PeerLinks.PeerLinks.of({
-      disabled,
-      link: unexpectedPeerLink("link"),
-      linkUnlessLinked: unexpectedPeerLink("linkUnlessLinked"),
-      list: Effect.die(new Error("Unexpected call to PeerLinks.list")),
-      names: Effect.die(new Error("Unexpected call to PeerLinks.names")),
-      get: unexpectedPeerLink("get"),
-      unlink: unexpectedPeerLink("unlink"),
-      resolve: unexpectedPeerLink("resolve"),
-      recordOutcome: unexpectedPeerLink("recordOutcome"),
-      recordExpiry: unexpectedPeerLink("recordExpiry"),
-    }),
+const peerLinksLayer = (disabledByOrg?: string) => {
+  const settings = ServerSettings.layerTest(
+    undefined,
+    disabledByOrg === undefined
+      ? undefined
+      : {
+          organization: TrimmedNonEmptyString.make(disabledByOrg),
+          lockedSettings: [],
+          limits: { linkedEnvironments: false },
+        },
   );
+  const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  const config = ServerConfig.layerTest(process.cwd(), { prefix: "oni-workflow-agent-links-" });
+  const secrets = ServerSecretStore.layer.pipe(Layer.provide(config), Layer.provide(node));
+  const environment = ServerEnvironment.layer.pipe(
+    Layer.provide(secrets),
+    Layer.provide(settings),
+    Layer.provide(config),
+    Layer.provide(node),
+  );
+  return PeerLinks.layer.pipe(
+    Layer.provide(
+      Layer.succeed(PeerNameLookup.Resolver, {
+        lookup: () => Promise.resolve([]),
+        concurrent: 1,
+      }),
+    ),
+    Layer.provide(settings),
+    Layer.provide(SqlitePersistence.layerMemory),
+    Layer.provide(secrets),
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(environment),
+    Layer.provide(node),
+    Layer.orDie,
+  );
+};
 
 const decodeAnswer = <S extends Schema.Decoder<unknown>>(schema: S, value: unknown) =>
   Schema.decodeUnknownEffect(schema)(value).pipe(Effect.orDie);
@@ -48,7 +78,7 @@ const decodeAnswer = <S extends Schema.Decoder<unknown>>(schema: S, value: unkno
 /** The other environment, played by the test: each tool answers from a list, in order. */
 const peer = (
   answers: Record<string, ReadonlyArray<unknown>>,
-  disabled?: string,
+  disabledByOrg?: string,
   maxRuntimeMode?: RuntimeMode,
 ) => {
   const calls: Array<Call> = [];
@@ -70,13 +100,13 @@ const peer = (
           }),
       }),
     ),
-    peerLinksLayer(disabled),
+    peerLinksLayer(disabledByOrg),
     ServerSettings.layerTest(
       {},
       maxRuntimeMode === undefined
         ? undefined
         : { organization: "Example Corp", lockedSettings: [], limits: { maxRuntimeMode } },
-    ),
+    ).pipe(Layer.orDie),
   );
   return { calls, layer };
 };
@@ -251,10 +281,8 @@ it.effect("starts a thread there by the project's folder, with the step's key as
     // An administrator's ceiling here holds over a full-access link too.
     const capped = peer(
       {
-        oni_project_list: [
-          { projects: [{ id: "p-app", workspaceRoot: "/work/app" }], nextCursor: null },
-        ],
-        oni_thread_launch: [{ threadId: "thread-1", runId: "turn-1" }],
+        oni_project_list: [{ projects: [project("p-app", "/work/app")], nextCursor: null }],
+        oni_thread_launch: [launched],
       },
       undefined,
       "auto",
@@ -306,7 +334,7 @@ it.effect("registers a folder that is not a project there yet", () =>
 
 it.effect("does not start anything while a policy turns links off", () =>
   Effect.gen(function* () {
-    const there = peer({}, "Example Corp turned linked environments off.");
+    const there = peer({}, "Example Corp");
     const error = yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
         links.start(input, "env-b", "workflow:k", EnvironmentId.make("env-a")),
@@ -369,28 +397,20 @@ it.effect("a turn a restart continued there is followed to its continuation's re
     const there = peer({
       oni_thread_wait: [{ ...waited, runId: "turn-2", timedOut: false, output: { head: "abc" } }],
       oni_thread_read: [
-        {
-          recentRuns: [
-            { runId: "turn-2", status: "completed" },
-            { runId: "turn-1", status: "interrupted" },
-          ],
-          items: [],
-        },
+        readPage({
+          recentRuns: [threadRun("turn-2", "completed", 2), threadRun("turn-1", "interrupted", 1)],
+        }),
         // An older peer refuses a read back from the end, and reads from the start without one.
         new OrchestratorMcpFailure({
           code: "invalid_request",
           message:
             "Invalid parameters for tool 'oni_thread_read': Unknown argument \"beforePosition\". Accepted arguments: threadId, afterPosition, limit.",
         }),
-        {
-          recentRuns: [],
+        readPage({
           hasMore: false,
           nextPosition: null,
-          items: [
-            { type: "assistant_message", runId: "turn-1", text: "cut off", textTruncated: false },
-            { type: "assistant_message", runId: "turn-2", text: "finished", textTruncated: false },
-          ],
-        },
+          items: [assistant(1, "turn-1", "cut off"), assistant(2, "turn-2", "finished")],
+        }),
       ],
     });
     const result = yield* Effect.provide(
@@ -415,13 +435,6 @@ it.effect("a turn a restart continued there is followed to its continuation's re
     );
   }),
 );
-
-const assistant = (runId: string, text: string) => ({
-  type: "assistant_message",
-  runId,
-  text,
-  textTruncated: false,
-});
 
 it.effect("collects a linked turn after fifty newer turns push it out of recentRuns", () =>
   Effect.gen(function* () {

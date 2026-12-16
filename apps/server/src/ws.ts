@@ -34,6 +34,7 @@ import { SkillFetcher } from "./skills/SkillFetcher.ts";
 import { setSkillEnabled } from "./skills/skillSwitches.ts";
 import { SkillStore } from "./skills/SkillStore.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import { CanRememberProjectApproval } from "./orchestration-v2/CommandPolicy.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -72,6 +73,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   type AuthEnvironmentScope,
   ProviderDriverKind,
   WorkflowRequestError,
@@ -3304,7 +3306,13 @@ export const layerWsRpc = (
                     ("creationSource" in client ? client.creationSource : undefined) ?? "web",
                 }),
                 { managesProviders: currentSession.scopes.includes(AuthProvidersManageScope) },
-              ).pipe(Effect.provide(intakeContext)),
+              ).pipe(
+                Effect.provide(intakeContext),
+                Effect.provideService(
+                  CanRememberProjectApproval,
+                  currentSession.scopes.includes(AuthSettingsWriteScope),
+                ),
+              ),
             );
           return Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": command.commandId,

@@ -1,5 +1,6 @@
 import * as EffectNodeStream from "@effect/platform-node/NodeStream";
 import type { ClaudeSettings, ServerProviderSkill } from "@onicode/contracts";
+import { directoryCandidateNames } from "@onicode/shared/directoryEntries";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -448,9 +449,10 @@ const expandInlinePluginDirectory = Effect.fnUntraced(function* (directory: stri
   for (const component of [path.join(".claude-plugin", "plugin.json"), "skills", "SKILL.md"]) {
     if (yield* exists(path.join(directory, component))) return [directory];
   }
-  const children = yield* fileSystem
-    .readDirectory(directory)
-    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  const children = yield* fileSystem.readDirectoryEntries(directory).pipe(
+    Effect.map(directoryCandidateNames),
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+  );
   return yield* Effect.filter(
     [...children].sort().map((child) => path.join(directory, child)),
     (child) => exists(path.join(child, ".claude-plugin", "plugin.json")),
@@ -1249,9 +1251,10 @@ export const discoverClaudeSkillTargets = Effect.fn("discoverClaudeSkillTargets"
           ? [archive ? rootName.replace(/\.zip$/i, "") : rootName]
           : archive
             ? archivedSkillFolders(archive)
-            : yield* fileSystem
-                .readDirectory(root.directory)
-                .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+            : yield* fileSystem.readDirectoryEntries(root.directory).pipe(
+                Effect.map(directoryCandidateNames),
+                Effect.orElseSucceed((): ReadonlyArray<string> => []),
+              );
 
         const files = yield* Effect.forEach(
           [...entries].sort(),

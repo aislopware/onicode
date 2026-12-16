@@ -183,9 +183,11 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
   }),
 );
 
+type ContinuationKeySource = string | (() => string);
+
 function makeRegistry(
   adapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>,
-  continuationKeys?: Readonly<Record<string, string>>,
+  continuationKeys?: Readonly<Record<string, ContinuationKeySource>>,
 ): ProviderAdapterRegistryV2Shape {
   const get = Effect.fn("ProviderAdapterRegistry.get")(function* (instanceId: ProviderInstanceId) {
     const adapter = adapters.find((candidate) => candidate.instanceId === instanceId);
@@ -209,9 +211,15 @@ function makeRegistry(
                   (cause) => new ProviderAdapterRegistryMetadataError({ instanceId, cause }),
                 ),
               );
+            const configuredKey = continuationKeys[instanceId];
             return {
               driver: adapter.driver,
-              continuationKey: continuationKeys[instanceId] ?? `${adapter.driver}:${instanceId}`,
+              continuationKey:
+                configuredKey === undefined
+                  ? `${adapter.driver}:${instanceId}`
+                  : typeof configuredKey === "function"
+                    ? configuredKey()
+                    : configuredKey,
               enabled: true,
               capabilities,
             };
@@ -222,7 +230,7 @@ function makeRegistry(
 
 export function layerFromAdapters(
   adapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>,
-  options?: { readonly continuationKeys?: Readonly<Record<string, string>> },
+  options?: { readonly continuationKeys?: Readonly<Record<string, ContinuationKeySource>> },
 ): Layer.Layer<ProviderAdapterRegistryV2> {
   return Layer.succeed(
     ProviderAdapterRegistryV2,

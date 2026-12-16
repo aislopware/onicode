@@ -2074,6 +2074,7 @@ function ThreadDetailBody(
                             nestedScrollEnabled
                           >
                             <PendingApprovalCard
+                              environmentId={props.environmentId}
                               canOperateThread={props.canOperateThread}
                               canManageProviders={canManageProviders}
                               approval={props.activePendingApproval}
