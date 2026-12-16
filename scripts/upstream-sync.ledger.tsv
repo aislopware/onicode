@@ -10332,3 +10332,4 @@ ae5fa3049f	take	fix(shared): find thread titles with decomposed kana in the comm
 0c45b40c47	take	adapted: kept Onicode refreshSingleHost and reconcileFibers cleanup in applySettings, wired syncSettings in listHost/retryHost, updated Onicode-only AgentDeviceTarget.test.ts writeAgentDeviceConfig calls, omitted absent SimlockDeviceHost
 d60ff895eb	take	fix(server): diffs show a symlink's new target when it is named like a PDF or image (#57319)
 3f1a010281	take	adapted: omitted removed mobile-nitro; ported threadFeed.ts changes into apps/mobile/src/lib/threadActivity.ts; kept Onicode todo_list, isNotice, and observeLabelCutOff in web/mobile work log rows
+21848c811e	take	fix(server): No project threads stop using a Git repository around the Onicode home (#57346)
