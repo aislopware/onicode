@@ -476,6 +476,7 @@ const makeTestPoolRouter = (
       bindReservationToRun: () => Effect.void,
       releaseReservation: () => Effect.void,
       releaseReservationsForRun: () => Effect.void,
+      hasEligibleFailoverTarget: () => Effect.succeed(false),
       selectFailoverTarget: () => Effect.succeed(null),
       recordFailoverHop: () => Effect.void,
       recordFailure: () => Effect.succeed(null),

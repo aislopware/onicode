@@ -438,7 +438,12 @@ export function workEntryRowLabel(
     resolve,
   );
   if (commandless) return commandless;
-  const fileLabel = workEntryFileLabel(entry, resolve);
+  const firstFilePath = entry.changedFiles?.[0];
+  const fileLabel = workEntryFileLabel(
+    entry,
+    resolve,
+    firstFilePath ? formatWorkspaceRelativePath(firstFilePath, workspaceRoot) : undefined,
+  );
   if (fileLabel) return compactWorkEntryText(fileLabel);
   const action = toolGroupAction(entry);
   const isToolRead = action === "read" && entry.itemType === "dynamic_tool";
@@ -504,6 +509,7 @@ const presentedActivityGroupsCache = new WeakMap<
     readonly activeTail: boolean;
     readonly failedRun: boolean;
     readonly windowsHost: boolean;
+    readonly workspaceRoot: string | null | undefined;
     readonly locale: string | undefined;
     readonly rows: ReadonlyArray<ThreadFeedEntry>;
   }
@@ -1275,6 +1281,7 @@ function singleToolCallLabel(
   activity: ThreadFeedActivity,
   expanded: boolean,
   resolve: MessageResolver,
+  workspaceRoot?: string | null,
 ): string {
   if (activity.workEntry.itemType === "reasoning") {
     if (expanded) {
@@ -1288,7 +1295,12 @@ function singleToolCallLabel(
       resolve(msg("Thought"))
     );
   }
-  const fileLabel = workEntryFileLabel(activity.workEntry, resolve);
+  const firstFilePath = activity.workEntry.changedFiles?.[0];
+  const fileLabel = workEntryFileLabel(
+    activity.workEntry,
+    resolve,
+    firstFilePath ? formatWorkspaceRelativePath(firstFilePath, workspaceRoot) : undefined,
+  );
   if (fileLabel) return compactWorkEntryText(fileLabel);
   const presentation = resolveWorkEntryToolPresentation(activity.workEntry, "completed", resolve);
   if (presentation) return presentation.displayName;
@@ -2093,6 +2105,7 @@ function presentationRestart(
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.windowsHost !== display.windowsHost ||
+    previous.display.workspaceRoot !== display.workspaceRoot ||
     previous.display.hasSubagents !== display.hasSubagents ||
     previous.display.pinnedTaskPlanId !== display.pinnedTaskPlanId ||
     previous.display.environmentId !== display.environmentId ||
@@ -2317,6 +2330,7 @@ export interface ThreadFeedDisplay {
   readonly revealedMessageId: MessageId | null;
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
   readonly windowsHost?: boolean;
+  readonly workspaceRoot?: string | null;
 }
 
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
@@ -2427,6 +2441,7 @@ export function deriveThreadFeedPresentation(
   const retainedFeedIndices: number[] = [];
   const { toolCallVisibility, revealedMessageId } = display;
   const windowsHost = display.windowsHost ?? false;
+  const workspaceRoot = display.workspaceRoot;
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
   const failedRunIds = failedFeedRunIds(feed, latestRun);
@@ -2759,6 +2774,7 @@ export function deriveThreadFeedPresentation(
           visibleEntry.runId !== activeRunId &&
           failedRunIds.has(visibleEntry.runId),
         windowsHost,
+        workspaceRoot,
         resolve,
         locale,
       );
@@ -3007,6 +3023,7 @@ function appendPresentedFeedEntry(
   activeTail: boolean,
   failedRun: boolean,
   windowsHost: boolean,
+  workspaceRoot: string | null | undefined,
   resolve: MessageResolver,
   locale: string | undefined,
 ): void {
@@ -3044,6 +3061,7 @@ function appendPresentedFeedEntry(
     cached.activeTail !== activeTail ||
     cached.failedRun !== failedRun ||
     cached.windowsHost !== windowsHost ||
+    cached.workspaceRoot !== workspaceRoot ||
     cached.locale !== locale ||
     cached.rows.some(
       (row) => row.type === "work-toggle" && expandedWorkGroupIds.has(row.groupId) !== row.expanded,
@@ -3059,10 +3077,11 @@ function appendPresentedFeedEntry(
       activeTail,
       failedRun,
       windowsHost,
+      workspaceRoot,
       resolve,
       locale,
     );
-    cached = { liveRunId, activeTail, failedRun, windowsHost, locale, rows };
+    cached = { liveRunId, activeTail, failedRun, windowsHost, workspaceRoot, locale, rows };
     presentedActivityGroupsCache.set(entry, cached);
   }
   for (const row of cached.rows) {
@@ -3079,6 +3098,7 @@ function appendActivityGroupRows(
   activeTail: boolean,
   failedRun: boolean,
   windowsHost: boolean,
+  workspaceRoot: string | null | undefined,
   resolve: MessageResolver,
   locale: string | undefined,
 ): void {
@@ -3118,6 +3138,7 @@ function appendActivityGroupRows(
       isWorking,
       activeTail && isTrailingRun,
       windowsHost,
+      workspaceRoot,
       resolve,
       locale,
     );
@@ -3162,6 +3183,7 @@ function appendToolGroupRows(
   isWorking: boolean,
   activeTail: boolean,
   windowsHost: boolean,
+  workspaceRoot: string | null | undefined,
   resolve: MessageResolver,
   locale: string | undefined,
 ): void {
@@ -3180,8 +3202,9 @@ function appendToolGroupRows(
   const singleActivity = activities.length === 1 ? latestActivity : null;
   const rowLabelsItself =
     singleActivity !== null &&
-    singleActivity.workEntry.itemType === "dynamic_tool" &&
-    toolGroupAction(singleActivity.workEntry) === "read";
+    ((singleActivity.workEntry.itemType === "dynamic_tool" &&
+      toolGroupAction(singleActivity.workEntry) === "read") ||
+      workEntryFileAction(singleActivity.workEntry) !== undefined);
   const groupSummary = summarizeToolGroup(
     activities.map((activity) => activity.workEntry),
     resolve,
@@ -3225,14 +3248,14 @@ function appendToolGroupRows(
       ? latestActivity.lifecycleStatus === "inProgress"
         ? resolve(msg("Thinking"))
         : resolve(msg("Thought"))
-      : liveToolActivitySummary(latestActivity, live, windowsHost, resolve)
+      : liveToolActivitySummary(latestActivity, live, windowsHost, resolve, workspaceRoot)
     : pureReasoningDurationMs !== null
       ? formatThoughtDurationLabel(pureReasoningDurationMs, resolve)
       : singleActivity !== null &&
           singleActivity.toolLike &&
           (toolGroupAction(singleActivity.workEntry) !== "edit" ||
             workEntryFileAction(singleActivity.workEntry))
-        ? singleToolCallLabel(singleActivity, expanded, resolve)
+        ? singleToolCallLabel(singleActivity, expanded, resolve, workspaceRoot)
         : singleActivity !== null && !singleActivity.toolLike
           ? singleActivity.workEntry.label
           : groupSummary.summary;
@@ -3334,6 +3357,7 @@ function liveToolActivitySummary(
   presentTense: boolean,
   windowsHost: boolean,
   resolve: MessageResolver,
+  workspaceRoot?: string | null,
 ): string {
   const status = liveActivityToolStatus(activity.lifecycleStatus, presentTense);
   if (activity.workEntry.itemType === "reasoning") {
@@ -3342,7 +3366,12 @@ function liveToolActivitySummary(
         (status === "inProgress" ? resolve(msg("Thinking")) : resolve(msg("Thought"))),
     );
   }
-  const fileLabel = workEntryFileLabel(activity.workEntry, resolve);
+  const firstFilePath = activity.workEntry.changedFiles?.[0];
+  const fileLabel = workEntryFileLabel(
+    activity.workEntry,
+    resolve,
+    firstFilePath ? formatWorkspaceRelativePath(firstFilePath, workspaceRoot) : undefined,
+  );
   if (fileLabel) return compactWorkEntryText(fileLabel);
   const presentation = resolveWorkEntryToolPresentation(
     { ...activity.workEntry, toolLifecycleStatus: status },

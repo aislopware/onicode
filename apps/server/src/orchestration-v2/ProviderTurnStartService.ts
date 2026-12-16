@@ -63,6 +63,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import { ProviderPoolRouter } from "../provider/ProviderPoolRouter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import {
@@ -615,6 +616,7 @@ export const layer: Layer.Layer<
     const instructions = yield* InstructionsService;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const poolRouterOption = yield* Effect.serviceOption(ProviderPoolRouter);
     const schedulerOption = yield* Effect.serviceOption(Scheduler.Scheduler);
     const sql = yield* SqlClient.SqlClient;
 
@@ -4233,7 +4235,16 @@ export const layer: Layer.Layer<
                 input.launchSlot,
                 run.modelSelection.model,
                 thread.worktreePath === null ? undefined : path.resolve(thread.worktreePath),
-                { failOnQuotaBlock: thread.accountRouting?.mode === "auto" },
+                thread.accountRouting?.mode === "auto" && Option.isSome(poolRouterOption)
+                  ? {
+                      canFailoverOnQuotaBlock: poolRouterOption.value.hasEligibleFailoverTarget({
+                        threadId: thread.id,
+                        currentSelection: run.modelSelection,
+                        accountRouting: thread.accountRouting,
+                        projectId: thread.projectId,
+                      }),
+                    }
+                  : undefined,
               );
               if (admission.quotaBlocked) {
                 yield* failStartingRunForQuotaBlock(admission.quotaResetAt);

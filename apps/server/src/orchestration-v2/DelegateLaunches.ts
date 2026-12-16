@@ -156,7 +156,7 @@ interface Job {
   readonly checkout: string | undefined;
   readonly instanceId: ProviderInstanceId;
   readonly model: string | undefined;
-  readonly failOnQuotaBlock: boolean;
+  readonly canFailoverOnQuotaBlock: Effect.Effect<boolean> | undefined;
   account: Account;
   readonly attemptId: RunAttemptId;
   readonly slot: LaunchSlot;
@@ -170,6 +170,7 @@ interface QuotaHold {
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
+  readonly isHardQuota?: boolean;
   readonly auth: ServerProvider["auth"] | undefined;
   readonly at: number;
   readonly reset: number;
@@ -269,6 +270,7 @@ function reconcileQuota(
       at: confirmedAt,
       auth,
       reset,
+      isHardQuota: true,
       ...(model !== undefined && { model: typeof model === "string" ? model : window }),
     };
   }
@@ -319,12 +321,20 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function modelBlockedReset({ modelResets }: Account, model: string | undefined): number | null {
+function modelBlockedReset(
+  { modelResets }: Account,
+  model: string | undefined,
+  options?: { readonly hardQuotaOnly?: boolean },
+): number | null {
   if (!model || !modelResets.size) return null;
-  const exact = modelResets.get(model);
-  if (exact) return exact.reset;
+  const hardQuotaOnly = options?.hardQuotaOnly === true;
   let latest: number | null = null;
+  const exact = modelResets.get(model);
+  if (exact && (!hardQuotaOnly || exact.isHardQuota === true)) {
+    latest = exact.reset;
+  }
   for (const entry of modelResets.values()) {
+    if (hardQuotaOnly && entry.isHardQuota !== true) continue;
     if (
       typeof entry.model === "object" &&
       (entry.model.modelIds?.includes(model) ?? windowLimitsModel(entry.model, model))
@@ -333,6 +343,18 @@ function modelBlockedReset({ modelResets }: Account, model: string | undefined):
     }
   }
   return latest;
+}
+
+function hardQuotaResetFor(
+  account: Account,
+  model: string | undefined,
+  now: number,
+): number | null {
+  const accountReset =
+    account.quota?.isHardQuota === true && account.quota.reset > now ? account.quota.reset : 0;
+  const modelReset = modelBlockedReset(account, model, { hardQuotaOnly: true }) ?? 0;
+  const latest = Math.max(accountReset, modelReset);
+  return latest > now ? latest : null;
 }
 
 function modelBlocked(account: Account, model: string | undefined) {
@@ -372,7 +394,7 @@ export class DelegateLaunches extends Context.Service<
       slot: LaunchSlot,
       model?: string,
       checkout?: string,
-      options?: { readonly failOnQuotaBlock?: boolean },
+      options?: { readonly canFailoverOnQuotaBlock?: Effect.Effect<boolean> },
     ) => Effect.Effect<
       {
         readonly quotaBlocked: boolean;
@@ -700,28 +722,22 @@ const make = Effect.gen(function* () {
           limit(account, now);
         }
       }
-      if (account.modelResets.size > 0) {
-        for (const job of pending) {
-          if (!job.failOnQuotaBlock) continue;
-          const resetAt = modelBlockedReset(account, job.model);
-          if (resetAt !== null && resetAt > now) {
-            pending.delete(job);
-            yield* Deferred.succeed(job.ready, { quotaBlocked: true, resetAt });
-          }
+      if (pending.size > 0) {
+        const pendingSnapshot = Array.from(pending);
+        for (const job of pendingSnapshot) {
+          if (!job.canFailoverOnQuotaBlock || !pending.has(job)) continue;
+          if (hardQuotaResetFor(account, job.model, now) === null) continue;
+          const canFailover = yield* job.canFailoverOnQuotaBlock.pipe(
+            Effect.orElseSucceed(() => false),
+          );
+          const resetAt = hardQuotaResetFor(account, job.model, now);
+          if (!canFailover || resetAt === null || !pending.has(job)) continue;
+          pending.delete(job);
+          yield* Deferred.succeed(job.ready, { quotaBlocked: true, resetAt });
         }
       }
       const blockedUntil = quotaDeadline(account.quota);
       if (blockedUntil > now) {
-        if ((account.quota?.reset ?? 0) > now) {
-          for (const job of pending) {
-            if (!job.failOnQuotaBlock) continue;
-            pending.delete(job);
-            yield* Deferred.succeed(job.ready, {
-              quotaBlocked: true,
-              resetAt: account.quota!.reset,
-            });
-          }
-        }
         deadline = Math.min(deadline, blockedUntil);
         continue;
       }
@@ -812,7 +828,7 @@ const make = Effect.gen(function* () {
     }),
     acquire: Effect.fn("DelegateLaunches.acquire")(
       function* (instanceId, parent, attemptId, slot, model, checkout, options) {
-        const failOnQuotaBlock = options?.failOnQuotaBlock === true;
+        const canFailoverOnQuotaBlock = options?.canFailoverOnQuotaBlock;
         const ready = yield* Deferred.make<LaunchDecision>();
         const { key, provider } = yield* accountKey(instanceId);
         const job = yield* Effect.acquireRelease(
@@ -826,7 +842,7 @@ const make = Effect.gen(function* () {
               parentTurn: sequence,
               instanceId,
               model,
-              failOnQuotaBlock,
+              canFailoverOnQuotaBlock,
               account,
               attemptId,
               slot,
@@ -973,9 +989,15 @@ const make = Effect.gen(function* () {
       // restart only the current account's own exhausted windows can set a deadline.
       const awaitingProbe =
         restoring && (yield* instance?.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false));
+      const isHardQuota =
+        !restoring &&
+        item.status === "failed" &&
+        item.failure.class === "usage_limit" &&
+        item.failure.limitKind === "quota";
       const hold: QuotaHold = {
         ...(restoring && { candidateUntil: reset }),
         ...(awaitingProbe && { probeUntil: Math.min(reset || Infinity, now + OBSERVATION_MS) }),
+        ...(isHardQuota && { isHardQuota: true }),
         auth: restoring ? undefined : auth,
         at,
         reset: restoring ? 0 : reset,
@@ -984,8 +1006,21 @@ const make = Effect.gen(function* () {
         const { model, resetAt, windowId } = modelCooldown;
         const end = Date.parse(resetAt);
         const id = windowId ?? model;
-        if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
-          account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
+        const existingModelReset = account.modelResets.get(id);
+        if (
+          end > Math.max(now, existingModelReset?.reset ?? 0) ||
+          (end > now &&
+            end === existingModelReset?.reset &&
+            isHardQuota &&
+            existingModelReset.isHardQuota !== true)
+        )
+          account.modelResets.set(id, {
+            model: windowId ? { id } : model,
+            reset: end,
+            at,
+            auth,
+            ...(isHardQuota && { isHardQuota: true }),
+          });
       }
       if (current) reconcileModels(account, current, now, at);
       if (!checkQuota) return yield* signal;
@@ -993,7 +1028,13 @@ const make = Effect.gen(function* () {
       if (quota) {
         const previous = account.quota;
         if (!previous || quota.reset > previous.reset) account.quota = quota;
-        else if (!previous.reset && !quota.reset) {
+        else if (
+          quota.reset === previous.reset &&
+          quota.isHardQuota === true &&
+          previous.isHardQuota !== true
+        ) {
+          account.quota = { ...previous, isHardQuota: true };
+        } else if (!previous.reset && !quota.reset) {
           account.quota = {
             ...(previous.at > quota.at ? previous : quota),
             ...(restoring &&

@@ -215,17 +215,18 @@ it.effect(
 );
 
 it.effect(
-  "releases auto-routed delegates immediately on quota block while non-auto delegates wait for reset",
+  "releases auto-routed delegates only on hard quota when a failover target exists, keeping throttles and unroutable pools parked",
   () =>
     Effect.gen(function* () {
       const launches = yield* DelegateLaunches.DelegateLaunches;
       const instanceA = ProviderInstanceId.make("pool-account-a");
       const slot = { capacity: 1, release: Effect.void };
       const now = yield* DateTime.now;
-      const resetAtMs = DateTime.toEpochMillis(now) + 3_600_000;
-      const resetAtIso = DateTime.formatIso(DateTime.makeUnsafe(resetAtMs));
+      const throttleResetMs = DateTime.toEpochMillis(now) + 20_000;
+      const throttleResetIso = DateTime.formatIso(DateTime.makeUnsafe(throttleResetMs));
+      const quotaResetMs = DateTime.toEpochMillis(now) + 3_600_000;
+      const quotaResetIso = DateTime.formatIso(DateTime.makeUnsafe(quotaResetMs));
 
-      // First grant on account A, then account A hits a confirmed quota limit before the sibling runs.
       const granted = yield* launches.acquire(
         instanceA,
         threadId,
@@ -233,34 +234,66 @@ it.effect(
         slot,
         "claude-opus-5-5",
         undefined,
-        { failOnQuotaBlock: true },
+        { canFailoverOnQuotaBlock: Effect.succeed(true) },
       );
       assert.isFalse(granted.quotaBlocked);
 
-      const pendingAuto = yield* launches
+      const pendingAutoWithTarget = yield* launches
         .acquire(
           instanceA,
           threadId,
-          RunAttemptId.make("attempt-auto"),
+          RunAttemptId.make("attempt-auto-target"),
           slot,
           "claude-opus-5-5",
           undefined,
-          { failOnQuotaBlock: true },
+          { canFailoverOnQuotaBlock: Effect.succeed(true) },
         )
         .pipe(Effect.scoped, Effect.forkScoped);
-      const pendingPinned = yield* launches
+      const pendingAutoNoTarget = yield* launches
         .acquire(
           instanceA,
           threadId,
-          RunAttemptId.make("attempt-pinned"),
+          RunAttemptId.make("attempt-auto-no-target"),
           slot,
           "claude-opus-5-5",
           undefined,
-          { failOnQuotaBlock: false },
+          { canFailoverOnQuotaBlock: Effect.succeed(false) },
         )
         .pipe(Effect.scoped, Effect.forkScoped);
 
-      // Account A hits a 1-hour usage limit.
+      // A 20-second throttle cooldown must keep even routable auto delegates parked.
+      yield* launches.observe(
+        instanceA,
+        {
+          id: TurnItemId.make("throttle-hit"),
+          providerThreadId,
+          startedAt: now,
+          updatedAt: now,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            limitKind: "throttle",
+            code: "rate_limit",
+            message: "Server is temporarily limiting requests",
+            retryable: true,
+            resetAt: throttleResetIso,
+          },
+        },
+        {
+          timedRetries: new Map(),
+          model: "claude-opus-5-5",
+          modelCooldown: {
+            model: "claude-opus-5-5",
+            resetAt: throttleResetIso,
+            accountResetAt: null,
+          },
+        },
+      );
+      yield* TestClock.adjust("1 second");
+      assert.isUndefined(pendingAutoWithTarget.pollUnsafe());
+      assert.isUndefined(pendingAutoNoTarget.pollUnsafe());
+
+      // Now account A hits a confirmed 1-hour hard quota limit.
       yield* launches.observe(
         instanceA,
         {
@@ -271,31 +304,32 @@ it.effect(
           status: "failed",
           failure: {
             class: "usage_limit",
+            limitKind: "quota",
             code: "rate_limit",
             message: "Usage limit reached",
             retryable: false,
-            resetAt: resetAtIso,
+            resetAt: quotaResetIso,
           },
         },
         { timedRetries: new Map(), model: "claude-opus-5-5" },
       );
 
-      // Pending auto-routed sibling wakes immediately as quota-blocked for pool failover.
-      const autoAdmission = yield* Fiber.join(pendingAuto);
+      // Pending auto delegate with an eligible failover target wakes immediately as quota-blocked.
+      const autoAdmission = yield* Fiber.join(pendingAutoWithTarget);
       assert.isTrue(autoAdmission.quotaBlocked);
-      assert.equal(autoAdmission.quotaResetAt, resetAtMs);
+      assert.equal(autoAdmission.quotaResetAt, quotaResetMs);
 
-      // Already-granted auto-routed launch fails `valid` and `retry` returns quotaBlocked immediately.
+      // Already-granted auto launch fails `valid` and `retry` returns quotaBlocked immediately.
       assert.isFalse(yield* granted.valid);
       const retried = yield* granted.retry;
       assert.isTrue(retried.quotaBlocked);
-      assert.equal(retried.quotaResetAt, resetAtMs);
+      assert.equal(retried.quotaResetAt, quotaResetMs);
 
-      // Non-auto delegate stays parked until the reset timestamp arrives.
-      assert.isUndefined(pendingPinned.pollUnsafe());
+      // Auto delegate with no eligible failover target stays parked until the reset arrives.
+      assert.isUndefined(pendingAutoNoTarget.pollUnsafe());
       yield* TestClock.adjust("1 hour");
-      const pinnedAdmission = yield* Fiber.join(pendingPinned);
-      assert.isFalse(pinnedAdmission.quotaBlocked);
+      const parkedAdmission = yield* Fiber.join(pendingAutoNoTarget);
+      assert.isFalse(parkedAdmission.quotaBlocked);
     }).pipe(
       Effect.scoped,
       Effect.provide(

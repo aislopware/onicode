@@ -4502,9 +4502,9 @@ it("shows command descriptions and file create/edit labels in classic mobile thr
       {
         ...base("file-create", "2026-06-20T00:00:04.000Z", 2),
         type: "file_change",
-        fileName: "src/newFile.ts",
+        fileName: "/repo/src/newFile.ts",
         operation: "create",
-        changes: [{ operation: "add", path: "src/newFile.ts" }],
+        changes: [{ operation: "add", path: "/repo/src/newFile.ts" }],
       },
       2,
     ),
@@ -4512,6 +4512,23 @@ it("shows command descriptions and file create/edit labels in classic mobile thr
   const createEntry = createFeed[0];
   expect(createEntry?.type).toBe("activity-group");
   if (createEntry?.type === "activity-group") {
-    expect(workEntryRowLabel(createEntry.activities[0]!.workEntry)).toBe("Created src/newFile.ts");
+    expect(workEntryRowLabel(createEntry.activities[0]!.workEntry, false, undefined, "/repo")).toBe(
+      "Created repo/src/newFile.ts",
+    );
+  }
+  const presentedCreate = deriveThreadFeedPresentation(
+    createFeed,
+    null,
+    new Set(createEntry?.type === "activity-group" && createEntry.runId ? [createEntry.runId] : []),
+    new Set(),
+    null,
+    false,
+    undefined,
+    { toolCallVisibility: "showAll", revealedMessageId: null, workspaceRoot: "/repo" },
+  );
+  const standInGroup = presentedCreate.find((entry) => entry.type === "activity-group");
+  expect(standInGroup?.type).toBe("activity-group");
+  if (standInGroup?.type === "activity-group") {
+    expect(standInGroup.activities[0]?.groupStandIn?.label).toBeUndefined();
   }
 });
