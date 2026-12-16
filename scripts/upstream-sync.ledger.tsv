@@ -10517,3 +10517,4 @@ f6531e4484	take	deleted MusicPlayback.ts and minimapAudioSync.ts, removed 3 i18n
 8163aa7140	take	fix(web): live dictation no longer drops while the microphone prompt is open (#57786)
 072d508a53	take	perf(web): skip empty tool rows when finding a live answer (#57797)
 da1e85f07d	take	perf(shared): seek the first fuzzy query character with indexOf (#57761)
+3298fd3747	take	fix(web): html renders that resize in a loop no longer shake the chat (#57793) (omitted removed: apps/web/src/components/guest/GuestHtmlRender.tsx)
