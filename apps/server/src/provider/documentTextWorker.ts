@@ -91,6 +91,8 @@ const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const ODF_OFF_SCREEN_DISPLAY = /^[\t\n\r ]*(?:none|printer)[\t\n\r ]*$/u;
 const ODP_NOTES_PLACEHOLDERS = new Set(["page", "page-number", "date-time", "header", "footer"]);
 const XML_SCHEMA_TRUE = /^[\t\n\r ]*(?:true|1)[\t\n\r ]*$/u;
+type ColumnGap = { columnGap: number };
+
 type TextPart =
   | string
   | typeof CELL_START
@@ -102,7 +104,7 @@ type TextPart =
   | typeof MATH_FRACTION_BOUNDARY
   | typeof RTF_NOTE_START
   | typeof RTF_NOTE_END
-  | { columnGap: number }
+  | ColumnGap
   | { spaces: number }
   | { imageDescription: string }
   | { fallback: string }
@@ -2060,8 +2062,8 @@ function* rtf(source: string): Generator<TextPart, void> {
   // \nestcell and a text box edge in a cell have no delimiter; space them only from adjacent text.
   let last = "";
   let softSpace = false;
-  function* emit(part: string): Generator<string, void> {
-    const text = part.replaceAll("\0", "");
+  function* emit(part: string | ColumnGap): Generator<string | ColumnGap, void> {
+    const text = typeof part === "string" ? part.replaceAll("\0", "") : "\t";
     if (text) {
       if (softSpace && RTF_NON_WHITESPACE.test(last) && RTF_NON_WHITESPACE.test(text[0]!))
         yield " ";
@@ -2087,12 +2089,12 @@ function* rtf(source: string): Generator<TextPart, void> {
         continue;
       }
       if (typeof part !== "string" || part.replaceAll("\0", "")) {
-        if (cellsAfterNestedRow) yield* emit("\t".repeat(cellsAfterNestedRow));
+        if (cellsAfterNestedRow) yield* emit({ columnGap: cellsAfterNestedRow });
         cellsAfterNestedRow = undefined;
       }
     }
     if (part === RTF_NESTED_ROW) cellsAfterNestedRow = 0;
-    if (part === RTF_CELL) yield* emit("\t");
+    if (part === RTF_CELL) yield* emit({ columnGap: 1 });
     else if (part === RTF_ROW || part === RTF_NESTED_ROW) yield* emit("\n");
     else if (typeof part === "string") yield* emit(part);
     else yield part;
