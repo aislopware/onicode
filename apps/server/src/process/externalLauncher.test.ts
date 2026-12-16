@@ -175,6 +175,41 @@ it.effect.skipIf(windowsHost)("opens home-relative targets using the server home
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect.skipIf(windowsHost)(
+  "opens the file named before a diagnostic suffix unless the literal name exists",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const bin = yield* fs.makeTempDirectoryScoped({ prefix: "oni-app-open-" });
+      yield* fs.writeFileString(path.join(bin, "open"), "#!/bin/sh\n");
+      yield* fs.chmod(path.join(bin, "open"), 0o755);
+      const repo = yield* fs.makeTempDirectoryScoped({ prefix: "oni-repo-" });
+      yield* fs.writeFileString(path.join(repo, "main.js"), "");
+      yield* fs.makeDirectory(path.join(repo, "build"));
+      yield* fs.makeDirectory(path.join(repo, "build:2026"));
+      const spawned: ChildProcess.StandardCommand[] = [];
+      yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        for (const name of ["main.js:23", "build:2026"]) {
+          yield* launcher.launchEditor({ editor: "file-manager", cwd: path.join(repo, name) });
+        }
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            platform: "darwin",
+            env: { PATH: bin },
+            onSpawn: (command) => spawned.push(command),
+          }),
+        ),
+      );
+      assert.deepEqual(
+        spawned.map((command) => command.args),
+        [[path.join(repo, "main.js")], [path.join(repo, "build:2026")]],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 // Node throws ENOTDIR synchronously when the command is missing and PATH ends in a file.
 it.effect.skipIf(windowsHost)(
   "reports an editor that cannot spawn because PATH ends in a file as a launch error",
