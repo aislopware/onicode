@@ -1304,6 +1304,7 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
         page.evaluateHandle(textTarget, null)
       : locator.evaluateHandle(textTarget, input.clear, { timeout }),
     timeout,
+    untyped,
   );
   const element = field.asElement();
   if (!element) {
@@ -1324,6 +1325,7 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
           ),
       ),
       remaining(),
+      untyped,
     );
     if (valueOnly) {
       await element.fill(input.text, { timeout: remaining() });
@@ -1335,6 +1337,7 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   await using guard = await pageAnswer(
     field.evaluateHandle(guardTyping, guardTimeout),
     guardTimeout,
+    untyped,
   );
   let interrupted = false;
   const interrupt = () => {
