@@ -10061,3 +10061,4 @@ c03c926523	take	keep all 4 font extensions alongside new source-extension text p
 463163e431	take	fix(server): mock ACP agent exits when its stdin closes (#57000)
 be450a8866	take	fix(mobile): the last suggestion no longer reappears after sending (#56939) (omitted removed: apps/mobile-nitro/src/features/thread/Composer.tsx, apps/mobile-nitro/src/features/thread/usePromptSuggestion.ts)
 ac477708f4	take	fix(web): Prettier syntax errors open their file at the line and column from terminal links (#56995)
+203ae39eed	take	preserve delete output.installed in oversized metadata trim
