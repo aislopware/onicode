@@ -10295,3 +10295,4 @@ c0d7f9adb2	take	fix(web): keep sidebar status icons the same size across thread 
 75558eff28	take	adapted: omitted mobile-nitro; preserved countMovedQuestionImports in pendingDraftWork, configValueAtom mock in mobile test, currency skill tests, desktop/mobile docs, and exact 11-locale i18n deltas
 60fbbc7c8e	take	fix(shared): inline code paths that start at a shell variable stay code (#57244)
 3143d0f57e	take	resolved conflict preserving combining-mark apostrophe guard in FILE_PATH_PATTERN
+b6d8a942b9	take	fix(shared): preview .bazelversion, .php-version and .swift-version as text (#57248)
