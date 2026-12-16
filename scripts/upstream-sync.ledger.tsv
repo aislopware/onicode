@@ -10432,3 +10432,4 @@ d5c5f5708a	take	kept both limitRecoveryResumeTiming and formatSelectedEffort des
 494e65f828	take	rebranded protocol.ts/bootstrap.js, preserved macOS Option layout in shortcuts.js, exported shiftedBracketKey, added esbuild 0.28.2 devDep, regenerated assets.generated.ts, wired html-render check into CI run_bg
 23ee7cc022	take	perf(web): parse each commit date once when ordering reviews (#57596)
 ec9a8a2a79	take	perf(web): compute each changed directory depth once per diff (#57591)
+41c1cd5b6f	take	kept displayedPlanMarkdown while adopting bounded split(21)
