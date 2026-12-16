@@ -10363,3 +10363,4 @@ a3529ec2ca	take	perf(client): avoid reparsing winning timestamp in latestProvide
 3882b93fc7	take	added Onicode refresh-mcp-servers/steer-now lanes, preserved Code Mode OpenCode MCP model
 63cf73dcdb	take	omitted retired attachmentPaths.ts, bumped DocumentText.VERSION 50->51
 92c8e501e1	take	adapted for PR #1188 strict version sync + useSeenOnce
+1df1558476	take	preserved Onicode handoffBudget side-effect/compaction priorities
