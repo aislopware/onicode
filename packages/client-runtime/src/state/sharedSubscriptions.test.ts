@@ -63,11 +63,12 @@ describe("SharedSubscriptions", () => {
     () =>
       Effect.gen(function* () {
         const baseScheduler = yield* Scheduler.Scheduler;
-        let checkedReplacementSteps = 0;
+        let checkedUninterruptibleTeardownSteps = 0;
+        let exhaustedFailurePath = false;
 
         // Pause run 1 at every op yield along its failure path while reader 1 evicts it
         // (idleTimeToLive: 0) and reader 2 starts a healthy replacement run for the same key.
-        for (let pauseAtStep = 1; pauseAtStep <= 30; pauseAtStep += 1) {
+        for (let pauseAtStep = 1; pauseAtStep <= 40; pauseAtStep += 1) {
           let attempt = 0;
           let stepCount = 0;
           let tracking = false;
@@ -200,6 +201,9 @@ describe("SharedSubscriptions", () => {
               );
               yield* awaitIdle;
               const replacementActive = yield* Deferred.isDone(sawSecond);
+              // Reader 1 stays suspended in Scope.close only when targetFiber was paused inside
+              // Effect.uninterruptible (i.e. inside catchCause before invalidateIfActive completed).
+              const pausedInsideUninterruptible = reader1.pollUnsafe() === undefined;
               const attemptsBeforeResume = attempt;
 
               // Resume run 1's paused failure task and wait for teardown to settle.
@@ -217,7 +221,9 @@ describe("SharedSubscriptions", () => {
               yield* awaitIdle;
 
               if (replacementActive) {
-                checkedReplacementSteps += 1;
+                if (pausedInsideUninterruptible) {
+                  checkedUninterruptibleTeardownSteps += 1;
+                }
                 // Reader 3 must share run 2 instead of starting a duplicate run 3.
                 expect(yield* Stream.runHead(follow({ id: "a" }))).toEqual(Option.some(2));
                 expect(attempt).toBe(attemptsBeforeResume);
@@ -230,10 +236,35 @@ describe("SharedSubscriptions", () => {
             Effect.provideService(Scheduler.MaxOpsBeforeYield, 1),
           );
 
-          if (!hitPause) break;
+          if (!hitPause) {
+            exhaustedFailurePath = true;
+            break;
+          }
         }
-        expect(checkedReplacementSteps).toBeGreaterThan(0);
+        expect(exhaustedFailurePath).toBe(true);
+        expect(checkedUninterruptibleTeardownSteps).toBeGreaterThan(0);
       }),
+  );
+
+  it.effect("recovers cleanly when lookup throws synchronously without leaking ownership", () =>
+    Effect.gen(function* () {
+      let attempt = 0;
+      const follow = yield* SharedSubscriptions.make({
+        lookup: (_key: { readonly id: string }) => {
+          attempt += 1;
+          if (attempt === 1) {
+            throw new Error("sync-lookup-throw");
+          }
+          return Stream.make(77);
+        },
+        idleTimeToLive: 0,
+      });
+
+      const firstExit = yield* Effect.exit(Stream.runHead(follow({ id: "a" })));
+      expect(firstExit._tag).toBe("Failure");
+      expect(yield* Stream.runHead(follow({ id: "a" }))).toEqual(Option.some(77));
+      expect(attempt).toBe(2);
+    }),
   );
 
   it.effect(

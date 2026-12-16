@@ -262,7 +262,9 @@ describe("EnvironmentRegistry.followStream", () => {
           })
           .pipe(
             Stream.runForEach((value) => Queue.offer(observed, value)),
-            Effect.forkScoped,
+            // Start synchronously so followStream handles the initial missing-entry None
+            // before register() runs.
+            Effect.forkScoped({ startImmediately: true }),
           );
 
         yield* registry.register(

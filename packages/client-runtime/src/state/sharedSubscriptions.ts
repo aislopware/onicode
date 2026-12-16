@@ -47,9 +47,10 @@ export const make = Effect.fn("SharedSubscriptions.make")(function* <K, A, E, R>
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const latest = yield* SubscriptionRef.make(Option.none<Exit.Exit<A, E>>());
+          const stream = options.lookup(key);
           MutableHashMap.set(active, key, latest);
           yield* restore(
-            options.lookup(key).pipe(
+            stream.pipe(
               Stream.runForEach((value) =>
                 SubscriptionRef.set(latest, Option.some(Exit.succeed(value))),
               ),
@@ -81,7 +82,8 @@ export const make = Effect.fn("SharedSubscriptions.make")(function* <K, A, E, R>
     idleTimeToLive: options.idleTimeToLive,
   });
 
-  const acquire = Effect.fn("SharedSubscriptions.acquire")(
+  // Untraced hot path: every subscriber enters acquire; spans belong on `SharedSubscriptions.run`.
+  const acquire = Effect.fnUntraced(
     function* (key: K) {
       if (!(yield* RcMap.has(runs, key))) {
         MutableHashMap.remove(active, key);

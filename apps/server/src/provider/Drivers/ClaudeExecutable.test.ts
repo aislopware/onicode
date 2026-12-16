@@ -13,6 +13,7 @@ import {
   ClaudeExecutableFileCheck,
   normalizeWindowsClaudeSpawn,
   resolveClaudeSdkExecutablePath,
+  resolveWindowsClaudeNodeExecutable,
 } from "./ClaudeExecutable.ts";
 
 const NPM_DIR = "C:\\Users\\dev\\AppData\\Roaming\\npm";
@@ -254,25 +255,142 @@ describe("resolveClaudeSdkExecutablePath", () => {
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "does not fall back to @anthropic-ai/claude-code when a claude-named pnpm shim targets another package",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const pnpmDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "pnpm-other-" });
+          const shim = NodePath.join(pnpmDir, "claude.cmd");
+          yield* fileSystem.writeFileString(
+            shim,
+            [
+              "@SETLOCAL",
+              '@"%~dp0\\..\\global\\v11\\hash\\node_modules\\@other\\wrapper\\bin\\claude.exe"  %*',
+              "",
+            ].join("\r\n"),
+          );
+          const officialExe = NodePath.win32.join(
+            pnpmDir,
+            "node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
+          );
+
+          expect(
+            yield* resolveClaudeSdkExecutablePath("claude", {}).pipe(
+              withWindowsResolution({ resolvedCommand: shim, existingFiles: [officialExe] }),
+            ),
+          ).toBe("claude");
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("resolveWindowsClaudeNodeExecutable", () => {
+  const WINDOWS_NODE_EXE = "C:\\Program Files\\nodejs\\node.exe";
+
+  it.effect("returns undefined on non-Windows platforms", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* resolveWindowsClaudeNodeExecutable({}).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(SpawnExecutableResolution, async () => WINDOWS_NODE_EXE),
+        ),
+      ).toBeUndefined();
+    }),
+  );
+
+  it.effect("resolves absolute node.exe from PATH with PATHEXT restricted to .EXE", () =>
+    Effect.gen(function* () {
+      const queries: Array<{ readonly command: string; readonly pathext: string | undefined }> = [];
+      const resolved = yield* resolveWindowsClaudeNodeExecutable({
+        PATH: "C:\\Program Files\\nodejs",
+        PATHEXT: ".COM;.EXE;.BAT;.CMD",
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(HostProcess.IsExecutable, true),
+        Effect.provideService(
+          HostProcess.ExecutablePath,
+          "C:\\Program Files\\Onicode\\Onicode.exe",
+        ),
+        Effect.provideService(SpawnExecutableResolution, async (command, _platform, env) => {
+          queries.push({ command, pathext: env.PATHEXT });
+          return WINDOWS_NODE_EXE;
+        }),
+      );
+
+      expect(resolved).toBe(WINDOWS_NODE_EXE);
+      expect(queries).toEqual([{ command: "node.exe", pathext: ".EXE" }]);
+    }),
+  );
+
+  it.effect("falls back to HostProcess.ExecutablePath only for non-packaged node.exe", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* resolveWindowsClaudeNodeExecutable({}).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(HostProcess.IsExecutable, false),
+          Effect.provideService(HostProcess.ExecutablePath, WINDOWS_NODE_EXE),
+          Effect.provideService(SpawnExecutableResolution, async () => undefined),
+        ),
+      ).toBe(WINDOWS_NODE_EXE);
+
+      expect(
+        yield* resolveWindowsClaudeNodeExecutable({}).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(HostProcess.IsExecutable, true),
+          Effect.provideService(
+            HostProcess.ExecutablePath,
+            "C:\\Program Files\\Onicode\\Onicode.exe",
+          ),
+          Effect.provideService(SpawnExecutableResolution, async () => undefined),
+        ),
+      ).toBeUndefined();
+    }),
+  );
 });
 
 describe("normalizeWindowsClaudeSpawn", () => {
+  const WINDOWS_NODE_EXE = "C:\\Program Files\\nodejs\\node.exe";
+
   it.each([
     "C:\\npm\\node_modules\\pkg\\bin\\wrapper.cjs",
     "C:\\npm\\node_modules\\pkg\\bin\\WRAPPER.JS",
     "C:\\npm\\node_modules\\pkg\\bin\\WRAPPER.MJS",
     "C:\\npm\\node_modules\\pkg\\bin\\WRAPPER.CJS",
-  ])("wraps %s with node so Windows can spawn scripts the SDK treats as native", (scriptPath) => {
+  ])("wraps %s with the resolved node runtime when available", (scriptPath) => {
+    expect(
+      normalizeWindowsClaudeSpawn(scriptPath, ["--output-format", "stream-json"], WINDOWS_NODE_EXE),
+    ).toEqual({
+      command: WINDOWS_NODE_EXE,
+      args: [scriptPath, "--output-format", "stream-json"],
+    });
     expect(normalizeWindowsClaudeSpawn(scriptPath, ["--output-format", "stream-json"])).toEqual({
       command: "node",
       args: [scriptPath, "--output-format", "stream-json"],
     });
   });
 
+  it.each(["node", "NODE", "node.exe", "NODE.EXE"])(
+    "replaces bare %s with the resolved absolute node.exe to avoid cwd lookup",
+    (bareNode) => {
+      const args = ["C:\\npm\\node_modules\\pkg\\bin\\wrapper.js", "--verbose"];
+      expect(normalizeWindowsClaudeSpawn(bareNode, args, WINDOWS_NODE_EXE)).toEqual({
+        command: WINDOWS_NODE_EXE,
+        args,
+      });
+      expect(normalizeWindowsClaudeSpawn(bareNode, args)).toEqual({
+        command: bareNode,
+        args,
+      });
+    },
+  );
+
   it.each([
-    { command: "node", args: ["C:\\npm\\node_modules\\pkg\\bin\\wrapper.js", "--verbose"] },
+    { command: WINDOWS_NODE_EXE, args: ["C:\\npm\\node_modules\\pkg\\bin\\wrapper.js"] },
     { command: NPM_PACKAGE_EXE, args: ["--output-format", "stream-json"] },
   ])("leaves $command untouched", ({ command, args }) => {
-    expect(normalizeWindowsClaudeSpawn(command, args)).toEqual({ command, args });
+    expect(normalizeWindowsClaudeSpawn(command, args, WINDOWS_NODE_EXE)).toEqual({ command, args });
   });
 });

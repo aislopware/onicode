@@ -48,6 +48,7 @@ import {
 import {
   normalizeWindowsClaudeSpawn,
   resolveClaudeSdkExecutablePath,
+  resolveWindowsClaudeNodeExecutable,
 } from "./Drivers/ClaudeExecutable.ts";
 import {
   claudeSignedOutMessage,
@@ -275,8 +276,9 @@ export function spawnClaudeProbeThroughLauncher(
 function spawnClaudeProbeOffThread(
   { command, args, cwd, env, signal }: ClaudeSpawnOptions,
   onStderr: (chunk: string) => void,
+  windowsNodeExecutable?: string,
 ) {
-  const normalized = normalizeWindowsClaudeSpawn(command, args);
+  const normalized = normalizeWindowsClaudeSpawn(command, args, windowsNodeExecutable);
   const child = SpawnWorker.spawnPiped(normalized.command, normalized.args, {
     cwd,
     env,
@@ -299,13 +301,14 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
   readonly onStderr: (chunk: string) => void;
   readonly spawnVia: LaunchedChild.Spawn | "launcher-thread" | undefined;
   readonly settingsFile?: string | undefined;
+  readonly windowsNodeExecutable?: string | undefined;
 }): ClaudeQueryOptions {
   const { spawnVia } = input;
   return {
     ...(spawnVia === "launcher-thread"
       ? {
           spawnClaudeCodeProcess: (options: ClaudeSpawnOptions) =>
-            spawnClaudeProbeOffThread(options, input.onStderr),
+            spawnClaudeProbeOffThread(options, input.onStderr, input.windowsNodeExecutable),
         }
       : spawnVia !== undefined
         ? { spawnClaudeCodeProcess: spawnClaudeProbeThroughLauncher(spawnVia, input.onStderr) }
@@ -608,6 +611,7 @@ const probeClaudeCapabilities = (
       claudeSettings.binaryPath,
       claudeEnvironment,
     );
+    const windowsNodeExecutable = yield* resolveWindowsClaudeNodeExecutable(claudeEnvironment);
     const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
     // Workspace and usage-only probes discard models; the machine probe refreshes the shared cache.
     const graceMs =
@@ -664,6 +668,7 @@ const probeClaudeCapabilities = (
             onStderr,
             spawnVia,
             settingsFile,
+            windowsNodeExecutable,
           }),
         });
         const init = await q.initializationResult();
