@@ -10500,3 +10500,4 @@ ab00d615a6	take	fix(web): screen readers hear why the action editor would not sa
 2bd498f420	take	perf(shared): slice uninterrupted CSV field text in one pass (#57751)
 378b332367	take	kept Onicode PullRequestPage.next + LOOK_PAGES cap while propagating incomplete flag on partial PR listings
 4bb925fa36	take	fix(web): app keybindings on Mod+Shift+S win over composer strikethrough (#57763)
+8d0b009648	take	fix(web): Add custom model wraps instead of being cut off in longer languages (#57747)
