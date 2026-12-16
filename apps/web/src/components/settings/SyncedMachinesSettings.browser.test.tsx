@@ -35,6 +35,7 @@ const mockState = vi.hoisted(() => ({
   exportBackup: vi.fn(),
   importBackup: vi.fn(),
   setCredentialSync: vi.fn(),
+  setAlwaysOn: vi.fn(),
   resetAllToShared: vi.fn(),
   resetToShared: vi.fn(),
   profileIds: new Map<EnvironmentId, ProfileId | null>(),
@@ -121,6 +122,12 @@ function setup(options: { readonly permitted?: boolean } = {}) {
     _tag: "Success",
     value: { enabled: false, publishedCount: 0 },
   });
+  mockState.setAlwaysOn
+    .mockReset()
+    .mockImplementation(async (args: { readonly input: { readonly alwaysOn: boolean } }) => ({
+      _tag: "Success",
+      value: { memberId: selfMemberId, alwaysOn: args.input.alwaysOn },
+    }));
   mockState.resetAllToShared.mockReset().mockResolvedValue({
     _tag: "Success",
     value: { clearedCount: 2 },
@@ -268,6 +275,7 @@ vi.mock("../../state/profileSync", () => {
       startCleanEpoch: makeCmd("startCleanEpoch"),
       configureRelay: makeCmd("configureRelay"),
       setCredentialSync: makeCmd("setCredentialSync"),
+      setAlwaysOn: makeCmd("setAlwaysOn"),
       resetToShared: makeCmd("resetToShared"),
       resetAllToShared: makeCmd("resetAllToShared"),
       exportBackup: makeCmd("exportBackup"),
@@ -325,6 +333,8 @@ vi.mock("../../state/use-atom-command", () => ({
         return mockState.importBackup;
       case "setCredentialSync":
         return mockState.setCredentialSync;
+      case "setAlwaysOn":
+        return mockState.setAlwaysOn;
       case "resetAllToShared":
         return mockState.resetAllToShared;
       case "resetToShared":
@@ -623,5 +633,87 @@ describe("SyncedMachinesSettings", () => {
       .element(screen.getByText(/Add S3 relay credentials on this machine/))
       .toBeVisible();
     await expect.element(screen.getByRole("button", { name: "Set up relay" })).toBeVisible();
+  });
+
+  it("toggles Always-on hub for connected machines and disables the switch for disconnected peers", async () => {
+    setup({ permitted: true });
+    const peerReconcile = Promise.withResolvers<{
+      readonly _tag: "Success";
+      readonly value: {
+        readonly syncedPeers: number;
+        readonly mergedEntries: number;
+        readonly relayPulledEntries: number;
+        readonly relayPushed: boolean;
+        readonly appliedCount: number;
+        readonly pendingApprovalCount: number;
+      };
+    }>();
+    mockState.reconcile.mockImplementation(() => peerReconcile.promise);
+    mockState.members = [
+      {
+        ...makeMembers()[0]!,
+        alwaysOn: true,
+      },
+      {
+        ...makeMembers()[1]!,
+        environmentId: newEnvId,
+        label: "Connected Laptop",
+        alwaysOn: true,
+      },
+      {
+        ...makeMembers()[2]!,
+        label: "Offline Laptop",
+        alwaysOn: true,
+      },
+    ];
+
+    await using screen = await render(<SyncedMachinesSettings />);
+
+    // Self machine toggle calls setAlwaysOn on its own environmentId without forcing peer reconcile.
+    const selfSwitch = screen.getByRole("switch", { name: "Always-on hub for Workstation" });
+    await expect.element(selfSwitch).toBeEnabled();
+    await expect.element(selfSwitch).toBeChecked();
+    await userEvent.click(selfSwitch);
+    expect(mockState.setAlwaysOn).toHaveBeenCalledWith({
+      environmentId: laptopEnvId,
+      input: { alwaysOn: false },
+    });
+    expect(mockState.reconcile).not.toHaveBeenCalled();
+
+    // Connected peer toggle calls setAlwaysOn on the peer's environmentId, shows optimistic state
+    // while targeted peer reconcile is in flight, and clears once reconcile settles.
+    const peerSwitch = screen.getByRole("switch", { name: "Always-on hub for Connected Laptop" });
+    await expect.element(peerSwitch).toBeEnabled();
+    await expect.element(peerSwitch).toBeChecked();
+    await userEvent.click(peerSwitch);
+    expect(mockState.setAlwaysOn).toHaveBeenCalledWith({
+      environmentId: newEnvId,
+      input: { alwaysOn: false },
+    });
+    await expect.element(peerSwitch).not.toBeChecked();
+    expect(mockState.reconcile).toHaveBeenCalledWith({
+      environmentId: laptopEnvId,
+      input: { memberId: stolenMemberId, force: false },
+    });
+    mockState.members = mockState.members.map((member) =>
+      member.memberId === stolenMemberId ? { ...member, alwaysOn: false } : member,
+    );
+    peerReconcile.resolve({
+      _tag: "Success",
+      value: {
+        syncedPeers: 1,
+        mergedEntries: 1,
+        relayPulledEntries: 0,
+        relayPushed: false,
+        appliedCount: 0,
+        pendingApprovalCount: 0,
+      },
+    });
+    await screen.rerender(<SyncedMachinesSettings />);
+    await expect.element(peerSwitch).not.toBeChecked();
+
+    // Disconnected peer switch stays disabled because only the peer can sign its own member/self record.
+    const offlineSwitch = screen.getByRole("switch", { name: "Always-on hub for Offline Laptop" });
+    await expect.element(offlineSwitch).toBeDisabled();
   });
 });

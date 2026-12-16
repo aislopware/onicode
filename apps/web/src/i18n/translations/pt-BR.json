@@ -1020,6 +1020,9 @@
   "0a6804469217ea0e": "Fechar o editor de temas",
   "0a698dff05246810": "Esta tabela está vazia.",
   "0a6b318c227be381": "Sincronize configurações, provedores, instruções, memória e recursos aprovados nas suas máquinas com registros assinados de ponta a ponta.",
+  "3d58b10ea509608d": [["machine"], " marcado como hub sempre ativo"],
+  "aa0e45b6d62df6c8": ["Hub sempre ativo desativado para ", ["machine"]],
+  "c269eab687e817a3": "Não foi possível atualizar a configuração de hub sempre ativo",
   "0a75e07822f0a9dc": "Não foi possível alterar o modelo. Tente novamente.",
   "0a764ad416af5d9f": "Caminho da pasta copiado",
   "0a839ec20c1432b9": "Despertando…",
@@ -15153,6 +15156,8 @@
   "9381a2b46133f58b": "Altura da viewport",
   "9381c8db61c7b0d4": [["program"], " interrompido"],
   "9391c14f43d2300f": "Aguardando sincronização",
+  "03daa3c84c04895d": ["Hub sempre ativo para ", ["machine"]],
+  "8f2c599db1137215": "Mantenha ativado em desktops ou servidores que permanecem online para que esta máquina atue como hub, envie heartbeats de relay e gerencie renovações de OAuth em segundo plano.",
   "93a0de7f3ff8287b": "Verificar atualizações",
   "93a9b17e008f74a6": ["Substituições locais removidas em ", ["machine"]],
   "93ab97ca7f4e79bc": "Os arquivos, os dados e as configurações armazenadas dele são excluídos aqui. A cópia que o provedor instalou fica desativada até você importá-la de novo.",
@@ -17421,6 +17426,16 @@
   ],
   "a907c8bc300025c5": "Vermelho",
   "a9083f994904c6ad": "Cria um novo ID de perfil a partir das configurações ativas atuais e limpa o histórico antigo de tombstones.",
+  "79718fc2ad21723d": [
+    "Conecte-se a ",
+    ["machine"],
+    " neste aplicativo ou altere Hub sempre ativo nas configurações dessa máquina."
+  ],
+  "3094659f70c62d3c": [
+    "Sua sessão em ",
+    ["machine"],
+    " não tem permissão para atualizar configurações."
+  ],
   "a9085ba0260e7e7b": "Concluído",
   "a90dd420b1880cc9": [
     [
@@ -20357,6 +20372,7 @@
   "c6e4645356d7463a": "Se você deixar, o Onicode reinicia para atualizar enquanto você estiver ausente.",
   "c6ede2ac7eccba2b": "Agentes públicos",
   "c6f04276a911981c": "Usando perfil compartilhado",
+  "a1137565e3c4109d": "Hub sempre ativo",
   "c6f1cf8fa65bd731": "Pergunte ao agente sobre estas linhas…",
   "c6f9bb1c747cc0f0": "Quebrar linhas",
   "c6fcc247fc1ddb08": "Redefinir a sugestão do próximo prompt para o padrão",

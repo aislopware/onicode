@@ -123,6 +123,7 @@ const makeNode = (input: {
   readonly initialSettings?: ServerSettings;
   readonly rawStoredSettings?: Readonly<Record<string, unknown>>;
   readonly managedPolicyDoc?: ManagedPolicyDocument;
+  readonly descriptorAlwaysOn?: boolean;
   readonly wrapLedger?: (ledger: ProfileLedger["Service"]) => ProfileLedger["Service"];
   readonly options?: Omit<
     ProfileSyncServiceOptions,
@@ -143,11 +144,31 @@ const makeNode = (input: {
     const appliedSkills: Array<{ readonly slug: string; readonly contentHash: string }> = [];
     let applySettingsCalls = 0;
 
-    const serviceLayer = Layer.mergeAll(
+    const baseServiceLayer = Layer.mergeAll(
       Layer.succeed(ProfileLedger, ledger),
       Layer.succeed(ProfileCrypto, crypto),
       Layer.succeed(ManagedPolicy.ManagedPolicy, policy),
     );
+    const serviceLayer =
+      input.descriptorAlwaysOn !== undefined
+        ? Layer.mergeAll(
+            baseServiceLayer,
+            Layer.succeed(
+              ServerEnvironment.ServerEnvironment,
+              ServerEnvironment.ServerEnvironment.of({
+                getEnvironmentId: Effect.succeed(EnvironmentId.make(input.environmentId)),
+                getDescriptor: Effect.succeed({
+                  environmentId: EnvironmentId.make(input.environmentId),
+                  label: input.label,
+                  platform: { os: "darwin", arch: "arm64" },
+                  serverVersion: "0.41.1",
+                  alwaysOn: input.descriptorAlwaysOn,
+                  capabilities: {},
+                }),
+              }),
+            ),
+          )
+        : baseServiceLayer;
 
     const sync = yield* makeWithOptions({
       environmentId: EnvironmentId.make(input.environmentId),
@@ -5694,5 +5715,119 @@ describe("ProfileSyncService", () => {
           true,
         );
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "setAlwaysOn toggles member alwaysOn, survives refreshSelfOrigins/reconcile/cleanEpoch even when uptime descriptor disagrees, propagates to peers, and updates MCP OAuth refresher election",
+    () =>
+      Effect.gen(function* () {
+        // Laptop node whose uptime descriptor heuristic reports alwaysOn: true (e.g. docked 2 days).
+        const laptop = yield* makeNode({
+          environmentId: "env-laptop-always-on",
+          label: "MacBook Pro",
+          descriptorAlwaysOn: true,
+        });
+        // Hub node whose uptime descriptor heuristic reports alwaysOn: false (e.g. after maintenance).
+        const hub = yield* makeNode({
+          environmentId: "env-hub-always-on",
+          label: "Mac Mini",
+          descriptorAlwaysOn: false,
+        });
+
+        // Calling setAlwaysOn before joining a profile fails with not_in_profile.
+        const preProfileErr = yield* Effect.flip(laptop.sync.setAlwaysOn({ alwaysOn: false }));
+        expect(preProfileErr.reason).toBe("not_in_profile");
+
+        // Hub explicitly starts as always-on; laptop explicitly joins as NOT always-on.
+        const hubCreated = yield* hub.sync.createProfile({
+          profileName: "Always-On Fleet",
+          alwaysOn: true,
+        });
+        const hubMemberId = hubCreated.memberId!;
+        const candLaptop = yield* laptop.sync.prepareJoin();
+        const bundle = yield* hub.sync.admitMember({ candidate: candLaptop });
+        const laptopJoined = yield* laptop.sync.completeJoin(bundle, {
+          alwaysOn: false,
+          trustAdmitter: false,
+        });
+        const laptopMemberId = laptopJoined.memberId!;
+
+        // refreshSelfOrigins / reconcileNow must NOT overwrite authored alwaysOn with descriptor heuristics.
+        yield* laptop.sync.refreshSelfOrigins({ fullResolve: true });
+        yield* laptop.sync.reconcileNow({ force: true });
+        yield* hub.sync.refreshSelfOrigins({ fullResolve: true });
+        yield* hub.sync.reconcileNow({ force: true });
+
+        expect(
+          (yield* laptop.sync.members()).find((m) => m.memberId === laptopMemberId)?.alwaysOn,
+        ).toBe(false);
+        expect((yield* hub.sync.members()).find((m) => m.memberId === hubMemberId)?.alwaysOn).toBe(
+          true,
+        );
+
+        // Toggle laptop ON and verify idempotency (no redundant ledger entry when unchanged).
+        const seqBeforeOn = (yield* laptop.sync.status()).feedSeq ?? 0;
+        const enabledRes = yield* laptop.sync.setAlwaysOn({ alwaysOn: true });
+        expect(enabledRes).toEqual({ memberId: laptopMemberId, alwaysOn: true });
+        const seqAfterOn = (yield* laptop.sync.status()).feedSeq ?? 0;
+        expect(seqAfterOn).toBeGreaterThan(seqBeforeOn);
+
+        const idempotentRes = yield* laptop.sync.setAlwaysOn({ alwaysOn: true });
+        expect(idempotentRes).toEqual({ memberId: laptopMemberId, alwaysOn: true });
+        expect((yield* laptop.sync.status()).feedSeq ?? 0).toBe(seqAfterOn);
+
+        // Toggle laptop back OFF -> stays OFF across refreshSelfOrigins and propagates to hub.
+        const disabledRes = yield* laptop.sync.setAlwaysOn({ alwaysOn: false });
+        expect(disabledRes).toEqual({ memberId: laptopMemberId, alwaysOn: false });
+        yield* laptop.sync.refreshSelfOrigins({ fullResolve: true });
+        expect(
+          (yield* laptop.sync.members()).find((m) => m.memberId === laptopMemberId)?.alwaysOn,
+        ).toBe(false);
+
+        yield* syncLedgerEntries(laptop.ledger, hub.ledger);
+        yield* syncLedgerEntries(hub.ledger, laptop.ledger);
+        expect(
+          (yield* hub.sync.members()).find((m) => m.memberId === laptopMemberId)?.alwaysOn,
+        ).toBe(false);
+        expect(
+          (yield* laptop.sync.members()).find((m) => m.memberId === hubMemberId)?.alwaysOn,
+        ).toBe(true);
+
+        // With only hub marked alwaysOn, hub owns background MCP OAuth refresh and laptop does not.
+        const hubCoord = yield* hub.sync.getMcpOAuthCoordinator();
+        const laptopCoord = yield* laptop.sync.getMcpOAuthCoordinator();
+        expect(yield* hubCoord.shouldArmBackgroundRefresh("mcp-oauth:linear")).toBe(true);
+        expect(yield* laptopCoord.shouldArmBackgroundRefresh("mcp-oauth:linear")).toBe(false);
+
+        // Flip hub OFF and laptop ON -> ownership transfers after sync.
+        yield* hub.sync.setAlwaysOn({ alwaysOn: false });
+        yield* laptop.sync.setAlwaysOn({ alwaysOn: true });
+        yield* syncLedgerEntries(hub.ledger, laptop.ledger);
+        yield* syncLedgerEntries(laptop.ledger, hub.ledger);
+        expect(yield* hubCoord.shouldArmBackgroundRefresh("mcp-oauth:linear")).toBe(false);
+        expect(yield* laptopCoord.shouldArmBackgroundRefresh("mcp-oauth:linear")).toBe(true);
+
+        // startCleanEpoch preserves the updated alwaysOn flag even when descriptorAlwaysOn disagrees.
+        yield* hub.sync.startCleanEpoch({ profileName: "Clean Epoch Always-On" });
+        expect((yield* hub.sync.members()).find((m) => m.memberId === hubMemberId)?.alwaysOn).toBe(
+          false,
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("setAlwaysOn rejects when profile sync is disabled by managed policy", () =>
+    Effect.gen(function* () {
+      const node = yield* makeNode({
+        environmentId: "env-policy-always-on",
+        label: "Policy Box",
+        managedPolicyDoc: {
+          schemaVersion: 1,
+          organization: "Acme Corp",
+          limits: { sync: { enabled: false } },
+        },
+      });
+      const err = yield* Effect.flip(node.sync.setAlwaysOn({ alwaysOn: false }));
+      expect(err.reason).toBe("policy_denied");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

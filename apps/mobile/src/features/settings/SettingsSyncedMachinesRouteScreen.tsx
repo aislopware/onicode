@@ -17,6 +17,7 @@ import {
   AuthAccessWriteScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+  managedCapabilityDenial,
   ProfileMemberId,
   type EnvironmentId,
   type ProfileSyncMemberSummary,
@@ -238,6 +239,7 @@ function EnvironmentSyncSection(props: {
   const otherCapableKey = environmentIdsKey(otherCapable.map((entry) => entry.environmentId));
   const otherStatuses = useAtomValue(profileSyncStatusesAtom(otherCapableKey));
   const admitterPermitted = useEnvironmentsWithScope(otherCapable, PROFILE_ADMIN_SCOPES);
+  const alwaysOnPermitted = useEnvironmentsWithScope(allConnected, AuthSettingsWriteScope);
 
   const [trustAdmitterDraft, setTrustAdmitterDraft] = useState(true);
   const canReconcile = useAtomValue(profileSyncEnvironment.reconcile.permissionAtom(environmentId));
@@ -265,6 +267,9 @@ function EnvironmentSyncSection(props: {
   );
   const canSetCredentialSync = useAtomValue(
     profileSyncEnvironment.setCredentialSync.permissionAtom(environmentId),
+  );
+  const canSetAlwaysOn = useAtomValue(
+    profileSyncEnvironment.setAlwaysOn.permissionAtom(environmentId),
   );
   const canGrantMemberExecTrust = useAtomValue(
     profileSyncEnvironment.setMemberExecTrust.permissionAtom(environmentId, { enabled: true }),
@@ -301,6 +306,9 @@ function EnvironmentSyncSection(props: {
   const setCredentialSyncCmd = useAtomCommand(profileSyncEnvironment.setCredentialSync, {
     reportFailure: false,
   });
+  const setAlwaysOnCmd = useAtomCommand(profileSyncEnvironment.setAlwaysOn, {
+    reportFailure: false,
+  });
   const unlinkRepoCmd = useAtomCommand(profileSyncEnvironment.unlinkRepo, {
     reportFailure: false,
   });
@@ -314,6 +322,12 @@ function EnvironmentSyncSection(props: {
   );
   const reachabilityNowMs = reachabilityClockBucket * REACHABILITY_TICK_MS;
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [optimisticAlwaysOnByMember, setOptimisticAlwaysOnByMember] = useState<
+    ReadonlyMap<
+      ProfileMemberId,
+      { readonly value: boolean; readonly previousValue: boolean; readonly token: symbol }
+    >
+  >(() => new Map());
   const [joinProgress, setJoinProgress] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -611,6 +625,69 @@ function EnvironmentSyncSection(props: {
     }
   };
 
+  const handleToggleAlwaysOn = async (member: ProfileSyncMemberSummary, alwaysOn: boolean) => {
+    const targetEnvId = member.isSelf ? environmentId : member.environmentId;
+    const allowed = member.isSelf ? canSetAlwaysOn : alwaysOnPermitted.has(targetEnvId);
+    if (!allowed || busyAction !== null) return;
+    setBusyAction(`always-on:${member.memberId}`);
+    setError(null);
+    setNotice(null);
+    const result = await setAlwaysOnCmd({
+      environmentId: targetEnvId,
+      input: { alwaysOn },
+    });
+    setBusyAction(null);
+    if (result._tag === "Success") {
+      if (targetEnvId === environmentId) {
+        membersQuery.refresh();
+      } else if (canReconcile) {
+        const token = Symbol("alwaysOn");
+        setOptimisticAlwaysOnByMember((prev) => {
+          const next = new Map(prev);
+          if (result.value.alwaysOn === member.alwaysOn) {
+            next.delete(member.memberId);
+          } else {
+            next.set(member.memberId, {
+              value: result.value.alwaysOn,
+              previousValue: member.alwaysOn,
+              token,
+            });
+          }
+          return next;
+        });
+        void reconcileCmd({
+          environmentId,
+          input: { memberId: member.memberId, force: false },
+        }).finally(() => {
+          membersQuery.refresh();
+          setOptimisticAlwaysOnByMember((prev) => {
+            const pending = prev.get(member.memberId);
+            if (pending === undefined || pending.token !== token) return prev;
+            const next = new Map(prev);
+            next.delete(member.memberId);
+            return next;
+          });
+        });
+      } else {
+        membersQuery.refresh();
+      }
+      setNotice(
+        result.value.alwaysOn
+          ? gt`Marked ${{ machine: member.label }} as always-on hub.`
+          : gt`Disabled always-on hub for ${{ machine: member.label }}.`,
+      );
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      const cause = squashAtomCommandFailure(result);
+      setError(
+        cause instanceof Error
+          ? (errorDisplayMessage(cause, messages) ?? cause.message)
+          : gt`Could not update always-on hub setting.`,
+      );
+    }
+  };
+
   const handleToggleCredentialSync = async (enabled: boolean) => {
     if (!canSetCredentialSync || busyAction !== null) return;
     setBusyAction("credential-sync");
@@ -785,6 +862,7 @@ function EnvironmentSyncSection(props: {
   const members = sortProfileSyncMembers(membersQuery.data?.members ?? []);
   const selfMember = members.find((member) => member.isSelf) ?? null;
   const connectedEnvironmentIds = new Set(allConnected.map((target) => target.environmentId));
+  const connectedEnvById = new Map(allConnected.map((target) => [target.environmentId, target]));
   const relayEnabled = status.relay?.enabled === true && status.relayUsable !== false;
   const syncHealth = deriveProfileSyncHealth(
     status,
@@ -1058,170 +1136,210 @@ function EnvironmentSyncSection(props: {
             {membersQuery.isPending ? gt`Loading machines…` : gt`No members found.`}
           </Text>
         ) : (
-          members.map((member, index) => (
-            <View
-              key={member.memberId}
-              className={index > 0 ? "gap-2.5 border-t border-border-subtle p-4" : "gap-2.5 p-4"}
-            >
-              <View className="flex-row items-start gap-3">
-                <View className="pt-0.5">
-                  <SymbolView
-                    name={memberPlatformIcon(member)}
-                    size={20}
-                    tintColorClassName="accent-icon"
-                  />
-                </View>
-                <View className="min-w-0 flex-1 gap-1">
-                  <View className="flex-row flex-wrap items-center gap-2">
-                    <Text className="font-oni-medium text-base text-foreground" numberOfLines={1}>
-                      {member.label}
+          members.map((member, index) => {
+            const targetEnvId = member.isSelf ? environmentId : member.environmentId;
+            const targetConnected = member.isSelf || connectedEnvironmentIds.has(targetEnvId);
+            const targetEnv = connectedEnvById.get(targetEnvId);
+            const targetSyncPolicyDenial = member.isSelf
+              ? status.policyDeniedReason
+              : managedCapabilityDenial(targetEnv?.serverConfig.managedPolicy, "profileSync");
+            const canToggleAlwaysOnForMember = member.isSelf
+              ? canSetAlwaysOn
+              : alwaysOnPermitted.has(targetEnvId);
+            const pendingAlwaysOn = optimisticAlwaysOnByMember.get(member.memberId);
+            const effectiveAlwaysOn =
+              pendingAlwaysOn !== undefined && member.alwaysOn === pendingAlwaysOn.previousValue
+                ? pendingAlwaysOn.value
+                : member.alwaysOn;
+            return (
+              <View
+                key={member.memberId}
+                className={index > 0 ? "gap-2.5 border-t border-border-subtle p-4" : "gap-2.5 p-4"}
+              >
+                <View className="flex-row items-start gap-3">
+                  <View className="pt-0.5">
+                    <SymbolView
+                      name={memberPlatformIcon({ ...member, alwaysOn: effectiveAlwaysOn })}
+                      size={20}
+                      tintColorClassName="accent-icon"
+                    />
+                  </View>
+                  <View className="min-w-0 flex-1 gap-1">
+                    <View className="flex-row flex-wrap items-center gap-2">
+                      <Text className="font-oni-medium text-base text-foreground" numberOfLines={1}>
+                        {member.label}
+                      </Text>
+                      {member.isSelf ? (
+                        <StatusPill
+                          size="compact"
+                          label={gt`This machine`}
+                          pillClassName="bg-subtle"
+                          textClassName="text-foreground-secondary"
+                        />
+                      ) : null}
+                      {effectiveAlwaysOn ? (
+                        <StatusPill
+                          size="compact"
+                          label={gt`Always on`}
+                          pillClassName="bg-update"
+                          textClassName="text-update-foreground"
+                        />
+                      ) : null}
+                      {member.status === "active" && !member.isSelf ? (
+                        (() => {
+                          const reachable = isMemberReachable(
+                            member,
+                            connectedEnvironmentIds,
+                            relayEnabled,
+                            reachabilityNowMs,
+                          );
+                          const transport = memberTransportDisplayKind(member, {
+                            relayEnabled,
+                            connectedToApp: connectedEnvironmentIds.has(member.environmentId),
+                            canPipeBetweenPeers: false,
+                          });
+                          const pillLabel = member.connected
+                            ? gt`Online`
+                            : transport === "relay"
+                              ? gt`Via relay`
+                              : reachable
+                                ? gt`Recently synced`
+                                : gt`Offline`;
+                          return (
+                            <StatusPill
+                              size="compact"
+                              label={pillLabel}
+                              pillClassName={
+                                reachable ? "bg-adaptive-emerald-500-a12-a16" : "bg-subtle"
+                              }
+                              textClassName={
+                                reachable
+                                  ? "text-adaptive-emerald-700-300"
+                                  : "text-foreground-secondary"
+                              }
+                            />
+                          );
+                        })()
+                      ) : member.status !== "active" ? (
+                        <StatusPill
+                          size="compact"
+                          label={
+                            member.status === "disputed"
+                              ? gt`Disputed`
+                              : member.status === "removed"
+                                ? gt`Removed`
+                                : gt`Unendorsed`
+                          }
+                          pillClassName={member.status === "disputed" ? "bg-danger" : "bg-subtle"}
+                          textClassName={
+                            member.status === "disputed"
+                              ? "text-danger-foreground"
+                              : "text-foreground-secondary"
+                          }
+                        />
+                      ) : null}
+                    </View>
+                    <Text className="text-xs text-foreground-muted">
+                      {member.lastSyncedAt !== null ? (
+                        <T>
+                          Last seen <RelativeTime timestamp={member.lastSyncedAt} />
+                        </T>
+                      ) : member.isSelf ? (
+                        <T>Current host</T>
+                      ) : (
+                        <T>Never synced directly</T>
+                      )}
+                      {member.platform !== undefined
+                        ? ` · ${member.platform.os}/${member.platform.arch}`
+                        : ""}
                     </Text>
-                    {member.isSelf ? (
-                      <StatusPill
-                        size="compact"
-                        label={gt`This machine`}
-                        pillClassName="bg-subtle"
-                        textClassName="text-foreground-secondary"
-                      />
-                    ) : null}
-                    {member.alwaysOn ? (
-                      <StatusPill
-                        size="compact"
-                        label={gt`Always on`}
-                        pillClassName="bg-update"
-                        textClassName="text-update-foreground"
-                      />
-                    ) : null}
-                    {member.status === "active" && !member.isSelf ? (
-                      (() => {
-                        const reachable = isMemberReachable(
-                          member,
-                          connectedEnvironmentIds,
-                          relayEnabled,
-                          reachabilityNowMs,
-                        );
-                        const transport = memberTransportDisplayKind(member, {
-                          relayEnabled,
-                          connectedToApp: connectedEnvironmentIds.has(member.environmentId),
-                          canPipeBetweenPeers: false,
-                        });
-                        const pillLabel = member.connected
-                          ? gt`Online`
-                          : transport === "relay"
-                            ? gt`Via relay`
-                            : reachable
-                              ? gt`Recently synced`
-                              : gt`Offline`;
-                        return (
-                          <StatusPill
-                            size="compact"
-                            label={pillLabel}
-                            pillClassName={
-                              reachable ? "bg-adaptive-emerald-500-a12-a16" : "bg-subtle"
-                            }
-                            textClassName={
-                              reachable
-                                ? "text-adaptive-emerald-700-300"
-                                : "text-foreground-secondary"
-                            }
-                          />
-                        );
-                      })()
-                    ) : member.status !== "active" ? (
-                      <StatusPill
-                        size="compact"
-                        label={
-                          member.status === "disputed"
-                            ? gt`Disputed`
-                            : member.status === "removed"
-                              ? gt`Removed`
-                              : gt`Unendorsed`
-                        }
-                        pillClassName={member.status === "disputed" ? "bg-danger" : "bg-subtle"}
-                        textClassName={
-                          member.status === "disputed"
-                            ? "text-danger-foreground"
-                            : "text-foreground-secondary"
-                        }
-                      />
+                  </View>
+                </View>
+                {!member.isSelf && member.status === "disputed" && canResolveDispute ? (
+                  <View className="flex-row flex-wrap gap-2">
+                    <Button
+                      label={gt`Keep`}
+                      tone="secondary"
+                      size="compact"
+                      disabled={busyAction !== null}
+                      loading={busyAction === `dispute:${member.memberId}:keep`}
+                      onPress={() => void handleResolveDispute(member.memberId, "keep")}
+                    />
+                    <Button
+                      label={gt`Remove`}
+                      tone="danger"
+                      size="compact"
+                      disabled={busyAction !== null}
+                      loading={busyAction === `dispute:${member.memberId}:remove`}
+                      onPress={() => void handleResolveDispute(member.memberId, "remove")}
+                    />
+                  </View>
+                ) : null}
+                {member.status === "active" ? (
+                  <View className="rounded-xl border border-border-subtle">
+                    <SettingsSwitchRow
+                      icon="server.rack"
+                      label={gt`Always-on hub`}
+                      subtitle={
+                        targetSyncPolicyDenial ??
+                        (!targetConnected
+                          ? gt`Connect to ${{ machine: member.label }} in this app or change Always-on hub on that machine.`
+                          : !canToggleAlwaysOnForMember
+                            ? gt`Your session on ${{ machine: member.label }} does not have permission to update settings.`
+                            : gt`Keep enabled on desktops or servers that stay online for relay heartbeats and background OAuth refreshes.`)
+                      }
+                      value={effectiveAlwaysOn}
+                      disabled={
+                        !targetConnected ||
+                        !canToggleAlwaysOnForMember ||
+                        targetSyncPolicyDenial !== undefined ||
+                        busyAction !== null
+                      }
+                      onValueChange={(next) => void handleToggleAlwaysOn(member, next)}
+                    />
+                    {!member.isSelf ? (
+                      <View className="border-t border-border-subtle">
+                        <SettingsSwitchRow
+                          icon="exclamationmark.shield"
+                          label={gt`Auto-apply trusted changes`}
+                          subtitle={
+                            trustPolicyDeniedReason ??
+                            gt`Apply executable updates authored by ${{ machine: member.label }} without prompting.`
+                          }
+                          value={trustedMemberIds.has(member.memberId)}
+                          disabled={
+                            !(trustedMemberIds.has(member.memberId)
+                              ? canRevokeMemberExecTrust
+                              : canGrantMemberExecTrust) ||
+                            trustPolicyDeniedReason !== undefined ||
+                            busyAction !== null
+                          }
+                          onValueChange={(next) =>
+                            void handleToggleMemberExecTrust(member.memberId, member.label, next)
+                          }
+                        />
+                      </View>
                     ) : null}
                   </View>
-                  <Text className="text-xs text-foreground-muted">
-                    {member.lastSyncedAt !== null ? (
-                      <T>
-                        Last seen <RelativeTime timestamp={member.lastSyncedAt} />
-                      </T>
-                    ) : member.isSelf ? (
-                      <T>Current host</T>
-                    ) : (
-                      <T>Never synced directly</T>
-                    )}
-                    {member.platform !== undefined
-                      ? ` · ${member.platform.os}/${member.platform.arch}`
-                      : ""}
-                  </Text>
-                </View>
-              </View>
-              {!member.isSelf && member.status === "disputed" && canResolveDispute ? (
-                <View className="flex-row flex-wrap gap-2">
+                ) : null}
+                {!member.isSelf && member.status !== "removed" && canRemoveMember ? (
                   <Button
-                    label={gt`Keep`}
-                    tone="secondary"
-                    size="compact"
-                    disabled={busyAction !== null}
-                    loading={busyAction === `dispute:${member.memberId}:keep`}
-                    onPress={() => void handleResolveDispute(member.memberId, "keep")}
-                  />
-                  <Button
-                    label={gt`Remove`}
+                    label={gt`Remove & revoke`}
+                    icon="trash"
                     tone="danger"
                     size="compact"
                     disabled={busyAction !== null}
-                    loading={busyAction === `dispute:${member.memberId}:remove`}
-                    onPress={() => void handleResolveDispute(member.memberId, "remove")}
-                  />
-                </View>
-              ) : null}
-              {!member.isSelf && member.status === "active" ? (
-                <View className="rounded-xl border border-border-subtle">
-                  <SettingsSwitchRow
-                    icon="exclamationmark.shield"
-                    label={gt`Auto-apply trusted changes`}
-                    subtitle={
-                      trustPolicyDeniedReason ??
-                      gt`Apply executable updates authored by ${{ machine: member.label }} without prompting.`
-                    }
-                    value={trustedMemberIds.has(member.memberId)}
-                    disabled={
-                      !(trustedMemberIds.has(member.memberId)
-                        ? canRevokeMemberExecTrust
-                        : canGrantMemberExecTrust) ||
-                      trustPolicyDeniedReason !== undefined ||
-                      busyAction !== null
-                    }
-                    onValueChange={(next) =>
-                      void handleToggleMemberExecTrust(member.memberId, member.label, next)
+                    onPress={() =>
+                      navigation.navigate("SyncRemoveMemberSheet", {
+                        environmentId,
+                        targetMemberId: member.memberId,
+                      })
                     }
                   />
-                </View>
-              ) : null}
-              {!member.isSelf && member.status !== "removed" && canRemoveMember ? (
-                <Button
-                  label={gt`Remove & revoke`}
-                  icon="trash"
-                  tone="danger"
-                  size="compact"
-                  disabled={busyAction !== null}
-                  onPress={() =>
-                    navigation.navigate("SyncRemoveMemberSheet", {
-                      environmentId,
-                      targetMemberId: member.memberId,
-                    })
-                  }
-                />
-              ) : null}
-            </View>
-          ))
+                ) : null}
+              </View>
+            );
+          })
         )}
       </SettingsSection>
 

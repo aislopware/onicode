@@ -13051,6 +13051,9 @@
   "eb971e17da636581": "Kunde inte återställa åsidosättningen till delad profil.",
   "2a904865d42a9649": "Lokala åsidosättningar rensade. Denna dator följer nu den delade profilen.",
   "b7a8169cea8ad54e": "Kunde inte rensa lokala åsidosättningar.",
+  "6521f7101dba2000": ["Markerade ", ["machine"], " som alltid aktiv hubb."],
+  "518ef4ae9768fb80": ["Inaktiverade alltid aktiv hubb för ", ["machine"], "."],
+  "3a24c749cfc3570d": "Det gick inte att uppdatera inställningen för alltid aktiv hubb.",
   "511a21b8c169c8d2": "Totalsträckskrypterad synkronisering av autentiseringsuppgifter aktiverad.",
   "633d6740c3f83a39": "Synkronisering av autentiseringsuppgifter pausad. Befintliga datorer behåller sina lokala uppgifter.",
   "f92b364ec4e5fb20": "Kunde inte uppdatera inställningen för synkronisering av autentiseringsuppgifter.",
@@ -13150,6 +13153,18 @@
   "0e36a73f51f30816": "Konflikt",
   "956adcc722552806": "Borttagen",
   "1b67d81c107df16a": "Obekräftad",
+  "0771981219f2d8d2": "Alltid aktiv hubb",
+  "9775624d841f2997": [
+    "Anslut till ",
+    ["machine"],
+    " i den här appen eller ändra Alltid aktiv hubb på den maskinen."
+  ],
+  "3094659f70c62d3c": [
+    "Din session på ",
+    ["machine"],
+    " saknar behörighet att uppdatera inställningar."
+  ],
+  "a332935629eece8c": "Ha aktiverat på stationära datorer eller servrar som är online för relä-heartbeats och OAuth-uppdateringar i bakgrunden.",
   "e1a8a1ecfcc84b6b": "Ta bort och återkalla",
   "70f0668bc1433382": "Offlinerelä och krypterad säkerhetskopia",
   "8d3bcf6c2d3b1552": "Konfigurera egna S3- eller synkade mappreläer och exportera krypterade .oniprofile.enc-säkerhetskopior i skrivbordsinställningarna.",

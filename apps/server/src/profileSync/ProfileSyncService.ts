@@ -58,6 +58,7 @@ import {
   type ProfileSyncReadClientPrefsInput,
   type ProfileSyncReadClientPrefsResult,
   type ProfileSyncSessionVoucher,
+  type ProfileSyncSetAlwaysOnResult,
   type ProfileSyncStaticTokenRevokeItem,
   type ProfileSyncStatus,
   type ProfileSyncSubscribeClientPrefsInput,
@@ -984,6 +985,9 @@ export interface ProfileSyncServiceShape {
     { readonly enabled: boolean; readonly syncedCredentialCount: number },
     ProfileSyncError
   >;
+  readonly setAlwaysOn: (input: {
+    readonly alwaysOn: boolean;
+  }) => Effect.Effect<ProfileSyncSetAlwaysOnResult, ProfileSyncError>;
   readonly publishLocalCredentialsNow: () => Effect.Effect<
     { readonly publishedCount: number },
     ProfileSyncError
@@ -1399,6 +1403,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
   const applyingProjectionRef = yield* Ref.make(false);
   const projectionSemaphore = yield* Semaphore.make(1);
   const publishSemaphore = yield* Semaphore.make(1);
+  const selfRecordSemaphore = yield* Semaphore.make(1);
   const vouchNonceSemaphore = yield* Semaphore.make(1);
   const relayPushSemaphore = yield* Semaphore.make(1);
   const clientPrefsPubSub = yield* PubSub.sliding<{
@@ -4214,60 +4219,79 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     }
     const identity = yield* resolveLocalIdentity();
     const discovered = yield* resolveAdvertisableOrigins(opts?.fullResolve === true);
-    const existing = ctx.roster.selfRecords.get(ctx.profile.memberId);
     const explicitOrigins = yield* loadExplicitOrigins(ctx.profile.profileId);
-    const preservedTsNetOrigins =
-      opts?.fullResolve === true
-        ? []
-        : (existing?.origins ?? []).filter((origin) => {
-            const normalized = normalizeAdvertisableOrigin(origin);
-            if (normalized === null) return false;
-            try {
-              const parsed = new URL(normalized);
-              return parsed.protocol === "https:" && parsed.hostname.endsWith(".ts.net");
-            } catch {
-              return false;
-            }
-          });
-    const combinedOrigins = discovered.hasSource
-      ? [...new Set([...explicitOrigins, ...discovered.origins, ...preservedTsNetOrigins])]
-      : [...new Set([...explicitOrigins, ...(existing?.origins ?? [])])];
-    const nextOrigins = combinedOrigins.sort(
-      (left, right) => rankOriginUrl(left) - rankOriginUrl(right) || compareLex(left, right),
+
+    return yield* selfRecordSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        if (isSyncDisabledByPolicy()) {
+          const existing = ctx.roster.selfRecords.get(ctx.profile.memberId);
+          return { updated: false, origins: [...(existing?.origins ?? [])] };
+        }
+        const latestCtx = yield* loadActiveContext().pipe(Effect.orElseSucceed(() => null));
+        if (
+          latestCtx === null ||
+          latestCtx.profile.profileId !== ctx.profile.profileId ||
+          latestCtx.profile.memberId !== ctx.profile.memberId
+        ) {
+          return { updated: false, origins: [] as ReadonlyArray<string> };
+        }
+        const existing = latestCtx.roster.selfRecords.get(latestCtx.profile.memberId);
+        const preservedTsNetOrigins =
+          opts?.fullResolve === true
+            ? []
+            : (existing?.origins ?? []).filter((origin) => {
+                const normalized = normalizeAdvertisableOrigin(origin);
+                if (normalized === null) return false;
+                try {
+                  const parsed = new URL(normalized);
+                  return parsed.protocol === "https:" && parsed.hostname.endsWith(".ts.net");
+                } catch {
+                  return false;
+                }
+              });
+        const combinedOrigins = discovered.hasSource
+          ? [...new Set([...explicitOrigins, ...discovered.origins, ...preservedTsNetOrigins])]
+          : [...new Set([...explicitOrigins, ...(existing?.origins ?? [])])];
+        const nextOrigins = combinedOrigins.sort(
+          (left, right) => rankOriginUrl(left) - rankOriginUrl(right) || compareLex(left, right),
+        );
+        // Preserve the member's authored alwaysOn setting so uptime heuristics never clobber
+        // an explicit choice made at create/join time or via setAlwaysOn.
+        const nextAlwaysOn = existing?.alwaysOn ?? identity.alwaysOn ?? false;
+        const nextCapabilities = [PROFILE_SYNC_CAPABILITY_PERSISTENT_V1];
+        const nextSelf = {
+          label: identity.label,
+          platform: identity.platform,
+          alwaysOn: nextAlwaysOn,
+          origins: nextOrigins,
+          capabilities: nextCapabilities,
+        };
+        const unchanged =
+          existing !== undefined &&
+          canonicalizeJson({
+            label: existing.label,
+            platform: existing.platform,
+            alwaysOn: existing.alwaysOn,
+            origins: existing.origins,
+            capabilities: existing.capabilities ?? [],
+          }) === canonicalizeJson(nextSelf);
+        if (unchanged) {
+          return { updated: false, origins: nextOrigins };
+        }
+        const wallNowMs = yield* Clock.currentTimeMillis;
+        yield* ledger
+          .authorEntry({
+            ns: MEMBER_NAMESPACE,
+            key: memberSelfKey(latestCtx.profile.memberId),
+            value: encodeMemberSelfValue(nextSelf),
+            wallNowMs,
+            signPrivDer: latestCtx.keys.signPrivDer,
+          })
+          .pipe(Effect.ignore);
+        invalidatePeerTrustCache();
+        return { updated: true, origins: nextOrigins };
+      }),
     );
-    const nextAlwaysOn = identity.alwaysOn ?? existing?.alwaysOn ?? false;
-    const nextCapabilities = [PROFILE_SYNC_CAPABILITY_PERSISTENT_V1];
-    const nextSelf = {
-      label: identity.label,
-      platform: identity.platform,
-      alwaysOn: nextAlwaysOn,
-      origins: nextOrigins,
-      capabilities: nextCapabilities,
-    };
-    const unchanged =
-      existing !== undefined &&
-      canonicalizeJson({
-        label: existing.label,
-        platform: existing.platform,
-        alwaysOn: existing.alwaysOn,
-        origins: existing.origins,
-        capabilities: existing.capabilities ?? [],
-      }) === canonicalizeJson(nextSelf);
-    if (unchanged) {
-      return { updated: false, origins: nextOrigins };
-    }
-    const wallNowMs = yield* Clock.currentTimeMillis;
-    yield* ledger
-      .authorEntry({
-        ns: MEMBER_NAMESPACE,
-        key: memberSelfKey(ctx.profile.memberId),
-        value: encodeMemberSelfValue(nextSelf),
-        wallNowMs,
-        signPrivDer: ctx.keys.signPrivDer,
-      })
-      .pipe(Effect.ignore);
-    invalidatePeerTrustCache();
-    return { updated: true, origins: nextOrigins };
   });
 
   const publishLocalMemberDigest = Effect.fn("ProfileSync.publishLocalMemberDigest")(function* (
@@ -11642,6 +11666,94 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     return { enabled: input.enabled, syncedCredentialCount };
   });
 
+  const setAlwaysOn = Effect.fn("ProfileSync.setAlwaysOn")(function* (input: {
+    readonly alwaysOn: boolean;
+  }) {
+    yield* assertPolicyAllows("profileSync");
+    const initialCtx = yield* requireActiveContext();
+    const initialExisting = initialCtx.roster.selfRecords.get(initialCtx.profile.memberId);
+    const fallbackIdentity = initialExisting === undefined ? yield* resolveLocalIdentity() : null;
+    const fallbackOrigins =
+      initialExisting === undefined
+        ? [
+            ...new Set([
+              ...(yield* loadExplicitOrigins(initialCtx.profile.profileId)),
+              ...(yield* resolveAdvertisableOrigins(false)).origins,
+            ]),
+          ].sort(
+            (left, right) => rankOriginUrl(left) - rankOriginUrl(right) || compareLex(left, right),
+          )
+        : null;
+
+    return yield* selfRecordSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        yield* assertPolicyAllows("profileSync");
+        const ctx = yield* requireActiveContext();
+        const existing = ctx.roster.selfRecords.get(ctx.profile.memberId);
+        if (existing !== undefined && existing.alwaysOn === input.alwaysOn) {
+          return {
+            memberId: ctx.profile.memberId,
+            alwaysOn: existing.alwaysOn,
+          } satisfies ProfileSyncSetAlwaysOnResult;
+        }
+        let nextSelf: {
+          readonly label: string;
+          readonly platform: ExecutionEnvironmentPlatform;
+          readonly alwaysOn: boolean;
+          readonly origins: ReadonlyArray<string>;
+          readonly capabilities: ReadonlyArray<string>;
+        };
+        if (existing !== undefined) {
+          nextSelf = {
+            label: existing.label,
+            platform: existing.platform,
+            alwaysOn: input.alwaysOn,
+            origins: [...existing.origins],
+            capabilities:
+              existing.capabilities !== undefined && existing.capabilities.length > 0
+                ? [...existing.capabilities]
+                : [PROFILE_SYNC_CAPABILITY_PERSISTENT_V1],
+          };
+        } else {
+          const identity = fallbackIdentity ?? (yield* resolveLocalIdentity());
+          const origins =
+            fallbackOrigins ??
+            [
+              ...new Set([
+                ...(yield* loadExplicitOrigins(ctx.profile.profileId)),
+                ...(yield* resolveAdvertisableOrigins(false)).origins,
+              ]),
+            ].sort(
+              (left, right) =>
+                rankOriginUrl(left) - rankOriginUrl(right) || compareLex(left, right),
+            );
+          nextSelf = {
+            label: identity.label,
+            platform: identity.platform,
+            alwaysOn: input.alwaysOn,
+            origins,
+            capabilities: [PROFILE_SYNC_CAPABILITY_PERSISTENT_V1],
+          };
+        }
+        const wallNowMs = yield* Clock.currentTimeMillis;
+        yield* ledger
+          .authorEntry({
+            ns: MEMBER_NAMESPACE,
+            key: memberSelfKey(ctx.profile.memberId),
+            value: encodeMemberSelfValue(nextSelf),
+            wallNowMs,
+            signPrivDer: ctx.keys.signPrivDer,
+          })
+          .pipe(Effect.mapError(mapCauseToProfileSyncError("setAlwaysOn")));
+        invalidatePeerTrustCache();
+        return {
+          memberId: ctx.profile.memberId,
+          alwaysOn: input.alwaysOn,
+        } satisfies ProfileSyncSetAlwaysOnResult;
+      }),
+    );
+  });
+
   const publishLocalCredentialsNow = Effect.fn("ProfileSync.publishLocalCredentialsNow")(
     function* () {
       if (isSyncDisabledByPolicy()) return { publishedCount: 0 };
@@ -14009,6 +14121,7 @@ export const makeWithOptions = Effect.fn("ProfileSync.makeWithOptions")(function
     resetToShared,
     resetAllToShared,
     setCredentialSync,
+    setAlwaysOn,
     publishLocalCredentialsNow,
     listMachineOverrides,
     readClientPrefs,

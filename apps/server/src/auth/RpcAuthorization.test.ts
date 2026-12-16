@@ -980,6 +980,7 @@ describe("profile sync, repo bindings, secret providers, and workflow control au
       WS_METHODS.profileSyncSetMachineOverride,
       WS_METHODS.profileSyncResetToShared,
       WS_METHODS.profileSyncResetAllToShared,
+      WS_METHODS.profileSyncSetAlwaysOn,
       WS_METHODS.repoBindingsBind,
       WS_METHODS.repoBindingsUnlink,
     ]) {

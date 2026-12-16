@@ -151,6 +151,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.profileSyncSetMachineOverride]: AuthSettingsWriteScope,
   [WS_METHODS.profileSyncResetToShared]: AuthSettingsWriteScope,
   [WS_METHODS.profileSyncResetAllToShared]: AuthSettingsWriteScope,
+  [WS_METHODS.profileSyncSetAlwaysOn]: AuthSettingsWriteScope,
   [WS_METHODS.repoBindingsBind]: AuthSettingsWriteScope,
   [WS_METHODS.repoBindingsUnlink]: AuthSettingsWriteScope,
   // Membership, relay, and backup actions require access:write + settings:write + providers:manage.

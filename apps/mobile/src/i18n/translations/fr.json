@@ -13182,6 +13182,9 @@
   "eb971e17da636581": "Impossible de réinitialiser le remplacement au profil partagé.",
   "2a904865d42a9649": "Surcharges locales effacées. Cette machine suit désormais le profil partagé.",
   "b7a8169cea8ad54e": "Impossible d’effacer les surcharges locales.",
+  "6521f7101dba2000": [["machine"], " marqué comme hub toujours actif."],
+  "518ef4ae9768fb80": ["Hub toujours actif désactivé pour ", ["machine"], "."],
+  "3a24c749cfc3570d": "Impossible de mettre à jour le paramètre de hub toujours actif.",
   "511a21b8c169c8d2": "Synchronisation chiffrée de bout en bout des identifiants activée.",
   "633d6740c3f83a39": "Synchronisation des identifiants en pause. Les machines existantes conservent leurs identifiants locaux.",
   "f92b364ec4e5fb20": "Impossible de mettre à jour le paramètre de synchronisation des identifiants.",
@@ -13281,6 +13284,18 @@
   "0e36a73f51f30816": "En conflit",
   "956adcc722552806": "Supprimée",
   "1b67d81c107df16a": "Non validée",
+  "0771981219f2d8d2": "Hub toujours actif",
+  "9775624d841f2997": [
+    "Connectez-vous à ",
+    ["machine"],
+    " dans cette application ou modifiez Hub toujours actif sur cette machine."
+  ],
+  "3094659f70c62d3c": [
+    "Votre session sur ",
+    ["machine"],
+    " n’a pas l’autorisation de modifier les paramètres."
+  ],
+  "a332935629eece8c": "Laissez activé sur les ordinateurs de bureau ou serveurs qui restent en ligne pour les signaux de relais et les actualisations OAuth en arrière-plan.",
   "e1a8a1ecfcc84b6b": "Supprimer et révoquer",
   "70f0668bc1433382": "Relais hors ligne et sauvegarde chiffrée",
   "8d3bcf6c2d3b1552": "Configurez un relais S3 ou de dossier synchronisé et exportez des sauvegardes chiffrées .oniprofile.enc depuis les Paramètres sur ordinateur.",

@@ -296,6 +296,9 @@ function SyncedMachinesBody({
   const setCredentialSyncCommand = useAtomCommand(profileSyncEnvironment.setCredentialSync, {
     reportFailure: false,
   });
+  const setAlwaysOnCommand = useAtomCommand(profileSyncEnvironment.setAlwaysOn, {
+    reportFailure: false,
+  });
   const resetAllToSharedCommand = useAtomCommand(profileSyncEnvironment.resetAllToShared, {
     reportFailure: false,
   });
@@ -334,6 +337,15 @@ function SyncedMachinesBody({
   const [togglingTrustMemberIds, setTogglingTrustMemberIds] = useState<
     ReadonlySet<ProfileMemberId>
   >(() => new Set());
+  const [togglingAlwaysOnMemberIds, setTogglingAlwaysOnMemberIds] = useState<
+    ReadonlySet<ProfileMemberId>
+  >(() => new Set());
+  const [optimisticAlwaysOnByMember, setOptimisticAlwaysOnByMember] = useState<
+    ReadonlyMap<
+      ProfileMemberId,
+      { readonly value: boolean; readonly previousValue: boolean; readonly token: symbol }
+    >
+  >(() => new Map());
   const [recentJoinLabels, setRecentJoinLabels] = useState<ReadonlyArray<string>>([]);
   const [credBannerDismissedProfileId, setCredBannerDismissedProfileId] = useState<string | null>(
     () => {
@@ -353,6 +365,7 @@ function SyncedMachinesBody({
   const members = membersQuery.data?.members ?? [];
   const inProfile = status !== null && status.profileId !== null;
   const connectedEnvIds = new Set(allSyncEnvironments.map((env) => env.environmentId));
+  const envById = new Map(allSyncEnvironments.map((env) => [env.environmentId, env]));
   const activeMembers = members.filter((member) => member.status !== "removed");
   const removedMembers = members.filter((member) => member.status === "removed");
   const connectedMemberEnvIds = activeMembers
@@ -386,6 +399,67 @@ function SyncedMachinesBody({
   );
   const trustPolicyDeniedReason = memberExecTrustQuery.data?.policyDeniedReason;
   const fleetDrift = computeFleetDriftSummary(memberDigestsQuery.data?.digests ?? []);
+
+  const handleToggleAlwaysOn = async (member: ProfileSyncMemberSummary, alwaysOn: boolean) => {
+    const targetEnvId = member.isSelf ? environmentId : member.environmentId;
+    setTogglingAlwaysOnMemberIds((prev) => new Set([...prev, member.memberId]));
+    const result = await setAlwaysOnCommand({
+      environmentId: targetEnvId,
+      input: { alwaysOn },
+    });
+    setTogglingAlwaysOnMemberIds((prev) => {
+      const next = new Set(prev);
+      next.delete(member.memberId);
+      return next;
+    });
+    if (result._tag === "Success") {
+      if (targetEnvId === environmentId) {
+        membersQuery.refresh();
+      } else if (canReconcile) {
+        const token = Symbol("alwaysOn");
+        setOptimisticAlwaysOnByMember((prev) => {
+          const next = new Map(prev);
+          if (result.value.alwaysOn === member.alwaysOn) {
+            next.delete(member.memberId);
+          } else {
+            next.set(member.memberId, {
+              value: result.value.alwaysOn,
+              previousValue: member.alwaysOn,
+              token,
+            });
+          }
+          return next;
+        });
+        void reconcileCommand({
+          environmentId,
+          input: { memberId: member.memberId, force: false },
+        }).finally(() => {
+          membersQuery.refresh();
+          setOptimisticAlwaysOnByMember((prev) => {
+            const pending = prev.get(member.memberId);
+            if (pending === undefined || pending.token !== token) return prev;
+            const next = new Map(prev);
+            next.delete(member.memberId);
+            return next;
+          });
+        });
+      } else {
+        membersQuery.refresh();
+      }
+      toastManager.add({
+        type: "success",
+        title: result.value.alwaysOn
+          ? gt`Marked ${{ machine: member.label }} as always-on hub`
+          : gt`Disabled always-on hub for ${{ machine: member.label }}`,
+      });
+    } else {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not update always-on hub setting`,
+        description: formatEnvironmentQueryError(result.cause, messages),
+      });
+    }
+  };
 
   const handleToggleMemberExecTrust = async (
     originMemberId: ProfileMemberId,
@@ -1238,36 +1312,59 @@ function SyncedMachinesBody({
                   description={<T>Reading synced machines from this profile.</T>}
                 />
               ) : (
-                activeMembers.map((member) => (
-                  <MemberRosterRow
-                    key={member.memberId}
-                    member={member}
-                    relayEnabled={effectiveRelayEnabled}
-                    connectedToApp={connectedEnvIds.has(member.environmentId)}
-                    overrides={overridesByEnvironment.get(member.environmentId) ?? []}
-                    resettingOverrides={resettingEnvIds.has(member.environmentId)}
-                    onResetAllOverrides={() =>
-                      void handleResetAllOverridesForMachine(member.environmentId, member.label)
-                    }
-                    onResetSingleOverride={(ns, key) =>
-                      void handleResetSingleOverride(member.environmentId, ns, key)
-                    }
-                    canRemove={canRemoveMember && !member.isSelf && member.status !== "removed"}
-                    onRemove={() => setRemovingMember(member)}
-                    execTrusted={trustedMemberIds.has(member.memberId)}
-                    execTrustDisabled={
-                      !(trustedMemberIds.has(member.memberId)
-                        ? canRevokeMemberExecTrust
-                        : canGrantMemberExecTrust) ||
-                      trustPolicyDeniedReason !== undefined ||
-                      togglingTrustMemberIds.has(member.memberId)
-                    }
-                    execTrustDisabledReason={trustPolicyDeniedReason}
-                    onToggleExecTrust={(enabled) =>
-                      void handleToggleMemberExecTrust(member.memberId, member.label, enabled)
-                    }
-                  />
-                ))
+                activeMembers.map((member) => {
+                  const targetEnvId = member.isSelf ? environmentId : member.environmentId;
+                  const targetConnected =
+                    member.isSelf || connectedEnvIds.has(member.environmentId);
+                  const targetEnv = envById.get(targetEnvId);
+                  const targetSyncPolicyDenial = member.isSelf
+                    ? syncPolicyDenial
+                    : managedCapabilityDenial(
+                        targetEnv?.serverConfig?.managedPolicy,
+                        "profileSync",
+                      );
+                  const pendingAlwaysOn = optimisticAlwaysOnByMember.get(member.memberId);
+                  const effectiveAlwaysOn =
+                    pendingAlwaysOn !== undefined &&
+                    member.alwaysOn === pendingAlwaysOn.previousValue
+                      ? pendingAlwaysOn.value
+                      : member.alwaysOn;
+                  return (
+                    <MemberRosterRow
+                      key={member.memberId}
+                      member={member}
+                      alwaysOn={effectiveAlwaysOn}
+                      targetEnvironmentId={targetEnvId}
+                      relayEnabled={effectiveRelayEnabled}
+                      connectedToApp={targetConnected}
+                      alwaysOnBusy={togglingAlwaysOnMemberIds.has(member.memberId)}
+                      alwaysOnPolicyDeniedReason={targetSyncPolicyDenial}
+                      onToggleAlwaysOn={(enabled) => void handleToggleAlwaysOn(member, enabled)}
+                      overrides={overridesByEnvironment.get(member.environmentId) ?? []}
+                      resettingOverrides={resettingEnvIds.has(member.environmentId)}
+                      onResetAllOverrides={() =>
+                        void handleResetAllOverridesForMachine(member.environmentId, member.label)
+                      }
+                      onResetSingleOverride={(ns, key) =>
+                        void handleResetSingleOverride(member.environmentId, ns, key)
+                      }
+                      canRemove={canRemoveMember && !member.isSelf && member.status !== "removed"}
+                      onRemove={() => setRemovingMember(member)}
+                      execTrusted={trustedMemberIds.has(member.memberId)}
+                      execTrustDisabled={
+                        !(trustedMemberIds.has(member.memberId)
+                          ? canRevokeMemberExecTrust
+                          : canGrantMemberExecTrust) ||
+                        trustPolicyDeniedReason !== undefined ||
+                        togglingTrustMemberIds.has(member.memberId)
+                      }
+                      execTrustDisabledReason={trustPolicyDeniedReason}
+                      onToggleExecTrust={(enabled) =>
+                        void handleToggleMemberExecTrust(member.memberId, member.label, enabled)
+                      }
+                    />
+                  );
+                })
               )}
               {removedMembers.length > 0 ? (
                 <div className="border-t border-border px-4 py-2.5">
@@ -1291,8 +1388,12 @@ function SyncedMachinesBody({
                         <MemberRosterRow
                           key={member.memberId}
                           member={member}
+                          alwaysOn={member.alwaysOn}
+                          targetEnvironmentId={member.environmentId}
                           relayEnabled={effectiveRelayEnabled}
                           connectedToApp={false}
+                          alwaysOnBusy={false}
+                          onToggleAlwaysOn={() => undefined}
                           overrides={[]}
                           resettingOverrides={false}
                           onResetAllOverrides={() => undefined}
@@ -1604,8 +1705,13 @@ function transportBadgeLabel(kind: MemberTransportKind, gt: ReturnType<typeof us
 
 function MemberRosterRow({
   member,
+  alwaysOn,
+  targetEnvironmentId,
   relayEnabled,
   connectedToApp,
+  alwaysOnBusy,
+  alwaysOnPolicyDeniedReason,
+  onToggleAlwaysOn,
   overrides,
   resettingOverrides,
   onResetAllOverrides,
@@ -1618,8 +1724,13 @@ function MemberRosterRow({
   onToggleExecTrust,
 }: {
   readonly member: ProfileSyncMemberSummary;
+  readonly alwaysOn: boolean;
+  readonly targetEnvironmentId: EnvironmentId;
   readonly relayEnabled: boolean;
   readonly connectedToApp: boolean;
+  readonly alwaysOnBusy: boolean;
+  readonly alwaysOnPolicyDeniedReason?: string | undefined;
+  readonly onToggleAlwaysOn: (enabled: boolean) => void;
   readonly overrides: ReadonlyArray<{
     readonly ns: string;
     readonly key: string;
@@ -1639,10 +1750,25 @@ function MemberRosterRow({
   const [expandedOverrides, setExpandedOverrides] = useState(false);
   const canResetForMember = useAtomValue(
     profileSyncEnvironment.resetAllToShared.permissionAtom(
-      connectedToApp ? member.environmentId : null,
+      connectedToApp ? targetEnvironmentId : null,
     ),
   );
+  const canSetAlwaysOnForMember = useAtomValue(
+    profileSyncEnvironment.setAlwaysOn.permissionAtom(connectedToApp ? targetEnvironmentId : null),
+  );
   const canResetOverrides = connectedToApp && canResetForMember;
+  const alwaysOnDisabledReason =
+    alwaysOnPolicyDeniedReason ??
+    (!connectedToApp
+      ? gt`Connect to ${{ machine: member.label }} in this app or change Always-on hub from that machine's settings.`
+      : !canSetAlwaysOnForMember
+        ? gt`Your session on ${{ machine: member.label }} does not have permission to update settings.`
+        : undefined);
+  const alwaysOnDisabled =
+    !connectedToApp ||
+    !canSetAlwaysOnForMember ||
+    alwaysOnPolicyDeniedReason !== undefined ||
+    alwaysOnBusy;
   const rawTransport = inferMemberTransport(member, relayEnabled);
   const transport: MemberTransportKind =
     !member.isSelf && member.status === "active" && rawTransport === "offline" && connectedToApp
@@ -1667,7 +1793,7 @@ function MemberRosterRow({
               <T>This machine</T>
             </Badge>
           ) : null}
-          {member.alwaysOn ? (
+          {alwaysOn ? (
             <Badge size="sm" variant="info">
               <T>Always-on</T>
             </Badge>
@@ -1731,7 +1857,30 @@ function MemberRosterRow({
         </span>
       }
       control={
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-3">
+          {member.status === "active" ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Switch
+                      aria-label={gt`Always-on hub for ${{ machine: member.label }}`}
+                      checked={alwaysOn}
+                      disabled={alwaysOnDisabled}
+                      onCheckedChange={(checked) => onToggleAlwaysOn(checked)}
+                    />
+                    <span>
+                      <T>Always-on hub</T>
+                    </span>
+                  </label>
+                }
+              />
+              <TooltipPopup>
+                {alwaysOnDisabledReason ??
+                  gt`Keep enabled on desktops or servers that stay online so this machine can act as a hub, send relay heartbeats, and own background OAuth refreshes.`}
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
           {!member.isSelf && member.status === "active" ? (
             <Tooltip>
               <TooltipTrigger

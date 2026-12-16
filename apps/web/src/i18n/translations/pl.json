@@ -1117,6 +1117,9 @@
   "0a6804469217ea0e": "Zamknij edytor motywów",
   "0a698dff05246810": "Ta tabela jest pusta.",
   "0a6b318c227be381": "Synchronizuj ustawienia, dostawców, instrukcje, pamięć i zatwierdzone możliwości między komputerami za pomocą podpisywanego rejestru end-to-end.",
+  "3d58b10ea509608d": ["Oznaczono ", ["machine"], " jako zawsze aktywny hub"],
+  "aa0e45b6d62df6c8": ["Wyłączono zawsze aktywny hub dla ", ["machine"]],
+  "c269eab687e817a3": "Nie udało się zaktualizować ustawienia zawsze aktywnego huba",
   "0a75e07822f0a9dc": "Nie udało się zmienić modelu. Spróbuj ponownie.",
   "0a764ad416af5d9f": "Skopiowano ścieżkę folderu",
   "0a839ec20c1432b9": "Budzenie…",
@@ -16222,6 +16225,8 @@
   "9381a2b46133f58b": "Wysokość viewportu",
   "9381c8db61c7b0d4": ["Zatrzymano ", ["program"]],
   "9391c14f43d2300f": "Oczekuje na synchronizację",
+  "03daa3c84c04895d": ["Zawsze aktywny hub dla ", ["machine"]],
+  "8f2c599db1137215": "Pozostaw włączone na komputerach stacjonarnych lub serwerach, które pozostają online, aby ta maszyna mogła pełnić rolę huba, wysyłać sygnały heartbeat przekaźnika i odświeżać tokeny OAuth w tle.",
   "93a0de7f3ff8287b": "Sprawdź aktualizacje",
   "93a9b17e008f74a6": ["Usunięto lokalne nadpisania profilu na ", ["machine"]],
   "93ab97ca7f4e79bc": "Jej pliki, dane i zapisane ustawienia zostaną tu usunięte. Kopia zainstalowana przez dostawcę pozostanie wyłączona, dopóki znowu jej nie zaimportujesz.",
@@ -18672,6 +18677,16 @@
   ],
   "a907c8bc300025c5": "Czerwony",
   "a9083f994904c6ad": "Tworzy nowe ID profilu z bieżących ustawień i czyści starą historię tombstone.",
+  "79718fc2ad21723d": [
+    "Połącz się z ",
+    ["machine"],
+    " w tej aplikacji lub zmień ustawienie Zawsze aktywny hub na tamtej maszynie."
+  ],
+  "3094659f70c62d3c": [
+    "Twoja sesja na ",
+    ["machine"],
+    " nie ma uprawnień do aktualizowania ustawień."
+  ],
   "a9085ba0260e7e7b": "Ukończone",
   "a90dd420b1880cc9": [
     [
@@ -21873,6 +21888,7 @@
   "c6e4645356d7463a": "Jeśli to zostawisz, Onicode uruchomi się ponownie i zaktualizuje, gdy cię nie będzie.",
   "c6ede2ac7eccba2b": "Publiczni agenci",
   "c6f04276a911981c": "Używa wspólnego profilu",
+  "a1137565e3c4109d": "Zawsze aktywny hub",
   "c6f1cf8fa65bd731": "Zapytaj agenta o te linie…",
   "c6f9bb1c747cc0f0": "Zawijaj wiersze",
   "c6fcc247fc1ddb08": "Przywróć domyślne ustawienie sugerowania następnego promptu",

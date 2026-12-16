@@ -1011,6 +1011,9 @@
   "0a6804469217ea0e": "Design-Editor schließen",
   "0a698dff05246810": "Diese Tabelle ist leer.",
   "0a6b318c227be381": "Synchronisiere Einstellungen, Anbieter, Anweisungen, Gedächtnis und genehmigte Funktionen über deine Rechner hinweg mit Ende-zu-Ende-signierten Ledgern.",
+  "3d58b10ea509608d": [["machine"], " als immer aktiven Hub markiert"],
+  "aa0e45b6d62df6c8": ["Immer aktiven Hub für ", ["machine"], " deaktiviert"],
+  "c269eab687e817a3": "Einstellung für immer aktiven Hub konnte nicht aktualisiert werden",
   "0a75e07822f0a9dc": "Das Modell konnte nicht geändert werden. Versuchen Sie es erneut.",
   "0a764ad416af5d9f": "Ordnerpfad kopiert",
   "0a839ec20c1432b9": "Wird geweckt…",
@@ -15143,6 +15146,8 @@
   "9381a2b46133f58b": "Viewport-Höhe",
   "9381c8db61c7b0d4": [["program"], " gestoppt"],
   "9391c14f43d2300f": "Wartet auf Synchronisierung",
+  "03daa3c84c04895d": ["Immer aktiver Hub für ", ["machine"]],
+  "8f2c599db1137215": "Auf Desktops oder Servern aktiviert lassen, die online bleiben, damit dieser Rechner als Hub fungieren, Relay-Heartbeats senden und OAuth-Aktualisierungen im Hintergrund übernehmen kann.",
   "93a0de7f3ff8287b": "Nach Updates suchen",
   "93a9b17e008f74a6": ["Lokale Profilüberschreibungen auf ", ["machine"], " entfernt"],
   "93ab97ca7f4e79bc": "Seine Dateien, Daten und gespeicherten Einstellungen werden hier gelöscht. Die vom Anbieter installierte Kopie bleibt aus, bis du sie wieder importierst.",
@@ -17418,6 +17423,16 @@
   ],
   "a907c8bc300025c5": "Rot",
   "a9083f994904c6ad": "Erstellt eine neue Profil-ID aus den aktuellen Einstellungen und löscht alte Tombstone-Einträge.",
+  "79718fc2ad21723d": [
+    "Verbinde dich in dieser App mit ",
+    ["machine"],
+    " oder ändere „Immer aktiver Hub“ in den Einstellungen dieses Rechners."
+  ],
+  "3094659f70c62d3c": [
+    "Deine Sitzung auf ",
+    ["machine"],
+    " hat keine Berechtigung, Einstellungen zu aktualisieren."
+  ],
   "a9085ba0260e7e7b": "Abgeschlossen",
   "a90dd420b1880cc9": [
     [
@@ -20352,6 +20367,7 @@
   "c6e4645356d7463a": "Wenn du es so lässt, startet Onicode neu und aktualisiert sich, während du weg bist.",
   "c6ede2ac7eccba2b": "Öffentliche Agenten",
   "c6f04276a911981c": "Verwendet geteiltes Profil",
+  "a1137565e3c4109d": "Immer aktiver Hub",
   "c6f1cf8fa65bd731": "Frag den Agenten zu diesen Zeilen…",
   "c6f9bb1c747cc0f0": "Zeilen umbrechen",
   "c6fcc247fc1ddb08": "„Nächsten Prompt vorschlagen“ auf Standard zurücksetzen",

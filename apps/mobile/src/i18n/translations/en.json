@@ -12959,6 +12959,9 @@
   "eb971e17da636581": "Could not reset override to shared.",
   "2a904865d42a9649": "Local overrides cleared. This machine now follows the shared profile.",
   "b7a8169cea8ad54e": "Could not clear local overrides.",
+  "6521f7101dba2000": ["Marked ", ["machine"], " as always-on hub."],
+  "518ef4ae9768fb80": ["Disabled always-on hub for ", ["machine"], "."],
+  "3a24c749cfc3570d": "Could not update always-on hub setting.",
   "511a21b8c169c8d2": "End-to-end encrypted credential sync enabled.",
   "633d6740c3f83a39": "Credential sync paused. Existing machines keep their local credentials.",
   "f92b364ec4e5fb20": "Could not update credential sync setting.",
@@ -13058,6 +13061,18 @@
   "0e36a73f51f30816": "Disputed",
   "956adcc722552806": "Removed",
   "1b67d81c107df16a": "Unendorsed",
+  "0771981219f2d8d2": "Always-on hub",
+  "9775624d841f2997": [
+    "Connect to ",
+    ["machine"],
+    " in this app or change Always-on hub on that machine."
+  ],
+  "3094659f70c62d3c": [
+    "Your session on ",
+    ["machine"],
+    " does not have permission to update settings."
+  ],
+  "a332935629eece8c": "Keep enabled on desktops or servers that stay online for relay heartbeats and background OAuth refreshes.",
   "e1a8a1ecfcc84b6b": "Remove & revoke",
   "70f0668bc1433382": "Offline relay & encrypted backup",
   "8d3bcf6c2d3b1552": "Configure BYO S3 or synced folder relays and export encrypted .oniprofile.enc backups from desktop Settings.",
