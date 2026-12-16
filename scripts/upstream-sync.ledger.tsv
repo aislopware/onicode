@@ -10504,3 +10504,4 @@ ab00d615a6	take	fix(web): screen readers hear why the action editor would not sa
 51b4f1caec	take	perf(shared): skip Unicode normalization for ASCII search text (#57767)
 fe37e54b8d	take	kept Onicode's workspaceUsesColumns(tab): single source of truth already enables columns for issues; added upstream regression tests
 52d2a4b6be	take	perf(client-runtime): parse each valid settlement date once (#57769)
+c7a6f43eae	take	fix(web): sent videos keep their thumbnail while uploading (#57782)
