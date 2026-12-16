@@ -10218,3 +10218,4 @@ fde83ccda4	skip	--reason 100% apps/mobile-nitro ArchiveScreen using nitro-ui-ren
 56c4cb9403	take	preserve StoredClientSettingsSchema/LegacyClientSettings in clientSettingsFile.ts, drop removed FeedbackReport.ts/traceRelayRequest.ts/updateChannels.ts, scrub docs
 0b4ff48f24	take	preserve fullAccess/trackAgentClose/clientRequestId in pullRequests MCP handlers & tools, update 6-key agentContextBudget.json
 69321a9b84	take	fix(shared): preview build files when their MIME type is missing or generic (#57034)
+2873b7eea6	take	dedupe existing useComposerDraftStore import in FilePreviewPanel.browser.test.tsx
