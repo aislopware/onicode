@@ -5098,6 +5098,8 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       historyGaps: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadHistoryGap)),
       historyGapCursor: Schema.optionalKey(TrimmedNonEmptyString),
       turnItemsOmitLocalVisible: Schema.optionalKey(Schema.Literal(true)),
+      /** For linked thread views that opt in to reusing an unchanged snapshot. */
+      snapshotHash: Schema.optionalKey(Schema.String),
       idTable: IdTableMarker,
     }),
     Schema.Struct({

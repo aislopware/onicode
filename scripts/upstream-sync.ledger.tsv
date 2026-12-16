@@ -10300,3 +10300,4 @@ e882bc9978	take	resolved trivial conflicts in ChatView.browser.test.tsx and Comp
 9f08a26fc7	take	adapted: covered by DocumentText.ts VERSION=50; used onRow() and wired both emitByte ASCII fast-path and flushed branch
 b9c4e77a4d	take	fix(shared): preview R Markdown, Quarto, Typst, LaTeX class and POD files as text (#57254)
 e731d9589c	take	adapted: kept Onicode preferSessionResume and added idleTimeoutMs on AcpAdapterFlavor + AntigravityAdapter
+44579fcd04	take	adapted: kept strict PR #1188 version sync (no unknown-event or legacy-owner compat claims); preserved linkedSnapshotHash snapshot reuse

@@ -30,6 +30,7 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ServerVersionPolicy from "../versionPolicy.ts";
+import { linkedSnapshotHash } from "./linkedSnapshotHash.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
 /**
@@ -46,7 +47,7 @@ const SILENT_STREAM_TIMEOUT = Duration.seconds(75);
 export class PeerThreadRelay extends Context.Service<
   PeerThreadRelay,
   {
-    /** A snapshot of the thread, then its live items, until the client or the peer ends it. */
+    /** A snapshot or confirmation of the held one, then the live items. */
     readonly subscribe: (
       input: PeerLinkSubscribeThreadInput,
     ) => Stream.Stream<OrchestrationV2ThreadStreamItem, PeerLinkThreadReadError>;
@@ -243,6 +244,7 @@ const make = Effect.gen(function* () {
   const subscribe: PeerThreadRelay["Service"]["subscribe"] = (input) =>
     Stream.unwrap(
       open(input, PEER_LINK_THREAD_STREAM_ROUTE, {
+        ...(input.ifSnapshotMatches ? { ifSnapshotMatches: input.ifSnapshotMatches } : {}),
         ...(input.acceptCompactTurnItems === true ? { compactTurnItems: "1" } : {}),
         ...(input.acceptDedupedBodies === true ? { dedupeBodies: "1" } : {}),
         ...(input.acceptTextDeltas === true ? { textDeltas: "1" } : {}),
@@ -259,7 +261,17 @@ const make = Effect.gen(function* () {
             Stream.pipeThroughChannel(Sse.decode()),
             Stream.filterMap((event) => {
               const item = decodeStreamItem(event.data);
-              return Option.isSome(item) ? Result.succeed(item.value) : Result.failVoid;
+              if (Option.isNone(item)) return Result.failVoid;
+              if (item.value.kind !== "snapshot" || input.ifSnapshotMatches === undefined) {
+                return Result.succeed(item.value);
+              }
+              // Attach the snapshot hash for linked thread caching, collapsing a matching snapshot.
+              const snapshotHash = linkedSnapshotHash(event.data);
+              return Result.succeed(
+                snapshotHash === input.ifSnapshotMatches
+                  ? { kind: "synchronized" as const }
+                  : { ...item.value, snapshotHash },
+              );
             }),
             Stream.mapError((error) =>
               error._tag === "PeerLinkThreadReadError" ? error : unreachable(label, error),
