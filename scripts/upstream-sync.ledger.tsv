@@ -10301,3 +10301,4 @@ e882bc9978	take	resolved trivial conflicts in ChatView.browser.test.tsx and Comp
 b9c4e77a4d	take	fix(shared): preview R Markdown, Quarto, Typst, LaTeX class and POD files as text (#57254)
 e731d9589c	take	adapted: kept Onicode preferSessionResume and added idleTimeoutMs on AcpAdapterFlavor + AntigravityAdapter
 44579fcd04	take	adapted: kept strict PR #1188 version sync (no unknown-event or legacy-owner compat claims); preserved linkedSnapshotHash snapshot reuse
+1c4b7588e8	take	perf(web): queued agent messages no longer re-render on non-title sender updates (#57261)
