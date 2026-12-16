@@ -10264,3 +10264,4 @@ ed1442d739	take	fix(shared): preview Literate Haskell, PureScript, Lean, Agda, I
 6f1fd4a076	take	preserved combining-mark guard \p{M}* before apostrophe in FILE_PATH_PATTERN
 1bb435765e	take	fix(web): Escape closes the terminal, preview and file find bars before cancelling dictation (#57159)
 47060ed799	take	fix(github): stop autolinking UUIDs, filenames, paths, and tags as commit SHAs (#57162)
+474c51807d	take	fix(web): dropping files on an unsent draft in the sidebar attaches them (#57175)
