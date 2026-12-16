@@ -2061,7 +2061,8 @@ it.effect(
         yield* Ref.set(backgroundWork, false);
         yield* TestClock.adjust("2 minutes");
         assert.isFalse(yield* manager.isLive(providerSessionId));
-        assert.equal(yield* Ref.get(probeCount), 2);
+        // 1 pinned probe + 1 unpinned decision probe + 1 pre-removal keepIf recheck under requestEventPermit.
+        assert.equal(yield* Ref.get(probeCount), 3);
       }).pipe(
         Effect.provide(
           layerTest({
@@ -3769,6 +3770,322 @@ it.effect(
         yield* TestClock.adjust("2 minutes");
         assert.isFalse(yield* manager.isLive(providerSessionId));
       }).pipe(Effect.provide(layerTest({ state, holdsIdleRelease: Ref.get(holds) })));
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 re-checks hasPendingBackgroundWork before evicting a session under severe pressure",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const pendingWork = yield* Ref.make(false);
+      const pressureRef = yield* SubscriptionRef.make<HostPressure>(CALM_HOST_PRESSURE);
+      const hostResourcesLayer = Layer.succeed(
+        HostResources.HostResources,
+        HostResources.HostResources.of({
+          read: Effect.die("unused"),
+          pressure: SubscriptionRef.changes(pressureRef),
+          readPressure: SubscriptionRef.get(pressureRef),
+        }),
+      );
+      const enteredProbe = yield* Deferred.make<void>();
+      const releaseProbe = yield* Deferred.make<void>();
+      let firstProbe = true;
+      const holdsIdleRelease = Effect.suspend(() => {
+        if (!firstProbe) return Effect.succeed(false);
+        firstProbe = false;
+        return Deferred.succeed(enteredProbe, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseProbe)),
+          Effect.as(false),
+        );
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-silent-wake-pressure-race");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        yield* TestClock.adjust("3 seconds");
+        // Escalate pressure; releaseIfStillIdle sees pendingWork=false on initial probe, then yields in holdsIdleRelease.
+        yield* SubscriptionRef.set(pressureRef, {
+          ...CALM_HOST_PRESSURE,
+          memory: "severe",
+        } satisfies HostPressure);
+        yield* Deferred.await(enteredProbe);
+        // A silent post-settle wake arrives before removeLiveEntry runs, without emitting a runtime event.
+        yield* Ref.set(pendingWork, true);
+        yield* Deferred.succeed(releaseProbe, undefined);
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+
+        // Once the pending work clears, the next idle timeout releases the session cleanly.
+        yield* Ref.set(pendingWork, false);
+        yield* TestClock.adjust("2 minutes");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerTest({
+              state,
+              hasPendingBackgroundWork: Ref.get(pendingWork),
+              holdsIdleRelease,
+              hostResourcesLayer,
+            }),
+            hostResourcesLayer,
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 revalidates hasPendingBackgroundWork after the second holdsIdleRelease probe at removal",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const pendingWork = yield* Ref.make(false);
+      const enteredSecondHold = yield* Deferred.make<void>();
+      const releaseSecondHold = yield* Deferred.make<void>();
+      let holdCalls = 0;
+      const holdsIdleRelease = Effect.suspend(() => {
+        holdCalls += 1;
+        if (holdCalls !== 2) return Effect.succeed(false);
+        return Deferred.succeed(enteredSecondHold, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseSecondHold)),
+          Effect.as(false),
+        );
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-second-hold-race");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        // Trigger idle release: 1st holdsIdleRelease returns false, 2nd pauses inside keepIf.
+        const adjustFiber = yield* TestClock.adjust("2 minutes").pipe(Effect.forkChild);
+        yield* Deferred.await(enteredSecondHold);
+        // Background work starts while the 2nd holdsIdleRelease probe is in flight.
+        yield* Ref.set(pendingWork, true);
+        yield* Deferred.succeed(releaseSecondHold, undefined);
+        yield* Fiber.join(adjustFiber);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            hasPendingBackgroundWork: Ref.get(pendingWork),
+            holdsIdleRelease,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 caps holdsIdleRelease at maxIdlePinMs even when backgroundTasksEndWithProcess is true",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-held-idle-cap");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        yield* TestClock.adjust("5 minutes");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        yield* TestClock.adjust("10 minutes");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            holdsIdleRelease: Effect.succeed(true),
+            backgroundTasksEndWithProcess: true,
+            maxIdlePinMs: 10 * 60_000,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 preserves newly arrived process-bound work when a holdsIdleRelease pin expires",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const pendingWork = yield* Ref.make(false);
+      const enteredExpiredHold = yield* Deferred.make<void>();
+      const releaseExpiredHold = yield* Deferred.make<void>();
+      let holdProbeCount = 0;
+      // After maxIdlePinMs elapses (2nd probe at t=12m), pause inside holdsIdleRelease while
+      // genuine process-bound work appears before removeLiveEntry runs.
+      const holdsIdleRelease = Effect.suspend(() => {
+        holdProbeCount += 1;
+        if (holdProbeCount !== 2) return Effect.succeed(true);
+        return Deferred.succeed(enteredExpiredHold, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseExpiredHold)),
+          Effect.as(true),
+        );
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-expired-hold-process-bound");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        // 1st probe at 2m pins via holdsIdleRelease (pinnedSinceMs = 2m).
+        yield* TestClock.adjust("2 minutes");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        // 2nd probe at 4m (> maxIdlePinMs = 90s) hits pinExpired; pause and inject process-bound work.
+        const advanceFiber = yield* TestClock.adjust("2 minutes").pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* Deferred.await(enteredExpiredHold);
+        yield* Ref.set(pendingWork, true);
+        yield* Deferred.succeed(releaseExpiredHold, undefined);
+        yield* Fiber.join(advanceFiber);
+        assert.isTrue(
+          yield* manager.isLive(providerSessionId),
+          "process-bound work arriving during pin expiry must not be killed",
+        );
+
+        // Once process-bound work finishes, the next idle cycle releases the session.
+        yield* Ref.set(pendingWork, false);
+        yield* TestClock.adjust("2 minutes");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            hasPendingBackgroundWork: Ref.get(pendingWork),
+            holdsIdleRelease,
+            backgroundTasksEndWithProcess: true,
+            maxIdlePinMs: 90_000,
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 still reopens an exclusive runtime on skill refresh when only holdsIdleRelease is true",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const makeSkill = (slug: string): SkillStore.StoredSkill => ({
+        slug,
+        name: slug,
+        directory: `/state/skills/${slug}`,
+        source: { _tag: "git", url: `https://example.com/acme/${slug}.git` },
+        installedAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+        contentHash: `hash-${slug}`,
+      });
+      const skillsRef = yield* Ref.make<ReadonlyArray<SkillStore.StoredSkill>>([
+        makeSkill("alpha-skill"),
+      ]);
+      const revisionRef = yield* Ref.make(1);
+      const skillStoreLayer = Layer.succeed(
+        SkillStore.SkillStore,
+        SkillStore.SkillStore.of({
+          list: Ref.get(skillsRef),
+          get: (slug) =>
+            Ref.get(skillsRef).pipe(
+              Effect.map((skills) => Option.fromNullishOr(skills.find((s) => s.slug === slug))),
+            ),
+          read: () => Effect.die("unused in test"),
+          preview: () => Effect.die("unused in test"),
+          install: () => Effect.die("unused in test"),
+          checkUpdate: () => Effect.die("unused in test"),
+          applyUpdate: () => Effect.die("unused in test"),
+          remove: () => Effect.die("unused in test"),
+          importNative: () => Effect.die("unused in test"),
+          registerPluginSkills: () => Effect.die("unused in test"),
+          unregisterPluginSkills: () => Effect.void,
+          linkNative: () => Effect.void,
+          reloadFromDisk: () => Effect.succeed(false),
+          applySyncedSkill: () => Effect.die("unused in test"),
+          removeSyncedSkill: () => Effect.die("unused in test"),
+          exportSyncableSkills: () => Effect.succeed([]),
+          subscribeSyncChanges: Effect.succeed(Stream.empty),
+          revision: Ref.get(revisionRef),
+          changes: Stream.empty,
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-exclusive-skill-refresh");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+
+        // Skills change while holdsIdleRelease is true (e.g. Claude warm cache on old CLI build).
+        yield* Ref.set(skillsRef, [makeSkill("alpha-skill"), makeSkill("beta-skill")]);
+        yield* Ref.set(revisionRef, 2);
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        assert.equal(
+          (yield* Ref.get(state)).openCount,
+          2,
+          "holdsIdleRelease must not block exclusive runtime reopen on skill refresh",
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ClaudeProviderCapabilities,
+            holdsIdleRelease: Effect.succeed(true),
+            hasPendingBackgroundWork: Effect.succeed(false),
+            canResumeAfterRestart: true,
+            serverSettingsLayer: ServerSettings.layerTest(),
+            skillStoreLayer,
+          }),
+        ),
+      );
     }),
 );
 

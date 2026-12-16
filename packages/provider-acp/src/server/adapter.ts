@@ -1148,12 +1148,32 @@ export interface AcpAdapterFlavor {
    */
   readonly replyEndsWithUsageUpdate?: boolean;
   /**
-   * True when the agent has a queued wake or in-flight reply that has not streamed yet (for
-   * example, a second background task finished while the first wake's reply was running).
-   * Checked before finalizing a settled prompt or its deferred debounce, so the turn waits
-   * through `ACP_OPEN_REPLY_QUIET_LIMIT` instead of closing early.
+   * True when the agent has a queued wake or a reply that has not streamed yet, checked before
+   * finalizing a settled prompt or its deferred debounce so the turn waits through
+   * `ACP_OPEN_REPLY_QUIET_LIMIT`. `betweenSteps` marks deferred quiet checks where the agent may
+   * have gone quiet between a tool step or compaction checkpoint and its next model call.
    */
-  readonly hasPendingReply?: (sessionId: string) => Effect.Effect<boolean>;
+  /** `true` if a reply is pending, `false` if settled, `undefined` if the probe was unavailable. */
+  readonly hasPendingReply?: (
+    sessionId: string,
+    betweenSteps?: boolean,
+  ) => Effect.Effect<boolean | undefined>;
+  /**
+   * Identifies an unseen native compaction checkpoint (such as Antigravity's trailing `CHECKPOINT`
+   * step) whose pre-compaction `usage_update` does not drop context usage and does not close the
+   * model's reply.
+   */
+  readonly readPendingCompaction?: (
+    sessionId: string,
+  ) => Effect.Effect<
+    { readonly compactionId: string; readonly continuesReply?: boolean } | undefined
+  >;
+  /**
+   * Bounded idle-release hold for silent post-wake work on the agent's native session records.
+   * Exposed via `ProviderAdapterSessionRuntime.holdsIdleRelease` so idle eviction stays capped by
+   * `maxIdlePinMs` rather than pinning indefinitely as process-bound background work.
+   */
+  readonly holdsIdleRelease?: (sessionId: string, agentStartedAt: number) => Effect.Effect<boolean>;
   /** The model the agent ran the session's latest reply on, when ACP does not report it. */
   readonly executedModel?: (sessionId: string) => Effect.Effect<string | undefined>;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
@@ -1451,6 +1471,7 @@ export interface AcpAdapterOptions {
     readonly afterPromptCallback?: () => Effect.Effect<void>;
     readonly onContinuationTurnPublished?: () => Effect.Effect<void>;
     readonly onContinuationWakeDrain?: () => Effect.Effect<void>;
+    readonly beforeWakeContinuationOffer?: () => Effect.Effect<void>;
     readonly onNativeResponseLifecycle?: (event: {
       readonly generation?: number;
       readonly requestId?: string;
@@ -2820,6 +2841,18 @@ interface ActiveAcpTurn {
   unsettledReplyVerifyFiber: Fiber.Fiber<void> | undefined;
   /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
   replyOpen: boolean;
+  /** Model output (thought/text/plan/new tool call) arrived since the last `usage_update`. */
+  sawModelOutputSinceUsage: boolean;
+  /** Non-empty assistant message text arrived since the last `usage_update`. */
+  sawAssistantTextSinceUsage: boolean;
+  /** A new tool call or plan update arrived since the last `usage_update`. */
+  sawNewToolCallOrPlanSinceUsage: boolean;
+  /** The most recent `usage_update` closed a reply with assistant text and no new tool/plan call. */
+  lastReplyEndedWithoutToolCall: boolean;
+  /** The most recent `usage_update` closed a reply with model output and no new tool/plan call. */
+  lastUsageHadModelOutputWithoutToolCall: boolean;
+  /** Clock millis when the current open-reply deferred-finalize quiet wait began. */
+  deferredQuietWaitStartedAt: number | null;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId: string | undefined;
   /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
@@ -3735,6 +3768,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           detachedForCommandHold: boolean;
         };
         const pendingWirePrompts = new Set<PendingWirePrompt>();
+        // Counts in-flight post-settle wake callbacks between clearing a detached command and
+        // setting `continuationRequested`, so idle/pressure checks cannot evict during the handoff.
+        const pendingWakeHandoffs = yield* Ref.make(0);
+        const withPendingWakeHandoff = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          Effect.acquireUseRelease(
+            Ref.update(pendingWakeHandoffs, (count) => count + 1),
+            () => effect,
+            () => Ref.update(pendingWakeHandoffs, (count) => Math.max(0, count - 1)),
+          );
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
         const steerInjections = new Map<string, Deferred.Deferred<void>>();
         const steerInjection = (steerId: string) => {
@@ -3971,6 +4013,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Ref.update(usageBaselines, (current) => new Map(current).set(sessionId, 0));
           yield* dropDeliveryRecord(sessionId);
         });
+        const readPendingCompaction = Effect.fnUntraced(function* (sessionId: string) {
+          if (flavor.readPendingCompaction === undefined) return undefined;
+          return yield* flavor.readPendingCompaction(sessionId).pipe(
+            Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+            Effect.orElseSucceed(() => undefined),
+          );
+        });
+        const readUnseenPendingCompaction = Effect.fnUntraced(function* (sessionId: string) {
+          const pending = yield* readPendingCompaction(sessionId);
+          if (pending === undefined) return undefined;
+          const key = `${sessionId}\u0000${pending.compactionId}`;
+          return (yield* Ref.get(completedCompactionIds)).has(key) ? undefined : pending;
+        });
         const noteContextUsage = Effect.fnUntraced(function* (sessionId: string, used: number) {
           const currentTurn = yield* Ref.get(activeTurn);
           // After an Onicode restart the usage saved with the thread is the baseline, or a
@@ -3984,7 +4039,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             (yield* Ref.get(providerThreadByNativeSessionId)).get(sessionId)?.contextUsage
               ?.usedTokens;
           if (previous !== undefined && used < previous * ACP_COMPACTION_USAGE_DROP) {
-            yield* markSessionCompacted(sessionId);
+            const pending = yield* readUnseenPendingCompaction(sessionId);
+            yield* markSessionCompacted(sessionId, pending?.compactionId);
           }
           yield* Ref.update(usageBaselines, (current) => new Map(current).set(sessionId, used));
         });
@@ -8300,7 +8356,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           Effect.fnUntraced(function* (context: ActiveAcpTurn) {
             if (!defersFinalizeForBackgroundWork) return;
             if (!context.promptSettled || context.finalized) return;
-            if (hasDeferredBackgroundWork(context)) return;
+            if (hasDeferredBackgroundWork(context)) {
+              context.deferredQuietWaitStartedAt = null;
+              return;
+            }
             yield* scheduleDeferredFinalize(context);
           });
 
@@ -8687,7 +8746,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         sawWake = true;
                       }
                     }
-                    if (sawWake) yield* offerContinuationRun(sessionId, "worker");
+                    if (sawWake) {
+                      yield* withPendingWakeHandoff(offerContinuationRun(sessionId, "worker"));
+                    }
                   }),
                 );
               }
@@ -10425,15 +10486,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           )
             return true;
           while (true) {
-            const waiting = yield* runRuntimeCallbackAtGeneration(
-              generation,
-              Effect.gen(function* () {
-                if (yield* Ref.get(stoppedRunQuarantine)) return false;
-                if ((yield* Ref.get(activeTurn)) !== null) return null;
-                const sessionId = yield* Ref.get(activeSessionId);
-                if (sessionId !== null) yield* offerContinuationRun(sessionId);
-                return turnAttached;
-              }),
+            const waiting = yield* withPendingWakeHandoff(
+              runRuntimeCallbackAtGeneration(
+                generation,
+                Effect.gen(function* () {
+                  if (yield* Ref.get(stoppedRunQuarantine)) return false;
+                  if ((yield* Ref.get(activeTurn)) !== null) return null;
+                  const sessionId = yield* Ref.get(activeSessionId);
+                  if (sessionId !== null) yield* offerContinuationRun(sessionId);
+                  return turnAttached;
+                }),
+              ),
             );
             if (Option.isNone(waiting)) return yield* Effect.never;
             if (waiting.value === false) return false;
@@ -10470,6 +10533,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             // The agent goes on with its reply once the request is answered.
                             if (flavor.replyEndsWithUsageUpdate === true) {
                               context.replyOpen = true;
+                              context.deferredQuietWaitStartedAt = null;
                               yield* cancelUnsettledReplyVerification(context);
                             }
                             context.steerBoundary?.onReplyResumed?.();
@@ -10569,19 +10633,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* projectExtractedContextUsage(notification, true);
           if (yield* projectAgentTerminalUpdate(notification, context)) return;
           if (yield* projectDetachedBackgroundCommand(notification, context)) return;
-          if (context !== null && (yield* projectDetachedUnawaitedTool(notification, context))) {
-            // Mid-finalize, bufferPostSettleWake cannot see this completion; offer its wake here.
-            if (
-              context.finalized &&
-              context.finalizedStatus === "completed" &&
-              postSettleContinuationEnabled &&
-              (yield* Ref.get(runningBackgroundTaskIds)).size === 0 &&
-              acpPostSettleContinuationOfferEvidence(notification, flavor)
-            ) {
-              yield* offerContinuationRun(notification.sessionId);
-            }
-            return;
+          if (context !== null) {
+            const handledMidFinalize = yield* context.finalized
+              ? withPendingWakeHandoff(
+                  Effect.gen(function* () {
+                    if (!(yield* projectDetachedUnawaitedTool(notification, context))) return false;
+                    // Mid-finalize, bufferPostSettleWake cannot see this completion; offer its wake here.
+                    if (
+                      context.finalizedStatus === "completed" &&
+                      postSettleContinuationEnabled &&
+                      (yield* Ref.get(runningBackgroundTaskIds)).size === 0 &&
+                      acpPostSettleContinuationOfferEvidence(notification, flavor)
+                    ) {
+                      yield* offerContinuationRun(notification.sessionId);
+                    }
+                    return true;
+                  }),
+                )
+              : projectDetachedUnawaitedTool(notification, context);
+            if (handledMidFinalize) return;
           }
+          let compactionHandledOnUsage = false;
+          let compactionReplyOpen = false;
           if (flavor.replyEndsWithUsageUpdate === true) {
             if (context === null) {
               // A reply can end before its continuation run starts; replay its end with its output.
@@ -10593,10 +10666,73 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
             } else if (context.nativeThreadId === notification.sessionId) {
               if (update.sessionUpdate === "usage_update") {
-                context.replyOpen = false;
-                yield* reconcileOutlivingSubagents(context);
-                yield* rearmDeferredFinalize(context);
-                yield* scheduleUnsettledReplyVerification(context);
+                const hadModelOutput = context.sawModelOutputSinceUsage;
+                const hadAssistantText = context.sawAssistantTextSinceUsage;
+                const hadNewToolCallOrPlan = context.sawNewToolCallOrPlanSinceUsage;
+                context.sawModelOutputSinceUsage = false;
+                context.sawAssistantTextSinceUsage = false;
+                context.sawNewToolCallOrPlanSinceUsage = false;
+                const pendingCompaction =
+                  !context.finalized && !hadModelOutput
+                    ? yield* readPendingCompaction(notification.sessionId)
+                    : undefined;
+                if (!context.finalized) {
+                  const compactionAlreadyRecognized =
+                    pendingCompaction !== undefined &&
+                    (yield* Ref.get(completedCompactionIds)).has(
+                      `${notification.sessionId}\u0000${pendingCompaction.compactionId}`,
+                    );
+                  if (pendingCompaction !== undefined && !compactionAlreadyRecognized) {
+                    yield* markSessionCompacted(
+                      notification.sessionId,
+                      pendingCompaction.compactionId,
+                    );
+                    compactionHandledOnUsage = true;
+                    context.lastReplyEndedWithoutToolCall = false;
+                    context.lastUsageHadModelOutputWithoutToolCall = false;
+                    if (
+                      pendingCompaction.continuesReply !== false &&
+                      !isCompactCommand(context.input.message)
+                    ) {
+                      compactionReplyOpen = true;
+                      context.replyOpen = true;
+                      context.lastProgressAt = yield* Clock.currentTimeMillis;
+                      context.deferredQuietWaitStartedAt = null;
+                      yield* cancelUnsettledReplyVerification(context);
+                      yield* reconcileOutlivingSubagents(context);
+                      yield* rearmDeferredFinalize(context);
+                    } else {
+                      context.replyOpen = false;
+                      context.deferredQuietWaitStartedAt = null;
+                      yield* reconcileOutlivingSubagents(context);
+                      yield* rearmDeferredFinalize(context);
+                      yield* scheduleUnsettledReplyVerification(context);
+                    }
+                  } else if (
+                    pendingCompaction !== undefined &&
+                    compactionAlreadyRecognized &&
+                    context.replyOpen &&
+                    pendingCompaction.continuesReply !== false &&
+                    !isCompactCommand(context.input.message)
+                  ) {
+                    // Duplicate empty usage_update for an already recognized continuing CHECKPOINT:
+                    // keep the open-reply quiet timer and cap deadline untouched.
+                    compactionHandledOnUsage = true;
+                    compactionReplyOpen = true;
+                  } else {
+                    context.replyOpen = false;
+                    context.lastReplyEndedWithoutToolCall =
+                      hadAssistantText && !hadNewToolCallOrPlan;
+                    context.lastUsageHadModelOutputWithoutToolCall =
+                      hadModelOutput && !hadNewToolCallOrPlan;
+                    if (hadModelOutput) {
+                      context.deferredQuietWaitStartedAt = null;
+                    }
+                    yield* reconcileOutlivingSubagents(context);
+                    yield* rearmDeferredFinalize(context);
+                    yield* scheduleUnsettledReplyVerification(context);
+                  }
+                }
               } else if (acpRootSessionUpdateIngestsOutput(notification)) {
                 const isRunningCommandProgress =
                   !context.replyOpen &&
@@ -10610,6 +10746,31 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   })();
                 if (!isRunningCommandProgress) {
                   context.replyOpen = true;
+                  context.deferredQuietWaitStartedAt = null;
+                  context.lastReplyEndedWithoutToolCall = false;
+                  context.lastUsageHadModelOutputWithoutToolCall = false;
+                  const isKnownToolUpdate =
+                    (update.sessionUpdate === "tool_call" ||
+                      update.sessionUpdate === "tool_call_update") &&
+                    context.tools.has(update.toolCallId);
+                  if (!isKnownToolUpdate) {
+                    context.sawModelOutputSinceUsage = true;
+                  }
+                  if (
+                    update.sessionUpdate === "agent_message_chunk" ||
+                    update.sessionUpdate === "agent_message"
+                  ) {
+                    context.sawAssistantTextSinceUsage = true;
+                  }
+                  if (
+                    ((update.sessionUpdate === "tool_call" ||
+                      update.sessionUpdate === "tool_call_update") &&
+                      !isKnownToolUpdate) ||
+                    update.sessionUpdate === "plan" ||
+                    update.sessionUpdate === "plan_update"
+                  ) {
+                    context.sawNewToolCallOrPlanSinceUsage = true;
+                  }
                   yield* cancelUnsettledReplyVerification(context);
                 }
               }
@@ -10620,6 +10781,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             update.sessionUpdate === "session_info_update"
           ) {
             if (
+              !compactionReplyOpen &&
               context !== null &&
               !context.finalized &&
               context.nativeThreadId === notification.sessionId
@@ -10631,7 +10793,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
             if (stateEvent === undefined) return;
             if (stateEvent._tag === "UsageUpdated") {
-              if (flavor.reportsCompactionAsUsageDrop === true) {
+              if (flavor.reportsCompactionAsUsageDrop === true && !compactionHandledOnUsage) {
                 yield* noteContextUsage(notification.sessionId, stateEvent.usage.usedTokens);
               }
               yield* Ref.update(contextUsageBySessionId, (current) =>
@@ -10736,86 +10898,97 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (yield* Ref.get(stoppedRunQuarantine)) {
               return;
             }
-            const bufferOutcome = yield* bufferPostSettleWake(notification);
             // Completed roots retain subscribers and can project terminals now; interrupted roots may lack runId ownership.
             const carryover = yield* Ref.get(carryoverSubagents);
-            const rootTerminalCanStillProject =
+            const projectCarryover =
               carryover !== null &&
               carryover.sessionId === (yield* Ref.get(activeSessionId)) &&
               carryover.projectsLateUpdates;
-            const projectCarryover = rootTerminalCanStillProject;
-            let carryoverTerminalized = false;
-            if (
-              flavor.extractSubagentUpdate !== undefined &&
-              (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update")
-            ) {
-              for (const event of parseSessionUpdateEvent(notification).events) {
-                if (event._tag !== "ToolCallUpdated") continue;
-                const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
-                const subagentUpdate = extractSubagentUpdate(toolCall);
-                if (subagentUpdate === undefined) continue;
-                if (!acpSubagentStatusIsTerminal(subagentUpdate.status)) {
-                  continue;
+            const stopAfterWakeHandoff = yield* withPendingWakeHandoff(
+              Effect.gen(function* () {
+                const bufferOutcome = yield* bufferPostSettleWake(notification);
+                let carryoverTerminalized = false;
+                if (
+                  flavor.extractSubagentUpdate !== undefined &&
+                  (update.sessionUpdate === "tool_call" ||
+                    update.sessionUpdate === "tool_call_update")
+                ) {
+                  for (const event of parseSessionUpdateEvent(notification).events) {
+                    if (event._tag !== "ToolCallUpdated") continue;
+                    const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
+                    const subagentUpdate = extractSubagentUpdate(toolCall);
+                    if (subagentUpdate === undefined) continue;
+                    if (!acpSubagentStatusIsTerminal(subagentUpdate.status)) {
+                      continue;
+                    }
+                    if (
+                      yield* updateCarryoverSubagentStatus(
+                        subagentUpdate.nativeTaskId,
+                        subagentUpdate.status,
+                        subagentUpdate.result,
+                        { project: projectCarryover },
+                      )
+                    ) {
+                      carryoverTerminalized = true;
+                    }
+                    if (
+                      subagentUpdate.childSessionId !== null &&
+                      (yield* updateCarryoverSubagentStatus(
+                        subagentUpdate.childSessionId,
+                        subagentUpdate.status,
+                        subagentUpdate.result,
+                        { project: projectCarryover },
+                      ))
+                    ) {
+                      carryoverTerminalized = true;
+                    }
+                  }
                 }
                 if (
-                  yield* updateCarryoverSubagentStatus(
-                    subagentUpdate.nativeTaskId,
-                    subagentUpdate.status,
-                    subagentUpdate.result,
-                    { project: projectCarryover },
-                  )
+                  update.sessionUpdate === "user_message_chunk" &&
+                  update.content.type === "text" &&
+                  flavor.extractSubagentEndNotice !== undefined
                 ) {
-                  carryoverTerminalized = true;
+                  const notice = flavor.extractSubagentEndNotice(update.content.text);
+                  if (
+                    notice !== undefined &&
+                    (yield* updateCarryoverSubagentStatus(
+                      notice.childSessionId,
+                      notice.status,
+                      undefined,
+                      {
+                        project: projectCarryover,
+                      },
+                    ))
+                  ) {
+                    carryoverTerminalized = true;
+                  }
                 }
                 if (
-                  subagentUpdate.childSessionId !== null &&
-                  (yield* updateCarryoverSubagentStatus(
-                    subagentUpdate.childSessionId,
-                    subagentUpdate.status,
-                    subagentUpdate.result,
-                    { project: projectCarryover },
-                  ))
+                  bufferOutcome.offerContinuation &&
+                  options.testHooks?.beforeWakeContinuationOffer
                 ) {
-                  carryoverTerminalized = true;
+                  yield* options.testHooks.beforeWakeContinuationOffer();
                 }
-              }
-            }
-            if (
-              update.sessionUpdate === "user_message_chunk" &&
-              update.content.type === "text" &&
-              flavor.extractSubagentEndNotice !== undefined
-            ) {
-              const notice = flavor.extractSubagentEndNotice(update.content.text);
-              if (
-                notice !== undefined &&
-                (yield* updateCarryoverSubagentStatus(
-                  notice.childSessionId,
-                  notice.status,
-                  undefined,
-                  {
-                    project: projectCarryover,
-                  },
-                ))
-              ) {
-                carryoverTerminalized = true;
-              }
-            }
-            const continuationOffered = bufferOutcome.offerContinuation
-              ? yield* offerContinuationRun(notification.sessionId)
-              : false;
-            const wakeOutcome = { ...bufferOutcome, continuationOffered };
-            if (carryoverTerminalized && !wakeOutcome.buffered) {
-              if (
-                acpCarryoverTerminalShouldClearContinuation({
-                  continuationOffered: wakeOutcome.continuationOffered,
-                  wakeBufferLength: (yield* Ref.get(wakeBuffer)).length,
-                })
-              ) {
-                yield* Ref.set(continuationRequested, false);
-              }
-              return;
-            }
-            if (wakeOutcome.stopProcessing) {
+                const continuationOffered = bufferOutcome.offerContinuation
+                  ? yield* offerContinuationRun(notification.sessionId)
+                  : false;
+                const wakeOutcome = { ...bufferOutcome, continuationOffered };
+                if (carryoverTerminalized && !wakeOutcome.buffered) {
+                  if (
+                    acpCarryoverTerminalShouldClearContinuation({
+                      continuationOffered: wakeOutcome.continuationOffered,
+                      wakeBufferLength: (yield* Ref.get(wakeBuffer)).length,
+                    })
+                  ) {
+                    yield* Ref.set(continuationRequested, false);
+                  }
+                  return true;
+                }
+                return wakeOutcome.stopProcessing;
+              }),
+            );
+            if (stopAfterWakeHandoff) {
               return;
             }
             // A background subagent keeps working after its root's turn settled.
@@ -10864,11 +11037,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.update(wakeBuffer, (current) => [...current, notification]);
               return;
             }
-            yield* finalizeTurn(context, context.promptSettledStatus ?? "completed");
-            const wake = yield* bufferPostSettleWake(notification);
-            if (wake.offerContinuation) {
-              yield* offerContinuationRun(notification.sessionId);
-            }
+            yield* withPendingWakeHandoff(
+              Effect.gen(function* () {
+                yield* finalizeTurn(context, context.promptSettledStatus ?? "completed");
+                const wake = yield* bufferPostSettleWake(notification);
+                if (wake.offerContinuation) {
+                  yield* offerContinuationRun(notification.sessionId);
+                }
+              }),
+            );
             return;
           }
           if (
@@ -14270,6 +14447,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : null;
           if (handsOffWork) {
             if (carryover !== null) yield* Ref.set(carryoverSubagents, carryover);
+            if (settledStatus === "completed" || childTurnsContinue) {
+              yield* detachBackgroundCommands(context);
+            }
           } else if (stoppedMidFinish && carryover !== null) {
             yield* Effect.forEach(carryover.subagents, stopSubagentTranscriptFollower, {
               discard: true,
@@ -14278,9 +14458,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           yield* Ref.set(activeTurn, null);
           yield* reportRuntimeGone;
-          if ((settledStatus === "completed" || childTurnsContinue) && handsOffWork) {
-            yield* detachBackgroundCommands(context);
-          }
           // An agent that exited mid-finish found this turn finalized and nothing handed off yet.
           if (context.finalizedAtRuntimeExit !== runtimeExits) {
             yield* clearTerminatedBackgroundWork(true);
@@ -14317,6 +14494,110 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* finishClaimedTurn(context, settledStatus, failure, options);
         });
 
+        // Confirm the hung child process is dead before emitting `provider_unresponsive`.
+        // Run teardown in detached fibers so stalled uninterruptible finalizers cannot
+        // outlast the timeout and pin `runtimeTransitionPermit`.
+        const teardownRuntimeForInactivity = Effect.fn("AcpAdapter.teardownRuntimeForInactivity")(
+          function* (context: ActiveAcpTurn) {
+            const nowWallMillis = Clock.currentTimeMillis.pipe(
+              Effect.provideService(Clock.Clock, wallClock),
+            );
+            const teardownTimeoutMs =
+              options.testHooks?.inactivityTeardownTimeoutMillis ??
+              ACP_INACTIVITY_TEARDOWN_TIMEOUT_MS;
+            const teardownDeadline = (yield* nowWallMillis) + teardownTimeoutMs;
+            const awaitBoundedTeardown = Effect.fn("AcpAdapter.awaitBoundedTeardown")(function* <
+              A,
+              E,
+            >(effect: Effect.Effect<A, E>, remainingMillis: number) {
+              const settled = yield* Deferred.make<Exit.Exit<A, E>>();
+              const fiber = yield* effect.pipe(
+                Effect.exit,
+                Effect.flatMap((exit) => Deferred.succeed(settled, exit)),
+                Effect.asVoid,
+                Effect.forkDetach({ startImmediately: true }),
+              );
+              if (yield* Deferred.isDone(settled)) {
+                return Option.some(yield* Deferred.await(settled));
+              }
+              if (remainingMillis <= 0) {
+                yield* Fiber.interrupt(fiber).pipe(Effect.forkDetach, Effect.asVoid);
+                return Option.none<Exit.Exit<A, E>>();
+              }
+              const result = yield* Deferred.await(settled).pipe(
+                Effect.timeoutOption(Duration.millis(remainingMillis)),
+                Effect.provideService(Clock.Clock, wallClock),
+              );
+              if (Option.isNone(result)) {
+                yield* Fiber.interrupt(fiber).pipe(Effect.forkDetach, Effect.asVoid);
+              }
+              return result;
+            });
+            let processConfirmedDead = true;
+            let teardownTimedOut = false;
+            if (runtime.terminateProcessGroup !== undefined) {
+              const teardownResult = yield* awaitBoundedTeardown(
+                runtime.terminateProcessGroup,
+                teardownDeadline - (yield* nowWallMillis),
+              );
+              if (Option.isNone(teardownResult)) {
+                processConfirmedDead = false;
+                teardownTimedOut = true;
+                yield* Effect.logWarning("orchestration-v2.acp-inactivity-teardown-failed", {
+                  driver,
+                  providerSessionId: input.providerSessionId,
+                  providerTurnId: context.providerTurnId,
+                  cause: "timeout",
+                });
+              } else if (Exit.isFailure(teardownResult.value)) {
+                processConfirmedDead = false;
+                yield* Effect.logWarning("orchestration-v2.acp-inactivity-teardown-failed", {
+                  driver,
+                  providerSessionId: input.providerSessionId,
+                  providerTurnId: context.providerTurnId,
+                  cause: Cause.squash(teardownResult.value.cause),
+                });
+              }
+            }
+            const scopeToClose = runtimeScope;
+            if (scopeToClose !== undefined) {
+              runtimeScope = undefined;
+              if (teardownTimedOut) {
+                yield* Scope.close(scopeToClose, Exit.void).pipe(
+                  Effect.ignore,
+                  Effect.forkDetach,
+                  Effect.asVoid,
+                );
+              } else {
+                const closeResult = yield* awaitBoundedTeardown(
+                  Scope.close(scopeToClose, Exit.void),
+                  teardownDeadline - (yield* nowWallMillis),
+                );
+                if (Option.isNone(closeResult)) {
+                  processConfirmedDead = false;
+                  yield* Effect.logWarning("orchestration-v2.acp-inactivity-scope-close-failed", {
+                    driver,
+                    providerSessionId: input.providerSessionId,
+                    providerTurnId: context.providerTurnId,
+                    cause: "timeout",
+                  });
+                } else if (Exit.isFailure(closeResult.value)) {
+                  processConfirmedDead = false;
+                  yield* Effect.logWarning("orchestration-v2.acp-inactivity-scope-close-failed", {
+                    driver,
+                    providerSessionId: input.providerSessionId,
+                    providerTurnId: context.providerTurnId,
+                    cause: Cause.squash(closeResult.value.cause),
+                  });
+                }
+              }
+            } else if (runtime.terminateProcessGroup === undefined) {
+              processConfirmedDead = false;
+            }
+            return processConfirmedDead;
+          },
+        );
+
         scheduleDeferredFinalize = Effect.fn("scheduleDeferredFinalize")(function* (context) {
           if (!defersFinalizeForBackgroundWork) return;
           if (
@@ -14327,13 +14608,48 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             return;
           }
-          if (hasDeferredBackgroundWork(context)) return;
+          if (hasDeferredBackgroundWork(context)) {
+            context.deferredQuietWaitStartedAt = null;
+            return;
+          }
           context.backgroundFinalizeGeneration += 1;
           const generation = context.backgroundFinalizeGeneration;
           const replyOpen = context.replyOpen;
-          const debounce = replyOpen ? ACP_OPEN_REPLY_QUIET_LIMIT : ACP_DEFERRED_FINALIZE_DEBOUNCE;
+          const nowAtSchedule = yield* Clock.currentTimeMillis;
+          if (replyOpen && context.deferredQuietWaitStartedAt === null) {
+            context.deferredQuietWaitStartedAt = nowAtSchedule;
+          }
+          const deferredQuietCapMillis =
+            flavor.hasPendingReply !== undefined ? promptInactivityTimeoutMillis : undefined;
+          const openReplyLimitMillis = Duration.toMillis(ACP_OPEN_REPLY_QUIET_LIMIT);
+          const debounce: Duration.Input = (() => {
+            if (!replyOpen) {
+              if (
+                deferredQuietCapMillis === undefined ||
+                context.deferredQuietWaitStartedAt === null
+              ) {
+                return ACP_DEFERRED_FINALIZE_DEBOUNCE;
+              }
+              const remaining =
+                context.deferredQuietWaitStartedAt + deferredQuietCapMillis - nowAtSchedule;
+              return remaining >= Duration.toMillis(ACP_DEFERRED_FINALIZE_DEBOUNCE)
+                ? ACP_DEFERRED_FINALIZE_DEBOUNCE
+                : Duration.millis(Math.max(1, remaining));
+            }
+            if (deferredQuietCapMillis === undefined) return ACP_OPEN_REPLY_QUIET_LIMIT;
+            const waitOrigin = context.deferredQuietWaitStartedAt ?? nowAtSchedule;
+            const remaining = waitOrigin + deferredQuietCapMillis - nowAtSchedule;
+            return remaining >= openReplyLimitMillis
+              ? ACP_OPEN_REPLY_QUIET_LIMIT
+              : Duration.millis(Math.max(1, remaining));
+          })();
+          const debounceMillis = Duration.toMillis(debounce);
           yield* Effect.gen(function* () {
             yield* Effect.sleep(debounce);
+            if (hasDeferredBackgroundWork(context)) {
+              context.deferredQuietWaitStartedAt = null;
+              return;
+            }
             const stillCurrent = () =>
               !context.finalized &&
               !context.interrupted &&
@@ -14341,39 +14657,137 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               context.backgroundFinalizeGeneration === generation &&
               !hasDeferredBackgroundWork(context);
             if (!stillCurrent()) return;
-            const pendingReply =
-              !replyOpen && flavor.hasPendingReply !== undefined
-                ? yield* flavor.hasPendingReply(context.nativeThreadId)
-                : false;
+            // Host sleep is not agent silence; reset the quiet-wait clock on wake overrun.
+            // Only read the clock when an open quiet wait is actually being tracked so plain 3s
+            // finalization does not introduce an extra clock read ahead of claimTurnFinalization.
+            if (replyOpen || context.deferredQuietWaitStartedAt !== null) {
+              const wokeAt = yield* Clock.currentTimeMillis;
+              if (wokeAt - nowAtSchedule > debounceMillis + ACP_HOST_SLEEP_TOLERANCE_MILLIS) {
+                yield* runtimeCallbackPermit.withPermit(
+                  Effect.gen(function* () {
+                    if (!stillCurrent()) return;
+                    context.deferredQuietWaitStartedAt = wokeAt;
+                    if (replyOpen) {
+                      yield* scheduleDeferredFinalize(context);
+                    }
+                  }),
+                );
+                if (replyOpen) return;
+              }
+            }
+            const isCancelledPermission = () =>
+              flavor.abortsTurnOnPermissionDeny === true &&
+              context.cancelledPermissionInPrompt !== null &&
+              context.promptSequence <= context.cancelledPermissionInPrompt;
+            const activeDeniedAbort = () =>
+              flavor.abortsTurnOnPermissionDeny === true &&
+              context.deniedPermissionInPrompt !== null &&
+              context.promptSequence <= context.deniedPermissionInPrompt.promptSequence
+                ? context.deniedPermissionInPrompt
+                : null;
+            const compactTurn = isCompactCommand(context.input.message);
+            const hasPermissionAbort = isCancelledPermission() || activeDeniedAbort() !== null;
+            const shouldProbePendingReply =
+              flavor.hasPendingReply !== undefined &&
+              (!replyOpen ||
+                (deferredQuietCapMillis !== undefined && !compactTurn && !hasPermissionAbort));
+            const probedBetweenSteps =
+              !compactTurn &&
+              !hasPermissionAbort &&
+              (replyOpen || !context.lastReplyEndedWithoutToolCall);
+            const retryUnavailablePendingProbe = replyOpen && deferredQuietCapMillis !== undefined;
+            let pendingReply = shouldProbePendingReply
+              ? yield* flavor.hasPendingReply!(context.nativeThreadId, probedBetweenSteps).pipe(
+                  Effect.timeoutOption(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                  Effect.map((result) =>
+                    Option.match(result, {
+                      onNone: () => retryUnavailablePendingProbe,
+                      onSome: (value) => value ?? retryUnavailablePendingProbe,
+                    }),
+                  ),
+                )
+              : false;
+            let laggedCompaction: { readonly compactionId: string } | undefined;
+            if (pendingReply && !replyOpen && probedBetweenSteps && flavor.readPendingCompaction) {
+              const trailingCompaction = yield* flavor
+                .readPendingCompaction(context.nativeThreadId)
+                .pipe(
+                  Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                  Effect.orElseSucceed(() => undefined),
+                );
+              if (trailingCompaction !== undefined) {
+                const key = `${context.nativeThreadId}\u0000${trailingCompaction.compactionId}`;
+                if ((yield* Ref.get(completedCompactionIds)).has(key)) {
+                  if (context.lastUsageHadModelOutputWithoutToolCall) {
+                    // Already processed before the reply that just ended; keep waiting only for a wake.
+                    pendingReply = yield* flavor.hasPendingReply!(
+                      context.nativeThreadId,
+                      false,
+                    ).pipe(
+                      Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                      Effect.map((value) => value === true),
+                      Effect.orElseSucceed(() => false),
+                    );
+                  }
+                } else {
+                  laggedCompaction = trailingCompaction;
+                }
+              }
+            }
             // Decided under the callback permit, so an update or agent exit in progress settles
             // first; finished outside it, so updates in the finalization window still land.
             const deferredOutcome = yield* runtimeCallbackPermit.withPermit(
               Effect.gen(function* () {
                 if (!stillCurrent()) return undefined;
-                if (pendingReply) {
-                  context.replyOpen = true;
-                  context.steerBoundary?.onReplyResumed?.();
-                  yield* scheduleDeferredFinalize(context);
-                  return undefined;
+                const permissionAbortNow = isCancelledPermission() || activeDeniedAbort() !== null;
+                if (pendingReply && !(probedBetweenSteps && permissionAbortNow)) {
+                  if (!replyOpen) {
+                    if (laggedCompaction !== undefined) {
+                      yield* markSessionCompacted(
+                        context.nativeThreadId,
+                        laggedCompaction.compactionId,
+                      );
+                    }
+                    const now = yield* Clock.currentTimeMillis;
+                    if (
+                      deferredQuietCapMillis !== undefined &&
+                      context.deferredQuietWaitStartedAt !== null &&
+                      now - context.deferredQuietWaitStartedAt >= deferredQuietCapMillis
+                    ) {
+                      return { _tag: "inactivityCap" as const } as const;
+                    }
+                    context.replyOpen = true;
+                    context.deferredQuietWaitStartedAt ??= now;
+                    context.steerBoundary?.onReplyResumed?.();
+                    yield* scheduleDeferredFinalize(context);
+                    return undefined;
+                  }
+                  const now = yield* Clock.currentTimeMillis;
+                  const waitOrigin = context.deferredQuietWaitStartedAt ?? now;
+                  if (
+                    deferredQuietCapMillis !== undefined &&
+                    now - waitOrigin < deferredQuietCapMillis
+                  ) {
+                    yield* scheduleDeferredFinalize(context);
+                    return undefined;
+                  }
+                  return { _tag: "inactivityCap" as const } as const;
                 }
-                const cancelledPermission =
-                  flavor.abortsTurnOnPermissionDeny === true &&
-                  context.cancelledPermissionInPrompt !== null &&
-                  context.promptSequence <= context.cancelledPermissionInPrompt;
+                const cancelledPermission = isCancelledPermission();
                 if (cancelledPermission) {
                   context.cancelledPermissionInPrompt = null;
                   context.deniedPermissionInPrompt = null;
                   const claimedStatus = claimTurnFinalization(context, "cancelled");
                   return claimedStatus === undefined
                     ? undefined
-                    : ({ status: claimedStatus, failure: undefined, options: undefined } as const);
+                    : ({
+                        _tag: "finalize" as const,
+                        status: claimedStatus,
+                        failure: undefined,
+                        options: undefined,
+                      } as const);
                 }
-                const deniedAbort =
-                  flavor.abortsTurnOnPermissionDeny === true &&
-                  context.deniedPermissionInPrompt !== null &&
-                  context.promptSequence <= context.deniedPermissionInPrompt.promptSequence
-                    ? context.deniedPermissionInPrompt
-                    : null;
+                const deniedAbort = activeDeniedAbort();
                 if (deniedAbort !== null) {
                   context.deniedPermissionInPrompt = null;
                   const failure = makeProviderFailure({
@@ -14464,6 +14878,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   return claimedStatus === undefined
                     ? undefined
                     : ({
+                        _tag: "finalize" as const,
                         status: claimedStatus,
                         failure,
                         options: {
@@ -14478,17 +14893,79 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 );
                 return claimedStatus === undefined
                   ? undefined
-                  : ({ status: claimedStatus, failure: undefined, options: undefined } as const);
+                  : ({
+                      _tag: "finalize" as const,
+                      status: claimedStatus,
+                      failure: undefined,
+                      options: undefined,
+                    } as const);
               }),
             );
-            if (deferredOutcome !== undefined) {
-              yield* finishClaimedTurn(
-                context,
-                deferredOutcome.status,
-                deferredOutcome.failure,
-                deferredOutcome.options,
+            if (deferredOutcome === undefined) return;
+            if (deferredOutcome._tag === "inactivityCap") {
+              yield* runtimeTransitionPermit.withPermit(
+                Effect.gen(function* () {
+                  const capMillis = deferredQuietCapMillis ?? openReplyLimitMillis;
+                  const callbackGeneration = yield* Ref.get(runtimeCallbackGeneration);
+                  const retired = yield* runRuntimeCallbackAtGeneration(
+                    callbackGeneration,
+                    Effect.gen(function* () {
+                      const nowAtRetire = yield* Clock.currentTimeMillis;
+                      if (
+                        !stillCurrent() ||
+                        context.deferredQuietWaitStartedAt === null ||
+                        nowAtRetire - context.deferredQuietWaitStartedAt < capMillis
+                      ) {
+                        return false;
+                      }
+                      openAgentRequests.clear();
+                      yield* quarantineNativeTransportAtGeneration(callbackGeneration);
+                      yield* advanceRuntimeCallbackGeneration;
+                      yield* requireRuntimeRestart;
+                      yield* terminalizeOpenForegroundTools(context, "failed");
+                      yield* clearTerminatedBackgroundWork(true);
+                      return true;
+                    }),
+                  );
+                  if (!Option.contains(retired, true)) return;
+                  const minutes = Math.max(1, Math.round(capMillis / 60_000));
+                  yield* Effect.logWarning("orchestration-v2.acp-deferred-reply-inactive", {
+                    driver,
+                    providerSessionId: input.providerSessionId,
+                    providerTurnId: context.providerTurnId,
+                    timeoutMillis: capMillis,
+                  });
+                  const processConfirmedDead = yield* teardownRuntimeForInactivity(context);
+                  const inactivityMessage = `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so Onicode stopped the turn and restarted the agent. Send a message to continue.`;
+                  const teardownFailedMessage = `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, and Onicode could not confirm that the agent process stopped. Send a message to retry once it exits.`;
+                  const failure = processConfirmedDead
+                    ? makeProviderFailure({
+                        class: "transport_error",
+                        code: "provider_unresponsive",
+                        retryable: true,
+                        message: inactivityMessage,
+                      })
+                    : makeProviderFailure({
+                        class: "provider_error",
+                        code: "acp_teardown_failed",
+                        retryable: false,
+                        message: teardownFailedMessage,
+                      });
+                  yield* finalizeTurn(context, "failed", failure, {
+                    childTurnsContinue: false,
+                    threadDisposition: "reusable",
+                    ...(processConfirmedDead ? {} : { recoveryBlocked: true }),
+                  });
+                }),
               );
+              return;
             }
+            yield* finishClaimedTurn(
+              context,
+              deferredOutcome.status,
+              deferredOutcome.failure,
+              deferredOutcome.options,
+            );
           }).pipe(Effect.forkIn(sessionScope, { startImmediately: true }), Effect.asVoid);
           yield* options.testHooks?.onDeferredFinalizeScheduled?.(debounce) ?? Effect.void;
         });
@@ -14761,8 +15238,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const pendingReply =
                   flavor.hasPendingReply === undefined
                     ? false
-                    : yield* flavor.hasPendingReply(context.nativeThreadId).pipe(
+                    : yield* flavor.hasPendingReply(context.nativeThreadId, false).pipe(
                         Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                        Effect.map((value) => value ?? true),
                         Effect.orElseSucceed(() => true),
                       );
                 if (pendingReply) return "skipped" as const;
@@ -14988,104 +15466,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             providerTurnId: context.providerTurnId,
             timeoutMillis,
           });
-          // Confirm the hung child process is dead before emitting `provider_unresponsive`.
-          // Run teardown in detached fibers so stalled uninterruptible finalizers cannot
-          // outlast the timeout and pin `runtimeTransitionPermit`.
-          const nowWallMillis = Clock.currentTimeMillis.pipe(
-            Effect.provideService(Clock.Clock, wallClock),
-          );
-          const teardownTimeoutMs =
-            options.testHooks?.inactivityTeardownTimeoutMillis ??
-            ACP_INACTIVITY_TEARDOWN_TIMEOUT_MS;
-          const teardownDeadline = (yield* nowWallMillis) + teardownTimeoutMs;
-          const awaitBoundedTeardown = Effect.fn("AcpAdapter.awaitBoundedTeardown")(function* <
-            A,
-            E,
-          >(effect: Effect.Effect<A, E>, remainingMillis: number) {
-            const settled = yield* Deferred.make<Exit.Exit<A, E>>();
-            const fiber = yield* effect.pipe(
-              Effect.exit,
-              Effect.flatMap((exit) => Deferred.succeed(settled, exit)),
-              Effect.asVoid,
-              Effect.forkDetach({ startImmediately: true }),
-            );
-            if (yield* Deferred.isDone(settled)) {
-              return Option.some(yield* Deferred.await(settled));
-            }
-            if (remainingMillis <= 0) {
-              yield* Fiber.interrupt(fiber).pipe(Effect.forkDetach, Effect.asVoid);
-              return Option.none<Exit.Exit<A, E>>();
-            }
-            const result = yield* Deferred.await(settled).pipe(
-              Effect.timeoutOption(Duration.millis(remainingMillis)),
-              Effect.provideService(Clock.Clock, wallClock),
-            );
-            if (Option.isNone(result)) {
-              yield* Fiber.interrupt(fiber).pipe(Effect.forkDetach, Effect.asVoid);
-            }
-            return result;
-          });
-          let processConfirmedDead = true;
-          let teardownTimedOut = false;
-          if (runtime.terminateProcessGroup !== undefined) {
-            const teardownResult = yield* awaitBoundedTeardown(
-              runtime.terminateProcessGroup,
-              teardownDeadline - (yield* nowWallMillis),
-            );
-            if (Option.isNone(teardownResult)) {
-              processConfirmedDead = false;
-              teardownTimedOut = true;
-              yield* Effect.logWarning("orchestration-v2.acp-inactivity-teardown-failed", {
-                driver,
-                providerSessionId: input.providerSessionId,
-                providerTurnId: context.providerTurnId,
-                cause: "timeout",
-              });
-            } else if (Exit.isFailure(teardownResult.value)) {
-              processConfirmedDead = false;
-              yield* Effect.logWarning("orchestration-v2.acp-inactivity-teardown-failed", {
-                driver,
-                providerSessionId: input.providerSessionId,
-                providerTurnId: context.providerTurnId,
-                cause: Cause.squash(teardownResult.value.cause),
-              });
-            }
-          }
-          const scopeToClose = runtimeScope;
-          if (scopeToClose !== undefined) {
-            runtimeScope = undefined;
-            if (teardownTimedOut) {
-              yield* Scope.close(scopeToClose, Exit.void).pipe(
-                Effect.ignore,
-                Effect.forkDetach,
-                Effect.asVoid,
-              );
-            } else {
-              const closeResult = yield* awaitBoundedTeardown(
-                Scope.close(scopeToClose, Exit.void),
-                teardownDeadline - (yield* nowWallMillis),
-              );
-              if (Option.isNone(closeResult)) {
-                processConfirmedDead = false;
-                yield* Effect.logWarning("orchestration-v2.acp-inactivity-scope-close-failed", {
-                  driver,
-                  providerSessionId: input.providerSessionId,
-                  providerTurnId: context.providerTurnId,
-                  cause: "timeout",
-                });
-              } else if (Exit.isFailure(closeResult.value)) {
-                processConfirmedDead = false;
-                yield* Effect.logWarning("orchestration-v2.acp-inactivity-scope-close-failed", {
-                  driver,
-                  providerSessionId: input.providerSessionId,
-                  providerTurnId: context.providerTurnId,
-                  cause: Cause.squash(closeResult.value.cause),
-                });
-              }
-            }
-          } else if (runtime.terminateProcessGroup === undefined) {
-            processConfirmedDead = false;
-          }
+          const processConfirmedDead = yield* teardownRuntimeForInactivity(context);
           if (retired.value._tag === "fail") {
             const { failed } = retired.value;
             const minutes = Math.max(1, Math.round(timeoutMillis / 60_000));
@@ -15400,6 +15781,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
 
         const pendingBackgroundWork = Effect.gen(function* () {
+          if ((yield* Ref.get(pendingWakeHandoffs)) > 0) return true;
           if (
             [...pendingWirePrompts].some(
               (entry) => entry.turn.finalized && !entry.detachedForCommandHold,
@@ -16417,6 +16799,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         if (status === "completed") {
                           context.networkResumes = 0;
                           context.networkProgressReset = true;
+                          if (isCompactCommand(context.input.message)) {
+                            const completedCompaction = yield* readUnseenPendingCompaction(
+                              context.nativeThreadId,
+                            );
+                            if (completedCompaction !== undefined) {
+                              yield* markSessionCompacted(
+                                context.nativeThreadId,
+                                completedCompaction.compactionId,
+                              );
+                            }
+                          }
                         }
                         yield* reconcileOutlivingSubagents(context);
                         if (context.finalized) return;
@@ -16430,7 +16823,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           status === "completed" &&
                           !context.interrupted &&
                           flavor.hasPendingReply !== undefined
-                            ? yield* flavor.hasPendingReply(context.nativeThreadId)
+                            ? yield* flavor.hasPendingReply(context.nativeThreadId, false).pipe(
+                                Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                                Effect.map((value) => value === true),
+                                Effect.orElseSucceed(() => false),
+                              )
                             : false;
                         const pendingSteerReply =
                           !pendingReply &&
@@ -16439,7 +16836,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           !context.interrupted &&
                           context.pendingPromptSteers.length > 0 &&
                           flavor.hasPendingReply !== undefined
-                            ? yield* flavor.hasPendingReply(context.nativeThreadId)
+                            ? yield* flavor.hasPendingReply(context.nativeThreadId, false).pipe(
+                                Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                                Effect.map((value) => value === true),
+                                Effect.orElseSucceed(() => false),
+                              )
                             : false;
                         if (context.finalized) return;
                         if (deferredBackgroundWork || pendingReply) {
@@ -16837,6 +17238,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return wasRequested;
               }),
             );
+            if (!isContinuationTurn) {
+              const preExistingCompaction = yield* readUnseenPendingCompaction(requestedSessionId);
+              if (preExistingCompaction !== undefined) {
+                yield* markSessionCompacted(requestedSessionId, preExistingCompaction.compactionId);
+              }
+            }
             const promptParts = isContinuationTurn
               ? null
               : yield* resolvePromptParts(turnInput, requestedSessionId);
@@ -16983,6 +17390,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               unsettledReplyVerifyGeneration: 0,
               unsettledReplyVerifyFiber: undefined,
               replyOpen: false,
+              sawModelOutputSinceUsage: false,
+              sawAssistantTextSinceUsage: false,
+              sawNewToolCallOrPlanSinceUsage: false,
+              lastReplyEndedWithoutToolCall: false,
+              lastUsageHadModelOutputWithoutToolCall: false,
+              deferredQuietWaitStartedAt: null,
               nativePromptId: undefined,
               lastProgressAt: 0,
               lastBackgroundProgressTokens: undefined,
@@ -17971,6 +18384,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 },
               }),
           hasPendingBackgroundWork: pendingBackgroundWork,
+          ...(flavor.holdsIdleRelease === undefined
+            ? {}
+            : {
+                holdsIdleRelease: Effect.gen(function* () {
+                  if (
+                    (yield* Ref.get(runtimeRestartRequired)) ||
+                    (yield* Ref.get(stoppedRunQuarantine))
+                  ) {
+                    return false;
+                  }
+                  const sessionId = yield* Ref.get(activeSessionId);
+                  if (sessionId === null) return false;
+                  return yield* flavor.holdsIdleRelease!(sessionId, runtimeStartedAt).pipe(
+                    Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                    Effect.orElseSucceed(() => false),
+                  );
+                }),
+              }),
           ...(flavor.backgroundTasksEndWithProcess === true
             ? { backgroundTasksEndWithProcess: true as const }
             : {}),
