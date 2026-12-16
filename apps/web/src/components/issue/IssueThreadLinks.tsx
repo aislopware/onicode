@@ -68,18 +68,20 @@ export function IssueThreadLinks({
     if (shell === null) return "missing";
     const found = findThreadIssueLink(shell.issues ?? [], key, reference.workspace);
     if (found === undefined) return "unlinked";
-    return found.workspace === undefined
-      ? `linked\0${found.key}`
-      : `linked\0${found.key}\0${found.workspace}`;
+    return JSON.stringify(
+      found.workspace === undefined ? [found.key] : [found.key, found.workspace],
+    );
   });
   const threadExists = linkSnapshot !== "missing";
-  const linkedParts = linkSnapshot.startsWith("linked\0") ? linkSnapshot.split("\0") : null;
+  const linkedParts = linkSnapshot.startsWith("[")
+    ? (JSON.parse(linkSnapshot) as [string] | [string, string])
+    : null;
   const hereLink =
     linkedParts === null
       ? undefined
       : {
-          key: linkedParts[1]!,
-          ...(linkedParts.length > 2 ? { workspace: linkedParts[2]! } : {}),
+          key: linkedParts[0],
+          ...(linkedParts.length > 1 ? { workspace: linkedParts[1]! } : {}),
         };
   const linkedHere = hereLink !== undefined;
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);

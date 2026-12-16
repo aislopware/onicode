@@ -813,18 +813,18 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       processes: ReadonlyMap<number, WindowsProcessEnvironment.WindowsProcessEnvironment>,
     ) {
       const readMarks = (markPids: ReadonlyArray<number>) =>
-        WindowsProcessEnvironment.queryWindowsProcessEnvironments(
-          processRunner,
-          hostEnvironment,
-          markPids,
-          AGENT_MCP_SERVER_ENV,
-        ).pipe(
-          Effect.map((marks) => marks ?? new Map<number, never>()),
-          Effect.orElseSucceed(() => new Map<number, never>()),
-        );
+        markPids.length === 0
+          ? Effect.succeed(new Map<number, WindowsProcessEnvironment.WindowsProcessEnvironment>())
+          : WindowsProcessEnvironment.queryWindowsProcessEnvironments(
+              processRunner,
+              hostEnvironment,
+              markPids,
+              AGENT_MCP_SERVER_ENV,
+            ).pipe(Effect.orElseSucceed(() => null));
       const marked = yield* readMarks(
         [...processes].flatMap(([pid, { value }]) => (value ? [pid] : [])),
       );
+      if (marked === null) return null;
       // Each marked listener's nearest ancestor not yet read. A dev server's parent is marked too,
       // and one that exited cannot be read, so neither is taken for the MCP server.
       let ancestors = new Map(
@@ -835,6 +835,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       const mcpServers = new Set<number>();
       for (let depth = 0; depth < WINDOWS_AGENT_CLI_ANCESTORS && ancestors.size > 0; depth += 1) {
         const rows = yield* readMarks([...new Set(ancestors.values())]);
+        if (rows === null) return null;
         const next = new Map<number, number>();
         for (const [pid, ancestor] of ancestors) {
           const row = rows.get(ancestor);
@@ -857,7 +858,9 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           ? Effect.succeed(null)
           : readWindowsMcpServers(processes).pipe(
               Effect.map((mcpServers) =>
-                windowsAgentListeners(processes, mcpServers, isServerChild, isCodeMode),
+                mcpServers === null
+                  ? null
+                  : windowsAgentListeners(processes, mcpServers, isServerChild, isCodeMode),
               ),
             ),
       ),

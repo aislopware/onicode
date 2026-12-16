@@ -174,21 +174,14 @@ function flattenOverviewToListItems(
       trunkLines,
       topDivider: isRootSiblingAfterFirst,
     });
+    const descendantTrunks =
+      branch != null && !branch.last
+        ? [...trunkLines, { level, active: Boolean(branch.trunkActive) }]
+        : trunkLines;
+    const connectors = agentBranchConnectors(node.children.map((child) => child.row));
     for (let i = 0; i < node.children.length; i += 1) {
       const child = node.children[i]!;
-      const next = node.children[i + 1];
-      const childLevel = level + 1;
-      const childTrunks =
-        next !== undefined
-          ? [...trunkLines, { level: childLevel, active: next.row.subtreeActive }]
-          : trunkLines;
-      pushSubtree(
-        child,
-        childLevel,
-        { last: next === undefined, active: child.row.subtreeActive },
-        childTrunks,
-        false,
-      );
+      pushSubtree(child, level + 1, connectors[i]!, descendantTrunks, false);
     }
   };
 
@@ -422,6 +415,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       }
       extraData={{ tree, selectedPhaseByWorkflow }}
       keyExtractor={(item) => item.key}
+      getItemType={(item) => item.kind}
       estimatedItemSize={76}
       recycleItems
       // UIKit must inset content beneath the floating translucent iOS header.

@@ -265,13 +265,12 @@ const make = Effect.gen(function* () {
               if (item.value.kind !== "snapshot" || input.ifSnapshotMatches === undefined) {
                 return Result.succeed(item.value);
               }
-              // Attach the snapshot hash for linked thread caching, collapsing a matching snapshot.
-              const snapshotHash = linkedSnapshotHash(event.data);
-              return Result.succeed(
-                snapshotHash === input.ifSnapshotMatches
-                  ? { kind: "synchronized" as const }
-                  : { ...item.value, snapshotHash },
-              );
+              // Attach the snapshot hash for followLinkedThread caching; matching snapshots are
+              // already collapsed to `{ kind: "synchronized" }` on the owner before SSE.
+              return Result.succeed({
+                ...item.value,
+                snapshotHash: linkedSnapshotHash(event.data),
+              });
             }),
             Stream.mapError((error) =>
               error._tag === "PeerLinkThreadReadError" ? error : unreachable(label, error),

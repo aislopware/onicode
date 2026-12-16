@@ -1547,6 +1547,95 @@ effectIt.effect.each(
   },
 );
 
+effectIt.effect(
+  "retries Windows MCP-marker lookup instead of caching an MCP server as a dev server after a transient failure",
+  () => {
+    const thread = ThreadId.make("thread-agent");
+    let markLookups = 0;
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({}),
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              if (input.command === "netstat.exe") {
+                return Effect.succeed(
+                  processOutput(
+                    input.args.includes("tcpv6")
+                      ? ""
+                      : "  TCP    127.0.0.1:4500  0.0.0.0:0  LISTENING  4500",
+                  ),
+                );
+              }
+              if (input.command.endsWith("powershell.exe")) {
+                const forMark = Buffer.from(input.args.at(-1) ?? "", "base64")
+                  .toString("utf16le")
+                  .includes(PortScanner.AGENT_MCP_SERVER_ENV);
+                if (forMark) {
+                  markLookups += 1;
+                  // Fail both initial marker lookup (call 1) and ancestor marker lookup (call 3).
+                  if (markLookups === 1 || markLookups === 3) {
+                    return Effect.fail(
+                      new ProcessRunner.ProcessTimeoutError({
+                        command: input.command,
+                        argumentCount: input.args.length,
+                        timeoutMs: 2_000,
+                      }),
+                    );
+                  }
+                  const pids = (input.stdin ?? "").split(",").map(Number);
+                  return Effect.succeed(
+                    processOutput(
+                      pids
+                        .flatMap((pid) =>
+                          pid === 4500
+                            ? ["4500\t4300\t1\t1\tnode mcp"]
+                            : pid === 4300
+                              ? [`4300\t${process.pid}\t0\t\tcodex`]
+                              : [],
+                        )
+                        .join("\n"),
+                    ),
+                  );
+                }
+                return Effect.succeed(processOutput(`4500\t4300\t1\t${thread}\tnode mcp`));
+              }
+              return Effect.succeed(processOutput(""));
+            },
+          }),
+          Layer.succeed(HostProcess.Platform, "win32"),
+          Layer.succeed(HostProcess.Environment, {}),
+          FetchHttpClient.layer.pipe(
+            Layer.provide(
+              Layer.succeed(FetchHttpClient.Fetch, () =>
+                Promise.reject(new Error("not an HTTP server")),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      scanner.trackAgent();
+      // First lookup fails transiently on initial AGENT_MCP_SERVER_ENV query: must not treat PID 4500 as a dev server.
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+      expect(markLookups).toBe(1);
+      // Second lookup fails transiently on ancestor AGENT_MCP_SERVER_ENV query: must also stay unpinned.
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+      expect(markLookups).toBe(3);
+      // Third lookup succeeds and classifies PID 4500 as Codex's own MCP server.
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+      expect(markLookups).toBe(5);
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(WindowsProcessEnvironment.NativeBinding, null),
+      Effect.provideService(WindowsTcpListeners.NativeBinding, null),
+    );
+  },
+);
+
 effectIt.effect("stops only a job's own process group", () =>
   Effect.sync(() => {
     const serverPid = 100;

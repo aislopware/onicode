@@ -649,16 +649,28 @@ export function deriveThreadSubagentsOverview(input: {
     else childSubagentsByParentId.set(parentId, [shell]);
   }
 
-  // Mark every active shell and its ancestors so settled ancestors of live sub-subagents stay in primaryRows.
+  // Mark every visible active subagent shell and its ancestors (including unloaded parents absent
+  // from `shells`) so settled ancestors of live sub-subagents stay in primaryRows.
   const activeSubtreeThreadIds = new Set<ThreadId>();
   for (const shell of shellsById.values()) {
-    if (!isSubagentShellActive(shell)) continue;
-    let current: OrchestrationV2ThreadShell | undefined = shell;
-    while (current !== undefined && !activeSubtreeThreadIds.has(current.id)) {
-      activeSubtreeThreadIds.add(current.id);
-      const parentId: ThreadId | null = current.lineage.parentThreadId;
-      if (parentId === null || parentId === input.currentThreadId) break;
-      current = shellsById.get(parentId);
+    if (
+      isHidden(shell.id) ||
+      shell.lineage.relationshipToParent !== "subagent" ||
+      shell.lineage.sideChat === true ||
+      !isSubagentShellActive(shell)
+    ) {
+      continue;
+    }
+    let currentId: ThreadId | null = shell.id;
+    while (
+      currentId !== null &&
+      currentId !== input.currentThreadId &&
+      !isHidden(currentId) &&
+      !activeSubtreeThreadIds.has(currentId)
+    ) {
+      activeSubtreeThreadIds.add(currentId);
+      const currentShell = shellsById.get(currentId);
+      currentId = currentShell?.lineage.parentThreadId ?? null;
     }
   }
 

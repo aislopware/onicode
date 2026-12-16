@@ -62,6 +62,7 @@ import {
 } from "@onicode/shared/searchRanking";
 import {
   providerSkillInstructions,
+  providerSkillInstructionsPath,
   dedupeProviderSkillsByName,
   dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
@@ -580,7 +581,9 @@ export function useComposerCommandMenu({
       const enabledSkills = dedupeProviderSkillsByName(
         skills.filter(isProviderSkillUserInvocable),
       ).filter(
-        (skill) => draftMessage[trigger.rangeStart] !== ":" || !skill.path.startsWith("acp://"),
+        (skill) =>
+          draftMessage[trigger.rangeStart] !== ":" ||
+          (Boolean(projectCwd) && providerSkillInstructionsPath(skill) !== undefined),
       );
       const normalizedQuery = providerSkillSearchText(
         normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),

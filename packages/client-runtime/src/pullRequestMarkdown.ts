@@ -76,9 +76,9 @@ const VIDEO_EXTENSION_PATTERN = /\.(?:mp4|webm|mov|m4v|ogv)$/iu;
  * run stops at the next `<`, so a run of unterminated tags stays linear.
  */
 const TAG_ATTRIBUTES = String.raw`(?:[^<>=]|=\s*(?:"[^"]*"|'[^']*'|[^\s<>"'][^\s<>]*(?![^\s<>]))|=(?=\s*[<>]))*`;
-// Consume comments as a unit so a disabled <source> cannot win over a live one.
-// An unclosed comment consumes the rest of the bounded video block in one linear pass.
-const HTML_COMMENT_UNIT = String.raw`<!--[^-]*(?:-(?!->)[^-]*)*(?:-->|$)`;
+// Consume comments as a unit (including HTML5 abrupt-closing `<!-->` / `<!--->`) so a disabled
+// <source> cannot win over a live one. An unclosed comment consumes to the end in one linear pass.
+const HTML_COMMENT_UNIT = String.raw`<!--(?:>|->|[^-]*(?:-(?!->)[^-]*)*(?:-->|$))`;
 const VIDEO_SOURCE_TAG_PATTERN = new RegExp(
   String.raw`${HTML_COMMENT_UNIT}|<(?:video|source)(?=[\s/>])(${TAG_ATTRIBUTES})>`,
   "giu",

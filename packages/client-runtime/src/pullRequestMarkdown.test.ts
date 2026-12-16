@@ -100,6 +100,8 @@ describe("pull request body segmentation", () => {
       // A quote opens a value only after `=`.
       `<video data-x=it's src="https://example.org/right.mp4"></video>`,
       "<video title=a'src=https://example.org/wrong.mp4' src=https://example.org/right.mp4></video>",
+      '<video><!--><source src="https://example.org/right.mp4"></video>',
+      '<video><!---><source src="https://example.org/right.mp4"></video>',
     ]) {
       expect(split(body)).toEqual([
         {

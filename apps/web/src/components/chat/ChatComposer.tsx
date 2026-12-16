@@ -348,6 +348,7 @@ import {
 import { parseCodexFeedbackCommand } from "@onicode/client-runtime/state/threads";
 import {
   providerSkillInstructions,
+  providerSkillInstructionsPath,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   withoutDisabledSkills,
@@ -1563,7 +1564,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderSkills:
       composerTrigger &&
       (activePendingProgress?.customAnswer ?? prompt)[composerTrigger.rangeStart] === ":"
-        ? selectedProviderSkills.filter((skill) => !skill.path.startsWith("acp://"))
+        ? gitCwd
+          ? selectedProviderSkills.filter(
+              (skill) => providerSkillInstructionsPath(skill) !== undefined,
+            )
+          : []
         : selectedProviderSkills,
     selectedProviderSlashCommands,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
