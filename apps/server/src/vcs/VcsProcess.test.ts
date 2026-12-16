@@ -154,7 +154,11 @@ describe("VcsProcess.run", () => {
       GIT_CEILING_DIRECTORIES: "/home/me/.onicode",
     });
     expect(
-      VcsProcess.ceilingDirectoriesEnv({ GIT_CEILING_DIRECTORIES: "D:\\work" }, "C:\\onicode", "win32"),
+      VcsProcess.ceilingDirectoriesEnv(
+        { GIT_CEILING_DIRECTORIES: "D:\\work" },
+        "C:\\onicode",
+        "win32",
+      ),
     ).toEqual({ GIT_CEILING_DIRECTORIES: "C:\\onicode;D:\\work" });
   });
 
