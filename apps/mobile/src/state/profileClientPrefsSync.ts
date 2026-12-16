@@ -148,6 +148,7 @@ export function startMobileClientPrefsSync(): () => void {
   const deviceOverridesByProfile = new Map<ProfileId, Set<string>>();
   const loadedProfiles = new Set<ProfileId>();
   let activeProfileId: ProfileId | null = null;
+  let lastProfileId: ProfileId | null = null;
   let pendingWriteProfileId: ProfileId | null = null;
   let pendingWriteKeys = new Set<string>();
   const inFlightWriteKeys = new Set<string>();
@@ -239,12 +240,14 @@ export function startMobileClientPrefsSync(): () => void {
     const targetProfileId = candidates[0]!.profileId;
     if (
       (activeProfileId !== null && activeProfileId !== targetProfileId) ||
+      (lastProfileId !== null && lastProfileId !== targetProfileId) ||
       (pendingWriteProfileId !== null && pendingWriteProfileId !== targetProfileId)
     ) {
       pendingWriteKeys = new Set();
       pendingWriteProfileId = null;
     }
     activeProfileId = targetProfileId;
+    lastProfileId = targetProfileId;
     await ensureProfileHydrated(targetProfileId);
     if (disposed) return;
 
@@ -271,6 +274,12 @@ export function startMobileClientPrefsSync(): () => void {
     const latestPrefsResult = appAtomRegistry.get(mobilePreferencesAtom);
     if (!AsyncResult.isSuccess(latestPrefsResult)) return;
     const extracted = extractMobileSyncedPrefs(latestPrefsResult.value);
+    const baseline = baselineByProfile.get(targetProfileId) ?? null;
+    // Never allow pre-join pending writes to bypass first-join non-destructive migration.
+    if (baseline === null) {
+      pendingWriteKeys = new Set();
+      pendingWriteProfileId = null;
+    }
     const filteredKeys = extracted.managedKeys.filter(
       (key) => !pendingWriteKeys.has(key) && !inFlightWriteKeys.has(key),
     );
@@ -280,7 +289,7 @@ export function startMobileClientPrefsSync(): () => void {
       managedKeys: filteredKeys,
       localValues: extracted.localValues,
       defaults: extracted.defaults,
-      baseline: baselineByProfile.get(targetProfileId) ?? null,
+      baseline,
       remoteEntries: merged.entries,
       remoteDeviceOverrides: merged.deviceOverrides,
     });
@@ -291,7 +300,7 @@ export function startMobileClientPrefsSync(): () => void {
     }
 
     if (Object.keys(plan.applyToLocal).length > 0) {
-      const patch = mobilePreferencesPatchFromSyncedMap(plan.applyToLocal);
+      const patch = mobilePreferencesPatchFromSyncedMap(plan.applyToLocal, latestPrefsResult.value);
       if (Object.keys(patch).length > 0) {
         applyingRemote = true;
         let saveOk = false;
@@ -379,35 +388,27 @@ export function startMobileClientPrefsSync(): () => void {
       const profileOverrides = deviceOverridesByProfile.get(targetProfileId) ?? new Set<string>();
       const existingBaseline = baselineByProfile.get(targetProfileId);
       const items: Array<ProfileSyncWriteClientPrefItem> = [];
-      let needsReconcileForMostPrivate = false;
       for (const key of keys) {
         if (!Object.hasOwn(extracted.localValues, key)) continue;
         const prefScope = clientPrefScopeForKey(key);
-        if (prefScope === "local" || prefScope === "seed-once") continue;
-        const value = extracted.localValues[key];
         if (
-          key === "errorReportingEnabled" &&
-          value === true &&
-          (existingBaseline === undefined || !Object.hasOwn(existingBaseline, key))
+          prefScope === "local" ||
+          prefScope === "seed-once" ||
+          prefScope === "most-private-wins"
         ) {
-          needsReconcileForMostPrivate = true;
           continue;
         }
         items.push({
           key,
-          value,
+          value: extracted.localValues[key],
           scope: profileOverrides.has(key) ? "device" : "profile",
         });
-      }
-      if (needsReconcileForMostPrivate) {
-        reconcileNow();
       }
       if (items.length === 0) return;
       const ok = await writeItems(installId, profileMembers, items);
       if (!ok) {
         for (const item of items) pendingWriteKeys.add(item.key);
         pendingWriteProfileId = targetProfileId;
-        scheduleFlush();
         return;
       }
 
@@ -453,21 +454,27 @@ export function startMobileClientPrefsSync(): () => void {
       return;
     }
     let changed = false;
+    let needsReconcile = false;
     for (const [key, value] of Object.entries(nextLocal)) {
       const prefScope = clientPrefScopeForKey(key);
       if (prefScope === "local" || prefScope === "seed-once") continue;
       if (!clientPrefValuesEqual(lastSyncedLocalValues[key], value)) {
-        if (activeProfileId !== null) {
-          if (pendingWriteProfileId !== null && pendingWriteProfileId !== activeProfileId) {
-            pendingWriteKeys = new Set();
-          }
-          pendingWriteProfileId = activeProfileId;
+        if (prefScope === "most-private-wins") {
+          needsReconcile = true;
+          continue;
         }
+        const targetProfile = activeProfileId ?? lastProfileId;
+        if (targetProfile === null) continue;
+        if (pendingWriteProfileId !== null && pendingWriteProfileId !== targetProfile) {
+          pendingWriteKeys = new Set();
+        }
+        pendingWriteProfileId = targetProfile;
         pendingWriteKeys.add(key);
         changed = true;
       }
     }
     lastSyncedLocalValues = nextLocal;
+    if (needsReconcile) reconcileNow();
     if (changed) scheduleFlush();
   });
   const appStateSub = AppState.addEventListener("change", (state) => {

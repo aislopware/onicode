@@ -9,7 +9,50 @@ import {
   normalizeMobileThemeMode,
   type MobileThemeId,
 } from "../lib/mobileTheme";
-import type { Preferences } from "../persistence/mobile-preferences";
+import type {
+  IssueSavedView,
+  Preferences,
+  PullRequestSavedView,
+} from "../persistence/mobile-preferences";
+
+function isMobilePullRequestSavedView(item: unknown): item is PullRequestSavedView {
+  if (typeof item !== "object" || item === null) return false;
+  const rec = item as Record<string, unknown>;
+  return (
+    typeof rec.id === "string" &&
+    rec.id.length > 0 &&
+    typeof rec.name === "string" &&
+    rec.name.length > 0 &&
+    (rec.environmentId === null || typeof rec.environmentId === "string") &&
+    typeof rec.controls === "object" &&
+    rec.controls !== null &&
+    typeof rec.query === "string"
+  );
+}
+
+function isMobileIssueSavedView(item: unknown): item is IssueSavedView {
+  if (typeof item !== "object" || item === null) return false;
+  const rec = item as Record<string, unknown>;
+  const assignee = rec.assignee;
+  const validAssignee =
+    assignee === null ||
+    (typeof assignee === "object" &&
+      assignee !== null &&
+      typeof (assignee as Record<string, unknown>).login === "string");
+  return (
+    typeof rec.id === "string" &&
+    rec.id.length > 0 &&
+    typeof rec.name === "string" &&
+    rec.name.length > 0 &&
+    typeof rec.query === "string" &&
+    typeof rec.state === "string" &&
+    typeof rec.involvement === "string" &&
+    typeof rec.sort === "string" &&
+    Array.isArray(rec.labels) &&
+    rec.labels.every((label) => typeof label === "string") &&
+    validAssignee
+  );
+}
 
 function resolveStoredMobileThemeIds(preferences: Preferences): {
   readonly light: MobileThemeId;
@@ -65,13 +108,13 @@ export function extractMobileSyncedPrefs(preferences: Preferences): {
     boringSidebarEnabled: preferences.boringSidebarEnabled ?? false,
     labsWarningAccepted: preferences.labsWarningAccepted ?? false,
     confirmThreadDelete: preferences.confirmThreadDelete ?? true,
-    sidebarProjectGroupingMode: preferences.projectGroupingMode ?? "automatic",
+    sidebarProjectGroupingMode: preferences.projectGroupingMode ?? "repository",
     sidebarRowLayout: preferences.threadRowLayout ?? {},
     sidebarRowLayoutSetAt: preferences.threadRowLayoutSetAt ?? "",
     diffHideTestFiles: preferences.pullRequestHideTestFiles ?? false,
-    pullRequestSavedViews: preferences.pullRequestSavedViews ?? [],
-    issueSavedViews: preferences.issueSavedViews ?? [],
     errorReportingEnabled: preferences.errorReportingEnabled ?? true,
+    "mobile.pullRequestSavedViews": preferences.pullRequestSavedViews ?? [],
+    "mobile.issueSavedViews": preferences.issueSavedViews ?? [],
     "mobile.hapticsEnabled": preferences.streamingHapticsEnabled ?? false,
     "mobile.fontScale": preferences.baseFontSize ?? 16,
     "mobile.composerFontSize": preferences.codeFontSize ?? null,
@@ -91,13 +134,13 @@ export function extractMobileSyncedPrefs(preferences: Preferences): {
     boringSidebarEnabled: false,
     labsWarningAccepted: false,
     confirmThreadDelete: true,
-    sidebarProjectGroupingMode: "automatic",
+    sidebarProjectGroupingMode: "repository",
     sidebarRowLayout: {},
     sidebarRowLayoutSetAt: "",
     diffHideTestFiles: false,
-    pullRequestSavedViews: [],
-    issueSavedViews: [],
     errorReportingEnabled: true,
+    "mobile.pullRequestSavedViews": [],
+    "mobile.issueSavedViews": [],
     "mobile.hapticsEnabled": false,
     "mobile.fontScale": 16,
     "mobile.composerFontSize": null,
@@ -113,8 +156,12 @@ export function extractMobileSyncedPrefs(preferences: Preferences): {
 /** Translates reconciled client-pref entries back into a `Partial<Preferences>` patch. */
 export function mobilePreferencesPatchFromSyncedMap(
   values: Readonly<Record<string, unknown>>,
+  currentPreferences?: Preferences,
 ): Partial<Preferences> {
   const patch: Record<string, unknown> = {};
+  const currentThemeIds = currentPreferences
+    ? resolveStoredMobileThemeIds(currentPreferences)
+    : null;
   for (const [key, value] of Object.entries(values)) {
     switch (key) {
       case "appearance": {
@@ -123,9 +170,21 @@ export function mobilePreferencesPatchFromSyncedMap(
           patch.themeMode = resolved.mode;
         }
         if (resolved.light !== null && resolved.dark !== null) {
-          patch.lightThemeId = resolved.light;
-          patch.darkThemeId = resolved.dark;
-          patch.themeId = resolved.mode === "light" ? resolved.light : resolved.dark;
+          // Preserve Android's local Material You variant when the synced profile selects built-in.
+          const nextLight =
+            resolved.light === BUILT_IN_THEME_ID && currentThemeIds?.light === "material-you"
+              ? "material-you"
+              : resolved.light;
+          const nextDark =
+            resolved.dark === BUILT_IN_THEME_ID && currentThemeIds?.dark === "material-you"
+              ? "material-you"
+              : resolved.dark;
+          const effectiveMode =
+            resolved.mode ??
+            (currentPreferences ? normalizeMobileThemeMode(currentPreferences.themeMode) : "dark");
+          patch.lightThemeId = nextLight;
+          patch.darkThemeId = nextDark;
+          patch.themeId = effectiveMode === "light" ? nextLight : nextDark;
         }
         break;
       }
@@ -166,7 +225,9 @@ export function mobilePreferencesPatchFromSyncedMap(
         if (typeof value === "boolean") patch.confirmThreadDelete = value;
         break;
       case "sidebarProjectGroupingMode":
-        if (typeof value === "string") patch.projectGroupingMode = value;
+        if (value === "repository" || value === "repository_path" || value === "separate") {
+          patch.projectGroupingMode = value;
+        }
         break;
       case "sidebarRowLayout":
         if (typeof value === "object" && value !== null) patch.threadRowLayout = value;
@@ -177,11 +238,15 @@ export function mobilePreferencesPatchFromSyncedMap(
       case "diffHideTestFiles":
         if (typeof value === "boolean") patch.pullRequestHideTestFiles = value;
         break;
-      case "pullRequestSavedViews":
-        if (Array.isArray(value)) patch.pullRequestSavedViews = value;
+      case "mobile.pullRequestSavedViews":
+        if (Array.isArray(value)) {
+          patch.pullRequestSavedViews = value.filter(isMobilePullRequestSavedView);
+        }
         break;
-      case "issueSavedViews":
-        if (Array.isArray(value)) patch.issueSavedViews = value;
+      case "mobile.issueSavedViews":
+        if (Array.isArray(value)) {
+          patch.issueSavedViews = value.filter(isMobileIssueSavedView);
+        }
         break;
       case "errorReportingEnabled":
         if (typeof value === "boolean") patch.errorReportingEnabled = value;

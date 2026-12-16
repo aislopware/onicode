@@ -271,6 +271,51 @@ describe("profileClientPrefs", () => {
     expect(laggingAbsent.activeDeviceOverrideKeys.has("chatWidth")).toBe(true);
     expect(laggingAbsent.applyToLocal).toEqual({});
     expect(laggingAbsent.writeItems).toEqual([]);
+
+    // When a device override is explicitly cleared while no profile entry exists yet,
+    // reset local to default instead of promoting the deleted override to profile scope.
+    const clearedWithNoProfile = reconcileClientPrefs({
+      profileId: PROFILE_A,
+      nowMs: 2700,
+      managedKeys: ["chatWidth"],
+      localValues: { chatWidth: "compact" },
+      defaults: { chatWidth: "comfortable" },
+      baseline: initial.nextBaseline,
+      remoteEntries: {},
+      remoteDeviceOverrides: {
+        chatWidth: { value: null, deleted: true, hlcWall: 250, hlcCnt: 0 },
+      },
+    });
+    expect(clearedWithNoProfile.activeDeviceOverrideKeys.has("chatWidth")).toBe(false);
+    expect(clearedWithNoProfile.applyToLocal).toEqual({ chatWidth: "comfortable" });
+    expect(clearedWithNoProfile.writeItems).toEqual([]);
+
+    // Local edit against a lagging replica must never downgrade baseline HLC.
+    const localEditOnLagging = reconcileClientPrefs({
+      profileId: PROFILE_A,
+      nowMs: 2800,
+      managedKeys: ["chatWidth"],
+      localValues: { chatWidth: "compact" },
+      defaults: { chatWidth: "comfortable" },
+      baseline: {
+        chatWidth: {
+          value: "wide",
+          hlcWall: 600,
+          hlcCnt: 2,
+          originMemberId: MEMBER_A,
+          source: "profile",
+        },
+      },
+      remoteEntries: {
+        chatWidth: { value: "comfortable", hlcWall: 300, hlcCnt: 0, originMemberId: MEMBER_B },
+      },
+      remoteDeviceOverrides: {},
+    });
+    expect(localEditOnLagging.writeItems).toEqual([
+      { key: "chatWidth", value: "compact", scope: "profile" },
+    ]);
+    expect(localEditOnLagging.nextBaseline.chatWidth?.hlcWall).toBe(600);
+    expect(localEditOnLagging.nextBaseline.chatWidth?.hlcCnt).toBe(2);
   });
 
   it("canonicalizes and round-trips appearance identically across Desktop and Mobile shapes", () => {

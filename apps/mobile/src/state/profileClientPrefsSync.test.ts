@@ -50,4 +50,37 @@ describe("profileClientPrefsSync", () => {
       streamingHapticsEnabled: true,
     });
   });
+
+  it("preserves Android Material You on built-in mode changes and validates mobile-namespaced saved views & grouping mode", () => {
+    const patch = mobilePreferencesPatchFromSyncedMap(
+      {
+        appearance: { mode: "dark", theme: "onicode", halves: {} },
+        sidebarProjectGroupingMode: "separate",
+        // Desktop-shaped saved view under mobile key must be filtered out cleanly.
+        "mobile.pullRequestSavedViews": [{ id: "bad", name: "Desktop", preferences: {} }],
+      },
+      {
+        themeMode: "light",
+        themeId: "material-you",
+        lightThemeId: "material-you",
+        darkThemeId: "material-you",
+      },
+    );
+
+    expect(patch).toEqual({
+      themeMode: "dark",
+      themeId: "material-you",
+      lightThemeId: "material-you",
+      darkThemeId: "material-you",
+      projectGroupingMode: "separate",
+      pullRequestSavedViews: [],
+    });
+
+    // Invalid grouping mode literals are ignored and default is "repository".
+    const invalidPatch = mobilePreferencesPatchFromSyncedMap({
+      sidebarProjectGroupingMode: "automatic",
+    });
+    expect(invalidPatch.projectGroupingMode).toBeUndefined();
+    expect(extractMobileSyncedPrefs({}).defaults.sidebarProjectGroupingMode).toBe("repository");
+  });
 });

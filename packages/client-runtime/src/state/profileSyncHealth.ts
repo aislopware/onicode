@@ -535,7 +535,9 @@ function isForbiddenPeerHostname(rawHost: string): boolean {
   if (
     /^fe[89ab][0-9a-f]:/.test(host) ||
     host.startsWith("::ffff:127.") ||
-    host.startsWith("::ffff:169.254.")
+    host.startsWith("::ffff:169.254.") ||
+    host.startsWith("::ffff:0.") ||
+    /^::ffff:(?:7f[0-9a-f]{2}|a9fe|[0-9a-f]{1,2}):/.test(host)
   ) {
     return true;
   }
@@ -564,6 +566,11 @@ export function validateAndRankPeerOrigins(origins: ReadonlyArray<string>): Read
   for (const raw of origins) {
     try {
       const parsed = new URL(raw.trim());
+      if (parsed.protocol === "ws:") {
+        parsed.protocol = "http:";
+      } else if (parsed.protocol === "wss:") {
+        parsed.protocol = "https:";
+      }
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
       if (parsed.username !== "" || parsed.password !== "") continue;
       if (isForbiddenPeerHostname(parsed.hostname)) continue;

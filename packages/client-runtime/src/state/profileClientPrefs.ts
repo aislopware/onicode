@@ -368,14 +368,13 @@ export function reconcileClientPrefs(input: ReconcileClientPrefsInput): Reconcil
           source: "profile",
         };
       } else if (localChanged) {
+        const stamp = compareClientPrefHlc(liveProfile, baseEntry) >= 0 ? liveProfile : baseEntry;
         writeItems.push({ key, value: localBool, scope: "profile" });
         nextBaseline[key] = {
           value: localBool,
-          hlcWall: liveProfile.hlcWall,
-          hlcCnt: liveProfile.hlcCnt,
-          ...(liveProfile.originMemberId !== undefined
-            ? { originMemberId: liveProfile.originMemberId }
-            : {}),
+          hlcWall: stamp.hlcWall,
+          hlcCnt: stamp.hlcCnt,
+          ...(stamp.originMemberId !== undefined ? { originMemberId: stamp.originMemberId } : {}),
           source: "profile",
         };
       } else if (
@@ -504,8 +503,18 @@ export function reconcileClientPrefs(input: ReconcileClientPrefsInput): Reconcil
             : {}),
           source: "profile",
         };
-        continue;
+      } else {
+        if (defaultValue !== undefined && !clientPrefValuesEqual(localValue, defaultValue)) {
+          applyToLocal[key] = defaultValue;
+        }
+        nextBaseline[key] = {
+          value: defaultValue,
+          hlcWall: 0,
+          hlcCnt: 0,
+          source: "profile",
+        };
       }
+      continue;
     }
 
     if (liveProfile === undefined) {
@@ -590,14 +599,13 @@ export function reconcileClientPrefs(input: ReconcileClientPrefsInput): Reconcil
         source: "profile",
       };
     } else if (localChanged) {
+      const stamp = compareClientPrefHlc(liveProfile, baseEntry) >= 0 ? liveProfile : baseEntry;
       writeItems.push({ key, value: localValue, scope: "profile" });
       nextBaseline[key] = {
         value: localValue,
-        hlcWall: liveProfile.hlcWall,
-        hlcCnt: liveProfile.hlcCnt,
-        ...(liveProfile.originMemberId !== undefined
-          ? { originMemberId: liveProfile.originMemberId }
-          : {}),
+        hlcWall: stamp.hlcWall,
+        hlcCnt: stamp.hlcCnt,
+        ...(stamp.originMemberId !== undefined ? { originMemberId: stamp.originMemberId } : {}),
         source: "profile",
       };
     } else if (

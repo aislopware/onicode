@@ -50,6 +50,7 @@ import {
 import {
   getThemeSnapshot,
   readThemeHalvesRaw,
+  readThemePreferenceRaw,
   setAppearanceMode,
   setTheme,
   setThemeHalvesRaw,
@@ -378,12 +379,24 @@ function writeLocalStorageJson(storageKey: string, value: unknown): boolean {
 
 function readLocalAppearancePreference(): SyncedAppearancePreference {
   const snapshot = getThemeSnapshot();
+  const rawTheme = readThemePreferenceRaw();
   const halves = readThemeHalvesRaw();
   return canonicalizeSyncedAppearance({
     mode: snapshot.appearanceMode,
-    light: halves.light ?? snapshot.theme,
-    dark: halves.dark ?? snapshot.theme,
+    light: halves.light ?? rawTheme,
+    dark: halves.dark ?? rawTheme,
   });
+}
+
+function isDesktopSavedViewRecord(item: unknown): boolean {
+  if (typeof item !== "object" || item === null) return false;
+  const record = item as Record<string, unknown>;
+  return (
+    typeof record.id === "string" &&
+    typeof record.name === "string" &&
+    typeof record.preferences === "object" &&
+    record.preferences !== null
+  );
 }
 
 function applyLocalAppearancePreference(value: unknown): boolean {
@@ -615,6 +628,7 @@ export function startClientPrefsSync(): () => void {
   let pendingWriteKeys = new Set<string>();
   let pendingWriteProfileId: ProfileId | null = null;
   let activeProfileId: ProfileId | null = null;
+  let lastProfileId: ProfileId | null = null;
   let writeTimer: ReturnType<typeof setTimeout> | null = null;
   const lastCustomThemeSnapshot = new Map<string, string>();
   if (typeof window !== "undefined") {
@@ -682,6 +696,12 @@ export function startClientPrefsSync(): () => void {
 
         const storageBinding = PREF_KEY_TO_LOCAL_STORAGE_BINDING.get(key);
         if (storageBinding !== undefined) {
+          if (
+            (key === "pullRequestSavedViews" || key === "issueSavedViews") &&
+            (!Array.isArray(value) || !value.every(isDesktopSavedViewRecord))
+          ) {
+            continue;
+          }
           if (!writeLocalStorageJson(storageBinding.storageKey, value)) {
             failedKeys.add(key);
           }
@@ -943,6 +963,7 @@ export function startClientPrefsSync(): () => void {
     const targetProfileId = candidates[0]!.profileId;
     if (
       (activeProfileId !== null && activeProfileId !== targetProfileId) ||
+      (lastProfileId !== null && lastProfileId !== targetProfileId) ||
       (pendingWriteProfileId !== null && pendingWriteProfileId !== targetProfileId)
     ) {
       pendingWriteKeys = new Set();
@@ -950,6 +971,7 @@ export function startClientPrefsSync(): () => void {
       lastReconciledKey = "";
     }
     activeProfileId = targetProfileId;
+    lastProfileId = targetProfileId;
     const profileMembers = candidates.filter(
       (candidate) => candidate.profileId === targetProfileId,
     );
@@ -989,6 +1011,12 @@ export function startClientPrefsSync(): () => void {
     const localState = collectLocalClientPrefState();
     const baseline = readStoredBaseline(targetProfileId);
     const nowMs = Date.now();
+
+    // Never allow pre-join pending writes to bypass first-join non-destructive migration.
+    if (baseline === null) {
+      pendingWriteKeys = new Set();
+      pendingWriteProfileId = null;
+    }
 
     // Protect keys currently queued for local flush so in-flight pulls never revert recent edits.
     const filteredManagedKeys = localState.managedKeys.filter((key) => !pendingWriteKeys.has(key));
@@ -1101,30 +1129,18 @@ export function startClientPrefsSync(): () => void {
     );
     const localState = collectLocalClientPrefState();
     const deviceOverrides = appAtomRegistry.get(clientDeviceOverridesAtom);
-    const existingBaseline = readStoredBaseline(targetProfileId);
 
     const writeItemsBatch: Array<ProfileSyncWriteClientPrefItem> = [];
-    let needsReconcileForMostPrivate = false;
     for (const key of keysToPush) {
       if (!Object.hasOwn(localState.localValues, key)) continue;
+      if (clientPrefScopeForKey(key) === "most-private-wins") continue;
       const value = localState.localValues[key];
-      if (
-        key === "errorReportingEnabled" &&
-        value === true &&
-        (existingBaseline === null || !Object.hasOwn(existingBaseline, key))
-      ) {
-        needsReconcileForMostPrivate = true;
-        continue;
-      }
       const scope = deviceOverrides.has(key) ? "device" : "profile";
       writeItemsBatch.push({
         key,
         value,
         scope,
       });
-    }
-    if (needsReconcileForMostPrivate) {
-      reconcileNow(true);
     }
     if (writeItemsBatch.length === 0) return;
 
@@ -1163,12 +1179,18 @@ export function startClientPrefsSync(): () => void {
 
   const enqueueLocalKey = (key: string) => {
     if (disposed || applyingRemoteDepth > 0) return;
-    if (activeProfileId !== null) {
-      if (pendingWriteProfileId !== null && pendingWriteProfileId !== activeProfileId) {
-        pendingWriteKeys = new Set();
-      }
-      pendingWriteProfileId = activeProfileId;
+    // Privacy opt-out (`most-private-wins`) must always reconcile against live fleet state rather
+    // than blind-flushing, so an offline opt-in can never overwrite another machine's opt-out.
+    if (clientPrefScopeForKey(key) === "most-private-wins") {
+      reconcileNow(true);
+      return;
     }
+    const targetProfile = activeProfileId ?? lastProfileId;
+    if (targetProfile === null) return;
+    if (pendingWriteProfileId !== null && pendingWriteProfileId !== targetProfile) {
+      pendingWriteKeys = new Set();
+    }
+    pendingWriteProfileId = targetProfile;
     pendingWriteKeys.add(key);
     scheduleFlushWrites();
   };
@@ -1351,6 +1373,7 @@ export function startClientPrefsSync(): () => void {
     if (document.visibilityState === "visible") reconcileNow(true);
   };
 
+  let prevAppearance = readLocalAppearancePreference();
   let prevProjectOrder = extractPortableProjectOrder(useUiStateStore.getState().projectOrder);
   let prevDiffScope = useDiffPanelStore.getState().defaultScope;
   let prevStickyModels = useComposerDraftStore.getState().stickyModelSelectionByProvider;
@@ -1376,8 +1399,15 @@ export function startClientPrefsSync(): () => void {
       }
     }),
     subscribeThemeChanges(() => {
-      if (applyingRemoteDepth > 0) return;
-      enqueueLocalKey("appearance");
+      const next = readLocalAppearancePreference();
+      if (applyingRemoteDepth > 0) {
+        prevAppearance = next;
+        return;
+      }
+      if (!clientPrefValuesEqual(prevAppearance, next)) {
+        prevAppearance = next;
+        enqueueLocalKey("appearance");
+      }
     }),
     subscribeToCustomThemes(() => {
       void enqueueSyncWork(syncCustomThemeDiffToGateway);

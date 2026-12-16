@@ -312,8 +312,9 @@ const registerProfileVoucherConnection = Effect.fn(
     );
   }
 
-  const wsBaseUrl = deriveWsBaseUrl(matchedOrigin);
-  const connectionId = bearerConnectionId(matchedDescriptor.environmentId, matchedOrigin);
+  const canonicalOrigin = normalizeHttpBaseUrl(matchedOrigin);
+  const wsBaseUrl = deriveWsBaseUrl(canonicalOrigin);
+  const connectionId = bearerConnectionId(matchedDescriptor.environmentId, canonicalOrigin);
   const route = {
     target: new BearerConnectionTarget({
       environmentId: matchedDescriptor.environmentId,
@@ -324,7 +325,7 @@ const registerProfileVoucherConnection = Effect.fn(
       connectionId,
       environmentId: matchedDescriptor.environmentId,
       label: matchedDescriptor.label,
-      httpBaseUrl: matchedOrigin,
+      httpBaseUrl: canonicalOrigin,
       wsBaseUrl,
     }),
   };

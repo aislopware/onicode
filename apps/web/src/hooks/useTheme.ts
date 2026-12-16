@@ -198,6 +198,20 @@ export function readThemePreference(): Theme {
   return DEFAULT_THEME_SNAPSHOT.theme;
 }
 
+/**
+ * Reads the stored theme identifier directly without pruning custom environment theme IDs that
+ * may not yet be registered on disk during startup or profile replication.
+ */
+export function readThemePreferenceRaw(): string {
+  if (typeof window === "undefined") return DEFAULT_THEME_SNAPSHOT.theme;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    return raw !== null && raw.length > 0 ? raw : DEFAULT_THEME_SNAPSHOT.theme;
+  } catch {
+    return DEFAULT_THEME_SNAPSHOT.theme;
+  }
+}
+
 function writeThemePreference(theme: Theme): void {
   if (typeof window === "undefined") return;
   try {

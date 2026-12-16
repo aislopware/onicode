@@ -563,6 +563,8 @@ const STANDALONE_CLIENT_PREF_REGISTRY = {
   "mobile.showTimestamps": "shared",
   "mobile.defaultDiffMode": "shared",
   "mobile.voiceDictationLanguage": "shared",
+  "mobile.pullRequestSavedViews": "shared",
+  "mobile.issueSavedViews": "shared",
   "mobile.fontScale": "seed-once",
   "mobile.composerFontSize": "seed-once",
   "mobile.notificationsEnabled": "seed-once",
