@@ -10478,3 +10478,4 @@ a0d30cafe1	take	preserved Onicode combining-mark guard before curly apostrophe i
 9ab56bd00b	take	perf(web): avoid parsing the draft twice when restoring the cursor (#57704)
 90ababb1d2	take	adapted list-marker skipping into shared restoreMarkdownLinkRuns + pastedHtmlTextRuns for web and mobile
 72735c174e	take	perf(shared): keep plain exclamations on the fast thread search path (#57703)
+9faab3bc25	take	perf(web): skip parsing the whole plan when the preview has no fence (#57700)
