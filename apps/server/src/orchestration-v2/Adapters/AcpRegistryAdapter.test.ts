@@ -10,7 +10,8 @@ import {
 } from "@onicode/contracts";
 import * as AcpRegistryRuntimeCoordinator from "@onicode/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@onicode/provider-acp-registry/server/AcpRegistrySupport";
-import { AcpRegistryAdapterDriver, AcpRegistryDriver } from "@onicode/provider-acp-registry/server";
+import { AcpRegistryAdapterDriver } from "@onicode/provider-acp-registry/server";
+import { AcpRegistryDriver } from "@onicode/provider-acp-registry/server/driver";
 import {
   ACP_REGISTRY_PROVIDER,
   makeAcpRegistryAdapter,

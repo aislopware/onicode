@@ -3,7 +3,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type OniError,
-  type OrchestrationV2ProviderCapabilities,
   type ProviderApprovalDecision,
   type ProviderSetupError,
   type ThreadId,
@@ -117,7 +116,6 @@ import {
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
 import type * as ProviderAdapter from "@onicode/provider-core/server/ProviderAdapter";
 import {
-  AcpProviderCapabilities,
   acpDefaultPromptFailureClass,
   isAcceptedDecision,
   makeAcpAdapter,
@@ -131,26 +129,14 @@ import {
   syncAntigravityPlugins,
 } from "../../plugins/PluginViews.ts";
 
+import {
+  AntigravityProviderCapabilities,
+  antigravityViewedIdlePolicy,
+} from "../../provider/acp/AntigravityConfig.ts";
+export { antigravityViewedIdlePolicy };
+
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
-
-const AntigravityProviderCapabilities = {
-  ...AcpProviderCapabilities,
-  sessions: {
-    ...AcpProviderCapabilities.sessions,
-    supportsModelSwitchInSession: true,
-    supportsRuntimeModeSwitchInSession: true,
-  },
-  tools: {
-    ...AcpProviderCapabilities.tools,
-    supportsMcpTools: true,
-    supportsBackgroundWait: true,
-  },
-  subagents: {
-    ...AcpProviderCapabilities.subagents,
-    supportsSubagents: true,
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
 
 /** Thread variables reach the driver here; `makeAntigravityAcpRuntime` never reads them. */
 export type AntigravityAdapterRuntimeInput = Omit<
@@ -1383,11 +1369,6 @@ export function makeAntigravityAcpAdapterFlavor(
       }),
   };
 }
-
-export const antigravityViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.never) => ({
-  timeoutMs: 10 * 60 * 1000,
-  invalidated,
-});
 
 export const makeAntigravityAdapter = Effect.fn("makeAntigravityAdapter")(function* (
   options: AntigravityAdapterOptions,

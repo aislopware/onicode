@@ -71,8 +71,8 @@ import { ClaudeProviderCapabilities, claudeViewedIdlePolicy } from "./Adapters/C
 import {
   codexViewedIdlePolicy,
   CodexProviderCapabilities,
-  normalizeCodexThreadLoadModelSelection,
-} from "./Adapters/CodexAdapter.ts";
+} from "./Adapters/CodexAdapterSupport.ts";
+import { normalizeCodexThreadLoadModelSelection } from "./Adapters/CodexAdapter.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";

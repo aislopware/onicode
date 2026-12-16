@@ -27,11 +27,13 @@ import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@onicode/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@onicode/provider-core/server/ProviderEventLoggers";
+import { makeLazyProviderAdapter } from "@onicode/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@onicode/provider-core/server/selectionTransition";
 import {
-  createClaudeAdapter,
-  resolveClaudeModeAvailability,
+  ClaudeAgentSdkQueryRunnerError,
+  ClaudeProviderCapabilities,
   type ClaudeAdapterDriverEnv,
-} from "../../orchestration-v2/Adapters/ClaudeAdapter.ts";
+} from "../../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { makeClaudeScopedLimitNames, recordClaudeUsageResponse } from "../claudeUsageLimits.ts";
@@ -321,40 +323,41 @@ export const ClaudeDriver: ProviderDriver<
     const usesApiCredentials = Effect.suspend(() => readCurrentSnapshot).pipe(
       Effect.map((current) => current?.auth.type === "apiKey"),
     );
-    const orchestrationAdapter = yield* createClaudeAdapter(
-      {
-        instanceId,
-        displayName,
-        accentColor,
-        environment,
-        enabled,
-        config: isManaged ? { ...config, homePath: "" } : config,
-      },
-      {
-        scopedLimitNames,
-        onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-        onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
-        modelCatalog: turnModelCatalog,
-        routeModelCatalog: modelRoutes.route,
-        cliVersion: Effect.suspend(() => readCurrentSnapshot).pipe(
-          Effect.map((current) => current?.version),
-        ),
-        usesApiCredentials,
-        isManaged,
-        managedPool: effectivePool,
-        ...(regionalTranscriptHome === undefined ? {} : { transcriptHome: regionalTranscriptHome }),
-      },
-    ).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
+      instanceId,
+      driver: DRIVER_KIND,
+      hasNeedsOwnTurn: true,
+      getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => import("../../orchestration-v2/Adapters/ClaudeAdapter.ts"),
+      create: ({ createClaudeAdapter }) =>
+        createClaudeAdapter(
+          {
             instanceId,
-            detail: "Failed to build Claude orchestration adapter.",
-            cause,
-          }),
-      ),
-    );
+            displayName,
+            accentColor,
+            environment,
+            enabled,
+            config: isManaged ? { ...config, homePath: "" } : config,
+          },
+          {
+            scopedLimitNames,
+            onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+            onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
+            modelCatalog: turnModelCatalog,
+            routeModelCatalog: modelRoutes.route,
+            cliVersion: Effect.suspend(() => readCurrentSnapshot).pipe(
+              Effect.map((current) => current?.version),
+            ),
+            usesApiCredentials,
+            isManaged,
+            managedPool: effectivePool,
+            ...(regionalTranscriptHome === undefined
+              ? {}
+              : { transcriptHome: regionalTranscriptHome }),
+          },
+        ),
+    });
     const textGeneration = yield* makeClaudeTextGeneration(
       spawnConfig,
       spawnProcessEnv,
@@ -596,14 +599,21 @@ export const ClaudeDriver: ProviderDriver<
       workspaceRescans: Stream.fromQueue(workspaceRescans),
       // Unreadable settings report no limit; the thread's own notice covers a refused mode.
       runtimeModeLimitsForCwd: (cwd: string) =>
-        resolveClaudeModeAvailability({
-          settings: spawnConfig,
-          homePath: configDir,
-          customHome,
-          cwd,
-          fileSystem,
-          path,
+        Effect.tryPromise({
+          try: () => import("../../orchestration-v2/Adapters/ClaudeModeAvailability.ts"),
+          catch: (cause) =>
+            new ClaudeAgentSdkQueryRunnerError({ cause, method: "resolveSettings" }),
         }).pipe(
+          Effect.flatMap(({ resolveClaudeModeAvailability }) =>
+            resolveClaudeModeAvailability({
+              settings: spawnConfig,
+              homePath: configDir,
+              customHome,
+              cwd,
+              fileSystem,
+              path,
+            }),
+          ),
           Effect.map((availability) =>
             availability.autoDisabledBy === undefined
               ? []

@@ -11,7 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { protoFields } from "./AntigravityChildWork.ts";
+import { protoFields } from "./AntigravityConfig.ts";
 import {
   antigravityManagedPath as baseAntigravityManagedPath,
   antigravityProfileRoot as baseAntigravityProfileRoot,

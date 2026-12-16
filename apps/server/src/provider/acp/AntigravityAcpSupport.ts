@@ -40,7 +40,6 @@ import {
   type AcpPermissionDisposition,
   type AcpRuntimePolicy,
 } from "@onicode/provider-acp/server/clientPolicy";
-import type { AcpSessionModeState } from "@onicode/provider-acp/server/runtimeModel";
 import { ONICODE_PLUGIN_SERVER_NAME } from "@onicode/provider-core/server/mcpSession";
 import { IMAGE_SIGNATURE_BYTES, imageMimeTypeFromBytes } from "@onicode/shared/image";
 import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
@@ -57,10 +56,29 @@ import {
 } from "../../codeMode/codeModePaths.ts";
 import { ANTIGRAVITY_PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
 import {
+  antigravityExpandsSkillsConfigHome,
+  antigravityModelOptions,
+  antigravityServesOnicode,
+  antigravitySessionMode,
+  antigravityThinkingConfig,
+  compareAntigravityVersions,
+  legacyAntigravityFamily,
+  OPEN_MODEL_ACCESS_RELEASE,
+  parseAntigravityVersion,
+} from "./AntigravityConfig.ts";
+export {
+  antigravityExpandsSkillsConfigHome,
+  antigravityModelOptions,
+  antigravityServesOnicode,
+  antigravitySessionMode,
+  antigravityThinkingConfig,
+  legacyAntigravityFamily,
+  OPEN_MODEL_ACCESS_RELEASE,
+};
+import {
   ANTIGRAVITY_READ_PATH_KEYS,
   normalizeAntigravitySessionUpdate,
 } from "./AntigravityProtocol.ts";
-import { PLUGIN_MCP_RELEASE } from "./AntigravityPluginMcp.ts";
 
 export interface AntigravityAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
@@ -87,37 +105,15 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   readonly authMethod?: AntigravityAuthMethod;
 }
 
-function parseAntigravityVersion(version: string | null | undefined) {
-  const match = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)/.exec(version?.trim() ?? "");
-  return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-function compareVersions(left: ReadonlyArray<number>, right: ReadonlyArray<number>) {
-  for (let index = 0; index < 3; index++) {
-    const difference = (left[index] ?? 0) - (right[index] ?? 0);
-    if (difference !== 0) return difference;
-  }
-  return 0;
-}
-
+// `agy acp` 1.5.0 steers a running turn with the next prompt; the 1.4 harness queues it.
+const PROMPT_STEERING_RELEASE = [1, 5, 0] as const;
 // `agy` 1.5.26 lazy-loads client MCP servers via `call_mcp_tool` unless `_meta` names them eager.
 const EAGER_MCP_SERVERS_RELEASE = [1, 5, 26] as const;
-// `agy` 1.5.30 expands a leading `~` in the user's skills.json; older runtimes keep it relative.
-const SKILLS_CONFIG_HOME_RELEASE = [1, 5, 30] as const;
-
-/** False for an unknown version, so an unverified runtime keeps the older resolution. */
-export const antigravityExpandsSkillsConfigHome = (version: string | null | undefined) => {
-  const parsed = parseAntigravityVersion(version);
-  return parsed !== undefined && compareVersions(parsed, SKILLS_CONFIG_HOME_RELEASE) >= 0;
-};
-
-/**
- * Whether a runtime that reported its version can run Onicode's threads: from `PLUGIN_MCP_RELEASE`
- * it loads Onicode's tools from the profile plugin, the only route code mode has.
- */
-export const antigravityServesOnicode = (version: string) => {
-  const parsed = parseAntigravityVersion(version);
-  return parsed === undefined || compareVersions(parsed, PLUGIN_MCP_RELEASE) >= 0;
+export const antigravitySteersWithPrompt = (
+  initializeResult: EffectAcpSchema.InitializeResponse,
+) => {
+  const parsed = parseAntigravityVersion(initializeResult.agentInfo?.version);
+  return parsed !== undefined && compareAntigravityVersions(parsed, PROMPT_STEERING_RELEASE) >= 0;
 };
 
 export const antigravityAppendsSystemPrompt = (
@@ -143,7 +139,7 @@ export function antigravitySessionMeta(
       : {}),
     ...(eagerMcpServers.length > 0 &&
     version !== undefined &&
-    compareVersions(version, EAGER_MCP_SERVERS_RELEASE) >= 0
+    compareAntigravityVersions(version, EAGER_MCP_SERVERS_RELEASE) >= 0
       ? { eagerMcpServers: [...eagerMcpServers] }
       : {}),
   };
@@ -238,14 +234,6 @@ export function antigravitySessionModeForPolicy(policy: {
  * stay in `default`, where it asks before acting and Onicode answers from the live runtime
  * policy, so permission changes apply on the next turn without a restart.
  */
-export function antigravitySessionMode(
-  modeId: string,
-  modeState: AcpSessionModeState | undefined,
-): string {
-  if (modeId === "yolo") return "default";
-  return modeState?.availableModes.some((mode) => mode.id === modeId) === true ? modeId : "default";
-}
-
 // Only calls that name Onicode's server: before agy 1.5.8 "Running <tool>" names no server, so another
 // MCP server's tool of the same name would pass. The plugin route's server is `onicode_onicode`.
 const ANTIGRAVITY_ONI_MCP_TITLE = /^Run mcp_onicode_(?:onicode_)?(?<tool>[A-Za-z0-9_]+)\??$/;
@@ -465,33 +453,6 @@ export function antigravityRuntimeModeForSessionMode(modeId: string): RuntimeMod
     default:
       return undefined;
   }
-}
-
-export function antigravityModelOptions(
-  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
-) {
-  const model = configOptions.find((option) => option.id === "model");
-  if (model?.type !== "select") return [];
-  return model.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options));
-}
-
-/** Runtime 1.4 reports thinking as its own option; 1.3 encoded it in the model ID. */
-export function antigravityThinkingConfig(
-  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
-) {
-  const option = configOptions?.find((candidate) => candidate.category === "thought_level");
-  return option?.type === "select" ? option : undefined;
-}
-
-/**
- * The listed model a runtime 1.3 ID belongs to: 1.4 lists `gemini-3.8-flash` where 1.3 listed
- * `gemini-3.8-flash-high`. The agent still accepts a saved old ID, so pass it through; the
- * current model may have no thinking option.
- */
-export function legacyAntigravityFamily(listed: ReadonlyArray<string>, model: string) {
-  return listed
-    .filter((family) => model.startsWith(`${family}-`))
-    .toSorted((left, right) => right.length - left.length)[0];
 }
 
 function resolveAntigravityModel(input: {
