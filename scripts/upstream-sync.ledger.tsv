@@ -10482,3 +10482,4 @@ a0d30cafe1	take	preserved Onicode combining-mark guard before curly apostrophe i
 2e22094b04	take	fix(web): terminal links open the source of a gdb frame line (#57711)
 7a03e87b78	take	kept fflate archive.set instead of JSZip archive.file
 e438c03ebb	take	bumped USAGE_SCAN_CACHE_VERSION=21 & Grok legacy threshold (<21) in usageScanCache; kept Onicode usage-cache.sqlite (#1135) instead of JSON .changes files
+0a5de01db1	take	preserved Onicode stoppedNoteToldAt + endedSince subagent filtering while adding stoppedPullRequestWatches

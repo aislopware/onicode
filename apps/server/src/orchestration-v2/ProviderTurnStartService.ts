@@ -131,11 +131,13 @@ import {
   pendingRestartCancelledBackgroundWork,
   stoppedRunIdsOnProviderThread,
   pendingStoppedDelegatedTasks,
+  pendingStoppedPullRequestWatches,
   previousTurnInterruptedOnFailure,
   SERVER_FAILURE_INTERRUPT_NOTE,
   restartCancelledBackgroundWorkNote,
   stoppedDelegatedTasksNote,
   stoppedNoteToldAt,
+  stoppedPullRequestWatchesNote,
 } from "./RestartBackgroundNote.ts";
 
 const LOST_WAKE_OUTPUT_NOTE =
@@ -2105,15 +2107,16 @@ export const layer: Layer.Layer<
       // and only those that ended after the last turn that told the note.
       // A failed read fails the start: a turn that ran without the note would count as telling it.
       const stoppedRunIds = stoppedRunIdsOnProviderThread(projection.runs, run.providerThreadId);
+      const isCompactionRun = compactionMessageIds().has(run.userMessageId);
+      const history = {
+        providerThreadId: run.providerThreadId,
+        runs: projection.runs,
+        providerTurns: projection.providerTurns,
+        attempts: projection.attempts,
+        compactionMessageIds: compactionMessageIds(),
+      };
       let stoppedTasks: ReturnType<typeof pendingStoppedDelegatedTasks> = [];
-      if (stoppedRunIds.length > 0 && !compactionMessageIds().has(run.userMessageId)) {
-        const history = {
-          providerThreadId: run.providerThreadId,
-          runs: projection.runs,
-          providerTurns: projection.providerTurns,
-          attempts: projection.attempts,
-          compactionMessageIds: compactionMessageIds(),
-        };
+      if (stoppedRunIds.length > 0 && !isCompactionRun) {
         const { subagents } = yield* projectionStore.getThreadRecords(
           projection.thread.id,
           ["subagents"],
@@ -2124,6 +2127,12 @@ export const layer: Layer.Layer<
         );
         stoppedTasks = pendingStoppedDelegatedTasks({ ...history, subagents });
       }
+      const stoppedPullRequestWatches = isCompactionRun
+        ? []
+        : pendingStoppedPullRequestWatches({
+            ...history,
+            pullRequests: projection.thread.pullRequests,
+          });
       const turnContext = [
         previousTurnInterruptedOnFailure({
           run,
@@ -2138,6 +2147,9 @@ export const layer: Layer.Layer<
           ? ""
           : restartCancelledBackgroundWorkNote(restartCancelledWork),
         stoppedTasks.length === 0 ? "" : stoppedDelegatedTasksNote(stoppedTasks),
+        stoppedPullRequestWatches.length === 0
+          ? ""
+          : stoppedPullRequestWatchesNote(stoppedPullRequestWatches),
         scheduledContext,
       ]
         .filter((part) => part !== "")
