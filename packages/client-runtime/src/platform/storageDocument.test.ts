@@ -353,9 +353,9 @@ describe("ConnectionCatalogDocument", () => {
     expect(lastConnectedRoutesFromCatalog(remembered).get(ENVIRONMENT_ID)).toBe(
       SSH_TARGET.connectionId,
     );
-    expect(setLastConnectedRouteInCatalog(remembered, ENVIRONMENT_ID, SSH_TARGET.connectionId)).toBe(
-      remembered,
-    );
+    expect(
+      setLastConnectedRouteInCatalog(remembered, ENVIRONMENT_ID, SSH_TARGET.connectionId),
+    ).toBe(remembered);
     expect(setLastConnectedRouteInCatalog(remembered, ENVIRONMENT_ID, "missing-route")).toBe(
       remembered,
     );

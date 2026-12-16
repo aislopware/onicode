@@ -150,7 +150,7 @@ import {
   resolveVisibleSelectionPlacement,
 } from "./FileSelectionToolbar";
 import LargeFilePreview, { PartialFilePreview } from "./LargeFilePreview";
-import { countLineBreaks } from "./fullFileText";
+import { countLineBreaks } from "./largeFilePreviewRoute";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";

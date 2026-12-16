@@ -140,7 +140,7 @@ export const linkOriginIsFenced = (origin: OrchestrationV2LinkOrigin) =>
   origin.access !== "full-access" && origin.adopted !== true;
 
 /** Whether a thread arrived here through a move from a linked environment. */
-const isMovedThreadId = (threadId: string) => threadId.startsWith("thread:import:");
+export const isMovedThreadId = (threadId: string) => threadId.startsWith("thread:import:");
 
 /** A thread moved here, or a fork or side chat of one, which carries its link fence. */
 export const isMovedThread = (thread: {

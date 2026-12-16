@@ -154,10 +154,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
           }),
         ),
       );
-    if (
-      routes.length === 1 &&
-      (blocked === undefined || transient !== undefined)
-    ) {
+    if (routes.length === 1 && (blocked === undefined || transient !== undefined)) {
       const result = yield* attemptInTier(routes[0]!);
       if (result._tag === "Success")
         return { ...result.success, refusedRouteIds, attemptedRouteIds };

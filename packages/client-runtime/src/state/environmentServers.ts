@@ -499,10 +499,7 @@ export function withFetchedWorkspaceSnapshots(
   config: ServerConfig,
   fetched: ReadonlyArray<FetchedWorkspaceSnapshot>,
 ): ServerConfig {
-  if (
-    fetched.length === 0 ||
-    config.environment.capabilities.providerWorkspaceSnapshotsOnDemand !== true
-  ) {
+  if (fetched.length === 0) {
     return config;
   }
   return {

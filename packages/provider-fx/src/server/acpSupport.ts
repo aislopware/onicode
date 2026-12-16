@@ -26,17 +26,10 @@ import {
   FX_EFFORT_CONFIG_ID,
   FX_FULL_ACCESS_MODE_ID,
   FX_MODE_CONFIG_ID,
-  FX_SUPPORTED_RUNTIME_MODES,
   type FxModelChoice,
 } from "./constants.ts";
 
-export {
-  FX_DRIVER_KIND,
-  FX_FULL_ACCESS_MODE_ID,
-  FX_MODE_CONFIG_ID,
-  FX_SUPPORTED_RUNTIME_MODES,
-  type FxModelChoice,
-};
+export { FX_DRIVER_KIND, FX_FULL_ACCESS_MODE_ID, FX_MODE_CONFIG_ID, type FxModelChoice };
 
 const FX_PROVIDER_CONFIG_ID = "provider";
 const FX_MODEL_CONFIG_ID = "model";

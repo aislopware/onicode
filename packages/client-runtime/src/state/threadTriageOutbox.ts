@@ -182,7 +182,9 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     snapshot: OrchestrationV2ShellSnapshot | null,
     threadId: ThreadId,
   ): number | undefined =>
-    snapshot === null ? undefined : (lookupRowSequence(snapshot, threadId) ?? snapshot.snapshotSequence);
+    snapshot === null
+      ? undefined
+      : (lookupRowSequence(snapshot, threadId) ?? snapshot.snapshotSequence);
   const waitingTargetsReady = (
     snapshot: OrchestrationV2ShellSnapshot | null,
     waitingTargets: ReadonlyMap<

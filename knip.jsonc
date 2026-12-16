@@ -171,8 +171,12 @@
     },
     "packages/shared": {
       "includeEntryExports": true,
-      // The HTML render generator bundles these entries by path.
-      "entry": ["src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!"],
+      // The HTML render generator bundles these entries by path; oracle-gaps loads package-local oracle configs.
+      "entry": [
+        "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage}.js!",
+        "vitest.oracles.config.ts",
+      ],
+      "ignoreIssues": { "vitest.oracles.config.ts": ["exports"] },
     },
     "packages/effect-acp": {
       "includeEntryExports": true,

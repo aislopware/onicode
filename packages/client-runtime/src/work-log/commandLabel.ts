@@ -1745,7 +1745,7 @@ function programAfterSkippedCommand(
   guard: "||" | "&&",
   depth: number,
   segmentsRemaining: number,
-): string | null {
+): CommandProgram {
   let rest = command;
   for (let segments = segmentsRemaining - 1; rest && segments > 0; segments -= 1) {
     const { firstCommand, remainingCommand, separator } = splitFirstShellCommand(rest);

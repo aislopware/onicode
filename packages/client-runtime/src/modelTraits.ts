@@ -128,6 +128,7 @@ export function buildTraitsTriggerDisplay(
 ): {
   label: string;
   speedIcon: "fast" | "ultrafast" | null;
+  speedLabel: string | null;
   ultracode: boolean;
 } {
   let speedIcon: "fast" | "ultrafast" | null = null;
@@ -178,9 +179,10 @@ export function buildTraitsTriggerDisplay(
     }
   }
 
+  const activeSpeedLabel = speedIcon ? speedLabel : null;
   const ultracode = ultracodeLabelIndex >= 0;
   if (labels.length === 0 && speedLabel !== null) {
-    return { label: speedLabel, speedIcon, ultracode };
+    return { label: speedLabel, speedIcon, speedLabel: activeSpeedLabel, ultracode };
   }
   if (speedIcon && speedLabel) {
     if (reasoningLabelIndex >= 0) {
@@ -189,5 +191,5 @@ export function buildTraitsTriggerDisplay(
       labels.push(speedLabel);
     }
   }
-  return { label: labels.join(" · "), speedIcon, ultracode };
+  return { label: labels.join(" · "), speedIcon, speedLabel: activeSpeedLabel, ultracode };
 }

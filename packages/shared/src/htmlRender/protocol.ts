@@ -12,4 +12,5 @@ export const CONTAIN_SCROLL_FRAGMENT_KEY = "oni-contain-scroll";
 
 export const FILE_PREVIEW_SCROLL_METHOD = "onicode/notifications/file-preview-scroll";
 export const FILE_PREVIEW_RESTORE_SCROLL_METHOD = "onicode/file-preview/restore-scroll";
-export const FILE_PREVIEW_SCROLL_RESTORED_METHOD = "onicode/notifications/file-preview-scroll-restored";
+export const FILE_PREVIEW_SCROLL_RESTORED_METHOD =
+  "onicode/notifications/file-preview-scroll-restored";

@@ -1114,7 +1114,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   return state;
 });
 
-
 /**
  * Every environment's shell, synced once per environment and shared by everyone reading it.
  * The sync starts with the first reader and stops an idle TTL after the last one leaves, and it

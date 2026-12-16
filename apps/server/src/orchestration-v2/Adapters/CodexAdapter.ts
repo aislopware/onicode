@@ -206,6 +206,7 @@ import {
 } from "../../plugins/PluginViews.ts";
 
 import {
+  CODEX_DEFAULT_INSTANCE_ID,
   CODEX_DRIVER_KIND,
   CodexAppServerClientFactory,
   codexViewedIdlePolicy,
@@ -213,6 +214,13 @@ import {
   type CodexAppServerClientFactoryShape,
   type CodexAppServerClientOpenInput,
 } from "./CodexAdapterSupport.ts";
+
+export {
+  CODEX_DEFAULT_INSTANCE_ID,
+  CODEX_DRIVER_KIND,
+  CodexProviderCapabilities,
+  type CodexAppServerClientFactoryShape,
+};
 
 const CODEX_PROVIDER = CODEX_DRIVER_KIND;
 

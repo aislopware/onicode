@@ -18,9 +18,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import type { PreparedConnection } from "../connection/model.ts";
-import {
-  RemoteEnvironmentAuthUndeclaredStatusError,
-} from "../rpc/http.ts";
+import { RemoteEnvironmentAuthUndeclaredStatusError } from "../rpc/http.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
   EnvironmentSessions,
