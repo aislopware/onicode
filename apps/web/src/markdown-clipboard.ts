@@ -325,9 +325,15 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   return restoreMarkdownLinkRuns(plain, runs, { isBareWebUrl: autolinksBareWithFollowing });
 }
 
+function encodeBareDestination(href: string): string {
+  return href.replace(/[ \p{Cc}]/gu, (char) => encodeURIComponent(char));
+}
+
 function markdownAnchor(label: string, href: string, inTableCell: boolean): string {
   const destination = escapeTablePipes(
-    href.replace(/[\\()]/g, "\\$&").replaceAll("&", "&amp;"),
+    encodeBareDestination(href)
+      .replace(/[\\()]/g, "\\$&")
+      .replaceAll("&", "&amp;"),
     inTableCell,
   );
   // A label trimmed of trailing space can end in a backslash that would escape the bracket, and a
