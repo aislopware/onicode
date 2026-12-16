@@ -3,9 +3,12 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  ProviderInstanceId,
   ProviderThreadId,
+  RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
   VcsProcessExitError,
 } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
@@ -23,9 +26,11 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
@@ -130,6 +135,208 @@ function makeExecutorLayer(input: {
     Layer.provide(Layer.merge(baseRuntime, overrides)),
   );
 }
+
+it.effect(
+  "a 429 delays only that provider and retries rotate parents at the configured capacity",
+  () =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const instance = ProviderInstanceId.make("codex");
+      const context = { timedRetries: new Map<string, number>() };
+      const limit = {
+        id: TurnItemId.make("retry"),
+        providerThreadId,
+        startedAt: yield* DateTime.now,
+        failure: {
+          class: "transport_error",
+          code: "responseStreamDisconnected",
+          message: "exceeded retry limit, last status: 429 Too Many Requests",
+          retryable: true,
+        },
+        retry: { attempt: 1, maxAttempts: null, retryDelayMs: 10_000 },
+      } as const;
+      yield* launches.observe(
+        instance,
+        {
+          ...limit,
+          status: "running",
+          updatedAt: yield* DateTime.now,
+        },
+        context,
+      );
+      const slot = { capacity: 1, release: Effect.void };
+      const started: number[] = [];
+      const first = yield* Deferred.make<void>();
+      const batch = yield* Effect.forEach(
+        [threadId, threadId, ThreadId.make("other-parent")],
+        (parent, index) =>
+          Effect.gen(function* () {
+            const attempt = RunAttemptId.make(String(index));
+            const { valid } = yield* launches.acquire(instance, parent, attempt, slot);
+            assert.isTrue(yield* valid);
+            started.push(index);
+            if (index === 0) yield* Deferred.await(first);
+            yield* launches.finish(attempt, true);
+          }).pipe(Effect.scoped),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkScoped);
+      yield* TestClock.adjust(9_999);
+      // A failed continuation emits both a failed retry item and the turn terminal.
+      const failed = { ...limit, status: "failed", updatedAt: yield* DateTime.now } as const;
+      yield* launches.observe(instance, failed, context);
+      yield* launches.observe(
+        instance,
+        { ...failed, id: TurnItemId.make("continuation") },
+        context,
+      );
+      const independent = yield* launches
+        .acquire(ProviderInstanceId.make("other"), threadId, RunAttemptId.make("other"), slot)
+        .pipe(
+          Effect.flatMap((admission) => admission.valid),
+          Effect.scoped,
+        );
+      assert.isTrue(independent);
+      assert.deepEqual(started, []);
+      yield* TestClock.adjust(1);
+      assert.deepEqual(started, [0]);
+      yield* TestClock.adjust("65 seconds");
+      assert.deepEqual(started, [0]);
+      yield* Deferred.succeed(first, undefined);
+      yield* TestClock.adjust(1);
+      assert.deepEqual(started, [0, 2]);
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(batch);
+      assert.deepEqual(started, [0, 2, 1]);
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+      ),
+    ),
+);
+
+it.effect(
+  "releases auto-routed delegates only on hard quota when a failover target exists, keeping throttles and unroutable pools parked",
+  () =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const instanceA = ProviderInstanceId.make("pool-account-a");
+      const slot = { capacity: 1, release: Effect.void };
+      const now = yield* DateTime.now;
+      const throttleResetMs = DateTime.toEpochMillis(now) + 20_000;
+      const throttleResetIso = DateTime.formatIso(DateTime.makeUnsafe(throttleResetMs));
+      const quotaResetMs = DateTime.toEpochMillis(now) + 3_600_000;
+      const quotaResetIso = DateTime.formatIso(DateTime.makeUnsafe(quotaResetMs));
+
+      const granted = yield* launches.acquire(
+        instanceA,
+        threadId,
+        RunAttemptId.make("attempt-1"),
+        slot,
+        "claude-opus-5-5",
+        undefined,
+        { canFailoverOnQuotaBlock: Effect.succeed(true) },
+      );
+      assert.isFalse(granted.quotaBlocked);
+
+      const pendingAutoWithTarget = yield* launches
+        .acquire(
+          instanceA,
+          threadId,
+          RunAttemptId.make("attempt-auto-target"),
+          slot,
+          "claude-opus-5-5",
+          undefined,
+          { canFailoverOnQuotaBlock: Effect.succeed(true) },
+        )
+        .pipe(Effect.scoped, Effect.forkScoped);
+      const pendingAutoNoTarget = yield* launches
+        .acquire(
+          instanceA,
+          threadId,
+          RunAttemptId.make("attempt-auto-no-target"),
+          slot,
+          "claude-opus-5-5",
+          undefined,
+          { canFailoverOnQuotaBlock: Effect.succeed(false) },
+        )
+        .pipe(Effect.scoped, Effect.forkScoped);
+
+      // A 20-second throttle cooldown must keep even routable auto delegates parked.
+      yield* launches.observe(
+        instanceA,
+        {
+          id: TurnItemId.make("throttle-hit"),
+          providerThreadId,
+          startedAt: now,
+          updatedAt: now,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            limitKind: "throttle",
+            code: "rate_limit",
+            message: "Server is temporarily limiting requests",
+            retryable: true,
+            resetAt: throttleResetIso,
+          },
+        },
+        {
+          timedRetries: new Map(),
+          model: "claude-opus-5-5",
+          modelCooldown: {
+            model: "claude-opus-5-5",
+            resetAt: throttleResetIso,
+            accountResetAt: null,
+          },
+        },
+      );
+      yield* TestClock.adjust("1 second");
+      assert.isUndefined(pendingAutoWithTarget.pollUnsafe());
+      assert.isUndefined(pendingAutoNoTarget.pollUnsafe());
+
+      // Now account A hits a confirmed 1-hour hard quota limit.
+      yield* launches.observe(
+        instanceA,
+        {
+          id: TurnItemId.make("quota-hit"),
+          providerThreadId,
+          startedAt: now,
+          updatedAt: now,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            limitKind: "quota",
+            code: "rate_limit",
+            message: "Usage limit reached",
+            retryable: false,
+            resetAt: quotaResetIso,
+          },
+        },
+        { timedRetries: new Map(), model: "claude-opus-5-5" },
+      );
+
+      // Pending auto delegate with an eligible failover target wakes immediately as quota-blocked.
+      const autoAdmission = yield* Fiber.join(pendingAutoWithTarget);
+      assert.isTrue(autoAdmission.quotaBlocked);
+      assert.equal(autoAdmission.quotaResetAt, quotaResetMs);
+
+      // Already-granted auto launch fails `valid` and `retry` returns quotaBlocked immediately.
+      assert.isFalse(yield* granted.valid);
+      const retried = yield* granted.retry;
+      assert.isTrue(retried.quotaBlocked);
+      assert.equal(retried.quotaResetAt, quotaResetMs);
+
+      // Auto delegate with no eligible failover target stays parked until the reset arrives.
+      assert.isUndefined(pendingAutoNoTarget.pollUnsafe());
+      yield* TestClock.adjust("1 hour");
+      const parkedAdmission = yield* Fiber.join(pendingAutoNoTarget);
+      assert.isFalse(parkedAdmission.quotaBlocked);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+      ),
+    ),
+);
 
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";

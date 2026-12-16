@@ -16,6 +16,7 @@ import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts"
 import { offerablePromptSuggestion } from "@onicode/provider-core/server/promptSuggestion";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
+  commandDescription,
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
@@ -5037,6 +5038,13 @@ const decodeClaudeFileEditResult = Schema.decodeUnknownOption(
   }),
 );
 
+function claudeFileOperation(tool: string, output: ClaudeNativeToolOutput) {
+  if (tool === "edit" || tool === "multiedit" || tool === "notebookedit") return "edit";
+  if (tool !== "write" || output.type !== "structured_tool_use_result") return undefined;
+  const type = field(output.value, "type");
+  return type === "create" ? "create" : type === "update" ? "edit" : undefined;
+}
+
 function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
   const result =
     output.type === "structured_tool_use_result"
@@ -9636,6 +9644,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ...itemBase,
                   type: "command_execution",
                   input: commandInputFromClaudeTool(input.toolName, input.toolInput),
+                  ...commandDescription(nativeToolInput),
                   ...(outputText.length === 0 ? {} : { output: outputText }),
                 }
               : itemType === "file_change"
@@ -9643,6 +9652,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     ...itemBase,
                     type: "file_change",
                     fileName: fileNameFromClaudeTool(input.toolName, input.toolInput),
+                    operation: claudeFileOperation(
+                      input.classification.normalizedName,
+                      input.output,
+                    ),
                     ...(outputText.length === 0 ? {} : { diffStr: outputText }),
                   }
                 : itemType === "web_search"
@@ -12361,6 +12374,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly failure?: OrchestrationV2ProviderFailure;
           readonly threadDisposition?: "reusable" | "broken";
           readonly result?: SDKResultMessage;
+          readonly modelCooldown?: {
+            readonly resetAt: string | null;
+            readonly windowId?: string | undefined;
+            readonly accountResetAt?: string | null | undefined;
+          };
           readonly promptDropped?: boolean;
         }) {
           // Settled already: a held result's release can race the query's exit.
@@ -12583,6 +12601,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ),
                   status: input.status,
                   failure: input.failure ?? makeProviderFailure({ class: "provider_error" }),
+                  ...(input.modelCooldown && { modelCooldown: input.modelCooldown }),
                   ...(providerRetry === undefined
                     ? {}
                     : {
@@ -15630,9 +15649,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const countsTowardReset = (type: string, time: string | null | undefined) =>
               time !== undefined &&
               !(type === "unknown" && time === null && gatewayResetAt != null);
-            const resetTimes = Array.from(context.rateLimitResetTimes)
-              .filter(([type, time]) => countsTowardReset(type, time))
-              .map(([, time]) => time);
+            const limits: Array<[string, string | null]> = Array.from(
+              context.rateLimitResetTimes,
+            ).filter(([type, time]) => countsTowardReset(type, time));
             // The CLI suppresses an unchanged rate_limit_event and repeats it on the assistant frame.
             const assistantLimit = context.latestAssistantRateLimit;
             if (
@@ -15643,31 +15662,48 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ) &&
               countsTowardReset(assistantLimit.type, assistantLimit.resetAt)
             ) {
-              resetTimes.push(assistantLimit.resetAt);
+              limits.push([assistantLimit.type, assistantLimit.resetAt]);
             }
             if (resultResetAt != null) {
-              resetTimes.push(resultResetAt);
+              const scoped =
+                message.subtype === "success" && CLIPROXY_COOLDOWN.test(message.result);
+              limits.push([scoped ? "model" : "unknown", resultResetAt]);
             }
             if (
               message.terminal_reason === "five_hour_line_reached" &&
               !context.rateLimitResetTimes.has("five_hour") &&
               context.fiveHourRateLimitResetAt !== null
             ) {
-              resetTimes.push(context.fiveHourRateLimitResetAt);
+              limits.push(["five_hour", context.fiveHourRateLimitResetAt]);
             }
             // Fall back to an unrecovered usage_limit api_retry's reset time only when no later
             // rate-limit event, assistant frame, or result text supplied one.
             if (
-              resetTimes.length === 0 &&
+              limits.length === 0 &&
               activeProviderRetry?.failure.class === "usage_limit" &&
               activeProviderRetry.failure.resetAt != null
             ) {
-              resetTimes.push(activeProviderRetry.failure.resetAt);
+              limits.push(["unknown", activeProviderRetry.failure.resetAt]);
             }
-            const resetAt =
-              resetTimes.length > 0 && resetTimes.every((time) => time !== null)
-                ? resetTimes.reduce((latest, time) => (time! > latest ? time! : latest), "")
-                : null;
+            // Keep the turn's latest reset for resumption, but don't park other
+            // models behind a gateway or model-specific weekly cooldown.
+            let modelResetAt: string | null = null;
+            let windowId: string | undefined;
+            let accountResetAt: string | null | undefined;
+            for (const [type, time] of limits) {
+              if (type === "model" || type.startsWith("seven_day_")) {
+                if (time && (!modelResetAt || time > modelResetAt)) {
+                  modelResetAt = time;
+                  windowId =
+                    type === "seven_day_opus" || type === "seven_day_sonnet" ? type : undefined;
+                }
+              } else if (!accountResetAt || (time && time > accountResetAt)) accountResetAt = time;
+            }
+            const resetAt = limits.some(([, time]) => time === null)
+              ? null
+              : modelResetAt && (!accountResetAt || modelResetAt > accountResetAt)
+                ? modelResetAt
+                : (accountResetAt ?? null);
             const isQuotaLimit =
               message.terminal_reason === "five_hour_line_reached" ||
               (activeProviderRetry?.failure.class === "usage_limit" &&
@@ -15753,6 +15789,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               result: message,
               ...(terminalFailure === null ? {} : { failure: terminalFailure }),
               ...(corruptedMedia ? { threadDisposition: "broken" as const } : {}),
+              ...((modelResetAt || (accountResetAt && !resetAt)) && {
+                modelCooldown: { resetAt: modelResetAt, windowId, accountResetAt },
+              }),
               ...(preInitFailure ? { promptDropped: true as const } : {}),
             });
           }

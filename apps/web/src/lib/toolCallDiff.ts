@@ -53,7 +53,13 @@ function toolCallPatch(item: Pick<FileChange, "diffStr" | "fileName" | "changes"
   const newPath = change?.path ?? item.fileName;
   const before = change?.operation === "add" ? "/dev/null" : JSON.stringify(`a/${oldPath}`);
   const after = change?.operation === "delete" ? "/dev/null" : JSON.stringify(`b/${newPath}`);
-  return `diff --git ${JSON.stringify(`a/${oldPath}`)} ${JSON.stringify(`b/${newPath}`)}\n--- ${before}\n+++ ${after}\n${patch.trimStart()}`;
+  const mode =
+    change?.operation === "add"
+      ? "new file mode 100644\n"
+      : change?.operation === "delete"
+        ? "deleted file mode 100644\n"
+        : "";
+  return `diff --git ${JSON.stringify(`a/${oldPath}`)} ${JSON.stringify(`b/${newPath}`)}\n${mode}--- ${before}\n+++ ${after}\n${patch.trimStart()}`;
 }
 
 const HUNK_HEADER_PATTERN = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;

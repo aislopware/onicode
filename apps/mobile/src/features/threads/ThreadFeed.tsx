@@ -3508,6 +3508,7 @@ function useThreadFeedPresentation(
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
         revealedMessageId,
         windowsHost: props.windowsHost ?? false,
+        workspaceRoot: props.workspaceRoot ?? null,
       },
       messages,
       locale,

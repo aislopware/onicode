@@ -27,7 +27,8 @@ describe("scheduleDraftForTask", () => {
       coalesceWindowSeconds: 3600,
     };
     const draft = scheduleDraftForTask({ schedule: { type: "webhook", signature: null, dedupe } });
-    expect(scheduleFromDraft(draft)).toMatchObject({ dedupe });
+    // Untouched dedupe settings are left out so the server keeps what was saved elsewhere.
+    expect(scheduleFromDraft(draft)).not.toHaveProperty("dedupe");
     expect(
       scheduleFromDraft({
         ...draft,
@@ -58,7 +59,7 @@ describe("scheduleDraftForTask", () => {
       prefix: "sha256=",
     };
     const draft = scheduleDraftForTask({ schedule: { type: "webhook", signature } });
-    expect(scheduleFromDraft(draft)).toEqual({ type: "webhook", signature, dedupe: {} });
+    expect(scheduleFromDraft(draft)).toEqual({ type: "webhook", signature });
     expect(scheduleFromDraft({ ...draft, signatureSecret: " s3cret " })).toMatchObject({
       signature: { ...signature, secret: "s3cret" },
     });
@@ -66,6 +67,25 @@ describe("scheduleDraftForTask", () => {
       signature: null,
     });
     expect(scheduleFromDraft({ ...draft, signatureHeader: " " })).toBeNull();
+  });
+
+  it("sends dedupe settings only when the form changes them", () => {
+    const dedupe = {
+      replayKey: "{{headers.delivery-id}}",
+      coalesceKey: "{{body.id}}",
+      coalesceWindowSeconds: 120,
+    };
+    const draft = scheduleDraftForTask({ schedule: { type: "webhook", signature: null, dedupe } });
+    expect(scheduleFromDraft(draft)).toStrictEqual({
+      type: "webhook",
+      signature: null,
+    });
+    expect(scheduleFromDraft({ ...draft, replayKey: "{{body.delivery_id}}" })).toMatchObject({
+      dedupe: { ...dedupe, replayKey: "{{body.delivery_id}}" },
+    });
+    expect(
+      scheduleFromDraft({ ...draft, replayKey: "", coalesceKey: "", coalesceWindowSeconds: "" }),
+    ).toStrictEqual({ type: "webhook", signature: null, dedupe: {} });
   });
 
   it("round-trips webhook filters and refuses an invalid one", () => {

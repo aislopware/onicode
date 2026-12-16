@@ -1,6 +1,8 @@
 import type { CommandOutputView } from "@onicode/client-runtime/state/command-output";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@onicode/contracts";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@onicode/shared/terminalOutput";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { T, Var, useGT, useMessages } from "gt-react";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
@@ -8,15 +10,21 @@ import { useViewportSize } from "../../hooks/useViewportSize";
 import { cn } from "../../lib/utils";
 import { observeResize } from "../../lib/observeResize";
 import { useTheme } from "../../hooks/useTheme";
-import { useServerConfig } from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import type { TurnItemSource } from "./timelineRowContext";
 
 const FOLLOW_SLACK_PX = 8;
 
+const commandOutputStreamingAtomFamily = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => get(serverEnvironment.configValueAtom(environmentId)) != null).pipe(
+    Atom.withLabel(`web-command-output-streaming:${environmentId}`),
+  ),
+);
+
 export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean {
-  return useServerConfig(environmentId, (config) => config != null);
+  return useAtomValue(commandOutputStreamingAtomFamily(environmentId));
 }
 
 /**

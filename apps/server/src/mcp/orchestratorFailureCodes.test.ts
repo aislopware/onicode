@@ -135,6 +135,7 @@ const SITES: Readonly<Record<string, ReadonlyArray<readonly [string, SiteCode]>>
     ["Attachments must be pending uploads or already bel", "invalid_request"],
     ["Only the caller that prepared a pending upload can", "invalid_request"],
     ["Unarchive the target thread before sending attachm", "conflict"],
+    ['code: "invalid_request",', "invalid_request"],
     ['code: "orchestration_error",', "orchestration_error"],
   ],
   "toolkits/environment/handlers.ts": [

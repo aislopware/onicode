@@ -320,7 +320,11 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   const runs: PastedTextRun[] = [];
   const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    runs.push({ text: node.textContent ?? "", href: destinations.get(node) });
+    runs.push({
+      text: node.textContent ?? "",
+      href: destinations.get(node),
+      listItem: node.parentElement?.closest("li") ?? undefined,
+    });
   }
   return restoreMarkdownLinkRuns(plain, runs, { isBareWebUrl: autolinksBareWithFollowing });
 }

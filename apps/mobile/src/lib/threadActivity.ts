@@ -1,4 +1,5 @@
 import { makeTurnItemAttemptResolver } from "@onicode/client-runtime/work-log/turn-item-attempt";
+import { getProjectionArrayReplacementIndex } from "@onicode/client-runtime/state/orchestration-v2-projection";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
@@ -41,6 +42,7 @@ import {
 } from "@onicode/client-runtime/work-log/command-label";
 import {
   commandlessCommandLabel,
+  workEntryCommandDescription,
   contextCompactionLabel,
   isCommandCompletion,
   liveThoughtLine,
@@ -50,6 +52,8 @@ import {
   workEntryIsFoldableTrailingActivity,
   liveActivityToolStatus,
   toolGroupAction,
+  workEntryFileAction,
+  workEntryFileLabel,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolGroupSummaryKind,
@@ -425,6 +429,8 @@ export function workEntryRowLabel(
   }
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (presentation) return presentation.displayName;
+  const description = workEntryCommandDescription(entry, resolve);
+  if (description) return compactWorkEntryText(description);
   if (entry.command?.trim()) return compactWorkEntryText(commandDisplayText(entry.command));
   const commandless = commandlessCommandLabel(
     entry,
@@ -432,6 +438,13 @@ export function workEntryRowLabel(
     resolve,
   );
   if (commandless) return commandless;
+  const firstFilePath = entry.changedFiles?.[0];
+  const fileLabel = workEntryFileLabel(
+    entry,
+    resolve,
+    firstFilePath ? formatWorkspaceRelativePath(firstFilePath, workspaceRoot) : undefined,
+  );
+  if (fileLabel) return compactWorkEntryText(fileLabel);
   const action = toolGroupAction(entry);
   const isToolRead = action === "read" && entry.itemType === "dynamic_tool";
   const isSearch = action === "file-search" || action === "code-search" || action === "search";
@@ -496,6 +509,7 @@ const presentedActivityGroupsCache = new WeakMap<
     readonly activeTail: boolean;
     readonly failedRun: boolean;
     readonly windowsHost: boolean;
+    readonly workspaceRoot: string | null | undefined;
     readonly locale: string | undefined;
     readonly rows: ReadonlyArray<ThreadFeedEntry>;
   }
@@ -1267,6 +1281,7 @@ function singleToolCallLabel(
   activity: ThreadFeedActivity,
   expanded: boolean,
   resolve: MessageResolver,
+  workspaceRoot?: string | null,
 ): string {
   if (activity.workEntry.itemType === "reasoning") {
     if (expanded) {
@@ -1280,8 +1295,17 @@ function singleToolCallLabel(
       resolve(msg("Thought"))
     );
   }
+  const firstFilePath = activity.workEntry.changedFiles?.[0];
+  const fileLabel = workEntryFileLabel(
+    activity.workEntry,
+    resolve,
+    firstFilePath ? formatWorkspaceRelativePath(firstFilePath, workspaceRoot) : undefined,
+  );
+  if (fileLabel) return compactWorkEntryText(fileLabel);
   const presentation = resolveWorkEntryToolPresentation(activity.workEntry, "completed", resolve);
   if (presentation) return presentation.displayName;
+  const description = workEntryCommandDescription(activity.workEntry, resolve);
+  if (description) return compactWorkEntryText(description);
   const command = activity.workEntry.command?.trim();
   return command ? truncate(command, WORK_LOG_LABEL_MAX_LENGTH) : activity.summary;
 }
@@ -2081,6 +2105,7 @@ function presentationRestart(
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.windowsHost !== display.windowsHost ||
+    previous.display.workspaceRoot !== display.workspaceRoot ||
     previous.display.hasSubagents !== display.hasSubagents ||
     previous.display.pinnedTaskPlanId !== display.pinnedTaskPlanId ||
     previous.display.environmentId !== display.environmentId ||
@@ -2305,6 +2330,7 @@ export interface ThreadFeedDisplay {
   readonly revealedMessageId: MessageId | null;
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
   readonly windowsHost?: boolean;
+  readonly workspaceRoot?: string | null;
 }
 
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
@@ -2415,6 +2441,7 @@ export function deriveThreadFeedPresentation(
   const retainedFeedIndices: number[] = [];
   const { toolCallVisibility, revealedMessageId } = display;
   const windowsHost = display.windowsHost ?? false;
+  const workspaceRoot = display.workspaceRoot;
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
   const failedRunIds = failedFeedRunIds(feed, latestRun);
@@ -2747,6 +2774,7 @@ export function deriveThreadFeedPresentation(
           visibleEntry.runId !== activeRunId &&
           failedRunIds.has(visibleEntry.runId),
         windowsHost,
+        workspaceRoot,
         resolve,
         locale,
       );
@@ -2995,6 +3023,7 @@ function appendPresentedFeedEntry(
   activeTail: boolean,
   failedRun: boolean,
   windowsHost: boolean,
+  workspaceRoot: string | null | undefined,
   resolve: MessageResolver,
   locale: string | undefined,
 ): void {
@@ -3032,6 +3061,7 @@ function appendPresentedFeedEntry(
     cached.activeTail !== activeTail ||
     cached.failedRun !== failedRun ||
     cached.windowsHost !== windowsHost ||
+    cached.workspaceRoot !== workspaceRoot ||
     cached.locale !== locale ||
     cached.rows.some(
       (row) => row.type === "work-toggle" && expandedWorkGroupIds.has(row.groupId) !== row.expanded,
@@ -3047,10 +3077,11 @@ function appendPresentedFeedEntry(
       activeTail,
       failedRun,
       windowsHost,
+      workspaceRoot,
       resolve,
       locale,
     );
-    cached = { liveRunId, activeTail, failedRun, windowsHost, locale, rows };
+    cached = { liveRunId, activeTail, failedRun, windowsHost, workspaceRoot, locale, rows };
     presentedActivityGroupsCache.set(entry, cached);
   }
   for (const row of cached.rows) {
@@ -3067,6 +3098,7 @@ function appendActivityGroupRows(
   activeTail: boolean,
   failedRun: boolean,
   windowsHost: boolean,
+  workspaceRoot: string | null | undefined,
   resolve: MessageResolver,
   locale: string | undefined,
 ): void {
@@ -3106,6 +3138,7 @@ function appendActivityGroupRows(
       isWorking,
       activeTail && isTrailingRun,
       windowsHost,
+      workspaceRoot,
       resolve,
       locale,
     );
@@ -3150,6 +3183,7 @@ function appendToolGroupRows(
   isWorking: boolean,
   activeTail: boolean,
   windowsHost: boolean,
+  workspaceRoot: string | null | undefined,
   resolve: MessageResolver,
   locale: string | undefined,
 ): void {
@@ -3168,8 +3202,9 @@ function appendToolGroupRows(
   const singleActivity = activities.length === 1 ? latestActivity : null;
   const rowLabelsItself =
     singleActivity !== null &&
-    singleActivity.workEntry.itemType === "dynamic_tool" &&
-    toolGroupAction(singleActivity.workEntry) === "read";
+    ((singleActivity.workEntry.itemType === "dynamic_tool" &&
+      toolGroupAction(singleActivity.workEntry) === "read") ||
+      workEntryFileAction(singleActivity.workEntry) !== undefined);
   const groupSummary = summarizeToolGroup(
     activities.map((activity) => activity.workEntry),
     resolve,
@@ -3213,13 +3248,14 @@ function appendToolGroupRows(
       ? latestActivity.lifecycleStatus === "inProgress"
         ? resolve(msg("Thinking"))
         : resolve(msg("Thought"))
-      : liveToolActivitySummary(latestActivity, live, windowsHost, resolve)
+      : liveToolActivitySummary(latestActivity, live, windowsHost, resolve, workspaceRoot)
     : pureReasoningDurationMs !== null
       ? formatThoughtDurationLabel(pureReasoningDurationMs, resolve)
       : singleActivity !== null &&
           singleActivity.toolLike &&
-          toolGroupAction(singleActivity.workEntry) !== "edit"
-        ? singleToolCallLabel(singleActivity, expanded, resolve)
+          (toolGroupAction(singleActivity.workEntry) !== "edit" ||
+            workEntryFileAction(singleActivity.workEntry))
+        ? singleToolCallLabel(singleActivity, expanded, resolve, workspaceRoot)
         : singleActivity !== null && !singleActivity.toolLike
           ? singleActivity.workEntry.label
           : groupSummary.summary;
@@ -3321,6 +3357,7 @@ function liveToolActivitySummary(
   presentTense: boolean,
   windowsHost: boolean,
   resolve: MessageResolver,
+  workspaceRoot?: string | null,
 ): string {
   const status = liveActivityToolStatus(activity.lifecycleStatus, presentTense);
   if (activity.workEntry.itemType === "reasoning") {
@@ -3329,12 +3366,21 @@ function liveToolActivitySummary(
         (status === "inProgress" ? resolve(msg("Thinking")) : resolve(msg("Thought"))),
     );
   }
+  const firstFilePath = activity.workEntry.changedFiles?.[0];
+  const fileLabel = workEntryFileLabel(
+    activity.workEntry,
+    resolve,
+    firstFilePath ? formatWorkspaceRelativePath(firstFilePath, workspaceRoot) : undefined,
+  );
+  if (fileLabel) return compactWorkEntryText(fileLabel);
   const presentation = resolveWorkEntryToolPresentation(
     { ...activity.workEntry, toolLifecycleStatus: status },
     undefined,
     resolve,
   );
   if (presentation) return presentation.displayName;
+  const description = workEntryCommandDescription(activity.workEntry, resolve);
+  if (description) return compactWorkEntryText(description);
   const command = activity.workEntry.command?.trim();
   if (command) {
     const program = commandProgramName(command, windowsHost);
@@ -3441,27 +3487,57 @@ export function buildThreadFeed(
   const anchoredMessages = options?.anchoredMessages ?? [];
   const resolve = options?.resolve ?? mSource;
   const locale = options?.locale;
+  const cache = options?.cache;
+  const previous = cache?.feedBuild ?? null;
+  if (
+    previous !== null &&
+    previous.rows === visibleTurnItems &&
+    anchoredMessages.length === 0 &&
+    previous.locale === locale &&
+    previous.attempts === options?.attempts &&
+    previous.nodes === options?.nodes &&
+    previous.plans === options?.plans &&
+    previous.restarts.length > 0
+  ) {
+    return previous.feed;
+  }
   const planById = new Map((options?.plans ?? []).map((plan) => [plan.id, plan] as const));
-  const resolveAttempt = makeTurnItemAttemptResolver(options?.attempts ?? [], options?.nodes ?? []);
-  const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null =>
-    resolveAttempt(item)?.id ?? null;
+  const hasAttempts = (options?.attempts?.length ?? 0) > 0;
+  let resolveAttempt: ReturnType<typeof makeTurnItemAttemptResolver> | undefined;
+  const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null => {
+    if (!hasAttempts || item.nodeId === null || item.runId === null) return null;
+    resolveAttempt ??= makeTurnItemAttemptResolver(options?.attempts ?? [], options?.nodes ?? []);
+    return resolveAttempt(item)?.id ?? null;
+  };
   // Thread-wide facts that change rows anywhere in the feed. A cached prefix
   // is reused only while these match the build that produced it.
   // An answer that started a later run stays a normal message at that run's position.
   const foldedAnswerRunIdByMessageId = new Map<string, RunId | null>();
   const delegatedChildrenByRun = new Map<RunId, Set<string>>();
-  for (const { item } of visibleTurnItems) {
+  // A stopped compaction's own row already says it stopped. A `/compact` run stopped
+  // before its provider started has no such row, so it keeps the interrupted one.
+  const compactPromptRunIds = new Set<RunId>();
+  const compactedRunIds = new Set<RunId>();
+  for (let i = 0; i < visibleTurnItems.length; i += 1) {
+    const item = visibleTurnItems[i]!.item;
     if (item.type === "user_input_request" && item.questionAnswer) {
       foldedAnswerRunIdByMessageId.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
     } else if (item.type === "subagent" && item.origin === "app_owned" && item.runId !== null) {
-      const children = delegatedChildrenByRun.get(item.runId) ?? new Set<string>();
-      children.add(item.subagentId);
-      delegatedChildrenByRun.set(item.runId, children);
+      const children = delegatedChildrenByRun.get(item.runId);
+      if (children !== undefined) children.add(item.subagentId);
+      else delegatedChildrenByRun.set(item.runId, new Set([item.subagentId]));
+    } else if (
+      item.type === "user_message" &&
+      item.runId !== null &&
+      item.attachments.length === 0 &&
+      isCompactionCommandMessage({ role: "user", text: item.text, attachments: item.attachments })
+    ) {
+      compactPromptRunIds.add(item.runId);
+    } else if (item.type === "compaction" && item.runId !== null) {
+      compactedRunIds.add(item.runId);
     }
   }
 
-  const cache = options?.cache;
-  const previous = cache?.feedBuild ?? null;
   let restartIndex = -1;
   if (
     previous !== null &&
@@ -3473,7 +3549,9 @@ export function buildThreadFeed(
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
     setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
   ) {
-    const firstChanged = firstChangedIndex(previous.rows, visibleTurnItems);
+    const firstChanged =
+      getProjectionArrayReplacementIndex(previous.rows, visibleTurnItems) ??
+      firstChangedIndex(previous.rows, visibleTurnItems);
     restartIndex = previous.restarts.length - 1;
     while (restartIndex >= 0 && previous.restarts[restartIndex]!.row > firstChanged) {
       restartIndex -= 1;
@@ -3487,18 +3565,6 @@ export function buildThreadFeed(
 
   const entries: RawThreadFeedEntry[] = [];
   const entryRows: number[] = [];
-  // A stopped compaction's own row already says it stopped. A `/compact` run stopped
-  // before its provider started has no such row, so it keeps the interrupted one.
-  const compactPromptRunIds = new Set<RunId>();
-  const compactedRunIds = new Set<RunId>();
-  for (const { item } of visibleTurnItems) {
-    if (item.runId === null) continue;
-    if (item.type === "user_message" && isCompactionCommandMessage({ role: "user", ...item })) {
-      compactPromptRunIds.add(item.runId);
-    } else if (item.type === "compaction") {
-      compactedRunIds.add(item.runId);
-    }
-  }
   for (let index = restart?.row ?? 0; index < visibleTurnItems.length; index += 1) {
     const row: ThreadHistoryRow = visibleTurnItems[index]!;
     const item = row.item;

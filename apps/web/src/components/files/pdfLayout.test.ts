@@ -53,6 +53,7 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes(page, "quarterly report")).toBe(true);
     expect(pdfFindIncludes(page, "bud-get")).toBe(false);
     expect(pdfFindIncludes(page, " ")).toBe(false);
+    expect(pdfFindIncludes("Q3 Quarterly\noutlook", "QUARTERLY")).toBe(true);
 
     expect(pdfFindIncludes("Milk: ½ cup", "1/2 cup")).toBe(true);
     expect(pdfFindIncludes("1/4 cup", "¼ cup")).toBe(true);
@@ -60,6 +61,10 @@ describe("pdfFindMatchRuns", () => {
 
     expect(pdfFindIncludes("ΟΣ", "οσ")).toBe(true);
     expect(pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")).toEqual([true, true]);
+  });
+  it("finds a typeset hyphen typed as a plain one, as pdf.js does", () => {
+    expect(pdfFindIncludes("COVID\u201019 cases rose", "covid-19 cases")).toBe(true);
+    expect(pdfFindMatchRuns(["the post\u2010", "war years"], "post-war")).toEqual([true, true]);
   });
   it("joins Chinese and Japanese words wrapped across lines without a space", () => {
     expect(pdfFindIncludes("季度\n报告", "季度报告")).toBe(true);

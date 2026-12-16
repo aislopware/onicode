@@ -8,7 +8,7 @@ import type {
   ThreadId,
   ThreadPullRequestLink,
 } from "@onicode/contracts";
-import { isOrchestrationV2WorkActive, RUN_CODE_TOOL_NAME } from "@onicode/contracts";
+import { isOrchestrationV2WorkActive, RUN_CODE_TOOL_NAME, RunId } from "@onicode/contracts";
 import * as Predicate from "effect/Predicate";
 
 import { resolveOniMcpToolId } from "./oniMcpToolPresentation.ts";
@@ -282,6 +282,7 @@ function pendingTaskFromTurnItem(
   const description = descriptionFromTurnItem(item);
   const named = {
     taskId,
+    ...(item.runId == null ? {} : { runId: RunId.make(item.runId) }),
     ...(description === undefined ? {} : { description }),
     // Clients find the turn item by this key when the task id is not the item's.
     ...(taskId === (item.nativeItemRef?.nativeId || String(item.id))

@@ -33,6 +33,7 @@ describe("terminalOutputCollapseRedraws", () => {
     ["\u0301\r\u0302ab\rx", "\u0301\u0302xb"],
     ["\u0301abc\r", "\u0301abc"],
     ["\u0301abc\r\u0302", "\u0301\u0302abc"],
+    ["a\r\nxy\rz\rw\nkeep\nb\rc\r", "a\nwy\nkeep\nc"],
   ])("uses terminal columns for a saved redraw: %j", (input, expected) => {
     expect(terminalOutputCollapseRedraws(input)).toBe(expected);
     expect(terminalOutputPlainText(feed([input]).text)).toBe(expected);
@@ -51,6 +52,10 @@ describe("appendTerminalOutput", () => {
       "\u001b[2A\u001b[2Klayer a: done\n\u001b[2Klayer b: done\n",
     ];
     expect(feed(frames).text).toBe("layer a: done\nlayer b: done\n");
+  });
+
+  it("inserts blank lines at the cursor row and moves the rest down", () => {
+    expect(feed(["a\nb\u001b[A\r\u001b[Lx\n"]).text).toBe("x\na\nb");
   });
 
   it("inserts cells without overwriting the rest of command output", () => {

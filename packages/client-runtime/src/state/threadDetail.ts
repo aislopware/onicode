@@ -5,7 +5,7 @@ import type {
 } from "@onicode/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { sameData } from "./sameData.ts";
+import { sameDataIgnoring } from "./sameData.ts";
 
 import {
   deriveThreadQueueWorkflowState,
@@ -232,27 +232,49 @@ function toThreadStructure(projection: OrchestrationV2ThreadProjection): ThreadS
   };
 }
 
-// Overlays previous's structure on next, so the fields the strip functions
-// remove are exactly the ones ignored here.
-function sameApartFromStripped<T extends object>(
-  same: (left: T, right: T) => boolean,
-  previous: T,
-  previousStructure: object,
-  next: T,
-): boolean {
-  return (
-    Object.keys(previous).length === Object.keys(next).length &&
-    same(Object.assign({}, next, previousStructure), next)
-  );
+const STREAMED_TEXT_IGNORED_KEYS: ReadonlySet<string> = new Set(["text", "updatedAt"]);
+const STREAMED_COMMAND_IGNORED_KEYS: ReadonlySet<string> = new Set(["output", "updatedAt"]);
+const STREAMED_DYNAMIC_TOOL_IGNORED_KEYS: ReadonlySet<string> = new Set([
+  "output",
+  "codeModeProgress",
+  "updatedAt",
+]);
+const THREAD_STRUCTURE_IGNORED_KEYS: ReadonlySet<string> = new Set([
+  "updatedAt",
+  "lastVisitedAt",
+  "opens",
+]);
+
+function isBlankText(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code === 32 || (code >= 9 && code <= 13)) continue;
+    if (code < 128 || !/\s/.test(text[index]!)) return false;
+  }
+  return true;
 }
 
 function sameTurnItemStructure(previous: TurnItem, next: TurnItem): boolean {
   if (previous === next) return true;
-  const previousStructure = toThreadStructureTurnItem(previous);
-  if (previous.id !== next.id || previous.type !== next.type || previousStructure === previous) {
-    return false;
+  if (previous.id !== next.id || previous.type !== next.type) return false;
+  if (previous.type === "assistant_message" || previous.type === "reasoning") {
+    return sameDataIgnoring(previous, next, STREAMED_TEXT_IGNORED_KEYS);
   }
-  return sameData(previousStructure, toThreadStructureTurnItem(next));
+  if (previous.type === "command_execution" && next.type === "command_execution") {
+    return (
+      (typeof previous.output === "string" && previous.output.length > 0) ===
+        (typeof next.output === "string" && next.output.length > 0) &&
+      sameDataIgnoring(previous, next, STREAMED_COMMAND_IGNORED_KEYS)
+    );
+  }
+  if (previous.type === "dynamic_tool" && next.type === "dynamic_tool") {
+    return (
+      (previous.output !== undefined && previous.output !== null && previous.output !== "") ===
+        (next.output !== undefined && next.output !== null && next.output !== "") &&
+      sameDataIgnoring(previous, next, STREAMED_DYNAMIC_TOOL_IGNORED_KEYS)
+    );
+  }
+  return false;
 }
 
 // A streaming reply's text also lands on its message; readers of that text read the live thread.
@@ -262,8 +284,7 @@ function sameMessageStructure(
 ): boolean {
   if (previous === next) return true;
   if (!previous.streaming || !next.streaming || previous.id !== next.id) return false;
-  const { text: _text, updatedAt: _updatedAt, ...structure } = previous;
-  return sameApartFromStripped(sameData, previous, structure, next);
+  return sameDataIgnoring(previous, next, STREAMED_TEXT_IGNORED_KEYS);
 }
 
 function sameProjectionArray<T>(
@@ -275,7 +296,10 @@ function sameProjectionArray<T>(
   if (previous.length !== next.length) return false;
   const replacedIndex = getProjectionArrayReplacementIndex(previous, next);
   if (replacedIndex !== undefined) return same(previous[replacedIndex]!, next[replacedIndex]!);
-  return previous.every((item, index) => same(item, next[index]!));
+  for (let index = 0; index < previous.length; index += 1) {
+    if (!same(previous[index]!, next[index]!)) return false;
+  }
+  return true;
 }
 
 function sameVisibleTurnItemStructure(before: VisibleTurnItem, after: VisibleTurnItem): boolean {
@@ -307,7 +331,7 @@ function sameApartFromStreamedContent(
         after.item.type === "assistant_message" &&
         after.item.streaming &&
         // An empty message can be absent from the feed until its first visible text.
-        (before.item.text.trim().length === 0) === (after.item.text.trim().length === 0)) ||
+        isBlankText(before.item.text) === isBlankText(after.item.text)) ||
         (before.item.type === "command_execution" &&
           before.item.status === "running" &&
           after.item.type === "command_execution" &&
@@ -331,7 +355,7 @@ export function sameThreadStructure(
   next: OrchestrationV2ThreadProjection,
 ): boolean {
   if (previous === next) return true;
-  for (const key of Object.keys(next) as Array<keyof OrchestrationV2ThreadProjection>) {
+  for (const key in next) {
     if (
       key === "thread" ||
       key === "messages" ||
@@ -341,16 +365,16 @@ export function sameThreadStructure(
     ) {
       continue;
     }
-    if (previous[key] !== next[key]) return false;
+    if (
+      previous[key as keyof OrchestrationV2ThreadProjection] !==
+      next[key as keyof OrchestrationV2ThreadProjection]
+    ) {
+      return false;
+    }
   }
   if (
     previous.thread !== next.thread &&
-    !sameApartFromStripped(
-      sameData,
-      previous.thread,
-      toThreadStructureThread(previous.thread),
-      next.thread,
-    )
+    !sameDataIgnoring(previous.thread, next.thread, THREAD_STRUCTURE_IGNORED_KEYS)
   ) {
     return false;
   }

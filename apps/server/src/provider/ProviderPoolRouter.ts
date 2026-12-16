@@ -237,6 +237,14 @@ export interface ProviderPoolRouterShape {
   readonly releaseReservation: (reservationId: string) => Effect.Effect<void>;
   readonly releaseReservationsForRun: (runId: RunId) => Effect.Effect<void>;
 
+  /** Read-only check for whether a hard-quota failover can move to another eligible pool member. */
+  readonly hasEligibleFailoverTarget: (input: {
+    readonly threadId: ThreadId;
+    readonly currentSelection: ModelSelection;
+    readonly accountRouting?: ThreadAccountRouting | null | undefined;
+    readonly projectId?: ProjectId | null | undefined;
+  }) => Effect.Effect<boolean>;
+
   readonly selectFailoverTarget: (input: {
     readonly threadId: ThreadId;
     readonly currentSelection: ModelSelection;
@@ -1466,6 +1474,72 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     }
   });
 
+  const hasEligibleFailoverTarget: ProviderPoolRouterShape["hasEligibleFailoverTarget"] = Effect.fn(
+    "ProviderPoolRouter.hasEligibleFailoverTarget",
+  )(function* (input) {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const { pools, providers } = yield* loadPools(input.projectId);
+    const currentProvider = providers.find(
+      (provider) => provider.instanceId === input.currentSelection.instanceId,
+    );
+    const pool =
+      pools.find(
+        (entry) =>
+          entry.poolId === input.accountRouting?.poolId &&
+          (currentProvider === undefined || entry.driver === currentProvider.driver),
+      ) ?? findPoolForInstance(pools, input.currentSelection.instanceId);
+    if (pool === undefined || !pool.autoFailover) {
+      return false;
+    }
+
+    const allThreadHops = (yield* Ref.get(failoverHopsRef)).get(input.threadId) ?? [];
+    const recentHops = allThreadHops.filter((hop) => nowMs - hop.atMs <= FAILOVER_HOP_WINDOW_MS);
+    const distinctMembers = new Set(
+      pool.members.filter((m) => m.tier !== "paused").map((m) => m.identityKey),
+    ).size;
+    const maxHops = Math.min(Math.max(1, distinctMembers - 1), MAX_MULTI_HOP_FAILOVERS);
+    if (recentHops.length >= maxHops) {
+      return false;
+    }
+
+    const excludedInstances = new Set<ProviderInstanceId>([input.currentSelection.instanceId]);
+    const excludedIdentityKeys = new Set<string>();
+    if (currentProvider !== undefined) {
+      excludedIdentityKeys.add(providerAccountIdentityKey(currentProvider));
+    }
+    for (const hop of recentHops) {
+      excludedInstances.add(hop.fromInstanceId);
+      excludedInstances.add(hop.toInstanceId);
+    }
+
+    const scope = poolMeterScopeForModel(
+      pool.driver,
+      currentProvider,
+      input.currentSelection.model,
+    );
+    const healthByIdentity = yield* healthTracker.getHealthViewForScope({
+      scope,
+      driver: pool.driver,
+      nowMs,
+    });
+    const ranked = rankPoolMembers({
+      pool,
+      model: input.currentSelection.model,
+      nowMs,
+      activeRunsByInstance: undefined,
+      currentInstanceId: input.currentSelection.instanceId,
+      preferredEgressZone: currentProvider?.managedPool?.egressZone,
+      purpose: "failover",
+      workload: "interactive",
+      tieBreakSeed: input.threadId,
+      excludedInstanceIds: excludedInstances,
+      excludedIdentityKeys,
+      healthByIdentity,
+      allowSameInstance: false,
+    });
+    return ranked.length > 0;
+  });
+
   const selectFailoverTarget: ProviderPoolRouterShape["selectFailoverTarget"] = Effect.fn(
     "ProviderPoolRouter.selectFailoverTarget",
   )(function* (input) {
@@ -2337,6 +2411,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     bindReservationToRun,
     releaseReservation,
     releaseReservationsForRun,
+    hasEligibleFailoverTarget,
     selectFailoverTarget,
     recordFailoverHop,
     recordFailure,

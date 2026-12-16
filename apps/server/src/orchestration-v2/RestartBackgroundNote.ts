@@ -14,6 +14,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   type RunId,
+  type ThreadPullRequestLink,
 } from "@onicode/contracts";
 import { subagentHoldsCompletion } from "@onicode/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
@@ -299,6 +300,53 @@ export function stoppedDelegatedTasksNote(tasks: ReadonlyArray<OrchestrationV2Su
             ` (task ${task.id})`,
           )}`,
       ),
+    ...(omitted > 0 ? [`- and ${omitted} more`] : []),
+  ].join("\n");
+}
+
+/**
+ * Pull request watches a Stop on this provider thread ended, until a turn requested after Stop
+ * completes. A fresh context starts a new provider thread, so it never inherits the note.
+ */
+export function pendingStoppedPullRequestWatches(
+  input: StoppedNoteHistory & {
+    readonly pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
+  },
+): ReadonlyArray<ThreadPullRequestLink> {
+  const candidates = (input.pullRequests ?? []).filter(
+    (link) =>
+      link.watch === undefined &&
+      link.source !== "stack-dismissed" &&
+      link.snapshot?.state !== "merged" &&
+      link.snapshot?.state !== "closed" &&
+      link.endedWatch?.stoppedAt !== undefined,
+  );
+  if (candidates.length === 0) return [];
+  let earliestRequest = Number.POSITIVE_INFINITY;
+  for (const run of input.runs) {
+    if (run.providerThreadId === input.providerThreadId && run.status !== "rolled_back") {
+      earliestRequest = Math.min(earliestRequest, DateTime.toEpochMillis(run.requestedAt));
+    }
+  }
+  if (!Number.isFinite(earliestRequest)) return [];
+  const toldAt = stoppedNoteToldAt(input);
+  const lastToldRequest =
+    toldAt === undefined ? Number.NEGATIVE_INFINITY : DateTime.toEpochMillis(toldAt);
+  return candidates.filter((link) => {
+    const stoppedAtIso = link.endedWatch?.stoppedAt;
+    if (stoppedAtIso === undefined) return false;
+    const stoppedAt = Date.parse(stoppedAtIso);
+    return (
+      Number.isFinite(stoppedAt) && earliestRequest <= stoppedAt && lastToldRequest <= stoppedAt
+    );
+  });
+}
+
+export function stoppedPullRequestWatchesNote(links: ReadonlyArray<ThreadPullRequestLink>): string {
+  const omitted = links.length - MAX_NOTE_ENTRIES;
+  return [
+    "Note: Stop on this thread also stopped watching these pull requests. Onicode will not wake you on their changes unless you call watch_pull_request again:",
+    ...links.slice(0, MAX_NOTE_ENTRIES).map((link) => `- #${link.number} (${link.url})`),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");
 }

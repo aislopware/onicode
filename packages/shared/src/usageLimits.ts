@@ -49,27 +49,54 @@ export function isUsageWindowExhaustedPercent(usedPercent: number | null | undef
   );
 }
 
+// Seat-based Codex plans spend credits only after their plan windows. An empty
+// credit balance is a hard limit only on plans without those windows.
+export function planUsageWindows(
+  driver: string | undefined,
+  windows: ReadonlyArray<ServerProviderUsageWindow>,
+) {
+  return driver === "codex" && windows.some(({ id }) => id === "primary" || id === "secondary")
+    ? windows.filter(({ id }) => id !== "individual")
+    : windows;
+}
+
+const SCOPED_WINDOW_PREFIX = "seven_day_";
+const scopeToken = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+
+export function claudeScopedWindowId(displayName: string): string {
+  return `${SCOPED_WINDOW_PREFIX}${scopeToken(displayName)}`;
+}
+
+/** A model-scoped weekly allowance blocks only its own model; an unknown model is not blocked. */
+export function windowLimitsModel(
+  window: Pick<ServerProviderUsageWindow, "id">,
+  model: string | null,
+): boolean {
+  if (!window.id.startsWith(SCOPED_WINDOW_PREFIX)) return true;
+  return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
-  model?: string,
+  model?: string | null,
 ) {
-  const windows = provider?.usageLimits?.windows ?? [];
+  const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
   const exhausted = windows.filter(
     (window) =>
       isUsageWindowExhaustedPercent(window.usedPercent) &&
-      (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (model === undefined ||
+      (model == null || window.modelIds === undefined || window.modelIds.includes(model)) &&
+      (model == null ||
         window.providerIds === undefined ||
         window.providerIds.includes(model.split("/")[0] ?? "")) &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
   );
-  // Apply driver-level plan-vs-credit window filtering even when `model` is omitted
-  // (e.g. cross-driver delegation targeting a driver without naming a specific model).
-  if (provider?.driver === "claudeAgent") {
-    const hasPlanWindows = windows.some(
+  // Extra spend is a fallback when the subscription includes rolling plan allowances.
+  const claudeHasPlanWindows =
+    provider?.driver === "claudeAgent" &&
+    windows.some(
       (window) =>
         window.id === "five_hour" ||
         window.id === "seven_day" ||
@@ -77,16 +104,42 @@ export function exhaustedUsageWindow(
         window.kind === "session" ||
         window.kind === "weekly",
     );
-    return exhausted.find((window) => window.id !== "monthly_spend" || !hasPlanWindows);
+  const activeExhausted = claudeHasPlanWindows
+    ? exhausted.filter((window) => window.id !== "monthly_spend")
+    : exhausted;
+  if (model === undefined) return activeExhausted[0];
+  // A null model asks when the first usable pool reopens for the account.
+  // Within a pool, every exhausted window must reset before it is usable.
+  if (model === null) {
+    const limits = activeExhausted
+      .filter((window) => !window.modelIds && !window.providerIds)
+      .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
+    switch (provider?.driver) {
+      case "claudeAgent":
+        return limits.find(({ id }) => !id.startsWith("seven_day_"));
+      case "cursor":
+        if (
+          !windows.some(({ id }) => id === "apiPercentUsed") ||
+          !windows.some(({ id }) => id === "autoPercentUsed")
+        )
+          return limits.find(({ id }) => id === "totalPercentUsed");
+        return limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1];
+      case "antigravity": {
+        const pools = new Set<string>();
+        return limits.find(({ id }) => {
+          const pool = /^(gemini|3p)-/.exec(id)?.[1];
+          if (!pool) return true;
+          pools.add(pool);
+          return pools.size === 2;
+        });
+      }
+      default:
+        return limits[0];
+    }
   }
-  if (provider?.driver === "codex") {
-    const hasPlanWindows = windows.some(
-      (window) => window.id === "primary" || window.id === "secondary",
-    );
-    return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
-  }
-  if (model === undefined) return exhausted[0];
   switch (provider?.driver) {
+    case "claudeAgent":
+      return activeExhausted.find((window) => windowLimitsModel(window, model));
     case "cursor": {
       const hasApi = windows.some((window) => window.id === "apiPercentUsed");
       const hasAuto = windows.some((window) => window.id === "autoPercentUsed");

@@ -10474,3 +10474,83 @@ b1e9be6f7c	take	kept mainAppLocationVersion++; omitted removed /connect and GUES
 7aee054b47	take	fix(server): a moved thread's copy no longer lists as active when its continuation is an older settled thread (#57695)
 b5161264fd	take	fix(web): question card shows the next question from the top (#57705)
 e909ce8c45	take	omitted removed apps/mobile-nitro CommandPalette; preserved Onicode secretBroker check and picked folder picker
+a0d30cafe1	take	preserved Onicode combining-mark guard before curly apostrophe in FILE_PATH_PATTERN
+9ab56bd00b	take	perf(web): avoid parsing the draft twice when restoring the cursor (#57704)
+90ababb1d2	take	adapted list-marker skipping into shared restoreMarkdownLinkRuns + pastedHtmlTextRuns for web and mobile
+72735c174e	take	perf(shared): keep plain exclamations on the fast thread search path (#57703)
+9faab3bc25	take	perf(web): skip parsing the whole plan when the preview has no fence (#57700)
+2e22094b04	take	fix(web): terminal links open the source of a gdb frame line (#57711)
+7a03e87b78	take	kept fflate archive.set instead of JSZip archive.file
+e438c03ebb	take	bumped USAGE_SCAN_CACHE_VERSION=21 & Grok legacy threshold (<21) in usageScanCache; kept Onicode usage-cache.sqlite (#1135) instead of JSON .changes files
+0a5de01db1	take	preserved Onicode stoppedNoteToldAt + endedSince subagent filtering while adding stoppedPullRequestWatches
+7a547e9b70	take	omitted removed apps/mobile-nitro files; adapted WebhookDedupeDraft onto Onicode webhook schema without maxDeliveryAgeMinutes
+0c47cd2b33	take	fix(web): image preview zoom buttons wrap instead of being cut off in a narrow panel (#57720)
+31e5588e9c	skip	PR #1188 strict version sync policy (no older-server wire compat shims) + legacy Grok provider removed in Wave 1 #11 + mobile-nitro removed
+0658c69524	take	perf(web): indent selected flat bullet lists in one pass (#57698)
+919e079822	take	fix(web): screen readers hear the project search result count (#57737)
+3bc521d7ac	take	perf(server): reuse unchanged checkpoint trees before prompt dispatch (#56293)
+5dff50251c	take	preserved Onicode combining-mark guard before curly apostrophe in FILE_PATH_PATTERN
+99a0dcd319	take	fix(forgejo): a null timeline entry no longer breaks the issue read (#57735)
+1e1cb6337f	take	omitted removed apps/mobile-nitro; adapted threadTitleActions.pin into Onicode threadList.ts + classic RN ThreadHeader.tsx
+0c6aea18f0	take	fix(shared): preview PowerShell module and manifest attachments as text (#57745)
+f49c682b42	take	split pending positions into companion PluginKey so Tiptap 3.33 isInputRules state stays intact
+a77fade4a2	take	fix(web): Add hub and Add HTTP source wrap instead of running off a narrow Settings window (#57746)
+4b5201a2a0	take	perf(shared): preserve search offsets without rebuilding every character (#57748)
+ab00d615a6	take	fix(web): screen readers hear why the action editor would not save (#57736)
+2bd498f420	take	perf(shared): slice uninterrupted CSV field text in one pass (#57751)
+378b332367	take	kept Onicode PullRequestPage.next + LOOK_PAGES cap while propagating incomplete flag on partial PR listings
+4bb925fa36	take	fix(web): app keybindings on Mod+Shift+S win over composer strikethrough (#57763)
+8d0b009648	take	fix(web): Add custom model wraps instead of being cut off in longer languages (#57747)
+51b4f1caec	take	perf(shared): skip Unicode normalization for ASCII search text (#57767)
+fe37e54b8d	take	kept Onicode's workspaceUsesColumns(tab): single source of truth already enables columns for issues; added upstream regression tests
+52d2a4b6be	take	perf(client-runtime): parse each valid settlement date once (#57769)
+c7a6f43eae	take	fix(web): sent videos keep their thumbnail while uploading (#57782)
+afbc5554d2	take	perf(web): avoid Unicode folding for ASCII search labels (#57758)
+f6531e4484	take	deleted MusicPlayback.ts and minimapAudioSync.ts, removed 3 i18n keys across 11 locales, kept ~/icons, rendererRecoveryFiber, useViewportValue, @particle/dbus-next, and Sidebar scenery docs
+5e16dda26e	take	fix(web): screen readers hear when a provider setting is rejected (#57768)
+3eb080f2a8	take	omitted removed apps/mobile-nitro; adapted retryAttempt onto Onicode Relay-free diagnosis and tests
+61ca4789cd	take	fix(web): screen readers hear why a custom model edit was not saved (#57778)
+1923285339	take	omitted removed resolveFleetTargetVersion import (single-channel update) while importing per-machine provider update helpers
+1f89f403b3	take	kept Onicode ReDoS-safe detectComposerPathTrigger and extended ComposerSlashCommand union
+8a86e5112c	take	perf(client-runtime): reuse the last search query across thread title matches (#57757)
+2829894149	take	deduped existing Turkish dotted-I test in pdfLayout.test.ts
+8163aa7140	take	fix(web): live dictation no longer drops while the microphone prompt is open (#57786)
+072d508a53	take	perf(web): skip empty tool rows when finding a live answer (#57797)
+da1e85f07d	take	perf(shared): seek the first fuzzy query character with indexOf (#57761)
+3298fd3747	take	fix(web): html renders that resize in a loop no longer shake the chat (#57793) (omitted removed: apps/web/src/components/guest/GuestHtmlRender.tsx)
+e8bdbf58d5	take	perf(server): index fetched packs in partial clones Git cannot repack (#56889)
+3e498899cd	skip	kept Onicode compact icon-only SidebarUpdateCapsule + auto-opening ThreadHoverCard popover (Later is always visible regardless of sidebar width)
+22c5c8c513	take	omitted absent settingsClient/reloadSecrets in ws.ts; preserved oni-checkpoint-* and onicode/vcs/CheckpointPreparation branding
+823de0ef4e	take	fix(web): Add keybinding wraps instead of being cut off in longer languages (#57789)
+c274668a75	take	fix(provider-muse): keep requested URLs in multi-page fetch activity (#57516)
+3b8c5a7b41	take	inlined canonical stableStringify in attachment/handlers.ts (Relay relaySigning removed); kept oni_* tool names and CommandId value import
+18f61bd754	take	fix(web): the MCP server dialog fits a narrow window in longer languages (#57810)
+953c102026	take	fix(shared): remotes on a non-ASCII host key to one repository however they are spelled (#57838)
+b16845387f	take	merged RUN_CODE_TOOL_NAME + RunId import in orchestrationV2PendingBackgroundWork.ts
+54e2ae0ccd	take	omitted removed client-runtime work-log/threadFeed.ts; preserved Relay-free /api/hooks/ 43-char/UUID webhookUrlToken redaction with JSON-escaped and percent-encoded support; applied 11-locale web/mobile i18n deltas
+54368285ff	take	omitted removed client-runtime work-log/threadFeed.ts; merged graphemeFloor + fileChangeOperation/workEntryFileAction imports; applied 11-locale web/mobile i18n deltas
+bb93db04cc	take	preserved Cold Payloads (#1135) in ProjectionStore, EXHAUSTED_USED_PERCENT=99.5 (#1012/#1185) in usageLimits & DelegateLaunches, binding.owner==='onicode', ClaudeAdapter gatewayCooldown/five_hour_line_reached/limitKind, and ProviderTurnStartService holdSessionForTurnStart without telemetry
+b2c44cf425	take	kept Onicode's Intl.Segmenter + graphemeFloor String.ts and adopted upstream's 7-line NON_ASCII fast path in truncate
+e603cf43a5	take	fix(web): screen readers hear why Add provider would not continue (#57809)
+842d323572	take	applied review-index cache preserving .oni-refresh- and onicode-review-indexes-; applied 2 test assertions cleanly without 3-way conflict noise
+036b42fc93	take	kept Onicode's version-independent for-each-ref (refs/heads+remotes+tags+replace with symref/upstream), adopted upstream's stderr warning filter + per-gitCommonDir exit-128 invalidation + readStatusRefreshRefs cleanup
+c3a7395a48	take	adopted upstream single-pass ASCII foldSearchField with charMask/wordStartMask/bigramMask + preserved Onicode ReDoS-safe LINK/parseLinkedItemQuery and onicode/ branch prefix
+5f0c1a74be	take	preserved fff 0.12 glob semantics (matchBasename, segment-scoped */?, globstar) inside zero-alloc slab NFA; kept withWorkspaceRemovalReservation + findProjectInsideWorkspaceTargets in storageCleanup.ts; replaced conflict marker regex with O(n) ReDoS-safe parser in GitVcsDriverCore.ts
+3043c08313	take	omitted 3 removed apps/mobile-nitro files; ported classic RN useVisibleThreadShells mention gating
+d090ef318b	take	omitted removed client-runtime work-log/threadFeed.ts; preserved Onicode command_execution/dynamic_tool streaming suppression in threadDetail.ts, removed guest field in threadInbox.ts, and merged quietEnvironmentThreadsAtom + O(1) array-replacement fast paths in threadShell.ts
+838689bddb	take	--note Adapted web perf selectors: kept issuePreviewsEnabled, useComposerThreadDraftMeta/Prompt, waitForThreadShell/waitingOpen, PR#1188 capability-free serverBrowser/commandOutputStreaming checks
+26de3a00fe	take	fix(opencode): single-file OpenCode 2 patches report their edit operation (#57877)
+adc1c95697	take	perf(shared): replay only rows with standalone carriage returns (#57839)
+bd709b3f55	take	fix(server): local MCP sign-in links opened on another computer say where to open them (#57756)
+316d2966ea	skip	apps/mobile-nitro removed; classic RN use-thread-composer-state.ts already snapshots edit.runId/messageId before upload
+751f9ef2b4	take	fix(web): tool-call diffs rebuilt from file contents show created and deleted files as such (#57850)
+df6c25e53b	take	perf(client-runtime): avoid allocating identity offsets for top-level command text (#57799)
+333d190293	take	fix(web): the shortcut recorder accepts the Insert key (#57818)
+68838732fc	take	fix(web): SnapShot shows portal shortcuts that use punctuation or Print (#57821)
+625762495e	take	perf(web): skip Unicode line joining for plain ASCII PDF pages (#57835)
+9fa1ccae8a	take	fix(web): Ctrl+Shift+F opens terminal find on non-Latin keyboard layouts (#57861)
+4646807d33	take	fix(codex): files Codex creates or deletes show as added or deleted in their diff (#57812)
+ab6027340c	take	fix(shared): command output keeps the lines below an inserted line (#57828)
+52c7ceeb36	take	fix(web): terminal links open the script in a psql error line (#57844)
+2496ede300	take	fix(server): pull request watch sweeps read the project list once (#57754)
+0148ab9733	take	fix(web): screen readers hear which icon a project action uses (#57864); kept Onicode focus-visible outline styling

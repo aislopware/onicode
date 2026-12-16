@@ -263,6 +263,7 @@ export type ProjectionRecoveryKind =
 export type ProjectionLimitRecoveryCandidate = Pick<
   OrchestrationV2ThreadShell,
   | "id"
+  | "providerInstanceId"
   | "status"
   | "lastErrorClass"
   | "latestRunId"
@@ -296,6 +297,8 @@ export interface ProjectionFailoverCandidate {
   readonly limitRecovery: OrchestrationV2ThreadShell["limitRecovery"];
   readonly snoozedUntil: DateTime.Utc | null;
 }
+
+type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
 
 export type ProjectionThreadPullRequests = Pick<
   OrchestrationV2AppThread,
@@ -949,10 +952,11 @@ export interface ProjectionStoreV2Shape {
   readonly getLimitRecoveryCandidates: (options: {
     readonly threadId?: ThreadId;
     readonly includePendingResumes?: boolean;
+    readonly activeLimitsOnly?: boolean;
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
     readonly snooze: boolean;
-  }) => Effect.Effect<ReadonlyArray<ProjectionLimitRecoveryCandidate>, ProjectionStoreV2Error>;
+  }) => Effect.Effect<ReadonlyArray<LimitRecoveryRow>, ProjectionStoreV2Error>;
   /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
@@ -7112,10 +7116,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               readonly updated_at: string;
               readonly run_id: string;
               readonly completed_at: string | null;
+              readonly run_model: string;
               readonly failure_payload_json: string;
               readonly last_error: string | null;
             }>`
           SELECT t.thread_id, t.payload_json, t.updated_at, r.run_id, r.completed_at,
+            ${payloadField("r.payload_json", "$.modelSelection.model")} AS run_model,
             item.payload_json AS failure_payload_json,
             (
               SELECT ${payloadField("session.payload_json", "$.lastError")}
@@ -7165,11 +7171,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
                   ELSE 0 END
             )
+            AND ${payloadField("item.payload_json", "$.failure.class")} = 'usage_limit'
+            AND ${
+              options.activeLimitsOnly
+                ? sql`(julianday(${payloadField("item.payload_json", "$.failure.resetAt")}) > julianday(${DateTime.formatIso(options.now)})
+                  OR (${payloadField("item.payload_json", "$.failure.resetAt")} IS NULL
+                      AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
+                : sql`${payloadField("item.payload_json", "$.failure.resetAt")} IS NOT NULL
+            AND julianday(${payloadField("item.payload_json", "$.failure.resetAt")}) > julianday(COALESCE(r.completed_at, t.updated_at)) - (15.0 / 1440.0)
             AND t.archived_at IS NULL
             AND ${payloadField("t.payload_json", "$.settledOverride")} IS NOT 'settled'
-            AND ${payloadField("item.payload_json", "$.failure.class")} = 'usage_limit'
-            AND ${payloadField("item.payload_json", "$.failure.resetAt")} IS NOT NULL
-            AND julianday(${payloadField("item.payload_json", "$.failure.resetAt")}) > julianday(COALESCE(r.completed_at, t.updated_at)) - (15.0 / 1440.0)
             AND (
               (
                 ${payloadField("t.payload_json", "$.limitRecovery.runId")} IS r.run_id
@@ -7213,7 +7224,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
               WHERE request.thread_id = t.thread_id AND request.status = 'pending'
-            )
+            )`
+            }
           ORDER BY t.thread_id
         `;
             const hydratedFailurePayloads = yield* hydrateColdPayloadsPerRow(
@@ -7224,7 +7236,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             return { rows, hydratedFailurePayloads };
           }),
         );
-        const candidates: Array<ProjectionLimitRecoveryCandidate> = [];
+        const candidates: Array<LimitRecoveryRow> = [];
         for (let i = 0; i < rows.length; i++) {
           const row = rows[i]!;
           const decoded = yield* decodeListedThreadRow(row);
@@ -7251,10 +7263,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (summary.lastErrorClass !== "usage_limit") continue;
           candidates.push({
             id: thread.id,
+            providerInstanceId: thread.providerInstanceId,
             status: "failed",
             lastErrorClass: summary.lastErrorClass,
             usageLimitResetAt: summary.usageLimitResetAt,
             latestRunId: RunId.make(row.run_id),
+            latestRunModel: row.run_model,
             latestRunCompletedAt:
               row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
             updatedAt: thread.updatedAt,

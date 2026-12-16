@@ -4476,3 +4476,59 @@ it("groups completed command notifications during active attempts and splits the
     ),
   ).toEqual(["Run checks", "Previous answer", "activity-group", "thinking:"]);
 });
+
+it("shows command descriptions and file create/edit labels in classic mobile thread activity", () => {
+  const commandFeed = buildThreadFeed([
+    projected(
+      {
+        ...base("cmd-desc", "2026-06-20T00:00:02.000Z", 1),
+        type: "command_execution",
+        description: "Run unit tests",
+        input: "pnpm test",
+        output: "",
+        exitCode: 0,
+      },
+      1,
+    ),
+  ]);
+  const commandEntry = commandFeed[0];
+  expect(commandEntry?.type).toBe("activity-group");
+  if (commandEntry?.type === "activity-group") {
+    expect(workEntryRowLabel(commandEntry.activities[0]!.workEntry)).toBe("Run unit tests");
+  }
+
+  const createFeed = buildThreadFeed([
+    projected(
+      {
+        ...base("file-create", "2026-06-20T00:00:04.000Z", 2),
+        type: "file_change",
+        fileName: "/repo/src/newFile.ts",
+        operation: "create",
+        changes: [{ operation: "add", path: "/repo/src/newFile.ts" }],
+      },
+      2,
+    ),
+  ]);
+  const createEntry = createFeed[0];
+  expect(createEntry?.type).toBe("activity-group");
+  if (createEntry?.type === "activity-group") {
+    expect(workEntryRowLabel(createEntry.activities[0]!.workEntry, false, undefined, "/repo")).toBe(
+      "Created repo/src/newFile.ts",
+    );
+  }
+  const presentedCreate = deriveThreadFeedPresentation(
+    createFeed,
+    null,
+    new Set(createEntry?.type === "activity-group" && createEntry.runId ? [createEntry.runId] : []),
+    new Set(),
+    null,
+    false,
+    undefined,
+    { toolCallVisibility: "showAll", revealedMessageId: null, workspaceRoot: "/repo" },
+  );
+  const standInGroup = presentedCreate.find((entry) => entry.type === "activity-group");
+  expect(standInGroup?.type).toBe("activity-group");
+  if (standInGroup?.type === "activity-group") {
+    expect(standInGroup.activities[0]?.groupStandIn?.label).toBeUndefined();
+  }
+});
