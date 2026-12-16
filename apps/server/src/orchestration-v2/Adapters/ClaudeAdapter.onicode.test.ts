@@ -7779,6 +7779,65 @@ describe("ClaudeAdapter background wake turns", () => {
   );
 
   it.effect(
+    "preserves usage_limit api_retry resetAt and quota limitKind on normal 429 result settlement",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-429-result-after-usage-limit-retry"),
+            text: "Summarize the repo.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "api_retry",
+            attempt: 1,
+            max_retries: 5,
+            retry_delay_ms: 5_000,
+            error_status: 429,
+            error: "rate_limit",
+            usage_limit: {
+              rate_limit_type: "five_hour",
+              resets_at: 1_800_000_000,
+            },
+            uuid: "00000000-0000-4000-8000-00000000c423",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "result",
+            subtype: "success",
+            is_error: true,
+            api_error_status: 429,
+            result: "API Error: 429 rate_limit_error",
+            num_turns: 1,
+            duration_ms: 100,
+            duration_api_ms: 100,
+            total_cost_usd: 0,
+            usage: { input_tokens: 0, output_tokens: 0 },
+            uuid: "00000000-0000-4000-8000-00000000c424",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, "usage_limit");
+        assert.equal(terminal.failure.limitKind, "quota");
+        assert.equal(terminal.failure.resetAt, "2027-01-15T08:00:00.000Z");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
     "does not emit provider_unresponsive when an overloaded (529) api_retry outlasts the budget",
     () =>
       Effect.gen(function* () {
