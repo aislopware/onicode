@@ -10054,3 +10054,4 @@ a3c54203db	take	fix(shared): preview TeX, BibTeX, reStructuredText, AsciiDoc and
 9bb136d4dc	take	fix(web): Enter on an empty composer while sending shows no toast (#56952)
 5bd924c8f0	take	add backtab test only; combining-mark test arrives from Waves 126-130
 750f5c3dac	take	keep both terminalLabelsFamily and attachedTerminalSessionAtom test suites
+61b81cd22f	take	Onicode's IMPLIED_END/openSibling already handles unclosed table rows before a section; keep the regression test
