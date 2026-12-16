@@ -10521,3 +10521,4 @@ da1e85f07d	take	perf(shared): seek the first fuzzy query character with indexOf 
 e8bdbf58d5	take	perf(server): index fetched packs in partial clones Git cannot repack (#56889)
 3e498899cd	skip	kept Onicode compact icon-only SidebarUpdateCapsule + auto-opening ThreadHoverCard popover (Later is always visible regardless of sidebar width)
 22c5c8c513	take	omitted absent settingsClient/reloadSecrets in ws.ts; preserved oni-checkpoint-* and onicode/vcs/CheckpointPreparation branding
+823de0ef4e	take	fix(web): Add keybinding wraps instead of being cut off in longer languages (#57789)
