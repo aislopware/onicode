@@ -2064,7 +2064,12 @@ function codexThreadRuntimeParams(input: {
           args: [...server.args],
           env: {
             ...server.env,
-            ...(input.threadId === null ? {} : { [PortScanner.AGENT_THREAD_ENV]: input.threadId }),
+            ...(input.threadId === null
+              ? {}
+              : {
+                  [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+                  [PortScanner.AGENT_MCP_SERVER_ENV]: "1",
+                }),
           },
           // Turning a stdio server on is the consent; a prompt per call would make it unusable.
           default_tools_approval_mode: "approve",
@@ -2098,9 +2103,10 @@ function codexThreadRuntimeParams(input: {
                   (name) =>
                     !nativeOff.has(name) && !Object.hasOwn(mcpServerConfig, `mcp_servers.${name}`),
                 )
-                .map((name) => [
-                  `mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`,
-                  input.threadId,
+                .flatMap((name) => [
+                  [`mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`, input.threadId],
+                  // Codex gives each one a process group of its own; this tells its ports apart.
+                  [`mcp_servers.${name}.env.${PortScanner.AGENT_MCP_SERVER_ENV}`, "1"],
                 ]),
             ),
           }),
