@@ -10365,3 +10365,4 @@ a3529ec2ca	take	perf(client): avoid reparsing winning timestamp in latestProvide
 92c8e501e1	take	adapted for PR #1188 strict version sync + useSeenOnce
 1df1558476	take	preserved Onicode handoffBudget side-effect/compaction priorities
 97b98d5dfc	take	preserved combining mark guard in FILE_PATH_PATTERN
+376fe9bdeb	skip	removed mobile-nitro; classic RN apps/mobile/src/state/queries.ts already has olderSettledBeforeAtom + 2-char search
