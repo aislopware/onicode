@@ -2,6 +2,7 @@ import { THREAD_SEARCH_QUERY_MAX_LENGTH } from "@onicode/contracts";
 
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+const NON_ASCII = /[^\x00-\x7f]/;
 // Thai/Lao AM vowels (U+0E33, U+0EB3) are Lo letters with SpacingMark grapheme-break class.
 const EXTENDER = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u0e33\u0eb3]/u;
 const PREPEND =
@@ -223,6 +224,13 @@ export function graphemeCeil(text: string, index: number): number {
 /** `text` trimmed to at most `maxLength` code points plus "...", never inside a character. */
 export function truncate(text: string, maxLength = 50): string {
   const trimmed = text.trim();
+  if (
+    Number.isInteger(maxLength) &&
+    maxLength >= 0 &&
+    !NON_ASCII.test(trimmed.slice(0, maxLength + 1))
+  ) {
+    return trimmed.length <= maxLength ? trimmed : trimmed.slice(0, maxLength).trimEnd() + "...";
+  }
   let end = 0;
   for (let kept = 0; kept < maxLength && end < trimmed.length; kept++) {
     end = codePointEnd(trimmed, end);

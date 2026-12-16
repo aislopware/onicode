@@ -10530,3 +10530,4 @@ b16845387f	take	merged RUN_CODE_TOOL_NAME + RunId import in orchestrationV2Pendi
 54e2ae0ccd	take	omitted removed client-runtime work-log/threadFeed.ts; preserved Relay-free /api/hooks/ 43-char/UUID webhookUrlToken redaction with JSON-escaped and percent-encoded support; applied 11-locale web/mobile i18n deltas
 54368285ff	take	omitted removed client-runtime work-log/threadFeed.ts; merged graphemeFloor + fileChangeOperation/workEntryFileAction imports; applied 11-locale web/mobile i18n deltas
 bb93db04cc	take	preserved Cold Payloads (#1135) in ProjectionStore, EXHAUSTED_USED_PERCENT=99.5 (#1012/#1185) in usageLimits & DelegateLaunches, binding.owner==='onicode', ClaudeAdapter gatewayCooldown/five_hour_line_reached/limitKind, and ProviderTurnStartService holdSessionForTurnStart without telemetry
+b2c44cf425	take	kept Onicode's Intl.Segmenter + graphemeFloor String.ts and adopted upstream's 7-line NON_ASCII fast path in truncate
