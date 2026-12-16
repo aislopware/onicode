@@ -589,7 +589,12 @@ function createPromptHistoryReader(input: {
           ? {
               cursor,
               load: async () => {
-                await runAtomCommand(
+                const stateAtom = environmentThreadDetails.stateAtom(threadRef);
+                const rowsAtom = environmentThreadDetails.quietVisibleTurnItemsAtom(threadRef);
+                const historyAtom = environmentThreadDetails.historyAtom(threadRef);
+                const beforeRows = appAtomRegistry.get(rowsAtom);
+                const beforeHistory = appAtomRegistry.get(historyAtom);
+                const result = await runAtomCommand(
                   appAtomRegistry,
                   threadEnvironment.loadEarlierHistory,
                   {
@@ -601,6 +606,36 @@ function createPromptHistoryReader(input: {
                   },
                   { reportFailure: false },
                 );
+                if (result._tag !== "Success" || result.value._tag !== "loaded") return;
+                const hasUpdated = () => {
+                  if (appAtomRegistry.get(rowsAtom) !== beforeRows) return true;
+                  const nextHistory = appAtomRegistry.get(historyAtom);
+                  return (
+                    !nextHistory.loading &&
+                    (nextHistory.historyCursor !== beforeHistory.historyCursor ||
+                      nextHistory.hasMoreHistory !== beforeHistory.hasMoreHistory ||
+                      nextHistory.gaps !== beforeHistory.gaps)
+                  );
+                };
+                if (hasUpdated()) return;
+                // Wait for the state atom stream to commit the loaded page before callers re-read.
+                await new Promise<void>((resolve) => {
+                  const timer = setTimeout(() => {
+                    unsubscribe();
+                    resolve();
+                  }, 250);
+                  const unsubscribe = appAtomRegistry.subscribe(stateAtom, () => {
+                    if (!hasUpdated()) return;
+                    clearTimeout(timer);
+                    unsubscribe();
+                    resolve();
+                  });
+                  if (hasUpdated()) {
+                    clearTimeout(timer);
+                    unsubscribe();
+                    resolve();
+                  }
+                });
               },
             }
           : null,

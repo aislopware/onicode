@@ -1991,8 +1991,12 @@ export function createEnvironmentThreadStateAtoms<R, E>(
               : latestEvery(
                   changes,
                   options.notifyInterval,
-                  // A catch-up lands as one change into "live"; only changes of a live thread wait.
-                  (state, previous) => state.status === "live" && previous?.status === "live",
+                  // A catch-up lands as one change into "live", and a completed earlier-history
+                  // load must reach readers at once instead of waiting behind the burst timer.
+                  (state, previous) =>
+                    state.status === "live" &&
+                    previous?.status === "live" &&
+                    (state.history === previous.history || state.history.loading),
                 );
           return resume.snapshot === undefined
             ? live
