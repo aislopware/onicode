@@ -28117,5 +28117,8 @@
   ],
   "fff45771ca161794": "umiejętność skill skills.sh agent instrukcje SKILL.md włącz wyłącz przełącznik projekt claude codex",
   "fff4e0dabbb7668d": "Nowy wątek w grupie",
-  "fffe0c4762768026": "Zresetuj wszystkie"
+  "fffe0c4762768026": "Zresetuj wszystkie",
+  "5ef0f0c490befdec": ["Odrzucono · ", ["label"]],
+  "dd7a0e610bf902ea": ["Zatrzymano · ", ["label"]],
+  "9853fc48123a72bc": ["Niepowodzenie · ", ["label"]]
 }

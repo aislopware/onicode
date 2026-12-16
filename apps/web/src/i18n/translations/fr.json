@@ -26337,5 +26337,8 @@
   ],
   "fff45771ca161794": "skill skills.sh agent instructions SKILL.md activer désactiver bouton projet claude codex",
   "fff4e0dabbb7668d": "Nouveau fil dans le groupe",
-  "fffe0c4762768026": "Tout réinitialiser"
+  "fffe0c4762768026": "Tout réinitialiser",
+  "5ef0f0c490befdec": ["Refusé · ", ["label"]],
+  "dd7a0e610bf902ea": ["Arrêté · ", ["label"]],
+  "9853fc48123a72bc": ["Échec · ", ["label"]]
 }

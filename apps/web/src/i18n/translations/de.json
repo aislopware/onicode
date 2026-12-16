@@ -26240,5 +26240,8 @@
   ],
   "fff45771ca161794": "Skill skills.sh Agent Anweisungen SKILL.md aktivieren deaktivieren Schalter Projekt claude codex",
   "fff4e0dabbb7668d": "Neuer Thread in Gruppe",
-  "fffe0c4762768026": "Alle zurücksetzen"
+  "fffe0c4762768026": "Alle zurücksetzen",
+  "5ef0f0c490befdec": ["Abgelehnt · ", ["label"]],
+  "dd7a0e610bf902ea": ["Gestoppt · ", ["label"]],
+  "9853fc48123a72bc": ["Fehlgeschlagen · ", ["label"]]
 }

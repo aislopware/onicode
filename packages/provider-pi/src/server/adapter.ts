@@ -3,6 +3,7 @@ import * as HostProcess from "@onicode/shared/HostProcess";
 import * as NodeUtil from "node:util";
 import { trackAgentProcess, AgentScope } from "@onicode/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@onicode/shared/model";
+import { commandDescription } from "@onicode/shared/toolActivity";
 import { readToolOutputImage } from "@onicode/shared/toolOutput";
 import { viewedImagePreviewPath } from "@onicode/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
@@ -1549,6 +1550,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               title: toolName,
               type: "command_execution",
               input: recordString(args, "command") ?? "",
+              ...commandDescription(args),
               ...(outputText.length > 0 ? { output: outputText } : {}),
               ...(exitCode === undefined ? {} : { exitCode }),
             },

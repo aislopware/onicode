@@ -26054,5 +26054,8 @@
   ],
   "fff45771ca161794": "skill skills.sh agent instruktioner SKILL.md aktivera inaktivera brytare projekt claude codex",
   "fff4e0dabbb7668d": "Ny tråd i gruppen",
-  "fffe0c4762768026": "Återställ alla"
+  "fffe0c4762768026": "Återställ alla",
+  "5ef0f0c490befdec": ["Nekad · ", ["label"]],
+  "dd7a0e610bf902ea": ["Stoppad · ", ["label"]],
+  "9853fc48123a72bc": ["Misslyckades · ", ["label"]]
 }

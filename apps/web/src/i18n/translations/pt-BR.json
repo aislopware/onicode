@@ -26217,5 +26217,8 @@
   ],
   "fff45771ca161794": "skill skills.sh agente instruções SKILL.md ativar desativar chave projeto claude codex",
   "fff4e0dabbb7668d": "Nova thread no grupo",
-  "fffe0c4762768026": "Redefinir tudo"
+  "fffe0c4762768026": "Redefinir tudo",
+  "5ef0f0c490befdec": ["Recusado · ", ["label"]],
+  "dd7a0e610bf902ea": ["Interrompido · ", ["label"]],
+  "9853fc48123a72bc": ["Falha · ", ["label"]]
 }

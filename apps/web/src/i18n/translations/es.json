@@ -26233,5 +26233,8 @@
   ],
   "fff45771ca161794": "skill skills.sh agente instrucciones SKILL.md activar desactivar interruptor proyecto claude codex",
   "fff4e0dabbb7668d": "Nuevo hilo en el grupo",
-  "fffe0c4762768026": "Restablecer todo"
+  "fffe0c4762768026": "Restablecer todo",
+  "5ef0f0c490befdec": ["Rechazado · ", ["label"]],
+  "dd7a0e610bf902ea": ["Detenido · ", ["label"]],
+  "9853fc48123a72bc": ["Error · ", ["label"]]
 }

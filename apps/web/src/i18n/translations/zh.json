@@ -24527,5 +24527,8 @@
   ],
   "fff45771ca161794": "技能 skill skills.sh 智能体 指令 SKILL.md 启用 停用 开关 项目 claude codex",
   "fff4e0dabbb7668d": "在分组中新建会话",
-  "fffe0c4762768026": "全部重置"
+  "fffe0c4762768026": "全部重置",
+  "5ef0f0c490befdec": ["已拒绝 · ", ["label"]],
+  "dd7a0e610bf902ea": ["已停止 · ", ["label"]],
+  "9853fc48123a72bc": ["失败 · ", ["label"]]
 }

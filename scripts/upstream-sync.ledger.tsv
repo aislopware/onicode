@@ -10527,3 +10527,4 @@ c274668a75	take	fix(provider-muse): keep requested URLs in multi-page fetch acti
 18f61bd754	take	fix(web): the MCP server dialog fits a narrow window in longer languages (#57810)
 953c102026	take	fix(shared): remotes on a non-ASCII host key to one repository however they are spelled (#57838)
 b16845387f	take	merged RUN_CODE_TOOL_NAME + RunId import in orchestrationV2PendingBackgroundWork.ts
+54e2ae0ccd	take	omitted removed client-runtime work-log/threadFeed.ts; preserved Relay-free /api/hooks/ 43-char/UUID webhookUrlToken redaction with JSON-escaped and percent-encoded support; applied 11-locale web/mobile i18n deltas

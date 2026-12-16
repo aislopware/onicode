@@ -3,7 +3,11 @@ import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
 import { parseGrepOutput } from "@onicode/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@onicode/shared/htmlRender";
 import { resolveOniMcpToolId } from "@onicode/shared/oniMcpToolPresentation";
-import { formatReadToolLabel, formatSearchToolLabel } from "@onicode/shared/toolActivity";
+import {
+  commandDescription,
+  formatReadToolLabel,
+  formatSearchToolLabel,
+} from "@onicode/shared/toolActivity";
 import {
   MAX_TOOL_OUTPUT_IMAGES,
   readToolOutputImage,
@@ -327,6 +331,7 @@ export function openCodeToolTurnItem(
         ...base,
         type: "command_execution",
         input: recordString(input, "command", "cmd") ?? stableJson(input),
+        ...commandDescription(input),
         ...(output === undefined ? {} : { output }),
         ...(exitCode === undefined ? {} : { exitCode }),
       };

@@ -24891,5 +24891,8 @@
   ],
   "fff45771ca161794": "스킬 skills.sh 에이전트 지침 SKILL.md 켜기 끄기 스위치 프로젝트 claude codex",
   "fff4e0dabbb7668d": "그룹에 새 스레드",
-  "fffe0c4762768026": "모두 재설정"
+  "fffe0c4762768026": "모두 재설정",
+  "5ef0f0c490befdec": ["거부됨 · ", ["label"]],
+  "dd7a0e610bf902ea": ["중지됨 · ", ["label"]],
+  "9853fc48123a72bc": ["실패 · ", ["label"]]
 }
