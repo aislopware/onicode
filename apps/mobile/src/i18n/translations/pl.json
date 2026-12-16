@@ -8608,6 +8608,7 @@
   "643ce90b70e3e880": "Worktree'y",
   "65be55ab7a5695a0": "Labs",
   "c77fb2068a5a56ec": "Dostawcy",
+  "6d0a71d103db9a55": "Pula kont",
   "0e41d5b23fff4d46": "Instrukcje",
   "bc8eac5a8919c85d": "Konserwacja",
   "09c824c2dfe2fb8c": "Powiadomienia",
@@ -13942,6 +13943,7 @@
     ["environment"],
     ", ale nie może zmieniać ich ustawień."
   ],
+  "66b5a20ff87bbfd0": "Pule kont",
   "f9a768e751e25eae": [
     [
       "count",
@@ -14025,6 +14027,52 @@
     },
     " na stronie logowania."
   ],
+  "bbeaee0fc7ddfbb5": "Nie udało się zaktualizować puli kont",
+  "9631cf8665d3b9e7": ["Zużyć ", ["account"], " do 100%?"],
+  "33f7f62ca84f9c2d": "Tryb „Zużyj najpierw” całkowicie wykorzystuje to konto przed przełączeniem na inne. Upewnij się, że płatne przekroczenia lub rozliczanie za użycie są wyłączone na tym koncie Google.",
+  "27bf7466ecf859f0": "Ustaw jako Zużyj najpierw",
+  "7a5f67f0a5d21dab": "Wymagane logowanie",
+  "d0a4b10dfa1114a5": "Sprawdzanie resetu…",
+  "ba0ff579fea4b1bf": "Reset gotowy · weryfikacja w następnej turze",
+  "a450e05248d87b47": ["Tymczasowo wstrzymano · ", ["time"]],
+  "0d2a7b7ec315fd17": "Tymczasowo wstrzymano",
+  "f8c14cac0b5ba82d": ["Wyczerpano · reset za ", ["time"]],
+  "c4ca5ba3bd6676de": "Wyczerpano",
+  "10ae9b820765fc24": "Zużyj najpierw",
+  "61918b75e76d6335": "Zrównoważony",
+  "e11b37e6bd5d58b4": "Rezerwa",
+  "dc096214c9acd5c7": "Ustawienia konta",
+  "11a4dfda8a1228f3": "Usuń z puli",
+  "2cae5c1ac63aa101": ["5 godz. ", ["percent"], "%"],
+  "6a76aa87db5b8ad9": ["7 dni ", ["percent"], "%"],
+  "62bdf2efa3c6ccd4": ["Zaloguj się do ", ["account"]],
+  "9753bd69ae2878aa": ["Priorytet dla ", ["account"], ": ", ["tier"]],
+  "da9c9b5ffd08926d": [
+    ["label"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " konto"],
+        "other": [["count"], " konta"]
+      }
+    ]
+  ],
+  "3d1597a41bae2638": "Całkowicie wykorzystuje konta „Zużyj najpierw”, a następnie równoważy pozostałe konta.",
+  "2bf4f0c0dc7e2db4": "Automatycznie równoważy nowe wątki, subagentów i przełączenia awaryjne między sprawnymi kontami.",
+  "997bf3bcd22f6e86": "Add account to pool",
+  "bea8da9ebd65efe0": "Polityka",
+  "98a72bda5f8d979d": "Automatic routing",
+  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
+  "64327ac090326f74": "Automatyczne przełączanie po wyczerpaniu limitu",
+  "d694f241873cd2f2": "Automatycznie kontynuuje wątki Auto na kolejnym koncie po wyczerpaniu limitu.",
+  "10b2164945954689": ["Automatyczny powrót do „Zużyj najpierw”: ", ["mode"]],
+  "d7e65cbe49fc435f": "Zezwalaj na przełączanie między regionami",
+  "3dc0792a597f29cf": "Zezwala na przełączenie do innych regionów wyjściowych po wyczerpaniu wszystkich kont w bieżącym regionie.",
+  "7a5964d0fd3ac0f8": "Czekaj na cache",
+  "70e2210d46d4b9df": "Tylko nowe wątki",
+  "b8523a306ca4ac34": "Ta pula kont nie jest już dostępna w tym środowisku.",
   "6fa3bc4a1dd7206f": "Nie dołączono",
   "776b57ff6b80a04d": "Szukaj ustawień",
   "b35682794f0edef1": "Połączenia",
@@ -16511,7 +16559,12 @@
   ],
   "de533f3b7a625f7b": "Model niedostępny",
   "a7a253c5faa4cd0d": "Skonfiguruj tego dostawcę na webie lub desktopie albo wybierz inny model.",
+  "79b5e076bcc33e3e": ["Auto · ", ["account"]],
   "5b0fafedfe294202": "Account",
+  "b28e537d482b0d09": ["Automatycznie · ", ["account"]],
+  "e4f818973a36f7cc": "Pozostało 0%",
+  "dc2dba10a4ff852d": ["Pozostało ", ["percent"], "%"],
+  "9efba9a9cd8a2ba4": "Konfiguruj pulę…",
   "e29e9bdea318f13b": "Auto",
   "8f650c2c0ab967fd": "Rozumowanie sterowane przez prompt",
   "0492d000917ad57f": "Twój prompt zawiera w tekście „ultrathink”. Usuń to, aby zmienić tę opcję.",
@@ -16925,6 +16978,11 @@
   "83be7aade7ff6360": "Zalogowano",
   "2f534072153fe558": "Wyłączony",
   "ec21b232e0eacd4a": "Zaloguj się",
+  "8178739fd27303e2": "Wykryto duplikat konta",
+  "54e6357a3699021b": "Dwa konta w tej puli są zalogowane do tej samej subskrypcji. Usuń lub wstrzymaj duplikat, aby uniknąć podwójnego zliczania limitu.",
+  "6aae135c26da2db1": "Add account to pool",
+  "9fe183e230468bae": "Automatyczny powrót do „Zużyj najpierw”",
+  "b9049833f410b65a": "Przenosi wątki Auto z powrotem, gdy konto „Zużyj najpierw” odzyska limit.",
   "fb0dd04bced1d557": "Pokaż mniej",
   "44ac2acedecb3119": "Pokaż pełny skrypt",
   "24eea689f67a94a3": "Workflow uruchomiony",
@@ -17316,6 +17374,9 @@
   "1d27750e85c2b8dc": "Konto",
   "d0fa717d49d42313": "Ukryj adres e-mail konta",
   "9028c87074e02483": "Odkryj adres e-mail konta",
+  "b133f61bb986ae95": "Priorytet puli: Zużyj najpierw",
+  "88aecc2ee7942b9b": "Priorytet puli: Rezerwa",
+  "1ee892e8b1a39994": "Priorytet puli: Wstrzymano",
   "07937f191225f79b": [
     [
       "count",
@@ -17326,8 +17387,17 @@
       }
     ]
   ],
+  "e60a6b12a5c19df7": [["count"], " · Wymagane logowanie"],
+  "320adb83f23032e5": [["count"], " · Zużyj najpierw: ", ["account"]],
+  "98b7684daf3e191a": [["count"], " · Zrównoważony"],
+  "45e2714fe7151536": [["pool"], ", ", ["detail"]],
   "fb2fe827fc0ce688": "Zalogowano",
   "689e6589f69aad05": "Źródło",
+  "f6a8a0a31eb41e8c": "Zużyj najpierw",
+  "d6bdb17c15012c2a": "Rezerwa",
+  "6e1cf7870eb5af9c": "Wstrzymano",
+  "8bd309fc6f7d4f9e": "Wymagane logowanie",
+  "8f889f91be0b7b5d": "Sprawdzanie resetu…",
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -17336,6 +17406,8 @@
     " nie udało się odświeżyć limitów. Wyświetlam ostatnie znane wartości."
   ],
   "726ece0c7139ce8a": "To konto nie zgłasza już limitów w wybranych środowiskach.",
+  "a556928e99f78f84": "Wymagane logowanie, zanim to konto będzie mogło obsługiwać wątki Auto.",
+  "7ee05ea5a25a7f28": "Reset zostanie sprawdzony w następnej turze.",
   "e888395725d21116": [
     {
       "i": 1,

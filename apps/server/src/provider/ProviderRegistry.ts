@@ -9,6 +9,7 @@ import {
   type ServerProviderUpdateState,
 } from "@onicode/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -29,8 +30,10 @@ import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { providerAccountIdentityKey } from "@onicode/shared/providerPools";
 import * as ProviderLatestVersions from "@onicode/provider-core/server/ProviderLatestVersions";
 import * as ModelManifest from "./ModelManifest.ts";
+import * as PoolHealthTracker from "./PoolHealthTracker.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -568,11 +571,41 @@ export const layer = Layer.effect(
       PubSub.shutdown,
     );
     const skillStore = Option.getOrUndefined(yield* Effect.serviceOption(SkillStore.SkillStore));
-    // Onicode's skills join the snapshots on the way out, so a store change never rescans providers.
+    const poolHealthTracker = Option.getOrUndefined(
+      yield* Effect.serviceOption(PoolHealthTracker.PoolHealthTracker),
+    );
+    // Onicode's skills and live pool health join snapshots on the way out without rescanning providers.
     const withSkills = (providers: ReadonlyArray<ServerProvider>) =>
       skillStore === undefined
         ? Effect.succeed(providers)
         : Effect.map(skillStore.list, (stored) => withStoreSkills(providers, stored));
+    const withPoolHealth = (
+      providers: ReadonlyArray<ServerProvider>,
+    ): Effect.Effect<ReadonlyArray<ServerProvider>> =>
+      poolHealthTracker === undefined
+        ? Effect.succeed(providers)
+        : Clock.currentTimeMillis.pipe(
+            Effect.flatMap((nowMs) =>
+              Effect.forEach(providers, (provider) =>
+                poolHealthTracker
+                  .getSummariesForIdentity(providerAccountIdentityKey(provider), nowMs)
+                  .pipe(
+                    Effect.map((summaries) => {
+                      if (summaries.length === 0) {
+                        if (provider.poolHealth === undefined) return provider;
+                        const { poolHealth: _dropped, ...rest } = provider;
+                        return rest;
+                      }
+                      return { ...provider, poolHealth: summaries };
+                    }),
+                  ),
+              ),
+            ),
+          );
+    const withDecorations = (
+      providers: ReadonlyArray<ServerProvider>,
+    ): Effect.Effect<ReadonlyArray<ServerProvider>> =>
+      withSkills(providers).pipe(Effect.flatMap((next) => withPoolHealth(next)));
 
     const bootInstances = yield* instanceRegistry.listInstances;
     const bootSources = bootInstances.map(buildSnapshotSource);
@@ -1876,30 +1909,30 @@ export const layer = Layer.effect(
     });
 
     return {
-      getProviders: Ref.get(providersRef).pipe(Effect.flatMap(withSkills)),
+      getProviders: Ref.get(providersRef).pipe(Effect.flatMap(withDecorations)),
       refresh: (provider?: ProviderDriverKind) =>
         refresh(provider).pipe(
           Effect.catchCause(recoverRefreshFailure),
-          Effect.flatMap(withSkills),
+          Effect.flatMap(withDecorations),
         ),
       refreshInstance: (instanceId: ProviderInstanceId) =>
         refreshInstance(instanceId).pipe(
           Effect.catchCause(recoverRefreshFailure),
-          Effect.flatMap(withSkills),
+          Effect.flatMap(withDecorations),
         ),
       refreshWorkspaceSnapshot: (input) =>
         refreshWorkspaceSnapshot(input).pipe(
           Effect.catchCause(recoverRefreshFailure),
-          Effect.flatMap(withSkills),
+          Effect.flatMap(withDecorations),
         ),
       pruneMissingSkills: (input) =>
         pruneMissingSkills(input).pipe(
           Effect.catchCause(recoverRefreshFailure),
-          Effect.flatMap(withSkills),
+          Effect.flatMap(withDecorations),
         ),
       prepareUpdate,
       refreshAfterUpdate: (provider, selectedInstanceId) =>
-        refreshAfterUpdate(provider, selectedInstanceId).pipe(Effect.flatMap(withSkills)),
+        refreshAfterUpdate(provider, selectedInstanceId).pipe(Effect.flatMap(withDecorations)),
       runtimeModeLimits,
       invalidateModelCaches,
       refreshModelCatalog: refreshModelCatalog().pipe(
@@ -1913,10 +1946,10 @@ export const layer = Layer.effect(
         ),
       getProviderMaintenanceCapabilitiesForInstance,
       setProviderMaintenanceActionState: (input) =>
-        setProviderMaintenanceActionState(input).pipe(Effect.flatMap(withSkills)),
+        setProviderMaintenanceActionState(input).pipe(Effect.flatMap(withDecorations)),
       get streamChanges() {
         const providerChanges = Stream.fromPubSub(changesPubSub);
-        return (
+        const withSkillChanges =
           skillStore === undefined
             ? providerChanges
             : Stream.merge(
@@ -1925,8 +1958,15 @@ export const layer = Layer.effect(
                   Stream.drop(1),
                   Stream.mapEffect(() => Ref.get(providersRef)),
                 ),
-              )
-        ).pipe(Stream.mapEffect(withSkills));
+              );
+        const withHealthChanges =
+          poolHealthTracker === undefined
+            ? withSkillChanges
+            : Stream.merge(
+                withSkillChanges,
+                poolHealthTracker.streamChanges.pipe(Stream.mapEffect(() => Ref.get(providersRef))),
+              );
+        return withHealthChanges.pipe(Stream.mapEffect(withDecorations));
       },
     } satisfies ProviderRegistry["Service"];
   }),

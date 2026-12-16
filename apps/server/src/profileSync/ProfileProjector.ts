@@ -33,6 +33,8 @@ import {
   type ProviderInstanceConfig,
   ProviderInstanceEnvironmentVariableName,
   ProviderInstanceId,
+  ProviderPoolConfig,
+  ProviderPoolId,
   type ScheduledTaskId,
   SERVER_SETTINGS_SYNC,
   ServerSettings,
@@ -166,6 +168,7 @@ const SOURCE_CONTROL_SHARED_HOST_FIELDS: ReadonlySet<string> = new Set([
 
 const isValidPluginId = Schema.is(PluginId);
 const isValidProviderInstanceId = Schema.is(ProviderInstanceId);
+const isValidProviderPoolId = Schema.is(ProviderPoolId);
 const isValidProviderDriverKind = Schema.is(ProviderDriverKind);
 const isValidMcpServerName = Schema.is(McpServerName);
 const isValidUsageLimitSourceId = Schema.is(UsageLimitSourceId);
@@ -181,6 +184,7 @@ const ProviderModelPreferenceEntry = Schema.Struct({
   modelOrder: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 const decodeModelPrefEntryOption = Schema.decodeUnknownOption(ProviderModelPreferenceEntry);
+const decodeProviderPoolConfigOption = Schema.decodeUnknownOption(ProviderPoolConfig);
 const decodeTextGeneratorOption = Schema.decodeUnknownOption(TextGeneratorConfig);
 const decodeUsageLimitSourceOption = Schema.decodeUnknownOption(UsageLimitSourceConfig);
 const decodeSshDeviceHostOption = Schema.decodeUnknownOption(SshDeviceHostConfig);
@@ -404,6 +408,8 @@ export function policyPathsForEntry(ns: string, key: string): ReadonlyArray<stri
     case "provider":
     case "provider-exec":
       return [`providerInstances.${key}`, "providerInstances"];
+    case "provider-pool":
+      return [`providerPools.${key}`, "providerPools"];
     case "mcp":
     case "mcp-switch":
       return [`mcpServers.${key}`, "mcpServers"];
@@ -1379,6 +1385,17 @@ export function splitServerSettingsForSync(
       continue;
     }
 
+    if (key === "providerPools") {
+      for (const [poolId, pool] of Object.entries(settings.providerPools)) {
+        items.push({
+          ns: "provider-pool",
+          key: poolId,
+          payload: pool,
+        });
+      }
+      continue;
+    }
+
     if (key === "defaultTheme" || key === "defaultThemeSetAt") {
       if (key === "defaultTheme" || !shouldInclude("defaultTheme")) {
         items.push({
@@ -1627,6 +1644,7 @@ export function isEntryMachineOverridden(
   if (overrides === undefined || overrides.size === 0) return false;
   if (overrides.has(`${ns}/${key}`)) return true;
   if (ns === "provider-exec" && overrides.has(`provider/${key}`)) return true;
+  if (ns === "provider-pool" && overrides.has("settings/providerPools")) return true;
   if (ns === "model-favorite" && overrides.has("settings/favorites")) return true;
   if (ns === "model-pref" && overrides.has("settings/providerModelPreferences")) return true;
   if (ns === "mcp-switch" && overrides.has(`mcp/${key}`)) return true;
@@ -2757,6 +2775,22 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
     const deletedModelPrefKeys = new Set<string>();
     const pendingModelPrefHashes: Array<PendingAppliedHash> = [];
 
+    // Include ALL `provider-pool/*` entries (live, tombstoned, held, or overridden) plus any
+    // locally overridden or policy-locked pool IDs so a pre-existing on-disk legacy
+    // `settings/providerPools` row never overwrites or removes per-pool authority.
+    const perPoolEntryIds = new Set<string>(
+      input.entries.filter((entry) => entry.ns === "provider-pool").map((entry) => entry.key),
+    );
+    const isLegacyPoolProtected = (poolId: string): boolean =>
+      perPoolEntryIds.has(poolId) ||
+      overrides.has(`provider-pool/${poolId}`) ||
+      (input.managedPolicySummary !== undefined &&
+        isManagedSettingPath(input.managedPolicySummary, `providerPools.${poolId}`));
+    const providerPoolPatch: Record<string, ProviderPoolConfig> = {};
+    const deletedProviderPoolIds = new Set<string>();
+    const pendingProviderPoolHashes: Array<PendingAppliedHash> = [];
+    let providerPoolMutated = false;
+
     const memoryBatch: Array<SyncedMemoryBatchEntry> = [];
     const pendingMemoryHashes: Array<PendingAppliedHash> = [];
     const scheduleReplicas: Array<ScheduleReplica> = [];
@@ -2889,33 +2923,77 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             }
             let validated = decodedField.value;
             let providerPoolsDeferred = false;
-            if (
-              entry.key === "providerPools" &&
-              heldProviderExecIds.size > 0 &&
-              isRecord(validated)
-            ) {
-              const filteredPools: Record<string, unknown> = {};
+            if (entry.key === "providerPools" && isRecord(validated)) {
+              // Per-pool `provider-pool/<poolId>` entries, local per-pool overrides, and
+              // policy-locked pools are authoritative over any pre-existing legacy aggregate row.
+              const legacyOnlyPools: Record<string, unknown> = {};
+              let hasLegacyOnlyChange = false;
+              let hasProtectedPool = perPoolEntryIds.size > 0;
+              const currentPoolMap =
+                workingSettings !== null && isRecord(workingSettings.providerPools)
+                  ? (workingSettings.providerPools as Record<string, unknown>)
+                  : {};
               for (const [poolId, rawPool] of Object.entries(validated)) {
-                if (!isRecord(rawPool) || !Array.isArray(rawPool.members)) {
-                  filteredPools[poolId] = rawPool;
+                if (isLegacyPoolProtected(poolId)) {
+                  hasProtectedPool = true;
                   continue;
                 }
-                const poolDriver = typeof rawPool.driver === "string" ? rawPool.driver : null;
-                const keptMembers = rawPool.members.filter((member) => {
-                  const id =
-                    isRecord(member) && typeof member.instanceId === "string"
-                      ? member.instanceId
-                      : null;
-                  if (id === null || !shouldWithholdPoolMember(id, poolDriver)) {
-                    return true;
-                  }
-                  providerPoolsDeferred = true;
-                  return false;
-                });
-                filteredPools[poolId] = { ...rawPool, members: keptMembers };
+                let effectivePool = rawPool;
+                if (
+                  heldProviderExecIds.size > 0 &&
+                  isRecord(rawPool) &&
+                  Array.isArray(rawPool.members)
+                ) {
+                  const poolDriver = typeof rawPool.driver === "string" ? rawPool.driver : null;
+                  const keptMembers = rawPool.members.filter((member) => {
+                    const id =
+                      isRecord(member) && typeof member.instanceId === "string"
+                        ? member.instanceId
+                        : null;
+                    if (id === null || !shouldWithholdPoolMember(id, poolDriver)) {
+                      return true;
+                    }
+                    providerPoolsDeferred = true;
+                    return false;
+                  });
+                  effectivePool = { ...rawPool, members: keptMembers };
+                }
+                legacyOnlyPools[poolId] = effectivePool;
+                if (
+                  !Object.hasOwn(currentPoolMap, poolId) ||
+                  canonicalizeJson(effectivePool) !== canonicalizeJson(currentPoolMap[poolId])
+                ) {
+                  hasLegacyOnlyChange = true;
+                }
               }
-              if (providerPoolsDeferred) {
-                validated = filteredPools;
+              const legacyRemovedIds = Object.keys(currentPoolMap).filter((existingKey) => {
+                if (isLegacyPoolProtected(existingKey)) {
+                  hasProtectedPool = true;
+                  return false;
+                }
+                return !Object.hasOwn(legacyOnlyPools, existingKey);
+              });
+              if (legacyRemovedIds.length > 0) {
+                hasLegacyOnlyChange = true;
+              }
+              if (hasProtectedPool && !hasLegacyOnlyChange) {
+                if (providerPoolsDeferred) {
+                  yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+                } else {
+                  yield* recordAppliedHash(hashRecord);
+                }
+                continue;
+              }
+              if (hasProtectedPool) {
+                const preservedPerPool: Record<string, unknown> = {};
+                for (const [existingKey, existingVal] of Object.entries(currentPoolMap)) {
+                  if (isLegacyPoolProtected(existingKey)) {
+                    preservedPerPool[existingKey] = existingVal;
+                  }
+                }
+                validated = { ...preservedPerPool, ...legacyOnlyPools };
+              } else {
+                validated = legacyOnlyPools;
               }
             }
             if (
@@ -2939,6 +3017,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
               const previousMap = workingSettings[entry.key] as Record<string, unknown>;
               const patchMap: Record<string, unknown> = { ...validated };
               for (const existingKey of Object.keys(previousMap)) {
+                if (entry.key === "providerPools" && isLegacyPoolProtected(existingKey)) continue;
                 if (!Object.hasOwn(validated, existingKey)) {
                   patchMap[existingKey] = null;
                 }
@@ -3099,6 +3178,70 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
             dirtyProviderIds.add(entry.key);
             pendingProviderHashes.push(hashRecord);
           }
+        }
+        continue;
+      }
+
+      if (entry.ns === "provider-pool") {
+        if (isEntryMachineOverridden(overrides, entry.ns, entry.key)) {
+          skippedOverrideCount += 1;
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+          continue;
+        }
+        if (alreadyApplied && !providerPoolsNeedReevaluation) continue;
+        if (!isValidProviderPoolId(entry.key)) {
+          yield* holdMalformedEntry(entry, "Invalid provider-pool ID.");
+          continue;
+        }
+        if (entry.deleted > 0) {
+          if (
+            workingSettings !== null &&
+            isRecord(workingSettings.providerPools) &&
+            Object.hasOwn(workingSettings.providerPools, entry.key)
+          ) {
+            deletedProviderPoolIds.add(entry.key);
+            providerPoolMutated = true;
+          }
+          pendingProviderPoolHashes.push(hashRecord);
+          continue;
+        }
+        const decodedPool = decodeProviderPoolConfigOption(payload);
+        if (Option.isNone(decodedPool)) {
+          yield* holdMalformedEntry(entry, "Invalid provider-pool payload.");
+          continue;
+        }
+        let filteredPool = decodedPool.value;
+        let poolDeferred = false;
+        if (heldProviderExecIds.size > 0) {
+          const keptMembers = filteredPool.members.filter((member) => {
+            if (!shouldWithholdPoolMember(member.instanceId, filteredPool.driver)) {
+              return true;
+            }
+            poolDeferred = true;
+            return false;
+          });
+          if (poolDeferred) {
+            filteredPool = { ...filteredPool, members: keptMembers };
+          }
+        }
+        const existingPool =
+          workingSettings !== null && isRecord(workingSettings.providerPools)
+            ? workingSettings.providerPools[entry.key]
+            : undefined;
+        if (
+          poolDeferred &&
+          existingPool !== undefined &&
+          canonicalizeJson(filteredPool) === canonicalizeJson(existingPool)
+        ) {
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+          continue;
+        }
+        providerPoolPatch[entry.key] = filteredPool;
+        providerPoolMutated = true;
+        if (poolDeferred) {
+          yield* clearAppliedHashIfPresent(entry.ns, entry.key);
+        } else {
+          pendingProviderPoolHashes.push(hashRecord);
         }
         continue;
       }
@@ -4249,6 +4392,37 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
         pendingSettingsAppliedHashes.push(...pendingModelPrefHashes);
       }
 
+      if (providerPoolMutated) {
+        const mergedPools: Record<string, ProviderPoolConfig> = {
+          ...nextSettings.providerPools,
+          ...providerPoolPatch,
+        };
+        const basePatchPools: Record<string, unknown> = isRecord(settingsPatch.providerPools)
+          ? { ...settingsPatch.providerPools }
+          : { ...nextSettings.providerPools };
+        for (const [poolId, pool] of Object.entries(providerPoolPatch)) {
+          basePatchPools[poolId] = pool;
+        }
+        for (const deletedPoolId of Array.from(deletedProviderPoolIds)) {
+          if (!Object.hasOwn(providerPoolPatch, deletedPoolId)) {
+            delete mergedPools[deletedPoolId];
+            basePatchPools[deletedPoolId] = null;
+          }
+        }
+        settingsPatch.providerPools = basePatchPools;
+        nextSettings = {
+          ...nextSettings,
+          providerPools: mergedPools as ServerSettings["providerPools"],
+        };
+        settingsMutated = true;
+        pendingSettingsAppliedHashes.push(...pendingProviderPoolHashes);
+      } else {
+        for (const record of pendingProviderPoolHashes) {
+          markApplied(record.ns);
+          yield* recordAppliedHash(record);
+        }
+      }
+
       if (input.resetUnlistedSharedToDefaults === true) {
         // Include ALL live (non-deleted) settings entries, including temporarily held ones (e.g.
         // future_clock), so held settings are never wiped back to defaults.
@@ -4262,6 +4436,7 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
           if (
             key === "favorites" ||
             key === "providerModelPreferences" ||
+            key === "providerPools" ||
             key === "defaultTheme" ||
             key === "defaultThemeSetAt" ||
             key === "defaultAppearance" ||
@@ -4370,6 +4545,66 @@ export const projectEntriesToLocalStores = Effect.fn("ProfileSync.projectEntries
                 nextModelPrefs as ServerSettings["providerModelPreferences"],
             };
             settingsMutated = true;
+          }
+        }
+
+        // Clear local providerPools not present in per-pool or legacy shared entries when resetting unlisted shared settings.
+        if (
+          !overrides.has("settings/providerPools") &&
+          !(
+            input.managedPolicySummary !== undefined &&
+            isManagedSettingPath(input.managedPolicySummary, "providerPools")
+          )
+        ) {
+          const presentPoolIds = new Set<string>(
+            input.entries
+              .filter((entry) => entry.ns === "provider-pool" && entry.deleted === 0)
+              .map((entry) => entry.key),
+          );
+          const liveLegacyPoolsEntry = input.entries.find(
+            (entry) =>
+              entry.ns === "settings" && entry.key === "providerPools" && entry.deleted === 0,
+          );
+          let legacyDecodeInvalid = false;
+          if (liveLegacyPoolsEntry !== undefined) {
+            const decodedLegacy = tryDecodeEntryJsonPayload(liveLegacyPoolsEntry.value);
+            if (decodedLegacy.ok && isRecord(decodedLegacy.value)) {
+              for (const legacyPoolId of Object.keys(decodedLegacy.value)) {
+                if (!perPoolEntryIds.has(legacyPoolId)) {
+                  presentPoolIds.add(legacyPoolId);
+                }
+              }
+            } else {
+              legacyDecodeInvalid = true;
+            }
+          }
+          if (!legacyDecodeInvalid) {
+            const nextPools: Record<string, ProviderPoolConfig> = { ...nextSettings.providerPools };
+            const patchPools: Record<string, unknown> = isRecord(settingsPatch.providerPools)
+              ? { ...settingsPatch.providerPools }
+              : { ...nextSettings.providerPools };
+            let poolsResetMutated = false;
+            for (const poolId of Object.keys(nextPools)) {
+              if (presentPoolIds.has(poolId)) continue;
+              if (overrides.has(`provider-pool/${poolId}`)) continue;
+              if (
+                input.managedPolicySummary !== undefined &&
+                isManagedSettingPath(input.managedPolicySummary, `providerPools.${poolId}`)
+              ) {
+                continue;
+              }
+              delete nextPools[poolId];
+              patchPools[poolId] = null;
+              poolsResetMutated = true;
+            }
+            if (poolsResetMutated) {
+              settingsPatch.providerPools = patchPools;
+              nextSettings = {
+                ...nextSettings,
+                providerPools: nextPools as ServerSettings["providerPools"],
+              };
+              settingsMutated = true;
+            }
           }
         }
 

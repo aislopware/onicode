@@ -46,7 +46,10 @@ import {
   parseModelPickerModelKey,
 } from "./modelPickerKeys";
 import { ModelPickerProviderTabs, type ModelPickerTab } from "./ModelPickerProviderTabs";
-import { ModelPickerAccountStrip, type AccountStripValue } from "./ModelPickerAccountStrip";
+import {
+  ModelPickerAccountAccordion,
+  type AccountChoiceValue,
+} from "./ModelPickerAccountAccordion";
 import {
   buildModelPickerPoolIndex,
   hasAutoEligibleModelSupport,
@@ -444,6 +447,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
    * wide window, a section under it in a narrow one.
    */
   side?: ReactNode;
+  /** Anchored at the bottom of `side` below any inline pool account accordion. */
+  sideFooter?: ReactNode;
   /** Right at the end of the search text moves into the effort section. */
   onFocusEffort?: () => void;
   /** Closes the list. */
@@ -467,13 +472,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTab, setSelectedTab] = useState<ModelPickerTab>("all");
   const [stripChoiceByPoolId, setStripChoiceByPoolId] = useState<
-    ReadonlyMap<string, AccountStripValue>
+    ReadonlyMap<string, AccountChoiceValue>
   >(() => new Map());
   const [highlightedModelSlug, setHighlightedModelSlug] = useState<string | undefined>(undefined);
-  const nowMs = Date.parse(useNowMinute());
+  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
-  const accountStripRef = useRef<HTMLDivElement>(null);
   const view = useOwnerWindow();
   // oxlint-disable-next-line onicode/no-unreasoned-state-sync -- publishes this picker's mount to global keydown handlers
   useLayoutEffect(() => registerModelPickerContent(view.document), [view]);
@@ -614,7 +618,16 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     const stripChoice = stripChoiceByPoolId.get(poolItem.poolId);
     if (stripChoice === "auto") return true;
     if (stripChoice !== undefined) return false;
-    return props.accountRouting?.mode === "auto" && props.accountRouting.poolId === poolItem.poolId;
+    if (props.accountRouting?.mode === "auto" && props.accountRouting.poolId === poolItem.poolId) {
+      return true;
+    }
+    if (
+      props.accountRouting?.mode === "pinned" &&
+      props.accountRouting.poolId === poolItem.poolId
+    ) {
+      return false;
+    }
+    return poolItem.pool.mode !== "manual";
   };
 
   const effectiveAccountRoutingForInstance = (
@@ -1021,7 +1034,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const activePoolAutoDisabled = activePoolForStrip
     ? !hasEligibleAutoMember(activePoolForStrip, isEntryLockedOut)
     : false;
-  const activePoolStripValue: AccountStripValue = (() => {
+  const activePoolStripValue: AccountChoiceValue = (() => {
     if (!activePoolForStrip) return props.activeInstanceId;
     const explicit = stripChoiceByPoolId.get(activePoolForStrip.poolId);
     if (explicit === "auto") {
@@ -1032,8 +1045,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (
       !activePoolAutoDisabled &&
       props.onAccountRoutingChange &&
-      props.accountRouting?.mode === "auto" &&
-      props.accountRouting.poolId === activePoolForStrip.poolId
+      ((props.accountRouting?.mode === "auto" &&
+        props.accountRouting.poolId === activePoolForStrip.poolId) ||
+        (activePoolForStrip.pool.mode !== "manual" &&
+          !(
+            props.accountRouting?.mode === "pinned" &&
+            props.accountRouting.poolId === activePoolForStrip.poolId
+          )))
     ) {
       return "auto";
     }
@@ -1044,7 +1062,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   })();
   const handleAccountStripChange = (
     poolItem: Extract<ModelPickerRailItem, { readonly kind: "pool" }>,
-    nextValue: AccountStripValue,
+    nextValue: AccountChoiceValue,
   ) => {
     if (nextValue === "auto" && !hasEligibleAutoMember(poolItem, isEntryLockedOut)) {
       return;
@@ -1168,7 +1186,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const badgedInstanceIds = new Set(
     instanceEntries
-      .filter((entry) => shouldShowInstanceBadge(entry, instanceEntries))
+      .filter((entry) => {
+        const poolItem = poolIndex.poolItemByInstanceId.get(entry.instanceId);
+        if (poolItem !== undefined && isPoolAutoActive(poolItem)) {
+          return false;
+        }
+        return shouldShowInstanceBadge(entry, instanceEntries);
+      })
       .map((entry) => entry.instanceId),
   );
   const highlightRow = (key: string) => {
@@ -1468,33 +1492,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                       return;
                     }
                     if (
-                      activePoolForStrip &&
-                      e.key === "ArrowUp" &&
-                      !e.altKey &&
-                      !e.ctrlKey &&
-                      !e.metaKey &&
-                      !e.shiftKey &&
-                      (highlightedModelKeyRef.current === null ||
-                        highlightedModelKeyRef.current === filteredItemKeys[0])
-                    ) {
-                      const focusableRadio =
-                        accountStripRef.current?.querySelector<HTMLButtonElement>(
-                          'button[role="radio"][tabindex="0"]:not(:disabled)',
-                        ) ??
-                        accountStripRef.current?.querySelector<HTMLButtonElement>(
-                          'button[role="radio"]:not(:disabled)',
-                        );
-                      if (focusableRadio) {
-                        (
-                          e as typeof e & { preventBaseUIHandler?: () => void }
-                        ).preventBaseUIHandler?.();
-                        e.preventDefault();
-                        e.stopPropagation();
-                        focusableRadio.focus();
-                        return;
-                      }
-                    }
-                    if (
                       props.onFocusEffort &&
                       e.key === "ArrowRight" &&
                       !e.altKey &&
@@ -1547,30 +1544,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   onTouchStart={(e) => e.stopPropagation()}
                 />
               </div>
-
-              {activePoolForStrip ? (
-                <ModelPickerAccountStrip
-                  stripRef={accountStripRef}
-                  poolItem={activePoolForStrip}
-                  value={activePoolStripValue}
-                  showAuto={props.onAccountRoutingChange !== undefined}
-                  autoDisabled={activePoolAutoDisabled}
-                  highlightedModelSlug={
-                    activePoolForStrip.pool.driver === "antigravity"
-                      ? (highlightedModelSlug ??
-                        (activePoolForStrip.members.some(
-                          (member) => member.instanceId === props.activeInstanceId,
-                        )
-                          ? activeModelSlug || undefined
-                          : undefined))
-                      : undefined
-                  }
-                  nowMs={nowMs}
-                  isLockedOut={isEntryLockedOut}
-                  onValueChange={(next) => handleAccountStripChange(activePoolForStrip, next)}
-                  onReturnFocusToSearch={() => searchInputRef.current?.focus()}
-                />
-              ) : null}
 
               <ModelPickerList
                 key={tab}
@@ -1698,6 +1671,51 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   className="shrink-0 border-t border-border px-3"
                 />
               ))}
+              {props.side === undefined && activePoolForStrip ? (
+                <ModelPickerAccountAccordion
+                  poolItem={activePoolForStrip}
+                  value={activePoolStripValue}
+                  resolvedAutoInstanceId={resolvePoolTargetInstanceId({
+                    poolItem: activePoolForStrip,
+                    stripChoice: "auto",
+                    activeInstanceId: props.activeInstanceId,
+                    accountRouting: { mode: "auto", poolId: activePoolForStrip.poolId },
+                    model:
+                      highlightedModelSlug ??
+                      (activePoolForStrip.members.some(
+                        (member) => member.instanceId === props.activeInstanceId,
+                      )
+                        ? activeModelSlug || undefined
+                        : undefined),
+                    nowMs,
+                    isLockedOut: isEntryLockedOut,
+                    preserveCurrentWhenHealthy: false,
+                  })}
+                  showAuto={props.onAccountRoutingChange !== undefined}
+                  autoDisabled={activePoolAutoDisabled}
+                  highlightedModelSlug={
+                    activePoolForStrip.pool.driver === "antigravity"
+                      ? (highlightedModelSlug ??
+                        (activePoolForStrip.members.some(
+                          (member) => member.instanceId === props.activeInstanceId,
+                        )
+                          ? activeModelSlug || undefined
+                          : undefined))
+                      : undefined
+                  }
+                  nowMs={nowMs}
+                  isLockedOut={isEntryLockedOut}
+                  onValueChange={(next) => handleAccountStripChange(activePoolForStrip, next)}
+                  onConfigurePool={
+                    onOpenProviderSetup
+                      ? () => {
+                          onRequestClose?.();
+                          onOpenProviderSetup(activePoolForStrip.representative.instanceId);
+                        }
+                      : undefined
+                  }
+                />
+              ) : null}
               {props.listFooter}
             </div>
           </div>
@@ -1705,6 +1723,62 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         {props.side === undefined ? null : (
           <div className="flex min-h-0 shrink-0 flex-col border-border min-[45rem]:w-68 min-[45rem]:border-l">
             {props.side}
+            {activePoolForStrip ? (
+              <ModelPickerAccountAccordion
+                poolItem={activePoolForStrip}
+                value={activePoolStripValue}
+                resolvedAutoInstanceId={resolvePoolTargetInstanceId({
+                  poolItem: activePoolForStrip,
+                  stripChoice: "auto",
+                  activeInstanceId: props.activeInstanceId,
+                  accountRouting: { mode: "auto", poolId: activePoolForStrip.poolId },
+                  model:
+                    highlightedModelSlug ??
+                    (activePoolForStrip.members.some(
+                      (member) => member.instanceId === props.activeInstanceId,
+                    )
+                      ? activeModelSlug || undefined
+                      : undefined),
+                  nowMs,
+                  isLockedOut: isEntryLockedOut,
+                  preserveCurrentWhenHealthy: false,
+                })}
+                showAuto={props.onAccountRoutingChange !== undefined}
+                autoDisabled={activePoolAutoDisabled}
+                highlightedModelSlug={
+                  activePoolForStrip.pool.driver === "antigravity"
+                    ? (highlightedModelSlug ??
+                      (activePoolForStrip.members.some(
+                        (member) => member.instanceId === props.activeInstanceId,
+                      )
+                        ? activeModelSlug || undefined
+                        : undefined))
+                    : undefined
+                }
+                nowMs={nowMs}
+                isLockedOut={isEntryLockedOut}
+                onValueChange={(next) => handleAccountStripChange(activePoolForStrip, next)}
+                onConfigurePool={
+                  onOpenProviderSetup
+                    ? () => {
+                        onRequestClose?.();
+                        onOpenProviderSetup(activePoolForStrip.representative.instanceId);
+                      }
+                    : undefined
+                }
+                className="min-[45rem]:mt-auto"
+              />
+            ) : null}
+            {props.sideFooter ? (
+              <div
+                className={cn(
+                  "shrink-0 empty:hidden",
+                  !activePoolForStrip && "min-[45rem]:mt-auto",
+                )}
+              >
+                {props.sideFooter}
+              </div>
+            ) : null}
           </div>
         )}
       </div>

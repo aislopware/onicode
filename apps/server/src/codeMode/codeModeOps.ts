@@ -242,7 +242,7 @@ const ROW_INPUTS: ReadonlyArray<CodeModeOpRowInput> = [
   write("oni.threads.interrupt", "oni_thread_interrupt"),
   write("oni.threads.handoff", "oni_thread_handoff", { directOnly: true }),
   read("oni.threads.configuration", "oni_thread_configure", {
-    omit: ["modelSelection", "toolOverrides", ...IGNORED_CONFIGURE_KEYS],
+    omit: ["modelSelection", "accountRouting", "toolOverrides", ...IGNORED_CONFIGURE_KEYS],
     description:
       "Read a thread's provider, model, modes, and MCP server and skill switches. Omit `threadId` for this thread. `oni.threads.configure` changes them.",
   }),

@@ -73,6 +73,7 @@ export const KNOWN_MAX_SCHEMA_VER = {
   "settings-exec": 1,
   provider: 1,
   "provider-exec": 1,
+  "provider-pool": 1,
   "model-favorite": 1,
   "model-pref": 1,
   instructions: 1,
@@ -4293,8 +4294,57 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             )
             .all(MEMBER_NAMESPACE, input.memberId, `machine/${input.memberId}`)
             .map((row) => decodeEntryRow(row, oldProfile.profileId));
+          // Once per-pool `provider-pool/*` entries exist (live or tombstoned), migrate any
+          // untouched legacy pool IDs from `settings/providerPools` into `provider-pool/<id>`
+          // before omitting the stale aggregate so neither untouched pools are lost nor deleted
+          // pools can resurrect in the clean epoch.
+          const allPerPoolKeys = new Set(
+            (
+              db.prepare("SELECT key FROM entries WHERE ns = 'provider-pool'").all() as Array<{
+                readonly key: string;
+              }>
+            ).map((row) => row.key),
+          );
+          const hasPerPoolEntries = allPerPoolKeys.size > 0;
+          const migratedLegacyPoolItems: Array<{
+            readonly ns: string;
+            readonly key: string;
+            readonly value: Uint8Array;
+            readonly schemaVer: number;
+            readonly blobHashes: ReadonlyArray<string>;
+          }> = [];
+          if (hasPerPoolEntries) {
+            const legacyPoolsRow = rawLiveRows.find(
+              (live) => live.ns === "settings" && live.key === "providerPools",
+            );
+            if (legacyPoolsRow?.value != null) {
+              try {
+                const decoded = JSON.parse(new TextDecoder().decode(legacyPoolsRow.value));
+                if (typeof decoded === "object" && decoded !== null && !Array.isArray(decoded)) {
+                  const encoder = new TextEncoder();
+                  for (const [poolId, rawPool] of Object.entries(
+                    decoded as Record<string, unknown>,
+                  ).sort(([a], [b]) => a.localeCompare(b))) {
+                    if (allPerPoolKeys.has(poolId)) continue;
+                    migratedLegacyPoolItems.push({
+                      ns: "provider-pool",
+                      key: poolId,
+                      value: encoder.encode(JSON.stringify(rawPool)),
+                      schemaVer: 1,
+                      blobHashes: [],
+                    });
+                  }
+                }
+              } catch {
+                // Ignore corrupt legacy JSON payload.
+              }
+            }
+          }
           // Never carry unapproved Class B entries into a clean epoch under the starter's key.
           const liveRows = rawLiveRows.filter((live) => {
+            if (hasPerPoolEntries && live.ns === "settings" && live.key === "providerPools") {
+              return false;
+            }
             if (!CLASS_B_REAUTHOR_GUARD_NAMESPACES.has(live.ns)) return true;
             const compositeKey = `${live.ns}/${live.key}`;
             if (input.approvedClassBEntryIds !== undefined) {
@@ -4365,7 +4415,7 @@ function createLedgerOnDatabase(db: NodeSqlite.DatabaseSync): ProfileLedger["Ser
             authoredCount += 1;
           }
 
-          for (const live of liveRows) {
+          for (const live of [...liveRows, ...migratedLegacyPoolItems]) {
             const step = authorOneInTxSync(
               {
                 ns: live.ns,

@@ -15,6 +15,7 @@ import {
   type PushRegisterDeviceRequest,
   RunId,
   RuntimeRequestId,
+  type ServerSettings,
   ThreadId,
 } from "@onicode/contracts";
 import type { PushMessage } from "@onicode/contracts/pushGateway";
@@ -41,6 +42,7 @@ import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerSettingsModule from "../serverSettings.ts";
 import * as PushActivityRelay from "../peer/PushActivityRelay.ts";
 import * as PushDevices from "./PushDevices.ts";
 import * as PushGatewayClient from "./PushGatewayClient.ts";
@@ -173,6 +175,7 @@ const setup = Effect.fn(function* (options?: {
   /** The devices a linked environment's card takes; absent when it cannot be reached. */
   readonly hubCovers?: () => ReadonlyArray<PushDeviceId> | undefined;
   readonly onRelay?: Effect.Effect<void>;
+  readonly settings?: Partial<ServerSettings>;
 }) {
   const deliveries: Array<Delivery> = [];
   const reports: Array<{ hub: EnvironmentId; request: PushActivityRelayRequest }> = [];
@@ -204,6 +207,11 @@ const setup = Effect.fn(function* (options?: {
   const layer = PushNotifications.layer.pipe(
     Layer.provide(countedDevices),
     Layer.provide(Layer.succeedContext(stored)),
+    Layer.provide(
+      options?.settings === undefined
+        ? Layer.empty
+        : ServerSettingsModule.layerTest(options.settings),
+    ),
     Layer.provide([
       ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ONICODE_PUSH_GATEWAY_URLS: GATEWAY } })),
       Layer.succeed(
@@ -2600,6 +2608,119 @@ describe("PushNotifications", () => {
         const deliveries = taken();
         assert.isFalse(deliveries.some((d) => d.alert?.includes("Agent failed")));
         assert.isTrue(deliveries.some((d) => d.alert === "Agent finished · onicode"));
+      }),
+  );
+
+  it.effect(
+    "holds an Auto pool thread in running during the 6s failover window so Live Activity never flashes red, then emits a calm account-free reset headline when unrecovered",
+    () =>
+      Effect.gen(function* () {
+        const { push, register, change, taken } = yield* setup();
+        const run1 = RunId.make("run:pool-limit-1");
+        yield* register();
+        assert.deepStrictEqual(taken(), [
+          { grant: "grant_notification", alert: undefined, active: 1 },
+        ]);
+
+        const failedAt = yield* Clock.currentTimeMillis;
+        const resetAtIso = DateTime.formatIso(
+          DateTime.add(DateTime.makeUnsafe(failedAt), { minutes: 42 }),
+        );
+        yield* change({
+          status: "failed",
+          latestRunId: run1,
+          latestRunCompletedAt: DateTime.makeUnsafe(failedAt),
+          accountRouting: { mode: "auto", poolId: "antigravity-accounts" as never },
+          lastErrorClass: "usage_limit",
+          usageLimitResetAt: resetAtIso,
+        });
+
+        // Within the 6s pool failover hold, Live Activity stays smoothly running with zero red flash or failure alert.
+        yield* TestClock.adjust("4 seconds");
+        yield* push.drain;
+        assert.deepStrictEqual(taken(), []);
+
+        // Past the hold with no failover or auto-resume, alert shows calm static account-free headline
+        // (never a stale countdown on Live Activity) and separate detail.
+        yield* TestClock.adjust("4 seconds");
+        yield* push.drain;
+        const deliveries = taken();
+        assert.strictEqual(deliveries.length, 1);
+        assert.strictEqual(deliveries[0]?.alert, "Usage limit reached · onicode");
+        assert.isFalse(deliveries[0]?.alert?.includes("antigravity") === true);
+      }),
+  );
+
+  it.effect(
+    "delivers failure push when per-run limitRecovery explicitly disables autoResume even if global autoResumeLimitedThreads is true",
+    () =>
+      Effect.gen(function* () {
+        const { push, register, change, taken } = yield* setup({
+          settings: { autoResumeLimitedThreads: true },
+        });
+        const run1 = RunId.make("run:pool-optout-1");
+        yield* register();
+        taken();
+
+        const failedAt = yield* Clock.currentTimeMillis;
+        const resetAtIso = DateTime.formatIso(
+          DateTime.add(DateTime.makeUnsafe(failedAt), { minutes: 30 }),
+        );
+        yield* change({
+          status: "failed",
+          latestRunId: run1,
+          latestRunCompletedAt: DateTime.makeUnsafe(failedAt),
+          accountRouting: { mode: "auto", poolId: "antigravity-accounts" as never },
+          lastErrorClass: "usage_limit",
+          usageLimitResetAt: resetAtIso,
+          limitRecovery: {
+            runId: run1,
+            resetAt: resetAtIso,
+            autoResume: false,
+            snooze: false,
+          },
+        });
+
+        yield* TestClock.adjust("10 seconds");
+        yield* push.drain;
+        const deliveries = taken();
+        assert.strictEqual(deliveries.length, 1);
+        assert.strictEqual(deliveries[0]?.alert, "Usage limit reached · onicode");
+      }),
+  );
+
+  it.effect(
+    "suppresses noisy failure push when all pool accounts are exhausted and auto-resume is armed",
+    () =>
+      Effect.gen(function* () {
+        const { push, register, change, taken } = yield* setup();
+        const run1 = RunId.make("run:pool-autoresume-1");
+        yield* register();
+        taken();
+
+        const failedAt = yield* Clock.currentTimeMillis;
+        const resetAtIso = DateTime.formatIso(
+          DateTime.add(DateTime.makeUnsafe(failedAt), { minutes: 30 }),
+        );
+        yield* change({
+          status: "failed",
+          latestRunId: run1,
+          latestRunCompletedAt: DateTime.makeUnsafe(failedAt),
+          accountRouting: { mode: "auto", poolId: "antigravity-accounts" as never },
+          lastErrorClass: "usage_limit",
+          usageLimitResetAt: resetAtIso,
+          limitRecovery: {
+            runId: run1,
+            resetAt: resetAtIso,
+            autoResume: true,
+            snooze: false,
+          },
+        });
+
+        yield* TestClock.adjust("10 seconds");
+        yield* push.drain;
+        const deliveries = taken();
+        assert.isFalse(deliveries.some((d) => d.alert !== undefined));
       }),
   );
 });

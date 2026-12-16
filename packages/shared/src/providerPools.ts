@@ -1586,6 +1586,27 @@ export function applyProviderPoolMutation(input: {
     if (provider === undefined || !hasResolvedAccountIdentity(provider)) return undefined;
     return computeProviderIdentityHash(providerAccountIdentityKey(provider));
   };
+  const findMemberIndex = (
+    members: ReadonlyArray<ProviderPoolMemberConfig>,
+    instanceId: ProviderInstanceId,
+  ): number => {
+    const targetHash = identityHashFor(instanceId);
+    if (targetHash !== undefined) {
+      const byHash = members.findIndex((member) => member.identityHash === targetHash);
+      if (byHash >= 0) return byHash;
+    }
+    const exactId = members.findIndex(
+      (member) =>
+        member.instanceId === instanceId &&
+        (targetHash === undefined ||
+          member.identityHash === undefined ||
+          member.identityHash === targetHash),
+    );
+    if (exactId >= 0) return exactId;
+    return targetHash === undefined
+      ? members.findIndex((member) => member.instanceId === instanceId)
+      : -1;
+  };
   const isManagedPool = (pool: ProviderPoolConfig): boolean =>
     pool.members.some((member) => providerById.get(member.instanceId)?.managedPool !== undefined);
 
@@ -1721,21 +1742,21 @@ export function applyProviderPoolMutation(input: {
 
   if (mutation.op === "setMemberTier") {
     const tier = managed && mutation.tier === "burn_first" ? ("balanced" as const) : mutation.tier;
-    const existingIndex = base.members.findIndex(
-      (member) => member.instanceId === mutation.instanceId,
-    );
+    const existingIndex = findMemberIndex(base.members, mutation.instanceId);
     const existingMember = existingIndex >= 0 ? base.members[existingIndex] : undefined;
+    const storedInstanceId = existingMember?.instanceId ?? mutation.instanceId;
     const identityHash = existingMember?.identityHash ?? identityHashFor(mutation.instanceId);
     const nextMember: ProviderPoolMemberConfig = {
-      ...(existingMember ?? { instanceId: mutation.instanceId, role: legacyRoleForTier(tier) }),
-      instanceId: mutation.instanceId,
+      ...(existingMember ?? { instanceId: storedInstanceId, role: legacyRoleForTier(tier) }),
+      instanceId: storedInstanceId,
       role: legacyRoleForTier(tier),
       tier,
       ...(identityHash === undefined ? {} : { identityHash }),
     };
-    const withoutMember = base.members.filter(
-      (member) => member.instanceId !== mutation.instanceId,
-    );
+    const withoutMember =
+      existingIndex >= 0
+        ? base.members.filter((_, index) => index !== existingIndex)
+        : [...base.members];
     const insertAt =
       mutation.targetIndex !== undefined
         ? Math.max(0, Math.min(withoutMember.length, mutation.targetIndex))
@@ -1763,20 +1784,23 @@ export function applyProviderPoolMutation(input: {
   }
 
   if (mutation.op === "reorderMembers") {
-    const byId = new Map(base.members.map((member) => [member.instanceId, member]));
     const ordered: Array<ProviderPoolMemberConfig> = [];
-    const seen = new Set<ProviderInstanceId>();
+    const seenIndices = new Set<number>();
     for (const instanceId of mutation.orderedInstanceIds) {
-      const existing = byId.get(instanceId);
-      if (existing === undefined || seen.has(instanceId)) continue;
-      seen.add(instanceId);
-      ordered.push(existing);
+      // Match exact stored slot IDs first so cross-machine swapped slots and dormant members with
+      // colliding IDs are never double-translated through local provider identity hashes.
+      const exactStoredIndex = base.members.findIndex((member) => member.instanceId === instanceId);
+      const index =
+        exactStoredIndex >= 0 ? exactStoredIndex : findMemberIndex(base.members, instanceId);
+      if (index < 0 || seenIndices.has(index)) continue;
+      seenIndices.add(index);
+      ordered.push(base.members[index]!);
     }
-    for (const member of base.members) {
-      if (!seen.has(member.instanceId)) {
+    base.members.forEach((member, index) => {
+      if (!seenIndices.has(index)) {
         ordered.push(member);
       }
-    }
+    });
     const updated: ProviderPoolConfig = { ...base, members: ordered };
     nextPools[mutation.poolId] = updated;
     return {
@@ -1790,11 +1814,11 @@ export function applyProviderPoolMutation(input: {
     const requestedTier = mutation.tier ?? "balanced";
     const tier = managed && requestedTier === "burn_first" ? "balanced" : requestedTier;
     const identityHash = identityHashFor(mutation.instanceId);
-    const existingIndex = base.members.findIndex(
-      (member) => member.instanceId === mutation.instanceId,
-    );
+    const existingIndex = findMemberIndex(base.members, mutation.instanceId);
+    const existingMember = existingIndex >= 0 ? base.members[existingIndex] : undefined;
+    const storedInstanceId = existingMember?.instanceId ?? mutation.instanceId;
     const nextMember: ProviderPoolMemberConfig = {
-      instanceId: mutation.instanceId,
+      instanceId: storedInstanceId,
       role: legacyRoleForTier(tier),
       tier,
       ...(mutation.maxConcurrentRuns === undefined
@@ -1822,8 +1846,9 @@ export function applyProviderPoolMutation(input: {
   }
 
   if (mutation.op === "updateMember") {
-    const members = base.members.map((member) => {
-      if (member.instanceId !== mutation.instanceId) return member;
+    const existingIndex = findMemberIndex(base.members, mutation.instanceId);
+    const members = base.members.map((member, index) => {
+      if (index !== existingIndex) return member;
       const tier =
         mutation.tier === undefined
           ? member.tier
@@ -1857,7 +1882,9 @@ export function applyProviderPoolMutation(input: {
   }
 
   // removeMember
-  const remaining = base.members.filter((member) => member.instanceId !== mutation.instanceId);
+  const removeIndex = findMemberIndex(base.members, mutation.instanceId);
+  const remaining =
+    removeIndex >= 0 ? base.members.filter((_, index) => index !== removeIndex) : [...base.members];
   const isImplicitPoolId =
     mutation.poolId === IMPLICIT_ANTIGRAVITY_POOL_ID ||
     mutation.poolId === IMPLICIT_CLAUDE_MANAGED_POOL_ID ||

@@ -7739,6 +7739,7 @@
   "643ce90b70e3e880": "Worktrees",
   "65be55ab7a5695a0": "Experimentos",
   "c77fb2068a5a56ec": "Proveedores",
+  "6d0a71d103db9a55": "Grupo de cuentas",
   "0e41d5b23fff4d46": "Instrucciones",
   "bc8eac5a8919c85d": "Mantenimiento",
   "09c824c2dfe2fb8c": "Notificaciones",
@@ -12681,6 +12682,7 @@
     ["environment"],
     ", pero no cambiar sus ajustes."
   ],
+  "66b5a20ff87bbfd0": "Grupos de cuentas",
   "f9a768e751e25eae": [
     [
       "count",
@@ -12764,6 +12766,52 @@
     },
     " en la página de inicio de sesión."
   ],
+  "bbeaee0fc7ddfbb5": "No se pudo actualizar el grupo de cuentas",
+  "9631cf8665d3b9e7": ["¿Agotar ", ["account"], " al 100 %?"],
+  "33f7f62ca84f9c2d": "Agotar primero consume esta cuenta por completo antes de pasar a otras cuentas. Asegúrate de que el exceso de pago o la facturación por uso estén desactivados en esta cuenta de Google.",
+  "27bf7466ecf859f0": "Establecer como Agotar primero",
+  "7a5f67f0a5d21dab": "Se requiere iniciar sesión",
+  "d0a4b10dfa1114a5": "Comprobando restablecimiento…",
+  "ba0ff579fea4b1bf": "Restablecimiento listo · se verificará en el siguiente turno",
+  "a450e05248d87b47": ["En pausa temporal · ", ["time"]],
+  "0d2a7b7ec315fd17": "En pausa temporal",
+  "f8c14cac0b5ba82d": ["Agotado · se restablece en ", ["time"]],
+  "c4ca5ba3bd6676de": "Agotado",
+  "10ae9b820765fc24": "Agotar primero",
+  "61918b75e76d6335": "Equilibrado",
+  "e11b37e6bd5d58b4": "Reserva",
+  "dc096214c9acd5c7": "Ajustes de la cuenta",
+  "11a4dfda8a1228f3": "Quitar del grupo",
+  "2cae5c1ac63aa101": ["5 h ", ["percent"], " %"],
+  "6a76aa87db5b8ad9": ["7 d ", ["percent"], " %"],
+  "62bdf2efa3c6ccd4": ["Iniciar sesión en ", ["account"]],
+  "9753bd69ae2878aa": ["Nivel de prioridad para ", ["account"], ": ", ["tier"]],
+  "da9c9b5ffd08926d": [
+    ["label"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " cuenta"],
+        "other": [["count"], " cuentas"]
+      }
+    ]
+  ],
+  "3d1597a41bae2638": "Agota primero las cuentas prioritarias por completo y luego equilibra las cuentas restantes.",
+  "2bf4f0c0dc7e2db4": "Equilibra automáticamente nuevos hilos, subagentes y conmutaciones por error entre cuentas disponibles.",
+  "997bf3bcd22f6e86": "Add account to pool",
+  "bea8da9ebd65efe0": "Política",
+  "98a72bda5f8d979d": "Automatic routing",
+  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
+  "64327ac090326f74": "Conmutación automática por límite de cuota",
+  "d694f241873cd2f2": "Continúa automáticamente los hilos en modo Auto en la siguiente cuenta cuando se agota la cuota.",
+  "10b2164945954689": ["Recuperar Agotar primero automáticamente: ", ["mode"]],
+  "d7e65cbe49fc435f": "Permitir desbordamiento entre regiones",
+  "3dc0792a597f29cf": "Permite cambiar a otras regiones de salida cuando se agoten todas las cuentas de la región actual.",
+  "7a5964d0fd3ac0f8": "Esperar caché",
+  "70e2210d46d4b9df": "Solo hilos nuevos",
+  "b8523a306ca4ac34": "Este grupo de cuentas ya no está disponible en este entorno.",
   "6fa3bc4a1dd7206f": "Sin unir",
   "776b57ff6b80a04d": "Buscar ajustes",
   "b35682794f0edef1": "Conexiones",
@@ -15194,7 +15242,12 @@
   ],
   "de533f3b7a625f7b": "Modelo no disponible",
   "a7a253c5faa4cd0d": "Configura este proveedor en la web o el escritorio, o selecciona otro modelo.",
+  "79b5e076bcc33e3e": ["Auto · ", ["account"]],
   "5b0fafedfe294202": "Account",
+  "b28e537d482b0d09": ["Automático · ", ["account"]],
+  "e4f818973a36f7cc": "0 % restante",
+  "dc2dba10a4ff852d": [["percent"], " % restante"],
+  "9efba9a9cd8a2ba4": "Configurar grupo…",
   "e29e9bdea318f13b": "Auto",
   "8f650c2c0ab967fd": "Razonamiento controlado por el prompt",
   "0492d000917ad57f": "Tu prompt contiene \"ultrathink\" en el texto. Quítalo para cambiar esta opción.",
@@ -15583,6 +15636,11 @@
   "83be7aade7ff6360": "Sesión iniciada",
   "2f534072153fe558": "Desactivado",
   "ec21b232e0eacd4a": "Iniciar sesión",
+  "8178739fd27303e2": "Cuenta duplicada detectada",
+  "54e6357a3699021b": "Dos cuentas de este grupo tienen sesión iniciada en la misma suscripción. Quita o pausa el duplicado para evitar contar el margen dos veces.",
+  "6aae135c26da2db1": "Add account to pool",
+  "9fe183e230468bae": "Recuperar Agotar primero automáticamente",
+  "b9049833f410b65a": "Devuelve los hilos Auto en cuanto una cuenta prioritaria recupera cuota.",
   "fb0dd04bced1d557": "Mostrar menos",
   "44ac2acedecb3119": "Mostrar el script completo",
   "24eea689f67a94a3": "Flujo de trabajo iniciado",
@@ -15962,6 +16020,9 @@
   "1d27750e85c2b8dc": "Cuenta",
   "d0fa717d49d42313": "Ocultar el correo de la cuenta",
   "9028c87074e02483": "Mostrar el correo de la cuenta",
+  "b133f61bb986ae95": "Prioridad del grupo: Agotar primero",
+  "88aecc2ee7942b9b": "Prioridad del grupo: Reserva",
+  "1ee892e8b1a39994": "Prioridad del grupo: En pausa",
   "07937f191225f79b": [
     [
       "count",
@@ -15972,8 +16033,17 @@
       }
     ]
   ],
+  "e60a6b12a5c19df7": [["count"], " · Se requiere iniciar sesión"],
+  "320adb83f23032e5": [["count"], " · Agotar primero: ", ["account"]],
+  "98b7684daf3e191a": [["count"], " · Equilibrado"],
+  "45e2714fe7151536": [["pool"], ", ", ["detail"]],
   "fb2fe827fc0ce688": "Sesión iniciada",
   "689e6589f69aad05": "Origen",
+  "f6a8a0a31eb41e8c": "Agotar primero",
+  "d6bdb17c15012c2a": "Reserva",
+  "6e1cf7870eb5af9c": "En pausa",
+  "8bd309fc6f7d4f9e": "Se requiere iniciar sesión",
+  "8f889f91be0b7b5d": "Comprobando restablecimiento…",
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -15982,6 +16052,8 @@
     " no pudo actualizar los límites. Se muestran los últimos valores conocidos."
   ],
   "726ece0c7139ce8a": "Esta cuenta ya no informa de límites en los entornos seleccionados.",
+  "a556928e99f78f84": "Es necesario iniciar sesión antes de que esta cuenta pueda atender hilos Auto.",
+  "7ee05ea5a25a7f28": "Se comprobará el restablecimiento en el siguiente turno.",
   "e888395725d21116": [
     {
       "i": 1,

@@ -130,6 +130,8 @@ export function humanizeMachineOverrideKey(ns: string, key: string): string {
     case "provider":
     case "provider-exec":
       return `Provider: ${key}`;
+    case "provider-pool":
+      return `Account pool: ${key}`;
     case "model-pref":
       return `Model preferences: ${key}`;
     case "model-favorite":
@@ -281,6 +283,8 @@ export function machineOverrideMatchesServerSettingKey(
     case "provider":
     case "provider-exec":
       return settingKey === "providerInstances";
+    case "provider-pool":
+      return settingKey === "providerPools";
     case "text-generator":
       return settingKey === "textGenerators";
     case "usage-source":

@@ -7694,6 +7694,7 @@
   "643ce90b70e3e880": "Worktrees",
   "65be55ab7a5695a0": "Labs",
   "c77fb2068a5a56ec": "Leverantörer",
+  "6d0a71d103db9a55": "Kontopool",
   "0e41d5b23fff4d46": "Instruktioner",
   "bc8eac5a8919c85d": "Underhåll",
   "09c824c2dfe2fb8c": "Aviseringar",
@@ -12594,6 +12595,7 @@
     ["environment"],
     " men inte ändra deras inställningar."
   ],
+  "66b5a20ff87bbfd0": "Kontopooler",
   "f9a768e751e25eae": [
     [
       "count",
@@ -12677,6 +12679,52 @@
     },
     " på inloggningssidan."
   ],
+  "bbeaee0fc7ddfbb5": "Kunde inte uppdatera kontopoolen",
+  "9631cf8665d3b9e7": ["Förbruka ", ["account"], " till 100 %?"],
+  "33f7f62ca84f9c2d": "Förbruka först tömmer detta konto helt innan växling till andra konton. Kontrollera att betald överförbrukning eller användningsbaserad fakturering är inaktiverad på detta Google-konto.",
+  "27bf7466ecf859f0": "Ange som Förbruka först",
+  "7a5f67f0a5d21dab": "Inloggning krävs",
+  "d0a4b10dfa1114a5": "Kontrollerar återställning…",
+  "ba0ff579fea4b1bf": "Återställd · verifieras vid nästa tur",
+  "a450e05248d87b47": ["Tillfälligt pausad · ", ["time"]],
+  "0d2a7b7ec315fd17": "Tillfälligt pausad",
+  "f8c14cac0b5ba82d": ["Förbrukad · återställs om ", ["time"]],
+  "c4ca5ba3bd6676de": "Förbrukad",
+  "10ae9b820765fc24": "Förbruka först",
+  "61918b75e76d6335": "Balanserad",
+  "e11b37e6bd5d58b4": "Reserv",
+  "dc096214c9acd5c7": "Kontoinställningar",
+  "11a4dfda8a1228f3": "Ta bort från pool",
+  "2cae5c1ac63aa101": ["5 tim ", ["percent"], " %"],
+  "6a76aa87db5b8ad9": ["7 d ", ["percent"], " %"],
+  "62bdf2efa3c6ccd4": ["Logga in på ", ["account"]],
+  "9753bd69ae2878aa": ["Prioritetsnivå för ", ["account"], ": ", ["tier"]],
+  "da9c9b5ffd08926d": [
+    ["label"],
+    " · ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " konto"],
+        "other": [["count"], " konton"]
+      }
+    ]
+  ],
+  "3d1597a41bae2638": "Förbrukar först konton i Förbruka först helt och balanserar sedan återstående konton.",
+  "2bf4f0c0dc7e2db4": "Balanserar nya trådar, subagenter och failover automatiskt mellan friska konton.",
+  "997bf3bcd22f6e86": "Add account to pool",
+  "bea8da9ebd65efe0": "Policy",
+  "98a72bda5f8d979d": "Automatic routing",
+  "a93b7bbb975d4b18": "Default new threads to Auto across this pool instead of keeping Manual mode.",
+  "64327ac090326f74": "Automatisk failover vid kvotgräns",
+  "d694f241873cd2f2": "Fortsätter automatiskt Auto-trådar på nästa konto när kvoten tar slut.",
+  "10b2164945954689": ["Återta Förbruka först automatiskt: ", ["mode"]],
+  "d7e65cbe49fc435f": "Tillåt spill över regioner",
+  "3dc0792a597f29cf": "Tillåter failover till andra utgångsregioner när alla konton i aktuell region är förbrukade.",
+  "7a5964d0fd3ac0f8": "Vänta på cache",
+  "70e2210d46d4b9df": "Endast nya trådar",
+  "b8523a306ca4ac34": "Den här kontopoolen är inte längre tillgänglig i den här miljön.",
   "6fa3bc4a1dd7206f": "Inte ansluten",
   "776b57ff6b80a04d": "Sök i inställningar",
   "b35682794f0edef1": "Anslutningar",
@@ -15082,7 +15130,12 @@
   ],
   "de533f3b7a625f7b": "Modellen är inte tillgänglig",
   "a7a253c5faa4cd0d": "Konfigurera leverantören på webben eller skrivbordet, eller välj en annan modell.",
+  "79b5e076bcc33e3e": ["Auto · ", ["account"]],
   "5b0fafedfe294202": "Account",
+  "b28e537d482b0d09": ["Automatiskt · ", ["account"]],
+  "e4f818973a36f7cc": "0 % kvar",
+  "dc2dba10a4ff852d": [["percent"], " % kvar"],
+  "9efba9a9cd8a2ba4": "Konfigurera pool…",
   "e29e9bdea318f13b": "Auto",
   "8f650c2c0ab967fd": "Resonerande styrs av prompten",
   "0492d000917ad57f": "Din prompt innehåller ”ultrathink” i texten. Ta bort det för att ändra det här alternativet.",
@@ -15462,6 +15515,11 @@
   "83be7aade7ff6360": "Inloggad",
   "2f534072153fe558": "Avstängd",
   "ec21b232e0eacd4a": "Logga in",
+  "8178739fd27303e2": "Dubblettkonto upptäckt",
+  "54e6357a3699021b": "Två konton i poolen är inloggade på samma prenumeration. Ta bort eller pausa dubbletten för att undvika dubbelräkning av kvot.",
+  "6aae135c26da2db1": "Add account to pool",
+  "9fe183e230468bae": "Återta Förbruka först automatiskt",
+  "b9049833f410b65a": "Flyttar tillbaka Auto-trådar så snart ett Förbruka först-konto återfår kvot.",
   "fb0dd04bced1d557": "Visa mindre",
   "44ac2acedecb3119": "Visa hela skriptet",
   "24eea689f67a94a3": "Arbetsflödet startades",
@@ -15838,6 +15896,9 @@
   "1d27750e85c2b8dc": "Konto",
   "d0fa717d49d42313": "Dölj kontots e-postadress",
   "9028c87074e02483": "Visa kontots e-postadress",
+  "b133f61bb986ae95": "Poolprioritet: Förbruka först",
+  "88aecc2ee7942b9b": "Poolprioritet: Reserv",
+  "1ee892e8b1a39994": "Poolprioritet: Pausad",
   "07937f191225f79b": [
     [
       "count",
@@ -15848,8 +15909,17 @@
       }
     ]
   ],
+  "e60a6b12a5c19df7": [["count"], " · Inloggning krävs"],
+  "320adb83f23032e5": [["count"], " · Förbruka först: ", ["account"]],
+  "98b7684daf3e191a": [["count"], " · Balanserad"],
+  "45e2714fe7151536": [["pool"], ", ", ["detail"]],
   "fb2fe827fc0ce688": "Inloggad",
   "689e6589f69aad05": "Källa",
+  "f6a8a0a31eb41e8c": "Förbruka först",
+  "d6bdb17c15012c2a": "Reserv",
+  "6e1cf7870eb5af9c": "Pausad",
+  "8bd309fc6f7d4f9e": "Inloggning krävs",
+  "8f889f91be0b7b5d": "Kontrollerar återställning…",
   "ef6f24ec951d5f6b": [
     {
       "i": 1,
@@ -15858,6 +15928,8 @@
     " kunde inte uppdatera gränserna. Visar de senast kända värdena."
   ],
   "726ece0c7139ce8a": "Kontot rapporterar inte längre gränser i de valda miljöerna.",
+  "a556928e99f78f84": "Inloggning krävs innan det här kontot kan hantera Auto-trådar.",
+  "7ee05ea5a25a7f28": "Återställningen kontrolleras vid nästa tur.",
   "e888395725d21116": [
     {
       "i": 1,

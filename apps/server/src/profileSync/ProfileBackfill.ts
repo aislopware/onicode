@@ -1025,6 +1025,7 @@ const driftMetricNs = (
     case "model-pref":
       return "model_pref";
     case "provider":
+    case "provider-pool":
       return "provider";
     case "schedule":
       return "schedule";
@@ -1161,6 +1162,9 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
             if (item.ns === "provider" && policyDefaultOmittedKeys.has("providerInstances")) {
               return false;
             }
+            if (item.ns === "provider-pool" && policyDefaultOmittedKeys.has("providerPools")) {
+              return false;
+            }
             return true;
           });
 
@@ -1170,7 +1174,8 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
               item.ns !== "settings" &&
               item.ns !== "model-favorite" &&
               item.ns !== "model-pref" &&
-              item.ns !== "provider"
+              item.ns !== "provider" &&
+              item.ns !== "provider-pool"
             ) {
               continue;
             }
@@ -1194,10 +1199,64 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
                   existingLedgerPools: decodeEntryJsonPayload(existing.value),
                 })
                 .pipe(Effect.orElseSucceed(() => item.payload));
+            } else if (item.ns === "provider-pool" && input.preserveProviderPools !== undefined) {
+              let sourceLedgerPool: unknown = undefined;
+              if (existing !== undefined && existing.deleted === 0) {
+                sourceLedgerPool = decodeEntryJsonPayload(existing.value);
+              } else if (existing === undefined) {
+                const legacyAggregate = entriesByNsKey.get("settings/providerPools");
+                if (legacyAggregate !== undefined && legacyAggregate.deleted === 0) {
+                  const decodedLegacy = decodeEntryJsonPayload(legacyAggregate.value);
+                  if (
+                    typeof decodedLegacy === "object" &&
+                    decodedLegacy !== null &&
+                    Object.hasOwn(decodedLegacy, item.key)
+                  ) {
+                    sourceLedgerPool = (decodedLegacy as Record<string, unknown>)[item.key];
+                  }
+                }
+              }
+              if (sourceLedgerPool !== undefined) {
+                const merged = yield* input
+                  .preserveProviderPools({
+                    outgoingPools: { [item.key]: item.payload },
+                    existingLedgerPools: { [item.key]: sourceLedgerPool },
+                  })
+                  .pipe(Effect.orElseSucceed(() => ({ [item.key]: item.payload })));
+                if (typeof merged === "object" && merged !== null && item.key in merged) {
+                  outgoingPayload = (merged as Record<string, unknown>)[item.key];
+                }
+              }
             }
             const canonicalLocal = canonicalizeJson(outgoingPayload);
 
             if (existing === undefined || existing.deleted > 0) {
+              // When a pool currently lives in a pre-existing legacy `settings/providerPools` row
+              // and has no per-pool entry yet, apply the same echo & applied-head guard before
+              // publishing `provider-pool/<id>` so unprojected legacy fleet pools aren't overwritten.
+              if (existing === undefined && item.ns === "provider-pool") {
+                const legacyAggregate = entriesByNsKey.get("settings/providerPools");
+                if (legacyAggregate !== undefined && legacyAggregate.deleted === 0) {
+                  const decodedLegacy = decodeEntryJsonPayload(legacyAggregate.value);
+                  if (
+                    typeof decodedLegacy === "object" &&
+                    decodedLegacy !== null &&
+                    Object.hasOwn(decodedLegacy, item.key)
+                  ) {
+                    const legacyPool = (decodedLegacy as Record<string, unknown>)[item.key];
+                    if (canonicalizeJson(legacyPool) === canonicalLocal) {
+                      continue;
+                    }
+                    const ownedOrAppliedLegacy =
+                      legacyAggregate.originMemberId === input.localMemberId ||
+                      appliedByKey.get("settings/providerPools")?.entryId ===
+                        legacyAggregate.entryId;
+                    if (!ownedOrAppliedLegacy) {
+                      continue;
+                    }
+                  }
+                }
+              }
               // Publish absent non-default settings, favorites, model-prefs, or provider entries.
               const defaultCanonical = defaultItems.get(composite);
               const isNonDefault =
@@ -1247,10 +1306,16 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
             metricEvents.push({ ns: driftMetricNs(item.ns), action: "published" });
           }
 
-          // Reconcile local removals of self-authored favorites / model-prefs made before settings choke point.
+          // Reconcile local removals of self-authored favorites / model-prefs / provider-pools made before settings choke point.
           for (const entry of allEntries) {
             if (entry.deleted > 0) continue;
-            if (entry.ns !== "model-favorite" && entry.ns !== "model-pref") continue;
+            if (
+              entry.ns !== "model-favorite" &&
+              entry.ns !== "model-pref" &&
+              entry.ns !== "provider-pool"
+            ) {
+              continue;
+            }
             const composite = `${entry.ns}/${entry.key}`;
             if (localPresentKeys.has(composite)) continue;
             if (isEntryMachineOverridden(machineOverrideKeys, entry.ns, entry.key)) continue;
@@ -1272,6 +1337,13 @@ export const reconcileLocalDrift = Effect.fn("ProfileBackfill.reconcileLocalDrif
                   localSettings.providerModelPreferences,
                   DEFAULT_SERVER_SETTINGS.providerModelPreferences,
                 ))
+            ) {
+              continue;
+            }
+            if (
+              entry.ns === "provider-pool" &&
+              (policyDefaultOmittedKeys.has("providerPools") ||
+                Equal.equals(localSettings.providerPools, DEFAULT_SERVER_SETTINGS.providerPools))
             ) {
               continue;
             }

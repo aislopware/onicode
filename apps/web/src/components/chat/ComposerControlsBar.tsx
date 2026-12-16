@@ -23,7 +23,13 @@ import {
   type ServerSettings,
   type ThreadAccountRouting,
 } from "@onicode/contracts";
-import { buildModelPickerPoolIndex } from "./modelPickerPools";
+import { buildModelPickerPoolIndex, resolvePoolStickyModelOptions } from "./modelPickerPools";
+import { ThreadHoverCard } from "../ThreadHoverCard";
+import { useNowMinute } from "../../hooks/useNowMinute";
+import {
+  formatCompactCountdown,
+  resolveMemberHealthStatus,
+} from "../settings/providerPoolCards.logic";
 import type { EffortDisplay } from "@onicode/contracts/settings";
 import { cn } from "~/lib/utils";
 import { resolveComposerTraitsInput } from "./composerProviderState";
@@ -187,14 +193,26 @@ export function ComposerControlsBar(props: {
   const rememberedOptionsByModel = useComposerDraftStore(
     (store) => store.stickyOptionsByModelByProvider,
   );
+  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
+  const poolIndex = buildModelPickerPoolIndex({
+    instanceEntries: providerInstanceEntries,
+    settings,
+    projectId,
+  });
   const getModelLevel = (instanceId: ProviderInstanceId, model: string) => {
     if (instanceId === selectedInstanceId && model === selectedModel) {
       return describeModelLevel(traitsInput, m);
     }
     const entry = providerInstanceEntries.find((entry) => entry.instanceId === instanceId);
     if (!entry) return null;
-    // What a pick of this model starts at: its remembered options, else the thread's own.
-    const remembered = rememberedOptionsByModel[instanceId]?.[model];
+    const poolForInstance = poolIndex.poolItemByInstanceId.get(instanceId);
+    // What a pick of this model starts at: its remembered options (shared across pool members), else the thread's own.
+    const remembered = resolvePoolStickyModelOptions({
+      stickyOptionsByModelByProvider: rememberedOptionsByModel,
+      instanceId,
+      model,
+      poolMemberInstanceIds: poolForInstance?.members.map((member) => member.instanceId),
+    });
     const threadOptions =
       activeThreadModelSelection?.instanceId === instanceId &&
       activeThreadModelSelection.model === model
@@ -233,33 +251,66 @@ export function ComposerControlsBar(props: {
   const pickerActiveInstanceId = providerCatalogPending
     ? (activeThreadModelSelection?.instanceId ?? selectedInstanceId)
     : selectedInstanceId;
-  const poolIndex = buildModelPickerPoolIndex({
-    instanceEntries: providerInstanceEntries,
-    settings,
-    projectId,
-  });
   const activePoolItem = poolIndex.poolItemByInstanceId.get(pickerActiveInstanceId);
   const activeInstanceEntry = providerInstanceEntries.find(
     (entry) => entry.instanceId === pickerActiveInstanceId,
   );
   const isAutoInActivePool =
     activePoolItem !== undefined &&
-    accountRouting?.mode === "auto" &&
-    accountRouting.poolId === activePoolItem.poolId;
+    ((accountRouting?.mode === "auto" && accountRouting.poolId === activePoolItem.poolId) ||
+      (activePoolItem.pool.mode !== "manual" &&
+        !(accountRouting?.mode === "pinned" && accountRouting.poolId === activePoolItem.poolId)));
+  // Hide account chrome in Auto mode so users pick models without thinking about accounts;
+  // show the account name + color dot only when explicitly pinned.
   const accountBadge =
-    activePoolItem !== undefined && activeInstanceEntry !== undefined
-      ? isAutoInActivePool
-        ? gt({ context: "automatic pool routing label in composer" })`Auto`
-        : activeInstanceEntry.displayName
+    activePoolItem !== undefined && activeInstanceEntry !== undefined && !isAutoInActivePool
+      ? activeInstanceEntry.displayName
       : null;
   const accountTooltipDetail =
     activePoolItem !== undefined && activeInstanceEntry !== undefined
       ? isAutoInActivePool
-        ? gt`Auto → ${{ account: activeInstanceEntry.displayName }}`
-        : activeInstanceEntry.displayName
+        ? gt`Auto · ${{ account: activeInstanceEntry.displayName }}`
+        : gt`Pinned · ${{ account: activeInstanceEntry.displayName }}`
       : null;
   const triggerDetailWithAccount =
     [accountTooltipDetail, effort.detail].filter(Boolean).join(" · ") || null;
+  const exhaustedBurnFirstNotice = (() => {
+    if (!activePoolItem || !isAutoInActivePool) return null;
+    const burnFirstMembers = activePoolItem.pool.members.filter(
+      (member) => member.tier === "burn_first" && member.instanceId !== pickerActiveInstanceId,
+    );
+    for (const member of burnFirstMembers) {
+      const status = resolveMemberHealthStatus(member, nowMs);
+      if (status.kind === "exhausted_short" && status.resetsAtMs !== null) {
+        return gt`Burn First (${{ account: member.provider.displayName ?? member.instanceId }}) resets in ${{ time: formatCompactCountdown(status.resetsAtMs - nowMs) }}`;
+      }
+    }
+    return null;
+  })();
+  const triggerHoverCard =
+    activePoolItem !== undefined && activeInstanceEntry !== undefined ? (
+      <ThreadHoverCard title={activePoolItem.label}>
+        <div className="flex min-w-44 items-center justify-between gap-4">
+          <span className="shrink-0 whitespace-nowrap">
+            {isAutoInActivePool ? gt`Routing` : gt`Pinned account`}
+          </span>
+          <span className="whitespace-nowrap font-medium text-foreground">
+            {isAutoInActivePool
+              ? gt`Auto · ${{ account: activeInstanceEntry.displayName }}`
+              : activeInstanceEntry.displayName}
+          </span>
+        </div>
+        {exhaustedBurnFirstNotice ? (
+          <div className="text-2xs text-muted-foreground">{exhaustedBurnFirstNotice}</div>
+        ) : null}
+        {effort.detail ? (
+          <div className="flex min-w-44 items-center justify-between gap-4">
+            <span className="shrink-0 whitespace-nowrap">{gt`Reasoning`}</span>
+            <span className="whitespace-nowrap text-foreground">{effort.detail}</span>
+          </div>
+        ) : null}
+      </ThreadHoverCard>
+    ) : null;
 
   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
@@ -290,6 +341,8 @@ export function ComposerControlsBar(props: {
       {...(accountRouting !== undefined ? { accountRouting } : {})}
       {...(onAccountRoutingChange ? { onAccountRoutingChange } : {})}
       {...(accountBadge ? { accountBadge } : {})}
+      hideInstanceBadge={isAutoInActivePool}
+      {...(triggerHoverCard ? { triggerHoverCard } : {})}
       keybindings={keybindings}
       modelOptionsByInstance={modelOptionsByInstance}
       size={controlSize}

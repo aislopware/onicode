@@ -13,6 +13,7 @@ import {
   OrchestrationV2RunStatus,
   RuntimeMode,
   ProviderInteractionMode,
+  ProviderPoolId,
   Project,
   ProjectCreatePayload,
   ProjectUpdatePayload,
@@ -25,6 +26,7 @@ import {
   SourceControlCloneRepositoryResult,
   OrchestratorMcpThreadImportInput,
   OrchestratorMcpThreadImportResult,
+  ThreadAccountRouting,
 } from "@onicode/contracts";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -189,6 +191,15 @@ const ThreadLaunchTool = Tool.make("oni_thread_launch", {
     title: TrimmedNonEmptyString,
     generateTitle: Schema.optional(Schema.Boolean),
     modelSelection: Schema.optional(OrchestratorMcpModelSelection),
+    poolId: Schema.optional(
+      ProviderPoolId.pipe(
+        Schema.annotateEncoded({
+          description:
+            "Provider pool id from `orchestrator_capabilities` `pools`. Routes automatically across accounts in the pool.",
+        }),
+      ),
+    ),
+    accountRouting: Schema.optional(Schema.NullOr(ThreadAccountRouting)),
     runtimeMode: Schema.optional(RuntimeMode),
     interactionMode: Schema.optional(ProviderInteractionMode),
     workspaceStrategy: Schema.optional(

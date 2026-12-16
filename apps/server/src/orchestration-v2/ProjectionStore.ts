@@ -1681,7 +1681,13 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "activeRunId"
     | "latestRunId"
     | "hasActionableProposedPlan"
-  > &
+    | "accountRouting"
+    | "limitRecovery"
+  > & {
+    readonly lastErrorClass?: OrchestrationV2ProviderFailureClass | null | undefined;
+    readonly lastErrorCode?: string | null | undefined;
+    readonly usageLimitResetAt?: string | null | undefined;
+  } &
   // Optional on a shell for older servers. Here a snapshot that left it out would read as unseen.
   Required<Pick<OrchestrationV2ThreadShell, "lastVisitedAt">>;
 
@@ -14593,6 +14599,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? {}
             : { delegatedFrom: state.thread.delegatedFrom }),
           modelSelection: state.thread.modelSelection,
+          ...(state.thread.accountRouting == null
+            ? {}
+            : { accountRouting: state.thread.accountRouting }),
+          ...(state.thread.limitRecovery == null
+            ? {}
+            : { limitRecovery: state.thread.limitRecovery }),
+          ...(state.lastErrorClass == null ? {} : { lastErrorClass: state.lastErrorClass }),
+          ...(state.lastErrorCode == null ? {} : { lastErrorCode: state.lastErrorCode }),
+          ...(state.usageLimitResetAt == null
+            ? {}
+            : { usageLimitResetAt: state.usageLimitResetAt }),
           settledOverride: state.thread.settledOverride,
           lastVisitedAt: state.thread.lastVisitedAt,
           updatedAt: state.updatedAt,
