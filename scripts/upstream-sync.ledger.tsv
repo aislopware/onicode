@@ -10439,3 +10439,4 @@ c552dabc40	take	fix(test): desktop frontend test no longer flakes when the serve
 90b91e179d	take	perf(shared): only check protected Markdown ranges for possible insight markers (#57594)
 aa017bd7d4	take	perf(web): count file path segments without allocating arrays (#57593)
 de8c47b4c0	take	fix(web): sidebar account badge keeps its outline beside the title (#57610)
+bb84eb6431	take	perf(client-runtime): reuse the current locale formatter for reaction lists (#57601)
