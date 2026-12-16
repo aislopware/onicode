@@ -10323,3 +10323,4 @@ bbab5b0a36	take	fix(shared): preserve command output after inserting terminal ce
 8504d3fb9e	take	fix(server): thread titles use PR links in Markdown table cells (#57318)
 9b35627bae	take	resolved additive conflict keeping SubagentStopButton alongside selectShellTitle
 5fea272611	take	resolved conflicts in TimelineMinimap.tsx (kept stripRef), docs/user/keybindings.md, and 11 web i18n JSON files (added only the 2 turn-jump keys)
+fddc7a1017	take	fix(shared): JPEG attachments labelled image/jpg show as images (#57317)
