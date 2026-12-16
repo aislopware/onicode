@@ -18,6 +18,7 @@ const LIVE_SERVER_TIMEOUT = Duration.seconds(5);
 
 const jsonFlag = Flag.Boolean("json").pipe(
   Flag.withDescription("Emit JSON instead of human-readable output."),
+  Flag.withDefault(false),
 );
 
 const mcpUrlCommand = Command.make("url", {
