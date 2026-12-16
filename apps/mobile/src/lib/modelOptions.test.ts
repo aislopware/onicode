@@ -178,6 +178,7 @@ describe("mobile model options", () => {
         displayName: "Antigravity",
         enabled: true,
         installed: true,
+        status: "ready",
         availability: "available",
         auth: { status: "authenticated" },
         models: [{ slug: "gemini", name: "Gemini", capabilities: null }],
