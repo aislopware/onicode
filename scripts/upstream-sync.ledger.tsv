@@ -10235,3 +10235,4 @@ eb03853006	take	partial: took packages/shared/src/usageFormat.ts cached dateTime
 cf103d0790	take	kept Onicode useStableCallback direct wrapper in Sidebar.tsx
 b0300e44e9	take	fix(shared): preview Tcl, awk, sed, ksh, csh and CoffeeScript files as text (#57068)
 1a03499a29	take	kept Onicode unified DocumentText.VERSION (bumped 48->49) instead of upstream per-extension attachmentPaths.ts
+346e9b9b1e	take	fix(claude): a delegated task waits for its child's wake after a background Agent ends (#57071)
