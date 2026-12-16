@@ -1138,6 +1138,7 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
 });
 
 it("Escape in the empty composer shows Stop as Stopping, like a click", async () => {
+  await page.viewport(1400, 900);
   const history = threadWithHistory("stopping", 1);
   const runningRun = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = { ...history, runs: [runningRun] };

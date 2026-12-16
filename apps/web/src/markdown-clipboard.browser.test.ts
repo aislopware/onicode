@@ -60,7 +60,7 @@ describe("restoring pasted Markdown links", () => {
       case: "mailto links whose address has spaces",
       plain: "Email Jane today",
       html: '<p><a href="mailto:Jane Doe &lt;jane@example.com&gt;">Email Jane</a> today</p>',
-      expected: "[Email Jane](mailto:Jane%20Doe%20<jane@example.com>) today",
+      expected: "[Email Jane](mailto:Jane%20Doe%20%3Cjane@example.com%3E) today",
     },
     {
       case: "query-like text outside a pasted link",

@@ -24,7 +24,17 @@ vi.mock("../../state/projects", () => ({ projectEnvironment: { readFile: vi.fn()
 vi.mock("../../state/server", async () => {
   const { Atom } = await import("effect/reactivity");
   const config = Atom.make(null);
-  return { serverEnvironment: { configValueAtom: vi.fn(() => config) } };
+  const providers = Atom.make(null);
+  return {
+    serverEnvironment: {
+      configValueAtom: vi.fn(() => config),
+      providersValueAtom: vi.fn(() => providers),
+      refreshProviders: {
+        label: "refresh-providers",
+        run: () => Effect.succeed({ providers: [] }),
+      },
+    },
+  };
 });
 
 import { useComposerCommandMenu } from "./use-composer-command-menu";
