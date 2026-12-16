@@ -7,7 +7,7 @@ import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 
 it("keeps two-letter provider instance badges on a single line inside wrap-anywhere containers", async () => {
   await using screen = await render(
-    <div className="wrap-anywhere flex items-center gap-2.5 text-xs">
+    <div className="wrap-anywhere flex items-center gap-1.5 text-xs">
       <ProviderInstanceIcon
         driverKind={ProviderDriverKind.make("antigravity")}
         displayName="Antigravity nguyennamagy@"

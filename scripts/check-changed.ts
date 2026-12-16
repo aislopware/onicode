@@ -502,7 +502,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const tests = new Set(code.filter((file) => TEST.test(file)));
   for (const file of code) {
     const dir = path.dirname(file);
-    const prefix = `${path.basename(file).replace(CODE, "")}.`;
+    const prefix = `${path
+      .basename(file)
+      .replace(CODE, "")
+      .replace(/\.testkit$/, "")}.`;
     for (const entry of yield* fs.readDirectory(inRoot(dir))) {
       if (entry.startsWith(prefix) && TEST.test(entry)) {
         tests.add(path.join(dir, entry));

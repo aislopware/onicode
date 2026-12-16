@@ -38,6 +38,24 @@ const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const HTTP_GLOBAL_TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_SYNC_RESPONSE_BYTES: u64 = 64 * 1024 * 1024; // 64 MiB
 
+/// Bitwarden client identification headers expected by official Bitwarden Cloud/Enterprise
+/// (`ClientVersionValidator`, `SyncController`) and Vaultwarden.
+///
+/// `BITWARDEN_CLIENT_VERSION` is pinned to `2025.10.0`:
+/// - Satisfies mandatory `Bitwarden-Client-Version` presence on `/identity/connect/token`
+///   (enforced by Bitwarden Server 2026.4+ and Vaultwarden).
+/// - Satisfies `SSHKeyCipherMinimumVersion` (`2024.12.0`) and `DenyLegacyUserMinimumVersion`
+///   (`2025.6.0`) so `/api/sync` includes SSH key ciphers.
+/// - Remains below `MinimumClientVersionForV2Encryption` across both Bitwarden Server 2026.4-2026.10
+///   (`2025.11.0`) and 2026.11+ / Vaultwarden (`2026.10.1`) until `oni-vault-core` implements
+///   V2 COSE (`EncryptionType.CoseEncrypt0B64`) private-key unwrapping.
+const BITWARDEN_CLIENT_NAME: &str = "cli";
+const BITWARDEN_CLIENT_VERSION: &str = "2025.10.0";
+/// `DeviceType::SDK` (`21`) in Bitwarden's `DeviceType` enum, sent in both the `Device-Type`
+/// HTTP header and `deviceType` token form field.
+const BITWARDEN_DEVICE_TYPE: &str = "21";
+const BITWARDEN_USER_AGENT: &str = concat!("Onicode-Vault-Core/", env!("CARGO_PKG_VERSION"));
+
 #[derive(Debug, Clone, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct TwoFactorAuth {
     #[zeroize(skip)]
@@ -240,10 +258,17 @@ fn build_http_agent_with_os_paths(
         .timeout_global(Some(HTTP_GLOBAL_TIMEOUT))
         .max_redirects(0)
         .http_status_as_error(false)
+        .user_agent(BITWARDEN_USER_AGENT)
         .tls_config(tls)
         .build();
 
     Ok(ureq::Agent::new_with_config(config))
+}
+
+fn apply_bitwarden_headers<B>(req: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
+    req.header("Bitwarden-Client-Name", BITWARDEN_CLIENT_NAME)
+        .header("Bitwarden-Client-Version", BITWARDEN_CLIENT_VERSION)
+        .header("Device-Type", BITWARDEN_DEVICE_TYPE)
 }
 
 fn build_http_agent(extra_ca_pem: Option<&str>) -> VaultResult<ureq::Agent> {
@@ -341,6 +366,10 @@ struct TokenResponse {
     two_factor_providers: Option<Vec<serde_json::Value>>,
     #[serde(alias = "TwoFactorProviders2")]
     two_factor_providers2: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(alias = "ErrorModel", alias = "errorModel")]
+    error_model: Option<serde_json::Value>,
+    #[serde(alias = "Message")]
+    message: Option<String>,
     error_description: Option<String>,
     error: Option<String>,
 }
@@ -511,8 +540,7 @@ fn fetch_prelogin(
     let url = format!("{}/accounts/prelogin", endpoints.identity_base);
     check_allowed_url("POST", &url)?;
     let body = serde_json::json!({ "email": email.trim().to_lowercase() }).to_string();
-    let mut resp = agent
-        .post(&url)
+    let mut resp = apply_bitwarden_headers(agent.post(&url))
         .header("Content-Type", "application/json")
         .header("Accept", "application/json")
         .send(body.as_bytes())
@@ -561,8 +589,7 @@ fn exchange_token(
     let url = format!("{}/connect/token", endpoints.identity_base);
     check_allowed_url("POST", &url)?;
     let auth_email = B64URL.encode(email.trim().to_lowercase().as_bytes());
-    let mut resp = agent
-        .post(&url)
+    let mut resp = apply_bitwarden_headers(agent.post(&url))
         .header("Accept", "application/json")
         .header("Auth-Email", &auth_email)
         .send_form(form.iter().copied())
@@ -574,8 +601,19 @@ fn exchange_token(
         .limit(2 * 1024 * 1024)
         .read_to_string()
         .map_err(|e| VaultError::Network(format!("token read: {e}")))?;
-    let parsed: TokenResponse = serde_json::from_str(&text)
-        .map_err(|e| VaultError::Network(format!("token json (HTTP {status}): {e}")))?;
+    let parsed: TokenResponse = match serde_json::from_str(&text) {
+        Ok(p) => p,
+        Err(_) if !(200..300).contains(&status) => {
+            return Err(VaultError::Network(format!(
+                "Bitwarden token endpoint returned non-JSON HTTP {status}"
+            )));
+        }
+        Err(e) => {
+            return Err(VaultError::Network(format!(
+                "token json (HTTP {status}): {e}"
+            )));
+        }
+    };
     if let Some(ref map) = parsed.two_factor_providers2 {
         let providers: Vec<u8> = map.keys().filter_map(|k| k.parse::<u8>().ok()).collect();
         if !providers.is_empty() {
@@ -598,7 +636,33 @@ fn exchange_token(
     if !(200..300).contains(&status) || parsed.access_token.is_none() {
         let detail = parsed
             .error_description
-            .or(parsed.error)
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                parsed
+                    .error_model
+                    .as_ref()
+                    .and_then(|v| v.get("Message").or_else(|| v.get("message")))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| {
+                parsed
+                    .message
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .or_else(|| {
+                parsed
+                    .error
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .map(str::to_owned)
             .unwrap_or_else(|| format!("HTTP {status}"));
         return Err(VaultError::AuthFailed(format!(
             "Bitwarden token exchange failed: {detail}"
@@ -663,8 +727,8 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
                 ("username", email.trim().to_lowercase()),
                 ("password", pw_hash.to_string()),
                 ("scope", "api offline_access".into()),
-                ("client_id", "cli".into()),
-                ("deviceType", "21".into()),
+                ("client_id", BITWARDEN_CLIENT_NAME.into()),
+                ("deviceType", BITWARDEN_DEVICE_TYPE.into()),
                 ("deviceIdentifier", req.device_identifier.clone()),
                 ("deviceName", req.device_name.clone()),
             ];
@@ -698,7 +762,7 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
                 ("client_id", client_id.as_str()),
                 ("client_secret", client_secret.as_str()),
                 ("scope", "api"),
-                ("deviceType", "21"),
+                ("deviceType", BITWARDEN_DEVICE_TYPE),
                 ("deviceIdentifier", req.device_identifier.as_str()),
                 ("deviceName", req.device_name.as_str()),
             ];
@@ -766,7 +830,7 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
             }
             let form = [
                 ("grant_type", "refresh_token"),
-                ("client_id", "cli"),
+                ("client_id", BITWARDEN_CLIENT_NAME),
                 ("refresh_token", refresh_token.as_str()),
             ];
             let tok = exchange_token(&agent, &endpoints, email, &form)?;
@@ -792,10 +856,11 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
     // Execute strictly read-only GET /api/sync?excludeDomains=true
     let sync_url = format!("{}/sync?excludeDomains=true", endpoints.api_base);
     check_allowed_url("GET", &sync_url)?;
-    let mut sync_resp = agent
-        .get(&sync_url)
+    let mut sync_resp = apply_bitwarden_headers(agent.get(&sync_url))
         .header("Authorization", &format!("Bearer {access_token}"))
         .header("Accept", "application/json")
+        .header("Cache-Control", "no-store")
+        .header("Pragma", "no-cache")
         .call()
         .map_err(|e| VaultError::Network(format!("vault sync failed: {e}")))?;
     let status = sync_resp.status().as_u16();
@@ -1412,8 +1477,81 @@ mod tests {
         assert!(build_http_agent_with_os_paths(Some("not-a-valid-pem"), &[]).is_err());
     }
 
-    #[test]
-    fn full_mock_bitwarden_enterprise_sync_decrypt_and_scope_isolation() {
+    fn read_http_request(
+        stream: &mut std::net::TcpStream,
+    ) -> (String, HashMap<String, String>, String) {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut raw = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let header_end = loop {
+            let n = stream.read(&mut chunk).unwrap();
+            assert!(n > 0, "unexpected EOF reading HTTP request headers");
+            raw.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos;
+            }
+        };
+        let header_text = String::from_utf8_lossy(&raw[..header_end]);
+        let mut lines = header_text.split("\r\n");
+        let first_line = lines.next().unwrap_or("").to_string();
+        let mut headers = HashMap::new();
+        for line in lines {
+            if let Some((name, value)) = line.split_once(':') {
+                headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
+            }
+        }
+        let body_start = header_end + 4;
+        let content_length = headers
+            .get("content-length")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(0);
+        while raw.len().saturating_sub(body_start) < content_length {
+            let n = stream.read(&mut chunk).unwrap();
+            assert!(n > 0, "unexpected EOF reading HTTP request body");
+            raw.extend_from_slice(&chunk[..n]);
+        }
+        let body_end = (body_start + content_length).min(raw.len());
+        let body = String::from_utf8_lossy(&raw[body_start..body_end]).to_string();
+        (first_line, headers, body)
+    }
+
+    fn assert_bitwarden_client_headers(headers: &HashMap<String, String>) {
+        assert_eq!(
+            headers.get("bitwarden-client-name").map(String::as_str),
+            Some("cli")
+        );
+        let version = headers
+            .get("bitwarden-client-version")
+            .map(String::as_str)
+            .expect("missing Bitwarden-Client-Version header");
+        assert_eq!(version, "2025.10.0");
+        let parts: Vec<u32> = version
+            .split('.')
+            .map(|p| p.parse::<u32>().expect("numeric version component"))
+            .collect();
+        assert_eq!(parts.len(), 3);
+        let ver_tuple = (parts[0], parts[1], parts[2]);
+        assert!(
+            ver_tuple >= (2024, 12, 0),
+            "version must satisfy SSHKeyCipherMinimumVersion"
+        );
+        assert!(
+            ver_tuple < (2025, 11, 0),
+            "version must stay below V2 COSE encryption gates (2025.11.0 / 2026.10.1)"
+        );
+        assert_eq!(headers.get("device-type").map(String::as_str), Some("21"));
+        assert_eq!(
+            headers.get("user-agent").map(String::as_str),
+            Some(BITWARDEN_USER_AGENT)
+        );
+    }
+
+    fn make_mock_sync_fixture() -> (String, String, String, SymmetricKey64) {
         let email = "dev@example.com";
         let password = "correct-horse-battery-staple";
         // Use 100k PBKDF2 to also verify enterprise legacy warning + compatibility.
@@ -1477,15 +1615,20 @@ mod tests {
         })
         .to_string();
 
+        (email.into(), password.into(), sync_json, user_key)
+    }
+
+    #[test]
+    fn full_mock_bitwarden_enterprise_sync_decrypt_and_scope_isolation() {
+        let (email, password, sync_json, _user_key) = make_mock_sync_fixture();
+
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = thread::spawn(move || {
             for _ in 0..3 {
                 let (mut stream, _) = listener.accept().unwrap();
-                let mut buf = vec![0u8; 8192];
-                let n = stream.read(&mut buf).unwrap();
-                let req_str = String::from_utf8_lossy(&buf[..n]);
-                let first_line = req_str.lines().next().unwrap_or("");
+                let (first_line, headers, req_body) = read_http_request(&mut stream);
+                assert_bitwarden_client_headers(&headers);
                 let (status, body) = if first_line.contains("/identity/accounts/prelogin") {
                     (
                         "200 OK",
@@ -1493,12 +1636,25 @@ mod tests {
                             .to_string(),
                     )
                 } else if first_line.contains("/identity/connect/token") {
+                    assert!(
+                        req_body.split('&').any(|pair| pair == "deviceType=21"),
+                        "token form body missing deviceType=21: {req_body}"
+                    );
+                    assert!(
+                        req_body.split('&').any(|pair| pair == "client_id=cli"),
+                        "token form body missing client_id=cli: {req_body}"
+                    );
                     (
                         "200 OK",
                         r#"{"access_token":"tok-abc","refresh_token":"ref-xyz","expires_in":3600}"#
                             .to_string(),
                     )
                 } else if first_line.contains("/api/sync") {
+                    assert_eq!(
+                        headers.get("cache-control").map(String::as_str),
+                        Some("no-store")
+                    );
+                    assert_eq!(headers.get("pragma").map(String::as_str), Some("no-cache"));
                     ("200 OK", sync_json.clone())
                 } else {
                     ("404 Not Found", "{}".to_string())
@@ -1516,8 +1672,8 @@ mod tests {
             device_identifier: "00000000-0000-4000-8000-000000000001".into(),
             device_name: "Onicode Test".into(),
             auth: BitwardenAuthMethod::Password {
-                email: email.into(),
-                master_password: password.into(),
+                email,
+                master_password: password,
                 two_factor: None,
             },
             existing_maint_keyring: None,
@@ -1555,5 +1711,180 @@ mod tests {
         assert_eq!(entry.name, "env: Cloudflare");
         assert!(entry.item_key_64.is_some());
         assert_eq!(entry.field_meta.len(), 1);
+    }
+
+    #[test]
+    fn api_key_and_refresh_token_grants_send_bitwarden_client_headers() {
+        let (email, password, sync_json, _user_key) = make_mock_sync_fixture();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // ApiKey sends: token, prelogin, sync (3 requests)
+        // RefreshToken sends: token, sync (2 requests)
+        let server = thread::spawn(move || {
+            for _ in 0..5 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let (first_line, headers, req_body) = read_http_request(&mut stream);
+                assert_bitwarden_client_headers(&headers);
+                let (status, body) = if first_line.contains("/identity/accounts/prelogin") {
+                    (
+                        "200 OK",
+                        r#"{"kdf":0,"kdfIterations":100000,"kdfMemory":null,"kdfParallelism":null}"#
+                            .to_string(),
+                    )
+                } else if first_line.contains("/identity/connect/token") {
+                    if req_body.contains("grant_type=client_credentials") {
+                        assert!(
+                            req_body.split('&').any(|pair| pair == "deviceType=21"),
+                            "api_key form body missing deviceType=21: {req_body}"
+                        );
+                    } else if req_body.contains("grant_type=refresh_token") {
+                        assert!(
+                            req_body.split('&').any(|pair| pair == "client_id=cli"),
+                            "refresh_token form body missing client_id=cli: {req_body}"
+                        );
+                    }
+                    (
+                        "200 OK",
+                        r#"{"access_token":"tok-abc","refresh_token":"ref-next","expires_in":3600,"Kdf":0,"KdfIterations":100000}"#
+                            .to_string(),
+                    )
+                } else if first_line.contains("/api/sync") {
+                    ("200 OK", sync_json.clone())
+                } else {
+                    ("404 Not Found", "{}".to_string())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let api_out = sync_bitwarden_vault(&BitwardenSyncRequest {
+            server_url: format!("http://127.0.0.1:{port}"),
+            device_identifier: "00000000-0000-4000-8000-000000000001".into(),
+            device_name: "Onicode Test".into(),
+            auth: BitwardenAuthMethod::ApiKey {
+                email: email.clone(),
+                client_id: "user.test-client".into(),
+                client_secret: "secret-val".into(),
+                master_password: password,
+            },
+            existing_maint_keyring: None,
+            existing_scope_keyring: None,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+            extra_ca_pem: None,
+            allow_loopback_http: true,
+        })
+        .unwrap();
+        assert_eq!(api_out.catalog_items.len(), 1);
+
+        let refresh_out = sync_bitwarden_vault(&BitwardenSyncRequest {
+            server_url: format!("http://127.0.0.1:{port}"),
+            device_identifier: "00000000-0000-4000-8000-000000000001".into(),
+            device_name: "Onicode Test".into(),
+            auth: BitwardenAuthMethod::RefreshToken {
+                email,
+                refresh_token: "ref-next".into(),
+            },
+            existing_maint_keyring: Some(api_out.maint_keyring),
+            existing_scope_keyring: Some(api_out.scope_keyring),
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+            extra_ca_pem: None,
+            allow_loopback_http: true,
+        })
+        .unwrap();
+        assert_eq!(refresh_out.catalog_items.len(), 1);
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn token_exchange_surfaces_error_model_message_when_error_description_absent() {
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "400 Bad Request",
+                r#"{"error":"invalid_grant","ErrorModel":{"Message":"Username or password is incorrect. Try again."}}"#,
+                "Username or password is incorrect. Try again.",
+            ),
+            (
+                "400 Bad Request",
+                r#"{"error":"invalid_client_version","error_description":"Error description wins","ErrorModel":{"Message":"ErrorModel loses"}}"#,
+                "Error description wins",
+            ),
+            (
+                "400 Bad Request",
+                r#"{"error":"","error_description":"   ","errorModel":{"message":"Vaultwarden camelCase error"}}"#,
+                "Vaultwarden camelCase error",
+            ),
+            (
+                "400 Bad Request",
+                r#"{"error":"invalid_grant","error_description":"Survives non-object ErrorModel","ErrorModel":"unexpected-string"}"#,
+                "Survives non-object ErrorModel",
+            ),
+            (
+                "400 Bad Request",
+                r#"{"error":"invalid_grant","ErrorModel":null,"message":"Top-level compact error"}"#,
+                "Top-level compact error",
+            ),
+            (
+                "400 Bad Request",
+                r#"{"error":"invalid_grant","ErrorModel":null}"#,
+                "invalid_grant",
+            ),
+            (
+                "502 Bad Gateway",
+                "<html><body>Bad Gateway</body></html>",
+                "Bitwarden token endpoint returned non-JSON HTTP 502",
+            ),
+        ];
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server_cases: Vec<(String, String)> = cases
+            .iter()
+            .map(|(status, body, _)| ((*status).to_string(), (*body).to_string()))
+            .collect();
+        let server = thread::spawn(move || {
+            for (status, body) in server_cases {
+                let (mut stream, _) = listener.accept().unwrap();
+                let (_first_line, headers, _req_body) = read_http_request(&mut stream);
+                assert_bitwarden_client_headers(&headers);
+                let content_type = if body.starts_with('{') {
+                    "application/json"
+                } else {
+                    "text/html"
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let endpoints = resolve_endpoints(&format!("http://127.0.0.1:{port}"), true).unwrap();
+        let agent = build_http_agent_with_os_paths(None, &[]).unwrap();
+
+        for (_, _, expected) in cases {
+            let err = exchange_token(
+                &agent,
+                &endpoints,
+                "dev@example.com",
+                &[("grant_type", "password")],
+            )
+            .err()
+            .unwrap();
+            assert!(
+                err.to_string().contains(expected),
+                "expected error containing {expected:?}, got: {err}"
+            );
+        }
+
+        server.join().unwrap();
     }
 }

@@ -2820,6 +2820,7 @@
   ],
   "1d33877ef8ea3559": "Laden des API-Schlüssels wiederholen",
   "1d372f6d555dde3c": "Alle Geräte stoppen",
+  "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "1d3f6fabe9988dd2": "Thread-gebundene und Webhook-Aufgaben können nicht verschoben werden; erstelle stattdessen hier eine neue Aufgabe.",
   "1d45e88138b4a837": "Update bereit zum Herunterladen",
   "1d487dc5b3bc2704": [["name"], " aktivieren"],
@@ -2949,6 +2950,7 @@
   ],
   "1ec7e7bb272d81c4": "Höhere Werte machen Menüs, Dialoge und das Eingabefeld deckender.",
   "1ecf552066a9867c": [["signal"], " senden"],
+  "1ed037385c0ab77b": "Server dieses Projekts",
   "1ed74c01ee24f8c4": "Seitenleiste ausgeblendet",
   "1eda8f0046341481": [["path"], " gelesen"],
   "1edeca56924fd717": [["name"], " wird installiert"],
@@ -3179,6 +3181,7 @@
   "2141a2e91982916e": "E-Mail-Code",
   "2143520ca11ac13e": [["shortLabel"], " erstellen"],
   "2154e532c4f5d9e7": "Einordnung wird gestartet…",
+  "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
   "216ab7514aea1d61": "Ohne Agenten starten",
   "21737fd15a710fa9": "Datei öffnen",
   "21755d6e9eaa5f1c": "Spracheingabe starten",
@@ -4342,6 +4345,7 @@
   "2c55e87df6e25a97": ["Kapitel ", ["page"], " von ", ["count"]],
   "2c5ad3233c3687d6": "Angemeldet",
   "2c5c798252f91fdc": "Hinzufügen",
+  "2c61b7165fa9c4bb": "Nutzt die hier gesetzten Header. Jeder Agent in diesem Projekt erhält ihn.",
   "2c6975d322e1d722": ["Zuletzt geprüft: ", ["time"]],
   "2c6b81d2ab02f19e": "Aufnahmezugriff konnte nicht verifiziert werden",
   "2c720fa3093b1a00": "Designauswahl konnte nicht gespeichert werden",
@@ -6535,6 +6539,7 @@
       }
     ]
   ],
+  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
   "3f045546196dfa10": [
     [
       "term",
@@ -15057,6 +15062,7 @@
   "9275be380d3a1adc": "Dein Tastenkürzel konnte nicht gespeichert werden. Prüfe die Änderungen und versuche es erneut.",
   "928638086d11a534": "Übernommen",
   "929542200fbf35bf": "Filtern",
+  "929573e3cfc82ae9": "Es kann immer nur ein Modell gleichzeitig heruntergeladen oder geändert werden. Warten Sie, bis der aktuelle Vorgang abgeschlossen ist, und versuchen Sie es dann erneut.",
   "9296fad97c2a6585": "erkannt",
   "92a25b63cc3bf98d": "Server-Umgebung",
   "92b38d7625968c1e": "Falsches Passwort. Versuche es erneut.",
@@ -17480,6 +17486,7 @@
   "a99a4d9b381db58c": "Expo-Host nicht überall gespeichert",
   "a99ff37ac806ab6e": "Importierter Kontext",
   "a9a2220a7676e90e": "Keine Umgebung verbunden",
+  "a9a28873cfcc18bd": "Diese Server gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
   "a9a7f56f27a80bf6": "Gerät drehen",
   "a9a8ae7460482f89": ["Dateianhang, ", ["label"], ", ", ["size"]],
   "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
@@ -19725,6 +19732,7 @@
   "c04fb5fe630921bd": "In einem Archiv können nur UTF-8-Text und Bilder geöffnet werden.",
   "c058cbab7f260701": "Terminal schließen",
   "c05ccb338ab7c6a5": "Worktrees ohne Commits über den Standard-Branch hinaus entfernen.",
+  "c05d6d0dace18dc4": "Nur Agenten, die in diesem Projekt arbeiten, erhalten diese.",
   "c062521c475d6cf9": "Umgebung hinzufügen",
   "c06519791743846f": "Repositorys werden geladen…",
   "c0669001abafbec7": "Eigene Bereinigungsanweisungen",
@@ -20453,6 +20461,7 @@
   "c7fc203485504490": ["Wird bei ", ["tokens"], " Tokens automatisch komprimiert."],
   "c800cb87b7a3067d": "Bildschirm des Android-Emulators",
   "c805c04e419a7bda": "Was ein Screenreader vom geöffneten Thread hört: wenn eine Runde beginnt, dich braucht und endet. „Status und Nachrichten“ ergänzt, was der Agent vor seiner letzten Nachricht schreibt. „Alles“ ergänzt jeden Schritt.",
+  "c81395b5770debd2": "Braucht keine Anmeldung. Jeder Agent in diesem Projekt erhält ihn.",
   "c81b5fc1ee2bc0e6": [["shortLabel"], " erstellen ist derzeit nicht verfügbar."],
   "c81b748d11429657": "Repository veröffentlichen",
   "c81c997e722aef52": ["Die Review-Anfrage an ", ["logins"], " konnte nicht zurückgezogen werden"],
@@ -22291,7 +22300,6 @@
     ]
   ],
   "d810ec7c6078968a": [["name"], " löschen"],
-  "929573e3cfc82ae9": "Es kann immer nur ein Modell gleichzeitig heruntergeladen oder geändert werden. Warten Sie, bis der aktuelle Vorgang abgeschlossen ist, und versuchen Sie es dann erneut.",
   "d8110806b37e275e": "Thread konnte nicht erstellt werden",
   "d818fe0e2e529c56": "API-Schätzung",
   "d81dc62319ba223e": "Hauptansicht",
@@ -26215,10 +26223,5 @@
   ],
   "fff45771ca161794": "Skill skills.sh Agent Anweisungen SKILL.md aktivieren deaktivieren Schalter Projekt claude codex",
   "fff4e0dabbb7668d": "Neuer Thread in Gruppe",
-  "fffe0c4762768026": "Alle zurücksetzen",
-  "1ed037385c0ab77b": "Server dieses Projekts",
-  "c05d6d0dace18dc4": "Nur Agenten, die in diesem Projekt arbeiten, erhalten diese.",
-  "a9a28873cfcc18bd": "Diese Server gelten für die gesamte Umgebung. Wähle „Alle Projekte“, um sie zu ändern.",
-  "2c61b7165fa9c4bb": "Nutzt die hier gesetzten Header. Jeder Agent in diesem Projekt erhält ihn.",
-  "c81395b5770debd2": "Braucht keine Anmeldung. Jeder Agent in diesem Projekt erhält ihn."
+  "fffe0c4762768026": "Alle zurücksetzen"
 }

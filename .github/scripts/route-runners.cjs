@@ -1,17 +1,19 @@
-// Routes Linux jobs to GCE Spot or ubuntu-26.04, --mac jobs to onicode-mac or macos-26, and --ios
-// jobs to onicode-mac or xcode-27 (iOS 27.1+ Duo SDK). Checks real GCE VM state and wakes stopped VMs first.
+// Routes Linux jobs to GCE Spot or ubuntu-26.04, and --mac / --ios jobs to onicode-mac or
+// xcode-27 (macOS 27 + newest Xcode 27.x / iOS 27.1+ Duo SDK). Checks real GCE VM state and wakes stopped VMs first.
 // Usage: node route-runners.cjs <job>... [--mac <job>...] [--ios <job>...] -> writes `runners` JSON output.
 const fs = require("node:fs");
 
 const GCE = ["self-hosted", "gce-linux"];
 const HOSTED = "ubuntu-26.04";
 const MAC = ["self-hosted", "macOS", "ARM64", "onicode-mac"];
-const MAC_HOSTED = "macos-26";
+const MAC_HOSTED = "xcode-27";
 const IOS_HOSTED = "xcode-27";
 // The MacBook's agent writes the MAC_RUNNER_HEARTBEAT variable every minute while it can take jobs.
 const MAC_HEARTBEAT_SECONDS = 180;
 const RUNNERS_PER_GCE_VM = 3;
-const GCE_WAKE_WAIT_MS = 60_000;
+// Cold GCE c3d-highcpu-16 Spot VMs take ~65-80s to boot systemd + Docker + register all 3 runners;
+// waiting past 60s avoids stranding freshly woken VMs and falling back to 500s hosted server shards.
+const GCE_WAKE_WAIT_MS = 105_000;
 const GCE_POLL_INTERVAL_MS = 5_000;
 const GCE_BOOTING_GRACE_MS = 90_000;
 

@@ -62,7 +62,7 @@ gh api -X POST orgs/aislopware/actions/runners/registration-token --jq .token \
 
 The Mac jobs (release builds, nightly iOS scenarios, the iOS dev client, the iOS native module
 tests) go to a maintainer's MacBook Pro (M2 Pro, 32 GB) while it reports in, and to hosted
-`macos-26` (macOS desktop) / `xcode-27` (iOS 27.1+ / iPhone Duo SDK) otherwise. Hosted macOS is slower (a cold iOS dev client build took 395 s on the
+`xcode-27` (macOS 27 + newest Xcode 27.x / iOS 27.1+ Duo SDK) otherwise. Hosted macOS is slower (a cold iOS dev client build took 395 s on the
 MacBook and over 26 minutes hosted) and often has no capacity for arm64 jobs.
 
 [`agent.sh`](macbook/agent.sh), a LaunchAgent on the MacBook, watches for queued `onicode-mac`
@@ -92,7 +92,7 @@ brew trust openai/tools && brew install openai/tools/tart gh jq
 gh auth login -h github.com -p https -w -s admin:org
 mkdir -p ~/onicode-mac && cp agent.sh job-started.sh provision-base.sh ~/onicode-mac/
 mkfile -n 150g ~/onicode-mac/cache.img
-tart clone zot.jmango360.dev/cirruslabs/macos-golden-gate-xcode:27.2 onicode-mac-base
+tart clone zot.jmango360.dev/cirruslabs/macos-golden-gate-xcode:27.3 onicode-mac-base
 tart set onicode-mac-base --cpu 8 --memory 20480
 tart run onicode-mac-base --no-graphics --disk="$HOME/onicode-mac/cache.img" &
 tart exec -i onicode-mac-base sh -c 'cat > /tmp/job-started.sh' < ~/onicode-mac/job-started.sh

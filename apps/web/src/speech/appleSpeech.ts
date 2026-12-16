@@ -1,6 +1,5 @@
+import { isMacPlatform } from "@onicode/shared/keybindings";
 import { useSyncExternalStore } from "react";
-
-import { isMacPlatform } from "../lib/utils";
 
 const emptyLocales: readonly string[] = [];
 let locales = emptyLocales;

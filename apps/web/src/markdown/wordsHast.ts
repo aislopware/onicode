@@ -122,11 +122,11 @@ const SPECIAL_SCOPE = new Set(
 );
 const TABLE_SCOPE = new Set(["table"]);
 const PARAGRAPH = new Set(["p"]);
-const cell = { ends: new Set(["td", "th", "caption"]), scope: TABLE_SCOPE };
+const cell = { ends: new Set(["td", "th", "caption", "colgroup"]), scope: TABLE_SCOPE };
 const definition = { ends: new Set(["dd", "dt"]), scope: SPECIAL_SCOPE };
-// A row group or row closes the open cell, row and caption under its table.
+// A row group, caption, or column group closes the open section, row, cell, caption, and colgroup under its table.
 const section = {
-  ends: new Set(["tbody", "thead", "tfoot", "tr", "td", "th", "caption"]),
+  ends: new Set(["tbody", "thead", "tfoot", "tr", "td", "th", "caption", "colgroup"]),
   scope: TABLE_SCOPE,
 };
 const IMPLIED_END = new Map<string, { ends: ReadonlySet<string>; scope: ReadonlySet<string> }>([
@@ -135,10 +135,12 @@ const IMPLIED_END = new Map<string, { ends: ReadonlySet<string>; scope: Readonly
   ["dt", definition],
   ["td", cell],
   ["th", cell],
-  ["tr", { ends: new Set(["tr", "td", "th", "caption"]), scope: TABLE_SCOPE }],
+  ["tr", { ends: new Set(["tr", "td", "th", "caption", "colgroup"]), scope: TABLE_SCOPE }],
   ["tbody", section],
   ["thead", section],
   ["tfoot", section],
+  ["caption", section],
+  ["colgroup", section],
 ]);
 // What a new ruby base or annotation container, or else a new reading or bracket, closes.
 const RUBY_PARTS = new Set(["rb", "rp", "rt", "rtc"]);

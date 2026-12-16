@@ -2840,6 +2840,7 @@
   ],
   "1d33877ef8ea3559": "Reintentar la carga de la clave de API",
   "1d372f6d555dde3c": "Detener todos los dispositivos",
+  "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "1d3f6fabe9988dd2": "Las tareas vinculadas a un hilo y las de webhook no se pueden mover; crea aquí una tarea nueva en su lugar.",
   "1d45e88138b4a837": "Actualización lista para descargar",
   "1d487dc5b3bc2704": ["Activar ", ["name"]],
@@ -2971,6 +2972,7 @@
   ],
   "1ec7e7bb272d81c4": "Los valores más altos hacen más sólidos los menús, los cuadros de diálogo y el cuadro de mensaje.",
   "1ecf552066a9867c": ["Enviar ", ["signal"]],
+  "1ed037385c0ab77b": "Servidores de este proyecto",
   "1ed74c01ee24f8c4": "Barra lateral oculta",
   "1eda8f0046341481": ["Leyó ", ["path"]],
   "1edeca56924fd717": ["Instalando ", ["name"]],
@@ -3203,6 +3205,7 @@
   "2141a2e91982916e": "Código por correo",
   "2143520ca11ac13e": ["Crear ", ["shortLabel"]],
   "2154e532c4f5d9e7": "Iniciando el análisis…",
+  "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
   "216ab7514aea1d61": "Empezar sin agente",
   "21737fd15a710fa9": "Abrir archivo",
   "21755d6e9eaa5f1c": "Iniciar entrada de voz",
@@ -4365,6 +4368,7 @@
   "2c55e87df6e25a97": ["Capítulo ", ["page"], " de ", ["count"]],
   "2c5ad3233c3687d6": "Sesión iniciada",
   "2c5c798252f91fdc": "Añadir",
+  "2c61b7165fa9c4bb": "Usa los encabezados definidos aquí. Todos los agentes de este proyecto lo reciben.",
   "2c6975d322e1d722": ["Comprobado ", ["time"]],
   "2c6b81d2ab02f19e": "No se pudo verificar el acceso de captura",
   "2c720fa3093b1a00": "No se pudo guardar la selección de tema",
@@ -6549,6 +6553,7 @@
       }
     ]
   ],
+  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador.",
   "3f045546196dfa10": [
     "Copiar la rama de la ",
     [
@@ -15077,6 +15082,7 @@
   "9275be380d3a1adc": "No se pudo guardar tu atajo. Revisa los cambios y vuelve a intentarlo.",
   "928638086d11a534": "Consumido",
   "929542200fbf35bf": "Filtrar",
+  "929573e3cfc82ae9": "Solo se puede descargar o cambiar un modelo a la vez. Espera a que termine el actual y vuelve a intentarlo.",
   "9296fad97c2a6585": "detectado",
   "92a25b63cc3bf98d": "Entorno del servidor",
   "92b38d7625968c1e": "Contraseña incorrecta. Inténtalo de nuevo.",
@@ -17483,6 +17489,7 @@
   "a99a4d9b381db58c": "El host de Expo no se guardó en todos los entornos",
   "a99ff37ac806ab6e": "Contexto importado",
   "a9a2220a7676e90e": "Ningún entorno conectado",
+  "a9a28873cfcc18bd": "Estos servidores se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
   "a9a7f56f27a80bf6": "Girar dispositivo",
   "a9a8ae7460482f89": ["Archivo adjunto, ", ["label"], ", ", ["size"]],
   "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
@@ -19735,6 +19742,7 @@
   "c04fb5fe630921bd": "Dentro de un archivo comprimido solo se pueden abrir texto UTF-8 e imágenes.",
   "c058cbab7f260701": "Cerrar terminal",
   "c05ccb338ab7c6a5": "Quita los worktrees sin commits más allá de la rama predeterminada.",
+  "c05d6d0dace18dc4": "Solo los agentes que trabajan en este proyecto los reciben.",
   "c062521c475d6cf9": "Añadir entorno",
   "c06519791743846f": "Cargando repositorios…",
   "c0669001abafbec7": "Instrucciones de limpieza personalizadas",
@@ -20462,6 +20470,7 @@
   "c7fc203485504490": ["Se compacta automáticamente a los ", ["tokens"], " tokens."],
   "c800cb87b7a3067d": "Pantalla del emulador de Android",
   "c805c04e419a7bda": "Lo que oye un lector de pantalla del hilo abierto: el inicio de un turno, cuando te necesita y su final. Estado y mensajes añade lo que el agente escribe antes de su último mensaje. Todo añade cada paso.",
+  "c81395b5770debd2": "No necesita iniciar sesión. Todos los agentes de este proyecto lo reciben.",
   "c81b5fc1ee2bc0e6": ["Crear ", ["shortLabel"], " no está disponible en este momento."],
   "c81b748d11429657": "Publicar repositorio",
   "c81c997e722aef52": ["No se pudo retirar la solicitud de revisión a ", ["logins"]],
@@ -22275,7 +22284,6 @@
     ]
   ],
   "d810ec7c6078968a": ["Eliminar ", ["name"]],
-  "929573e3cfc82ae9": "Solo se puede descargar o cambiar un modelo a la vez. Espera a que termine el actual y vuelve a intentarlo.",
   "d8110806b37e275e": "No se pudo crear el hilo",
   "d818fe0e2e529c56": "Estimación de API",
   "d81dc62319ba223e": "Vista principal",
@@ -26208,10 +26216,5 @@
   ],
   "fff45771ca161794": "skill skills.sh agente instrucciones SKILL.md activar desactivar interruptor proyecto claude codex",
   "fff4e0dabbb7668d": "Nuevo hilo en el grupo",
-  "fffe0c4762768026": "Restablecer todo",
-  "1ed037385c0ab77b": "Servidores de este proyecto",
-  "c05d6d0dace18dc4": "Solo los agentes que trabajan en este proyecto los reciben.",
-  "a9a28873cfcc18bd": "Estos servidores se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
-  "2c61b7165fa9c4bb": "Usa los encabezados definidos aquí. Todos los agentes de este proyecto lo reciben.",
-  "c81395b5770debd2": "No necesita iniciar sesión. Todos los agentes de este proyecto lo reciben."
+  "fffe0c4762768026": "Restablecer todo"
 }

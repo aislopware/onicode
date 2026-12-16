@@ -12,6 +12,11 @@ const INERT = [
   /^\.(agents|cursor|vscode|devcontainer|repos)\//,
   /^[^/]+\.md$/,
   /^LICENSE$/,
+  // Review/security bot configs and repo metadata do not affect runtime code or tests.
+  /^(cubic\.yaml|greptile\.json|socket\.yml|\.coderabbit\.(?:yaml|yml|config\.ts))$/,
+  /^\.github\/(?:ISSUE_TEMPLATE|codeql)\//,
+  /^\.github\/(?:pull_request_template|SECURITY)\.md$/,
+  /^\.github\/workflows\/(?:codeql|cache-prune|nightly-quality|farm-release|desktop-windows|windows-tests|mobile-fingerprint-check|toolchain-cache|ios-dev-client|release)\.yml$/,
   // Self-hosted runner setup, applied by hand on the runner hosts.
   /^infra\/ci-runners\//,
 ];
@@ -43,6 +48,10 @@ const EXTRA_OWNERS = [
     /^assets\/(?:dev|prod)\//,
     ["@onicode/desktop", "@onicode/mobile", "@onicode/web", "@onicode/scripts"],
   ],
+  // apps/server/src/triage/triagePrompt.test.ts verifies PLAYBOOK.md matches the bundled copy.
+  [/^\.github\/triage\//, ["onicode"]],
+  // Standalone workflow helper scripts (codeql-changes is tested under @onicode/scripts).
+  [/^\.github\/scripts\/(?:codeql-changes|scenario-changes)\./, ["@onicode/scripts"]],
 ];
 const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot|onicode-broker)\//;
 
@@ -195,7 +204,8 @@ function main() {
           .readFileSync(args[pathsIndex + 1], "utf8")
           .split("\n")
           .filter(Boolean);
-  const { affected, outputs } = decide(files, readWorkspace(), args.includes("--full"));
+  const packages = readWorkspace();
+  const { affected, outputs } = decide(files, packages, args.includes("--full"));
 
   console.error(`Affected packages: ${affected.join(", ") || "none"}`);
   for (const [key, value] of Object.entries(outputs)) console.log(`${key}=${value}`);

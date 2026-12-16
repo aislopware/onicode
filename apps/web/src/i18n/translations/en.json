@@ -2817,6 +2817,7 @@
   "1d299a360bcea728": ["Click to queue, ", ["modifier"], "-click or ", ["shortcut"], " to steer"],
   "1d33877ef8ea3559": "Retry loading API key",
   "1d372f6d555dde3c": "Stop all devices",
+  "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "1d3f6fabe9988dd2": "Thread-bound and webhook tasks cannot be moved; create a new task here instead.",
   "1d45e88138b4a837": "Update ready to download",
   "1d487dc5b3bc2704": ["Enable ", ["name"]],
@@ -2942,6 +2943,7 @@
   ],
   "1ec7e7bb272d81c4": "Higher values make menus, dialogs, and the composer more solid.",
   "1ecf552066a9867c": ["Send ", ["signal"]],
+  "1ed037385c0ab77b": "This project's servers",
   "1ed74c01ee24f8c4": "Sidebar hidden",
   "1eda8f0046341481": ["Read ", ["path"]],
   "1edeca56924fd717": ["Installing ", ["name"]],
@@ -3174,6 +3176,7 @@
   "2141a2e91982916e": "Email Code",
   "2143520ca11ac13e": ["Create ", ["shortLabel"]],
   "2154e532c4f5d9e7": "Starting triage…",
+  "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
   "216ab7514aea1d61": "Start without an agent",
   "21737fd15a710fa9": "Open file",
   "21755d6e9eaa5f1c": "Start voice input",
@@ -4335,6 +4338,7 @@
   "2c55e87df6e25a97": ["Chapter ", ["page"], " of ", ["count"]],
   "2c5ad3233c3687d6": "Signed in",
   "2c5c798252f91fdc": "Add",
+  "2c61b7165fa9c4bb": "Uses the headers set here. Every agent in this project gets it.",
   "2c6975d322e1d722": ["Checked ", ["time"]],
   "2c6b81d2ab02f19e": "Couldn't verify capture access",
   "2c720fa3093b1a00": "Couldn’t save theme selection",
@@ -6479,6 +6483,7 @@
       }
     ]
   ],
+  "3f03e263cdc77407": "Send again once they appear in the draft.",
   "3f045546196dfa10": [
     "Copy ",
     [
@@ -14884,6 +14889,7 @@
   "9275be380d3a1adc": "Couldn't save your shortcut. Review the changes and try again.",
   "928638086d11a534": "Consumed",
   "929542200fbf35bf": "Filter",
+  "929573e3cfc82ae9": "Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.",
   "9296fad97c2a6585": "detected",
   "92a25b63cc3bf98d": "Server environment",
   "92b38d7625968c1e": "Incorrect password. Try again.",
@@ -17274,6 +17280,7 @@
   "a99a4d9b381db58c": "Expo host not saved everywhere",
   "a99ff37ac806ab6e": "Imported context",
   "a9a2220a7676e90e": "No environment connected",
+  "a9a28873cfcc18bd": "These servers apply to the whole environment. Select All projects to change them.",
   "a9a7f56f27a80bf6": "Rotate device",
   "a9a8ae7460482f89": ["File attachment, ", ["label"], ", ", ["size"]],
   "a9ac84e6248e24af": [["machine"], ": ", ["state"]],
@@ -19485,6 +19492,7 @@
   "c04fb5fe630921bd": "Only UTF-8 text and images can be opened inside an archive.",
   "c058cbab7f260701": "Close Terminal",
   "c05ccb338ab7c6a5": "Remove worktrees with no commits beyond the default branch.",
+  "c05d6d0dace18dc4": "Only agents working in this project get these.",
   "c062521c475d6cf9": "Add environment",
   "c06519791743846f": "Loading repositories…",
   "c0669001abafbec7": "Custom cleanup instructions",
@@ -20207,6 +20215,7 @@
   "c7fc203485504490": ["Auto-compacts at ", ["tokens"], " tokens."],
   "c800cb87b7a3067d": "Android Emulator screen",
   "c805c04e419a7bda": "What a screen reader hears from the open thread: a turn starting, needing you, and ending. Status and messages adds what the agent writes before its last message. Everything adds each step.",
+  "c81395b5770debd2": "Needs no sign-in. Every agent in this project gets it.",
   "c81b5fc1ee2bc0e6": ["Create ", ["shortLabel"], " is currently unavailable."],
   "c81b748d11429657": "Publish repository",
   "c81c997e722aef52": ["Could not take back the review request to ", ["logins"]],
@@ -22003,7 +22012,6 @@
     ]
   ],
   "d810ec7c6078968a": ["Delete ", ["name"]],
-  "929573e3cfc82ae9": "Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.",
   "d8110806b37e275e": "Could not create thread",
   "d818fe0e2e529c56": "API estimate",
   "d81dc62319ba223e": "Main view",
@@ -25875,10 +25883,5 @@
   ],
   "fff45771ca161794": "skill skills.sh agent instructions SKILL.md enable disable switch project claude codex",
   "fff4e0dabbb7668d": "New thread in group",
-  "fffe0c4762768026": "Reset all",
-  "1ed037385c0ab77b": "This project's servers",
-  "c05d6d0dace18dc4": "Only agents working in this project get these.",
-  "a9a28873cfcc18bd": "These servers apply to the whole environment. Select All projects to change them.",
-  "2c61b7165fa9c4bb": "Uses the headers set here. Every agent in this project gets it.",
-  "c81395b5770debd2": "Needs no sign-in. Every agent in this project gets it."
+  "fffe0c4762768026": "Reset all"
 }

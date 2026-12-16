@@ -1,8 +1,13 @@
+import { msg } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
+import { countMovedQuestionImports } from "~/questionAttachments";
+import { toastManager } from "../ui/toast";
 import { invalidatePendingSubmit } from "./preparingComposerImages";
 
 // Count per draft so overlapping pastes cannot release each other and strand chips.
 class PendingDraftWork {
   private readonly counts = new Map<string, number>();
+  private readonly skillTextReads = new Set<string>();
   private readonly waiters = new Map<string, Set<() => void>>();
 
   begin(draftKey: string): void {
@@ -46,6 +51,22 @@ class PendingDraftWork {
     });
   }
 
+  /** A `:skill-name` read holds the send like an import, but leaves no chip to wait on. */
+  async readSkillText(draftKey: string, read: () => Promise<void>) {
+    this.begin(draftKey);
+    this.skillTextReads.add(draftKey);
+    try {
+      await read();
+    } finally {
+      this.skillTextReads.delete(draftKey);
+      this.end(draftKey);
+    }
+  }
+
+  readingSkillText(draftKey: string): boolean {
+    return this.skillTextReads.has(draftKey);
+  }
+
   has(draftKey: string): boolean {
     return (this.counts.get(draftKey) ?? 0) > 0;
   }
@@ -53,3 +74,25 @@ class PendingDraftWork {
 
 // Keep claims across composer remounts.
 export const pendingDraftWork = new PendingDraftWork();
+
+export function notifyIfDraftWorkPending(draftKey: string, resolve: MessageResolver): boolean {
+  if (!pendingDraftWork.has(draftKey)) return false;
+  toastManager.add(
+    pendingDraftWork.readingSkillText(draftKey)
+      ? {
+          type: "info",
+          title: resolve(msg("Still inserting skill instructions into this message.")),
+          description: resolve(msg("Send again once they appear in the draft.")),
+        }
+      : {
+          type: "info",
+          title: resolve(msg("Still bringing attached context into this message.")),
+          // An attachment that followed a closed question here has no chip.
+          description:
+            countMovedQuestionImports(draftKey) > 0
+              ? resolve(msg("Send again when it's ready."))
+              : resolve(msg("Send again once its chip resolves.")),
+        },
+  );
+  return true;
+}

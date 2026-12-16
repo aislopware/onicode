@@ -18,7 +18,7 @@ const APP_BUNDLE_ID = isDevelopment
   ? `dev.aislopware.onicode.dev.${devBundleIdSuffix || "local"}`
   : "dev.aislopware.onicode";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["onicode-dev"] : ["onicode"];
-const LAUNCHER_VERSION = 20;
+const LAUNCHER_VERSION = 21;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",
@@ -268,7 +268,9 @@ function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
     NSScreenCaptureUsageDescription:
-      "Onicode captures the active window when you use the snapshot shortcut.",
+      "Onicode uses screen access for window snapshots and to start chat minimap audio sync. Sync stops video immediately.",
+    NSAudioCaptureUsageDescription:
+      "The chat minimap reacts to system audio, including calls and alerts. Audio stays on this Mac and is never saved.",
     NSDocumentsFolderUsageDescription: "Onicode reads project files you open in the desktop app.",
   };
 }

@@ -76,8 +76,11 @@ const VIDEO_EXTENSION_PATTERN = /\.(?:mp4|webm|mov|m4v|ogv)$/iu;
  * run stops at the next `<`, so a run of unterminated tags stays linear.
  */
 const TAG_ATTRIBUTES = String.raw`(?:[^<>=]|=\s*(?:"[^"]*"|'[^']*'|[^\s<>"'][^\s<>]*(?![^\s<>]))|=(?=\s*[<>]))*`;
+// Consume comments as a unit (including HTML5 abrupt-closing `<!-->` / `<!--->`) so a disabled
+// <source> cannot win over a live one. An unclosed comment consumes to the end in one linear pass.
+const HTML_COMMENT_UNIT = String.raw`<!--(?:>|->|[^-]*(?:-(?!->)[^-]*)*(?:-->|$))`;
 const VIDEO_SOURCE_TAG_PATTERN = new RegExp(
-  String.raw`<(?:video|source)(?=[\s/>])(${TAG_ATTRIBUTES})>`,
+  String.raw`${HTML_COMMENT_UNIT}|<(?:video|source)(?=[\s/>])(${TAG_ATTRIBUTES})>`,
   "giu",
 );
 const HTML_ATTRIBUTE_PATTERN = /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/gu;
@@ -85,7 +88,8 @@ const HTML_AMPERSAND_REFERENCE_PATTERN = /&(?:amp|AMP|#0*38|#[xX]0*26);/gu;
 
 function videoTagSource(html: string): string | undefined {
   for (const tag of html.matchAll(VIDEO_SOURCE_TAG_PATTERN)) {
-    for (const attribute of tag[1]!.matchAll(HTML_ATTRIBUTE_PATTERN)) {
+    if (tag[1] === undefined) continue;
+    for (const attribute of tag[1].matchAll(HTML_ATTRIBUTE_PATTERN)) {
       if (attribute[1]!.toLowerCase() !== "src") continue;
       const value = attribute[2] ?? attribute[3] ?? attribute[4];
       if (value) return value.replace(HTML_AMPERSAND_REFERENCE_PATTERN, "&");

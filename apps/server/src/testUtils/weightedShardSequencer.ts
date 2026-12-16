@@ -7,17 +7,21 @@ import { BaseSequencer, type TestSpecification } from "vite-plus/test/node";
 import shardWeights from "./shardWeights.json" with { type: "json" };
 
 // Use the recorded median for new files.
-const UNRECORDED_FILE_SECONDS = 0.6;
+const UNRECORDED_FILE_SECONDS = 0.8;
 
 const recordedSeconds: Readonly<Record<string, number>> = shardWeights;
 
 // Include import time (~1/3 of CI shards) in weights; derive identical splits so each file runs once.
 export class WeightedShardSequencer extends BaseSequencer {
+  private keyOf(spec: TestSpecification): string {
+    return NodePath.relative(this.ctx.config.root, spec.moduleId).replaceAll("\\", "/");
+  }
+
   override async shard(files: TestSpecification[]) {
     const { index, count } = this.ctx.config.shard ?? { index: 1, count: 1 };
     const weighted = files
       .map((spec) => {
-        const key = NodePath.relative(this.ctx.config.root, spec.moduleId).replaceAll("\\", "/");
+        const key = this.keyOf(spec);
         return { spec, key, seconds: recordedSeconds[key] ?? UNRECORDED_FILE_SECONDS };
       })
       .toSorted((a, b) => b.seconds - a.seconds || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
@@ -31,5 +35,15 @@ export class WeightedShardSequencer extends BaseSequencer {
       if (lightest === index - 1) picked.push(file.spec);
     }
     return picked;
+  }
+
+  override async sort(files: TestSpecification[]) {
+    return files
+      .map((spec) => {
+        const key = this.keyOf(spec);
+        return { spec, key, seconds: recordedSeconds[key] ?? UNRECORDED_FILE_SECONDS };
+      })
+      .toSorted((a, b) => b.seconds - a.seconds || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+      .map((item) => item.spec);
   }
 }

@@ -85,6 +85,7 @@ describe("AttachmentClaims", () => {
         NodeFS.writeFileSync(`${path}.v45.txt`, "ії 49 €");
         NodeFS.writeFileSync(`${path}.v46.txt`, "ії 49 €");
         NodeFS.writeFileSync(`${path}.v47.txt`, "ії 49 €");
+        NodeFS.writeFileSync(`${path}.v49.txt`, "stale\tcolumn");
 
         const claimed = yield* claimPendingAttachments({
           threadId: "thread-claims-rtf",
