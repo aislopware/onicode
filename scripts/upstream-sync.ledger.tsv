@@ -10047,3 +10047,4 @@ e55d33109e	take	test(web): inline confirm tests no longer disarm during a slow c
 5be1af763f	take	preserve trackNativeContextMenu for non-darwin desktopBridge and stub getClientPlatform in localApi.test.ts
 a3c54203db	take	fix(shared): preview TeX, BibTeX, reStructuredText, AsciiDoc and Org files as text (#56921)
 5758d7a309	skip	--reason 100% apps/mobile-nitro and nitro-ui-* patches (Onicode uses classic React Native apps/mobile)
+7df90826bf	take	keep both line-range and line-column-range cases in fileLinks.test.ts
