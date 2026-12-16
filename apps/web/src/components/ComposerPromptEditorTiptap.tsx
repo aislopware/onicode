@@ -1892,12 +1892,14 @@ function ComposerPromptEditorTiptapInner(
                 // Chromium does not move forward from just before a chip that starts a
                 // line, so step over the chip and retry.
                 const chip = focusNode?.childNodes[focusOffset];
+                const htmlElementCtor =
+                  view.dom.ownerDocument.defaultView?.HTMLElement ?? HTMLElement;
                 if (
                   backward ||
                   !focusNode ||
                   selection.focusNode !== focusNode ||
                   selection.focusOffset !== focusOffset ||
-                  !(chip instanceof HTMLElement) ||
+                  !(chip instanceof htmlElementCtor) ||
                   chip.isContentEditable
                 ) {
                   break;

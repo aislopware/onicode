@@ -183,12 +183,14 @@ export const ceilingDirectoriesEnv = (
   ceiling: string,
   platform: NodeJS.Platform,
 ): NodeJS.ProcessEnv => {
-  const inherited = env.GIT_CEILING_DIRECTORIES;
-  return {
-    GIT_CEILING_DIRECTORIES: inherited
-      ? `${ceiling}${platform === "win32" ? ";" : ":"}${inherited}`
-      : ceiling,
-  };
+  const keys = Object.keys(env).filter((name) =>
+    platform === "win32"
+      ? name.toUpperCase() === "GIT_CEILING_DIRECTORIES"
+      : name === "GIT_CEILING_DIRECTORIES",
+  );
+  const inherited = keys.length > 0 ? env[keys.at(-1)!] : undefined;
+  const value = inherited ? `${ceiling}${platform === "win32" ? ";" : ":"}${inherited}` : ceiling;
+  return Object.fromEntries([...keys, "GIT_CEILING_DIRECTORIES"].map((name) => [name, value]));
 };
 
 const REPOSITORY_SELECTORS = new Set([

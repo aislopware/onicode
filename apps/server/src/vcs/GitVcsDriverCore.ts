@@ -4682,7 +4682,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       executeGitWithStableDiagnostics(
         "GitVcsDriver.statusDetails.numstat",
         cwd,
-        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
+        [
+          ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+          "diff-index",
+          "-M",
+          "--raw",
+          "--numstat",
+          "-z",
+          ref,
+          "--",
+        ],
         {
           allowNonZeroExit: true,
           maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
@@ -6852,7 +6861,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "GitVcsDriver.readBranchChangeTotals",
         cwd,
         // Plumbing: porcelain diff refreshes and rewrites the real index, taking index.lock.
-        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
+        [
+          ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+          "diff-index",
+          "-M",
+          "--raw",
+          "--numstat",
+          "-z",
+          ref,
+          "--",
+        ],
         {
           allowNonZeroExit: true,
           maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,

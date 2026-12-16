@@ -1035,9 +1035,20 @@ function timelineEntryIsCompaction(entry: TimelineEntry): boolean {
 }
 
 function responseBoundaryRunId(entry: TimelineEntry): RunId | null {
-  if (entry.kind === "message") return entry.message.runId ?? null;
-  if (entry.kind === "work") return entry.entry.runId ?? null;
-  return null;
+  switch (entry.kind) {
+    case "message":
+      return entry.message.runId ?? null;
+    case "work":
+      return entry.entry.runId ?? null;
+    case "html-render":
+    case "sent-message":
+    case "mcp-app":
+      return entry.runId;
+    case "proposed-plan":
+      return entry.proposedPlan.runId;
+    case "event":
+      return entry.projectedItem.item.runId;
+  }
 }
 
 // Group promptless restarts under the initiating prompt until settled.

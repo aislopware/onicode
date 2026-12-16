@@ -465,6 +465,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     ensureDeviceDirectory(config.stateDir, directory).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
+      Effect.provideService(HostProcess.Platform, hostPlatform),
       Effect.mapError(
         (cause) =>
           new DeviceHost.DeviceHostError({

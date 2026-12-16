@@ -9,7 +9,15 @@ export function commandNotificationLabel(
     /^(Command "(.+))(" (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?)$/u.exec(
       notification.summary,
     );
-  return match ? { label: match[1]!, command: match[2]!, suffix: match[3]! } : undefined;
+  if (
+    !match ||
+    /"(?: (?:finished|failed|was stopped|updated)(?: \(exit -?\d+\))?)?(?:,| and) command "/u.test(
+      match[2]!,
+    )
+  ) {
+    return undefined;
+  }
+  return { label: match[1]!, command: match[2]!, suffix: match[3]! };
 }
 
 export function truncatedCommandNotificationPrefix(

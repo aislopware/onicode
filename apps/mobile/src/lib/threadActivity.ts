@@ -2200,7 +2200,8 @@ function startsResponse(entry: ThreadFeedEntry): boolean {
   return (
     (entry.type === "message" && entry.message.role === "user" && !isSteerMessage(entry.message)) ||
     (entry.type === "activity-group" &&
-      entry.activities.some((activity) => activity.projectedItem.item.type === "notification"))
+      entry.activities.length === 1 &&
+      entry.activities[0]!.projectedItem.item.type === "notification")
   );
 }
 
@@ -2896,7 +2897,7 @@ function isWorkLogFeedRow(row: ThreadFeedEntry | undefined): boolean {
         row.activities.every(
           (activity) =>
             !activity.prominent &&
-            activity.projectedItem.item.type !== "notification" &&
+            (activity.projectedItem.item.type !== "notification" || row.activities.length > 1) &&
             activity.projectedItem.item.type !== "subagent",
         )))
   );

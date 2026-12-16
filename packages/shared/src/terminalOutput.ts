@@ -559,17 +559,17 @@ class Terminal {
     this.saved = screen.saved;
   }
 
-  write(text: string, insert = false): void {
+  write(text: string, insert = false, pen = this.pen): void {
     let line = this.lines[this.row]!;
     const length = lineWidth(line);
     const width = textWidth(text);
     if (this.col === length && this.owned.has(line)) {
       const units = lineLength(line);
-      pushRun(line as Array<Run>, { pen: this.pen, text });
+      pushRun(line as Array<Run>, { pen, text });
       lineWidths.set(line, length + width);
       lineLengths.set(line, units + text.length);
     } else {
-      line = writeLine(line, this.col, text, this.pen, width, insert);
+      line = writeLine(line, this.col, text, pen, width, insert);
       this.owned.add(line);
     }
     if (!insert) this.col += width;
@@ -652,7 +652,7 @@ class Terminal {
     switch (final) {
       case "@":
         if (this.col < lineWidth(this.lines[this.row]!))
-          this.write(" ".repeat(Math.min(count, this.maxChars)), true);
+          this.write(" ".repeat(Math.min(count, this.maxChars)), true, "");
         return;
       case "A":
         return this.moveTo(this.row - count, this.col);
