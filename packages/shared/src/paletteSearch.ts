@@ -3,6 +3,7 @@
 import type { OrchestrationV2ThreadOpens } from "@onicode/contracts";
 
 import { WORKTREE_BRANCH_PREFIX } from "./git.ts";
+import { graphemeCeil, graphemeFloor } from "./String.ts";
 
 const ALPHANUMERIC = /[\p{L}\p{N}]/u;
 // A vowel sign or accent; variation selectors follow emoji ("⚠️"), not letters.
@@ -1811,11 +1812,15 @@ export function splitSearchText(
   const parts: SearchTextPart[] = [];
   let cursor = 0;
   for (const range of ranges) {
-    if (range.start > cursor) {
-      parts.push({ text: text.slice(cursor, range.start), highlighted: false, start: cursor });
+    // A bold part is shaped alone, so a cut inside किताबें or 👍🏽 draws a dotted circle or a lone swatch.
+    const start = Math.max(cursor, graphemeFloor(text, range.start));
+    const end = graphemeCeil(text, range.end);
+    if (end <= start) continue;
+    if (start > cursor) {
+      parts.push({ text: text.slice(cursor, start), highlighted: false, start: cursor });
     }
-    parts.push({ text: text.slice(range.start, range.end), highlighted: true, start: range.start });
-    cursor = range.end;
+    parts.push({ text: text.slice(start, end), highlighted: true, start });
+    cursor = end;
   }
   if (cursor < text.length || parts.length === 0) {
     parts.push({ text: text.slice(cursor), highlighted: false, start: cursor });
