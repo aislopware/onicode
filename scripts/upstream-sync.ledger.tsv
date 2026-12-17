@@ -10700,3 +10700,4 @@ fdfc053eaf	take	regenerated assets.generated.ts via vp run html-render:generate
 9d879b966f	take	fix(opencode): open usage databases in the scan worker (#45873)
 f2ea884819	take	fix(server): count a Grok hub account and its Grok Build login once in Limits (#58073)
 580601b9f0	take	fix(claude): web fetch rows show the fetched summary, not the raw result JSON (#58077)
+373ba410fc	skip	Onicode #968 Unified Code Mode routes user MCP servers through unified MCP Hub; OpenCode 2 t3u- prefix does not exist
