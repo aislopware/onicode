@@ -10762,3 +10762,4 @@ bd60aee109	skip	hosted web app only; Onicode removed resolveCurrentOriginPairing
 086333578a	take	fix(web): an ssh:// address in Add environment keeps its username and host (#58195)
 5d7b56d150	take	surgically updated Polish day-label keys in web and mobile pl.json
 04ab6c2f63	take	surgically applied plural workflow-runs i18n keys across all 22 locale files
+13ab3bede8	take	fix(server): finished Antigravity subagents settle instead of lingering in the sidebar (#58132)
