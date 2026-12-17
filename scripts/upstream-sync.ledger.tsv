@@ -10767,3 +10767,4 @@ bd60aee109	skip	hosted web app only; Onicode removed resolveCurrentOriginPairing
 2fb85d8fbe	take	kept Onicode resolveLinkTarget symlink containment and MAX_PENDING_LINK_TARGET_PROBES concurrency cap in isFile()
 bcfc77284a	take	kept Onicode forgetRecorded() call alongside peer session revocation
 47da9e0d71	take	bumped DocumentText.ts VERSION to 53 and preserved inline paragraph check in documentTextWorker.ts
+1c06146e17	take	removed upstream SecretResolverLayer from CloudSpeech.test.ts (Onicode uses literal API keys only)
