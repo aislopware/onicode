@@ -174,7 +174,12 @@ const lastStepIndex = (database: NodeSqlite.DatabaseSync) => {
 
 // The final step is the current prompt's own; whether the model answered spans the whole turn.
 const lastStepAfter =
-  (index: number, turnStartIndex: number, steered: boolean) =>
+  (
+    index: number,
+    turnStartIndex: number,
+    requiredUserInputs: number,
+    requiredTurnUserInputs: number,
+  ) =>
   (database: NodeSqlite.DatabaseSync): LastStep | undefined => {
     const columns = new Set(
       database
@@ -196,13 +201,27 @@ const lastStepAfter =
     const status = typeof row.status === "number" ? row.status : null;
     // A DONE planner step with tool calls still expects tool execution, not turn completion.
     let plannerFinal = row.type === PLANNER_RESPONSE_STEP_TYPE && status === DONE_STEP_STATUS;
-    // A steer's reply only counts once agy has read the steer.
-    if (plannerFinal && steered) {
-      plannerFinal =
-        typeof row.idx === "number" &&
-        database
-          .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
-          .get(index, row.idx, USER_INPUT_STEP_TYPE) !== undefined;
+    // A steer's reply only counts once agy has read every expected steer prompt.
+    if (plannerFinal && (requiredUserInputs > 0 || requiredTurnUserInputs > 0)) {
+      const countUserInputsAfter = (afterIndex: number) => {
+        if (typeof row.idx !== "number") return 0;
+        const count = database
+          .prepare(
+            "SELECT count(*) AS count FROM steps WHERE idx > ? AND idx < ? AND step_type = ?",
+          )
+          .get(afterIndex, row.idx, USER_INPUT_STEP_TYPE)?.count;
+        return typeof count === "number" ? count : 0;
+      };
+      if (requiredUserInputs > 0 && countUserInputsAfter(index) < requiredUserInputs) {
+        plannerFinal = false;
+      }
+      if (
+        plannerFinal &&
+        requiredTurnUserInputs > 0 &&
+        countUserInputsAfter(turnStartIndex) < requiredTurnUserInputs
+      ) {
+        plannerFinal = false;
+      }
     }
     if (plannerFinal && hasFormat) {
       if (row.format !== 0 || typeof row.idx !== "number") {
@@ -564,7 +583,11 @@ const conversationSegments = ["antigravity-acp", "conversations"];
 
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean },
+  options?: {
+    readonly retired?: boolean;
+    readonly expectedUserInputs?: number;
+    readonly expectedTurnUserInputs?: number;
+  },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
 
 interface PromptBaseline {
@@ -628,7 +651,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   }
   // A turn baseline from an earlier copy of this session's log has no bearing on this one.
   const turnBaseline = turnStart === undefined ? undefined : promptBaselines.get(turnStart);
-  const turnStartIndex =
+  const hasTurnBaseline =
     turnBaseline !== undefined &&
     turnBaseline.root === before.root &&
     turnBaseline.sessionId === sessionId &&
@@ -636,12 +659,15 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     (turnBaseline.identity === undefined ||
       (before.identity !== undefined &&
         turnBaseline.identity.dev === before.identity.dev &&
-        turnBaseline.identity.ino === before.identity.ino))
-      ? turnBaseline.startIndex
-      : startIndex;
+        turnBaseline.identity.ino === before.identity.ino));
+  const turnStartIndex = hasTurnBaseline ? turnBaseline.startIndex : startIndex;
   const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
     result: EffectAcpSchema.PromptResponse,
-    options?: { readonly retired?: boolean },
+    options?: {
+      readonly retired?: boolean;
+      readonly expectedUserInputs?: number;
+      readonly expectedTurnUserInputs?: number;
+    },
   ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const after = yield* Effect.tryPromise({
@@ -652,10 +678,20 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       after !== undefined &&
       (before.identity === undefined ||
         (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
+    const requiredUserInputs =
+      options?.expectedUserInputs !== undefined
+        ? Math.max(0, options.expectedUserInputs)
+        : turnStart !== undefined
+          ? 1
+          : 0;
+    const requiredTurnUserInputs =
+      options?.expectedTurnUserInputs !== undefined && (turnStart === undefined || hasTurnBaseline)
+        ? Math.max(0, options.expectedTurnUserInputs)
+        : 0;
     const step = sameFile
       ? yield* readSteps(
           after.path,
-          lastStepAfter(startIndex, turnStartIndex, turnStart !== undefined),
+          lastStepAfter(startIndex, turnStartIndex, requiredUserInputs, requiredTurnUserInputs),
         ).pipe(
           Effect.tapError(() =>
             Effect.logWarning("Could not read the Antigravity session log after the prompt."),

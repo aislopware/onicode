@@ -22667,12 +22667,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // sends one notice.
   const notifyDroppedSteerSenders = Effect.fn("Orchestrator.notifyDroppedSteerSenders")(function* (
     threadId: ThreadId,
-    runId: RunId,
+    run: Pick<OrchestrationV2Run, "id" | "status">,
   ) {
+    if (run.status === "rolled_back") return;
     const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
       turnItemTypes: ["user_message"],
       turnItemStatuses: ["cancelled"],
-      turnItemRunIds: [runId],
+      turnItemRunIds: [run.id],
     });
     const dropped = turnItems.flatMap((item) =>
       item.type === "user_message" &&
@@ -22681,6 +22682,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : [],
     );
     if (dropped.length === 0) return;
+    const reason =
+      run.status === "interrupted"
+        ? "Stop ended its turn before the agent confirmed reading it"
+        : run.status === "failed"
+          ? "its turn failed before the agent confirmed reading it"
+          : run.status === "cancelled"
+            ? "its turn was cancelled before the agent confirmed reading it"
+            : "its turn ended before the agent confirmed reading it";
     const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
       messageIds: dropped,
     });
@@ -22695,7 +22704,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: CommandId.make(`server:dropped-steer:${key}`),
         threadId: senderThreadId,
         messageId: MessageId.make(`message:dropped-steer:${key}`),
-        text: `Your steer to thread ${threadId} may not have been delivered: Stop ended its turn before the agent confirmed reading it, though the agent may already have acted on it. Read that thread with oni.threads.read before you send it again with oni.threads.send: "${message.text}"`,
+        text: `Your steer to thread ${threadId} may not have been delivered: ${reason}, though the agent may already have acted on it. Read that thread with oni.threads.read before you send it again with oni.threads.send: "${message.text}"`,
         notification: {
           source: { kind: "system" },
           outcome: "unknown",
@@ -22997,7 +23006,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ),
           );
         // Outside this thread's lock: the notice takes the sender's.
-        yield* notifyDroppedSteerSenders(threadId, run.id).pipe(
+        yield* notifyDroppedSteerSenders(threadId, run).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("Failed to tell a sender its steer was dropped", { threadId, cause }),
           ),

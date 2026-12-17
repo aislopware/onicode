@@ -8886,6 +8886,142 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
   );
 
   it.effect(
+    "waits for every back-to-back dispatched steer's USER_INPUT before retiring a silent prompt",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-agy-back-to-back-steers-",
+        });
+        const conversations = path.join(profile, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const databasePath = path.join(conversations, "mock-session-1.db");
+        const writeUserInputStep = (index: number, text: string) => {
+          const database = new NodeSqlite.DatabaseSync(databasePath);
+          try {
+            database.exec(
+              "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
+            );
+            database
+              .prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)")
+              .run(index, 14, 3, 0, Buffer.from(text));
+          } finally {
+            database.close();
+          }
+        };
+
+        const steerHold = yield* Deferred.make<void>();
+        const {
+          session,
+          providerThread,
+          threadId,
+          usage,
+          send,
+          events,
+          startTurn,
+          until,
+          throughTerminal,
+        } = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 0 },
+          undefined,
+          { agentVersion: "1.5.29", holdsFirstPrompt: true },
+          {
+            profileDirectory: profile,
+            skipInitialUsage: true,
+            initialToolCalls: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "call_init_read",
+                kind: "read",
+                title: "Read file",
+                status: "completed",
+              },
+            ],
+            onSteerPrompt: () =>
+              Deferred.await(steerHold).pipe(Effect.as({ stopReason: "end_turn" as const })),
+          },
+        );
+
+        yield* startTurn(1, false);
+        const started = yield* until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+        );
+        const providerTurnId = started.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        writeUserInputStep(0, "Initial prompt");
+        writePlannerStep(databasePath, 1, { status: 3, withToolCall: true });
+
+        const steer1Id = MessageId.make("message-antigravity-back-to-back-steer-1");
+        const steer2Id = MessageId.make("message-antigravity-back-to-back-steer-2");
+        yield* session.steerTurn({
+          threadId,
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread,
+          providerTurnId,
+          message: {
+            messageId: steer1Id,
+            text: "First steer",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* session.steerTurn({
+          threadId,
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread,
+          providerTurnId,
+          message: {
+            messageId: steer2Id,
+            text: "Second steer",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* until(
+          (event) =>
+            event.type === "steer.updated" &&
+            event.messageId === steer2Id &&
+            event.status === "pending",
+        );
+
+        // agy reads and finishes only steer #1 while steer #2 is still queued; the 10s silent-prompt
+        // retirement check must NOT retire the turn early after steer #1.
+        writeUserInputStep(2, "First steer");
+        writePlannerStep(databasePath, 3, { status: 3 });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Handled first steer." },
+        });
+        yield* send(usage);
+        yield* TestClock.adjust("10 seconds");
+        const seenAfterSteer1 = yield* Queue.takeAll(events);
+        assert.isFalse(
+          seenAfterSteer1.some((event) => event.type === "turn.terminal"),
+          "turn must stay open while steer #2 has not been read yet",
+        );
+
+        // Once agy reads and answers steer #2, the 10s retirement check completes the turn cleanly.
+        writeUserInputStep(4, "Second steer");
+        writePlannerStep(databasePath, 5, { status: 3 });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Handled second steer." },
+        });
+        yield* send(usage);
+        yield* TestClock.adjust("10 seconds");
+        const finalEvents = yield* throughTerminal;
+        const terminal = finalEvents.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+        yield* Deferred.succeed(steerHold, undefined);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
     "advertises activeSteeringConfirmsRead on static capabilities when profileDirectory is configured",
     () =>
       Effect.gen(function* () {

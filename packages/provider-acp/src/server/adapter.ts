@@ -686,7 +686,11 @@ export const acpPermissionDeniedResumePrompt = (source: "policy" | "user") =>
 
 type AcpPromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean },
+  options?: {
+    readonly retired?: boolean;
+    readonly expectedUserInputs?: number;
+    readonly expectedTurnUserInputs?: number;
+  },
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined>;
 
 /** An approval card Onicode asks itself, for a request whose decision Onicode owns. */
@@ -2813,6 +2817,10 @@ interface ActiveAcpTurn {
    * tool calls in the same step.
    */
   preSteerToolBoundaryPassed: boolean;
+  /** Expected initial `USER_INPUT` count for this turn (1 normally, 0 for continuation turns). */
+  readonly expectedInitialUserInputs: number;
+  /** Number of prompts in this turn that failed with `promptAbsent` and were resent. */
+  absentPromptUserInputs: number;
   /** Post-turn-start prompts dispatched in this turn, matched against native delivery ordinals. */
   sentSteerUserInputCount: number;
   steerDeliveryWatcher: AcpPromptSteerDeliveryWatcher | undefined;
@@ -15165,6 +15173,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               steer.attemptDispatched !== null && Deferred.isDoneUnsafe(steer.attemptDispatched),
           );
 
+        const expectedRetiredTurnUserInputs = (context: ActiveAcpTurn): number | undefined => {
+          const maxPendingOrdinal = context.pendingPromptSteers.reduce(
+            (max, steer) => Math.max(max, steer.expectedUserInputOrdinal),
+            0,
+          );
+          const expectedSteers = Math.max(context.sentSteerUserInputCount, maxPendingOrdinal);
+          if (expectedSteers === 0 && context.pendingPromptSteers.length === 0) return undefined;
+          return Math.max(
+            1,
+            context.expectedInitialUserInputs + expectedSteers - context.absentPromptUserInputs,
+          );
+        };
+
         const retireFinishedSilentPrompt = Effect.fn("AcpAdapter.retireFinishedSilentPrompt")(
           function* (
             context: ActiveAcpTurn,
@@ -15200,9 +15221,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (yield* promptInactivityPaused(context, ignoreDetachableCommand)) {
                   return "skipped" as const;
                 }
+                const expectedTurnUserInputs = expectedRetiredTurnUserInputs(context);
                 const recorded = yield* checkPromptOutcome(
                   { stopReason: "end_turn" },
-                  { retired: true },
+                  {
+                    retired: true,
+                    ...(expectedTurnUserInputs === undefined ? {} : { expectedTurnUserInputs }),
+                  },
                 ).pipe(
                   Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
                   Effect.catchCause((cause) =>
@@ -15412,10 +15437,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* clearTerminatedBackgroundWork(true);
               // Bounded: it runs under the transition permit that Stop and the next turn wait on.
               const checkPromptOutcome = context.inactivityOutcomeCheck;
+              const expectedTurnUserInputs = expectedRetiredTurnUserInputs(context);
               const recorded =
                 checkPromptOutcome === undefined
                   ? undefined
-                  : yield* checkPromptOutcome({ stopReason: "end_turn" }, { retired: true }).pipe(
+                  : yield* checkPromptOutcome(
+                      { stopReason: "end_turn" },
+                      {
+                        retired: true,
+                        ...(expectedTurnUserInputs === undefined ? {} : { expectedTurnUserInputs }),
+                      },
+                    ).pipe(
                       Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
                       Effect.catchCause((cause) =>
                         Effect.logError("failed to check a silent ACP prompt's outcome", {
@@ -15427,7 +15459,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               // Retirement stops background work the last check still saw, so a finished reply
               // does not make the turn completed.
               const stopsBackgroundWork = context.lastBackgroundProgressTokens !== undefined;
-              if (recorded === "completed" && !stopsBackgroundWork) {
+              if (
+                recorded === "completed" &&
+                !stopsBackgroundWork &&
+                pendingPromptSteersSent(context)
+              ) {
                 yield* finalizeTurn(context, "completed");
                 return { _tag: "completed" as const };
               }
@@ -16084,7 +16120,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           readonly dispatched: Deferred.Deferred<void, never>;
           readonly trackedSteers: ReadonlyArray<PendingPromptSteer>;
           readonly resendGenerations: ReadonlyMap<PendingPromptSteer, number>;
-          readonly untrackedOrdinal?: { value: number };
+          readonly untrackedOrdinal?: {
+            value: number;
+            readonly replacesAbsentPrompt?: boolean;
+          };
           readonly bypassSteerNowGate?: Deferred.Deferred<void, never> | undefined;
           readonly abortWhenSuperseded?: boolean;
         }) => {
@@ -16125,6 +16164,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const current = params.untrackedOrdinal?.value ?? 0;
                 if (current > 0) {
                   params.untrackedOrdinal!.value = 0;
+                  if (
+                    params.untrackedOrdinal?.replacesAbsentPrompt === true &&
+                    params.context.absentPromptUserInputs > 0
+                  ) {
+                    params.context.absentPromptUserInputs -= 1;
+                  }
                   compactRemovedSteerOrdinals(params.context, [current]);
                 }
                 return;
@@ -16220,6 +16265,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           params.untrackedOrdinal.value === 0
                         ) {
                           params.untrackedOrdinal.value = ++params.context.sentSteerUserInputCount;
+                          if (params.untrackedOrdinal.replacesAbsentPrompt === true) {
+                            params.context.absentPromptUserInputs += 1;
+                          }
                         }
                       } else {
                         const needsOrdinal = params.trackedSteers.filter(
@@ -16684,6 +16732,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                               false,
                               sequence,
                               resendOverride,
+                              isResend,
                             ).pipe(
                               Effect.catchCause(() =>
                                 runRuntimeCallbackAtGeneration(
@@ -17387,6 +17436,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               pendingPromptSteers: [],
               completedPreSteerStep: null,
               preSteerToolBoundaryPassed: false,
+              expectedInitialUserInputs: isContinuationTurn ? 0 : 1,
+              absentPromptUserInputs: 0,
               sentSteerUserInputCount: 0,
               steerDeliveryWatcher: undefined,
               steerDeliveryWatcherObservedCount: false,
@@ -17729,6 +17780,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             readonly promptParts: Effect.Success<ReturnType<typeof resolvePromptParts>> | null;
             readonly promptBlocks: ReadonlyArray<EffectAcpSchema.ContentBlock>;
           } | null,
+          replacesAbsentPrompt = false,
         ) {
           const isNativeSlashCommand = ProviderAdapter.opensWithSlashCommand(
             turnInput.message.text,
@@ -17816,7 +17868,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const dispatched = yield* Deferred.make<void, never>();
                 const steerSettled = yield* Deferred.make<void, never>();
                 let pendingSteer: PendingPromptSteer | undefined;
-                let untrackedOrdinalRef: { value: number } | undefined;
+                let untrackedOrdinalRef:
+                  | { value: number; readonly replacesAbsentPrompt?: boolean }
+                  | undefined;
                 const steered = yield* runRuntimeCallbackAtGeneration(
                   generation,
                   Effect.gen(function* () {
@@ -17998,7 +18052,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         ? []
                         : [[trackedSteer, trackedSteer.resendGeneration]],
                     );
-                    const untrackedOrdinal = { value: 0 };
+                    const untrackedOrdinal = {
+                      value: 0,
+                      ...(replacesAbsentPrompt ? { replacesAbsentPrompt: true } : {}),
+                    };
                     untrackedOrdinalRef = untrackedOrdinal;
                     const runner = createSteerPromptRunner({
                       context,
@@ -18041,6 +18098,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         if (untrackedOrdinal.value > 0) {
                           const removed = untrackedOrdinal.value;
                           untrackedOrdinal.value = 0;
+                          if (
+                            untrackedOrdinal.replacesAbsentPrompt === true &&
+                            context.absentPromptUserInputs > 0
+                          ) {
+                            context.absentPromptUserInputs -= 1;
+                          }
                           compactRemovedSteerOrdinals(context, [removed]);
                         }
                         yield* emitSteerStatus(context, turnInput.message.messageId, "pending");

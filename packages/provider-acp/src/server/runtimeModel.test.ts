@@ -1703,14 +1703,49 @@ describe("extractMcpToolCallIdentity", () => {
         `grep -n '<<EOF' run.sh\n${call} html_render '{"path":"/tmp/p.html"}'`,
         { ...render, input: page },
       ],
+      [
+        `grep -n "foo <<EOF" run.sh\n${call} html_render '{"path":"/tmp/p.html"}'`,
+        { ...render, input: page },
+      ],
+      [`echo ok # <<EOF\n${call} html_render '{"path":"/tmp/p.html"}'`, { ...render, input: page }],
+      [`cat <<< 'EOF'\n${call} html_render '{"path":"/tmp/p.html"}'`, { ...render, input: page }],
       ['grep -c "acp-mcp-call" notes.txt', undefined],
       ['grep -n "acp-mcp-call html_render" README.md', undefined],
+      ["grep -n 'acp-mcp-call html_render ' README.md", undefined],
+      ['git commit -m "fix acp-mcp-call html_render bug"', undefined],
+      ["echo acp-mcp-call html_render '{}'", undefined],
+      ["echo ok # acp-mcp-call html_render '{}'", undefined],
+      ["echo '\nacp-mcp-call html_render {}\n'", undefined],
       [
         `cat <<\\EOF\ndata\nEOF\n${call} html_render '{"path":"/tmp/p.html"}'`,
         { ...render, input: page },
       ],
       ["cat <<'EOF' > run.sh\nacp-mcp-call html_render\nEOF", undefined],
+      ["cat <<'A' <<'B'\nfirst\nA\nacp-mcp-call html_render '{}'\nB", undefined],
+      ["cat <<EOF\n  EOF\nacp-mcp-call html_render '{}'\nEOF", undefined],
       ["# acp-mcp-call html_render later\nls", undefined],
+      [`${call} html_render - <<-EOF\n\t{"path":"/tmp/p.html"}\n\tEOF`, { ...render, input: page }],
+      [
+        `${call} html_render - <<'EOF' && echo done\n{"path":"/tmp/p.html"}\nEOF`,
+        { ...render, input: page },
+      ],
+      [
+        `${call} html_render '{\n  "path": "/tmp/p.html"\n}' && echo done`,
+        { ...render, input: page },
+      ],
+      [
+        `${call} html_render '{\n  "path": "/tmp/p.html"\n}'\necho done`,
+        { ...render, input: page },
+      ],
+      [`${call} html_render '{"path":"/tmp/p.html"}' ; ls`, { ...render, input: page }],
+      [
+        `${call} html_render '{\n  "path": "/tmp/p.html"\n}' > /tmp/out.json 2>&1`,
+        { ...render, input: page },
+      ],
+      [
+        `ELECTRON_RUN_AS_NODE=1 ${call} html_render "{\\"path\\":\\"/tmp/p.html\\"}" && echo ok`,
+        { ...render, input: page },
+      ],
       [`${call} memory_retain '{}'`, undefined],
     ];
     for (const [command, expected] of rows) {

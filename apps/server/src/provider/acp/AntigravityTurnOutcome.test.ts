@@ -998,6 +998,70 @@ describe("watchAntigravityPromptOutcome", () => {
           ),
           "completed",
         );
+
+        // Back-to-back steers dispatched before agy reads either share startIndex; replying to steer #1
+        // must not retire the turn early before steer #2's USER_INPUT is also recorded.
+        const appendSteps = (
+          steps: ReadonlyArray<readonly [number, number, number, Uint8Array]>,
+        ) => {
+          const database = new NodeSqlite.DatabaseSync(path.join(conversations, `${sessionId}.db`));
+          try {
+            const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?, ?)");
+            for (const [type, status, format, payload] of steps) {
+              insert.run(nextIndex++, type, status, format, payload);
+            }
+          } finally {
+            database.close();
+          }
+        };
+        const turnStart = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+        appendSteps([
+          [USER_INPUT, 3, 0, Buffer.from("Initial prompt")],
+          [PLANNER_RESPONSE, 3, 0, toolCallPlannerPayload],
+        ]);
+        const steer1Check = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          sessionId,
+          turnStart,
+        );
+        const steer2Check = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          sessionId,
+          turnStart,
+        );
+        appendSteps([
+          [USER_INPUT, 3, 0, Buffer.from("Steer 1")],
+          [PLANNER_RESPONSE, 3, 0, finalPlannerPayload],
+        ]);
+        assert.isUndefined(
+          yield* steer2Check({ stopReason: "end_turn" }, { retired: true, expectedUserInputs: 2 }),
+          "steer #1 reply alone must not satisfy expectedUserInputs: 2",
+        );
+        assert.isUndefined(
+          yield* steer2Check(
+            { stopReason: "end_turn" },
+            { retired: true, expectedTurnUserInputs: 3 },
+          ),
+          "steer #1 reply alone must not satisfy expectedTurnUserInputs: 3",
+        );
+        assert.equal(
+          yield* steer1Check(
+            { stopReason: "end_turn" },
+            { retired: true, expectedTurnUserInputs: 2 },
+          ),
+          "completed",
+        );
+        appendSteps([
+          [USER_INPUT, 3, 0, Buffer.from("Steer 2")],
+          [PLANNER_RESPONSE, 3, 0, finalPlannerPayload],
+        ]);
+        assert.equal(
+          yield* steer2Check(
+            { stopReason: "end_turn" },
+            { retired: true, expectedUserInputs: 2, expectedTurnUserInputs: 3 },
+          ),
+          "completed",
+        );
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

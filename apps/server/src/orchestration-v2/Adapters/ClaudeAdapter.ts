@@ -14618,7 +14618,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const from = slug(message.original_model);
               const to = slug(message.fallback_model);
               const selection = context.input.modelSelection;
-              if (from && to && from !== to && from === slug(liveQuery.selection.apiModelId)) {
+              const liveSelectionModel = liveQuery.selection.selectionModel;
+              if (
+                from &&
+                to &&
+                from !== to &&
+                from === slug(liveQuery.selection.contextLimitsKey)
+              ) {
                 // The CLI switched but kept its effort and settings: the next turn applies the thread's.
                 liveQuery.selection = {
                   ...compileClaudeModelSelection(
@@ -14634,7 +14640,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   driver: CLAUDE_PROVIDER,
                   threadId: context.input.threadId,
                   instanceId: selection.instanceId,
-                  modelChange: { from, to },
+                  modelChange: { from: liveSelectionModel, to },
                   changes: [],
                 });
               }
@@ -20117,10 +20123,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               modelSelection,
               yield* routedCatalogFor(live),
             );
-            if (
-              live.selection.queryIdentity === selection.queryIdentity ||
-              !canApplyClaudeSelectionLive(live.selection, selection)
-            ) {
+            if (live.selection.queryIdentity === selection.queryIdentity) {
+              live.selection = selection;
+              live.pendingSelection = undefined;
+              return;
+            }
+            if (!canApplyClaudeSelectionLive(live.selection, selection)) {
               live.pendingSelection = undefined;
               return;
             }

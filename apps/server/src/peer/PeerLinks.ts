@@ -692,52 +692,60 @@ const make = Effect.gen(function* () {
       lastError: null,
     };
     // The token goes under a name of its own before the row points at it,
-    // so the row and its token are replaced together.
+    // so the row and its token are replaced together. Once the row switches to the new
+    // secret, nothing else points at the previous token, so commit and retirement run uninterruptibly.
     const secretName = yield* newSecretName;
-    yield* secrets
-      .set(secretName, new TextEncoder().encode(issued.access_token))
-      .pipe(Effect.catch(failStorage));
-    // A token no row names could never be removed.
-    const previous = yield* Effect.gen(function* () {
-      const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
-      const previous = yield* readRow(peer.environmentId);
-      yield* sql`
-        INSERT INTO peer_environment_links (
-          environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
-          last_reached_at, last_error, fenced
-        ) VALUES (
-          ${linked.environmentId}, ${secretName}, ${linked.label}, ${urlsJson}, ${linked.access},
-          ${DateTime.formatIso(linked.linkedAt)}, ${DateTime.formatIso(linked.expiresAt)},
-          ${DateTime.formatIso(now)}, NULL, 1
-        )
-        ON CONFLICT (environment_id) DO UPDATE SET
-          secret_name = excluded.secret_name,
-          fenced = excluded.fenced,
-          label = excluded.label,
-          urls_json = excluded.urls_json,
-          access = excluded.access,
-          linked_at = excluded.linked_at,
-          expires_at = excluded.expires_at,
-          last_reached_at = excluded.last_reached_at,
-          last_error = NULL
-      `.pipe(Effect.catch(failStorage));
-      return previous;
-    }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
-    forgetRecorded(peer.environmentId);
-    // Linking again replaces the old token and ends its session there, as unlinking does.
-    // A racing link may leave its own behind; it is unused either way.
-    if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
-      const token = yield* secrets
-        .get(previous.value.secret_name)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
-      yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
-      if (Option.isSome(token)) {
-        yield* revokeAtPeer(
-          peer.environmentId,
-          previous.value.urls_json,
-          new TextDecoder().decode(token.value),
+    const revocation = yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* secrets
+          .set(secretName, new TextEncoder().encode(issued.access_token))
+          .pipe(Effect.catch(failStorage));
+        // A token no row names could never be removed.
+        const previous = yield* Effect.gen(function* () {
+          const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
+          const previous = yield* readRow(peer.environmentId);
+          yield* sql`
+            INSERT INTO peer_environment_links (
+              environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
+              last_reached_at, last_error, fenced
+            ) VALUES (
+              ${linked.environmentId}, ${secretName}, ${linked.label}, ${urlsJson}, ${linked.access},
+              ${DateTime.formatIso(linked.linkedAt)}, ${DateTime.formatIso(linked.expiresAt)},
+              ${DateTime.formatIso(now)}, NULL, 1
+            )
+            ON CONFLICT (environment_id) DO UPDATE SET
+              secret_name = excluded.secret_name,
+              fenced = excluded.fenced,
+              label = excluded.label,
+              urls_json = excluded.urls_json,
+              access = excluded.access,
+              linked_at = excluded.linked_at,
+              expires_at = excluded.expires_at,
+              last_reached_at = excluded.last_reached_at,
+              last_error = NULL
+          `.pipe(Effect.catch(failStorage));
+          return previous;
+        }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
+        forgetRecorded(peer.environmentId);
+        // Linking again replaces the old token and ends its session there, as unlinking does.
+        // A racing link may leave its own behind; it is unused either way.
+        if (Option.isNone(previous) || previous.value.secret_name === secretName) {
+          return undefined;
+        }
+        const previousUrls = yield* decodeUrls(previous.value.urls_json).pipe(
+          Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
         );
-      }
+        return yield* retireStoredToken({
+          environmentId: peer.environmentId,
+          secretName: previous.value.secret_name,
+          urls: [...new Set([...previousUrls, ...origins])],
+          readWarning: "Could not read the replaced peer link's token",
+          failOnRemoveError: false,
+        });
+      }),
+    );
+    if (revocation !== undefined) {
+      yield* revocation.pipe(Effect.timeoutOption(UNLINK_REVOKE_WAIT), Effect.asVoid);
     }
     return { link: linked, alreadyLinked: false };
   });
@@ -833,8 +841,8 @@ const make = Effect.gen(function* () {
 
   /** Best effort: a peer that is gone or too old to revoke lets its session expire instead. */
   const revokeAtPeer = Effect.fn("PeerLinks.revokeAtPeer")(
-    function* (environmentId: EnvironmentId, urlsJson: string, token: string) {
-      let remaining = yield* decodeUrls(urlsJson);
+    function* (environmentId: EnvironmentId, urls: ReadonlyArray<string>, token: string) {
+      let remaining = urls;
       // The token goes to one address at a time, the first to answer as the linked peer; an
       // address can change hands after linking, and only that peer may see it.
       while (remaining.length > 0) {
@@ -870,6 +878,50 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  /** Reads a superseded or unlinked token, removes its secret, and forks revocation in `serviceScope`. */
+  const retireStoredToken = Effect.fnUntraced(function* (input: {
+    readonly environmentId: EnvironmentId;
+    readonly secretName: string;
+    readonly urls: ReadonlyArray<string>;
+    readonly readWarning: string;
+    readonly failOnRemoveError: boolean;
+  }) {
+    // Unreadable only skips the revocation; the secret is still removed.
+    const token = yield* secrets.get(input.secretName).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning(input.readWarning, {
+          environmentId: input.environmentId,
+          cause,
+        }).pipe(Effect.as(Option.none())),
+      ),
+    );
+    // Removed before the fork, so the wait below starts with it; a failed removal still revokes.
+    const removed = yield* Effect.exit(secrets.remove(input.secretName));
+    let revocation: Effect.Effect<boolean> | undefined;
+    if (Option.isSome(token)) {
+      // In the service's scope, so a slow peer or a caller that stops waiting leaves it running.
+      const revoking = yield* revokeAtPeer(
+        input.environmentId,
+        input.urls,
+        new TextDecoder().decode(token.value),
+      ).pipe(Effect.forkIn(serviceScope));
+      revocation = Fiber.join(revoking);
+    }
+    if (input.failOnRemoveError) {
+      yield* removed.pipe(Effect.catch(failStorage));
+    } else {
+      yield* removed.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not remove the replaced peer link's token", {
+            environmentId: input.environmentId,
+            cause,
+          }),
+        ),
+      );
+    }
+    return revocation;
+  });
+
   const unlink: PeerLinks["Service"]["unlink"] = Effect.fn("PeerLinks.unlink")(
     function* (environmentId, options) {
       // Once the row is gone nothing else can revoke its token, so the caller cannot stop
@@ -883,28 +935,21 @@ const make = Effect.gen(function* () {
           forgetRecorded(environmentId);
           const revocations: Array<Effect.Effect<boolean>> = [];
           for (const row of deleted) {
-            // Unreadable only skips the revocation; the secret is still removed.
-            const token = yield* secrets
-              .get(row.secret_name)
-              .pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("Could not read the unlinked peer's token", { cause }).pipe(
-                    Effect.as(Option.none()),
-                  ),
+            const urls = yield* decodeUrls(row.urls_json).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logDebug("Could not decode the unlinked peer's addresses", { cause }).pipe(
+                  Effect.as([] as ReadonlyArray<string>),
                 ),
-              );
-            // Removed before the fork, so the wait below starts with it; a failed removal still revokes.
-            const removed = yield* Effect.exit(secrets.remove(row.secret_name));
-            if (Option.isSome(token)) {
-              // In the service's scope, so a slow peer or a caller that stops waiting leaves it running.
-              const revoking = yield* revokeAtPeer(
-                environmentId,
-                row.urls_json,
-                new TextDecoder().decode(token.value),
-              ).pipe(Effect.forkIn(serviceScope));
-              revocations.push(Fiber.join(revoking));
-            }
-            yield* removed.pipe(Effect.catch(failStorage));
+              ),
+            );
+            const revocation = yield* retireStoredToken({
+              environmentId,
+              secretName: row.secret_name,
+              urls,
+              readWarning: "Could not read the unlinked peer's token",
+              failOnRemoveError: true,
+            });
+            if (revocation !== undefined) revocations.push(revocation);
           }
           return { deleted, revocations };
         }),

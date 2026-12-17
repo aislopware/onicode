@@ -1900,7 +1900,7 @@ describe("AcpAdapter", () => {
           onPrompt: Effect.fn("devin.onPrompt")(function* (_p, _o, ctrl) {
             const fallback = yield* ctrl.createTerminal({
               sessionId: SESSION_ID,
-              command: "true acp-mcp-call task_status {}",
+              command: "true || acp-mcp-call task_status {}",
             });
             yield* emit(
               ctrl,
