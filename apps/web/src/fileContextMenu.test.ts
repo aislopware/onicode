@@ -5,6 +5,12 @@ import { useFileContextMenu } from "./fileContextMenu";
 import type { RemoteOpenResolution } from "./remoteOpen";
 
 const state = vi.hoisted(() => ({
+  config: {
+    availableEditors: ["cursor", "file-manager"],
+    shellRevealInFileManager: true,
+    shellRevealInFileManagerKind: "files",
+    environment: { platform: { os: "linux" } },
+  },
   remoteOpen: { state: { mode: "local-exec" }, isResolved: true } as RemoteOpenResolution,
   openInEditor: vi.fn(async () => ({ _tag: "Success" })),
   openRemoteEditorUrl: vi.fn(async (_url: string) => true),
@@ -12,12 +18,8 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => ({
-    availableEditors: ["cursor", "file-manager"],
-    shellRevealInFileManager: true,
-    shellRevealInFileManagerKind: "xdg-open",
-    environment: { platform: { os: "linux" } },
-  }),
+  useAtomValue: (_atom: unknown, select: (config: typeof state.config) => unknown) =>
+    select(state.config),
 }));
 vi.mock("gt-react", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react")>();
