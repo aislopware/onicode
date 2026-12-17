@@ -10661,3 +10661,4 @@ d165bbde3a	take	renumbered migration 150 -> 181_ActiveThreadGroupIndex
 51c6141ec4	take	fix(github): a pasted pull request, issue or commit page clones its repository (#57995)
 43c030a804	take	cache dirtyWorktrees across all localChangesReason paths and add test to split storageCleanup.reportsAndRetention.test.ts
 354bcff223	take	fix(server): importing a Codex MCP server keeps env_vars written as tables (#58016)
+b1081d5d1f	take	preserve keep param and oauth in AgentMcpServers.ts

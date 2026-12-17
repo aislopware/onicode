@@ -136,6 +136,8 @@ function jsonEntry(
   }
   if (url === undefined) return undefined;
   if (entry.type === "sse") return found(name, undefined, { ...common, unsupported: "sse" });
+  // Claude's WebSocket servers aren't HTTP ones, and Onicode has no transport for them.
+  if (entry.type === "ws") return undefined;
   const headers = variables(entry.headers, valuesToEnter, keep, (header) => `${header} header`);
   return found(
     name,
