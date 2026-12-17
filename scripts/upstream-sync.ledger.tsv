@@ -10572,3 +10572,4 @@ dfb7fc0ee7	take	adopted upstream markdownHeadingSlug over hastPlainTextDeep for 
 21903b3d78	take	fix(shared): command output starts a new line on ESC E and ESC D (#57806)
 56b4fa0bce	take	fix(shared): command output repeats the previous character for CSI b (#57808)
 7c0fe99a8b	take	fix(shared): command output removes deleted lines (#57831)
+fcf1baefbd	take	fix(shared): command output honors HPA, HPR and VPR cursor moves (#57832)
