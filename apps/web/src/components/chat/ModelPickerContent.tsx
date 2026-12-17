@@ -335,6 +335,7 @@ function ModelPickerList({
   extraData: unknown;
   renderItem: (props: { item: ListRow; index: number }) => ReactNode;
 }) {
+  const gt = useGT();
   const [showBottomScrollFade, setShowBottomScrollFade] = useState(false);
   const [showTopScrollFade, setShowTopScrollFade] = useState(false);
   const updateScrollFades = () => {
@@ -360,7 +361,7 @@ function ModelPickerList({
       style={height === undefined ? undefined : { flexBasis: height }}
     >
       {/* Out of flow, so the list takes the height the columns settle on. */}
-      <ComboboxListVirtualized className="absolute inset-0">
+      <ComboboxListVirtualized className="absolute inset-0" aria-label={gt`Models`}>
         <LegendList<ListRow>
           ref={scrollRef}
           data={rows}
