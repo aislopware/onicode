@@ -10580,3 +10580,4 @@ e8cf44735c	take	perf(web): skip timeline renders when only provider check times 
 b97ece3b39	take	fix(server): OpenCode ChatGPT usage limits keep their reset time (#26264)
 6e0367dc04	take	drop forwarded child tool updates while preserving Onicode session update hooks
 21cb57455c	skip	removed mobile-nitro; classic RN already guards review draft read errors
+16fe7ea8ec	take	fix(web): typed stars and tildes next to spaces stay literal in the composer (#57908)
