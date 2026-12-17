@@ -10588,3 +10588,4 @@ ed405b837c	take	useNowAfterDeadlines for provider pools, preserve ~/icons and un
 3ca774db99	take	fix(server): deleting a thread ends its running provider turn (#57898)
 d08097311a	take	fix(server): saving a shortcut keeps extra fields on other keybindings.json entries (#57904)
 31b056d80d	take	fix(server): adding new default shortcuts on startup keeps extra fields in keybindings.json (#57905)
+99123ef6b4	take	preserve withheldTokens in commandPage and timelineItem
