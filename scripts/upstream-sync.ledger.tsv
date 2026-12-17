@@ -10726,3 +10726,4 @@ a065939536	take	fix(web): the Diff colors select shows its whole value in longer
 a7805a2d39	take	fix(web): edits right after switching file views keep the autosave debounce (#58094)
 ed9f708e77	take	fix(acp): command rows keep stderr when the agent reports stdout and stderr separately (#58095)
 66af33af43	take	fix(acp): fetched pages are no longer titled "Searched files" (#58098)
+8a39ecbfbf	take	fix(acp): command rows show the agent's content text when raw output only carries the exit code (#58097)
