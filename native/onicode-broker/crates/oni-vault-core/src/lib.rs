@@ -34,6 +34,8 @@ pub enum VaultError {
     InvalidTotp(String),
     #[error("scope security violation: {0}")]
     ScopeViolation(String),
+    #[error("bitwarden vault account mismatch: {0}")]
+    AccountMismatch(String),
     #[error("bitwarden network error: {0}")]
     Network(String),
     #[error("bitwarden authentication error: {0}")]

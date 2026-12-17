@@ -528,10 +528,18 @@ public final class OniBiometricVaultEngine: Sendable {
     let serverChanged = state.serverUrl.map { existing in
       !existing.isEmpty && canonicalBitwardenOrigin(existing) != canonicalBitwardenOrigin(input.serverUrl)
     } ?? false
-    let incomingEmail = input.auth.email.trimmingCharacters(in: .whitespacesAndNewlines)
+    let incomingExplicitEmail: String
+    switch input.auth {
+    case .password(let body):
+      incomingExplicitEmail = body.email.trimmingCharacters(in: .whitespacesAndNewlines)
+    case .refreshToken(let body):
+      incomingExplicitEmail = body.email.trimmingCharacters(in: .whitespacesAndNewlines)
+    case .apiKey:
+      incomingExplicitEmail = ""
+    }
     let accountChanged = state.vaultEmail.map { existing in
-      !existing.isEmpty && !incomingEmail.isEmpty
-        && existing.caseInsensitiveCompare(incomingEmail) != .orderedSame
+      !existing.isEmpty && !incomingExplicitEmail.isEmpty
+        && existing.caseInsensitiveCompare(incomingExplicitEmail) != .orderedSame
     } ?? false
     let mutatesPins = input.collectionPins != nil || input.itemPins != nil
     if serverChanged {
@@ -565,9 +573,13 @@ public final class OniBiometricVaultEngine: Sendable {
     syncedAt: UInt64,
     vaultSwitched: Bool
   ) throws {
-    let mergedCollections = input.collectionPins ?? initialState.collectionPins
-    let mergedItems = input.itemPins ?? initialState.itemPins
-    let mutatesPins = input.collectionPins != nil || input.itemPins != nil
+    let mergedCollections = vaultSwitched
+      ? (input.collectionPins ?? [:])
+      : (input.collectionPins ?? initialState.collectionPins)
+    let mergedItems = vaultSwitched
+      ? (input.itemPins ?? [:])
+      : (input.itemPins ?? initialState.itemPins)
+    let mutatesPins = vaultSwitched || input.collectionPins != nil || input.itemPins != nil
     try store.commitSyncGeneration(
       sealedMaintB64: syncRes.sealedMaintB64,
       sealedScopeB64: syncRes.sealedScopeB64
@@ -589,9 +601,11 @@ public final class OniBiometricVaultEngine: Sendable {
         )
       }
       stateRef.serverUrl = input.serverUrl
+      let serverEmail = syncRes.accountEmail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       let incomingEmail = input.auth.email.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !incomingEmail.isEmpty {
-        stateRef.vaultEmail = incomingEmail
+      let resolvedEmail = !serverEmail.isEmpty ? serverEmail : incomingEmail
+      if !resolvedEmail.isEmpty {
+        stateRef.vaultEmail = resolvedEmail
       } else if vaultSwitched {
         stateRef.vaultEmail = nil
       }
@@ -663,23 +677,15 @@ public final class OniBiometricVaultEngine: Sendable {
     }
   }
 
-  public func syncVault(
-    _ input: MobileSyncVaultInput,
-    requireBiometric: Bool = true
-  ) async throws -> MobileSyncVaultResult {
-    try store.verifyOrRecordKeyProtection(try signer.probeKeyProtection())
-    let state = try store.loadState()
-    let (vaultSwitched, authReason) = detectSyncVaultSwitch(state: state, input: input)
-    if requireBiometric, let reason = authReason {
-      _ = try await signer.evaluateFreshPresence(localizedReason: reason)
-    }
-
-    let publishBroker = try resolveOptionalPublishBroker(input.publishToBrokerIdHex)
-    let kMaint = try signer.loadOrCreateMaintKey()
-    let kScope = try signer.loadOrCreateScopeKey()
+  private func executeBitwardenSync(
+    state: PersistedMobileVaultState,
+    input: MobileSyncVaultInput,
+    kMaint: Data,
+    kScope: Data,
+    vaultSwitched: Bool
+  ) async throws -> BitwardenSyncFfiResponse {
     let existingMaint = vaultSwitched ? nil : try store.loadSealedMaintB64()
     let existingScope = vaultSwitched ? nil : try store.loadSealedScopeB64()
-
     let trimmedName = input.deviceName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let syncReq = BitwardenSyncFfiRequest(
       serverUrl: input.serverUrl,
@@ -690,13 +696,13 @@ public final class OniBiometricVaultEngine: Sendable {
       kScopeB64: P256Wire.encodeBase64Url(kScope),
       existingSealedMaintB64: existingMaint,
       existingSealedScopeB64: existingScope,
-      collectionPins: input.collectionPins ?? state.collectionPins,
-      itemPins: input.itemPins ?? state.itemPins,
+      collectionPins: vaultSwitched ? (input.collectionPins ?? [:]) : (input.collectionPins ?? state.collectionPins),
+      itemPins: vaultSwitched ? (input.itemPins ?? [:]) : (input.itemPins ?? state.itemPins),
       extraCaPem: input.extraCaPem,
       allowLoopbackHttp: input.allowLoopbackHttp ?? false
     )
     let bridgeRef = bridge
-    let syncRes: BitwardenSyncFfiResponse = try await withCheckedThrowingContinuation { cont in
+    return try await withCheckedThrowingContinuation { cont in
       DispatchQueue.global(qos: .userInitiated).async {
         do {
           cont.resume(returning: try bridgeRef.bitwardenSync(syncReq))
@@ -704,6 +710,74 @@ public final class OniBiometricVaultEngine: Sendable {
           cont.resume(throwing: error)
         }
       }
+    }
+  }
+
+  private func hasResolvedAccountMismatch(
+    existingEmail: String?,
+    serverEmail: String?
+  ) -> Bool {
+    guard let existing = existingEmail?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !existing.isEmpty,
+      let resolved = serverEmail?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !resolved.isEmpty
+    else {
+      return false
+    }
+    return existing.caseInsensitiveCompare(resolved) != .orderedSame
+  }
+
+  public func syncVault(
+    _ input: MobileSyncVaultInput,
+    requireBiometric: Bool = true
+  ) async throws -> MobileSyncVaultResult {
+    try store.verifyOrRecordKeyProtection(try signer.probeKeyProtection())
+    let state = try store.loadState()
+    let (initialVaultSwitched, authReason) = detectSyncVaultSwitch(state: state, input: input)
+    if requireBiometric, let reason = authReason {
+      _ = try await signer.evaluateFreshPresence(localizedReason: reason)
+    }
+
+    let publishBroker = try resolveOptionalPublishBroker(input.publishToBrokerIdHex)
+    let kMaint = try signer.loadOrCreateMaintKey()
+    let kScope = try signer.loadOrCreateScopeKey()
+
+    var vaultSwitched = initialVaultSwitched
+    var syncRes: BitwardenSyncFfiResponse
+    do {
+      syncRes = try await executeBitwardenSync(
+        state: state,
+        input: input,
+        kMaint: kMaint,
+        kScope: kScope,
+        vaultSwitched: vaultSwitched
+      )
+    } catch let vaultErr as VaultCoreError where !vaultSwitched && vaultErr.code == "account_mismatch" {
+      if requireBiometric {
+        _ = try await signer.evaluateFreshPresence(localizedReason: "Switch Bitwarden vault account")
+      }
+      vaultSwitched = true
+      syncRes = try await executeBitwardenSync(
+        state: state,
+        input: input,
+        kMaint: kMaint,
+        kScope: kScope,
+        vaultSwitched: true
+      )
+    }
+
+    if !vaultSwitched && hasResolvedAccountMismatch(existingEmail: state.vaultEmail, serverEmail: syncRes.accountEmail) {
+      if requireBiometric {
+        _ = try await signer.evaluateFreshPresence(localizedReason: "Switch Bitwarden vault account")
+      }
+      vaultSwitched = true
+      syncRes = try await executeBitwardenSync(
+        state: state,
+        input: input,
+        kMaint: kMaint,
+        kScope: kScope,
+        vaultSwitched: true
+      )
     }
 
     let syncedAt = nowUnixSecs()

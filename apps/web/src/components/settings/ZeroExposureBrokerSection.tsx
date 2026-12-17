@@ -70,6 +70,23 @@ function extractTwoFactorProviders(failure: unknown, detail: string): ReadonlyAr
     .filter((n) => Number.isFinite(n));
 }
 
+const CODE_ENTRY_TWO_FACTOR_PRIORITY = [0, 1, 3] as const;
+
+function filterCodeEntryTwoFactorProviders(
+  providers: ReadonlyArray<number>,
+): ReadonlyArray<number> {
+  return providers.filter((provider) =>
+    (CODE_ENTRY_TWO_FACTOR_PRIORITY as ReadonlyArray<number>).includes(provider),
+  );
+}
+
+function pickDefaultTwoFactorProvider(providers: ReadonlyArray<number>): number {
+  for (const preferred of CODE_ENTRY_TWO_FACTOR_PRIORITY) {
+    if (providers.includes(preferred)) return preferred;
+  }
+  return providers[0] ?? 0;
+}
+
 function twoFactorProviderLabel(provider: number, gt: ReturnType<typeof useGT>): string {
   switch (provider) {
     case 0:
@@ -80,6 +97,8 @@ function twoFactorProviderLabel(provider: number, gt: ReturnType<typeof useGT>):
       return gt`Duo`;
     case 3:
       return gt`YubiKey OTP`;
+    case 7:
+      return "WebAuthn";
     default:
       return gt`Provider ${{ provider }}`;
   }
@@ -426,16 +445,17 @@ function ZeroExposureBrokerSectionInner({
       );
       return;
     }
-    if (!syncServerUrl.trim() || !syncEmail.trim() || !syncMasterPassword) return;
+    if (!syncServerUrl.trim() || !syncMasterPassword) return;
+    if (syncAuthKind === "password" && !syncEmail.trim()) return;
+    if (syncAuthKind === "api_key" && (!syncClientId.trim() || !syncClientSecret.trim())) return;
     setSyncBusy(true);
     setSyncError(null);
     const auth =
       syncAuthKind === "api_key"
         ? {
             kind: "api_key" as const,
-            email: syncEmail.trim(),
             clientId: syncClientId.trim(),
-            clientSecret: syncClientSecret,
+            clientSecret: syncClientSecret.trim(),
             masterPassword: syncMasterPassword,
           }
         : {
@@ -481,12 +501,33 @@ function ZeroExposureBrokerSectionInner({
       const detail = String(failure);
       const providers = extractTwoFactorProviders(failure, detail);
       if (providers.length > 0) {
-        setSyncTwoFactorProviders(providers);
-        setSyncTwoFactorProvider(providers[0] ?? 0);
-        setSyncError(gt`Two-factor verification required. Enter your 2FA code below.`);
+        const codeProviders = filterCodeEntryTwoFactorProviders(providers);
+        if (codeProviders.length > 0) {
+          setSyncTwoFactorProviders(codeProviders);
+          setSyncTwoFactorProvider(pickDefaultTwoFactorProvider(codeProviders));
+          setSyncError(gt`Two-factor verification required. Enter your 2FA code below.`);
+        } else {
+          const methods = providers.map((p) => twoFactorProviderLabel(p, gt)).join(", ");
+          setSyncTwoFactorProviders([]);
+          setSyncTwoFactorToken("");
+          setSyncError(
+            gt`This account only advertises interactive 2FA (${{ methods }}), which cannot be entered as a verification code. Use API Key sync or enable an Authenticator App, Email, or YubiKey OTP method.`,
+          );
+        }
       } else {
         setSyncError(detail);
       }
+    }
+  };
+
+  const handleSyncAuthKindChange = (nextKind: "password" | "api_key") => {
+    if (nextKind === syncAuthKind) return;
+    setSyncAuthKind(nextKind);
+    setSyncError(null);
+    setSyncTwoFactorProviders([]);
+    setSyncTwoFactorToken("");
+    if (nextKind !== "api_key") {
+      setSyncClientSecret("");
     }
   };
 
@@ -892,25 +933,12 @@ function ZeroExposureBrokerSectionInner({
                   disabled={syncBusy}
                 />
               </div>
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="bw-sync-email">
-                  <T>Email</T>
-                </Label>
-                <Input
-                  id="bw-sync-email"
-                  type="email"
-                  value={syncEmail}
-                  onChange={(event) => setSyncEmail(event.currentTarget.value)}
-                  placeholder="you@example.com"
-                  disabled={syncBusy}
-                />
-              </div>
               <div className="flex items-center gap-2">
                 <Button
                   type="button"
                   size="xs"
                   variant={syncAuthKind === "password" ? "secondary" : "outline"}
-                  onClick={() => setSyncAuthKind("password")}
+                  onClick={() => handleSyncAuthKindChange("password")}
                   disabled={syncBusy}
                 >
                   <T>Master Password</T>
@@ -919,12 +947,27 @@ function ZeroExposureBrokerSectionInner({
                   type="button"
                   size="xs"
                   variant={syncAuthKind === "api_key" ? "secondary" : "outline"}
-                  onClick={() => setSyncAuthKind("api_key")}
+                  onClick={() => handleSyncAuthKindChange("api_key")}
                   disabled={syncBusy}
                 >
                   <T>API Key</T>
                 </Button>
               </div>
+              {syncAuthKind === "password" ? (
+                <div className="flex flex-col gap-1">
+                  <Label htmlFor="bw-sync-email">
+                    <T>Email</T>
+                  </Label>
+                  <Input
+                    id="bw-sync-email"
+                    type="email"
+                    value={syncEmail}
+                    onChange={(event) => setSyncEmail(event.currentTarget.value)}
+                    placeholder="you@example.com"
+                    disabled={syncBusy}
+                  />
+                </div>
+              ) : null}
               {syncAuthKind === "api_key" ? (
                 <>
                   <div className="flex flex-col gap-1">
@@ -965,7 +1008,7 @@ function ZeroExposureBrokerSectionInner({
                   disabled={syncBusy}
                 />
               </div>
-              {syncTwoFactorProviders.length > 0 ? (
+              {syncAuthKind === "password" && syncTwoFactorProviders.length > 0 ? (
                 <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3">
                   <div className="flex flex-wrap gap-1.5">
                     {syncTwoFactorProviders.map((provider) => (
@@ -1016,9 +1059,9 @@ function ZeroExposureBrokerSectionInner({
                 insecureTransport ||
                 syncBusy ||
                 !syncServerUrl.trim() ||
-                !syncEmail.trim() ||
                 !syncMasterPassword ||
-                (syncAuthKind === "api_key" && (!syncClientId.trim() || !syncClientSecret))
+                (syncAuthKind === "password" && !syncEmail.trim()) ||
+                (syncAuthKind === "api_key" && (!syncClientId.trim() || !syncClientSecret.trim()))
               }
               onClick={() => void handleSyncBitwarden()}
             >

@@ -200,7 +200,7 @@ export const SecretBrokerBitwardenAuthInput = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("api_key"),
-    email: TrimmedNonEmptyString,
+    email: Schema.optionalKey(TrimmedNonEmptyString),
     clientId: TrimmedNonEmptyString,
     clientSecret: Schema.String,
     masterPassword: Schema.String,

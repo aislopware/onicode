@@ -112,6 +112,16 @@ impl From<VaultError> for FfiErr {
                 code: Some("scope_violation".into()),
                 two_factor_providers: None,
             },
+            VaultError::AccountMismatch(m) => Self {
+                message: m,
+                code: Some("account_mismatch".into()),
+                two_factor_providers: None,
+            },
+            VaultError::KdfDowngrade(m) => Self {
+                message: m,
+                code: Some("kdf_downgrade".into()),
+                two_factor_providers: None,
+            },
             other => Self {
                 message: other.to_string(),
                 code: None,
@@ -377,6 +387,7 @@ struct BitwardenSyncFfiReq {
 
 #[derive(Serialize)]
 struct BitwardenSyncFfiRes {
+    account_email: String,
     sealed_maint_b64: String,
     sealed_scope_b64: String,
     catalog_items: Vec<CatalogItemSummary>,
@@ -426,6 +437,7 @@ fn impl_bitwarden_sync(raw: &str) -> Result<BitwardenSyncFfiRes, FfiErr> {
     let sealed_scope = output.scope_keyring.seal(&k_scope)?;
 
     Ok(BitwardenSyncFfiRes {
+        account_email: output.account_email,
         sealed_maint_b64: B64URL.encode(&sealed_maint),
         sealed_scope_b64: B64URL.encode(&sealed_scope),
         catalog_items: output.catalog_items,

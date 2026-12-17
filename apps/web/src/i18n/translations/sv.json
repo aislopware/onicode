@@ -14932,6 +14932,11 @@
   ],
   "91c0fe1419e4a850": "om mindre än en minut",
   "91c4257d984d6e75": "Tvåfaktorsautentisering krävs. Ange din 2FA-kod nedan.",
+  "7d55eab9d82d9da3": [
+    "Det här kontot erbjuder endast interaktiv 2FA (",
+    ["methods"],
+    "), som inte kan anges som en verifieringskod. Använd API-nyckelsynkronisering eller aktivera en autentiseringsapp, e-post eller YubiKey OTP."
+  ],
   "91c6c1ad2a9d6a9c": "Open VSX-temat kunde inte laddas ned.",
   "91c91cc1064bd723": ["Vidarebefordra localhost:", ["port"], " till den här datorn"],
   "91cc78b8513ee55c": [["domains"], " och ", ["last"]],

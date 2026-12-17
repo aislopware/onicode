@@ -13560,6 +13560,11 @@
   ],
   "f77b828936d7c666": "Den här telefonen är nu parkopplad med mäklaren.",
   "91c4257d984d6e75": "Tvåfaktorsautentisering krävs. Ange din 2FA-kod nedan.",
+  "3709f3f43166091a": [
+    "Det här kontot erbjuder endast interaktiv 2FA (",
+    ["methods"],
+    "), som inte kan anges som en verifieringskod. Aktivera en autentiseringsapp, e-post eller YubiKey OTP i Bitwarden."
+  ],
   "1d698e1fac1a8515": [
     "Synkroniserade ",
     ["count"],

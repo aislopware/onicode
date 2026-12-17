@@ -374,11 +374,11 @@ public struct TwoFactorAuthPayload: Sendable, Codable, Equatable {
 
 /// Matches Rust externally tagged `client::BitwardenAuthMethod` 1:1:
 ///   `{"Password":{"email":...,"master_password":...,"two_factor":{"provider":...,"token":...}}}`
-///   `{"ApiKey":{"email":...,"client_id":...,"client_secret":...,"master_password":...}}`
+///   `{"ApiKey":{"email":...,"client_id":...,"client_secret":...,"master_password":...}}` (email optional)
 ///   `{"RefreshToken":{"email":...,"refresh_token":...}}`
 public enum BitwardenAuthPayload: Sendable, Codable, Equatable {
     case password(email: String, masterPassword: String, twoFactor: TwoFactorAuthPayload?)
-    case apiKey(email: String, clientId: String, clientSecret: String, masterPassword: String)
+    case apiKey(email: String?, clientId: String, clientSecret: String, masterPassword: String)
     case refreshToken(email: String, refreshToken: String)
 
     private struct PasswordBody: Codable {
@@ -388,7 +388,7 @@ public enum BitwardenAuthPayload: Sendable, Codable, Equatable {
     }
 
     private struct ApiKeyBody: Codable {
-        let email: String
+        let email: String?
         let client_id: String
         let client_secret: String
         let master_password: String
@@ -460,6 +460,7 @@ public enum BitwardenAuthPayload: Sendable, Codable, Equatable {
 }
 
 public struct BitwardenSyncFfiResponse: Sendable, Codable, Equatable {
+    public let accountEmail: String?
     public let sealedMaintB64: String
     public let sealedScopeB64: String
     public let catalogItems: [CatalogItemSummary]
@@ -467,6 +468,7 @@ public struct BitwardenSyncFfiResponse: Sendable, Codable, Equatable {
     public let warnings: [String]
 
     enum CodingKeys: String, CodingKey {
+        case accountEmail = "account_email"
         case sealedMaintB64 = "sealed_maint_b64"
         case sealedScopeB64 = "sealed_scope_b64"
         case catalogItems = "catalog_items"

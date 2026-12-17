@@ -84,8 +84,15 @@ if (cmd === "sync-vault") {
     }));
     process.exit(1);
   }
-  if (!payload.auth?.Password?.email || !payload.auth?.Password?.master_password) {
-    console.log(JSON.stringify({ ok: false, code: "bad_auth", error: "expected externally tagged Password" }));
+  const isPassword = Boolean(payload.auth?.Password?.email && payload.auth?.Password?.master_password);
+  const isApiKey = Boolean(
+    payload.auth?.ApiKey?.client_id &&
+    payload.auth?.ApiKey?.client_secret &&
+    payload.auth?.ApiKey?.master_password &&
+    (payload.auth.ApiKey.email === undefined || typeof payload.auth.ApiKey.email === "string"),
+  );
+  if (!isPassword && !isApiKey) {
+    console.log(JSON.stringify({ ok: false, code: "bad_auth", error: "expected externally tagged Password or ApiKey" }));
     process.exit(1);
   }
   console.log(JSON.stringify({
@@ -320,6 +327,20 @@ describe("ApproverClient", () => {
           assert.strictEqual(failedPubRes.publishStatus, "failed");
           assert.isTrue(failedPubRes.warnings.length > 0);
           publishCatalogSaved = true;
+
+          // 6c. SyncVault supports API Key auth without requiring a caller email.
+          const apiKeySyncRes = yield* approver.syncVault({
+            serverUrl: "https://vault.bitwarden.com",
+            auth: {
+              kind: "api_key",
+              clientId: "user.1234",
+              clientSecret: "sec-1234",
+              masterPassword: "good-password",
+            },
+            publishToBroker: false,
+          });
+          assert.strictEqual(apiKeySyncRes.catalogItemCount, 2);
+          assert.isFalse(apiKeySyncRes.published);
 
           // 7. Preview cryptographically decodes bound cipher_id so Desktop omits selectedCipherId.
           const previewRes = yield* approver.preview({ signedDescriptorB64: "ZGVzYw" });

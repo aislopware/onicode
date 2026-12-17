@@ -391,12 +391,12 @@ public struct BitwardenPasswordAuth: Sendable, Codable, Equatable {
 }
 
 public struct BitwardenApiKeyAuth: Sendable, Codable, Equatable {
-  public let email: String
+  public let email: String?
   public let clientId: String
   public let clientSecret: String
   public let vaultPassword: String
 
-  public init(email: String, clientId: String, clientSecret: String, vaultPassword: String) {
+  public init(email: String? = nil, clientId: String, clientSecret: String, vaultPassword: String) {
     self.email = email
     self.clientId = clientId
     self.clientSecret = clientSecret
@@ -435,7 +435,7 @@ public enum BitwardenAuthPayload: Sendable, Codable, Equatable {
   public var email: String {
     switch self {
     case .password(let body): return body.email
-    case .apiKey(let body): return body.email
+    case .apiKey(let body): return body.email ?? ""
     case .refreshToken(let body): return body.email
     }
   }
@@ -482,6 +482,7 @@ public enum BitwardenAuthPayload: Sendable, Codable, Equatable {
 }
 
 public struct BitwardenSyncFfiResponse: Sendable, Codable, Equatable {
+  public let accountEmail: String?
   public let sealedMaintB64: String
   public let sealedScopeB64: String
   public let catalogItems: [CatalogItemSummary]
@@ -489,6 +490,7 @@ public struct BitwardenSyncFfiResponse: Sendable, Codable, Equatable {
   public let warnings: [String]
 
   enum CodingKeys: String, CodingKey {
+    case accountEmail = "account_email"
     case sealedMaintB64 = "sealed_maint_b64"
     case sealedScopeB64 = "sealed_scope_b64"
     case catalogItems = "catalog_items"

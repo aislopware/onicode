@@ -383,6 +383,7 @@ internal data class PreparePayloadResponse(
 )
 
 internal data class BitwardenSyncFfiResponse(
+  val accountEmail: String? = null,
   val sealedMaintB64: String,
   val sealedScopeB64: String,
   val catalogItems: List<CatalogItemSummary>,

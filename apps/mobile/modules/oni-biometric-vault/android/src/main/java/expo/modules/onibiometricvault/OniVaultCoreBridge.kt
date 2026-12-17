@@ -219,6 +219,7 @@ internal class OniVaultCoreClient(
         .put("allow_loopback_http", params.allowLoopbackHttp)
     val data = invoke("bitwarden_sync", req)
     return BitwardenSyncFfiResponse(
+      accountEmail = data.optNullableString("account_email"),
       sealedMaintB64 = data.getString("sealed_maint_b64"),
       sealedScopeB64 = data.getString("sealed_scope_b64"),
       catalogItems = data.optJSONArray("catalog_items").mapObjects {

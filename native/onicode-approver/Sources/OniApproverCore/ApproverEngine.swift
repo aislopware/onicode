@@ -586,6 +586,100 @@ public final class ApproverEngine: Sendable {
         }
     }
 
+    private func canonicalBitwardenOrigin(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !trimmed.isEmpty else { return "" }
+        let withScheme = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+        guard let comps = URLComponents(string: withScheme), let host = comps.host?.lowercased() else {
+            return trimmed.lowercased()
+        }
+        let scheme = (comps.scheme ?? "https").lowercased()
+        let port = comps.port
+        let isDefaultPort = port == nil || (scheme == "https" && port == 443) || (scheme == "http" && port == 80)
+        if scheme == "https" && isDefaultPort {
+            if host == "vault.bitwarden.com" || host == "bitwarden.com" {
+                return "https://vault.bitwarden.com"
+            }
+            if host == "vault.bitwarden.eu" || host == "bitwarden.eu" {
+                return "https://vault.bitwarden.eu"
+            }
+        }
+        if let port, !isDefaultPort {
+            return "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
+    }
+
+    private func detectSyncVaultSwitch(
+        state: PersistedApproverState,
+        input: SyncVaultInput
+    ) -> (vaultSwitched: Bool, reason: String?) {
+        let serverChanged = state.serverUrl.map { existing in
+            !existing.isEmpty && canonicalBitwardenOrigin(existing) != canonicalBitwardenOrigin(input.serverUrl)
+        } ?? false
+        let incomingExplicitEmail: String
+        switch input.auth {
+        case .password(let email, _, _), .refreshToken(let email, _):
+            incomingExplicitEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .apiKey:
+            incomingExplicitEmail = ""
+        }
+        let accountChanged = state.vaultEmail.map { existing in
+            !existing.isEmpty && !incomingExplicitEmail.isEmpty
+                && existing.caseInsensitiveCompare(incomingExplicitEmail) != .orderedSame
+        } ?? false
+        let mutatesPins = input.collectionPins != nil || input.itemPins != nil
+        if serverChanged {
+            let cleanHost = String(input.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
+            return (true, "Switch Bitwarden server to \(cleanHost)")
+        }
+        if accountChanged {
+            return (true, "Switch Bitwarden vault account")
+        }
+        if mutatesPins {
+            return (false, "Update Bitwarden scope pins during vault sync")
+        }
+        return (false, nil)
+    }
+
+    private func executeBitwardenSync(
+        state: PersistedApproverState,
+        input: SyncVaultInput,
+        resolvedDeviceName: String,
+        kMaint: Data,
+        kScope: Data,
+        vaultSwitched: Bool
+    ) throws -> (
+        syncRes: BitwardenSyncFfiResponse,
+        collections: [String: CollectionScopePin],
+        items: [String: ItemScopePin]
+    ) {
+        let existingMaint = vaultSwitched ? nil : try store.loadSealedMaintB64()
+        let existingScope = vaultSwitched ? nil : try store.loadSealedScopeB64()
+        let effectiveCollections = vaultSwitched
+            ? (input.collectionPins ?? [:])
+            : (input.collectionPins ?? state.collectionPins)
+        let effectiveItems = vaultSwitched
+            ? (input.itemPins ?? [:])
+            : (input.itemPins ?? state.itemPins)
+        let syncRes = try bridge.bitwardenSync(
+            serverUrl: input.serverUrl,
+            deviceIdentifier: state.deviceIdentifier,
+            deviceName: resolvedDeviceName,
+            auth: input.auth,
+            kMaintB64: P256LowS.encodeBase64Url(kMaint),
+            kScopeB64: P256LowS.encodeBase64Url(kScope),
+            existingSealedMaintB64: existingMaint,
+            existingSealedScopeB64: existingScope,
+            collectionPins: effectiveCollections,
+            itemPins: effectiveItems,
+            extraCaPem: input.extraCaPem,
+            allowLoopbackHttp: input.allowLoopbackHttp ?? false
+        )
+        return (syncRes, effectiveCollections, effectiveItems)
+    }
+
     /// Runs read-only Bitwarden sync strictly inside Rust (`liboni_vault_core.a`), atomically commits
     /// AEAD-sealed `MaintVaultKeyring` + `ScopeKeyring` + metadata as a numbered generation, and
     /// optionally signs a `SignedCatalogPublish` envelope for a pinned broker.
@@ -596,6 +690,10 @@ public final class ApproverEngine: Sendable {
         try store.verifyOrRecordKeyProtection(signer.probeKeyProtection())
         let state = try store.loadState()
         let startPinsRevision = state.pinsRevision
+        let (initialVaultSwitched, authReason) = detectSyncVaultSwitch(state: state, input: input)
+        if requireBiometricForPublish, let reason = authReason {
+            _ = try await signer.evaluateFreshPresence(localizedReason: reason)
+        }
         let publishBroker: PinnedBroker?
         if let publishBrokerId = input.publishToBrokerIdHex?.trimmingCharacters(in: .whitespacesAndNewlines),
            !publishBrokerId.isEmpty
@@ -610,55 +708,99 @@ public final class ApproverEngine: Sendable {
 
         let kMaint = try signer.loadOrCreateMaintKey()
         let kScope = try signer.loadOrCreateScopeKey()
-        let existingMaint = try store.loadSealedMaintB64()
-        let existingScope = try store.loadSealedScopeB64()
-
-        let mergedCollections = input.collectionPins ?? state.collectionPins
-        let mergedItems = input.itemPins ?? state.itemPins
         let deviceName = input.deviceName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedDeviceName = (deviceName?.isEmpty == false) ? deviceName! : "Onicode Approver (macOS)"
 
-        let syncRes = try bridge.bitwardenSync(
-            serverUrl: input.serverUrl,
-            deviceIdentifier: state.deviceIdentifier,
-            deviceName: resolvedDeviceName,
-            auth: input.auth,
-            kMaintB64: P256LowS.encodeBase64Url(kMaint),
-            kScopeB64: P256LowS.encodeBase64Url(kScope),
-            existingSealedMaintB64: existingMaint,
-            existingSealedScopeB64: existingScope,
-            collectionPins: mergedCollections,
-            itemPins: mergedItems,
-            extraCaPem: input.extraCaPem,
-            allowLoopbackHttp: input.allowLoopbackHttp ?? false
+        var vaultSwitched = initialVaultSwitched
+        var syncAttempt: (
+            syncRes: BitwardenSyncFfiResponse,
+            collections: [String: CollectionScopePin],
+            items: [String: ItemScopePin]
         )
-
-        let syncedAt = nowUnixSecs()
-        let vaultEmail: String
-        switch input.auth {
-        case .password(let email, _, _), .apiKey(let email, _, _, _), .refreshToken(let email, _):
-            vaultEmail = email
+        do {
+            syncAttempt = try executeBitwardenSync(
+                state: state,
+                input: input,
+                resolvedDeviceName: resolvedDeviceName,
+                kMaint: kMaint,
+                kScope: kScope,
+                vaultSwitched: vaultSwitched
+            )
+        } catch let vaultErr as VaultCoreError where !vaultSwitched && vaultErr.code == "account_mismatch" {
+            if requireBiometricForPublish {
+                _ = try await signer.evaluateFreshPresence(localizedReason: "Switch Bitwarden vault account")
+            }
+            vaultSwitched = true
+            syncAttempt = try executeBitwardenSync(
+                state: state,
+                input: input,
+                resolvedDeviceName: resolvedDeviceName,
+                kMaint: kMaint,
+                kScope: kScope,
+                vaultSwitched: true
+            )
         }
+
+        let initialServerEmail = syncAttempt.syncRes.accountEmail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !vaultSwitched,
+           let existingEmail = state.vaultEmail,
+           !existingEmail.isEmpty,
+           !initialServerEmail.isEmpty,
+           existingEmail.caseInsensitiveCompare(initialServerEmail) != .orderedSame
+        {
+            if requireBiometricForPublish {
+                _ = try await signer.evaluateFreshPresence(localizedReason: "Switch Bitwarden vault account")
+            }
+            vaultSwitched = true
+            syncAttempt = try executeBitwardenSync(
+                state: state,
+                input: input,
+                resolvedDeviceName: resolvedDeviceName,
+                kMaint: kMaint,
+                kScope: kScope,
+                vaultSwitched: true
+            )
+        }
+
+        let syncRes = syncAttempt.syncRes
+        let effectiveCollections = syncAttempt.collections
+        let effectiveItems = syncAttempt.items
+        let syncedAt = nowUnixSecs()
+        let fallbackEmail: String?
+        switch input.auth {
+        case .password(let email, _, _), .refreshToken(let email, _):
+            fallbackEmail = email
+        case .apiKey(let email, _, _, _):
+            fallbackEmail = email
+        }
+        let resolvedEmail = syncRes.accountEmail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let vaultEmail = (resolvedEmail?.isEmpty == false)
+            ? resolvedEmail
+            : fallbackEmail?.trimmingCharacters(in: .whitespacesAndNewlines)
         var warnings = syncRes.warnings
         try store.commitSyncGeneration(
             sealedMaintB64: syncRes.sealedMaintB64,
             sealedScopeB64: syncRes.sealedScopeB64
         ) { s in
             s.serverUrl = input.serverUrl
-            s.vaultEmail = vaultEmail
+            if let vaultEmail, !vaultEmail.isEmpty {
+                s.vaultEmail = vaultEmail
+            } else if vaultSwitched {
+                s.vaultEmail = nil
+            }
             s.lastSyncedAt = syncedAt
             s.organizations = syncRes.organizations
-            if input.collectionPins != nil || s.pinsRevision == startPinsRevision {
-                s.collectionPins = mergedCollections
+            if vaultSwitched || input.collectionPins != nil || s.pinsRevision == startPinsRevision {
+                s.collectionPins = effectiveCollections
             } else {
                 warnings.append("Scope collection pins changed concurrently during sync; kept newer pins (re-sync to apply).")
             }
-            if input.itemPins != nil || s.pinsRevision == startPinsRevision {
-                s.itemPins = mergedItems
+            if vaultSwitched || input.itemPins != nil || s.pinsRevision == startPinsRevision {
+                s.itemPins = effectiveItems
             } else {
                 warnings.append("Scope item pins changed concurrently during sync; kept newer pins (re-sync to apply).")
             }
-            if input.collectionPins != nil || input.itemPins != nil {
+            if vaultSwitched || input.collectionPins != nil || input.itemPins != nil {
                 s.pinsRevision &+= 1
             }
         }

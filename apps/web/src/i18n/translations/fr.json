@@ -15084,6 +15084,11 @@
   ],
   "91c0fe1419e4a850": "dans moins d’une minute",
   "91c4257d984d6e75": "Vérification en deux étapes requise. Saisissez votre code 2FA ci-dessous.",
+  "7d55eab9d82d9da3": [
+    "Ce compte propose uniquement une 2FA interactive (",
+    ["methods"],
+    "), qui ne peut pas être saisie sous forme de code de vérification. Utilisez la synchronisation par clé API ou activez une application d’authentification, l’e-mail ou YubiKey OTP."
+  ],
   "91c6c1ad2a9d6a9c": "Impossible de télécharger ce thème Open VSX.",
   "91c91cc1064bd723": ["Rediriger localhost:", ["port"], " vers cette machine"],
   "91cc78b8513ee55c": [["domains"], " et ", ["last"]],

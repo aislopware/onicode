@@ -228,12 +228,29 @@ describe("oni-biometric-vault TypeScript bridge", () => {
     await client.syncBitwardenVault({
       serverUrl: "https://vault.example.com",
       auth: {
+        kind: "api_key",
+        clientId: "user.no-email",
+        clientSecret: "client-sec-2",
+        masterPassword: "mp2",
+      },
+    });
+    expect(syncPayloads[2]?.auth).toEqual({
+      ApiKey: {
+        client_id: "user.no-email",
+        client_secret: "client-sec-2",
+        master_password: "mp2",
+      },
+    });
+
+    await client.syncBitwardenVault({
+      serverUrl: "https://vault.example.com",
+      auth: {
         kind: "refresh_token",
         email: "dev@example.com",
         refreshToken: "rt_123",
       },
     });
-    expect(syncPayloads[2]?.auth).toEqual({
+    expect(syncPayloads[3]?.auth).toEqual({
       RefreshToken: {
         email: "dev@example.com",
         refresh_token: "rt_123",

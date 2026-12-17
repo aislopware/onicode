@@ -544,6 +544,7 @@ func rustFfiBitwardenAuthSerdeMatchesRust() {
             twoFactor: TwoFactorAuthPayload(provider: 0, token: "123456")
         ),
         .apiKey(email: "alice@example.com", clientId: "user.1", clientSecret: "sec", masterPassword: "pw"),
+        .apiKey(email: nil, clientId: "user.2", clientSecret: "sec", masterPassword: "pw"),
         .refreshToken(email: "alice@example.com", refreshToken: "rt_test"),
     ]
     for auth in authVariants {
