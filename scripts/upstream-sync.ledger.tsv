@@ -10643,3 +10643,4 @@ c7e78fa4a8	take	keep Onicode shortcut modifier helpers alongside shortcutContext
 14b4a6af33	take	perf(web): reuse terminal search hits while the scrollback is unchanged (#57963)
 f70559d75f	take	keep themed colors test alongside new synchronized frame test
 24076bc88d	skip	removed 149_HomeWidgetInlineWorkOutput (Nitro Home Screen widgets skipped)
+0f476d9c15	skip	removed T3 Connect surface
