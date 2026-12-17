@@ -10613,3 +10613,4 @@ c6fa7d09a1	take	fix(cli): onicode theme set's clear hint keeps --base-dir (#5791
 10301628bf	skip	removed T3 nightly CI check
 31a6658af9	skip	removed guest links surface
 ef332d88fa	take	preserve Onicode managed-policy.md prose and append locked-object bullet
+f4f7fa4557	take	resolve test indentation in ThreadLinkPicker.logic.test.ts
