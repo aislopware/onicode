@@ -796,7 +796,7 @@ export function extractInlineCodeSpans(text: string): string[] {
  * with that container. A full parse would be exact but costs about 100x this scan, which runs on
  * every streamed chunk.
  */
-function visitMarkdownLines(
+export function visitMarkdownLines(
   text: string,
   /** `block`: a text line that starts a block, so no code span or label reaches back past it. */
   visit: (line: string, start: number, code: boolean, block?: boolean, heading?: boolean) => void,
