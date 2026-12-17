@@ -10706,3 +10706,4 @@ cf83f089b0	take	kept Onicode combining-mark \p{M}* alongside markdownlint patter
 7867563793	take	resolved test conflict in CodexHomeLayout.test.ts
 e539c34584	take	perf(client-runtime): skip Markdown stripping for plain subagent results (#58061)
 b17ba2161b	take	remapped mcpServerForm.logic.ts to packages/client-runtime/src/mcpServers.ts, preserved oauth/savingRef/Show again, scrubbed Onicode aria-label
+47385d9464	take	fix(web): device source descriptions wrap instead of being cut off in a narrow Settings window (#58100)
