@@ -10575,3 +10575,4 @@ dfb7fc0ee7	take	adopted upstream markdownHeadingSlug over hastPlainTextDeep for 
 fcf1baefbd	take	fix(shared): command output honors HPA, HPR and VPR cursor moves (#57832)
 95fe61b9f6	take	preserve locale parameter in formatDurationMicros
 fc3186b311	take	fix(web): the command palette shows the shortcut for Find on page in browser (#57848)
+0fb9466194	take	fix(web): context menus stay inside a narrow window (#57874)
