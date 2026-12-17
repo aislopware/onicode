@@ -10640,3 +10640,4 @@ c51f545d2c	take	dedupe existing Turkish dotted I test in pdfLayout.test.ts
 b0ecff4f0b	take	fix(web): file picker path highlights the file name match instead of scattered letters (#57924)
 c7e78fa4a8	take	keep Onicode shortcut modifier helpers alongside shortcutContextForCommand
 7d7657585e	take	preserve Onicode Cold Payloads cold_stub_json and hydrateAssistantFoldRows in ProjectionStore.ts
+14b4a6af33	take	perf(web): reuse terminal search hits while the scrollback is unchanged (#57963)
