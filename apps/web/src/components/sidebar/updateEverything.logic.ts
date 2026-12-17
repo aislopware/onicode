@@ -6,7 +6,8 @@ import {
   type ProviderDriverKind,
   type ServerConfig,
 } from "@onicode/contracts";
-import { type M, mSource, msg, plural, part } from "gt-react";
+import { formatConjunctionList } from "@onicode/client-runtime/list-format";
+import { getLocale, type M, mSource, msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import {
@@ -500,12 +501,13 @@ export function getUpdateEverythingToastView(
     },
     m,
   );
+  const machines = formatConjunctionList(result.restarting, getLocale(), m);
   const restarting =
     result.restarting.length === 0
       ? []
       : [
           m(
-            msg`${plural({ count: result.restarting.length }, { one: part`${{ machines: joinList(result.restarting, m) }} is still restarting.`, other: part`${{ machines: joinList(result.restarting, m) }} are still restarting.` })}`,
+            msg`${plural({ count: result.restarting.length }, { one: part`${{ machines }} is still restarting.`, other: part`${{ machines }} are still restarting.` })}`,
           ),
         ];
   if (result.failures.length === 0) {
@@ -636,14 +638,6 @@ function updateTargetsSentence(
         );
   }
   return null;
-}
-
-function joinList(parts: ReadonlyArray<string>, resolve: MessageResolver): string {
-  if (parts.length <= 1) return parts.join("");
-  if (parts.length === 2) {
-    return resolve(msg`${{ first: parts[0] }} and ${{ second: parts[1] }}`);
-  }
-  return resolve(msg`${{ items: parts.slice(0, -1).join(", ") }}, and ${{ last: parts.at(-1) }}`);
 }
 
 /** One row per machine: this app's machines first, then servers, provider-only, and skipped. */
