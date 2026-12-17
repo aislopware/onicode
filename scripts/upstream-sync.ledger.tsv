@@ -10666,3 +10666,4 @@ b1081d5d1f	take	preserve keep param and oauth in AgentMcpServers.ts
 8fe8f7b1f0	take	preserve keep parameter in AgentMcpServers variables()
 f61a18a34d	take	fix(shared): preview config.ru and .rbs attachments as text (#58007)
 864fd93cc4	take	perf(web): skip unchanged rows during visit migration (#58021)
+bfbc5e79dd	take	fix(cursor): Cursor turns no longer fail when the SDK session closes after run.started (#58032)
