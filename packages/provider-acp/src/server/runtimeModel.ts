@@ -1078,8 +1078,11 @@ export interface AcpMcpToolCallIdentity {
   readonly input?: Record<string, unknown>;
 }
 
-const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?!\S)/gu;
-const SHELL_HEREDOC_START = /(?<![<'"])<<-?\s*['"\\]?([^\s'"\\<>;&|()]+)/u;
+const SHELL_ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const ACP_MCP_CALL_WORD = /(?:^|[\\/])acp-mcp-call(?:\.(?:cmd|bat|exe|sh))?$/i;
+const ACP_MCP_LAUNCHER_BASENAME =
+  /^(?:node|nodejs|bun|deno|electron|onicode(?:[-_ ]?dev)?)(?:\.(?:exe|cmd|bat))?$/i;
+const ACP_MCP_NODE_ENV_REF = /ONICODE_ACP_MCP_NODE/i;
 
 function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
   if (value === undefined) return undefined;
@@ -1308,39 +1311,367 @@ export function extractMcpToolCallIdentity(
   return undefined;
 }
 
-// The first `acp-mcp-call <Onicode tool>` in a command. Heredoc bodies and comment lines are text the shell
-// does not run, and other names (`grep "acp-mcp-call" notes.txt`) are mentions, not Onicode calls.
-function acpMcpFallbackCall(command: string): AcpMcpToolCallIdentity | undefined {
-  let heredocEnd: string | undefined;
-  let lineStart = 0;
-  for (const line of command.split("\n")) {
-    const offset = lineStart;
-    lineStart += line.length + 1;
-    if (heredocEnd !== undefined) {
-      if (line.trim() === heredocEnd) heredocEnd = undefined;
+interface ShellWord {
+  readonly start: number;
+  readonly end: number;
+  readonly raw: string;
+  readonly value: string;
+}
+
+interface ShellSimpleCommand {
+  readonly words: Array<ShellWord>;
+  readonly heredocs: Array<string>;
+  readonly hereStrings: Array<string>;
+}
+
+interface PendingShellHeredoc {
+  readonly delimiter: string;
+  readonly stripTabs: boolean;
+  readonly command: ShellSimpleCommand;
+}
+
+function isShellWordBreak(ch: string): boolean {
+  return (
+    ch === " " ||
+    ch === "\t" ||
+    ch === "\r" ||
+    ch === "\n" ||
+    ch === ";" ||
+    ch === "&" ||
+    ch === "|" ||
+    ch === "<" ||
+    ch === ">" ||
+    ch === "(" ||
+    ch === ")"
+  );
+}
+
+function readShellWord(
+  command: string,
+  start: number,
+): { readonly word: ShellWord; readonly next: number } {
+  let i = start;
+  let value = "";
+  while (i < command.length) {
+    const ch = command[i]!;
+    if (ch === "'") {
+      i += 1;
+      const litStart = i;
+      while (i < command.length && command[i] !== "'") i += 1;
+      value += command.slice(litStart, i);
+      if (i < command.length) i += 1;
       continue;
     }
-    if (line.trimStart().startsWith("#")) continue;
-    heredocEnd = SHELL_HEREDOC_START.exec(line)?.[1];
-    for (const match of line.matchAll(ACP_MCP_FALLBACK_CALL)) {
-      const tool = match[1];
-      if (tool === undefined || !ONICODE_MCP_TOOL_NAMES.has(tool)) {
+    if (ch === '"') {
+      i += 1;
+      while (i < command.length && command[i] !== '"') {
+        const inner = command[i]!;
+        if (inner === "\\" && i + 1 < command.length) {
+          const next = command[i + 1]!;
+          if (next === "\n") {
+            i += 2;
+            continue;
+          }
+          if (next === "\r" && command[i + 2] === "\n") {
+            i += 3;
+            continue;
+          }
+          if (next === '"' || next === "\\" || next === "$" || next === "`") {
+            value += next;
+            i += 2;
+            continue;
+          }
+        }
+        value += inner;
+        i += 1;
+      }
+      if (i < command.length) i += 1;
+      continue;
+    }
+    if (ch === "\\") {
+      if (i + 1 < command.length) {
+        const next = command[i + 1]!;
+        if (next === "\n") {
+          i += 2;
+          continue;
+        }
+        if (next === "\r" && command[i + 2] === "\n") {
+          i += 3;
+          continue;
+        }
+        value += next;
+        i += 2;
         continue;
       }
-      // Arguments may span lines (multi-line JSON), end at the line (a following command), or come
-      // from a heredoc on stdin (`acp-mcp-call <tool> - <<'EOF'`).
-      const args = command.slice(offset + match.index + match[0].length);
-      const stdin =
-        heredocEnd === undefined || !/^\s+-(?!\S)/.test(args)
-          ? []
-          : command.slice(lineStart).split("\n");
-      const stdinEnd = stdin.findIndex((stdinLine) => stdinLine.trim() === heredocEnd);
-      const input =
-        acpMcpFallbackInput(args) ??
-        acpMcpFallbackInput(args.split("\n", 1)[0]) ??
-        acpMcpFallbackInput(stdin.slice(0, stdinEnd === -1 ? undefined : stdinEnd).join("\n"));
-      return { server: "onicode", tool, ...(input === undefined ? {} : { input }) };
+      i += 1;
+      continue;
     }
+    if (ch === "$" && command[i + 1] === "(") break;
+    if (isShellWordBreak(ch)) break;
+    value += ch;
+    i += 1;
+  }
+  return {
+    word: { start, end: i, raw: command.slice(start, i), value },
+    next: i,
+  };
+}
+
+function skipShellHorizontalSpace(command: string, index: number): number {
+  let i = index;
+  while (i < command.length) {
+    const ch = command[i]!;
+    if (ch === " " || ch === "\t" || ch === "\r") {
+      i += 1;
+    } else if (ch === "\\" && command[i + 1] === "\n") {
+      i += 2;
+    } else if (ch === "\\" && command[i + 1] === "\r" && command[i + 2] === "\n") {
+      i += 3;
+    } else {
+      break;
+    }
+  }
+  return i;
+}
+
+function parseShellSimpleCommands(command: string): ReadonlyArray<ShellSimpleCommand> {
+  const commands: Array<ShellSimpleCommand> = [];
+  const pendingHeredocs: Array<PendingShellHeredoc> = [];
+  let current: ShellSimpleCommand = { words: [], heredocs: [], hereStrings: [] };
+  let expectRedirectTarget = false;
+
+  const finishCommand = () => {
+    if (current.words.length > 0 || current.heredocs.length > 0 || current.hereStrings.length > 0) {
+      commands.push(current);
+      current = { words: [], heredocs: [], hereStrings: [] };
+    }
+    expectRedirectTarget = false;
+  };
+
+  let i = 0;
+  while (i < command.length) {
+    i = skipShellHorizontalSpace(command, i);
+    if (i >= command.length) break;
+    const ch = command[i]!;
+
+    if (ch === "#") {
+      while (i < command.length && command[i] !== "\n") i += 1;
+      continue;
+    }
+
+    if (ch === "\n") {
+      finishCommand();
+      i += 1;
+      while (pendingHeredocs.length > 0 && i <= command.length) {
+        const heredoc = pendingHeredocs.shift()!;
+        const bodyLines: Array<string> = [];
+        while (i < command.length) {
+          const nl = command.indexOf("\n", i);
+          const rawLine = nl === -1 ? command.slice(i) : command.slice(i, nl);
+          i = nl === -1 ? command.length : nl + 1;
+          const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+          const comparable = heredoc.stripTabs ? line.replace(/^\t+/, "") : line;
+          if (comparable === heredoc.delimiter) break;
+          bodyLines.push(line);
+        }
+        heredoc.command.heredocs.push(bodyLines.join("\n"));
+      }
+      continue;
+    }
+
+    // Command substitution `$(` starts a nested command sequence.
+    if (ch === "$" && command[i + 1] === "(") {
+      finishCommand();
+      i += 2;
+      continue;
+    }
+
+    // Shell command separators.
+    if (ch === ";" || ch === "(" || ch === ")") {
+      finishCommand();
+      i += 1;
+      continue;
+    }
+    if (ch === "|") {
+      finishCommand();
+      i += command[i + 1] === "|" || command[i + 1] === "&" ? 2 : 1;
+      continue;
+    }
+    if (ch === "&") {
+      if (command[i + 1] === ">") {
+        i += command[i + 2] === ">" ? 3 : 2;
+        expectRedirectTarget = true;
+        continue;
+      }
+      finishCommand();
+      i += command[i + 1] === "&" ? 2 : 1;
+      continue;
+    }
+
+    // Optional file-descriptor prefix immediately before `<` or `>` (e.g. `2>&1`, `2>err.log`).
+    let fdEnd = i;
+    while (fdEnd < command.length && command[fdEnd]! >= "0" && command[fdEnd]! <= "9") {
+      fdEnd += 1;
+    }
+    const redirAt = fdEnd > i && (command[fdEnd] === "<" || command[fdEnd] === ">") ? fdEnd : i;
+    const redirCh = command[redirAt];
+    if (redirCh === "<" || redirCh === ">") {
+      if (redirCh === "<" && command[redirAt + 1] === "<") {
+        if (command[redirAt + 2] === "<") {
+          // Here-string `<<< word`
+          i = skipShellHorizontalSpace(command, redirAt + 3);
+          if (i < command.length && !isShellWordBreak(command[i]!)) {
+            const { word, next } = readShellWord(command, i);
+            current.hereStrings.push(word.value);
+            i = next;
+          }
+          expectRedirectTarget = false;
+          continue;
+        }
+        // Heredoc `<<` or `<<-`
+        const stripTabs = command[redirAt + 2] === "-";
+        i = skipShellHorizontalSpace(command, redirAt + (stripTabs ? 3 : 2));
+        if (i < command.length && !isShellWordBreak(command[i]!)) {
+          const { word, next } = readShellWord(command, i);
+          if (word.value.length > 0) {
+            pendingHeredocs.push({ delimiter: word.value, stripTabs, command: current });
+          }
+          i = next;
+        }
+        expectRedirectTarget = false;
+        continue;
+      }
+      const nextCh = command[redirAt + 1];
+      i = redirAt + (nextCh === ">" || nextCh === "<" || nextCh === "&" || nextCh === "|" ? 2 : 1);
+      expectRedirectTarget = true;
+      continue;
+    }
+
+    const { word, next } = readShellWord(command, i);
+    i = next;
+    if (expectRedirectTarget) {
+      expectRedirectTarget = false;
+      continue;
+    }
+    current.words.push(word);
+  }
+  finishCommand();
+  return commands;
+}
+
+function isAcpMcpLauncherWord(word: ShellWord): boolean {
+  if (ACP_MCP_NODE_ENV_REF.test(word.value)) return true;
+  const slash = Math.max(word.value.lastIndexOf("/"), word.value.lastIndexOf("\\"));
+  const base = slash === -1 ? word.value : word.value.slice(slash + 1);
+  return ACP_MCP_LAUNCHER_BASENAME.test(base);
+}
+
+function skipShellCommandPrefixes(words: ReadonlyArray<ShellWord>): number {
+  let pos = 0;
+  while (pos < words.length) {
+    const word = words[pos]!;
+    if (SHELL_ENV_ASSIGNMENT.test(word.raw)) {
+      pos += 1;
+      continue;
+    }
+    if (word.value === "env") {
+      pos += 1;
+      while (pos < words.length) {
+        const flag = words[pos]!;
+        if (flag.value === "--") {
+          pos += 1;
+          break;
+        }
+        if (flag.value === "-u" || flag.value === "-C" || flag.value === "-S") {
+          pos += 2;
+          continue;
+        }
+        if (flag.value.startsWith("-") || SHELL_ENV_ASSIGNMENT.test(flag.raw)) {
+          pos += 1;
+          continue;
+        }
+        break;
+      }
+      continue;
+    }
+    if (word.value === "command" || word.value === "exec") {
+      const isExec = word.value === "exec";
+      pos += 1;
+      while (pos < words.length) {
+        const flag = words[pos]!;
+        if (flag.value === "--") {
+          pos += 1;
+          break;
+        }
+        if (isExec && flag.value === "-a") {
+          pos += 2;
+          continue;
+        }
+        if (flag.value.startsWith("-")) {
+          pos += 1;
+          continue;
+        }
+        break;
+      }
+      continue;
+    }
+    if (word.value === "nohup" || word.value === "time" || word.value === "nice") {
+      const isNice = word.value === "nice";
+      pos += 1;
+      if (isNice && words[pos]?.value === "-n") pos += 2;
+      else if (words[pos]?.value === "-p") pos += 1;
+      continue;
+    }
+    break;
+  }
+  return pos;
+}
+
+// The first `acp-mcp-call <Onicode tool>` in command position. Quoted text, heredoc bodies,
+// comments, and arguments to other programs (`grep "acp-mcp-call" notes.txt`, `echo ...`) are not
+// Onicode calls, and each command's JSON argument is isolated from trailing commands/redirections.
+function acpMcpFallbackCall(command: string): AcpMcpToolCallIdentity | undefined {
+  for (const simple of parseShellSimpleCommands(command)) {
+    const pos = skipShellCommandPrefixes(simple.words);
+    const head = simple.words[pos];
+    if (head === undefined) continue;
+
+    let callIndex: number | undefined;
+    if (ACP_MCP_CALL_WORD.test(head.value)) {
+      callIndex = pos;
+    } else if (isAcpMcpLauncherWord(head)) {
+      const second = simple.words[pos + 1];
+      const third = simple.words[pos + 2];
+      if (second !== undefined && ACP_MCP_CALL_WORD.test(second.value)) {
+        callIndex = pos + 1;
+      } else if (
+        second !== undefined &&
+        !second.value.startsWith("-") &&
+        third !== undefined &&
+        ACP_MCP_CALL_WORD.test(third.value)
+      ) {
+        callIndex = pos + 2;
+      }
+    }
+    if (callIndex === undefined) continue;
+
+    const tool = simple.words[callIndex + 1]?.value;
+    if (tool === undefined || !ONICODE_MCP_TOOL_NAMES.has(tool)) continue;
+
+    const argWords = simple.words.slice(callIndex + 2);
+    const firstArg = argWords[0];
+    let input: Record<string, unknown> | undefined;
+    if (firstArg?.value === "-") {
+      input = acpMcpFallbackInput(simple.heredocs[0]) ?? acpMcpFallbackInput(simple.hereStrings[0]);
+    } else if (firstArg !== undefined) {
+      input =
+        acpMcpFallbackInput(firstArg.value) ??
+        acpMcpFallbackInput(firstArg.raw) ??
+        (argWords.length > 1
+          ? acpMcpFallbackInput(command.slice(firstArg.start, argWords.at(-1)!.end))
+          : undefined);
+    }
+    return { server: "onicode", tool, ...(input === undefined ? {} : { input }) };
   }
   return undefined;
 }

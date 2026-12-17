@@ -4127,6 +4127,90 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "matches alias-selected, chained, and Bedrock/Vertex-decorated models on session refusal fallback",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const aliasSelection: ModelSelection = {
+          instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+          model: "opus",
+        };
+        const makeFallback = (original_model: string, fallback_model: string, uuidSuffix: string) =>
+          ({
+            type: "system",
+            subtype: "model_refusal_fallback",
+            trigger: "refusal",
+            direction: "retry",
+            scope: "session",
+            original_model,
+            fallback_model,
+            request_id: null,
+            content: `Switched to ${fallback_model}`,
+            uuid: `00000000-0000-4000-8000-000000000${uuidSuffix}`,
+            session_id: NATIVE_SESSION,
+          }) satisfies SDKMessage;
+
+        // Alias-selected thread ("opus") follows a Bedrock-decorated fallback, then a chained Vertex fallback.
+        yield* h.startTurn("Alias turn.", { modelSelection: aliasSelection });
+        yield* h.claude.emitAndWait(
+          makeFallback(
+            "us.anthropic.claude-opus-5-5-20260501-v1:0",
+            "us.anthropic.claude-opus-4-8-20260101-v1:0",
+            "010",
+          ),
+        );
+        yield* h.claude.emitAndWait(
+          makeFallback("claude-opus-4-8@20260101", "claude-sonnet-4-6@20260101", "011"),
+        );
+        yield* h.finishTurn();
+        assert.deepEqual(
+          h.harness.eventsOf("thread_model_selection.updated").map((e) => e.modelChange),
+          [
+            { from: "opus", to: "claude-opus-4-8" },
+            { from: "claude-opus-4-8", to: "claude-sonnet-4-6" },
+          ],
+        );
+
+        // Bedrock-routed model where apiModelId is family alias "opus" for claude-opus-4-8 must match
+        // claude-opus-4-8 (contextLimitsKey), not the catalog alias target claude-opus-5-5.
+        const routedHarness = yield* makeClaudeHarness({
+          routeModelCatalog: (catalog) =>
+            Effect.succeed(
+              withClaudeCodeModelRoutes(catalog, [
+                { value: "opus", resolvedModel: "us.anthropic.claude-opus-4-8-v1:0" },
+                { value: "sonnet", resolvedModel: "us.anthropic.claude-sonnet-4-6-v1:0" },
+              ]),
+            ),
+        });
+        yield* routedHarness.startTurn("Bedrock routed turn.", {
+          modelSelection: {
+            instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+            model: "claude-opus-4-8",
+          },
+        });
+        assert.equal(routedHarness.claude.latestOptions()?.model, "opus");
+        yield* routedHarness.claude.emitAndWait(
+          makeFallback("claude-opus-5-5", "claude-sonnet-4-6", "012"),
+        );
+        assert.lengthOf(routedHarness.harness.eventsOf("thread_model_selection.updated"), 0);
+        yield* routedHarness.claude.emitAndWait(
+          makeFallback(
+            "us.anthropic.claude-opus-4-8-20260101-v1:0",
+            "us.anthropic.claude-sonnet-4-6-20260101-v1:0",
+            "013",
+          ),
+        );
+        yield* routedHarness.finishTurn();
+        assert.deepEqual(
+          routedHarness.harness
+            .eventsOf("thread_model_selection.updated")
+            .map((e) => e.modelChange),
+          [{ from: "claude-opus-4-8", to: "claude-sonnet-4-6" }],
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { name: "gained external messages", mode: "external" as const, expectedProcesses: 2 },
     { name: "file lags stream", mode: "lags" as const, expectedProcesses: 1 },

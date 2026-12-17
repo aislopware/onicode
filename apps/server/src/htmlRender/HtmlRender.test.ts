@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as NodeDgram from "node:dgram";
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
@@ -490,6 +491,88 @@ describe("HtmlRender", () => {
       expect(missingError.message).toMatch(/does not exist|not found/i);
       expect(fragmentError.message).not.toMatch(/does not exist|not found/i);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "falls back to non-native realPath when FileSystem.realPath reports NotFound or Unknown",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-html-fallback-",
+        });
+        const page = path.join(directory, "page.html");
+        const missing = path.join(directory, "missing.html");
+        yield* fileSystem.writeFileString(page, "<!doctype html><p>Fallback</p>");
+
+        for (const tag of ["NotFound", "Unknown"] as const) {
+          const failingFsLayer = Layer.succeed(
+            FileSystem.FileSystem,
+            FileSystem.FileSystem.of({
+              ...fileSystem,
+              realPath: (requestedPath) =>
+                requestedPath === page || requestedPath === missing
+                  ? Effect.fail(
+                      PlatformError.systemError({
+                        _tag: tag,
+                        module: "FileSystem",
+                        method: "realPath",
+                        pathOrDescriptor: requestedPath,
+                      }),
+                    )
+                  : fileSystem.realPath(requestedPath),
+            }),
+          );
+          const fallbackLayer = HtmlRender.layer.pipe(
+            Layer.provideMerge(ThreadViewers.layer),
+            Layer.provide(
+              Layer.succeed(
+                PreviewBrowser.PreviewBrowser,
+                PreviewBrowser.PreviewBrowser.of({
+                  executable: Effect.die("This test has no preview browser."),
+                  installed: Effect.succeedNone,
+                  system: Effect.succeedNone,
+                }),
+              ),
+            ),
+            Layer.provideMerge(McpProviderSessions.layer),
+            Layer.provideMerge(
+              ServerConfig.layerTest(process.cwd(), { prefix: "oni-html-fallback-cfg-" }),
+            ),
+            Layer.provideMerge(failingFsLayer),
+            Layer.provideMerge(NodeServices.layer),
+          );
+
+          yield* Effect.gen(function* () {
+            const htmlRender = yield* HtmlRender.HtmlRender;
+            const threadId = ThreadId.make(`thread-html-fallback-${tag}`);
+            const published = yield* htmlRender.publish({
+              localImages: true,
+              threadId,
+              path: page,
+              title: "Fallback",
+              height: 200,
+            });
+            expect(published.title).toBe("Fallback");
+
+            const error = yield* htmlRender
+              .publish({
+                localImages: true,
+                threadId,
+                path: missing,
+                title: "Missing",
+                height: 200,
+              })
+              .pipe(Effect.flip);
+            expect(error).toBeInstanceOf(
+              tag === "NotFound"
+                ? HtmlRender.HtmlRenderFileNotFoundError
+                : HtmlRender.HtmlRenderFileError,
+            );
+          }).pipe(Effect.provide(fallbackLayer));
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect.skipIf(!symlinksSupported)("refuses an .html symlink to another file", () =>

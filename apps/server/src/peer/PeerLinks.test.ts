@@ -7,6 +7,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -378,6 +379,158 @@ it.effect(
         expect(yield* a.links.list).toEqual([]);
         while ((yield* Queue.take(b.served)) !== "/oauth/mcp/revoke");
         expect(yield* linkedSessions(b)).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "re-linking returns within the revoke wait on a sleeping peer and ends the replaced session once it wakes",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveB(box);
+        const sleepOnRead = yield* Ref.make(false);
+        const wrappedSecrets = Layer.effect(
+          ServerSecretStore.ServerSecretStore,
+          Effect.map(ServerSecretStore.make, (store) =>
+            ServerSecretStore.ServerSecretStore.of({
+              ...store,
+              get: (name) =>
+                Effect.when(Ref.set(b.asleep, true), Ref.get(sleepOnRead)).pipe(
+                  Effect.andThen(store.get(name)),
+                ),
+            }),
+          ),
+        );
+        const a = yield* makeA(laptop, wrappedSecrets);
+        yield* linkTo(a.links, b);
+        expect(yield* linkedSessions(b)).toHaveLength(1);
+
+        const renewal = yield* b.auth.issuePairingCredential({
+          access: "read-only",
+          purpose: "peer-link",
+        });
+        yield* Ref.set(sleepOnRead, true);
+        const relinking = yield* a.links
+          .link({ url: b.url, pairingCode: renewal.credential, access: "read-only" })
+          .pipe(Effect.forkScoped);
+        yield* Queue.take(b.unanswered);
+        yield* TestClock.adjust(Duration.seconds(2));
+        expect(yield* Fiber.join(relinking)).toMatchObject({
+          environmentId: box.environmentId,
+          access: "read-only",
+        });
+        expect(yield* linkedSessions(b)).toHaveLength(2);
+
+        yield* b.wakeUp;
+        while ((yield* Queue.take(b.served)) !== "/oauth/mcp/revoke");
+        expect(yield* linkedSessions(b)).toHaveLength(1);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "re-linking still ends the replaced session there when the caller stops waiting while retiring the old secret",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveB(box);
+        const holdReads = yield* Ref.make(false);
+        const reading = yield* Deferred.make<void>();
+        const releaseRead = yield* Deferred.make<void>();
+        const held = Layer.effect(
+          ServerSecretStore.ServerSecretStore,
+          Effect.map(ServerSecretStore.make, (store) =>
+            ServerSecretStore.ServerSecretStore.of({
+              ...store,
+              get: (name) =>
+                Effect.when(
+                  Deferred.succeed(reading, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseRead)),
+                  ),
+                  Ref.get(holdReads),
+                ).pipe(Effect.andThen(store.get(name))),
+            }),
+          ),
+        );
+        const a = yield* makeA(laptop, held);
+        yield* linkTo(a.links, b);
+
+        const renewal = yield* b.auth.issuePairingCredential({
+          access: "read-only",
+          purpose: "peer-link",
+        });
+        yield* Ref.set(holdReads, true);
+        const relinking = yield* a.links
+          .link({ url: b.url, pairingCode: renewal.credential, access: "read-only" })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(reading);
+        const stopped = yield* Effect.forkScoped(Fiber.interrupt(relinking), {
+          startImmediately: true,
+        });
+        yield* Deferred.succeed(releaseRead, undefined);
+        yield* Fiber.join(stopped);
+
+        while ((yield* Queue.take(b.served)) !== "/oauth/mcp/revoke");
+        expect(yield* linkedSessions(b)).toHaveLength(1);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "re-linking logs a warning, removes the replaced secret, and succeeds when reading the old secret fails",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveB(box);
+        const failReads = yield* Ref.make(false);
+        const removedNames: Array<string> = [];
+        const warnings: Array<string> = [];
+        const failingSecrets = Layer.effect(
+          ServerSecretStore.ServerSecretStore,
+          Effect.map(ServerSecretStore.make, (store) =>
+            ServerSecretStore.ServerSecretStore.of({
+              ...store,
+              get: (name) =>
+                Ref.get(failReads).pipe(
+                  Effect.flatMap((shouldFail) =>
+                    shouldFail
+                      ? Effect.fail(
+                          new ServerSecretStore.SecretStoreReadError({
+                            resource: name,
+                            cause: new Error("keychain locked"),
+                          }),
+                        )
+                      : store.get(name),
+                  ),
+                ),
+              remove: (name) =>
+                Effect.sync(() => {
+                  removedNames.push(name);
+                }).pipe(Effect.andThen(store.remove(name))),
+            }),
+          ),
+        );
+        const logger = Logger.make(({ logLevel, message }) => {
+          if (logLevel === "Warn") warnings.push(String(message));
+        });
+        const a = yield* makeA(laptop, failingSecrets);
+        yield* linkTo(a.links, b);
+
+        const renewal = yield* b.auth.issuePairingCredential({
+          access: "read-only",
+          purpose: "peer-link",
+        });
+        yield* Ref.set(failReads, true);
+        const relinked = yield* a.links
+          .link({ url: b.url, pairingCode: renewal.credential, access: "read-only" })
+          .pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
+        expect(relinked).toMatchObject({ environmentId: box.environmentId, access: "read-only" });
+        expect(removedNames).toHaveLength(1);
+        expect(warnings.some((entry) => /replaced peer/i.test(entry))).toBe(true);
+
+        yield* Ref.set(failReads, false);
+        expect((yield* probe(a)).modes).toBe("approval-required/default");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

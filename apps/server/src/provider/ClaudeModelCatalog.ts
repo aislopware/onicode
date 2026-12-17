@@ -372,7 +372,7 @@ export function claudeModelSubstitution(
 // version ("us.anthropic.claude-opus-4-6-v1"), Vertex adds "@<date>".
 function stripClaudeBackendDecoration(wireModel: string): string {
   return wireModel
-    .replace(/^(?:[a-z-]+\.)?anthropic\./, "")
+    .replace(/^(?:[a-z0-9-]+\.)?anthropic\./, "")
     .replace(/-v\d+(?::\d+)?$/, "")
     .replace(/@[^@]*$/, "");
 }
@@ -410,16 +410,20 @@ export function resolveClaudeModelSlug(catalog: ClaudeModelCatalog, slugOrAlias:
   return resolveClaudeCatalogModel(catalog, slugOrAlias)?.model.slug ?? slugOrAlias;
 }
 
-/** Claude reports dated IDs, such as `claude-opus-4-5-20251101`, that the catalog may not list. */
+/** Claude reports dated or backend-decorated IDs, such as `claude-opus-4-5-20251101`, Bedrock `us.anthropic.*-v1:0`, or Vertex `*@date`. */
 export function resolveClaudeReportedModelSlug(
   catalog: ClaudeModelCatalog,
   reported: string,
 ): string {
+  const trimmed = reported.trim();
+  const unsuffixed = stripClaudeContextWindowSuffix(trimmed);
+  const stripped = stripClaudeBackendDecoration(unsuffixed.toLowerCase());
   return (
     (
-      resolveClaudeCatalogModel(catalog, reported) ??
-      resolveClaudeCatalogModel(catalog, reported.replace(/-\d{8}$/, ""))
-    )?.model.slug ?? reported
+      resolveClaudeCatalogModel(catalog, unsuffixed) ??
+      resolveClaudeCatalogModel(catalog, stripped) ??
+      resolveClaudeCatalogModel(catalog, stripped.replace(/-\d{8}$/, ""))
+    )?.model.slug ?? trimmed
   );
 }
 

@@ -691,7 +691,15 @@ class Terminal {
             .map((run) => run.text)
             .join("");
         const wide = cell(this.col - 2);
-        const character = wide !== "" && characterWidth(wide) === 2 ? wide : cell(this.col - 1);
+        let wideBase = false;
+        for (const ch of wide) {
+          const width = characterWidth(ch);
+          if (width !== 0) {
+            wideBase = width === 2;
+            break;
+          }
+        }
+        const character = wideBase ? wide : cell(this.col - 1);
         const copies = Math.min(count, Math.ceil(this.maxChars / character.length));
         if (character !== "") this.write(character.repeat(copies));
         return;
@@ -1481,12 +1489,23 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
           if (at < 0 || at >= length) continue;
           const repeated = split || columns[at] === 0 ? 0x20 : columns[at]! - 2;
           plainParts = undefined;
+          const leading = at === 0 ? prefixes.get(0) : undefined;
           const marks = split ? undefined : suffixes.get(at);
-          const cost = width + (marks?.length ?? 0);
+          const cost = width + (leading?.length ?? 0) + (marks?.length ?? 0);
           const copies = Math.min(distance, Math.floor(repeatBudget / cost));
           repeatBudget -= copies * cost;
           eraseBudget += copies * width;
-          for (let i = 0; i < copies; i++) write(repeated, marks);
+          for (let i = 0; i < copies; i++) {
+            if (leading) {
+              if (!split && base !== undefined) {
+                suffixes.set(base, (suffixes.get(base) ?? "") + leading);
+              } else {
+                prefixes.set(col, (wrotePrefix ? (prefixes.get(col) ?? "") : "") + leading);
+                wrotePrefix = true;
+              }
+            }
+            write(repeated, marks);
+          }
         } else if (command === "X" && col < length) {
           plainParts = undefined;
           const end = Math.min(length, col + distance);

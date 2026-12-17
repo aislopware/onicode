@@ -20,6 +20,8 @@ import {
 const CLAUDE_CODE_MODEL_ALIASES = new Set(["opus", "sonnet", "haiku", "fable"]);
 
 export interface CompiledClaudeModelSelection {
+  /** The stored thread selection model string (may be an alias or decorated id). */
+  readonly selectionModel: string;
   readonly apiModelId: string;
   readonly effort: string | undefined;
   readonly promptEffort: string | undefined;
@@ -68,6 +70,7 @@ export function compileClaudeModelSelection(
       ? apiModelId
       : undefined;
   return {
+    selectionModel: selection.model,
     apiModelId,
     effort,
     promptEffort,

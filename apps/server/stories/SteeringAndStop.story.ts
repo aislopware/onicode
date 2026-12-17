@@ -859,10 +859,46 @@ describe("Regressions: Steering & Stop Safety", () => {
 
       Story.turnStarts(
         sender,
-        /may not have been delivered.*oni\.threads\.read.*oni\.threads\.send.*Review the README/,
+        /may not have been delivered: Stop ended its turn before the agent confirmed reading it.*oni\.threads\.read.*oni\.threads\.send.*Review the README/,
       ),
     );
   });
+
+  it.effect(
+    "tells the sending thread its turn failed instead of blaming Stop when a failed run drops its unread MCP steer",
+    () => {
+      const sender = Thread.ref("failed-steer-sender");
+      const target = Thread.ref("failed-steer-target");
+      return story(
+        Story.when(Thread.create(sender)),
+        Story.runningTurn(target, "busy work"),
+        Story.when(
+          Thread.steer(target, "Check the logs", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: sender,
+          }),
+        ),
+        Story.call(Provider.steerTurn, { threadId: target }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(target, { status: "pending" })),
+
+        // Like Claude failing on a live query, the adapter marks the unread steer cancelled before failing the turn.
+        Story.emit(Provider.steerUpdated(target, { status: "cancelled" })),
+        Story.emit(Provider.turnFailed(target, { message: "provider error" })),
+
+        Story.turnStarts(
+          sender,
+          /may not have been delivered: its turn failed before the agent confirmed reading it.*oni\.threads\.read.*oni\.threads\.send.*Check the logs/,
+        ),
+        Story.projection(sender, (p) => {
+          assert.isFalse(
+            p.messages.some((message) => message.text.includes("Stop ended its turn")),
+          );
+        }),
+      );
+    },
+  );
 
   it.effect(
     "holds queued messages including an unread steer in order when the provider stream ends",

@@ -31,7 +31,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { openMediaFile } from "../assets/MediaFile.ts";
+import { openMediaFile, realPathWithoutNativeResolver } from "../assets/MediaFile.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
@@ -604,15 +604,25 @@ const make = Effect.gen(function* () {
       return yield* unreadable;
     }
     // Check the resolved file, so a symlink named .html cannot reach another file.
-    const realPath = yield* fileSystem
-      .realPath(filePath)
-      .pipe(
-        Effect.mapError((cause) =>
-          cause.reason._tag === "NotFound"
-            ? new HtmlRenderFileNotFoundError({ path: filePath, cause })
-            : new HtmlRenderFileError({ path: filePath, cause }),
-        ),
-      );
+    // Windows' native realpath returns ENOENT on drives without a mount-manager name
+    // (some USB and RAM-disk drivers), and UNKNOWN on some FUSE drives (rclone over WinFsp).
+    const realPath = yield* fileSystem.realPath(filePath).pipe(
+      Effect.catchIf(
+        (cause) => cause.reason._tag === "NotFound" || cause.reason._tag === "Unknown",
+        (cause) =>
+          realPathWithoutNativeResolver(filePath).pipe(
+            Effect.filterOrFail(
+              (resolved): resolved is string => resolved !== null,
+              () => cause,
+            ),
+          ),
+      ),
+      Effect.mapError((cause) =>
+        cause.reason._tag === "NotFound"
+          ? new HtmlRenderFileNotFoundError({ path: filePath, cause })
+          : new HtmlRenderFileError({ path: filePath, cause }),
+      ),
+    );
     if (
       isNetworkPath(realPath) ||
       !HTML_FILE_EXTENSION.test(realPath) ||
