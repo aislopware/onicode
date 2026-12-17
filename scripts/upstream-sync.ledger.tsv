@@ -10714,3 +10714,4 @@ cfd1e804d8	take	renamed to ONICODE_GIT_PRESERVE_ASKPASS, remapped test to GitVcs
 3c21489789	take	remapped test to split GitVcsDriverCore.pullAndErrors.test.ts and kept Onicode BranchToolbar test cases
 7337564adb	take	fix(web): screen readers hear the Open a surface list and its unavailable rows (#58109)
 0182c3ffa3	take	preserved Onicode ModelPickerContent absolute inset-0 and LegendList<ListRow>
+77b29b55e1	skip	Onicode SharedCheckoutGuard already queries projections.listThreadsWithActiveRun() directly without scanning idle worktree threads
