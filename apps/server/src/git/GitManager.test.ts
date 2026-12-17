@@ -539,12 +539,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       const inFlight = yield* Effect.forkChild(lookup);
       yield* Deferred.await(gate.reached);
+      // A differently named upstream is the branch's base, so with no own-name ref it has no PR.
       yield* runGit(repoDir, ["branch", "--set-upstream-to=origin/feature/raced-head"]);
+      yield* runGit(repoDir, ["update-ref", "-d", "refs/remotes/origin/feature/racing-upstream"]);
       yield* manager.invalidateStatus(repoDir);
       yield* Deferred.succeed(gate.release, undefined);
       yield* Fiber.join(inFlight);
 
-      expect((yield* lookup)?.number).toBe(238);
+      expect((yield* lookup)?.number).toBeUndefined();
     }),
   );
 

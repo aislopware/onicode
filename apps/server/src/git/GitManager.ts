@@ -109,7 +109,7 @@ import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { GitManagerServiceError } from "@onicode/contracts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
+import { isAliasOfUpstreamHead, isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
 import { NetworkPathReachedBy } from "../workspace/networkLinks.ts";
 import * as SourceControlProvider from "@onicode/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@onicode/source-control-core/server/SourceControlRateLimit";
@@ -2604,7 +2604,13 @@ export const make = Effect.gen(function* () {
     if (headContext.headBranch === details.branch || tracksForkHead) {
       return { headContext, lookup: true };
     }
+    // A push publishes any other branch under its own name, so a differently named upstream is the
+    // base it was cut from, and that base's own pull requests are not this branch's.
+    const upstreamIsOwnHead =
+      isPullRequestWorktreeLocalBranchName(details.branch) ||
+      isAliasOfUpstreamHead(details.branch, headContext.headBranch, details.upstreamRef ?? "");
     const upstreamHeadIsBase =
+      !upstreamIsOwnHead ||
       headContext.headBranch === details.defaultBranch ||
       (details.defaultBranch === null &&
         (headContext.headBranch === "main" || headContext.headBranch === "master")) ||
