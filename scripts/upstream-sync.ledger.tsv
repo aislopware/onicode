@@ -10612,3 +10612,4 @@ c6fa7d09a1	take	fix(cli): onicode theme set's clear hint keeps --base-dir (#5791
 3e71dc0f95	take	fix(usage): keep Codex monthly credit caps separate from subscription limits (#46206)
 10301628bf	skip	removed T3 nightly CI check
 31a6658af9	skip	removed guest links surface
+ef332d88fa	take	preserve Onicode managed-policy.md prose and append locked-object bullet
