@@ -10815,3 +10815,4 @@ e070e0dead	take	fix(server): link Azure DevOps pull requests by bare repo name a
 099b81b8bb	take	kept Onicode parseAntigravityLocalHttpPort alongside antigravityProfileMcpPollSchedule
 dd2bdaae9e	take	fix(web): preserve numeric superscripts when copying chat text (#58285)
 5085a1d0f9	skip	removed surface only (guest share / guest invite lookup does not exist in Onicode)
+ec7579ee61	take	perf(server): replay budget check reads payload sizes without loading payloads (#58309)
