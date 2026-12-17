@@ -111,7 +111,7 @@ export type BitwardenAuthInput =
     }
   | {
       readonly kind: "api_key";
-      readonly email: string;
+      readonly email?: string;
       readonly clientId: string;
       readonly clientSecret: string;
       readonly masterPassword: string;
@@ -292,15 +292,17 @@ function encodeAuthPayload(auth: BitwardenAuthInput): Record<string, unknown> {
             : null,
         },
       };
-    case "api_key":
+    case "api_key": {
+      const trimmedEmail = auth.email?.trim();
       return {
         ApiKey: {
-          email: auth.email,
+          ...(trimmedEmail ? { email: trimmedEmail } : {}),
           client_id: auth.clientId,
           client_secret: auth.clientSecret,
           master_password: auth.masterPassword,
         },
       };
+    }
     case "refresh_token":
       return {
         RefreshToken: {

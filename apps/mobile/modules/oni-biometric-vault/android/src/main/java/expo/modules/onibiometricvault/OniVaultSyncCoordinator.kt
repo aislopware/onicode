@@ -219,7 +219,8 @@ internal class OniVaultSyncCoordinator(
     syncRes: BitwardenSyncFfiResponse,
     syncedAt: Long
   ) {
-    val vaultEmail = extractAuthEmail(ctx.req.authJson)
+    val vaultEmail =
+      syncRes.accountEmail?.trim()?.takeIf { it.isNotEmpty() } ?: extractAuthEmail(ctx.req.authJson)
     val mutatesPins = ctx.req.collectionPins != null || ctx.req.itemPins != null
     store.commitSyncGeneration(syncRes.sealedMaintB64, syncRes.sealedScopeB64) { current ->
       detectSyncConflict(current, ctx.initialState)?.let { throw it }

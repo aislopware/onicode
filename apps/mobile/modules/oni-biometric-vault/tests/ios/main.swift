@@ -553,6 +553,7 @@ private func runAllTests() async throws {
   let auths: [BitwardenAuthPayload] = [
     .password(BitwardenPasswordAuth(email: "a@example.com", vaultPassword: "pw", twoFactor: TwoFactorAuthPayload(provider: 0, token: "123456"))),
     .apiKey(BitwardenApiKeyAuth(email: "a@example.com", clientId: "user.1", clientSecret: "sec", vaultPassword: "pw")),
+    .apiKey(BitwardenApiKeyAuth(email: nil, clientId: "user.2", clientSecret: "sec", vaultPassword: "pw")),
     .refreshToken(BitwardenRefreshTokenAuth(email: "a@example.com", refreshToken: "rt_1")),
   ]
   for auth in auths {

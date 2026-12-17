@@ -589,9 +589,11 @@ public final class OniBiometricVaultEngine: Sendable {
         )
       }
       stateRef.serverUrl = input.serverUrl
+      let serverEmail = syncRes.accountEmail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       let incomingEmail = input.auth.email.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !incomingEmail.isEmpty {
-        stateRef.vaultEmail = incomingEmail
+      let resolvedEmail = !serverEmail.isEmpty ? serverEmail : incomingEmail
+      if !resolvedEmail.isEmpty {
+        stateRef.vaultEmail = resolvedEmail
       } else if vaultSwitched {
         stateRef.vaultEmail = nil
       }

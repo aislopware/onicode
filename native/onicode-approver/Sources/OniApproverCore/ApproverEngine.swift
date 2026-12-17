@@ -634,18 +634,26 @@ public final class ApproverEngine: Sendable {
         )
 
         let syncedAt = nowUnixSecs()
-        let vaultEmail: String
+        let fallbackEmail: String?
         switch input.auth {
-        case .password(let email, _, _), .apiKey(let email, _, _, _), .refreshToken(let email, _):
-            vaultEmail = email
+        case .password(let email, _, _), .refreshToken(let email, _):
+            fallbackEmail = email
+        case .apiKey(let email, _, _, _):
+            fallbackEmail = email
         }
+        let resolvedEmail = syncRes.accountEmail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let vaultEmail = (resolvedEmail?.isEmpty == false)
+            ? resolvedEmail
+            : fallbackEmail?.trimmingCharacters(in: .whitespacesAndNewlines)
         var warnings = syncRes.warnings
         try store.commitSyncGeneration(
             sealedMaintB64: syncRes.sealedMaintB64,
             sealedScopeB64: syncRes.sealedScopeB64
         ) { s in
             s.serverUrl = input.serverUrl
-            s.vaultEmail = vaultEmail
+            if let vaultEmail, !vaultEmail.isEmpty {
+                s.vaultEmail = vaultEmail
+            }
             s.lastSyncedAt = syncedAt
             s.organizations = syncRes.organizations
             if input.collectionPins != nil || s.pinsRevision == startPinsRevision {

@@ -70,6 +70,15 @@ function extractTwoFactorProviders(failure: unknown, detail: string): ReadonlyAr
     .filter((n) => Number.isFinite(n));
 }
 
+const CODE_ENTRY_TWO_FACTOR_PRIORITY = [0, 1, 3, 2] as const;
+
+function pickDefaultTwoFactorProvider(providers: ReadonlyArray<number>): number {
+  for (const preferred of CODE_ENTRY_TWO_FACTOR_PRIORITY) {
+    if (providers.includes(preferred)) return preferred;
+  }
+  return providers[0] ?? 0;
+}
+
 function twoFactorProviderLabel(provider: number, gt: ReturnType<typeof useGT>): string {
   switch (provider) {
     case 0:
@@ -80,6 +89,8 @@ function twoFactorProviderLabel(provider: number, gt: ReturnType<typeof useGT>):
       return gt`Duo`;
     case 3:
       return gt`YubiKey OTP`;
+    case 7:
+      return "WebAuthn";
     default:
       return gt`Provider ${{ provider }}`;
   }
@@ -426,16 +437,17 @@ function ZeroExposureBrokerSectionInner({
       );
       return;
     }
-    if (!syncServerUrl.trim() || !syncEmail.trim() || !syncMasterPassword) return;
+    if (!syncServerUrl.trim() || !syncMasterPassword) return;
+    if (syncAuthKind === "password" && !syncEmail.trim()) return;
+    if (syncAuthKind === "api_key" && (!syncClientId.trim() || !syncClientSecret.trim())) return;
     setSyncBusy(true);
     setSyncError(null);
     const auth =
       syncAuthKind === "api_key"
         ? {
             kind: "api_key" as const,
-            email: syncEmail.trim(),
             clientId: syncClientId.trim(),
-            clientSecret: syncClientSecret,
+            clientSecret: syncClientSecret.trim(),
             masterPassword: syncMasterPassword,
           }
         : {
@@ -482,7 +494,7 @@ function ZeroExposureBrokerSectionInner({
       const providers = extractTwoFactorProviders(failure, detail);
       if (providers.length > 0) {
         setSyncTwoFactorProviders(providers);
-        setSyncTwoFactorProvider(providers[0] ?? 0);
+        setSyncTwoFactorProvider(pickDefaultTwoFactorProvider(providers));
         setSyncError(gt`Two-factor verification required. Enter your 2FA code below.`);
       } else {
         setSyncError(detail);
@@ -892,19 +904,6 @@ function ZeroExposureBrokerSectionInner({
                   disabled={syncBusy}
                 />
               </div>
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="bw-sync-email">
-                  <T>Email</T>
-                </Label>
-                <Input
-                  id="bw-sync-email"
-                  type="email"
-                  value={syncEmail}
-                  onChange={(event) => setSyncEmail(event.currentTarget.value)}
-                  placeholder="you@example.com"
-                  disabled={syncBusy}
-                />
-              </div>
               <div className="flex items-center gap-2">
                 <Button
                   type="button"
@@ -925,6 +924,21 @@ function ZeroExposureBrokerSectionInner({
                   <T>API Key</T>
                 </Button>
               </div>
+              {syncAuthKind === "password" ? (
+                <div className="flex flex-col gap-1">
+                  <Label htmlFor="bw-sync-email">
+                    <T>Email</T>
+                  </Label>
+                  <Input
+                    id="bw-sync-email"
+                    type="email"
+                    value={syncEmail}
+                    onChange={(event) => setSyncEmail(event.currentTarget.value)}
+                    placeholder="you@example.com"
+                    disabled={syncBusy}
+                  />
+                </div>
+              ) : null}
               {syncAuthKind === "api_key" ? (
                 <>
                   <div className="flex flex-col gap-1">
@@ -1016,9 +1030,9 @@ function ZeroExposureBrokerSectionInner({
                 insecureTransport ||
                 syncBusy ||
                 !syncServerUrl.trim() ||
-                !syncEmail.trim() ||
                 !syncMasterPassword ||
-                (syncAuthKind === "api_key" && (!syncClientId.trim() || !syncClientSecret))
+                (syncAuthKind === "password" && !syncEmail.trim()) ||
+                (syncAuthKind === "api_key" && (!syncClientId.trim() || !syncClientSecret.trim()))
               }
               onClick={() => void handleSyncBitwarden()}
             >

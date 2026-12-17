@@ -147,7 +147,7 @@ function encodeBitwardenAuthForApprover(
   if (auth.kind === "api_key") {
     return {
       ApiKey: {
-        email: auth.email,
+        ...(auth.email === undefined ? {} : { email: auth.email }),
         client_id: auth.clientId,
         client_secret: auth.clientSecret,
         master_password: auth.masterPassword,
