@@ -10768,3 +10768,4 @@ bd60aee109	skip	hosted web app only; Onicode removed resolveCurrentOriginPairing
 bcfc77284a	take	kept Onicode forgetRecorded() call alongside peer session revocation
 47da9e0d71	take	bumped DocumentText.ts VERSION to 53 and preserved inline paragraph check in documentTextWorker.ts
 1c06146e17	take	removed upstream SecretResolverLayer from CloudSpeech.test.ts (Onicode uses literal API keys only)
+4685d85370	take	fix(shared): mixed NFC/NFD find queries no longer split decomposed characters (#58197)
