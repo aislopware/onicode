@@ -20,10 +20,8 @@ import { ChevronDownIcon } from "~/icons";
 
 const parts = {
   row: THREAD_DETAILS_PANEL_ROW_CLASS,
-  backgroundAgent: cn(
-    THREAD_DETAILS_PANEL_ROW_CLASS,
-    "group/subagent px-2 data-popup-open:bg-row-highlight",
-  ),
+  backgroundAgent:
+    "group/subagent h-5.5 pointer-coarse:h-8 w-full min-w-0 justify-start gap-1.5 rounded-md border-transparent bg-transparent px-1.5 text-left text-xs font-normal text-muted-foreground shadow-none hover:!bg-row-highlight data-pressed:!bg-row-highlight data-popup-open:bg-row-highlight",
   inlinePrimary: cn(
     THREAD_DETAILS_PANEL_INLINE_CLASS,
     "flex-1 justify-start hover:text-foreground max-sm:h-auto max-sm:min-h-8 max-sm:py-1.5",

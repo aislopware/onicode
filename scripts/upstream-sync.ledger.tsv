@@ -10788,3 +10788,4 @@ be921b4b98	take	fix(claude): follow the session model after a safeguard fallback
 e38463bcee	take	mapped upstream threadFeed.ts sent-message itemId & threadFeedEntryMatchesSource onto classic RN apps/mobile/src/lib/threadActivity.ts
 2f226a0fc6	take	fix(shared): skip empty {} objects in prose when extracting JSON replies (#58237)
 f01a5bb4de	take	adopted upstream useDiffTotalFormat in DiffStatLabel, GitActionsControl, and ThreadRepositorySections while preserving Onicode formatDiffCount for per-file rows
+3f787bcd14	take	preserved Onicode backgroundTaskLaunch, activeExec/CodeExecStopAction, AgentElapsed environmentId, row-highlight token, and surgically updated web i18n JSONs

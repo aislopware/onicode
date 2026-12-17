@@ -2237,7 +2237,6 @@
       }
     ]
   ],
-  "16dc67f5429d8bae": "Hintergrundarbeit",
   "16dce40186d05bc8": [
     ["target"],
     " kann nicht zurückverknüpfen: Verknüpfte Umgebungen sind dort aus."
@@ -26264,5 +26263,7 @@
         "other": [["count"], " Ausführungen laufen"]
       }
     ]
-  ]
+  ],
+  "d95c0ec500affcbd": "Ausblenden",
+  "a3a757da09429992": "Hintergrundarbeit"
 }

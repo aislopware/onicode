@@ -2249,7 +2249,6 @@
       }
     ]
   ],
-  "16dc67f5429d8bae": "Bakgrundsarbete",
   "16dce40186d05bc8": [["target"], " kan inte länka tillbaka: Länkade miljöer är avstängt där."],
   "16e9aabb21d65288": "Webbläsarens zoom",
   "16eb9cfd35dd38cd": "Leverantörens inloggningsterminal är inte längre tillgänglig.",
@@ -26078,5 +26077,7 @@
         "other": [["count"], " körningar pågår"]
       }
     ]
-  ]
+  ],
+  "d95c0ec500affcbd": "Dölj",
+  "a3a757da09429992": "Bakgrundsarbete"
 }

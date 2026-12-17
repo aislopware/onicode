@@ -2259,7 +2259,6 @@
       }
     ]
   ],
-  "16dc67f5429d8bae": "Trabajo en segundo plano",
   "16dce40186d05bc8": [
     ["target"],
     " no puede vincularse de vuelta: Entornos vinculados está desactivado allí."
@@ -26257,5 +26256,7 @@
         "other": [["count"], " ejecuciones en curso"]
       }
     ]
-  ]
+  ],
+  "d95c0ec500affcbd": "Ocultar",
+  "a3a757da09429992": "Trabajo en segundo plano"
 }

@@ -2456,7 +2456,6 @@
       }
     ]
   ],
-  "16dc67f5429d8bae": "Praca w tle",
   "16dce40186d05bc8": [
     ["target"],
     " nie może utworzyć połączenia zwrotnego: opcja Powiązane środowiska jest tam wyłączona."
@@ -28143,5 +28142,7 @@
         "other": [["count"], " uruchomienia w toku"]
       }
     ]
-  ]
+  ],
+  "d95c0ec500affcbd": "Ukryj",
+  "a3a757da09429992": "Praca w tle"
 }
