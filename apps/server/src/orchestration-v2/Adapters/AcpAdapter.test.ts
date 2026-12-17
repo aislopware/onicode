@@ -2720,6 +2720,7 @@ describe("AcpAdapter", () => {
       assert.deepEqual(fetchItem?.type === "web_search" ? fetchItem.results : null, [
         { url: "https://github.com/aislopware/onicode", snippet: "Onicode page" },
       ]);
+      assert.equal(fetchItem?.title, "Fetch: https://github.com/aislopware/onicode");
 
       const completedCompaction = items.find(
         (i) =>
