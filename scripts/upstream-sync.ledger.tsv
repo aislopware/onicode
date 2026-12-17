@@ -10746,3 +10746,4 @@ ff623f39b2	take	preserved Onicode hasFailure check in presentation.ts, wired for
 089cbf6099	take	merged JSHint line comma with Onicode combining-mark regex
 73fa572679	take	fix(clients): keep equivalent Unicode skill names from appearing twice (#58165)
 339aaba72e	take	mapped upstream client-runtime/work-log/threadFeed.ts wakeSegments elapsed fix onto classic RN apps/mobile/src/lib/threadActivity.ts
+ae36ca15a7	take	fix(server): pre-update database backup waits out another process opening the database (#58198)
