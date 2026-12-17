@@ -10753,3 +10753,4 @@ ae36ca15a7	take	fix(server): pre-update database backup waits out another proces
 ff56ad18d3	take	preserved Onicode canDetachOpenPromptCommands alongside pendingPromptSteersSent
 7fcabfc1de	skip	mobile-nitro only; classic RN apps/mobile uses Set and has no parseAppLink
 d952a98109	skip	Onicode replaced stage-label SidebarStageBackdrop with pixel sky canvas and does not subscribe to primaryServerConfigAtom
+25eead9ffa	take	fix(shared): multi-line project actions run each line in PowerShell (#58207)
