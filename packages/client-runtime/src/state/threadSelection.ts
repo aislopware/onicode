@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@onicode/contracts";
 
-import { threadRuntimeCanArchive } from "./models.ts";
+import { threadCanMarkUnread, threadRuntimeCanArchive } from "./models.ts";
 import type { EnvironmentThreadShell } from "./shell.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 
@@ -194,11 +194,7 @@ export function resolveBulkThreadActions(input: {
     if (canOperate && titleRegenSupported && thread.titleRegeneration == null) {
       regenerateTitle.push(thread);
     }
-    if (
-      canOperate &&
-      thread.latestRun?.completedAt != null &&
-      threadRuntimeCanArchive(thread.runtime)
-    ) {
+    if (canOperate && threadCanMarkUnread(thread)) {
       markUnread.push(thread);
     }
     if (canOperate && threadRuntimeCanArchive(thread.runtime)) {

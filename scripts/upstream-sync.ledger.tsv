@@ -10770,3 +10770,4 @@ bcfc77284a	take	kept Onicode forgetRecorded() call alongside peer session revoca
 1c06146e17	take	removed upstream SecretResolverLayer from CloudSpeech.test.ts (Onicode uses literal API keys only)
 4685d85370	take	fix(shared): mixed NFC/NFD find queries no longer split decomposed characters (#58197)
 7a5612f59d	take	wired source?.latestRunQuiet into client-runtime threadCanMarkUnread/canMarkLatestRunUnread so both Sidebar single and bulk Mark unread exclude quiet scheduled checks
+7616aa9f31	take	kept Onicode's canonical threadCanMarkUnread() in models.ts (already used by thread-list-items.tsx and threadList.ts) and wired it into resolveBulkThreadActions in threadSelection.ts
