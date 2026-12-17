@@ -10651,3 +10651,4 @@ b4463a1bbe	take	preserve combining mark regex alongside pot? extension
 e1ae93679c	take	fix(mobile): chat file links that start with ../ open the file (#57992)
 d165bbde3a	take	renumbered migration 150 -> 181_ActiveThreadGroupIndex
 8b6c428c1c	take	preserve hydrateAndDecodeTurnItemRows and update comment to migration 171
+0fddabf17d	skip	removed mobile-nitro; classic RN has no middleEllipsis/NewChatProjectScreen
