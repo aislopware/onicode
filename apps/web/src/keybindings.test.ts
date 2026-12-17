@@ -280,8 +280,20 @@ describe("split/new/close terminal shortcuts", () => {
     assert.strictEqual(label("terminal.previous", "MacIntel"), "\u21e7\u2318[");
     assert.strictEqual(label("usage.period.month", "MacIntel"), "\u2325\u23183");
     assert.strictEqual(label("composer.sendAlternate", "Linux", true), "Ctrl+Shift+Enter");
-    // Platform identifiers keep their real values: web never gets the desktop-only jumps.
-    assert.isNull(label("thread.jump.1", "Linux"));
+    // Platform identifiers keep their real values: desktop-only rules stay inactive without isDesktop.
+    const desktopOnly = [
+      {
+        shortcut: modShortcut("1"),
+        command: "thread.jump.1" as const,
+        whenAst: whenIdentifier("isDesktop"),
+      },
+    ];
+    assert.isNull(
+      shortcutLabelForCommand(desktopOnly, "thread.jump.1", {
+        platform: "Linux",
+        context: shortcutContextForCommand(desktopOnly, "thread.jump.1", { platform: "Linux" }),
+      }),
+    );
   });
 });
 

@@ -5069,19 +5069,7 @@ function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
     patch.oldFileName === "/dev/null"
       ? `diff --git ${quoteGitPatchPath(`a/${result.filePath}`)} ${quoteGitPatchPath(`b/${result.filePath}`)}\nnew file mode 100644\n`
       : "";
-  return patch.hunks.length === 0
-    ? ""
-    : header +
-        formatPatch(
-          {
-            ...patch,
-            oldFileName:
-              patch.oldFileName !== undefined ? quoteGitPatchPath(patch.oldFileName) : undefined,
-            newFileName:
-              patch.newFileName !== undefined ? quoteGitPatchPath(patch.newFileName) : undefined,
-          },
-          FILE_HEADERS_ONLY,
-        );
+  return patch.hunks.length === 0 ? "" : header + formatPatch(patch, FILE_HEADERS_ONLY);
 }
 
 function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {

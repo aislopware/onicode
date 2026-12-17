@@ -88,10 +88,18 @@ vi.mock(import("~/components/files/projectFilesQueryState"), async (importOrigin
 });
 
 // Onicode asks for the settings grant before it offers onicode.json actions to import.
-vi.mock(import("~/state/server"), async (original) => {
+vi.mock(import("~/state/server"), async (importOriginal) => {
+  const actual = await importOriginal();
   const { Atom } = await import("effect/reactivity");
   const allowed = Atom.make(true);
-  return { ...(await original()), projectScriptsPermissionAtom: () => allowed };
+  return {
+    ...actual,
+    projectScriptsPermissionAtom: () => allowed,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: (() => state.configAtom) as never,
+    },
+  };
 });
 vi.mock(import("~/state/entities"), async (importOriginal) => {
   const threadShell = (ref: unknown) =>
@@ -126,16 +134,6 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
     useServerConfigs: (() => serverConfigs(state.configLoaded)) as never,
     useServerConfig: ((id: string, select: (config: unknown) => unknown) =>
       select(serverConfigs(state.configLoaded).get(id as EnvironmentId))) as never,
-  };
-});
-vi.mock(import("~/state/server"), async (importOriginal) => {
-  const actual = await importOriginal();
-  return {
-    ...actual,
-    serverEnvironment: {
-      ...actual.serverEnvironment,
-      configValueAtom: (() => state.configAtom) as never,
-    },
   };
 });
 vi.mock(import("~/state/session"), async (importOriginal) => {
@@ -224,7 +222,7 @@ function setup(input: {
 }) {
   state.configLoaded = input.configLoaded ?? true;
   if (state.configAtom === null) {
-    state.configAtom = Atom.make<unknown>(undefined);
+    state.configAtom = Atom.keepAlive(Atom.make<unknown>(undefined));
   }
   appAtomRegistry.set(
     state.configAtom as Atom.Writable<unknown>,

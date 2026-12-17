@@ -12,10 +12,13 @@ import { sourceControlClients } from "@onicode/client-runtime/source-control-cli
 import { resolveNewThreadModelSelection } from "@onicode/shared/usageLimits";
 import {
   earliestPoolResetAt,
+  FALLBACK_STALE_USAGE_MS,
   findPoolForInstance,
+  OVERAGE_MAX_READING_AGE_MS,
   resolveBurnFirstSnapBackSuggestion,
   resolveEffectiveProviderPools,
   resolveLimitRecoveryPoolSuggestion,
+  WEEKLY_EXPIRING_HORIZON_MS,
 } from "@onicode/shared/providerPools";
 import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/state/provider-instance-display";
 import { queuedRunEditBlockedReason } from "@onicode/client-runtime/queued-run-edit";
@@ -3247,10 +3250,22 @@ export default function ChatView(props: ChatViewProps) {
     const deadlines: number[] = [];
     for (const pool of activeThreadPools) {
       for (const member of pool.members) {
+        const checkedAt = member.provider.usageLimits?.checkedAt;
+        if (checkedAt) {
+          const checkedAtMs = Date.parse(checkedAt);
+          if (Number.isFinite(checkedAtMs)) {
+            deadlines.push(
+              checkedAtMs + OVERAGE_MAX_READING_AGE_MS + 1,
+              checkedAtMs + FALLBACK_STALE_USAGE_MS + 1,
+            );
+          }
+        }
         for (const window of member.provider.usageLimits?.windows ?? []) {
           if (!window.resetsAt) continue;
           const resetsAtMs = Date.parse(window.resetsAt);
-          if (Number.isFinite(resetsAtMs)) deadlines.push(resetsAtMs);
+          if (Number.isFinite(resetsAtMs)) {
+            deadlines.push(resetsAtMs, resetsAtMs - WEEKLY_EXPIRING_HORIZON_MS);
+          }
         }
         for (const mark of member.provider.poolHealth ?? []) {
           if (!mark.until) continue;

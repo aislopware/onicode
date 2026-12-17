@@ -549,6 +549,7 @@ function ThreadTimelineFeed(
     anchoredMessages: pendingCreation,
     attempts: structure?.projection.attempts,
     nodes: structure?.projection.nodes,
+    plans: structure?.projection.plans,
     cache: feedCache,
     resolve,
     locale,
