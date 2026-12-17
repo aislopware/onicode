@@ -50,6 +50,7 @@ import {
   isUnusedClaudeCompaction,
 } from "./claudePreparedCompaction.ts";
 
+import { quoteGitPatchPath } from "@onicode/shared/gitPatchPath";
 import { formatCorruptedImageNote, validateImageBytes } from "@onicode/shared/imageValidation";
 import { viewedImagePreviewPath } from "@onicode/shared/mediaPreview";
 import { backgroundWorkTextPreview } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
@@ -5061,7 +5062,24 @@ function claudeFileChangeText(output: ClaudeNativeToolOutput): string {
           newHeader: undefined,
           hunks: result.structuredPatch,
         };
-  return patch.hunks.length === 0 ? "" : formatPatch(patch, FILE_HEADERS_ONLY);
+  // Diff parsers read `new file mode` only after a `diff --git` line.
+  const header =
+    patch.oldFileName === "/dev/null"
+      ? `diff --git ${quoteGitPatchPath(`a/${result.filePath}`)} ${quoteGitPatchPath(`b/${result.filePath}`)}\nnew file mode 100644\n`
+      : "";
+  return patch.hunks.length === 0
+    ? ""
+    : header +
+        formatPatch(
+          {
+            ...patch,
+            oldFileName:
+              patch.oldFileName !== undefined ? quoteGitPatchPath(patch.oldFileName) : undefined,
+            newFileName:
+              patch.newFileName !== undefined ? quoteGitPatchPath(patch.newFileName) : undefined,
+          },
+          FILE_HEADERS_ONLY,
+        );
 }
 
 function claudeCommandOutputText(output: ClaudeNativeToolOutput): string {

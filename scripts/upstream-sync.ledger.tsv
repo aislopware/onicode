@@ -10562,3 +10562,4 @@ eb7b0d2af9	take	preserve combining mark regex in FILE_PATH_PATTERN
 10282cd332	take	fix(acp-registry): show the plan MiniMax Code sends before plan review (#57775)
 579b3858f7	take	preserve api.retainHubs in refreshSources
 fa13a67693	take	fix(acp): files an ACP agent creates show as new in their diff (#57836)
+e38460d393	take	import quoteGitPatchPath and quote patch paths
