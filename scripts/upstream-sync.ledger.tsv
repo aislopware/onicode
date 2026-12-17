@@ -10650,3 +10650,4 @@ f307d7f133	take	drop absent docs/internals/07_server-updates.md; preserve reques
 b4463a1bbe	take	preserve combining mark regex alongside pot? extension
 e1ae93679c	take	fix(mobile): chat file links that start with ../ open the file (#57992)
 d165bbde3a	take	renumbered migration 150 -> 181_ActiveThreadGroupIndex
+8b6c428c1c	take	preserve hydrateAndDecodeTurnItemRows and update comment to migration 171
