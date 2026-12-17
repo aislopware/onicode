@@ -10771,3 +10771,4 @@ bcfc77284a	take	kept Onicode forgetRecorded() call alongside peer session revoca
 4685d85370	take	fix(shared): mixed NFC/NFD find queries no longer split decomposed characters (#58197)
 7a5612f59d	take	wired source?.latestRunQuiet into client-runtime threadCanMarkUnread/canMarkLatestRunUnread so both Sidebar single and bulk Mark unread exclude quiet scheduled checks
 7616aa9f31	take	kept Onicode's canonical threadCanMarkUnread() in models.ts (already used by thread-list-items.tsx and threadList.ts) and wired it into resolveBulkThreadActions in threadSelection.ts
+37a4c0336c	take	fix(web): middle-click pastes once in the Firefox terminal (#58209)
