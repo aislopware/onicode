@@ -10720,3 +10720,4 @@ a803871d9a	take	fix(web): menu buttons tell screen readers when their menu is op
 c85bb85043	take	resolved GitManager.ts import and remapped second test to split GitManager.actions.test.ts
 a17df8c469	take	fix(web): the Open links in select shows Your default browser in full (#58118)
 0b4318f097	take	fix(web): the provider sign-in method select shows its whole value in longer languages (#58119)
+d7c8eb8635	take	fix(web): the Background activity select shows Balanced in full in longer languages (#58121)
