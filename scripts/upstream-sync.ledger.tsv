@@ -10794,3 +10794,4 @@ f01a5bb4de	take	adopted upstream useDiffTotalFormat in DiffStatLabel, GitActions
 0cb3352d85	take	perf(server): skip checkpoint projection passes when the timeline contains none (#58251)
 28d769e6ef	take	perf(metrics): reuse the bootstrap sample buffer across median draws (#58248)
 cf4567ae5f	take	perf(workspace): stop materializing Git result rows after the visible limit (#58256)
+e84bde7c63	take	fix(server): filtered milestone reads no longer report truncated when only excluded events aged out (#58245)
