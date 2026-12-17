@@ -10719,3 +10719,4 @@ a803871d9a	take	fix(web): menu buttons tell screen readers when their menu is op
 41404cfc66	take	fix(web): tabbing into the page from the browser toolbar no longer jumps to the composer (#58116)
 c85bb85043	take	resolved GitManager.ts import and remapped second test to split GitManager.actions.test.ts
 a17df8c469	take	fix(web): the Open links in select shows Your default browser in full (#58118)
+0b4318f097	take	fix(web): the provider sign-in method select shows its whole value in longer languages (#58119)
