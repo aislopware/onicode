@@ -420,6 +420,7 @@ export function resolveClaudeReportedModelSlug(
   const stripped = stripClaudeBackendDecoration(unsuffixed.toLowerCase());
   return (
     (
+      resolveClaudeCatalogModel(catalog, trimmed) ??
       resolveClaudeCatalogModel(catalog, unsuffixed) ??
       resolveClaudeCatalogModel(catalog, stripped) ??
       resolveClaudeCatalogModel(catalog, stripped.replace(/-\d{8}$/, ""))

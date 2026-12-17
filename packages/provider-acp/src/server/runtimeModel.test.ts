@@ -1746,6 +1746,81 @@ describe("extractMcpToolCallIdentity", () => {
         `ELECTRON_RUN_AS_NODE=1 ${call} html_render "{\\"path\\":\\"/tmp/p.html\\"}" && echo ok`,
         { ...render, input: page },
       ],
+      [
+        'bash -lc "$NODE" "$ENTRY" acp-mcp-call html_render \'{"path":"/tmp/p.html"}\'',
+        { ...render, input: page },
+      ],
+      ["bash -lc 'acp-mcp-call html_render {}'", { ...render, input: {} }],
+      ["bash -lc 'echo \"$1\"' _ acp-mcp-call html_render '{}'", undefined],
+      ['bash -lc grep -n "acp-mcp-call html_render" README.md', undefined],
+      [`timeout 60 ${call} html_render '{"path":"/tmp/p.html"}'`, { ...render, input: page }],
+      [`sudo -u dev ${call} html_render '{"path":"/tmp/p.html"}'`, { ...render, input: page }],
+      ['timeout 60 grep "acp-mcp-call html_render" notes.txt', undefined],
+      [
+        `if test -f /tmp/p.html; then ${call} html_render '{"path":"/tmp/p.html"}'; fi`,
+        { ...render, input: page },
+      ],
+      ["for x in 1; do acp-mcp-call html_render '{}'; done", { ...render, input: {} }],
+      [`{ ${call} html_render '{"path":"/tmp/p.html"}'; }`, { ...render, input: page }],
+      ["! acp-mcp-call html_render '{}'", { ...render, input: {} }],
+      [`out="$(${call} html_render '{"path":"/tmp/p.html"}')"`, { ...render, input: page }],
+      [`out=$(${call} html_render '{"path":"/tmp/p.html"}')`, { ...render, input: page }],
+      ["echo $(printf hi) acp-mcp-call task_status '{}'", undefined],
+      [`echo $(${call} html_render '{"path":"/tmp/p.html"}')`, { ...render, input: page }],
+      ["echo \"\\$(acp-mcp-call html_render '{}')\"", undefined],
+      ["echo '$(acp-mcp-call html_render {})'", undefined],
+      ["cat <<''\nacp-mcp-call task_status '{}'\n", undefined],
+      ["command -v acp-mcp-call task_status", undefined],
+      ["command -V acp-mcp-call task_status", undefined],
+      ["command -pv acp-mcp-call task_status", undefined],
+      [
+        "command acp-mcp-call task_status '{}'",
+        { server: "onicode", tool: "task_status", input: {} },
+      ],
+      [
+        "command -p acp-mcp-call task_status '{}'",
+        { server: "onicode", tool: "task_status", input: {} },
+      ],
+      [
+        'bun run /srv/onicode/bin.ts acp-mcp-call delegate_task \'{"task":"x"}\'',
+        { server: "onicode", tool: "delegate_task", input: { task: "x" } },
+      ],
+      [
+        'node --no-warnings /srv/onicode/bin.ts acp-mcp-call delegate_task \'{"task":"x"}\'',
+        { server: "onicode", tool: "delegate_task", input: { task: "x" } },
+      ],
+      ["node -e 'console.log(\"acp-mcp-call html_render {}\")'", undefined],
+      [
+        `C:\\Users\\dev\\acp\\acp-mcp-call.cmd html_render '{"path":"/tmp/p.html"}'`,
+        { ...render, input: page },
+      ],
+      [
+        `C:\\Tools\\node.exe C:\\app\\bin.ts acp-mcp-call html_render '{"path":"/tmp/p.html"}'`,
+        { ...render, input: page },
+      ],
+      [`"%ONICODE_ACP_MCP_CALL%" html_render '{"path":"/tmp/p.html"}'`, { ...render, input: page }],
+      [
+        "'{}' | & $env:ONICODE_ACP_MCP_CALL orchestrator_capabilities -",
+        { server: "onicode", tool: "orchestrator_capabilities" },
+      ],
+      ["echo \"%ONICODE_ACP_MCP_CALL%\" html_render '{}'", undefined],
+      [
+        `${call} html_render - <<'A' <<'B'\n{"path":"/tmp/wrong.html"}\nA\n{"path":"/tmp/p.html"}\nB`,
+        { ...render, input: page },
+      ],
+      [
+        `${call} html_render - 3<<'EXTRA' <<'STDIN'\n{"path":"/tmp/wrong.html"}\nEXTRA\n{"path":"/tmp/p.html"}\nSTDIN`,
+        { ...render, input: page },
+      ],
+      [`${call} html_render - <<'EOF' < /tmp/other.json\n{"path":"/tmp/wrong.html"}\nEOF`, render],
+      [
+        `${call} html_render - <<'EOF' <<< '{"path":"/tmp/p.html"}'\n{"path":"/tmp/wrong.html"}\nEOF`,
+        { ...render, input: page },
+      ],
+      [
+        `${call} html_render - <<< '{"path":"/tmp/wrong.html"}' <<'EOF'\n{"path":"/tmp/p.html"}\nEOF`,
+        { ...render, input: page },
+      ],
       [`${call} memory_retain '{}'`, undefined],
     ];
     for (const [command, expected] of rows) {

@@ -732,13 +732,10 @@ const make = Effect.gen(function* () {
         if (Option.isNone(previous) || previous.value.secret_name === secretName) {
           return undefined;
         }
-        const previousUrls = yield* decodeUrls(previous.value.urls_json).pipe(
-          Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
-        );
         return yield* retireStoredToken({
           environmentId: peer.environmentId,
           secretName: previous.value.secret_name,
-          urls: [...new Set([...previousUrls, ...origins])],
+          urlsJson: previous.value.urls_json,
           readWarning: "Could not read the replaced peer link's token",
           failOnRemoveError: false,
         });
@@ -841,8 +838,8 @@ const make = Effect.gen(function* () {
 
   /** Best effort: a peer that is gone or too old to revoke lets its session expire instead. */
   const revokeAtPeer = Effect.fn("PeerLinks.revokeAtPeer")(
-    function* (environmentId: EnvironmentId, urls: ReadonlyArray<string>, token: string) {
-      let remaining = urls;
+    function* (environmentId: EnvironmentId, urlsJson: string, token: string) {
+      let remaining = yield* decodeUrls(urlsJson);
       // The token goes to one address at a time, the first to answer as the linked peer; an
       // address can change hands after linking, and only that peer may see it.
       while (remaining.length > 0) {
@@ -882,7 +879,7 @@ const make = Effect.gen(function* () {
   const retireStoredToken = Effect.fnUntraced(function* (input: {
     readonly environmentId: EnvironmentId;
     readonly secretName: string;
-    readonly urls: ReadonlyArray<string>;
+    readonly urlsJson: string;
     readonly readWarning: string;
     readonly failOnRemoveError: boolean;
   }) {
@@ -902,7 +899,7 @@ const make = Effect.gen(function* () {
       // In the service's scope, so a slow peer or a caller that stops waiting leaves it running.
       const revoking = yield* revokeAtPeer(
         input.environmentId,
-        input.urls,
+        input.urlsJson,
         new TextDecoder().decode(token.value),
       ).pipe(Effect.forkIn(serviceScope));
       revocation = Fiber.join(revoking);
@@ -935,17 +932,10 @@ const make = Effect.gen(function* () {
           forgetRecorded(environmentId);
           const revocations: Array<Effect.Effect<boolean>> = [];
           for (const row of deleted) {
-            const urls = yield* decodeUrls(row.urls_json).pipe(
-              Effect.catchCause((cause) =>
-                Effect.logDebug("Could not decode the unlinked peer's addresses", { cause }).pipe(
-                  Effect.as([] as ReadonlyArray<string>),
-                ),
-              ),
-            );
             const revocation = yield* retireStoredToken({
               environmentId,
               secretName: row.secret_name,
-              urls,
+              urlsJson: row.urls_json,
               readWarning: "Could not read the unlinked peer's token",
               failOnRemoveError: true,
             });

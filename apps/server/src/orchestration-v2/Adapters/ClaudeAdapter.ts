@@ -17377,6 +17377,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ) {
               // The wake is already in flight on the process's model; this applies to later wakes.
               yield* applySelectionBeforeWake(existing, continuationSelection);
+            } else if (existing.selection.queryIdentity === continuationSelection.queryIdentity) {
+              existing.selection = continuationSelection;
             }
             return existing;
           }
@@ -17468,6 +17470,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               yield* applySelectionLive(live, compiledSelection);
             }
             if (live.selection.queryIdentity !== compiledSelection.queryIdentity) return undefined;
+            // Refresh selectionModel when the thread respelled an alias to its canonical slug
+            // while idle (same queryIdentity, no live switch needed).
+            live.selection = compiledSelection;
             // A denied ExitPlanMode leaves Claude in plan mode. Restore only from plan:
             // Auto/default may reflect a policy restriction that forbids restoring bypass.
             if (live.permissionMode === "plan" && live.openedPermissionMode !== "plan") {
@@ -18858,6 +18863,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : prompt;
             if (liveSteerSelection !== undefined) {
               yield* applySelectionLive(existing, liveSteerSelection);
+            } else if (
+              steerSelection !== undefined &&
+              existing.selection.queryIdentity === steerSelection.queryIdentity
+            ) {
+              existing.selection = steerSelection;
             }
             // The turn can end while the message is prepared or the selection changes.
             // A steer offered then would start a new turn the orchestrator never

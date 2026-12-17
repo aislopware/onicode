@@ -227,7 +227,12 @@ describe("appendTerminalOutput under adversarial output", () => {
       ["\u0301e\u0302\u001b[2b", "\u0301e\u0302\u0301e\u0302\u0301e\u0302"],
       ["\u0301a\u001b[b\u001b[b", "\u0301a\u0301aa"],
       ["\u0301a\u001b[2b\u001b[2GX", "\u0301a\u0301Xa"],
+      ["\u0301a\u001b[2G\u001b[2b\u001b[2GX", "\u0301a\u0301Xa"],
+      ["\u0301a\u0308\u001b[2G\u001b[2b\u001b[2GX", "\u0301a\u0308\u0301Xa\u0308"],
       ["\u0301进\u001b[2G\u001b[2b", "\u0301 \u0301 \u0301 "],
+      ["\u0301进\u0308\u001b[2G\u001b[2b", "\u0301 \u0301 \u0301 "],
+      ["\u0301进\u001b[2G\u001b[2b\u001b[2GX", "\u0301 \u0301X "],
+      ["\u0301进\u001b[2G\u001b[2b\u001b[3GX", "\u0301 \u0301 \u0301X"],
     ] as const) {
       expect(feed([line]).text).toBe(expected);
       expect(terminalOutputReplayLineEdits(line)).toBe(expected);

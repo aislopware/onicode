@@ -1495,14 +1495,11 @@ function replaySavedLine(line: string, mode: "edits" | "redraw"): string | undef
           const copies = Math.min(distance, Math.floor(repeatBudget / cost));
           repeatBudget -= copies * cost;
           eraseBudget += copies * width;
+          if (copies > 0 && split) clearBoundary(col);
           for (let i = 0; i < copies; i++) {
             if (leading) {
-              if (!split && base !== undefined) {
-                suffixes.set(base, (suffixes.get(base) ?? "") + leading);
-              } else {
-                prefixes.set(col, (wrotePrefix ? (prefixes.get(col) ?? "") : "") + leading);
-                wrotePrefix = true;
-              }
+              const target = i === 0 ? at : base!;
+              suffixes.set(target, (suffixes.get(target) ?? "") + leading);
             }
             write(repeated, marks);
           }

@@ -423,5 +423,12 @@ describe("Claude model catalog", () => {
       resolveClaudeReportedModelSlug(BUNDLED_CLAUDE_MODEL_CATALOG, "custom-gateway-model"),
       "custom-gateway-model",
     );
+    const withCustom1m = scopeClaudeModelCatalog(BUNDLED_CLAUDE_MODEL_CATALOG, [
+      { slug: "claude-opus-5-5[1m]", capabilities: { optionDescriptors: [] } },
+    ]);
+    assert.strictEqual(
+      resolveClaudeReportedModelSlug(withCustom1m, "claude-opus-5-5[1m]"),
+      "claude-opus-5-5[1m]",
+    );
   });
 });
