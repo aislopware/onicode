@@ -10729,3 +10729,4 @@ ed9f708e77	take	fix(acp): command rows keep stderr when the agent reports stdout
 8a39ecbfbf	take	fix(acp): command rows show the agent's content text when raw output only carries the exit code (#58097)
 d63ac24b71	take	perf(web): format terminal selection once per copy event (#58104)
 8a35ffa0c4	take	kept both Onicode backup-check/orphan tests and upstream WAL bystander/failure-log tests
+8ac1329935	take	preserved Onicode image attachments, watchAntigravityPromptOutcome, and Effect.result retry while scoping timeoutResponse to runtime.prompt
