@@ -10805,3 +10805,4 @@ c2954ccd5b	take	fix(web): size a lone message image's frame to the image (#58212
 e2f49af163	take	kept XIcon from ~/icons alongside cn and VOICE_LEVEL_PILL_SURFACE
 86f8dd7c38	take	perf(web): jump to the visible page range while scrolling long PDFs (#58253)
 2acec32b0d	skip	mobile-nitro only; classic RN apps/mobile does not have composerDrafts/threadRun queued-edit chips
+1102e570ff	take	perf(build): resolve each bundled module directory once per license manifest (#58247)
