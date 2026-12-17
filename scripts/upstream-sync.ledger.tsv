@@ -10563,3 +10563,4 @@ eb7b0d2af9	take	preserve combining mark regex in FILE_PATH_PATTERN
 579b3858f7	take	preserve api.retainHubs in refreshSources
 fa13a67693	take	fix(acp): files an ACP agent creates show as new in their diff (#57836)
 e38460d393	take	import quoteGitPatchPath and quote patch paths
+8804ad9403	take	fix(codex): a file Codex moves keeps its old name in the diff (#57813)
