@@ -505,7 +505,7 @@ async function copyDatabaseFile(
   source: string,
   destination: string,
   signal?: AbortSignal,
-  fallback: (source: string, destination: string) => Promise<void> = NodeFSP.copyFile,
+  fallback?: (source: string, destination: string, signal?: AbortSignal) => Promise<void>,
 ): Promise<void> {
   // oxlint-disable-next-line onicode/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   const platform = process.platform;
@@ -521,7 +521,11 @@ async function copyDatabaseFile(
         : undefined;
   if (args !== undefined && (await runCp(args, signal))) return;
   signal?.throwIfAborted();
-  await fallback(source, destination);
+  if (fallback !== undefined) {
+    await fallback(source, destination, signal);
+  } else {
+    await NodeFSP.copyFile(source, destination);
+  }
 }
 
 const GIB = 1024 ** 3;
@@ -639,10 +643,18 @@ export async function databaseBackupBlocker(
 }
 
 // A child-process copy: closing any descriptor this process opens on the database drops the snapshot's POSIX locks.
-async function copyWithoutOpening(source: string, destination: string): Promise<void> {
+async function copyWithoutOpening(
+  source: string,
+  destination: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  signal?.throwIfAborted();
   // oxlint-disable-next-line onicode/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   if (process.platform === "win32") return NodeFSP.copyFile(source, destination);
-  if (!(await runCp([source, destination]))) throw new Error(`cp ${source} failed.`);
+  if (!(await runCp([source, destination], signal))) {
+    signal?.throwIfAborted();
+    throw new Error(`cp ${source} failed.`);
+  }
 }
 
 // Copies the main file while the server runs; an open read transaction stops SQLite resetting the WAL,
@@ -652,7 +664,9 @@ async function startOnlineDatabaseBackup(
   baseDir: string,
   pending: PendingServiceUpdate,
   probe: Partial<BackupSpaceProbe> = {},
+  signal?: AbortSignal,
 ): Promise<(() => Promise<void>) | undefined> {
+  if (signal?.aborted) return undefined;
   const backupDir = databaseBackupDir(baseDir, pending.id);
   if (await pathExists(backupDir)) return undefined;
   const { canClone } = { ...filesystemBackupSpaceProbe, ...probe };
@@ -682,9 +696,11 @@ async function startOnlineDatabaseBackup(
     NodeFSP.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
   const fallBack = async (cause: unknown) => {
     await discardStaging();
-    writeDiagnostic(
-      `[service-launcher] Copying the database while the server runs failed; backing it up offline: ${cause instanceof Error ? cause.message : String(cause)}\n`,
-    );
+    if (!signal?.aborted) {
+      writeDiagnostic(
+        `[service-launcher] Copying the database while the server runs failed; backing it up offline: ${cause instanceof Error ? cause.message : String(cause)}\n`,
+      );
+    }
     return undefined;
   };
   let snapshot: InstanceType<typeof NodeSqlite.DatabaseSync> | undefined;
@@ -708,7 +724,7 @@ async function startOnlineDatabaseBackup(
     snapshot.exec("BEGIN");
     snapshot.prepare("SELECT count(*) FROM sqlite_schema").get();
     originalSize = (await NodeFSP.stat(dbPath)).size;
-    await copyWithoutOpening(dbPath, mainCopy);
+    await copyWithoutOpening(dbPath, mainCopy, signal);
     await syncFile(mainCopy);
   } catch (cause) {
     release();
@@ -716,11 +732,12 @@ async function startOnlineDatabaseBackup(
   }
   return async () => {
     try {
+      signal?.throwIfAborted();
       const wal = `${dbPath}-wal`;
       if (!(await pathExists(wal)))
         throw new Error("the WAL disappeared while the snapshot was open.");
       const walCopy = databaseBackupFile(stagingDir, "-wal");
-      await copyWithoutOpening(wal, walCopy);
+      await copyWithoutOpening(wal, walCopy, signal);
       await syncFile(walCopy);
       release();
       // The WAL can supply both page one and the latest event even if older pages are missing.
@@ -774,6 +791,7 @@ async function backupDatabaseOnce(
   pending: PendingServiceUpdate,
   signal: AbortSignal,
 ): Promise<void> {
+  signal.throwIfAborted();
   const backupDir = databaseBackupDir(baseDir, pending.id);
   if (await pathExists(backupDir)) return;
 
@@ -1752,10 +1770,12 @@ export class Launcher {
       this.#baseDir,
       pending,
       this.#backupSpaceProbe,
+      this.#stopSignal.signal,
     ).catch(() => undefined);
     this.#child = null;
     await this.#terminate(child.process);
     await finishOnlineBackup?.();
+    if (this.#stopRequested) return;
     await this.#startTrial(pending);
   }
 

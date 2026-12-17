@@ -886,14 +886,14 @@ export function makeAntigravityAcpAdapterFlavor(
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {
-            const started =
-              startupActivity !== undefined &&
-              ANTIGRAVITY_PROMPT_ACTIVITY.has(notification.update.sessionUpdate)
-                ? Deferred.succeed(startupActivity, undefined)
-                : Effect.void;
             // Read repair still tracks child file reads so their fs/read_text_file RPCs stay paired.
             const rawRepaired = reads.repair(notification);
-            if (isAntigravityForwardedChildToolUpdate(rawRepaired)) return started;
+            if (isAntigravityForwardedChildToolUpdate(rawRepaired)) return Effect.void;
+            const started =
+              startupActivity !== undefined &&
+              ANTIGRAVITY_PROMPT_ACTIVITY.has(rawRepaired.update.sessionUpdate)
+                ? Deferred.succeed(startupActivity, undefined)
+                : Effect.void;
             const repaired = plans(rawRepaired);
             if (repaired === undefined) return started;
             const update = repaired.update;

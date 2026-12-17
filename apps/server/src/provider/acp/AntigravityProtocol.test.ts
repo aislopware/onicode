@@ -1569,11 +1569,72 @@ describe("Antigravity forwarded child tool updates", () => {
       }),
     ).toBe("none");
     expect(
+      boundary.onPermissionRequest?.({
+        request: {
+          sessionId: root,
+          toolCall: { toolCallId: `${child}:perm_2`, title: "Run cmd", kind: "execute" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        },
+        hasPendingSteers: true,
+        hasCompletedPreSteerReply: false,
+        isKnownToolCall: false,
+      }),
+    ).toBe("none");
+    expect(
+      boundary.onPermissionRequest?.({
+        request: {
+          sessionId: root,
+          toolCall: { toolCallId: "root_known", title: "Run cmd", kind: "execute" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        },
+        hasPendingSteers: true,
+        hasCompletedPreSteerReply: true,
+        isKnownToolCall: true,
+      }),
+    ).toBe("none");
+    expect(
       boundary.onSteerQueued({
         previousPromptSettled: true,
         hasPendingSteers: false,
         hasAssistantReply: true,
       }),
     ).toBe("finalize_prior_reply");
+    // Root-session unknown permission requests sync delivery before reply completion and release after.
+    expect(
+      boundary.onPermissionRequest?.({
+        request: {
+          sessionId: root,
+          toolCall: { toolCallId: "root_perm_1", title: "Run cmd", kind: "execute" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        },
+        hasPendingSteers: false,
+        hasCompletedPreSteerReply: false,
+        isKnownToolCall: false,
+      }),
+    ).toBe("none");
+    expect(
+      boundary.onPermissionRequest?.({
+        request: {
+          sessionId: root,
+          toolCall: { toolCallId: "root_perm_2", title: "Run cmd", kind: "execute" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        },
+        hasPendingSteers: true,
+        hasCompletedPreSteerReply: false,
+        isKnownToolCall: false,
+      }),
+    ).toBe("sync_delivery");
+    expect(
+      boundary.onPermissionRequest?.({
+        request: {
+          sessionId: root,
+          toolCall: { toolCallId: "root_perm_3", title: "Run cmd", kind: "execute" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        },
+        hasPendingSteers: true,
+        hasCompletedPreSteerReply: true,
+        isKnownToolCall: false,
+      }),
+    ).toBe("release_deferred");
   });
 });

@@ -3296,6 +3296,323 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     );
 
     it.effect(
+      "does not prematurely flush a pending steer on a forwarded child permission request while a foreground tool is open",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const profile = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "oni-antigravity-child-perm-steer-",
+          });
+          const transcriptDir = path.join(
+            profile,
+            "antigravity-acp",
+            "brain",
+            "mock-session-1",
+            ".system_generated",
+            "logs",
+          );
+          const transcriptPath = path.join(transcriptDir, "transcript.jsonl");
+          yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
+          yield* fileSystem.writeFileString(
+            transcriptPath,
+            [
+              JSON.stringify({ step_index: 0, type: "USER_INPUT" }),
+              JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE" }),
+              JSON.stringify({ step_index: 2, type: "RUN_COMMAND" }),
+            ].join("\n") + "\n",
+          );
+          const appendTranscript = (stepIndex: number, type: string) =>
+            fileSystem.writeFileString(
+              transcriptPath,
+              `${JSON.stringify({ step_index: stepIndex, type })}\n`,
+              { flag: "a" },
+            );
+
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.27", holdsFirstPrompt: true },
+            {
+              profileDirectory: profile,
+              runtimeMode: "approval-required",
+              initialToolCalls: [],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+            },
+          );
+          const { session, providerThread, usage, send, startTurn, until, requestPermission } =
+            opened;
+          const steerId = MessageId.make("message-antigravity-child-perm-steer");
+          const childId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+
+          yield* startTurn(1, false);
+          yield* appendTranscript(3, "USER_INPUT");
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_parent_fg",
+            kind: "execute",
+            title: "run_command",
+            status: "in_progress",
+            rawInput: { CommandLine: "sleep 10" },
+          });
+          const started = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === "call_parent_fg",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          yield* session.steerTurn({
+            threadId: opened.threadId,
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerId, "Stay pending until parent drains"),
+          });
+          const queued = yield* until(
+            (event) =>
+              event.type === "steer.updated" &&
+              event.messageId === steerId &&
+              event.status === "pending",
+          );
+          assert.deepEqual(steerEvents(queued), [[steerId, "pending", false]]);
+
+          // Steer lands on disk slightly ahead of the parent's closing foreground tool update.
+          yield* appendTranscript(4, "USER_INPUT");
+
+          // A background child permission request arrives during the stdio drain window and must
+          // NOT trigger incomingPostSteerUpdate flushing of the parent's pending steer.
+          const permission = yield* requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: {
+                toolCallId: `${childId}:perm_1`,
+                kind: "execute",
+                title: "child command",
+                status: "pending",
+              },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+            { requestId: "perm-child-1", method: "session/request_permission" },
+          ).pipe(Effect.forkScoped({ startImmediately: true }));
+          const onChildPerm = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "approval_request" &&
+              event.turnItem.status === "waiting",
+          );
+          assert.deepEqual(
+            steerEvents(onChildPerm).filter(([id]) => id === steerId),
+            [],
+          );
+
+          const approvalEvent = onChildPerm.at(-1);
+          assert.isTrue(
+            approvalEvent?.type === "turn_item.updated" &&
+              approvalEvent.turnItem.type === "approval_request",
+          );
+          if (
+            approvalEvent?.type === "turn_item.updated" &&
+            approvalEvent.turnItem.type === "approval_request"
+          ) {
+            const respondFiber = yield* session
+              .respondToRuntimeRequest({
+                requestId: approvalEvent.turnItem.requestId,
+                decision: "accept",
+              })
+              .pipe(Effect.forkScoped({ startImmediately: true }));
+            assert.deepEqual(yield* Fiber.join(permission), {
+              outcome: { outcome: "selected", optionId: "allow" },
+            });
+            yield* opened.acknowledgeOutgoingResponse("perm-child-1");
+            yield* Fiber.join(respondFiber);
+          }
+
+          // Once the parent foreground tool completes and post-steer output begins, the steer flushes.
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_parent_fg",
+            kind: "execute",
+            title: "run_command",
+            status: "completed",
+            rawOutput: { exit_code: 0, output: "done" },
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Handling steer now." },
+          });
+          const delivered = yield* until(
+            (event) =>
+              event.type === "steer.updated" &&
+              event.messageId === steerId &&
+              event.status === "completed",
+          );
+          assert.deepEqual(steerEvents(delivered), [[steerId, "completed", true]]);
+
+          yield* send(usage);
+          yield* opened.releaseSteer;
+          yield* until((event) => event.type === "turn.terminal");
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "flushes a watcher-confirmed steer before a new root-session permission request without usage_update",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const profile = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "oni-antigravity-root-perm-steer-",
+          });
+          const transcriptDir = path.join(
+            profile,
+            "antigravity-acp",
+            "brain",
+            "mock-session-1",
+            ".system_generated",
+            "logs",
+          );
+          const transcriptPath = path.join(transcriptDir, "transcript.jsonl");
+          yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
+          yield* fileSystem.writeFileString(
+            transcriptPath,
+            [
+              JSON.stringify({ step_index: 0, type: "USER_INPUT" }),
+              JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE" }),
+              JSON.stringify({ step_index: 2, type: "RUN_COMMAND" }),
+            ].join("\n") + "\n",
+          );
+          const appendTranscript = (stepIndex: number, type: string) =>
+            fileSystem.writeFileString(
+              transcriptPath,
+              `${JSON.stringify({ step_index: stepIndex, type })}\n`,
+              { flag: "a" },
+            );
+
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.27", holdsFirstPrompt: true },
+            {
+              profileDirectory: profile,
+              runtimeMode: "approval-required",
+              initialToolCalls: [],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+            },
+          );
+          const { session, providerThread, usage, send, startTurn, until, requestPermission } =
+            opened;
+          const steerId = MessageId.make("message-antigravity-root-perm-steer");
+
+          yield* startTurn(1, false);
+          yield* appendTranscript(3, "USER_INPUT");
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_parent_fg",
+            kind: "execute",
+            title: "run_command",
+            status: "in_progress",
+            rawInput: { CommandLine: "sleep 10" },
+          });
+          const started = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === "call_parent_fg",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          yield* session.steerTurn({
+            threadId: opened.threadId,
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerId, "Run root deploy command"),
+          });
+          const queued = yield* until(
+            (event) =>
+              event.type === "steer.updated" &&
+              event.messageId === steerId &&
+              event.status === "pending",
+          );
+          assert.deepEqual(steerEvents(queued), [[steerId, "pending", false]]);
+
+          yield* appendTranscript(4, "USER_INPUT");
+
+          // A new root-session permission request (no usage_update yet) must still flush the
+          // watcher-confirmed steer before the approval card is emitted.
+          const permission = yield* requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: {
+                toolCallId: "call_root_perm",
+                kind: "execute",
+                title: "deploy command",
+                status: "pending",
+              },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+            { requestId: "perm-root-1", method: "session/request_permission" },
+          ).pipe(Effect.forkScoped({ startImmediately: true }));
+          const onRootPerm = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "approval_request" &&
+              event.turnItem.status === "waiting",
+          );
+          assert.deepEqual(
+            steerEvents(onRootPerm).filter(([id]) => id === steerId),
+            [[steerId, "completed", true]],
+          );
+
+          const approvalEvent = onRootPerm.at(-1);
+          assert.isTrue(
+            approvalEvent?.type === "turn_item.updated" &&
+              approvalEvent.turnItem.type === "approval_request",
+          );
+          if (
+            approvalEvent?.type === "turn_item.updated" &&
+            approvalEvent.turnItem.type === "approval_request"
+          ) {
+            const respondFiber = yield* session
+              .respondToRuntimeRequest({
+                requestId: approvalEvent.turnItem.requestId,
+                decision: "accept",
+              })
+              .pipe(Effect.forkScoped({ startImmediately: true }));
+            assert.deepEqual(yield* Fiber.join(permission), {
+              outcome: { outcome: "selected", optionId: "allow" },
+            });
+            yield* opened.acknowledgeOutgoingResponse("perm-root-1");
+            yield* Fiber.join(respondFiber);
+          }
+
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_parent_fg",
+            kind: "execute",
+            title: "run_command",
+            status: "completed",
+            rawOutput: { exit_code: 0, output: "done" },
+          });
+          yield* send(usage);
+          yield* opened.releaseSteer;
+          yield* until((event) => event.type === "turn.terminal");
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
       "releases a tool-only mid-turn steer after tool completion when no native profile is set",
       () =>
         Effect.gen(function* () {
@@ -8414,5 +8731,111 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         assert.isTrue(withoutProfileCaps.turns.supportsActiveSteering);
         assert.isUndefined(withoutProfileCaps.turns.activeSteeringConfirmsRead);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not release the startup prompt gate on forwarded child tool updates during Turn 1 dispatch",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const random = yield* SecureRandom.SecureRandom;
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "oni-antigravity-startup-child-gate-",
+        });
+        const log: Array<string> = [];
+        const firstArrived = yield* Deferred.make<void>();
+        const finishFirst = yield* Deferred.make<void>();
+        const childId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        const sessionId = "mock-session-1";
+        let emit: Parameters<
+          AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]
+        >[0] = () => Effect.void;
+        const inner = {
+          prompt: (
+            payload: { prompt: ReadonlyArray<{ text?: string }> },
+            options?: { dispatched?: Deferred.Deferred<void> },
+          ) =>
+            Effect.gen(function* () {
+              const text = payload.prompt[0]?.text ?? "";
+              if (text === "A") {
+                yield* Deferred.succeed(firstArrived, undefined);
+                yield* Effect.sleep("1 second");
+              }
+              log.push(text);
+              if (options?.dispatched) yield* Deferred.succeed(options.dispatched, undefined);
+              if (text === "A") yield* Deferred.await(finishFirst);
+              return { stopReason: "end_turn" as const };
+            }),
+          cancel: Effect.void,
+          handleSessionUpdate: (handler: typeof emit) => Effect.sync(() => void (emit = handler)),
+        } as unknown as AcpSessionRuntime.AcpSessionRuntime["Service"];
+        const flavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-startup-child-gate-test"),
+          random,
+          fileSystem,
+          path,
+          host: undefined as never,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: () => Effect.succeed(inner),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          profileDirectory,
+        });
+        const runtime = yield* flavor.makeRuntime({
+          cwd: profileDirectory,
+          mcpServers: [],
+        } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+        yield* runtime.handleSessionUpdate(() => Effect.void);
+
+        const first = yield* Effect.forkChild(
+          runtime.prompt({ prompt: [{ type: "text", text: "A" }] }),
+          { startImmediately: true },
+        );
+        yield* Deferred.await(firstArrived);
+        const steer = yield* Effect.forkChild(
+          runtime.prompt({ prompt: [{ type: "text", text: "B" }] }),
+          { startImmediately: true },
+        );
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(log, ["A"]);
+
+        // Outliving background child subagent emits tool updates while agy has not begun prompt A.
+        yield* emit({
+          sessionId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: `${childId}:call_bg`,
+            title: "Child read",
+            kind: "read",
+            status: "in_progress",
+          },
+        });
+        yield* emit({
+          sessionId,
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: `${childId}:call_bg`,
+            status: "completed",
+          },
+        });
+        yield* TestClock.adjust("50 millis");
+        assert.deepEqual(log, ["A"]);
+
+        // Real parent activity releases the startup gate so the steer dispatches after A starts.
+        log.push("agy works on A");
+        yield* emit({
+          sessionId,
+          update: {
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "..." },
+          },
+        });
+        yield* Fiber.join(steer);
+        yield* Deferred.succeed(finishFirst, undefined);
+        yield* Fiber.join(first);
+
+        assert.deepEqual(log, ["A", "agy works on A", "B"]);
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });
