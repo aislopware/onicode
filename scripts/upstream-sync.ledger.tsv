@@ -10732,3 +10732,4 @@ d63ac24b71	take	perf(web): format terminal selection once per copy event (#58104
 8ac1329935	take	preserved Onicode image attachments, watchAntigravityPromptOutcome, and Effect.result retry while scoping timeoutResponse to runtime.prompt
 a542d9c372	take	perf(test): keep per-worker platform checks free of Effect bootstrap (#58101)
 5d9a62709d	take	fix(web): cancel pending terminal paste on blur or hide (#58131)
+6b1cf2bb26	take	fix(server): a service.env saved with a UTF-8 byte order mark keeps its first setting (#58159)
