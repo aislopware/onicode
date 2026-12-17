@@ -87,9 +87,7 @@ function ThreadNowLine({
             {item.description ? (
               <>
                 {" "}
-                <span className="ms-0.5 text-muted-foreground/60 light:text-muted-foreground/80">
-                  {item.description}
-                </span>
+                <span className="ms-0.5 text-muted-foreground">{item.description}</span>
               </>
             ) : null}
           </span>
@@ -133,9 +131,9 @@ export function ThreadNow({
 }): ReactNode {
   return (
     <>
-      {attention ? <ThreadNowLine item={attention} announce /> : null}
-      {work ? <ThreadNowLine item={work} /> : null}
-      {goal ? <ThreadNowLine item={goal} /> : null}
+      {attention ? <ThreadNowLine key={attention.id} item={attention} announce /> : null}
+      {work ? <ThreadNowLine key={work.id} item={work} /> : null}
+      {goal ? <ThreadNowLine key={goal.id} item={goal} /> : null}
     </>
   );
 }

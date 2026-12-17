@@ -669,20 +669,20 @@ describe("DocumentText", () => {
           verifiedViaWorker.add(item.ext);
           if (item.ext === "docx") {
             NodeFS.writeFileSync(path + ".txt", "Openfirst.");
-            NodeFS.writeFileSync(path + "-v2.txt", "Yield 12");
+            NodeFS.writeFileSync(path + ".v2.txt", "Yield 12");
           }
           if (item.ext === "odt") NodeFS.writeFileSync(path + ".txt", "103 L vs 103 L");
           if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
           if (item.ext === "xlsx") NodeFS.writeFileSync(path + ".txt", "Stale text");
           if (item.ext === "pptx") {
             NodeFS.writeFileSync(path + ".txt", "106 vs 106 requests");
-            NodeFS.writeFileSync(path + "-v2.txt", "10−3 vs 10−3");
+            NodeFS.writeFileSync(path + ".v2.txt", "10−3 vs 10−3");
           }
           if (item.ext === "epub") {
             NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
-            NodeFS.writeFileSync(path + "-v2.txt", "Use 12 cup per batch.");
-            NodeFS.writeFileSync(path + "-v3.txt", "Capacity: 210 values.");
-            NodeFS.writeFileSync(path + "-v4.txt", "Side: 1253.");
+            NodeFS.writeFileSync(path + ".v2.txt", "Use 12 cup per batch.");
+            NodeFS.writeFileSync(path + ".v3.txt", "Capacity: 210 values.");
+            NodeFS.writeFileSync(path + ".v4.txt", "Side: 1253.");
           }
           const sidecar = extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);

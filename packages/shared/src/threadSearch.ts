@@ -49,7 +49,10 @@ function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
     const alternatives = forms.map((form) => form.split(/\s+/).map(escapeRegExp).join("\\s+"));
     const decomposed = forms.indexOf(foldThreadSearchCase(query.normalize("NFD")));
     if (forms.length > 1) alternatives[decomposed] += WHOLE_CHARACTER_END;
-    if (forms.length > 2) alternatives[0] += wholeCharacterEndFor(folded);
+    if (forms.length > 2) {
+      alternatives[0] += wholeCharacterEndFor(folded);
+      alternatives[1] += wholeCharacterEndFor(forms[1]!);
+    }
     pattern = new RegExp(`${anchor}(?:${alternatives.join("|")})`, "gu");
   }
   cachedQuery = { query, folded, pattern };

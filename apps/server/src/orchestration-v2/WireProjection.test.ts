@@ -970,9 +970,11 @@ describe("compactItemBodies wire projection", () => {
       visibleTurnItems: [{ item }],
     } as unknown as OrchestrationV2ThreadProjection;
     const capped = capProjectionCheckpointFilesForWire(projection);
-    expect(capped.visibleTurnItems[0]?.item).toMatchObject({
-      filesTotal: { count: 205, additions: 205, deletions: 0 },
-    });
+    const cappedItem = capped.visibleTurnItems[0]?.item;
+    expect(cappedItem?.type).toBe("checkpoint");
+    if (cappedItem?.type !== "checkpoint") return;
+    expect(cappedItem.files).toEqual(item.files.slice(0, 200));
+    expect(cappedItem.filesTotal).toEqual({ count: 205, additions: 205, deletions: 0 });
     expect(item.files).toHaveLength(205);
   });
 

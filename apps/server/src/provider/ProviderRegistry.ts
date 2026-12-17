@@ -1639,7 +1639,7 @@ export const layer = Layer.effect(
           !input.rescan &&
           scannedFrom &&
           // A folder that is back is scanned at once; its fallback's TTL does not hold it off.
-          (scannedFrom.fallbackCwd === undefined || scannedFrom.fallbackCwd === fallbackCwd) &&
+          scannedFrom.fallbackCwd === fallbackCwd &&
           !isProviderWorkspaceSnapshotPending(scannedFrom) &&
           isProviderWorkspaceSnapshotCurrent(scannedFrom, DateTime.toEpochMillis(now)))
       ) {
@@ -1747,11 +1747,11 @@ export const layer = Layer.effect(
         const joined = yield* Deferred.await(claim.inFlight).pipe(
           Effect.andThen(Ref.get(providersRef)),
         );
-        const joinedFrom = workspaceSnapshotOf(
+        const joinedSnapshot = workspaceSnapshotOf(
           joined.find((candidate) => candidate.instanceId === input.instanceId),
-        )?.fallbackCwd;
+        );
         // The joined scan read another directory in this cwd's place; this request scans its own.
-        if (joinedFrom !== undefined && joinedFrom !== fallbackCwd) {
+        if (joinedSnapshot !== undefined && joinedSnapshot.fallbackCwd !== fallbackCwd) {
           return yield* scanWorkspaceSnapshot(input);
         }
         if (!input.rescan) return joined;

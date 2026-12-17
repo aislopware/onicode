@@ -281,7 +281,9 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
   // `./z` also names `z.d.ts` when the diff holds no real `z` module.
   for (const path of sourcePaths) {
     const typed = /^(.+)\.d\.[cm]?ts$/.exec(path)?.[1];
-    if (typed !== undefined && !byModulePath.has(typed)) byModulePath.set(typed, path);
+    if (typed !== undefined && !byModulePath.has(typed) && !byModulePath.has(`${typed}/index`)) {
+      byModulePath.set(typed, path);
+    }
   }
 
   const imports = new Map<string, ReadonlySet<string>>();

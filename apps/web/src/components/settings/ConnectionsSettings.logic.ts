@@ -207,7 +207,10 @@ export function parseManualDesktopSshTarget(
   }
 
   // `ssh` also accepts its URI form, ssh://[user@]host[:port][/], with a percent-encoded user.
-  const sshUri = /^ssh:\/\/(.*?)\/?$/iu.exec(rawHost);
+  const sshUri = /^ssh:\/\/([^/]*)\/?$/iu.exec(rawHost);
+  if (/^ssh:\/\//iu.test(rawHost) && !sshUri) {
+    throw new Error(resolve(msg("SSH host or alias is required.")));
+  }
   let hostname = sshUri ? sshUri[1]! : rawHost;
   let username = input.username.trim() || null;
   let port: number | null = null;

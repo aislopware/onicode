@@ -397,7 +397,19 @@ export const make = Effect.gen(function* () {
     // A pasted workspace-relative path may already name the worktree. A checkout can also
     // hold a directory of its own name, so a miss still searches inside each worktree.
     if (
-      worktreeRoots.some((root) => relativePath.startsWith(`${root}/`)) &&
+      !relativePath.split("/").includes(".git") &&
+      worktreeRoots.some((root) => {
+        const relativeCandidate = path.relative(
+          path.join(realCwd, root),
+          path.join(realCwd, relativePath),
+        );
+        return (
+          relativeCandidate !== "" &&
+          relativeCandidate !== ".." &&
+          !relativeCandidate.startsWith(`..${path.sep}`) &&
+          !path.isAbsolute(relativeCandidate)
+        );
+      }) &&
       (yield* isFile(relativePath)) !== null
     ) {
       return [{ path: relativePath, kind: "file" } satisfies ProjectEntry];
