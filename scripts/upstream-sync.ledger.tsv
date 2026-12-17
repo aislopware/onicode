@@ -10585,3 +10585,4 @@ ed405b837c	take	useNowAfterDeadlines for provider pools, preserve ~/icons and un
 4cb6ec524c	take	drop mobile-nitro/guestShare; remap threadFeed to threadActivity.ts; preserve live thoughtSteps rail & turnItemOutputAtom
 1acdf778df	take	fix(web): app keybindings on Mod+Shift+B and Mod+Shift+I win over composer formatting (#57880)
 2b29f73da9	take	perf(shared): reuse selection offsets when whitespace folding preserves length (#57888)
+3ca774db99	take	fix(server): deleting a thread ends its running provider turn (#57898)
