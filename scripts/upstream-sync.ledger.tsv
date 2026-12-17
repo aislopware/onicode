@@ -10731,3 +10731,4 @@ d63ac24b71	take	perf(web): format terminal selection once per copy event (#58104
 8a35ffa0c4	take	kept both Onicode backup-check/orphan tests and upstream WAL bystander/failure-log tests
 8ac1329935	take	preserved Onicode image attachments, watchAntigravityPromptOutcome, and Effect.result retry while scoping timeoutResponse to runtime.prompt
 a542d9c372	take	perf(test): keep per-worker platform checks free of Effect bootstrap (#58101)
+5d9a62709d	take	fix(web): cancel pending terminal paste on blur or hide (#58131)
