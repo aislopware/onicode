@@ -10703,3 +10703,4 @@ f2ea884819	take	fix(server): count a Grok hub account and its Grok Build login o
 373ba410fc	skip	Onicode #968 Unified Code Mode routes user MCP servers through unified MCP Hub; OpenCode 2 t3u- prefix does not exist
 cf83f089b0	take	kept Onicode combining-mark \p{M}* alongside markdownlint pattern
 984fa4499d	take	perf(client-runtime): reuse filename scores when Unicode normalization changes nothing (#58057)
+7867563793	take	resolved test conflict in CodexHomeLayout.test.ts
