@@ -10,9 +10,11 @@ import {
   ThreadId,
 } from "@onicode/contracts";
 import { IMAGE_SIGNATURE_BYTES } from "@onicode/shared/image";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
@@ -24,6 +26,7 @@ import {
   antigravityDeniedCodeModeThreadDirs,
   applyAntigravityAcpModelSelection,
   antigravityPermissionDisposition,
+  antigravityProfileMcpPollSchedule,
   antigravityServesOnicode,
   antigravityRuntimeModeForSessionMode,
   antigravitySessionMeta,
@@ -1232,5 +1235,24 @@ describe("waitForAntigravityProfileMcpServers", () => {
       yield* waitForAntigravityProfileMcpServers(profile, logFile);
       expect(getAttempts()).toBe(1);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("polls profile MCP early before settling to 250ms", () =>
+    Effect.gen(function* () {
+      const collectDelays = Effect.gen(function* () {
+        const step = yield* Schedule.toStep(antigravityProfileMcpPollSchedule);
+        const delays: Array<number> = [];
+        for (let index = 0; index < 8; index += 1) {
+          const [, delay] = yield* step(0, false);
+          delays.push(Duration.toMillis(delay));
+        }
+        return delays;
+      });
+
+      const delays = yield* collectDelays;
+      expect(delays[0]).toBeLessThan(250);
+      expect(delays.slice(-2)).toEqual([250, 250]);
+      expect(yield* collectDelays).toEqual(delays);
+    }),
   );
 });

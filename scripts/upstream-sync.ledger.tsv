@@ -10812,3 +10812,4 @@ ee0f0356ca	take	bumped DocumentText.ts VERSION to 55
 23cec3577e	take	fix(server): plain-text .db files keep their diff hunks and line counts (#58276)
 e54296af71	take	kept Onicode isNetworkPath(realPath) guard alongside HtmlRenderFileNotFoundError
 e070e0dead	take	fix(server): link Azure DevOps pull requests by bare repo name across cloud host aliases (#58277)
+099b81b8bb	take	kept Onicode parseAntigravityLocalHttpPort alongside antigravityProfileMcpPollSchedule
