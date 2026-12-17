@@ -10668,3 +10668,4 @@ f61a18a34d	take	fix(shared): preview config.ru and .rbs attachments as text (#58
 864fd93cc4	take	perf(web): skip unchanged rows during visit migration (#58021)
 bfbc5e79dd	take	fix(cursor): Cursor turns no longer fail when the SDK session closes after run.started (#58032)
 2da28efaa7	skip	Pi mcp__t3_code__ dual-alias does not exist in Onicode
+0df82747cb	take	perf(server): stop re-expanding shared parents in workspace lists (#58027)
