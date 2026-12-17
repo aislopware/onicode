@@ -28,12 +28,7 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
 } from "@onicode/contracts";
-import {
-  effectiveSnoozed,
-  isIndefiniteSnooze,
-  snoozeWakeLabel,
-  threadWokeAt,
-} from "@onicode/client-runtime/state/thread-settled";
+import { effectiveSnoozed, threadWokeAt } from "@onicode/client-runtime/state/thread-settled";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
@@ -55,7 +50,7 @@ import {
 } from "@onicode/client-runtime/state/runtime";
 import { useUiStateStore } from "../../uiStateStore";
 import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
-import { AlarmClockIcon, CircleCheckIcon as CheckCircle2Icon } from "~/icons";
+import { AlarmClockIcon } from "~/icons";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { titleRegenerationToast } from "../threadTitleRegenerationToast";
 import { newMessageId } from "~/lib/utils";
@@ -69,8 +64,11 @@ import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session"
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { useChildThreadInputs, readThreadShell } from "../../state/entities";
-import { ThreadStatusLine } from "./ThreadStatusLine";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import {
+  SettledThreadStatusLine,
+  SnoozedThreadStatusLine,
+  ThreadStatusLine,
+} from "./ThreadStatusLine";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -135,7 +133,6 @@ interface ThreadLifecycleInput {
     readonly currentBranch: string;
   } | null;
   readonly gitStatusQuery: { readonly refresh: () => void };
-  readonly nowMinute: string;
   readonly composerRef: ComposerHandleRef;
   readonly composerDraftTarget: ComposerThreadTarget;
   readonly sendInFlightRef: { current: boolean };
@@ -186,7 +183,6 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     activePendingUserInput,
     localCheckoutBranchMismatch,
     gitStatusQuery,
-    nowMinute,
     composerRef,
     composerDraftTarget,
     sendInFlightRef,
@@ -652,42 +648,21 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         messages,
       )
     : null;
-  // The relative times read the clock; nowMinute re-renders them on the minute.
   const snoozedUntil = activeThreadShell?.snoozedUntil ?? null;
   const settledAt = activeThreadShell?.settledAt ?? null;
-  // Same rounding as the sidebar's snoozed shelf, so both read the same hour.
-  const snoozeNow = `${nowMinute}:00.000Z`;
-  const snoozeWake =
-    snoozedUntil &&
-    !isIndefiniteSnooze(snoozedUntil) &&
-    Date.parse(snoozedUntil) > Date.parse(snoozeNow)
-      ? snoozeWakeLabel(snoozedUntil, { now: snoozeNow }, messages)
-      : null;
   const threadStatusLine = activeThreadSnoozed ? (
     limitRecoveryHoldsSnooze ? null : (
-      <ThreadStatusLine
-        icon={<AlarmClockIcon />}
-        label={
-          snoozeWake
-            ? gt`Snoozed, ${{ remaining: snoozeWake }} left`
-            : gt({ context: "thread status" })`Snoozed`
-        }
-        clockMinute={nowMinute}
-        actionLabel={isUnsnoozing ? gt`Waking…` : gt`Wake now`}
+      <SnoozedThreadStatusLine
+        snoozedUntil={snoozedUntil}
+        isUnsnoozing={isUnsnoozing}
         actionDisabled={!canTriageThread || isUnsnoozing}
         onAction={() => void handleUnsnoozeActiveThreadStable()}
       />
     )
   ) : activeThreadSettled ? (
-    <ThreadStatusLine
-      icon={<CheckCircle2Icon />}
-      label={
-        settledAt
-          ? gt`Settled ${{ time: formatRelativeTimeLabel(settledAt, undefined, messages) }}`
-          : gt({ context: "thread status" })`Settled`
-      }
-      clockMinute={nowMinute}
-      actionLabel={isUnsettling ? gt`Un-settling…` : gt`Un-settle`}
+    <SettledThreadStatusLine
+      settledAt={settledAt}
+      isUnsettling={isUnsettling}
       actionDisabled={!canTriageThread || isUnsettling}
       onAction={() => void handleUnsettleActiveThreadStable()}
     />
