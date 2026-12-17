@@ -10669,3 +10669,4 @@ f61a18a34d	take	fix(shared): preview config.ru and .rbs attachments as text (#58
 bfbc5e79dd	take	fix(cursor): Cursor turns no longer fail when the SDK session closes after run.started (#58032)
 2da28efaa7	skip	Pi mcp__t3_code__ dual-alias does not exist in Onicode
 0df82747cb	take	perf(server): stop re-expanding shared parents in workspace lists (#58027)
+88013c577c	take	bound finalPass audio retention by MAX_STREAM_CPU_RECOVERY_BYTES and preserve CPU recovery copy
