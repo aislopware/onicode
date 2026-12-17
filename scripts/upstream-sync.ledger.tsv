@@ -10757,3 +10757,4 @@ d952a98109	skip	Onicode replaced stage-label SidebarStageBackdrop with pixel sky
 4b0bc30eb1	take	fix(web): the Authorized clients count stays readable next to its buttons in longer languages (#58096)
 14849e628a	take	fix(shared): saved notebooks repeat characters written with CSI b (#58163)
 315526c004	take	bumped DocumentText.ts VERSION to 52 (instead of upstream per-extension attachmentPaths.ts) and unified odfStyleProperty across ODF text/paragraph/table styles
+e202369828	take	adapted acpMcpFallbackCall without upstream tool-call proxy (Onicode uses #968 Unified Code Mode)
