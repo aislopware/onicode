@@ -1,5 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the free-space probe is a plain Promise callback.
 import * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- loopback HTTP signals when a fake cp child starts without fs.watch flakes.
+import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- models the service manager reading disk through the launcher's Promise callback.
 import * as NodeFSP from "node:fs/promises";
@@ -2504,6 +2506,38 @@ process.exit(context.update?.status === "pending" ? 1 : 0);
   );
 
   // The fake cp script is invoked only on macOS and Linux.
+  const startCpNotifyServer = () =>
+    Effect.acquireRelease(
+      Effect.promise(
+        () =>
+          new Promise<{
+            readonly server: NodeHttp.Server;
+            readonly port: number;
+            readonly started: Promise<number>;
+          }>((resolve) => {
+            const started = Promise.withResolvers<number>();
+            const server = NodeHttp.createServer((request, response) => {
+              const url = new URL(request.url ?? "/", "http://127.0.0.1");
+              const pid = Number(url.searchParams.get("pid"));
+              response.end("ok");
+              if (Number.isInteger(pid) && pid > 0) started.resolve(pid);
+            });
+            server.listen(0, "127.0.0.1", () => {
+              const address = server.address();
+              if (!address || typeof address === "string") {
+                throw new Error("Expected an HTTP listener");
+              }
+              resolve({ server, port: address.port, started: started.promise });
+            });
+          }),
+      ),
+      ({ server }) =>
+        Effect.sync(() => {
+          server.close();
+          server.closeAllConnections();
+        }),
+    );
+
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "aborts an in-flight fallback cp subprocess when stopped during pre-update backup",
     () =>
@@ -2515,7 +2549,6 @@ process.exit(context.update?.status === "pending" ? 1 : 0);
         });
         const statePath = path.join(root, "runtime", "service-state.json");
         const dbPath = path.join(root, "userdata", "state.sqlite");
-        const fallbackStartedPath = path.join(root, "fallback-started.pid");
         const fallbackTimedOutPath = path.join(root, "fallback-timed-out");
         yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
 
@@ -2524,15 +2557,17 @@ process.exit(context.update?.status === "pending" ? 1 : 0);
         db.exec("PRAGMA journal_mode = WAL; CREATE TABLE items (id INTEGER PRIMARY KEY);");
         db.close();
 
+        const cpNotify = yield* startCpNotifyServer();
         const bin = path.join(root, "bin");
         yield* fs.makeDirectory(bin, { recursive: true });
         yield* fs.writeFileString(
           path.join(bin, "cp"),
           `#!${process.execPath}
 const { writeFileSync } = require("node:fs");
+const http = require("node:http");
 const args = process.argv.slice(2);
 if (args.length > 2) process.exit(1);
-writeFileSync(${JSON.stringify(fallbackStartedPath)}, String(process.pid));
+http.get("http://127.0.0.1:${cpNotify.port}/?pid=" + process.pid, (res) => res.resume()).on("error", () => {});
 setTimeout(() => {
   writeFileSync(${JSON.stringify(fallbackTimedOutPath)}, "1");
   process.exit(0);
@@ -2541,15 +2576,6 @@ setTimeout(() => {
         );
         yield* fs.chmod(path.join(bin, "cp"), 0o755);
         vi.stubEnv("PATH", `${bin}:${(yield* HostProcess.Environment).PATH ?? ""}`);
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            vi.unstubAllEnvs();
-            try {
-              const pid = Number(NodeFS.readFileSync(fallbackStartedPath, "utf8").trim());
-              if (Number.isInteger(pid) && pid > 0) process.kill(pid, "SIGTERM");
-            } catch {}
-          }),
-        );
 
         for (const version of ["1.0.0", "1.1.0"]) {
           yield* writeFakeRuntime(
@@ -2578,17 +2604,26 @@ setTimeout(() => {
             spawned.push(child.spawnargs.join(" "));
           },
         });
-
-        const fallbackStarted = Promise.withResolvers<void>();
-        const watcher = NodeFS.watch(root, () => {
-          if (NodeFS.existsSync(fallbackStartedPath)) fallbackStarted.resolve();
-        });
-        yield* Effect.addFinalizer(() => Effect.sync(() => watcher.close()));
+        let cpPid: number | undefined;
+        yield* Effect.addFinalizer(() =>
+          Effect.promise(() => launcher.stop("SIGTERM").catch(() => undefined)).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                vi.unstubAllEnvs();
+                if (cpPid !== undefined) {
+                  try {
+                    process.kill(cpPid, "SIGTERM");
+                  } catch {}
+                }
+              }),
+            ),
+          ),
+        );
 
         const running = launcher.run();
-        yield* Effect.promise(() =>
+        cpPid = yield* Effect.promise(() =>
           Promise.race([
-            fallbackStarted.promise,
+            cpNotify.started,
             running.then(
               () => Promise.reject(new Error("launcher exited before fallback cp started")),
               (cause: unknown) => Promise.reject(cause),
@@ -2598,10 +2633,127 @@ setTimeout(() => {
         yield* Effect.promise(() => launcher.stop("SIGTERM"));
         yield* Effect.promise(() => running);
 
+        assert.throws(() => process.kill(cpPid, 0));
         assert.isFalse(yield* fs.exists(fallbackTimedOutPath));
         assert.deepEqual(spawned, []);
         assert.deepEqual(yield* Effect.promise(() => readServiceState(statePath)), pending);
         const backupDir = path.join(root, "runtime", "db-backup", "update-1");
+        assert.isFalse(yield* fs.exists(backupDir));
+        assert.isFalse(yield* fs.exists(`${backupDir}.staging`));
+      }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "aborts an in-flight online backup cp subprocess when stopped during update handoff",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({
+          prefix: "oni-service-online-backup-stop-",
+        });
+        const statePath = path.join(root, "runtime", "service-state.json");
+        const dbPath = path.join(root, "userdata", "state.sqlite");
+        const onlineTimedOutPath = path.join(root, "online-timed-out");
+        yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
+
+        const db = new NodeSqlite.DatabaseSync(dbPath);
+        db.exec("PRAGMA journal_mode = WAL; CREATE TABLE items (id INTEGER PRIMARY KEY);");
+        db.close();
+
+        const cpNotify = yield* startCpNotifyServer();
+        const bin = path.join(root, "bin");
+        yield* fs.makeDirectory(bin, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(bin, "cp"),
+          `#!${process.execPath}
+const { writeFileSync } = require("node:fs");
+const http = require("node:http");
+http.get("http://127.0.0.1:${cpNotify.port}/?pid=" + process.pid, (res) => res.resume()).on("error", () => {});
+setTimeout(() => {
+  writeFileSync(${JSON.stringify(onlineTimedOutPath)}, "1");
+  process.exit(0);
+}, 5000);
+`,
+        );
+        yield* fs.chmod(path.join(bin, "cp"), 0o755);
+        vi.stubEnv("PATH", `${bin}:${(yield* HostProcess.Environment).PATH ?? ""}`);
+
+        const encoded = JSON.stringify({ dbPath });
+        const childSource = `
+const paths = ${encoded};
+const context = JSON.parse(process.env.ONICODE_SERVICE_LAUNCHER_CONTEXT);
+if (context.update === undefined) {
+  process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: paths.dbPath });
+}
+setInterval(() => {}, 1000);
+`;
+        for (const version of ["1.0.0", "1.1.0"]) {
+          yield* writeFakeRuntime(
+            fs,
+            path,
+            path.join(root, "runtime", "versions", version),
+            childSource,
+          );
+        }
+        yield* Effect.promise(() =>
+          writeServiceState(statePath, {
+            protocol: SERVICE_LAUNCHER_PROTOCOL,
+            activeVersion: "1.0.0",
+          }),
+        );
+        const spawnedVersions: Array<string> = [];
+        const launcher = new Launcher(
+          root,
+          yield* Effect.promise(() => readServiceState(statePath)),
+          {
+            backupSpaceProbe: {
+              readFreeBytes: () => Promise.resolve(Number.MAX_SAFE_INTEGER),
+              canClone: () => Promise.resolve(false),
+            },
+            onChildSpawn: (child) => {
+              const raw = child.spawnargs.join(" ");
+              if (raw.includes("/versions/1.1.0/")) spawnedVersions.push("1.1.0");
+              else if (raw.includes("/versions/1.0.0/")) spawnedVersions.push("1.0.0");
+            },
+          },
+        );
+        let cpPid: number | undefined;
+        yield* Effect.addFinalizer(() =>
+          Effect.promise(() => launcher.stop("SIGTERM").catch(() => undefined)).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                vi.unstubAllEnvs();
+                if (cpPid !== undefined) {
+                  try {
+                    process.kill(cpPid, "SIGTERM");
+                  } catch {}
+                }
+              }),
+            ),
+          ),
+        );
+
+        const running = launcher.run();
+        cpPid = yield* Effect.promise(() =>
+          Promise.race([
+            cpNotify.started,
+            running.then(
+              () => Promise.reject(new Error("launcher exited before online backup cp started")),
+              (cause: unknown) => Promise.reject(cause),
+            ),
+          ]),
+        );
+        yield* Effect.promise(() => launcher.stop("SIGTERM"));
+        yield* Effect.promise(() => running);
+
+        assert.throws(() => process.kill(cpPid, 0));
+        assert.isFalse(yield* fs.exists(onlineTimedOutPath));
+        assert.deepEqual(spawnedVersions, ["1.0.0"]);
+        const state = yield* Effect.promise(() => readServiceState(statePath));
+        assert.equal(state.activeVersion, "1.0.0");
+        assert.equal(state.update?.status, "pending");
+        const backupDir = path.join(root, "runtime", "db-backup", state.update!.id);
         assert.isFalse(yield* fs.exists(backupDir));
         assert.isFalse(yield* fs.exists(`${backupDir}.staging`));
       }),

@@ -3613,6 +3613,185 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     );
 
     it.effect(
+      "clears completedPreSteerStep when a pre-delivery root permission question arrives under a watcher",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const profile = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "oni-antigravity-pre-delivery-perm-",
+          });
+          const transcriptDir = path.join(
+            profile,
+            "antigravity-acp",
+            "brain",
+            "mock-session-1",
+            ".system_generated",
+            "logs",
+          );
+          const transcriptPath = path.join(transcriptDir, "transcript.jsonl");
+          yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
+          yield* fileSystem.writeFileString(
+            transcriptPath,
+            [
+              JSON.stringify({ step_index: 0, type: "USER_INPUT" }),
+              JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE" }),
+              JSON.stringify({ step_index: 2, type: "RUN_COMMAND" }),
+            ].join("\n") + "\n",
+          );
+          const appendTranscript = (stepIndex: number, type: string) =>
+            fileSystem.writeFileString(
+              transcriptPath,
+              `${JSON.stringify({ step_index: stepIndex, type })}\n`,
+              { flag: "a" },
+            );
+
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.27", holdsFirstPrompt: true },
+            {
+              profileDirectory: profile,
+              runtimeMode: "approval-required",
+              initialToolCalls: [],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+            },
+          );
+          const { session, providerThread, usage, send, startTurn, until, requestPermission } =
+            opened;
+          const steerId = MessageId.make("message-antigravity-pre-delivery-perm-steer");
+
+          yield* startTurn(1, false);
+          yield* appendTranscript(3, "USER_INPUT");
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Let me ask before deploying." },
+          });
+          const narrated = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.text.includes("Let me ask before deploying."),
+          );
+          const providerTurnId = narrated.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+
+          yield* session.steerTurn({
+            threadId: opened.threadId,
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread,
+            providerTurnId,
+            message: makeSteerMessage(steerId, "Also check staging"),
+          });
+          yield* until(
+            (event) =>
+              event.type === "steer.updated" &&
+              event.messageId === steerId &&
+              event.status === "pending",
+          );
+          // usage_update records completedPreSteerStep while watcher still sees deliveredCount = 0.
+          yield* send(usage);
+
+          // Pre-delivery root permission request arrives before the steer is logged on disk.
+          const permission = yield* requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: {
+                toolCallId: "call_pre_delivery_perm",
+                kind: "execute",
+                title: "deploy prod",
+                status: "pending",
+              },
+              options: [
+                { optionId: "allow", name: "Allow", kind: "allow_once" },
+                { optionId: "deny", name: "Deny", kind: "reject_once" },
+              ],
+            },
+            { requestId: "perm-pre-delivery-1", method: "session/request_permission" },
+          ).pipe(Effect.forkScoped({ startImmediately: true }));
+          const onPerm = yield* until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "approval_request" &&
+              event.turnItem.status === "waiting",
+          );
+          assert.deepEqual(
+            steerEvents(onPerm).filter(([id]) => id === steerId),
+            [],
+          );
+          const approvalEvent = onPerm.at(-1);
+          assert.isTrue(
+            approvalEvent?.type === "turn_item.updated" &&
+              approvalEvent.turnItem.type === "approval_request",
+          );
+          if (
+            approvalEvent?.type === "turn_item.updated" &&
+            approvalEvent.turnItem.type === "approval_request"
+          ) {
+            const respondFiber = yield* session
+              .respondToRuntimeRequest({
+                requestId: approvalEvent.turnItem.requestId,
+                decision: "accept",
+              })
+              .pipe(Effect.forkScoped({ startImmediately: true }));
+            assert.deepEqual(yield* Fiber.join(permission), {
+              outcome: { outcome: "selected", optionId: "allow" },
+            });
+            yield* opened.acknowledgeOutgoingResponse("perm-pre-delivery-1");
+            yield* Fiber.join(respondFiber);
+          }
+
+          // Now the steer lands on disk; the earlier pre-permission narration must NOT be
+          // promoted to final_answer when releasing the steer, and onSteerReleased must NOT
+          // promote later interim narration before a follow-up tool call.
+          yield* appendTranscript(4, "USER_INPUT");
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Checking staging now..." },
+          });
+          const delivered = yield* until(
+            (event) =>
+              event.type === "steer.updated" &&
+              event.messageId === steerId &&
+              event.status === "completed",
+          );
+          assert.deepEqual(steerEvents(delivered), [[steerId, "completed", true]]);
+          assert.deepEqual(finalAssistantTexts([...onPerm, ...delivered]), []);
+
+          yield* send(usage);
+          yield* send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_check_staging",
+            kind: "read",
+            title: "read_file",
+            status: "in_progress",
+            rawInput: { Path: "/repo/staging.ts" },
+          });
+          yield* send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_check_staging",
+            kind: "read",
+            title: "read_file",
+            status: "completed",
+            rawOutput: { content: "ok" },
+          });
+          yield* send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Checked staging too." },
+          });
+          yield* send(usage);
+          yield* opened.releaseSteer;
+          const rest = yield* until((event) => event.type === "turn.terminal");
+
+          assert.deepEqual(steerEvents(rest), []);
+          assert.deepEqual(finalAssistantTexts([...onPerm, ...delivered, ...rest]), []);
+          assert.include(completedAssistantTexts(rest), "Checked staging too.");
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
       "releases a tool-only mid-turn steer after tool completion when no native profile is set",
       () =>
         Effect.gen(function* () {

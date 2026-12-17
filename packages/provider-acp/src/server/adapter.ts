@@ -6284,7 +6284,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const deliveredCount = yield* syncSteerDelivery(context, {
               incomingPostSteerUpdate: true,
             });
-            if (deliveredCount !== undefined) return;
+            if (deliveredCount !== undefined) {
+              // Watcher is authoritative: if a new root permission request arrived before delivery,
+              // prior text was pre-interaction narration rather than a completed pre-steer answer.
+              if (!isKnownToolCall && context.pendingPromptSteers.length > 0) {
+                context.completedPreSteerStep = null;
+                context.preSteerToolBoundaryPassed = false;
+              }
+              return;
+            }
             if (action === "release_deferred") {
               yield* releaseDeferredPromptSteers(context);
             }
@@ -6293,12 +6301,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         const applySteerBoundaryUserInputRequest = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
+          sessionId?: string,
         ) {
           const boundary = context.steerBoundary;
           if (
             boundary?.onUserInputRequest === undefined ||
             context.finalized ||
-            isSteerDeliveryPaused(context)
+            isSteerDeliveryPaused(context) ||
+            (sessionId !== undefined && sessionId !== context.nativeThreadId)
           )
             return;
           const action = boundary.onUserInputRequest({
@@ -6310,7 +6320,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const deliveredCount = yield* syncSteerDelivery(context, {
             incomingPostSteerUpdate: true,
           });
-          if (deliveredCount !== undefined) return;
+          if (deliveredCount !== undefined) {
+            if (context.pendingPromptSteers.length > 0) {
+              context.completedPreSteerStep = null;
+              context.preSteerToolBoundaryPassed = false;
+            }
+            return;
+          }
           if (action === "release_deferred") {
             yield* releaseDeferredPromptSteers(context);
           }
@@ -12797,17 +12813,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 handlerGeneration,
                 (context) =>
                   Effect.gen(function* () {
-                    yield* applySteerBoundaryUserInputRequest(context);
+                    const elicitationSessionId =
+                      "sessionId" in params && typeof params.sessionId === "string"
+                        ? params.sessionId
+                        : undefined;
+                    yield* applySteerBoundaryUserInputRequest(context, elicitationSessionId);
                     const ordinal = yield* Ref.getAndUpdate(
                       nextElicitationOrdinal,
                       (current) => current + 1,
                     );
                     // An ACP session survives a restart, but this counter starts over.
                     const nativeRequestId = `${context.nativeTurnId}:elicitation:${ordinal}`;
-                    const elicitationSessionId =
-                      "sessionId" in params && typeof params.sessionId === "string"
-                        ? params.sessionId
-                        : undefined;
                     return {
                       nativeItemId: nativeRequestId,
                       nativeRequestId,
