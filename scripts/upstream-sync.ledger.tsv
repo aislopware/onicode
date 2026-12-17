@@ -10654,3 +10654,4 @@ d165bbde3a	take	renumbered migration 150 -> 181_ActiveThreadGroupIndex
 0fddabf17d	skip	removed mobile-nitro; classic RN has no middleEllipsis/NewChatProjectScreen
 28b22a3034	take	use Onicode graphemeFloor(title, 69) from String.ts
 8043a04baf	skip	kept Onicode AssistantCitationSheet.tsx wordCutStart/wordCutEnd from String.ts (already preserves edge-space text & grapheme boundaries); dropped removed mobile-nitro
+89e7ac4017	take	fix(shared): switch legacy visualstudio.com remotes between ssh and https correctly (#57994)
