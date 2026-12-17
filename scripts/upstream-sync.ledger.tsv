@@ -10602,3 +10602,4 @@ b7e235f836	take	fix(shared): Read Aloud splits long replies after quoted sentenc
 3bea7a007b	take	preserve panel-tab-label class alongside aria-pressed
 e4cea4f8ee	take	adapt cgroupRoot into ownCgroup and withinCgroupMemory
 aca951cf6c	take	fix(shared): preview Xcode plist, storyboard and xib attachments as text (#57912)
+2fa0351c42	take	perf(web): read single-child document text without intermediate arrays (#57890)

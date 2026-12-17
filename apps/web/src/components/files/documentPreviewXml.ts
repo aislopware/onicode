@@ -160,7 +160,9 @@ export function text(node: XmlNode): string {
     const reading = node.children.map(text).join("");
     return reading.trim() ? `(${reading})` : "";
   }
-  return node.name === "#text" ? node.text : node.children.map(text).join("");
+  if (node.name === "#text") return node.text;
+  if (node.children.length === 1) return text(node.children[0]!);
+  return node.children.map(text).join("");
 }
 function isWrappedRubyReading(value: string): boolean {
   const trimmed = value.trim();
