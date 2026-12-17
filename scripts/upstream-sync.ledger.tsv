@@ -10751,3 +10751,4 @@ ae36ca15a7	take	fix(server): pre-update database backup waits out another proces
 0720c0c742	take	fix(web): Settings says checking, not Not found, while a provider's first check runs (#58182)
 10aa6227b4	take	fix(server): Kiro, fx and Pi read as checking while their first status check runs (#58184)
 ff56ad18d3	take	preserved Onicode canDetachOpenPromptCommands alongside pendingPromptSteersSent
+7fcabfc1de	skip	mobile-nitro only; classic RN apps/mobile uses Set and has no parseAppLink
