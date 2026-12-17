@@ -10687,3 +10687,4 @@ beb3956472	take	perf(web): skip diff panel renders when only provider check time
 fb4130c62a	take	fix(client-runtime): snooze options a week or more away show their date (#58011)
 9858e72120	take	perf(shared): find the latest sentence boundary without collecting earlier matches (#58055)
 29d8a20328	take	perf(server): return text-only checkpoint patches without rebuilding them (#58059)
+ed71ec5f28	take	fix(client-runtime): highlight embedded scripts in CRLF shell commands (#58054)
