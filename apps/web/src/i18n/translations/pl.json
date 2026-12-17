@@ -16077,6 +16077,11 @@
   ],
   "91c0fe1419e4a850": "za niecałą minutę",
   "91c4257d984d6e75": "Wymagana weryfikacja dwuetapowa. Wprowadź kod 2FA poniżej.",
+  "7d55eab9d82d9da3": [
+    "To konto obsługuje wyłącznie interaktywne 2FA (",
+    ["methods"],
+    "), którego nie można wpisać jako kodu weryfikacyjnego. Użyj synchronizacji kluczem API lub włącz aplikację uwierzytelniającą, e-mail albo YubiKey OTP."
+  ],
   "91c6c1ad2a9d6a9c": "Nie udało się pobrać tego motywu Open VSX.",
   "91c91cc1064bd723": ["Przekieruj localhost:", ["port"], " na ten komputer"],
   "91cc78b8513ee55c": [["domains"], " i ", ["last"]],

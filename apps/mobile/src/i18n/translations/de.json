@@ -13644,6 +13644,11 @@
   ],
   "f77b828936d7c666": "Dieses Smartphone ist jetzt mit dem Broker gekoppelt.",
   "91c4257d984d6e75": "Zwei-Faktor-Verifizierung erforderlich. Gib unten deinen 2FA-Code ein.",
+  "3709f3f43166091a": [
+    "Dieses Konto bietet nur interaktive 2FA (",
+    ["methods"],
+    "), die nicht als Bestätigungscode eingegeben werden kann. Aktiviere eine Authentifizierungs-App-, E-Mail- oder YubiKey-OTP-Methode in Bitwarden."
+  ],
   "1d698e1fac1a8515": [
     ["count"],
     " Elemente synchronisiert und Katalog beim Broker veröffentlicht."

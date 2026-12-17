@@ -16,6 +16,7 @@ use oni_proto::types::{FieldKind, SecretTier};
 use rand::{TryRng as _, rngs::SysRng};
 use rustls::pki_types::{CertificateDer, pem::PemObject};
 use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq;
 use url::Url;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -339,13 +340,17 @@ struct MasterPasswordUnlockPayload {
     salt: Option<String>,
     #[serde(alias = "Kdf", default)]
     kdf: Option<PreloginKdfSettings>,
-    #[serde(
-        alias = "MasterKeyEncryptedUserKey",
-        alias = "masterKeyWrappedUserKey",
-        alias = "MasterKeyWrappedUserKey",
-        default
-    )]
+    #[serde(alias = "MasterKeyEncryptedUserKey", default)]
     master_key_encrypted_user_key: Option<String>,
+    #[serde(alias = "MasterKeyWrappedUserKey", default)]
+    master_key_wrapped_user_key: Option<String>,
+}
+
+impl MasterPasswordUnlockPayload {
+    fn encrypted_user_key(&self) -> Option<&str> {
+        non_empty_trimmed(self.master_key_encrypted_user_key.as_deref())
+            .or_else(|| non_empty_trimmed(self.master_key_wrapped_user_key.as_deref()))
+    }
 }
 
 #[derive(Deserialize)]
@@ -394,11 +399,11 @@ struct TokenResponse {
     key: Option<String>,
     #[serde(alias = "Kdf")]
     kdf: Option<u8>,
-    #[serde(alias = "KdfIterations")]
+    #[serde(alias = "KdfIterations", alias = "kdfIterations")]
     kdf_iterations: Option<u32>,
-    #[serde(alias = "KdfMemory")]
+    #[serde(alias = "KdfMemory", alias = "kdfMemory")]
     kdf_memory: Option<u32>,
-    #[serde(alias = "KdfParallelism")]
+    #[serde(alias = "KdfParallelism", alias = "kdfParallelism")]
     kdf_parallelism: Option<u32>,
     #[serde(
         alias = "UserDecryptionOptions",
@@ -623,16 +628,36 @@ fn fetch_prelogin(
     }
     let parsed: PreloginResponse = serde_json::from_str(&text)
         .map_err(|e| VaultError::Network(format!("prelogin json: {e}")))?;
-    let (kdf_type, kdf_iterations, kdf_memory, kdf_parallelism) = parsed
-        .kdf_settings
-        .as_ref()
-        .and_then(PreloginKdfSettings::as_complete_parts)
-        .unwrap_or((
-            parsed.kdf,
-            parsed.kdf_iterations,
-            parsed.kdf_memory,
-            parsed.kdf_parallelism,
-        ));
+    let (kdf_type, kdf_iterations, kdf_memory, kdf_parallelism) =
+        if let Some(ref settings) = parsed.kdf_settings {
+            if let Some(parts) = settings.as_complete_parts() {
+                parts
+            } else if settings.kdf_type == Some(1) {
+                let merged_iter = settings.iterations.unwrap_or(parsed.kdf_iterations);
+                let merged_mem = settings.memory.or(parsed.kdf_memory);
+                let merged_par = settings.parallelism.or(parsed.kdf_parallelism);
+                if merged_mem.is_none() || merged_par.is_none() {
+                    return Err(VaultError::Network(
+                        "Bitwarden prelogin returned incomplete Argon2id KDF metadata".into(),
+                    ));
+                }
+                (1, merged_iter, merged_mem, merged_par)
+            } else {
+                (
+                    parsed.kdf,
+                    parsed.kdf_iterations,
+                    parsed.kdf_memory,
+                    parsed.kdf_parallelism,
+                )
+            }
+        } else {
+            (
+                parsed.kdf,
+                parsed.kdf_iterations,
+                parsed.kdf_memory,
+                parsed.kdf_parallelism,
+            )
+        };
     let salt = parsed.salt.filter(|s| !s.is_empty());
     Ok(PreloginParams {
         kdf_type,
@@ -662,21 +687,24 @@ fn extract_jwt_email(access_token: &str) -> Option<String> {
         .map(str::to_lowercase)
 }
 
-fn check_kdf_downgrade(
-    existing: Option<&MaintVaultKeyring>,
-    account_email: &str,
-    kdf_type: u8,
-    kdf_iter: u32,
+fn check_existing_server_match(
+    existing: &MaintVaultKeyring,
+    endpoints: &BitwardenEndpoints,
+    allow_loopback_http: bool,
 ) -> VaultResult<()> {
-    let Some(existing) = existing else {
-        return Ok(());
-    };
-    if !existing.email.is_empty()
-        && !account_email.is_empty()
-        && !existing.email.eq_ignore_ascii_case(account_email)
+    let existing_ep = resolve_endpoints(&existing.server_url, allow_loopback_http)?;
+    if existing_ep.identity_base != endpoints.identity_base
+        || existing_ep.api_base != endpoints.api_base
     {
-        return Ok(());
+        return Err(VaultError::AccountMismatch(
+            "Bitwarden server URL does not match existing sealed maintenance keyring".into(),
+        ));
     }
+    Ok(())
+}
+
+fn check_kdf_downgrade(existing: &MaintVaultKeyring, kdf_parts: KdfParts) -> VaultResult<()> {
+    let (kdf_type, kdf_iter, kdf_mem, kdf_par) = kdf_parts;
     if existing.kdf_type == 1 && kdf_type == 0 {
         return Err(VaultError::KdfDowngrade(
             "Bitwarden server attempted KDF downgrade from Argon2id to PBKDF2".into(),
@@ -687,6 +715,22 @@ fn check_kdf_downgrade(
             "Bitwarden server attempted KDF iteration downgrade ({kdf_iter} < {})",
             existing.kdf_iterations
         )));
+    }
+    if existing.kdf_type == 1 && kdf_type == 1 {
+        if let (Some(prev_mem), Some(next_mem)) = (existing.kdf_memory_mib, kdf_mem)
+            && next_mem < prev_mem
+        {
+            return Err(VaultError::KdfDowngrade(format!(
+                "Bitwarden server attempted Argon2id memory downgrade ({next_mem} MiB < {prev_mem} MiB)"
+            )));
+        }
+        if let (Some(prev_par), Some(next_par)) = (existing.kdf_parallelism, kdf_par)
+            && next_par < prev_par
+        {
+            return Err(VaultError::KdfDowngrade(format!(
+                "Bitwarden server attempted Argon2id parallelism downgrade ({next_par} < {prev_par})"
+            )));
+        }
     }
     Ok(())
 }
@@ -825,6 +869,18 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
             master_password,
             two_factor,
         } => {
+            let normalized_email = email.trim().to_lowercase();
+            if let Some(existing) = req.existing_maint_keyring.as_ref() {
+                check_existing_server_match(existing, &endpoints, req.allow_loopback_http)?;
+                if !existing.email.is_empty()
+                    && !existing.email.eq_ignore_ascii_case(&normalized_email)
+                {
+                    return Err(VaultError::AccountMismatch(
+                        "Bitwarden login email does not match existing sealed maintenance keyring"
+                            .into(),
+                    ));
+                }
+            }
             let pre = fetch_prelogin(&agent, &endpoints, email)?;
             let pre_kdf_parts: KdfParts = (
                 pre.kdf_type,
@@ -832,13 +888,9 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
                 pre.kdf_memory,
                 pre.kdf_parallelism,
             );
-            let normalized_email = email.trim().to_lowercase();
-            check_kdf_downgrade(
-                req.existing_maint_keyring.as_ref(),
-                &normalized_email,
-                pre_kdf_parts.0,
-                pre_kdf_parts.1,
-            )?;
+            if let Some(existing) = req.existing_maint_keyring.as_ref() {
+                check_kdf_downgrade(existing, pre_kdf_parts)?;
+            }
             let kdf = kdf_from_parts(
                 pre_kdf_parts.0,
                 pre_kdf_parts.1,
@@ -898,6 +950,9 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
             client_secret,
             master_password,
         } => {
+            if let Some(existing) = req.existing_maint_keyring.as_ref() {
+                check_existing_server_match(existing, &endpoints, req.allow_loopback_http)?;
+            }
             let trimmed_id = client_id.trim();
             let trimmed_secret = client_secret.trim();
             let form = [
@@ -1029,7 +1084,13 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
             tok_key,
             tok_mpu,
         } => {
-            let resolved_email = profile_email.unwrap_or(caller_email);
+            if let Some(ref pe) = profile_email
+                && !pe.eq_ignore_ascii_case(&caller_email)
+            {
+                return Err(VaultError::ScopeViolation(
+                    "Bitwarden profile email does not match login email".into(),
+                ));
+            }
             let auth_kdf_parts = sync_mpu
                 .and_then(|m| m.kdf.as_ref())
                 .and_then(PreloginKdfSettings::as_complete_parts)
@@ -1046,12 +1107,9 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
             let (mk, final_warning) = if auth_kdf_parts != pre_kdf_parts
                 || !auth_salt.eq_ignore_ascii_case(&pre_kdf_salt)
             {
-                check_kdf_downgrade(
-                    req.existing_maint_keyring.as_ref(),
-                    &resolved_email,
-                    auth_kdf_parts.0,
-                    auth_kdf_parts.1,
-                )?;
+                if let Some(existing) = req.existing_maint_keyring.as_ref() {
+                    check_kdf_downgrade(existing, auth_kdf_parts)?;
+                }
                 let kdf = kdf_from_parts(
                     auth_kdf_parts.0,
                     auth_kdf_parts.1,
@@ -1065,19 +1123,16 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
             if let Some(w) = final_warning {
                 warnings.push(w);
             }
-            let protected_key = non_empty_trimmed(
-                sync_mpu.and_then(|m| m.master_key_encrypted_user_key.as_deref()),
-            )
-            .or_else(|| {
-                non_empty_trimmed(
+            let protected_key = sync_mpu
+                .and_then(MasterPasswordUnlockPayload::encrypted_user_key)
+                .or_else(|| {
                     tok_mpu
                         .as_ref()
-                        .and_then(|m| m.master_key_encrypted_user_key.as_deref()),
-                )
-            })
-            .or_else(|| non_empty_trimmed(sync.profile.key.as_deref()))
-            .or_else(|| non_empty_trimmed(tok_key.as_deref()))
-            .ok_or_else(|| VaultError::MalformedCipher("missing profile.key in sync".into()))?;
+                        .and_then(MasterPasswordUnlockPayload::encrypted_user_key)
+                })
+                .or_else(|| non_empty_trimmed(sync.profile.key.as_deref()))
+                .or_else(|| non_empty_trimmed(tok_key.as_deref()))
+                .ok_or_else(|| VaultError::MalformedCipher("missing profile.key in sync".into()))?;
             let stretched = stretch_master_key(&mk)?;
             let uk = unwrap_symmetric_key(protected_key, &stretched).map_err(|err| match err {
                 VaultError::MacMismatch => VaultError::AuthFailed(
@@ -1086,7 +1141,7 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
                 ),
                 other => other,
             })?;
-            (resolved_email, auth_kdf_parts, uk)
+            (caller_email, auth_kdf_parts, uk)
         }
         AuthSession::ApiKey {
             caller_email,
@@ -1102,8 +1157,14 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
                 .clone()
                 .or_else(|| jwt_email.clone())
                 .or_else(|| caller_email.clone())
-                .or_else(|| mpu_salt.map(str::to_lowercase))
                 .unwrap_or_default();
+
+            let existing_email_differs =
+                req.existing_maint_keyring.as_ref().is_some_and(|existing| {
+                    !existing.email.is_empty()
+                        && !resolved_email.is_empty()
+                        && !existing.email.eq_ignore_ascii_case(&resolved_email)
+                });
 
             let server_kdf_parts = sync_mpu
                 .and_then(|m| m.kdf.as_ref())
@@ -1116,33 +1177,51 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
                 })
                 .or(tok_kdf_parts);
 
-            let (resolved_kdf_parts, prelogin_salt) = if let Some(kp) = server_kdf_parts {
-                (kp, None)
-            } else {
-                let prelogin_email = if !resolved_email.is_empty() {
-                    resolved_email.as_str()
-                } else {
-                    return Err(VaultError::AuthFailed(
-                        "Bitwarden API key sync could not determine account email for KDF lookup"
-                            .into(),
-                    ));
-                };
-                let pre = fetch_prelogin(&agent, &endpoints, prelogin_email)?;
-                (
+            if let (Some(existing), Some(kp)) =
+                (req.existing_maint_keyring.as_ref(), server_kdf_parts)
+                && !existing_email_differs
+            {
+                check_kdf_downgrade(existing, kp)?;
+            }
+
+            let (resolved_kdf_parts, prelogin_salt) = match (server_kdf_parts, mpu_salt) {
+                (Some(kp), Some(_)) => (kp, None),
+                (Some(kp), None) => {
+                    let salt = if !resolved_email.is_empty() {
+                        fetch_prelogin(&agent, &endpoints, &resolved_email)
+                            .ok()
+                            .and_then(|p| p.salt)
+                    } else {
+                        None
+                    };
+                    (kp, salt)
+                }
+                (None, _) => {
+                    let prelogin_email = if !resolved_email.is_empty() {
+                        resolved_email.as_str()
+                    } else {
+                        return Err(VaultError::AuthFailed(
+                            "Bitwarden API key sync could not determine account email for KDF lookup"
+                                .into(),
+                        ));
+                    };
+                    let pre = fetch_prelogin(&agent, &endpoints, prelogin_email)?;
                     (
-                        pre.kdf_type,
-                        pre.kdf_iterations,
-                        pre.kdf_memory,
-                        pre.kdf_parallelism,
-                    ),
-                    pre.salt,
-                )
+                        (
+                            pre.kdf_type,
+                            pre.kdf_iterations,
+                            pre.kdf_memory,
+                            pre.kdf_parallelism,
+                        ),
+                        pre.salt,
+                    )
+                }
             };
 
             let kdf_salt = mpu_salt
+                .or_else(|| non_empty_trimmed(prelogin_salt.as_deref()))
                 .or(profile_email.as_deref())
                 .or(jwt_email.as_deref())
-                .or_else(|| non_empty_trimmed(prelogin_salt.as_deref()))
                 .or(caller_email.as_deref())
                 .ok_or_else(|| {
                     VaultError::AuthFailed(
@@ -1150,12 +1229,11 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
                     )
                 })?;
 
-            check_kdf_downgrade(
-                req.existing_maint_keyring.as_ref(),
-                &resolved_email,
-                resolved_kdf_parts.0,
-                resolved_kdf_parts.1,
-            )?;
+            if let Some(existing) = req.existing_maint_keyring.as_ref()
+                && !existing_email_differs
+            {
+                check_kdf_downgrade(existing, resolved_kdf_parts)?;
+            }
             let kdf = kdf_from_parts(
                 resolved_kdf_parts.0,
                 resolved_kdf_parts.1,
@@ -1163,22 +1241,16 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
                 resolved_kdf_parts.3,
             )?;
             let (mk, warn) = derive_master_key_with_policy(&master_password, kdf_salt, kdf)?;
-            if let Some(w) = warn {
-                warnings.push(w);
-            }
-            let protected_key = non_empty_trimmed(
-                sync_mpu.and_then(|m| m.master_key_encrypted_user_key.as_deref()),
-            )
-            .or_else(|| {
-                non_empty_trimmed(
+            let protected_key = sync_mpu
+                .and_then(MasterPasswordUnlockPayload::encrypted_user_key)
+                .or_else(|| {
                     tok_mpu
                         .as_ref()
-                        .and_then(|m| m.master_key_encrypted_user_key.as_deref()),
-                )
-            })
-            .or_else(|| non_empty_trimmed(sync.profile.key.as_deref()))
-            .or_else(|| non_empty_trimmed(tok_key.as_deref()))
-            .ok_or_else(|| VaultError::MalformedCipher("missing profile.key in sync".into()))?;
+                        .and_then(MasterPasswordUnlockPayload::encrypted_user_key)
+                })
+                .or_else(|| non_empty_trimmed(sync.profile.key.as_deref()))
+                .or_else(|| non_empty_trimmed(tok_key.as_deref()))
+                .ok_or_else(|| VaultError::MalformedCipher("missing profile.key in sync".into()))?;
             let stretched = stretch_master_key(&mk)?;
             let uk = unwrap_symmetric_key(protected_key, &stretched).map_err(|err| match err {
                 VaultError::MacMismatch => VaultError::AuthFailed(
@@ -1187,7 +1259,47 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
                 ),
                 other => other,
             })?;
-            (resolved_email, resolved_kdf_parts, uk)
+
+            let persisted_email = if let Some(existing) = req.existing_maint_keyring.as_ref() {
+                let same_user_key = existing.user_key_64.len() == 64
+                    && bool::from(
+                        uk.to_bytes()
+                            .as_slice()
+                            .ct_eq(existing.user_key_64.as_slice()),
+                    );
+                if existing_email_differs {
+                    if same_user_key {
+                        check_kdf_downgrade(existing, resolved_kdf_parts)?;
+                        warnings.push(
+                            "Bitwarden server reported a different profile email for the existing vault key; kept pinned account email."
+                                .into(),
+                        );
+                        existing.email.clone()
+                    } else {
+                        return Err(VaultError::AccountMismatch(format!(
+                            "Bitwarden API key resolved to a different vault account ({resolved_email}); confirm account switch to replace the existing vault"
+                        )));
+                    }
+                } else if resolved_email.is_empty() && !existing.email.is_empty() {
+                    if same_user_key {
+                        existing.email.clone()
+                    } else {
+                        return Err(VaultError::AccountMismatch(
+                            "Bitwarden API key sync did not return an account email and vault key differs from existing sealed keyring"
+                                .into(),
+                        ));
+                    }
+                } else {
+                    resolved_email
+                }
+            } else {
+                resolved_email
+            };
+
+            if let Some(w) = warn {
+                warnings.push(w);
+            }
+            (persisted_email, resolved_kdf_parts, uk)
         }
         AuthSession::RefreshToken { email, kdf_parts } => {
             if let Some(ref pe) = profile_email
@@ -2055,14 +2167,19 @@ mod tests {
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        // ApiKey sends: token, sync (2 requests — KDF comes from token without needing prelogin!)
+        // ApiKey (legacy token Kdf without MasterPasswordUnlock.salt) sends: token, sync, prelogin (3 requests)
         // RefreshToken sends: token, sync (2 requests)
         let server = thread::spawn(move || {
-            for _ in 0..4 {
+            for _ in 0..5 {
                 let (mut stream, _) = listener.accept().unwrap();
                 let (first_line, headers, req_body) = read_http_request(&mut stream);
                 assert_bitwarden_client_headers(&headers);
-                let (status, body) = if first_line.contains("/identity/connect/token") {
+                let (status, body) = if first_line.contains("/identity/accounts/prelogin") {
+                    (
+                        "200 OK",
+                        r#"{"kdf":0,"kdfIterations":100000,"salt":null}"#.to_string(),
+                    )
+                } else if first_line.contains("/identity/connect/token") {
                     if req_body.contains("grant_type=client_credentials") {
                         assert!(
                             req_body.split('&').any(|pair| pair == "deviceType=21"),
@@ -2636,6 +2753,595 @@ mod tests {
         assert_eq!(out.catalog_items.len(), 1);
         assert_eq!(out.catalog_items[0].name, "env: Canonical");
 
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn vaultwarden_dual_user_key_fields_parse_without_duplicate_field_error() {
+        let (real_email, password, base_sync_json, _user_key) = make_mock_sync_fixture();
+        let mut sync_val: serde_json::Value = serde_json::from_str(&base_sync_json).unwrap();
+        let protected_uk = sync_val["profile"]["key"].as_str().unwrap().to_string();
+        sync_val["profile"]["email"] = serde_json::json!(real_email);
+        // Vaultwarden 1.35+ emits BOTH `masterKeyEncryptedUserKey` and `masterKeyWrappedUserKey`
+        sync_val["userDecryption"] = serde_json::json!({
+            "masterPasswordUnlock": {
+                "salt": real_email,
+                "kdf": { "kdfType": 0, "iterations": 100000, "memory": null, "parallelism": null },
+                "masterKeyEncryptedUserKey": protected_uk,
+                "masterKeyWrappedUserKey": protected_uk
+            }
+        });
+        let sync_json = sync_val.to_string();
+        let token_json = serde_json::json!({
+            "access_token": "tok-vw",
+            "expires_in": 3600,
+            "UserDecryptionOptions": {
+                "HasMasterPassword": true,
+                "MasterPasswordUnlock": {
+                    "Salt": real_email,
+                    "Kdf": { "KdfType": 0, "Iterations": 100000 },
+                    "MasterKeyEncryptedUserKey": protected_uk,
+                    "MasterKeyWrappedUserKey": protected_uk
+                }
+            }
+        })
+        .to_string();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Run 1: ApiKey (token + sync = 2); Run 2: Password (prelogin + token + sync = 3) => 5
+        let server = thread::spawn(move || {
+            for _ in 0..5 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let (first_line, headers, _req_body) = read_http_request(&mut stream);
+                assert_bitwarden_client_headers(&headers);
+                let (status, body) = if first_line.contains("/identity/accounts/prelogin") {
+                    (
+                        "200 OK",
+                        r#"{"kdf":0,"kdfIterations":100000,"salt":null}"#.to_string(),
+                    )
+                } else if first_line.contains("/identity/connect/token") {
+                    ("200 OK", token_json.clone())
+                } else {
+                    ("200 OK", sync_json.clone())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let api_out = sync_bitwarden_vault(&BitwardenSyncRequest {
+            server_url: format!("http://127.0.0.1:{port}"),
+            device_identifier: "00000000-0000-4000-8000-000000000001".into(),
+            device_name: "Onicode Test".into(),
+            auth: BitwardenAuthMethod::ApiKey {
+                email: None,
+                client_id: "user.vw".into(),
+                client_secret: "secret".into(),
+                master_password: password.clone(),
+            },
+            existing_maint_keyring: None,
+            existing_scope_keyring: None,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+            extra_ca_pem: None,
+            allow_loopback_http: true,
+        })
+        .unwrap();
+        assert_eq!(api_out.account_email, real_email);
+
+        let pw_out = sync_bitwarden_vault(&BitwardenSyncRequest {
+            server_url: format!("http://127.0.0.1:{port}"),
+            device_identifier: "00000000-0000-4000-8000-000000000001".into(),
+            device_name: "Onicode Test".into(),
+            auth: BitwardenAuthMethod::Password {
+                email: real_email,
+                master_password: password,
+                two_factor: None,
+            },
+            existing_maint_keyring: Some(api_out.maint_keyring),
+            existing_scope_keyring: Some(api_out.scope_keyring),
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+            extra_ca_pem: None,
+            allow_loopback_http: true,
+        })
+        .unwrap();
+        assert_eq!(pw_out.catalog_items.len(), 1);
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn spoofed_profile_email_cannot_bypass_kdf_downgrade_or_poison_keyring() {
+        let (real_email, password, base_sync_json, user_key) = make_mock_sync_fixture();
+        let mut spoofed_sync: serde_json::Value = serde_json::from_str(&base_sync_json).unwrap();
+        let protected_uk = spoofed_sync["profile"]["key"].as_str().unwrap().to_string();
+        spoofed_sync["profile"]["email"] = serde_json::json!("x@evil.example");
+        spoofed_sync["userDecryption"] = serde_json::json!({
+            "masterPasswordUnlock": {
+                "salt": real_email,
+                "kdf": { "kdfType": 0, "iterations": 100000 },
+                "masterKeyEncryptedUserKey": protected_uk
+            }
+        });
+        let spoofed_sync_json = spoofed_sync.to_string();
+        let spoofed_token_json = serde_json::json!({
+            "access_token": "tok-spoof",
+            "expires_in": 3600,
+            "UserDecryptionOptions": {
+                "MasterPasswordUnlock": {
+                    "Salt": real_email,
+                    "Kdf": { "KdfType": 0, "Iterations": 100000 },
+                    "MasterKeyEncryptedUserKey": protected_uk
+                }
+            }
+        })
+        .to_string();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Run 1: Password with spoofed profile.email (prelogin + token + sync = 3) -> ScopeViolation
+        // Run 2: ApiKey with spoofed profile.email + downgraded KDF (token + sync = 2) -> KdfDowngrade
+        // Run 3: ApiKey with spoofed profile.email + same KDF (token + sync = 2) -> keeps pinned email + warns
+        let server = thread::spawn(move || {
+            for _ in 0..7 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let (first_line, _headers, _req_body) = read_http_request(&mut stream);
+                let (status, body) = if first_line.contains("/identity/accounts/prelogin") {
+                    (
+                        "200 OK",
+                        r#"{"kdf":0,"kdfIterations":100000,"salt":null}"#.to_string(),
+                    )
+                } else if first_line.contains("/identity/connect/token") {
+                    ("200 OK", spoofed_token_json.clone())
+                } else {
+                    ("200 OK", spoofed_sync_json.clone())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        // 1) Password mode MUST reject spoofed profile.email instead of persisting x@evil.example
+        let pw_err = sync_bitwarden_vault(&BitwardenSyncRequest {
+            server_url: format!("http://127.0.0.1:{port}"),
+            device_identifier: "00000000-0000-4000-8000-000000000001".into(),
+            device_name: "Onicode Test".into(),
+            auth: BitwardenAuthMethod::Password {
+                email: real_email.clone(),
+                master_password: password.clone(),
+                two_factor: None,
+            },
+            existing_maint_keyring: None,
+            existing_scope_keyring: None,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+            extra_ca_pem: None,
+            allow_loopback_http: true,
+        })
+        .err()
+        .unwrap();
+        assert!(
+            matches!(pw_err, VaultError::ScopeViolation(_)),
+            "expected ScopeViolation for spoofed profile.email in Password mode, got: {pw_err:?}"
+        );
+
+        // 2) ApiKey mode with same UserKey + spoofed profile.email MUST STILL reject KDF downgrade
+        let existing_strong = MaintVaultKeyring {
+            server_url: format!("http://127.0.0.1:{port}"),
+            email: real_email.clone(),
+            device_identifier: "00000000-0000-4000-8000-000000000001".into(),
+            kdf_type: 1,
+            kdf_iterations: 3,
+            kdf_memory_mib: Some(64),
+            kdf_parallelism: Some(4),
+            user_key_64: user_key.to_bytes().to_vec(),
+            org_keys: BTreeMap::new(),
+            org_key_pins: BTreeMap::new(),
+            pin_key_32: [0u8; 32],
+            access_token: None,
+            refresh_token: None,
+            access_token_expires_at: 0,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+        };
+        let api_downgrade = sync_bitwarden_vault(&BitwardenSyncRequest {
+            server_url: format!("http://127.0.0.1:{port}"),
+            device_identifier: "00000000-0000-4000-8000-000000000001".into(),
+            device_name: "Onicode Test".into(),
+            auth: BitwardenAuthMethod::ApiKey {
+                email: None,
+                client_id: "user.a".into(),
+                client_secret: "sec".into(),
+                master_password: password.clone(),
+            },
+            existing_maint_keyring: Some(existing_strong),
+            existing_scope_keyring: None,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+            extra_ca_pem: None,
+            allow_loopback_http: true,
+        })
+        .err()
+        .unwrap();
+        assert!(
+            matches!(api_downgrade, VaultError::KdfDowngrade(_)),
+            "expected KdfDowngrade even with spoofed profile.email, got: {api_downgrade:?}"
+        );
+
+        // 3) ApiKey mode with same UserKey + same KDF + spoofed profile.email preserves pinned email
+        let existing_same_kdf = MaintVaultKeyring {
+            server_url: format!("http://127.0.0.1:{port}"),
+            email: real_email.clone(),
+            device_identifier: "00000000-0000-4000-8000-000000000001".into(),
+            kdf_type: 0,
+            kdf_iterations: 100_000,
+            kdf_memory_mib: None,
+            kdf_parallelism: None,
+            user_key_64: user_key.to_bytes().to_vec(),
+            org_keys: BTreeMap::new(),
+            org_key_pins: BTreeMap::new(),
+            pin_key_32: [0u8; 32],
+            access_token: None,
+            refresh_token: None,
+            access_token_expires_at: 0,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+        };
+        let kept = sync_bitwarden_vault(&BitwardenSyncRequest {
+            server_url: format!("http://127.0.0.1:{port}"),
+            device_identifier: "00000000-0000-4000-8000-000000000001".into(),
+            device_name: "Onicode Test".into(),
+            auth: BitwardenAuthMethod::ApiKey {
+                email: None,
+                client_id: "user.a".into(),
+                client_secret: "sec".into(),
+                master_password: password,
+            },
+            existing_maint_keyring: Some(existing_same_kdf),
+            existing_scope_keyring: None,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+            extra_ca_pem: None,
+            allow_loopback_http: true,
+        })
+        .unwrap();
+        assert_eq!(kept.account_email, real_email);
+        assert_eq!(kept.maint_keyring.email, real_email);
+        assert!(
+            kept.warnings
+                .iter()
+                .any(|w| w.contains("different profile email")),
+            "expected warning when server spoofed profile email, got: {:?}",
+            kept.warnings
+        );
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn check_kdf_downgrade_blocks_argon2id_memory_and_parallelism_downgrades() {
+        let existing = MaintVaultKeyring {
+            server_url: "https://vault.bitwarden.com".into(),
+            email: "alice@example.com".into(),
+            device_identifier: "dev-1".into(),
+            kdf_type: 1,
+            kdf_iterations: 3,
+            kdf_memory_mib: Some(64),
+            kdf_parallelism: Some(4),
+            user_key_64: vec![0u8; 64],
+            org_keys: BTreeMap::new(),
+            org_key_pins: BTreeMap::new(),
+            pin_key_32: [0u8; 32],
+            access_token: None,
+            refresh_token: None,
+            access_token_expires_at: 0,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+        };
+        assert!(check_kdf_downgrade(&existing, (1, 3, Some(64), Some(4))).is_ok());
+        assert!(matches!(
+            check_kdf_downgrade(&existing, (1, 3, Some(32), Some(4))),
+            Err(VaultError::KdfDowngrade(_))
+        ));
+        assert!(matches!(
+            check_kdf_downgrade(&existing, (1, 3, Some(64), Some(2))),
+            Err(VaultError::KdfDowngrade(_))
+        ));
+        assert!(matches!(
+            check_kdf_downgrade(&existing, (0, 600_000, None, None)),
+            Err(VaultError::KdfDowngrade(_))
+        ));
+    }
+
+    #[test]
+    fn api_key_sync_prefers_prelogin_explicit_salt_over_profile_email_and_does_not_persist_salt_as_email()
+     {
+        let profile_email = "alias@example.com";
+        let prelogin_salt = "custom-salt-value";
+        let password = "correct-horse-battery-staple";
+        let kdf = KdfConfig::Pbkdf2Sha256 {
+            iterations: 100_000,
+        };
+        let mk = derive_master_key_unchecked(password, prelogin_salt, kdf).unwrap();
+        let stretched = stretch_master_key(&mk).unwrap();
+        let user_key = SymmetricKey64 {
+            enc_key: [0x22; 32],
+            mac_key: [0x44; 32],
+        };
+        let protected_uk =
+            encrypt_enc_string_type2(user_key.to_bytes().as_slice(), &stretched, &[0x33; 16])
+                .unwrap();
+
+        let sync_with_email = serde_json::json!({
+            "profile": { "email": profile_email, "key": protected_uk, "privateKey": null, "organizations": [] },
+            "folders": [], "collections": [], "ciphers": []
+        })
+        .to_string();
+
+        // Case 2: opaque mpu_salt with no profile/jwt/caller email -> account_email must stay empty
+        let sync_opaque_salt_only = serde_json::json!({
+            "profile": { "email": null, "key": protected_uk, "privateKey": null, "organizations": [] },
+            "userDecryption": {
+                "masterPasswordUnlock": {
+                    "salt": prelogin_salt,
+                    "kdf": { "kdfType": 0, "iterations": 100000 },
+                    "masterKeyEncryptedUserKey": protected_uk
+                }
+            },
+            "folders": [], "collections": [], "ciphers": []
+        })
+        .to_string();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Run 1: token (legacy Kdf, no MPU salt) -> sync -> prelogin (returns explicit salt) = 3
+        // Run 2: token -> sync (opaque MPU salt, no email anywhere) = 2
+        // Total = 5
+        let server = thread::spawn(move || {
+            for idx in 0..5 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let (first_line, _headers, _req_body) = read_http_request(&mut stream);
+                let (status, body) = if first_line.contains("/identity/accounts/prelogin") {
+                    (
+                        "200 OK",
+                        format!(r#"{{"kdf":0,"kdfIterations":100000,"salt":"{prelogin_salt}"}}"#),
+                    )
+                } else if first_line.contains("/identity/connect/token") {
+                    (
+                        "200 OK",
+                        r#"{"access_token":"tok-salt","expires_in":3600,"kdf":0,"kdfIterations":100000}"#
+                            .to_string(),
+                    )
+                } else if idx < 3 {
+                    ("200 OK", sync_with_email.clone())
+                } else {
+                    ("200 OK", sync_opaque_salt_only.clone())
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let out_prelogin = sync_bitwarden_vault(&BitwardenSyncRequest {
+            server_url: format!("http://127.0.0.1:{port}"),
+            device_identifier: "00000000-0000-4000-8000-000000000001".into(),
+            device_name: "Onicode Test".into(),
+            auth: BitwardenAuthMethod::ApiKey {
+                email: None,
+                client_id: "user.salt".into(),
+                client_secret: "sec".into(),
+                master_password: password.into(),
+            },
+            existing_maint_keyring: None,
+            existing_scope_keyring: None,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+            extra_ca_pem: None,
+            allow_loopback_http: true,
+        })
+        .unwrap();
+        assert_eq!(out_prelogin.account_email, profile_email);
+
+        let out_opaque = sync_bitwarden_vault(&BitwardenSyncRequest {
+            server_url: format!("http://127.0.0.1:{port}"),
+            device_identifier: "00000000-0000-4000-8000-000000000001".into(),
+            device_name: "Onicode Test".into(),
+            auth: BitwardenAuthMethod::ApiKey {
+                email: None,
+                client_id: "user.opaque".into(),
+                client_secret: "sec".into(),
+                master_password: password.into(),
+            },
+            existing_maint_keyring: None,
+            existing_scope_keyring: None,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+            extra_ca_pem: None,
+            allow_loopback_http: true,
+        })
+        .unwrap();
+        assert_eq!(
+            out_opaque.account_email, "",
+            "opaque KDF salt must never be persisted as account_email"
+        );
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn api_key_sync_rejects_different_account_or_server_when_existing_keyring_provided() {
+        let (bob_email, password, base_sync_json, bob_user_key) = make_mock_sync_fixture();
+        let mut sync_val: serde_json::Value = serde_json::from_str(&base_sync_json).unwrap();
+        let protected_uk = sync_val["profile"]["key"].as_str().unwrap().to_string();
+        sync_val["profile"]["email"] = serde_json::json!(bob_email);
+        sync_val["userDecryption"] = serde_json::json!({
+            "masterPasswordUnlock": {
+                "salt": bob_email,
+                "kdf": { "kdfType": 0, "iterations": 100000 },
+                "masterKeyEncryptedUserKey": protected_uk
+            }
+        });
+        let sync_json = sync_val.to_string();
+        let token_json = serde_json::json!({
+            "access_token": "tok-bob",
+            "expires_in": 3600,
+            "UserDecryptionOptions": {
+                "MasterPasswordUnlock": {
+                    "Salt": bob_email,
+                    "Kdf": { "KdfType": 0, "Iterations": 100000 },
+                    "MasterKeyEncryptedUserKey": protected_uk
+                }
+            }
+        })
+        .to_string();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Only the same-server different-account check hits the server (2 requests: token + sync).
+        // The server-mismatch check fails before any HTTP request.
+        let server = thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let (first_line, _headers, _req_body) = read_http_request(&mut stream);
+                let body = if first_line.contains("/identity/connect/token") {
+                    token_json.clone()
+                } else {
+                    sync_json.clone()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let mut alice_key = bob_user_key.to_bytes().to_vec();
+        alice_key[0] ^= 0xff;
+
+        // 1) Different server -> AccountMismatch before hitting network (never false KdfDowngrade)
+        let existing_other_server = MaintVaultKeyring {
+            server_url: "https://vault.bitwarden.com".into(),
+            email: bob_email.clone(),
+            device_identifier: "dev-1".into(),
+            kdf_type: 1,
+            kdf_iterations: 3,
+            kdf_memory_mib: Some(64),
+            kdf_parallelism: Some(4),
+            user_key_64: alice_key.clone(),
+            org_keys: BTreeMap::new(),
+            org_key_pins: BTreeMap::new(),
+            pin_key_32: [0u8; 32],
+            access_token: None,
+            refresh_token: None,
+            access_token_expires_at: 0,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+        };
+        let server_err = sync_bitwarden_vault(&BitwardenSyncRequest {
+            server_url: format!("http://127.0.0.1:{port}"),
+            device_identifier: "dev-1".into(),
+            device_name: "Onicode Test".into(),
+            auth: BitwardenAuthMethod::ApiKey {
+                email: None,
+                client_id: "user.bob".into(),
+                client_secret: "sec".into(),
+                master_password: password.clone(),
+            },
+            existing_maint_keyring: Some(existing_other_server),
+            existing_scope_keyring: None,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+            extra_ca_pem: None,
+            allow_loopback_http: true,
+        })
+        .err()
+        .unwrap();
+        assert!(
+            matches!(server_err, VaultError::AccountMismatch(_)),
+            "expected AccountMismatch on server change, got: {server_err:?}"
+        );
+
+        // 2) Same server, different account (email-less API key) -> AccountMismatch (even with stronger KDF on Alice)
+        let existing_alice = MaintVaultKeyring {
+            server_url: format!("http://127.0.0.1:{port}"),
+            email: "alice@example.com".into(),
+            device_identifier: "dev-1".into(),
+            kdf_type: 1,
+            kdf_iterations: 3,
+            kdf_memory_mib: Some(64),
+            kdf_parallelism: Some(4),
+            user_key_64: alice_key,
+            org_keys: BTreeMap::new(),
+            org_key_pins: BTreeMap::new(),
+            pin_key_32: [0u8; 32],
+            access_token: None,
+            refresh_token: None,
+            access_token_expires_at: 0,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+        };
+        let acct_err = sync_bitwarden_vault(&BitwardenSyncRequest {
+            server_url: format!("http://127.0.0.1:{port}"),
+            device_identifier: "dev-1".into(),
+            device_name: "Onicode Test".into(),
+            auth: BitwardenAuthMethod::ApiKey {
+                email: None,
+                client_id: "user.bob".into(),
+                client_secret: "sec".into(),
+                master_password: password,
+            },
+            existing_maint_keyring: Some(existing_alice),
+            existing_scope_keyring: None,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+            extra_ca_pem: None,
+            allow_loopback_http: true,
+        })
+        .err()
+        .unwrap();
+        assert!(
+            matches!(acct_err, VaultError::AccountMismatch(_)),
+            "expected AccountMismatch on email-less API key account switch, got: {acct_err:?}"
+        );
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn prelogin_rejects_partial_argon2id_kdf_settings() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = read_http_request(&mut stream);
+            let body = r#"{"kdfSettings":{"kdfType":1,"iterations":3}}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        });
+        let endpoints = resolve_endpoints(&format!("http://127.0.0.1:{port}"), true).unwrap();
+        let agent = build_http_agent_with_os_paths(None, &[]).unwrap();
+        let err = fetch_prelogin(&agent, &endpoints, "alice@example.com")
+            .err()
+            .unwrap();
+        assert!(
+            err.to_string().contains("incomplete Argon2id KDF metadata"),
+            "expected explicit incomplete Argon2id error, got: {err}"
+        );
         server.join().unwrap();
     }
 }

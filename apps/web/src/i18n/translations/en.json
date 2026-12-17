@@ -14835,6 +14835,11 @@
   ],
   "91c0fe1419e4a850": "in under a minute",
   "91c4257d984d6e75": "Two-factor verification required. Enter your 2FA code below.",
+  "7d55eab9d82d9da3": [
+    "This account only advertises interactive 2FA (",
+    ["methods"],
+    "), which cannot be entered as a verification code. Use API Key sync or enable an Authenticator App, Email, or YubiKey OTP method."
+  ],
   "91c6c1ad2a9d6a9c": "That Open VSX theme could not be downloaded.",
   "91c91cc1064bd723": ["Forward localhost:", ["port"], " to this machine"],
   "91cc78b8513ee55c": [["domains"], " and ", ["last"]],

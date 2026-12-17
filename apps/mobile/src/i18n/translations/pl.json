@@ -14923,6 +14923,11 @@
   ],
   "f77b828936d7c666": "Ten telefon jest teraz sparowany z brokerem.",
   "91c4257d984d6e75": "Wymagana weryfikacja dwuetapowa. Wprowadź kod 2FA poniżej.",
+  "3709f3f43166091a": [
+    "To konto obsługuje wyłącznie interaktywne 2FA (",
+    ["methods"],
+    "), którego nie można wpisać jako kodu weryfikacyjnego. Włącz aplikację uwierzytelniającą, e-mail lub YubiKey OTP w Bitwarden."
+  ],
   "1d698e1fac1a8515": [
     "Zsynchronizowano ",
     ["count"],

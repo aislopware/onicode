@@ -77,7 +77,7 @@ internal class OniVaultSyncCoordinator(
     val serverChanged =
       !state.serverUrl.isNullOrEmpty() &&
         canonicalBitwardenOrigin(state.serverUrl) != canonicalBitwardenOrigin(req.serverUrl)
-    val incomingEmail = extractAuthEmail(req.authJson)
+    val incomingEmail = if (isApiKeyAuth(req.authJson)) null else extractAuthEmail(req.authJson)
     val accountChanged =
       !state.vaultEmail.isNullOrEmpty() &&
         !incomingEmail.isNullOrEmpty() &&
@@ -90,8 +90,15 @@ internal class OniVaultSyncCoordinator(
         req = req,
         initialState = state,
         publishBroker = publishBroker,
-        mergedCollections = req.collectionPins ?: state.collectionPins,
-        mergedItems = req.itemPins ?: state.itemPins,
+        mergedCollections =
+          if (vaultSwitched) {
+            req.collectionPins ?: emptyMap()
+          } else {
+            req.collectionPins
+              ?: state.collectionPins
+          },
+        mergedItems =
+          if (vaultSwitched) req.itemPins ?: emptyMap() else req.itemPins ?: state.itemPins,
         vaultSwitched = vaultSwitched
       )
 
@@ -116,7 +123,7 @@ internal class OniVaultSyncCoordinator(
         onError = onError
       )
     } else {
-      executeSyncAfterGate(ctx, onSuccess)
+      executeSyncAfterGate(ctx, onSuccess, onError)
     }
   }
 
@@ -128,7 +135,7 @@ internal class OniVaultSyncCoordinator(
   ) {
     syncExecutor.execute {
       try {
-        executeSyncAfterGate(ctx, onSuccess)
+        executeSyncAfterGate(ctx, onSuccess, onError)
       } catch (e: LinkageError) {
         val (code, msg) = classifyVaultThrowable(e)
         onError(code, msg)
@@ -149,9 +156,41 @@ internal class OniVaultSyncCoordinator(
       )
   }
 
+  private fun requestAccountSwitchAndRetry(
+    ctx: SyncExecutionContext,
+    onSuccess: (Map<String, Any?>) -> Unit,
+    onError: (String, String) -> Unit
+  ) {
+    val switchedCtx =
+      ctx.copy(
+        vaultSwitched = true,
+        mergedCollections = ctx.req.collectionPins ?: emptyMap(),
+        mergedItems = ctx.req.itemPins ?: emptyMap()
+      )
+    signer.runWithBiometricPresence(
+      prompt =
+        BiometricPromptCopy(
+          title = "Authorize Bitwarden Sync",
+          subtitle = "Confirm Bitwarden vault change",
+          description = "Switch Bitwarden vault account"
+        ),
+      onApproved = { dispatchSyncAfterGate(switchedCtx, onSuccess, onError) },
+      onError = onError
+    )
+  }
+
+  private fun hasResolvedAccountMismatch(existingEmail: String?, serverEmail: String?): Boolean {
+    val existing = existingEmail?.trim()
+    val resolved = serverEmail?.trim()
+    return !existing.isNullOrEmpty() &&
+      !resolved.isNullOrEmpty() &&
+      !existing.equals(resolved, ignoreCase = true)
+  }
+
   private fun executeSyncAfterGate(
     ctx: SyncExecutionContext,
-    onSuccess: (Map<String, Any?>) -> Unit
+    onSuccess: (Map<String, Any?>) -> Unit,
+    onError: (String, String) -> Unit
   ) {
     val kMaint = signer.loadOrCreateMaintKey()
     val kScope = signer.loadOrCreateScopeKey()
@@ -159,22 +198,37 @@ internal class OniVaultSyncCoordinator(
       ctx.req.deviceName?.trim().takeUnless { it.isNullOrEmpty() } ?: "Onicode Mobile (Android)"
 
     val syncRes =
-      client.bitwardenSync(
-        BitwardenSyncParams(
-          serverUrl = ctx.req.serverUrl,
-          deviceIdentifier = ctx.initialState.deviceIdentifier,
-          deviceName = resolvedName,
-          authJson = ctx.req.authJson,
-          kMaintB64 = OniVaultCrypto.base64UrlEncode(kMaint),
-          kScopeB64 = OniVaultCrypto.base64UrlEncode(kScope),
-          existingSealedMaintB64 = if (ctx.vaultSwitched) null else store.loadSealedMaintB64(),
-          existingSealedScopeB64 = if (ctx.vaultSwitched) null else store.loadSealedScopeB64(),
-          collectionPins = ctx.mergedCollections,
-          itemPins = ctx.mergedItems,
-          extraCaPem = ctx.req.extraCaPem,
-          allowLoopbackHttp = ctx.req.allowLoopbackHttp
+      try {
+        client.bitwardenSync(
+          BitwardenSyncParams(
+            serverUrl = ctx.req.serverUrl,
+            deviceIdentifier = ctx.initialState.deviceIdentifier,
+            deviceName = resolvedName,
+            authJson = ctx.req.authJson,
+            kMaintB64 = OniVaultCrypto.base64UrlEncode(kMaint),
+            kScopeB64 = OniVaultCrypto.base64UrlEncode(kScope),
+            existingSealedMaintB64 = if (ctx.vaultSwitched) null else store.loadSealedMaintB64(),
+            existingSealedScopeB64 = if (ctx.vaultSwitched) null else store.loadSealedScopeB64(),
+            collectionPins = ctx.mergedCollections,
+            itemPins = ctx.mergedItems,
+            extraCaPem = ctx.req.extraCaPem,
+            allowLoopbackHttp = ctx.req.allowLoopbackHttp
+          )
         )
-      )
+      } catch (e: VaultCoreException) {
+        if (!ctx.vaultSwitched && e.code == "account_mismatch") {
+          requestAccountSwitchAndRetry(ctx, onSuccess, onError)
+          return
+        }
+        throw e
+      }
+
+    if (!ctx.vaultSwitched &&
+      hasResolvedAccountMismatch(ctx.initialState.vaultEmail, syncRes.accountEmail)
+    ) {
+      requestAccountSwitchAndRetry(ctx, onSuccess, onError)
+      return
+    }
 
     val syncedAt = nowUnixSecs()
     val warnings = syncRes.warnings.toMutableList()
@@ -221,7 +275,8 @@ internal class OniVaultSyncCoordinator(
   ) {
     val vaultEmail =
       syncRes.accountEmail?.trim()?.takeIf { it.isNotEmpty() } ?: extractAuthEmail(ctx.req.authJson)
-    val mutatesPins = ctx.req.collectionPins != null || ctx.req.itemPins != null
+    val mutatesPins =
+      ctx.vaultSwitched || ctx.req.collectionPins != null || ctx.req.itemPins != null
     store.commitSyncGeneration(syncRes.sealedMaintB64, syncRes.sealedScopeB64) { current ->
       detectSyncConflict(current, ctx.initialState)?.let { throw it }
       current.copy(
@@ -330,11 +385,14 @@ internal class OniVaultSyncCoordinator(
       "publishStatus" to publishStatus
     )
 
+  private fun isApiKeyAuth(authJson: JSONObject): Boolean =
+    authJson.has("ApiKey") && !authJson.isNull("ApiKey")
+
   private fun extractAuthEmail(authJson: JSONObject): String? {
     val keys = authJson.keys()
     while (keys.hasNext()) {
       val variant = authJson.optJSONObject(keys.next())
-      val email = variant?.optNullableString("email")
+      val email = variant?.optNullableString("email")?.trim()
       if (!email.isNullOrEmpty()) return email
     }
     return null

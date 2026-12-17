@@ -112,6 +112,16 @@ impl From<VaultError> for FfiErr {
                 code: Some("scope_violation".into()),
                 two_factor_providers: None,
             },
+            VaultError::AccountMismatch(m) => Self {
+                message: m,
+                code: Some("account_mismatch".into()),
+                two_factor_providers: None,
+            },
+            VaultError::KdfDowngrade(m) => Self {
+                message: m,
+                code: Some("kdf_downgrade".into()),
+                two_factor_providers: None,
+            },
             other => Self {
                 message: other.to_string(),
                 code: None,

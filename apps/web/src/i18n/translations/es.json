@@ -15029,6 +15029,11 @@
   ],
   "91c0fe1419e4a850": "en menos de un minuto",
   "91c4257d984d6e75": "Se requiere verificación en dos pasos. Introduce tu código 2FA abajo.",
+  "7d55eab9d82d9da3": [
+    "Esta cuenta solo anuncia 2FA interactiva (",
+    ["methods"],
+    "), que no se puede introducir como código de verificación. Usa la sincronización con clave de API o activa una aplicación de autenticación, correo electrónico o YubiKey OTP."
+  ],
   "91c6c1ad2a9d6a9c": "No se pudo descargar ese tema de Open VSX.",
   "91c91cc1064bd723": ["Reenviar localhost:", ["port"], " a este equipo"],
   "91cc78b8513ee55c": [["domains"], " y ", ["last"]],

@@ -33,7 +33,15 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
 
-const CODE_ENTRY_TWO_FACTOR_PRIORITY = [0, 1, 3, 2] as const;
+const CODE_ENTRY_TWO_FACTOR_PRIORITY = [0, 1, 3] as const;
+
+function filterCodeEntryTwoFactorProviders(
+  providers: ReadonlyArray<number>,
+): ReadonlyArray<number> {
+  return providers.filter((provider) =>
+    (CODE_ENTRY_TWO_FACTOR_PRIORITY as ReadonlyArray<number>).includes(provider),
+  );
+}
 
 function pickDefaultTwoFactorProvider(providers: ReadonlyArray<number>): number {
   for (const preferred of CODE_ENTRY_TWO_FACTOR_PRIORITY) {
@@ -349,9 +357,19 @@ function ZeroExposureBrokerMobileSectionInner({
     }).catch((err: unknown) => {
       const parsed = parseVaultNativeError(err);
       if (parsed.twoFactorProviders && parsed.twoFactorProviders.length > 0) {
-        setTwoFactorProviders(parsed.twoFactorProviders);
-        setTwoFactorProvider(pickDefaultTwoFactorProvider(parsed.twoFactorProviders));
-        setErrorMessage(gt`Two-factor verification required. Enter your 2FA code below.`);
+        const codeProviders = filterCodeEntryTwoFactorProviders(parsed.twoFactorProviders);
+        if (codeProviders.length > 0) {
+          setTwoFactorProviders(codeProviders);
+          setTwoFactorProvider(pickDefaultTwoFactorProvider(codeProviders));
+          setErrorMessage(gt`Two-factor verification required. Enter your 2FA code below.`);
+        } else {
+          const methods = parsed.twoFactorProviders.map((p) => twoFactorLabel(p, gt)).join(", ");
+          setTwoFactorProviders([]);
+          setTwoFactorToken("");
+          setErrorMessage(
+            gt`This account only advertises interactive 2FA (${{ methods }}), which cannot be entered as a verification code. Enable an Authenticator App, Email, or YubiKey OTP method in Bitwarden.`,
+          );
+        }
       } else {
         setErrorMessage(parsed.message);
       }

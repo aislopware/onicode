@@ -13646,6 +13646,11 @@
   ],
   "f77b828936d7c666": "Este telefone agora está pareado com o broker.",
   "91c4257d984d6e75": "Verificação em duas etapas necessária. Digite seu código 2FA abaixo.",
+  "3709f3f43166091a": [
+    "Esta conta anuncia apenas 2FA interativa (",
+    ["methods"],
+    "), que não pode ser inserida como código de verificação. Ative um aplicativo autenticador, e-mail ou YubiKey OTP no Bitwarden."
+  ],
   "1d698e1fac1a8515": [["count"], " itens sincronizados e catálogo publicado no broker."],
   "063b42e43844f257": [
     ["count"],

@@ -13457,6 +13457,11 @@
   ],
   "f77b828936d7c666": "This phone is now paired with the broker.",
   "91c4257d984d6e75": "Two-factor verification required. Enter your 2FA code below.",
+  "3709f3f43166091a": [
+    "This account only advertises interactive 2FA (",
+    ["methods"],
+    "), which cannot be entered as a verification code. Enable an Authenticator App, Email, or YubiKey OTP method in Bitwarden."
+  ],
   "1d698e1fac1a8515": ["Synced ", ["count"], " items and published catalog to broker."],
   "063b42e43844f257": ["Synced ", ["count"], " items locally (catalog publish skipped)."],
   "53a1ae6b00624566": ["Synced ", ["count"], " Bitwarden items locally."],

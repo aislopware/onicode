@@ -154,6 +154,7 @@ class OniBiometricVaultEngineTest {
     var itemChangedSincePin: Boolean = false
     var useUnboundDescriptor: Boolean = false
     var expiresAtOverride: Long? = null
+    var bitwardenSyncHandler: ((JSONObject) -> String)? = null
 
     private fun mockScopeItems(): JSONObject {
       val field = JSONObject().put("name", "password").put("secret", true).put("kind", 0)
@@ -240,12 +241,13 @@ class OniBiometricVaultEngineTest {
           "assemble_admin_action", "assemble_overnight_pass", "assemble_catalog_publish" ->
             JSONObject().put("signed_cbor_b64", "signed-envelope-cbor")
           "bitwarden_sync" ->
-            JSONObject()
-              .put("sealed_maint_b64", "sealed-maint-gen")
-              .put("sealed_scope_b64", "sealed-scope-gen")
-              .put("catalog_items", JSONArray())
-              .put("organizations", JSONArray())
-              .put("warnings", JSONArray())
+            bitwardenSyncHandler?.let { return it(req) }
+              ?: JSONObject()
+                .put("sealed_maint_b64", "sealed-maint-gen")
+                .put("sealed_scope_b64", "sealed-scope-gen")
+                .put("catalog_items", JSONArray())
+                .put("organizations", JSONArray())
+                .put("warnings", JSONArray())
           else -> return JSONObject().put("ok", false).put("error", "unknown op $op").toString()
         }
       return JSONObject().put("ok", true).put("data", data).toString()
@@ -638,5 +640,153 @@ class OniBiometricVaultEngineTest {
             .put("frozen", false)
         )
     OniVaultPinValidator.validateItemPins(mapOf("x" to validPin))
+  }
+
+  @Test
+  fun engineGatesEmailLessApiKeyAccountSwitchAndClearsOldPins() {
+    val (engine, signer, meta) = createUnboundChangedHarness("engine-apikey-switch")
+    val (_, transport) = meta
+    engine.store.commitSyncGeneration("maint-alice", "scope-alice") {
+      it.copy(
+        serverUrl = "https://vault.example.com",
+        vaultEmail = "alice@example.com",
+        collectionPins = mapOf("col-alice" to "TierA")
+      )
+    }
+
+    val seenRequests = mutableListOf<JSONObject>()
+    transport.bitwardenSyncHandler = { req ->
+      seenRequests.add(req)
+      val existingMaint = req.optNullableString("existing_sealed_maint_b64")
+      if (existingMaint != null) {
+        JSONObject()
+          .put("ok", false)
+          .put("code", "account_mismatch")
+          .put("error", "Bitwarden API key resolved to a different vault account (bob@example.com)")
+          .toString()
+      } else {
+        JSONObject()
+          .put("ok", true)
+          .put(
+            "data",
+            JSONObject()
+              .put("sealed_maint_b64", "maint-bob")
+              .put("sealed_scope_b64", "scope-bob")
+              .put("account_email", "bob@example.com")
+              .put("catalog_items", JSONArray())
+              .put("organizations", JSONArray())
+              .put("warnings", JSONArray())
+          )
+          .toString()
+      }
+    }
+
+    val apiKeyAuth =
+      JSONObject()
+        .put(
+          "ApiKey",
+          JSONObject()
+            .put("client_id", "user.bob")
+            .put("client_secret", "sec")
+            .put("master_password", "pw")
+        )
+
+    // 1) Cancelling biometric confirmation preserves Alice's state & pins
+    signer.cancelBiometric = true
+    signer.lastDescription = null
+    var cancelCode: String? = null
+    engine.syncVault(
+      AndroidSyncVaultRequest(
+        serverUrl = "https://vault.example.com",
+        authJson = apiKeyAuth,
+        deviceName = null,
+        collectionPins = null,
+        itemPins = null,
+        extraCaPem = null,
+        publishToBrokerIdHex = null
+      ),
+      onSuccess = { fail("Expected biometric cancel") },
+      onError = { code, _ -> cancelCode = code }
+    )
+    assertEquals("AUTH_CANCELLED", cancelCode)
+    assertEquals("Switch Bitwarden vault account", signer.lastDescription)
+    assertEquals("alice@example.com", engine.store.loadState().vaultEmail)
+    assertEquals(mapOf("col-alice" to "TierA"), engine.store.loadState().collectionPins)
+
+    // 2) Approving biometric retries without existing keyrings and clears Alice's pins
+    seenRequests.clear()
+    signer.cancelBiometric = false
+    signer.lastDescription = null
+    var switchResult: Map<String, Any?>? = null
+    engine.syncVault(
+      AndroidSyncVaultRequest(
+        serverUrl = "https://vault.example.com",
+        authJson = apiKeyAuth,
+        deviceName = null,
+        collectionPins = null,
+        itemPins = null,
+        extraCaPem = null,
+        publishToBrokerIdHex = null
+      ),
+      onSuccess = { switchResult = it },
+      onError = { code, msg -> fail("Switch failed: $code $msg") }
+    )
+    assertNotNull(switchResult)
+    assertEquals("Switch Bitwarden vault account", signer.lastDescription)
+    assertEquals(2, seenRequests.size)
+    assertEquals("maint-alice", seenRequests[0].optNullableString("existing_sealed_maint_b64"))
+    assertNull(seenRequests[1].optNullableString("existing_sealed_maint_b64"))
+    assertNull(seenRequests[1].optNullableString("existing_sealed_scope_b64"))
+    assertEquals(0, seenRequests[1].getJSONObject("collection_pins").length())
+    assertEquals("bob@example.com", engine.store.loadState().vaultEmail)
+    assertTrue(engine.store.loadState().collectionPins.isEmpty())
+
+    // 3) Same-account API key with a stale caller email does NOT trigger a spurious switch gate
+    seenRequests.clear()
+    signer.lastDescription = null
+    transport.bitwardenSyncHandler = { req ->
+      seenRequests.add(req)
+      JSONObject()
+        .put("ok", true)
+        .put(
+          "data",
+          JSONObject()
+            .put("sealed_maint_b64", "maint-bob-2")
+            .put("sealed_scope_b64", "scope-bob-2")
+            .put("account_email", "bob@example.com")
+            .put("catalog_items", JSONArray())
+            .put("organizations", JSONArray())
+            .put("warnings", JSONArray())
+        )
+        .toString()
+    }
+    var staleEmailRes: Map<String, Any?>? = null
+    val staleEmailAuth =
+      JSONObject()
+        .put(
+          "ApiKey",
+          JSONObject()
+            .put("email", "stale-typo@example.com")
+            .put("client_id", "user.bob")
+            .put("client_secret", "sec")
+            .put("master_password", "pw")
+        )
+    engine.syncVault(
+      AndroidSyncVaultRequest(
+        serverUrl = "https://vault.example.com",
+        authJson = staleEmailAuth,
+        deviceName = null,
+        collectionPins = null,
+        itemPins = null,
+        extraCaPem = null,
+        publishToBrokerIdHex = null
+      ),
+      onSuccess = { staleEmailRes = it },
+      onError = { code, msg -> fail("Same-account sync failed: $code $msg") }
+    )
+    assertNotNull(staleEmailRes)
+    assertNull(signer.lastDescription)
+    assertEquals(1, seenRequests.size)
+    assertEquals("bob@example.com", engine.store.loadState().vaultEmail)
   }
 }
