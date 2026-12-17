@@ -4,6 +4,7 @@ import { msg, T, useGT, useMessages, Var, select, mSource } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { type MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
+import { useDiffTotalFormat } from "./chat/DiffStatLabel";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -140,7 +141,6 @@ import {
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
 import { scopeProjectRef } from "@onicode/client-runtime/environment";
 import { formatDiffCount } from "@onicode/client-runtime/diff-count";
-import { formatCompactDiffCount } from "./chat/DiffStatLabel";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { isImeKeyDown } from "../lib/imeKeyDown";
@@ -1033,6 +1033,7 @@ function CheckoutGitActionsControl({
 }: GitActionsControlProps) {
   const gt = useGT();
   const locale = useFormattingLocale();
+  const formatDiffTotal = useDiffTotalFormat();
   const messages = useMessages();
   const progressLabelId = useId();
   const gitCwd = target?.cwd ?? null;
@@ -1811,7 +1812,7 @@ function CheckoutGitActionsControl({
                       : "text-muted-foreground"
                   }
                 >
-                  +{formatCompactDiffCount(changesTotals.insertions)}
+                  +{formatDiffTotal(changesTotals.insertions)}
                 </span>
                 <span
                   aria-hidden="true"
@@ -1821,7 +1822,7 @@ function CheckoutGitActionsControl({
                       : "text-muted-foreground"
                   }
                 >
-                  −{formatCompactDiffCount(changesTotals.deletions)}
+                  −{formatDiffTotal(changesTotals.deletions)}
                 </span>
               </span>
             </span>
