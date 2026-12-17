@@ -10623,3 +10623,4 @@ b623013c4e	skip	kept Onicode subagentRuntime.ts firstLineTitle+graphemeFloor(lin
 fe99173c48	take	preserve ProviderAdapter.opensWithSlashCommand and Onicode steer offer order
 60a741c692	take	add useAnimatedReaction with [rowHeight] dep without duplicating nativeImageSubmit
 4af1548b5a	take	fix(server): an MCP server pasted into settings.json with "disabled": true stays off (#57907)
+eb734fb2dc	take	fix(server): in-app triage removes clean source clones of earlier builds (#57952)
