@@ -10657,3 +10657,4 @@ d165bbde3a	take	renumbered migration 150 -> 181_ActiveThreadGroupIndex
 89e7ac4017	take	fix(shared): switch legacy visualstudio.com remotes between ssh and https correctly (#57994)
 316e7fe4e4	take	fix(github): link GH-26 references like #26 (#57993)
 95361ec2b3	take	perf(web): map terminal link offsets in one pass over each row (#57990)
+7b8a9e2b9c	take	adopt ANTIGRAVITY_PROMPT_ACTIVITY startupActivity gate inside Onicode promptStartupPermit while keeping bridgeReadiness & onInterrupt

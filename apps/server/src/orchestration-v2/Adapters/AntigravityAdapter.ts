@@ -139,6 +139,15 @@ export { antigravityViewedIdlePolicy };
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
+// Updates agy sends only once it works on a prompt, unlike session metadata.
+const ANTIGRAVITY_PROMPT_ACTIVITY: ReadonlySet<string> = new Set([
+  "user_message_chunk",
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call",
+  "tool_call_update",
+  "plan",
+]);
 
 /** Thread variables reach the driver here; `makeAntigravityAcpRuntime` never reads them. */
 export type AntigravityAdapterRuntimeInput = Omit<
@@ -706,6 +715,7 @@ export function makeAntigravityAcpAdapterFlavor(
         (profileDirectory === undefined || profileMcpLogFile === undefined);
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
+      let startupActivity: Deferred.Deferred<void> | undefined;
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
       const wrapped: typeof runtime = {
         ...runtime,
@@ -831,13 +841,22 @@ export function makeAntigravityAcpAdapterFlavor(
                   promptOptions?.dispatched === dispatched
                     ? promptOptions
                     : { ...promptOptions, dispatched };
+                const first = startupDispatchComplete ? undefined : yield* Deferred.make<void>();
+                startupActivity = first;
                 const promptFiber = yield* runtime
                   .prompt(payload, innerOptions)
                   .pipe(Effect.forkChild({ startImmediately: true }));
+                // agy takes concurrent prompts in any order, so a steer behind the first prompt
+                // waits until agy works on it. Later prompts bypass the gate entirely.
                 yield* Effect.raceFirst(
-                  Deferred.await(dispatched),
+                  Deferred.await(dispatched).pipe(
+                    Effect.andThen(first === undefined ? Effect.void : Deferred.await(first)),
+                  ),
                   Fiber.await(promptFiber).pipe(Effect.asVoid),
-                ).pipe(Effect.onInterrupt(() => Fiber.interrupt(promptFiber)));
+                ).pipe(
+                  Effect.onInterrupt(() => Fiber.interrupt(promptFiber)),
+                  Effect.ensuring(Effect.sync(() => (startupActivity = undefined))),
+                );
                 if (yield* Deferred.isDone(dispatched)) {
                   startupDispatchComplete = true;
                 }
@@ -867,11 +886,16 @@ export function makeAntigravityAcpAdapterFlavor(
         handleSessionUpdate: (handler) => {
           projectUpdate = handler;
           return runtime.handleSessionUpdate((notification) => {
+            const started =
+              startupActivity !== undefined &&
+              ANTIGRAVITY_PROMPT_ACTIVITY.has(notification.update.sessionUpdate)
+                ? Deferred.succeed(startupActivity, undefined)
+                : Effect.void;
             // Read repair still tracks child file reads so their fs/read_text_file RPCs stay paired.
             const rawRepaired = reads.repair(notification);
-            if (isAntigravityForwardedChildToolUpdate(rawRepaired)) return Effect.void;
+            if (isAntigravityForwardedChildToolUpdate(rawRepaired)) return started;
             const repaired = plans(rawRepaired);
-            if (repaired === undefined) return Effect.void;
+            if (repaired === undefined) return started;
             const update = repaired.update;
             if (update.sessionUpdate === "config_option_update") {
               recordActiveModel(
@@ -902,15 +926,18 @@ export function makeAntigravityAcpAdapterFlavor(
                   !advertised.has(skill.slug.toLowerCase()),
               );
               if (missing.length > 0) {
-                return Effect.logWarning(
-                  "Antigravity session did not list all delivered Onicode skills.",
-                  {
-                    threadId: input.threadId,
-                    deliveredCount: expectedSkills.length,
-                    missingCount: missing.length,
-                    missingSlugs: missing.map((skill) => skill.slug),
-                  },
-                ).pipe(
+                return started.pipe(
+                  Effect.andThen(
+                    Effect.logWarning(
+                      "Antigravity session did not list all delivered Onicode skills.",
+                      {
+                        threadId: input.threadId,
+                        deliveredCount: expectedSkills.length,
+                        missingCount: missing.length,
+                        missingSlugs: missing.map((skill) => skill.slug),
+                      },
+                    ),
+                  ),
                   Effect.andThen(
                     FeatureMetrics.count(
                       FeatureMetrics.skillsMissingDelivered,
@@ -922,7 +949,7 @@ export function makeAntigravityAcpAdapterFlavor(
                 );
               }
             }
-            return updates.withPermit(handler(repaired));
+            return started.pipe(Effect.andThen(updates.withPermit(handler(repaired))));
           });
         },
         start: () =>
