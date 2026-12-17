@@ -650,7 +650,10 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
   }
   if (!path) return null;
 
-  const eof = /\r?\n\r?\n\(End of file - total (\d+) lines\)([\s\S]*)$/.exec(raw);
+  const eof =
+    /\r?\n\r?\n\(End of file - total (\d+) lines\)(?:\r?\n\r?\n(<system-reminder>[\s\S]*<\/system-reminder>))?\r?\n?$/.exec(
+      raw,
+    );
   const continuation = matchFileReadContinuation(raw);
   const note = continuation?.note ?? eof?.[2]?.trim();
   const text = splitFileReadLines(raw.slice(0, eof?.index ?? continuation?.index));
