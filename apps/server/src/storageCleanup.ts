@@ -1823,6 +1823,8 @@ const make = Effect.gen(function* () {
       ),
       ...deletedThreads.filter((_thread, index) => !groups.has(deletedKeys[index]!)),
     ];
+    // Deleted threads can share a checkout. Reuse only reasons to keep it, never permission to remove it.
+    const dirtyWorktrees = new Map<string, string>();
     for (const thread of candidates) {
       const settings = resolveWorktreeCleanup(serverSettings, thread.projectId);
       if (!worktreeCleanupEnabled(settings) || isWslSharePath(thread.worktreePath!)) continue;
@@ -2247,6 +2249,9 @@ const make = Effect.gen(function* () {
         if (taskFolder !== null && !taskFolder.projectIsWorktree) return keep(notDueReason);
         // Only the task folder's root was checked above; its checkout may already be gone.
         if (taskFolder !== null && !(yield* fs.exists(worktreePath))) return;
+        const checkoutKey = `${thread.projectId}\0${thread.branch}\0${worktreeKey}`;
+        const dirtyReason = dirtyWorktrees.get(checkoutKey);
+        if (dirtyReason !== undefined) return keep(dirtyReason);
         const pathReason = yield* worktreePathReason(worktreePath);
         if (pathReason !== null) return keep(pathReason);
         if (
@@ -2377,7 +2382,10 @@ const make = Effect.gen(function* () {
             if (taskFolder === null) {
               // A forge call costs more than a status walk, and local changes keep it anyway.
               const changes = yield* localChangesReason(worktreePath, settings);
-              if (changes !== null) return keep(changes);
+              if (changes !== null) {
+                dirtyWorktrees.set(checkoutKey, changes);
+                return keep(changes);
+              }
               localChangesChecked = true;
             }
             // A review checkout sits on the pull request's head, under a branch name of its own.
@@ -2400,7 +2408,10 @@ const make = Effect.gen(function* () {
           ) {
             // A forge call costs more than a status walk, and local changes keep it anyway.
             const changes = yield* localChangesReason(worktreePath, settings);
-            if (changes !== null) return keep(changes);
+            if (changes !== null) {
+              dirtyWorktrees.set(checkoutKey, changes);
+              return keep(changes);
+            }
             localChangesChecked = true;
             const pullRequest = yield* gitManager.branchPullRequest(
               { cwd: worktreePath, branch: thread.branch },
@@ -2478,7 +2489,10 @@ const make = Effect.gen(function* () {
           if (!eligible && !detached && subagentFinished && remote !== null) {
             if (!localChangesChecked) {
               const changes = yield* localChangesReason(worktreePath, settings);
-              if (changes !== null) return keep(changes);
+              if (changes !== null) {
+                dirtyWorktrees.set(checkoutKey, changes);
+                return keep(changes);
+              }
               localChangesChecked = true;
             }
             const seen = new Set<string>([thread.id]);
@@ -2524,7 +2538,10 @@ const make = Effect.gen(function* () {
         // a forge call, pays for it.
         if (!localChangesChecked) {
           const changes = yield* localChangesReason(worktreePath, settings);
-          if (changes !== null) return keep(changes);
+          if (changes !== null) {
+            dirtyWorktrees.set(checkoutKey, changes);
+            return keep(changes);
+          }
         }
         const blocked = yield* blockedSinceCheck(false);
         if (blocked !== null) return keep(blocked);

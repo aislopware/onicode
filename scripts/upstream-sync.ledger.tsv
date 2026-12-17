@@ -10659,3 +10659,4 @@ d165bbde3a	take	renumbered migration 150 -> 181_ActiveThreadGroupIndex
 95361ec2b3	take	perf(web): map terminal link offsets in one pass over each row (#57990)
 7b8a9e2b9c	take	adopt ANTIGRAVITY_PROMPT_ACTIVITY startupActivity gate inside Onicode promptStartupPermit while keeping bridgeReadiness & onInterrupt
 51c6141ec4	take	fix(github): a pasted pull request, issue or commit page clones its repository (#57995)
+43c030a804	take	cache dirtyWorktrees across all localChangesReason paths and add test to split storageCleanup.reportsAndRetention.test.ts
