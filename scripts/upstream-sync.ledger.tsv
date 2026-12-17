@@ -10560,3 +10560,4 @@ eb7b0d2af9	take	preserve combining mark regex in FILE_PATH_PATTERN
 675d6b07bc	take	perf(server): scan only header candidates when indexing review hunks (#57866)
 35d5f8f324	take	fix(web): link go.mod and go.work parse errors in the terminal (#57867)
 10282cd332	take	fix(acp-registry): show the plan MiniMax Code sends before plan review (#57775)
+579b3858f7	take	preserve api.retainHubs in refreshSources
