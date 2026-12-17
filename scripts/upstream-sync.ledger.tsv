@@ -10678,3 +10678,4 @@ d73006d0cd	take	fix(web): diff comments follow their lines in files with Windows
 def86e6e65	take	remapped packages/shared/src/messageTimestamp.test.ts to apps/mobile/src/features/threads/messageTimestamp.test.ts
 e0d23ff8c2	take	fix(shared): a bitbucket pull request commit link selects that commit (#57996)
 d522e53734	take	resolved import conflict in threadLifecycle.ts
+7ca58365fb	take	fix(shared): preview .pyw, .pxd and .pxi attachments as text (#58047)
