@@ -10748,3 +10748,4 @@ ff623f39b2	take	preserved Onicode hasFailure check in presentation.ts, wired for
 339aaba72e	take	mapped upstream client-runtime/work-log/threadFeed.ts wakeSegments elapsed fix onto classic RN apps/mobile/src/lib/threadActivity.ts
 ae36ca15a7	take	fix(server): pre-update database backup waits out another process opening the database (#58198)
 5637c255a0	take	fix(acp-registry): a ~/ local ACP command is found like other providers' binary paths (#58160)
+0720c0c742	take	fix(web): Settings says checking, not Not found, while a provider's first check runs (#58182)
