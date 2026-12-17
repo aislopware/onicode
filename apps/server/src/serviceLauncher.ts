@@ -494,9 +494,39 @@ async function syncDirectory(directory: string): Promise<void> {
   }
 }
 
+const CP_ABORT_KILL_TIMEOUT_MS = 2_000;
+
 function runCp(args: ReadonlyArray<string>, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
-    NodeChildProcess.execFile("cp", args, { signal }, (error) => resolve(error === null));
+    const child = NodeChildProcess.spawn("cp", args, { stdio: "ignore" });
+    let settled = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (killTimer !== undefined) clearTimeout(killTimer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve(ok);
+    };
+    const onAbort = () => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      try {
+        child.kill("SIGTERM");
+      } catch {}
+      killTimer = setTimeout(() => {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        try {
+          child.kill("SIGKILL");
+        } catch {}
+      }, CP_ABORT_KILL_TIMEOUT_MS);
+      killTimer.unref();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    child.once("error", () => finish(false));
+    child.once("close", (code, exitSignal) =>
+      finish(code === 0 && exitSignal === null && !signal?.aborted),
+    );
   });
 }
 
@@ -672,8 +702,9 @@ async function startOnlineDatabaseBackup(
   const { canClone } = { ...filesystemBackupSpaceProbe, ...probe };
   if (await canClone(pending.dbPath, NodePath.dirname(backupDir)).catch(() => true))
     return undefined;
+  if (signal?.aborted) return undefined;
   const NodeSqlite = await import("node:sqlite").catch(() => undefined);
-  if (NodeSqlite === undefined) return undefined;
+  if (NodeSqlite === undefined || signal?.aborted) return undefined;
 
   // Reopen the copy as rollback would, with a fresh WAL index. A full integrity_check would
   // read the entire history again while the server is down.
