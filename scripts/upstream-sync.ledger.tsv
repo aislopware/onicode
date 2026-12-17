@@ -10554,3 +10554,4 @@ ab6027340c	take	fix(shared): command output keeps the lines below an inserted li
 52c7ceeb36	take	fix(web): terminal links open the script in a psql error line (#57844)
 2496ede300	take	fix(server): pull request watch sweeps read the project list once (#57754)
 0148ab9733	take	fix(web): screen readers hear which icon a project action uses (#57864); kept Onicode focus-visible outline styling
+2a9c4210d0	take	fix(web): screen readers hear why an issue tracker token was not saved (#57852)
