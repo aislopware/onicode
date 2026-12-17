@@ -10778,3 +10778,4 @@ d5df909e00	take	kept Onicode notification option in Story.Provider.steerUpdated
 b0f2543363	take	fix(server): worktree setup output keeps lines that end like a line of the script (#58183)
 6830ecbc52	take	fix(client-runtime): review order puts an imported .d.ts file before the file that imports it (#58206)
 a89dc4b1da	take	fix(shared): preview configure.ac attachments as text (#58223)
+37b4d20f80	skip	Onicode does not have HomeWidgetInlineWorkOutput / widget_set migration
