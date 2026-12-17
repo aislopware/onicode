@@ -10797,3 +10797,4 @@ cf4567ae5f	take	perf(workspace): stop materializing Git result rows after the vi
 e84bde7c63	take	fix(server): filtered milestone reads no longer report truncated when only excluded events aged out (#58245)
 3810df42eb	take	fix(shared): preview binding.gyp and common.gypi attachments as text (#58258)
 5940b504d7	take	fix(server): thread titles strip trailing script punctuation after full-width host dots (#58262)
+93ad3a9fa0	skip	mobile-nitro only; classic RN apps/mobile does not have crashLog.logic.ts/createStartupCrashRecord
