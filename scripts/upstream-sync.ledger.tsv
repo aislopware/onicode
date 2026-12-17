@@ -10704,3 +10704,4 @@ f2ea884819	take	fix(server): count a Grok hub account and its Grok Build login o
 cf83f089b0	take	kept Onicode combining-mark \p{M}* alongside markdownlint pattern
 984fa4499d	take	perf(client-runtime): reuse filename scores when Unicode normalization changes nothing (#58057)
 7867563793	take	resolved test conflict in CodexHomeLayout.test.ts
+e539c34584	take	perf(client-runtime): skip Markdown stripping for plain subagent results (#58061)
