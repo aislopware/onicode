@@ -13,6 +13,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
 
 import { runCliWith } from "../binCli.ts";
+import { resolveHostCliCommand } from "./invocation.ts";
 import * as HostProcess from "@onicode/shared/HostProcess";
 
 // Windows chmod cannot force these directory or file permission failures.
@@ -108,6 +109,19 @@ describe("onicode theme", () => {
   // Win32 resolves both names to one file.
 
   // Simulates Win32 on other hosts; on Windows itself the two fixtures would be one file.
+
+  it.effect("names the clear command for the same home when no theme is given", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+
+      const failure = yield* runCli(["theme", "set", "  ", "--base-dir", baseDir]).pipe(
+        Effect.flip,
+      );
+
+      const { command } = yield* resolveHostCliCommand("theme clear", ["--base-dir", baseDir]);
+      assert.include(String(failure), `run \`${command}\` to remove the theme`);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 
   it.effect("rejects a file that is not a theme and sets nothing", () =>
     Effect.gen(function* () {
