@@ -10606,3 +10606,4 @@ aca951cf6c	take	fix(shared): preview Xcode plist, storyboard and xib attachments
 4fbc4d356c	take	fix(mobile): shared JPEGs labelled image/jpg attach as images (#57899)
 382952e577	take	fix(cli): onicode service protect's restart hint keeps --base-dir (#57918)
 6c936b7007	take	preserve generatedTitle and command.generated guard
+98f871f965	take	fix(cli): onicode pair's remote access note keeps --base-dir (#57920)
