@@ -1513,6 +1513,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     readonly released: Deferred.Deferred<void> | undefined;
   }> = [];
   const steered = yield* Deferred.make<void>();
+  const firstPromptReached = yield* Deferred.make<void>();
   const releaseSteer = yield* Deferred.make<void>();
   let terminate: AntigravityAdapterRuntimeInput["onTermination"];
   let outgoingResponse: AntigravityAdapterRuntimeInput["onOutgoingResponse"];
@@ -1602,6 +1603,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
             prompt: (payload, promptOptions) =>
               Effect.gen(function* () {
                 prompts.push({ prompt: payload.prompt, released: promptOptions?.released });
+                yield* Deferred.succeed(firstPromptReached, undefined);
                 if (prompts.length > 1 && options?.steerDispatchGate !== undefined) {
                   yield* Deferred.succeed(options.steerDispatchGate.reached, undefined);
                   yield* Deferred.await(options.steerDispatchGate.release);
@@ -1794,50 +1796,56 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const now = yield* DateTime.now;
   /** `"server"` is a wake Onicode sends, such as a delegated task's report. */
   const startTurn = (ordinal: number, continuation: boolean | "server") =>
-    session.startTurn({
-      appThread: {
-        createdBy: "user",
-        creationSource: "web",
-        id: threadId,
-        projectId: ProjectId.make("project-antigravity-wake"),
-        title: "Antigravity wake",
-        providerInstanceId: instanceId,
+    session
+      .startTurn({
+        appThread: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId: ProjectId.make("project-antigravity-wake"),
+          title: "Antigravity wake",
+          providerInstanceId: instanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+          activeProviderThreadId: providerThread.id,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+        threadId,
+        runId: RunId.make(`run-antigravity-wake-${ordinal}`),
+        runOrdinal: ordinal,
+        providerTurnOrdinal: ordinal,
+        attemptId: RunAttemptId.make(`attempt-antigravity-wake-${ordinal}`),
+        rootNodeId: NodeId.make(`node-antigravity-wake-${ordinal}`),
+        providerThread,
+        message: {
+          ...(continuation === "server"
+            ? { createdBy: "agent" as const, creationSource: "server" as const }
+            : continuation
+              ? { createdBy: "agent" as const, creationSource: "provider" as const }
+              : { createdBy: "user" as const, creationSource: "web" as const }),
+          messageId: MessageId.make(`message-antigravity-wake-${ordinal}`),
+          text: "chart the throughput",
+          attachments: [],
+        },
         modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: process.cwd(),
-        activeProviderThreadId: providerThread.id,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-        archivedAt: null,
-        settledOverride: null,
-        settledAt: null,
-        lastVisitedAt: null,
-        deletedAt: null,
-      },
-      threadId,
-      runId: RunId.make(`run-antigravity-wake-${ordinal}`),
-      runOrdinal: ordinal,
-      providerTurnOrdinal: ordinal,
-      attemptId: RunAttemptId.make(`attempt-antigravity-wake-${ordinal}`),
-      rootNodeId: NodeId.make(`node-antigravity-wake-${ordinal}`),
-      providerThread,
-      message: {
-        ...(continuation === "server"
-          ? { createdBy: "agent" as const, creationSource: "server" as const }
-          : continuation
-            ? { createdBy: "agent" as const, creationSource: "provider" as const }
-            : { createdBy: "user" as const, creationSource: "web" as const }),
-        messageId: MessageId.make(`message-antigravity-wake-${ordinal}`),
-        text: "chart the throughput",
-        attachments: [],
-      },
-      modelSelection,
-      runtimePolicy,
-    });
+        runtimePolicy,
+      })
+      .pipe(
+        // Match real agy ordering: updates sent after startTurn(1) arrive only once the first
+        // prompt reaches runtime.prompt (after AntigravityAdapter's async profile-MCP check).
+        Effect.tap(() => (ordinal === 1 ? Deferred.await(firstPromptReached) : Effect.void)),
+      );
 
   return {
     session,
@@ -7428,6 +7436,17 @@ describe("AntigravityAdapter permission denial turn abort recovery", () => {
                       return { stopReason: "end_turn" as const };
                     }
                     if (index === 1) {
+                      // Emit initial prompt activity so AntigravityAdapter's first-prompt startup
+                      // gate releases before the superseding steer dispatches.
+                      yield* sessionUpdate!(
+                        normalizeAntigravitySessionUpdate({
+                          sessionId: "mock-session-1",
+                          update: {
+                            sessionUpdate: "agent_thought_chunk",
+                            content: { type: "text", text: "Starting turn..." },
+                          },
+                        }),
+                      );
                       yield* Deferred.succeed(prompt1Entered, undefined);
                       yield* Deferred.await(steerDispatched);
                       if (writeNativeLog) {
