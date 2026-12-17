@@ -10673,3 +10673,4 @@ bfbc5e79dd	take	fix(cursor): Cursor turns no longer fail when the SDK session cl
 46f5ecaf7d	take	renumbered migration 151 -> 182_WebhookTaskDueIndex
 fb533d8a25	take	add missing branch ref test to split storageCleanup.reportsAndRetention.test.ts
 97eb73446f	skip	removed mobile-nitro; classic RN uses IncomingShareInbox + draft.incomingShareId
+8e6922c0bc	take	fix(web): a file whose name is only spaces uploads as "file" instead of failing (#58012)
