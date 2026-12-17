@@ -10708,3 +10708,4 @@ e539c34584	take	perf(client-runtime): skip Markdown stripping for plain subagent
 b17ba2161b	take	remapped mcpServerForm.logic.ts to packages/client-runtime/src/mcpServers.ts, preserved oauth/savingRef/Show again, scrubbed Onicode aria-label
 47385d9464	take	fix(web): device source descriptions wrap instead of being cut off in a narrow Settings window (#58100)
 8ec52ddbfb	take	perf(web): skip notification scans on cursor-only shell updates (#58049)
+cfd1e804d8	take	renamed to ONICODE_GIT_PRESERVE_ASKPASS, remapped test to GitVcsDriverCore.statusAndWorktrees.test.ts, updated Troubleshooting in source-control.md
