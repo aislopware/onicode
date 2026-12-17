@@ -10637,3 +10637,4 @@ bf0c044031	take	remapped 139_TurnItemFoldPlanningIndexes to 171; dropped absent 
 46e7be9d74	take	fix(web): terminal links open xmllint errors at their line (#57954)
 c51f545d2c	take	dedupe existing Turkish dotted I test in pdfLayout.test.ts
 65eb328d77	take	preserve async fileContextMenu.buildItems and add Open in new tab across all 11 web locales
+b0ecff4f0b	take	fix(web): file picker path highlights the file name match instead of scattered letters (#57924)
