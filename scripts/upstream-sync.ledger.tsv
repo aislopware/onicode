@@ -10813,3 +10813,4 @@ ee0f0356ca	take	bumped DocumentText.ts VERSION to 55
 e54296af71	take	kept Onicode isNetworkPath(realPath) guard alongside HtmlRenderFileNotFoundError
 e070e0dead	take	fix(server): link Azure DevOps pull requests by bare repo name across cloud host aliases (#58277)
 099b81b8bb	take	kept Onicode parseAntigravityLocalHttpPort alongside antigravityProfileMcpPollSchedule
+dd2bdaae9e	take	fix(web): preserve numeric superscripts when copying chat text (#58285)
