@@ -10573,3 +10573,4 @@ dfb7fc0ee7	take	adopted upstream markdownHeadingSlug over hastPlainTextDeep for 
 56b4fa0bce	take	fix(shared): command output repeats the previous character for CSI b (#57808)
 7c0fe99a8b	take	fix(shared): command output removes deleted lines (#57831)
 fcf1baefbd	take	fix(shared): command output honors HPA, HPR and VPR cursor moves (#57832)
+95fe61b9f6	take	preserve locale parameter in formatDurationMicros
