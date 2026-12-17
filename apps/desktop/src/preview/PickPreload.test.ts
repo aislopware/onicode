@@ -223,6 +223,16 @@ it("clips Select outlines and finds Marquee candidates across open shadow roots"
   expect(elements).not.toContain(sealed);
 });
 
+it("switches tools by physical key on a non-Latin layout, but not for punctuation", () => {
+  startAnnotation();
+
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", code: "KeyE" }));
+  expect(document.documentElement.getAttribute("data-onicode-annotation-tool")).toBe("select");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "в", code: "KeyD" }));
+
+  expect(document.documentElement.getAttribute("data-onicode-annotation-tool")).toBe("draw");
+});
+
 it("keeps only the well-typed fields of what the page reports about an element", async () => {
   pageElementContext.mockResolvedValueOnce({
     selector: { toString: () => "#object" },

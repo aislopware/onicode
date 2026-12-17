@@ -30,7 +30,11 @@ import type {
   PreviewAutomationLoadError,
 } from "@onicode/contracts";
 import * as HostProcess from "@onicode/shared/HostProcess";
-import { matchesKeybindingShortcut, shortcutKeyMatchRank } from "@onicode/shared/keybindings";
+import {
+  matchesKeybindingShortcut,
+  resolveEventKeys,
+  shortcutKeyMatchRank,
+} from "@onicode/shared/keybindings";
 import { normalizePreviewUrl } from "@onicode/shared/preview";
 import {
   BrowserWindow,
@@ -548,10 +552,18 @@ export const previewWindowOpenAction = (details: {
 
 const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean =>
   input.type === "keyDown" &&
-  input.key.toLowerCase() === "r" &&
   (platform === "darwin" ? input.meta && !input.control : input.control && !input.meta) &&
   !input.shift &&
-  !input.alt;
+  !input.alt &&
+  /^\p{L}$/u.test(input.key) &&
+  resolveEventKeys({
+    key: input.key,
+    code: input.code,
+    metaKey: input.meta,
+    ctrlKey: input.control,
+    shiftKey: input.shift,
+    altKey: input.alt,
+  }).has("r");
 
 const isPreviewEditingShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean => {
   const isMac = platform === "darwin";
