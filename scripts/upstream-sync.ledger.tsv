@@ -10647,3 +10647,4 @@ f70559d75f	take	keep themed colors test alongside new synchronized frame test
 8e0ad9fc8e	take	fix(web): pasting Windows CRLF text into the terminal no longer doubles line breaks (#57979)
 f307d7f133	take	drop absent docs/internals/07_server-updates.md; preserve requestRejectedUpdate helper + add retained/slow checks
 264e41324d	take	fix(mobile): stop suggested prompts from flickering at small iOS text sizes (#57989)
+b4463a1bbe	take	preserve combining mark regex alongside pot? extension
