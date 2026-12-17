@@ -10634,3 +10634,4 @@ c27edc97b4	take	preserve PATH alongside detached:false and Onicode extra SSH tes
 18c0b15b2e	take	fix(web): Edit snooze options wraps instead of running off a narrow snooze dialog (#57951)
 ae891edb98	take	keep both Onicode and upstream notebookOutput test cases
 bf0c044031	take	remapped 139_TurnItemFoldPlanningIndexes to 171; dropped absent 149_HomeWidgetInlineWorkOutput
+46e7be9d74	take	fix(web): terminal links open xmllint errors at their line (#57954)
