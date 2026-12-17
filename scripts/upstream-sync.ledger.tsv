@@ -10660,3 +10660,4 @@ d165bbde3a	take	renumbered migration 150 -> 181_ActiveThreadGroupIndex
 7b8a9e2b9c	take	adopt ANTIGRAVITY_PROMPT_ACTIVITY startupActivity gate inside Onicode promptStartupPermit while keeping bridgeReadiness & onInterrupt
 51c6141ec4	take	fix(github): a pasted pull request, issue or commit page clones its repository (#57995)
 43c030a804	take	cache dirtyWorktrees across all localChangesReason paths and add test to split storageCleanup.reportsAndRetention.test.ts
+354bcff223	take	fix(server): importing a Codex MCP server keeps env_vars written as tables (#58016)
