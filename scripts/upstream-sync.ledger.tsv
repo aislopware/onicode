@@ -10570,3 +10570,4 @@ dfb7fc0ee7	take	adopted upstream markdownHeadingSlug over hastPlainTextDeep for 
 4441a408b8	take	use firstLineTitle while keeping graphemeFloor(firstLine, 80)
 31eb5e14fe	take	fix(shared): command output clears the screen on a terminal reset (ESC c) (#57804)
 21903b3d78	take	fix(shared): command output starts a new line on ESC E and ESC D (#57806)
+56b4fa0bce	take	fix(shared): command output repeats the previous character for CSI b (#57808)
