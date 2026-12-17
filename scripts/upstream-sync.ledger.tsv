@@ -10630,3 +10630,4 @@ eb734fb2dc	take	fix(server): in-app triage removes clean source clones of earlie
 9e2fb32e84	skip	kept Onicode claudeHasPlanWindows in usageLimits.ts (broader coverage of five_hour/seven_day/session/weekly)
 ee0165fe90	take	keep ~/icons, isImeKeyDown, ControlOrMeta, remove dead isThreadFindStepInputShortcut
 504d783c40	take	perf(web): stop splitting reviewed files at the last selected line (#57938)
+c27edc97b4	take	preserve PATH alongside detached:false and Onicode extra SSH tests
