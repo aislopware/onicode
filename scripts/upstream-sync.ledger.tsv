@@ -10592,3 +10592,4 @@ d08097311a	take	fix(server): saving a shortcut keeps extra fields on other keybi
 48c3e3d50a	take	fix(web): adding a voice dictionary word keeps focus in the word field (#57897)
 2ebb873e4f	take	preserve graphemeFloor shortenTitle alongside piFilesEnd
 2a747b3af6	take	fix(provider-core): Windows provider update commands escape every PowerShell single-quote character (#57926)
+2c5134f7a9	take	fix(server): device_open Windows examples escape typographic apostrophes in the launcher path (#57894)
