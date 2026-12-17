@@ -10792,3 +10792,4 @@ f01a5bb4de	take	adopted upstream useDiffTotalFormat in DiffStatLabel, GitActions
 754e10ebd9	take	kept both Onicode retired_rollup test and upstream preAggregateFileRecords test
 624318f0ce	take	perf(server): skip link parsing when a message lacks a destination opener (#58249)
 0cb3352d85	take	perf(server): skip checkpoint projection passes when the timeline contains none (#58251)
+28d769e6ef	take	perf(metrics): reuse the bootstrap sample buffer across median draws (#58248)
