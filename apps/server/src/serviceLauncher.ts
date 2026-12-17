@@ -505,6 +505,7 @@ async function copyDatabaseFile(
   source: string,
   destination: string,
   signal?: AbortSignal,
+  fallback: (source: string, destination: string) => Promise<void> = NodeFSP.copyFile,
 ): Promise<void> {
   // oxlint-disable-next-line onicode/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   const platform = process.platform;
@@ -520,7 +521,7 @@ async function copyDatabaseFile(
         : undefined;
   if (args !== undefined && (await runCp(args, signal))) return;
   signal?.throwIfAborted();
-  await NodeFSP.copyFile(source, destination);
+  await fallback(source, destination);
 }
 
 const GIB = 1024 ** 3;
@@ -747,6 +748,26 @@ async function startOnlineDatabaseBackup(
   };
 }
 
+// A read transaction stops another process (a `onicode` CLI command) closing the database from
+// checkpointing past the snapshot and deleting the WAL mid-copy. Leave out `-shm`, as the online
+// backup does: its backfill count could make SQLite trust pages the copy caught mid-checkpoint.
+async function openDatabaseSnapshot(
+  dbPath: string,
+): Promise<{ readonly close: () => void } | undefined> {
+  const { DatabaseSync } = await import("node:sqlite");
+  const snapshot = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    snapshot.exec("BEGIN");
+    snapshot.prepare("SELECT count(*) FROM sqlite_schema").get();
+    return snapshot;
+  } catch (cause) {
+    snapshot.close();
+    // SQLITE_NOTADB: nothing SQLite can lock, so copy the files as they are.
+    if (cause instanceof Error && "errcode" in cause && cause.errcode === 26) return undefined;
+    throw cause;
+  }
+}
+
 // Preserve completed backups; restarted trials may already have changed the live database.
 async function backupDatabaseOnce(
   baseDir: string,
@@ -762,13 +783,24 @@ async function backupDatabaseOnce(
   try {
     // SQLite keeps -wal and -shm beside the resolved file, not beside a symlink to it.
     const dbPath = await NodeFSP.realpath(pending.dbPath);
-    for (const suffix of DB_FILE_SUFFIXES) {
-      signal.throwIfAborted();
-      const source = `${dbPath}${suffix}`;
-      if (suffix !== "" && !(await pathExists(source))) continue;
-      const destination = databaseBackupFile(stagingDir, suffix);
-      await copyDatabaseFile(source, destination, signal);
-      await syncFile(destination);
+    const snapshot = await openDatabaseSnapshot(dbPath);
+    try {
+      for (const suffix of DB_FILE_SUFFIXES) {
+        signal.throwIfAborted();
+        if (suffix === "-shm" && snapshot !== undefined) continue;
+        const source = `${dbPath}${suffix}`;
+        if (suffix !== "" && !(await pathExists(source))) continue;
+        const destination = databaseBackupFile(stagingDir, suffix);
+        await copyDatabaseFile(
+          source,
+          destination,
+          signal,
+          snapshot === undefined ? undefined : copyWithoutOpening,
+        );
+        await syncFile(destination);
+      }
+    } finally {
+      snapshot?.close();
     }
     await syncDirectory(stagingDir);
     await NodeFSP.rename(stagingDir, backupDir);
@@ -1536,9 +1568,12 @@ export class Launcher {
     if (await this.#deferForDiskSpace(() => this.#startTrial(pending))) return;
     try {
       await backupDatabaseOnce(this.#baseDir, pending, this.#stopSignal.signal);
-    } catch {
+    } catch (error) {
       // A stop aborts the copy and leaves the update pending for the next start.
       if (this.#stopRequested) return;
+      this.#log(
+        `[service-launcher] Backing up the database before the update failed: ${error instanceof Error ? error.message : String(error)}\n`,
+      );
       await this.#returnToPrevious(pending, "failed", "db-backup-failed");
       return;
     }
