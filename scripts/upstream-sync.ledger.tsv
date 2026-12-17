@@ -10582,3 +10582,4 @@ b97ece3b39	take	fix(server): OpenCode ChatGPT usage limits keep their reset time
 21cb57455c	skip	removed mobile-nitro; classic RN already guards review draft read errors
 16fe7ea8ec	take	fix(web): typed stars and tildes next to spaces stay literal in the composer (#57908)
 ed405b837c	take	useNowAfterDeadlines for provider pools, preserve ~/icons and unicode ellipses in ThreadStatusLine
+4cb6ec524c	take	drop mobile-nitro/guestShare; remap threadFeed to threadActivity.ts; preserve live thoughtSteps rail & turnItemOutputAtom

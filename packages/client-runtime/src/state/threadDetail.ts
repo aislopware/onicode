@@ -345,6 +345,29 @@ function sameApartFromStreamedContent(
 }
 
 /**
+ * Whether `next` only streams more text into assistant messages or reasoning items
+ * that were already streaming.
+ */
+function sameApartFromStreamedTurnText(
+  previous: OrchestrationV2ThreadProjection["visibleTurnItems"],
+  next: OrchestrationV2ThreadProjection["visibleTurnItems"],
+): boolean {
+  return sameProjectionArray(
+    previous,
+    next,
+    (before, after) =>
+      before === after ||
+      ((before.item.type === "assistant_message" || before.item.type === "reasoning") &&
+        before.item.streaming &&
+        after.item.type === before.item.type &&
+        after.item.streaming &&
+        // An empty item stays absent or non-expandable until its first visible text.
+        isBlankText(before.item.text) === isBlankText(after.item.text) &&
+        sameVisibleTurnItemStructure(before, after)),
+  );
+}
+
+/**
  * Whether `previous` and `next` have the same ThreadStructure: they differ
  * only by text streamed into existing assistant and reasoning items, by a
  * visit mark or by a recorded open. The same items exist, with the same
@@ -830,25 +853,20 @@ export function createEnvironmentThreadDetailAtoms<E>(
     );
   });
 
-  const assistantMessageTextAtomFamily = Atom.family((key: string) => {
-    const separator = key.lastIndexOf("\u0000");
-    const thread = key.slice(0, separator);
-    const itemId = key.slice(separator + 1);
+  // Holds while streamed assistant or reasoning text moves; each streaming row reads
+  // assistantMessageTextAtom or reasoningTextAtom directly.
+  const isolatedTimelineVisibleTurnItemsAtomFamily = Atom.family((key: string) => {
+    let lastSeen = EMPTY_VISIBLE_TURN_ITEMS;
     let previous = EMPTY_VISIBLE_TURN_ITEMS;
-    let index = -1;
     return Atom.make((get) => {
-      const rows = get(visibleTurnItemsAtomFamily(thread));
-      // A delta that replaced only this row keeps it, and every earlier row, where it was.
-      if (
-        getProjectionArrayReplacementIndex(previous, rows) !== index ||
-        rows[index]?.item.id !== itemId
-      ) {
-        index = rows.findIndex((visibleItem) => visibleItem.item.id === itemId);
-      }
-      previous = rows;
-      const item = rows[index]?.item;
-      return item?.type === "assistant_message" ? item.text : null;
-    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-assistant-message-text:${key}`));
+      const next = get(visibleTurnItemsAtomFamily(key));
+      if (!sameApartFromStreamedTurnText(lastSeen, next)) previous = next;
+      lastSeen = next;
+      return previous;
+    }).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-isolated-timeline-visible-turn-items:${key}`),
+    );
   });
 
   const turnItemOutputAtomFamily = Atom.family((key: string) => {
@@ -862,6 +880,35 @@ export function createEnvironmentThreadDetailAtoms<E>(
       return item?.type === "command_execution" || item?.type === "dynamic_tool" ? item : null;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-turn-item-output:${key}`));
   });
+
+  const makeStreamedItemTextAtomFamily = (
+    type: "assistant_message" | "reasoning",
+    labelPrefix: string,
+  ) =>
+    Atom.family((key: string) => {
+      const separator = key.lastIndexOf("\u0000");
+      const thread = key.slice(0, separator);
+      const itemId = key.slice(separator + 1);
+      let index = -1;
+      return Atom.make((get) => {
+        const rows = get(visibleTurnItemsAtomFamily(thread));
+        if (index < 0 || rows[index]?.item.id !== itemId) {
+          index = rows.findIndex((visibleItem) => visibleItem.item.id === itemId);
+        }
+        const item = rows[index]?.item;
+        return item?.type === type ? item.text : null;
+      }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`${labelPrefix}:${key}`));
+    });
+
+  const assistantMessageTextAtomFamily = makeStreamedItemTextAtomFamily(
+    "assistant_message",
+    "environment-thread-assistant-message-text",
+  );
+
+  const reasoningTextAtomFamily = makeStreamedItemTextAtomFamily(
+    "reasoning",
+    "environment-thread-reasoning-text",
+  );
 
   const queueWorkflowAtomFamily = Atom.family((key: string) => {
     const select = makeQueueWorkflowSelector();
@@ -936,8 +983,14 @@ export function createEnvironmentThreadDetailAtoms<E>(
       Atom.withLabel(`environment-thread-sequence:${key}`),
     ),
   );
+  const errorOptionAtomFamily = Atom.family((key: string) =>
+    Atom.make((get) => get(threadStateValueAtomFamily(key)).error).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-error-option:${key}`),
+    ),
+  );
   const errorAtomFamily = Atom.family((key: string) =>
-    Atom.make((get) => Option.getOrNull(get(threadStateValueAtomFamily(key)).error)).pipe(
+    Atom.make((get) => Option.getOrNull(get(errorOptionAtomFamily(key)))).pipe(
       Atom.setIdleTTL(0),
       Atom.withLabel(`environment-thread-error:${key}`),
     ),
@@ -980,12 +1033,17 @@ export function createEnvironmentThreadDetailAtoms<E>(
       quietVisibleTurnItemsAtomFamily(threadKey(ref)),
     timelineVisibleTurnItemsAtom: (ref: ScopedThreadRef) =>
       timelineVisibleTurnItemsAtomFamily(threadKey(ref)),
+    isolatedTimelineVisibleTurnItemsAtom: (ref: ScopedThreadRef) =>
+      isolatedTimelineVisibleTurnItemsAtomFamily(threadKey(ref)),
     assistantMessageTextAtom: (ref: ScopedThreadRef, itemId: string) =>
       assistantMessageTextAtomFamily(`${threadKey(ref)}\u0000${itemId}`),
     turnItemOutputAtom: (ref: ScopedThreadRef, itemId: string) =>
       turnItemOutputAtomFamily(`${threadKey(ref)}\u0000${itemId}`),
+    reasoningTextAtom: (ref: ScopedThreadRef, itemId: string) =>
+      reasoningTextAtomFamily(`${threadKey(ref)}\u0000${itemId}`),
     statusAtom: (ref: ScopedThreadRef) => statusAtomFamily(threadKey(ref)),
     sequenceAtom: (ref: ScopedThreadRef) => sequenceAtomFamily(threadKey(ref)),
+    errorOptionAtom: (ref: ScopedThreadRef) => errorOptionAtomFamily(threadKey(ref)),
     errorAtom: (ref: ScopedThreadRef) => errorAtomFamily(threadKey(ref)),
     historyAtom: (ref: ScopedThreadRef) => historyAtomFamily(threadKey(ref)),
   };
