@@ -201,8 +201,24 @@ class OniBiometricVaultEngineTest {
         .put("descriptor", descriptor)
     }
 
+    private fun mockBitwardenSyncRaw(req: JSONObject): String =
+      bitwardenSyncHandler?.invoke(req)
+        ?: JSONObject()
+          .put("ok", true)
+          .put(
+            "data",
+            JSONObject()
+              .put("sealed_maint_b64", "sealed-maint-gen")
+              .put("sealed_scope_b64", "sealed-scope-gen")
+              .put("catalog_items", JSONArray())
+              .put("organizations", JSONArray())
+              .put("warnings", JSONArray())
+          )
+          .toString()
+
     override fun callRaw(op: String, reqJson: String): String {
       val req = JSONObject(reqJson)
+      if (op == "bitwarden_sync") return mockBitwardenSyncRaw(req)
       val data =
         when (op) {
           "verify_ed25519" ->
@@ -240,17 +256,13 @@ class OniBiometricVaultEngineTest {
               .put("signing_message_b64", OniVaultCrypto.base64UrlEncode("tag".toByteArray()))
           "assemble_admin_action", "assemble_overnight_pass", "assemble_catalog_publish" ->
             JSONObject().put("signed_cbor_b64", "signed-envelope-cbor")
-          "bitwarden_sync" ->
-            bitwardenSyncHandler?.let { return it(req) }
-              ?: JSONObject()
-                .put("sealed_maint_b64", "sealed-maint-gen")
-                .put("sealed_scope_b64", "sealed-scope-gen")
-                .put("catalog_items", JSONArray())
-                .put("organizations", JSONArray())
-                .put("warnings", JSONArray())
-          else -> return JSONObject().put("ok", false).put("error", "unknown op $op").toString()
+          else -> null
         }
-      return JSONObject().put("ok", true).put("data", data).toString()
+      return if (data == null) {
+        JSONObject().put("ok", false).put("error", "unknown op $op").toString()
+      } else {
+        JSONObject().put("ok", true).put("data", data).toString()
+      }
     }
   }
 
@@ -642,6 +654,31 @@ class OniBiometricVaultEngineTest {
     OniVaultPinValidator.validateItemPins(mapOf("x" to validPin))
   }
 
+  private fun makeApiKeySyncSuccess(maint: String, scope: String, email: String): String =
+    JSONObject()
+      .put("ok", true)
+      .put(
+        "data",
+        JSONObject()
+          .put("sealed_maint_b64", maint)
+          .put("sealed_scope_b64", scope)
+          .put("account_email", email)
+          .put("catalog_items", JSONArray())
+          .put("organizations", JSONArray())
+          .put("warnings", JSONArray())
+      )
+      .toString()
+
+  private fun makeApiKeyAuthJson(email: String? = null): JSONObject {
+    val body =
+      JSONObject()
+        .put("client_id", "user.bob")
+        .put("client_secret", "sec")
+        .put("master_password", "pw")
+    if (email != null) body.put("email", email)
+    return JSONObject().put("ApiKey", body)
+  }
+
   @Test
   fun engineGatesEmailLessApiKeyAccountSwitchAndClearsOldPins() {
     val (engine, signer, meta) = createUnboundChangedHarness("engine-apikey-switch")
@@ -657,79 +694,49 @@ class OniBiometricVaultEngineTest {
     val seenRequests = mutableListOf<JSONObject>()
     transport.bitwardenSyncHandler = { req ->
       seenRequests.add(req)
-      val existingMaint = req.optNullableString("existing_sealed_maint_b64")
-      if (existingMaint != null) {
+      if (req.optNullableString("existing_sealed_maint_b64") != null) {
         JSONObject()
           .put("ok", false)
           .put("code", "account_mismatch")
-          .put("error", "Bitwarden API key resolved to a different vault account (bob@example.com)")
+          .put("error", "Different vault account")
           .toString()
       } else {
-        JSONObject()
-          .put("ok", true)
-          .put(
-            "data",
-            JSONObject()
-              .put("sealed_maint_b64", "maint-bob")
-              .put("sealed_scope_b64", "scope-bob")
-              .put("account_email", "bob@example.com")
-              .put("catalog_items", JSONArray())
-              .put("organizations", JSONArray())
-              .put("warnings", JSONArray())
-          )
-          .toString()
+        makeApiKeySyncSuccess("maint-bob", "scope-bob", "bob@example.com")
       }
     }
 
-    val apiKeyAuth =
-      JSONObject()
-        .put(
-          "ApiKey",
-          JSONObject()
-            .put("client_id", "user.bob")
-            .put("client_secret", "sec")
-            .put("master_password", "pw")
-        )
-
-    // 1) Cancelling biometric confirmation preserves Alice's state & pins
-    signer.cancelBiometric = true
-    signer.lastDescription = null
-    var cancelCode: String? = null
-    engine.syncVault(
+    val switchReq =
       AndroidSyncVaultRequest(
         serverUrl = "https://vault.example.com",
-        authJson = apiKeyAuth,
+        authJson = makeApiKeyAuthJson(),
         deviceName = null,
         collectionPins = null,
         itemPins = null,
         extraCaPem = null,
         publishToBrokerIdHex = null
-      ),
-      onSuccess = { fail("Expected biometric cancel") },
-      onError = { code, _ -> cancelCode = code }
+      )
+
+    signer.cancelBiometric = true
+    signer.lastDescription = null
+    var cancelCode: String? = null
+    engine.syncVault(
+      switchReq,
+      onSuccess = { fail("Expected cancel") },
+      onError = { c, _ -> cancelCode = c }
     )
     assertEquals("AUTH_CANCELLED", cancelCode)
     assertEquals("Switch Bitwarden vault account", signer.lastDescription)
     assertEquals("alice@example.com", engine.store.loadState().vaultEmail)
     assertEquals(mapOf("col-alice" to "TierA"), engine.store.loadState().collectionPins)
 
-    // 2) Approving biometric retries without existing keyrings and clears Alice's pins
     seenRequests.clear()
     signer.cancelBiometric = false
     signer.lastDescription = null
     var switchResult: Map<String, Any?>? = null
     engine.syncVault(
-      AndroidSyncVaultRequest(
-        serverUrl = "https://vault.example.com",
-        authJson = apiKeyAuth,
-        deviceName = null,
-        collectionPins = null,
-        itemPins = null,
-        extraCaPem = null,
-        publishToBrokerIdHex = null
-      ),
+      switchReq,
       onSuccess = { switchResult = it },
-      onError = { code, msg -> fail("Switch failed: $code $msg") }
+      onError = { c, m -> fail("Switch failed: $c $m") }
     )
     assertNotNull(switchResult)
     assertEquals("Switch Bitwarden vault account", signer.lastDescription)
@@ -740,41 +747,27 @@ class OniBiometricVaultEngineTest {
     assertEquals(0, seenRequests[1].getJSONObject("collection_pins").length())
     assertEquals("bob@example.com", engine.store.loadState().vaultEmail)
     assertTrue(engine.store.loadState().collectionPins.isEmpty())
+  }
 
-    // 3) Same-account API key with a stale caller email does NOT trigger a spurious switch gate
-    seenRequests.clear()
-    signer.lastDescription = null
+  @Test
+  fun engineSkipsSpuriousSwitchGateForSameAccountStaleApiKeyEmail() {
+    val (engine, signer, meta) = createUnboundChangedHarness("engine-apikey-stale")
+    val (_, transport) = meta
+    engine.store.commitSyncGeneration("maint-bob", "scope-bob") {
+      it.copy(serverUrl = "https://vault.example.com", vaultEmail = "bob@example.com")
+    }
+
+    val seenRequests = mutableListOf<JSONObject>()
     transport.bitwardenSyncHandler = { req ->
       seenRequests.add(req)
-      JSONObject()
-        .put("ok", true)
-        .put(
-          "data",
-          JSONObject()
-            .put("sealed_maint_b64", "maint-bob-2")
-            .put("sealed_scope_b64", "scope-bob-2")
-            .put("account_email", "bob@example.com")
-            .put("catalog_items", JSONArray())
-            .put("organizations", JSONArray())
-            .put("warnings", JSONArray())
-        )
-        .toString()
+      makeApiKeySyncSuccess("maint-bob-2", "scope-bob-2", "bob@example.com")
     }
+    signer.lastDescription = null
     var staleEmailRes: Map<String, Any?>? = null
-    val staleEmailAuth =
-      JSONObject()
-        .put(
-          "ApiKey",
-          JSONObject()
-            .put("email", "stale-typo@example.com")
-            .put("client_id", "user.bob")
-            .put("client_secret", "sec")
-            .put("master_password", "pw")
-        )
     engine.syncVault(
       AndroidSyncVaultRequest(
         serverUrl = "https://vault.example.com",
-        authJson = staleEmailAuth,
+        authJson = makeApiKeyAuthJson(email = "stale-typo@example.com"),
         deviceName = null,
         collectionPins = null,
         itemPins = null,

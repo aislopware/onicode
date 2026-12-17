@@ -67,13 +67,15 @@ internal class OniVaultSyncCoordinator(
     }
   }
 
-  fun syncVault(
-    req: AndroidSyncVaultRequest,
-    onSuccess: (Map<String, Any?>) -> Unit,
-    onError: (String, String) -> Unit
-  ) {
-    signer.probeKeyProtection()?.let { store.verifyOrRecordKeyProtection(it) }
-    val state = store.loadState()
+  private data class SyncSwitchDecision(
+    val vaultSwitched: Boolean,
+    val promptDescription: String?
+  )
+
+  private fun detectSyncSwitch(
+    state: PersistedMobileVaultState,
+    req: AndroidSyncVaultRequest
+  ): SyncSwitchDecision {
     val serverChanged =
       !state.serverUrl.isNullOrEmpty() &&
         canonicalBitwardenOrigin(state.serverUrl) != canonicalBitwardenOrigin(req.serverUrl)
@@ -82,36 +84,46 @@ internal class OniVaultSyncCoordinator(
       !state.vaultEmail.isNullOrEmpty() &&
         !incomingEmail.isNullOrEmpty() &&
         !state.vaultEmail.equals(incomingEmail, ignoreCase = true)
-    val vaultSwitched = serverChanged || accountChanged
     val mutatesPins = req.collectionPins != null || req.itemPins != null
+    val description =
+      when {
+        serverChanged -> {
+          val host = OniVaultCrypto.sanitizePromptFragment(req.serverUrl, 64)
+          "Switch Bitwarden server to $host"
+        }
+        accountChanged -> "Switch Bitwarden vault account"
+        mutatesPins -> "Update Bitwarden scope pins during vault sync"
+        else -> null
+      }
+    return SyncSwitchDecision(
+      vaultSwitched = serverChanged || accountChanged,
+      promptDescription = description
+    )
+  }
+
+  fun syncVault(
+    req: AndroidSyncVaultRequest,
+    onSuccess: (Map<String, Any?>) -> Unit,
+    onError: (String, String) -> Unit
+  ) {
+    signer.probeKeyProtection()?.let { store.verifyOrRecordKeyProtection(it) }
+    val state = store.loadState()
+    val decision = detectSyncSwitch(state, req)
     val publishBroker = resolveOptionalPublishBroker(req.publishToBrokerIdHex)
+    val baseCollections = if (decision.vaultSwitched) emptyMap() else state.collectionPins
+    val baseItems = if (decision.vaultSwitched) emptyMap() else state.itemPins
     val ctx =
       SyncExecutionContext(
         req = req,
         initialState = state,
         publishBroker = publishBroker,
-        mergedCollections =
-          if (vaultSwitched) {
-            req.collectionPins ?: emptyMap()
-          } else {
-            req.collectionPins
-              ?: state.collectionPins
-          },
-        mergedItems =
-          if (vaultSwitched) req.itemPins ?: emptyMap() else req.itemPins ?: state.itemPins,
-        vaultSwitched = vaultSwitched
+        mergedCollections = req.collectionPins ?: baseCollections,
+        mergedItems = req.itemPins ?: baseItems,
+        vaultSwitched = decision.vaultSwitched
       )
 
-    if (vaultSwitched || mutatesPins) {
-      val description =
-        when {
-          serverChanged -> {
-            val host = OniVaultCrypto.sanitizePromptFragment(req.serverUrl, 64)
-            "Switch Bitwarden server to $host"
-          }
-          accountChanged -> "Switch Bitwarden vault account"
-          else -> "Update Bitwarden scope pins during vault sync"
-        }
+    val description = decision.promptDescription
+    if (description != null) {
       signer.runWithBiometricPresence(
         prompt =
           BiometricPromptCopy(
