@@ -1034,7 +1034,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           makeProjection(currentShell(), {
             runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
           });
-        const input = "echo /api/hooks/task/token\nprintf '😀'";
+        const token = "a".repeat(43);
+        const input = `echo /api/hooks/task/${token}\nprintf '😀'`;
         const output = "😀a".repeat(30_000);
         const rows = Array.from({ length: 60 }, (_, position) =>
           makeTimelineRow({
@@ -1089,7 +1090,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           }
           expect(positions).toEqual(rows.map((row) => row.position));
 
-          const redacted = input.replace("token", "[withheld]");
+          const redacted = input.replace(token, "[withheld]");
           const pages: Array<string> = [];
           const inputs: string[] = [];
           const outputs: string[] = [];
