@@ -5271,7 +5271,7 @@
   "2f6c81d757321d23": "teraz",
   "8d962e28492f3fd6": [["minutes"], " min"],
   "410d2dafa1c24692": [["hours"], " godz."],
-  "82e06f1c9780e8ed": [["days"], " dni"],
+  "82e06f1c9780e8ed": [["days"], " d."],
   "758efd84eae21704": [
     [
       "kind",
@@ -8551,7 +8551,7 @@
     "."
   ],
   "ae26cde57e70ff51": [["source"], ": Brak zgłoszonych kont."],
-  "b8b564f4038a8c82": [["days"], " dni ", ["hours"], " godz."],
+  "b8b564f4038a8c82": [["days"], " d. ", ["hours"], " godz."],
   "749971a0806cfceb": "Brak odłożonych kredytów resetu",
   "aabca63ff16b7016": ["odłożono ", ["count"], " · wygasa za ", ["expires"]],
   "3ad4d91af683023d": ["odłożono ", ["count"]],
@@ -8946,7 +8946,7 @@
   "7c3356f5c9b20257": "<1 min",
   "be0b1613de92e6ea": [["count"], " min"],
   "2623428ac6566efa": [["count"], " godz."],
-  "0494da6b334ce1dc": [["count"], " dni"],
+  "0494da6b334ce1dc": [["count"], " d."],
   "5c096da59920f00f": "Punkt listy",
   "f92b4a0c6d770bb0": "Zagnieżdżony punkt listy",
   "28ea3e1a9f9cf7ad": ["Element listy ", ["n"]],

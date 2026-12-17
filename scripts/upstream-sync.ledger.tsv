@@ -10760,3 +10760,4 @@ d952a98109	skip	Onicode replaced stage-label SidebarStageBackdrop with pixel sky
 e202369828	take	adapted acpMcpFallbackCall without upstream tool-call proxy (Onicode uses #968 Unified Code Mode)
 bd60aee109	skip	hosted web app only; Onicode removed resolveCurrentOriginPairingUrl
 086333578a	take	fix(web): an ssh:// address in Add environment keeps its username and host (#58195)
+5d7b56d150	take	surgically updated Polish day-label keys in web and mobile pl.json
