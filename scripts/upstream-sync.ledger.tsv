@@ -10645,3 +10645,4 @@ f70559d75f	take	keep themed colors test alongside new synchronized frame test
 24076bc88d	skip	removed 149_HomeWidgetInlineWorkOutput (Nitro Home Screen widgets skipped)
 0f476d9c15	skip	removed T3 Connect surface
 8e0ad9fc8e	take	fix(web): pasting Windows CRLF text into the terminal no longer doubles line breaks (#57979)
+f307d7f133	take	drop absent docs/internals/07_server-updates.md; preserve requestRejectedUpdate helper + add retained/slow checks
