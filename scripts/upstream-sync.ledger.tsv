@@ -10684,3 +10684,4 @@ b85576c87a	take	fix(server): /compact no longer recreates a removed worktree and
 a32f2cb30d	take	perf(web): traverse search text without allocating per-token node lists (#58042)
 4b664c2cf7	take	perf(web): reuse project grouping indexes across snapshot readers (#58043)
 beb3956472	take	perf(web): skip diff panel renders when only provider check times change (#58046)
+fb4130c62a	take	fix(client-runtime): snooze options a week or more away show their date (#58011)
