@@ -10759,3 +10759,4 @@ d952a98109	skip	Onicode replaced stage-label SidebarStageBackdrop with pixel sky
 315526c004	take	bumped DocumentText.ts VERSION to 52 (instead of upstream per-extension attachmentPaths.ts) and unified odfStyleProperty across ODF text/paragraph/table styles
 e202369828	take	adapted acpMcpFallbackCall without upstream tool-call proxy (Onicode uses #968 Unified Code Mode)
 bd60aee109	skip	hosted web app only; Onicode removed resolveCurrentOriginPairingUrl
+086333578a	take	fix(web): an ssh:// address in Add environment keeps its username and host (#58195)
