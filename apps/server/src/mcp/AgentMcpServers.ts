@@ -49,7 +49,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 
 /**
- * A plain reference comes along. A written value is sensitive: the listing leaves it behind for the
+ * A plain reference or "" comes along. A written value is sensitive: the listing leaves it behind for the
  * user to enter again, while the startup import (`keep`) carries it into the secret store.
  */
 function variables(
@@ -61,7 +61,7 @@ function variables(
   if (!isRecord(record)) return [];
   return Object.entries(record).flatMap(([name, value]) => {
     if (typeof value !== "string") return [];
-    if (REFERENCE.test(value)) return [{ name, value, sensitive: false }];
+    if (value === "" || REFERENCE.test(value)) return [{ name, value, sensitive: false }];
     valuesToEnter.push(label(name));
     return [{ name, value: keep ? value : "", sensitive: true }];
   });

@@ -10663,3 +10663,4 @@ d165bbde3a	take	renumbered migration 150 -> 181_ActiveThreadGroupIndex
 354bcff223	take	fix(server): importing a Codex MCP server keeps env_vars written as tables (#58016)
 b1081d5d1f	take	preserve keep param and oauth in AgentMcpServers.ts
 91d7334ae9	take	fix(server): read Cursor's MCP servers from ~/.cursor even with CURSOR_CONFIG_DIR set (#58018)
+8fe8f7b1f0	take	preserve keep parameter in AgentMcpServers variables()
