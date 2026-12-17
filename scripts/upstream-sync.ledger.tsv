@@ -10779,3 +10779,4 @@ b0f2543363	take	fix(server): worktree setup output keeps lines that end like a l
 6830ecbc52	take	fix(client-runtime): review order puts an imported .d.ts file before the file that imports it (#58206)
 a89dc4b1da	take	fix(shared): preview configure.ac attachments as text (#58223)
 37b4d20f80	skip	Onicode does not have HomeWidgetInlineWorkOutput / widget_set migration
+3c775861f0	take	kept SSH assertion instead of removed RELAY and added .lan test
