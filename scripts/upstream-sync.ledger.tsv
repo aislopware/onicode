@@ -10800,3 +10800,4 @@ e84bde7c63	take	fix(server): filtered milestone reads no longer report truncated
 93ad3a9fa0	skip	mobile-nitro only; classic RN apps/mobile does not have crashLog.logic.ts/createStartupCrashRecord
 51a21d1a8c	take	perf(web): build PR comment groups in a single pass without copying every reply prefix (#58254)
 d18969ef3b	take	bumped DocumentText.ts VERSION to 54 and kept Onicode odf hidden-text guard
+267736e084	take	preserved FORMATTER_OPT.trim and FORMATTER_OPT.selection before ghostty_formatter_format_alloc
