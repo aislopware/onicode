@@ -10607,3 +10607,4 @@ aca951cf6c	take	fix(shared): preview Xcode plist, storyboard and xib attachments
 382952e577	take	fix(cli): onicode service protect's restart hint keeps --base-dir (#57918)
 6c936b7007	take	preserve generatedTitle and command.generated guard
 98f871f965	take	fix(cli): onicode pair's remote access note keeps --base-dir (#57920)
+7eb44c9f45	take	fix(server): a service on a custom Onicode home logs the onicode pair command that finds it (#57921)
