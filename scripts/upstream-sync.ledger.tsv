@@ -10742,3 +10742,4 @@ f88283b2d3	take	fix(provider-muse): Muse turns report the model they ran on (#58
 ff623f39b2	take	preserved Onicode hasFailure check in presentation.ts, wired formatConjunctionList in updateEverything.logic.ts, and surgically removed unused i18n key across all 22 locale files
 4cb126cd5a	take	fix(web): provider retry delays use the app language's decimal separator (#58153)
 4fbbf3c6ad	take	resolved import conflict in useComposerSend.ts
+29a6c8a296	take	fix(server): stop charging unselected object keys against the transcript JSON scan budget (#58169)
