@@ -10764,3 +10764,4 @@ bd60aee109	skip	hosted web app only; Onicode removed resolveCurrentOriginPairing
 04ab6c2f63	take	surgically applied plural workflow-runs i18n keys across all 22 locale files
 13ab3bede8	take	fix(server): finished Antigravity subagents settle instead of lingering in the sidebar (#58132)
 5100674a66	take	added /s flag to Onicode MOBILE_NATIVE regex and preserved NUL-delimited path parsing
+2fb85d8fbe	take	kept Onicode resolveLinkTarget symlink containment and MAX_PENDING_LINK_TARGET_PROBES concurrency cap in isFile()
