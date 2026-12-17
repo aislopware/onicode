@@ -1087,7 +1087,7 @@ const ACP_MCP_CALL_ENV_REF =
 const ACP_MCP_LAUNCHER_BASENAME =
   /^(?:node|nodejs|bun|deno|electron|onicode(?:[-_ ]?dev)?)(?:\.(?:exe|cmd|bat))?$/i;
 const ACP_MCP_NODE_ENV_REF =
-  /ONICODE_ACP_MCP_NODE|^(?:\$\{?NODE(?:_BIN|_PATH)?\}?|\$env:NODE(?:_BIN|_PATH)?|%NODE(?:_BIN|_PATH)?%)$/i;
+  /ONICODE_ACP_MCP_NODE|^(?:\$\{?[A-Za-z_][A-Za-z0-9_]*(?:[:#%/][^}]*)?\}?|\$env:[A-Za-z_][A-Za-z0-9_]*|%[A-Za-z_][A-Za-z0-9_]*%)$/i;
 const SHELL_INTERPRETER_BASENAME = /^(?:sh|bash|zsh|dash|ash|ksh|mksh|fish)(?:\.exe)?$/i;
 const WINDOWS_CMD_BASENAME = /^cmd(?:\.exe)?$/i;
 const POWERSHELL_BASENAME = /^(?:pwsh|powershell)(?:\.exe)?$/i;
@@ -1418,9 +1418,10 @@ function isShellWordBreak(ch: string): boolean {
   );
 }
 
-/** Finds the matching `)` for a `$(` command substitution, tracking nested quotes and parens. */
+/** Finds the matching `)` for a `$(`, `$((`, `<(`, or `>(` group, skipping quotes and heredocs. */
 function findCommandSubstitutionEnd(command: string, openParen: number): number {
   const stack: Array<"paren" | "dquote"> = ["paren"];
+  const pendingHeredocs: Array<{ readonly delimiter: string; readonly stripTabs: boolean }> = [];
   let i = openParen + 1;
   while (i < command.length && stack.length > 0) {
     const ch = command[i]!;
@@ -1434,12 +1435,71 @@ function findCommandSubstitutionEnd(command: string, openParen: number): number 
         i += 1;
         continue;
       }
-      if (ch === "$" && command[i + 1] === "(" && command[i + 2] !== "(") {
+      if (ch === "$" && command[i + 1] === "(") {
         stack.push("paren");
         i += 2;
         continue;
       }
       i += 1;
+      continue;
+    }
+    if (ch === "#" && (i === openParen + 1 || isShellWordBreak(command[i - 1]!))) {
+      while (i < command.length && command[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "\n") {
+      i += 1;
+      while (pendingHeredocs.length > 0 && i <= command.length) {
+        const heredoc = pendingHeredocs.shift()!;
+        while (i < command.length) {
+          const nl = command.indexOf("\n", i);
+          const rawLine = nl === -1 ? command.slice(i) : command.slice(i, nl);
+          i = nl === -1 ? command.length : nl + 1;
+          const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+          const comparable = heredoc.stripTabs ? line.replace(/^\t+/, "") : line;
+          if (comparable === heredoc.delimiter) break;
+        }
+      }
+      continue;
+    }
+    if (ch === "<" && command[i + 1] === "<" && command[i + 2] !== "<") {
+      const stripTabs = command[i + 2] === "-";
+      i = skipShellHorizontalSpace(command, i + (stripTabs ? 3 : 2));
+      if (i < command.length && !isShellWordBreak(command[i]!)) {
+        const delimStart = i;
+        let delimiter = "";
+        while (i < command.length && !isShellWordBreak(command[i]!)) {
+          const dch = command[i]!;
+          if (dch === "'") {
+            i += 1;
+            const litStart = i;
+            while (i < command.length && command[i] !== "'") i += 1;
+            delimiter += command.slice(litStart, i);
+            if (i < command.length) i += 1;
+          } else if (dch === '"') {
+            i += 1;
+            while (i < command.length && command[i] !== '"') {
+              if (command[i] === "\\" && i + 1 < command.length) {
+                delimiter += command[i + 1]!;
+                i += 2;
+              } else {
+                delimiter += command[i]!;
+                i += 1;
+              }
+            }
+            if (i < command.length) i += 1;
+          } else if (dch === "\\" && i + 1 < command.length) {
+            delimiter += command[i + 1]!;
+            i += 2;
+          } else {
+            delimiter += dch;
+            i += 1;
+          }
+        }
+        if (i > delimStart) {
+          pendingHeredocs.push({ delimiter, stripTabs });
+        }
+      }
       continue;
     }
     if (ch === "'") {
@@ -1510,9 +1570,11 @@ function readShellWord(
             continue;
           }
         }
-        if (inner === "$" && command[i + 1] === "(" && command[i + 2] !== "(") {
+        if (inner === "$" && command[i + 1] === "(") {
           const closeParen = findCommandSubstitutionEnd(command, i + 1);
-          substitutions.push(command.slice(i + 2, closeParen));
+          if (command[i + 2] !== "(") {
+            substitutions.push(command.slice(i + 2, closeParen));
+          }
           const after = Math.min(closeParen + 1, command.length);
           value += command.slice(i, after);
           i = after;
@@ -1542,9 +1604,11 @@ function readShellWord(
       i += 1;
       continue;
     }
-    if (ch === "$" && command[i + 1] === "(" && command[i + 2] !== "(") {
+    if (ch === "$" && command[i + 1] === "(") {
       const closeParen = findCommandSubstitutionEnd(command, i + 1);
-      substitutions.push(command.slice(i + 2, closeParen));
+      if (command[i + 2] !== "(") {
+        substitutions.push(command.slice(i + 2, closeParen));
+      }
       const after = Math.min(closeParen + 1, command.length);
       value += command.slice(i, after);
       i = after;
@@ -1575,6 +1639,18 @@ function skipShellHorizontalSpace(command: string, index: number): number {
     }
   }
   return i;
+}
+
+function extractPipedCatStdin(command: ShellSimpleCommand): ShellStdinSource | undefined {
+  if (command.stdin === undefined || command.stdin.kind === "other") return undefined;
+  const pos = skipShellCommandPrefixes(command.words);
+  const head = command.words[pos];
+  if (head === undefined || wordBasename(head.value) !== "cat") return undefined;
+  const rest = command.words.slice(pos + 1);
+  if (rest.length === 0 || (rest.length === 1 && rest[0]!.value === "-")) {
+    return command.stdin;
+  }
+  return undefined;
 }
 
 function parseShellSimpleCommands(command: string): ReadonlyArray<ShellSimpleCommand> {
@@ -1635,8 +1711,13 @@ function parseShellSimpleCommands(command: string): ReadonlyArray<ShellSimpleCom
       continue;
     }
     if (ch === "|") {
+      const isLogicalOr = command[i + 1] === "|";
+      const pipedSource = !isLogicalOr ? extractPipedCatStdin(current) : undefined;
       finishCommand();
-      i += command[i + 1] === "|" || command[i + 1] === "&" ? 2 : 1;
+      if (pipedSource !== undefined) {
+        current.stdin = pipedSource;
+      }
+      i += isLogicalOr || command[i + 1] === "&" ? 2 : 1;
       continue;
     }
     if (ch === "&") {
@@ -1650,7 +1731,22 @@ function parseShellSimpleCommands(command: string): ReadonlyArray<ShellSimpleCom
       continue;
     }
 
-    // Optional file-descriptor prefix immediately before `<` or `>` (e.g. `2>&1`, `3<<EOF`).
+    // Process substitution `<(...)` / `>(...)` expands to a path argument, not a redirection.
+    if ((ch === "<" || ch === ">") && command[i + 1] === "(") {
+      const closeParen = findCommandSubstitutionEnd(command, i + 1);
+      current.substitutions.push(command.slice(i + 2, closeParen));
+      const after = Math.min(closeParen + 1, command.length);
+      if (expectRedirectTarget) {
+        expectRedirectTarget = false;
+      } else {
+        const raw = command.slice(i, after);
+        current.words.push({ start: i, end: after, raw, value: raw });
+      }
+      i = after;
+      continue;
+    }
+
+    // Optional file-descriptor prefix immediately before `<` or `>` (e.g. `2>&1`, `3<<EOF`, `0>&3`).
     let fdEnd = i;
     while (fdEnd < command.length && command[fdEnd]! >= "0" && command[fdEnd]! <= "9") {
       fdEnd += 1;
@@ -1660,7 +1756,7 @@ function parseShellSimpleCommands(command: string): ReadonlyArray<ShellSimpleCom
     const redirCh = command[redirAt];
     if (redirCh === "<" || redirCh === ">") {
       const fd = hasExplicitFd ? Number(command.slice(i, fdEnd)) : undefined;
-      const isStdin = redirCh === "<" && (fd === undefined || fd === 0);
+      const isStdin = fd === 0 || (redirCh === "<" && fd === undefined);
       if (redirCh === "<" && command[redirAt + 1] === "<") {
         if (command[redirAt + 2] === "<") {
           // Here-string `<<< word`

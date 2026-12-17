@@ -14613,8 +14613,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               message.scope !== "local" &&
               input.replayed !== true
             ) {
-              const slug = (id: string) =>
-                resolveClaudeReportedModelSlug(modelCatalog, id.trim().replace(/\[1m\]$/i, ""));
+              const slug = (id: string) => resolveClaudeReportedModelSlug(modelCatalog, id);
               const from = slug(message.original_model);
               const to = slug(message.fallback_model);
               const selection = context.input.modelSelection;

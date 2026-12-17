@@ -1821,6 +1821,27 @@ describe("extractMcpToolCallIdentity", () => {
         `${call} html_render - <<< '{"path":"/tmp/wrong.html"}' <<'EOF'\n{"path":"/tmp/p.html"}\nEOF`,
         { ...render, input: page },
       ],
+      [`${call} html_render - 3</dev/null <<'EOF' 0>&3\n{"path":"/tmp/wrong.html"}\nEOF`, render],
+      [
+        `cat <<'EOF' | ${call} html_render -\n{"path":"/tmp/p.html"}\nEOF`,
+        { ...render, input: page },
+      ],
+      [`cat <<< '{"path":"/tmp/p.html"}' | ${call} html_render -`, { ...render, input: page }],
+      [
+        `cat <<'EOF' | ${call} html_render - < /tmp/other.json\n{"path":"/tmp/wrong.html"}\nEOF`,
+        render,
+      ],
+      [
+        `git commit -m "$(cat <<'EOF'\nfix: don't crash\nEOF\n)" && ${call} html_render '{"path":"/tmp/p.html"}'`,
+        { ...render, input: page },
+      ],
+      [
+        `N="$ONICODE_ACP_MCP_NODE"; "$N" acp-mcp-call html_render '{"path":"/tmp/p.html"}'`,
+        { ...render, input: page },
+      ],
+      ["echo $((1 + 2)) acp-mcp-call task_status '{}'", undefined],
+      ["cat <(printf hi) acp-mcp-call task_status '{}'", undefined],
+      [`cat <(${call} html_render '{"path":"/tmp/p.html"}')`, { ...render, input: page }],
       [`${call} memory_retain '{}'`, undefined],
     ];
     for (const [command, expected] of rows) {
