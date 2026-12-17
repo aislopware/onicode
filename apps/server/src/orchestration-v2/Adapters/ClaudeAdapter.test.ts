@@ -3464,8 +3464,8 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         entry(2, "assistant", [{ type: "text", text: "It is a small CLI." }]),
       ];
       yield* fileSystem.writeFileString(sourcePath, `${transcript[0]}\n`);
-      const realRunner = yield* ClaudeAdapter.ClaudeAgentSdkQueryRunner.pipe(
-        Effect.provide(
+      const realRunner = Context.get(
+        yield* Layer.build(
           ClaudeAdapter.layerQueryRunner.pipe(
             Layer.provide(PortScanner.layerTest),
             Layer.provide(
@@ -3476,6 +3476,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             ),
           ),
         ),
+        ClaudeAdapter.ClaudeAgentSdkQueryRunner,
       );
       let copyPath: string | undefined;
       const notification =

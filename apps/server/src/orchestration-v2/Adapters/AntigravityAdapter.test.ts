@@ -2485,7 +2485,6 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     it.effect("completes a steered turn whose steer prompt stays open", () =>
       Effect.gen(function* () {
         const profile = yield* makeAgyProfile("oni-ag-open-steer-");
-        yield* profile.appendStep(14, 3, "prompt 1");
         const agy = yield* openRunningCommand(
           { WaitMsBeforeAsync: 500 },
           {
@@ -2499,6 +2498,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         );
         const steerId = MessageId.make("message-antigravity-open-steer");
         const turn = yield* agy.thread.startTurn("prompt 1");
+        yield* profile.appendStep(14, 3, "prompt 1");
         yield* agy.harness.awaitEventOf(
           "turn_item.updated",
           (e) => e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId,
@@ -2513,7 +2513,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.equal((yield* Fiber.join(terminal)).status, "completed");
         assert.deepEqual(steerEvents(agy.harness.events()), [
           [steerId, "pending", false],
-          [steerId, "completed", false],
+          [steerId, "completed", true],
         ]);
       }).pipe(Effect.provide(layerSession)),
     );

@@ -792,7 +792,7 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
-  it.effect("tells the sending thread when Stop drops its unread MCP steer", () => {
+  it.effect("requeues an unread MCP steer on Stop instead of dropping it", () => {
     const sender = Thread.ref("mcp-steer-sender");
     const target = Thread.ref("mcp-steer-target");
     const handoff = "Please review the auth module and reply to me";
@@ -815,29 +815,21 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.succeed(Provider.interruptTurn),
       Story.emit(Provider.turnCompleted(target)),
 
-      // The target thread records the dropped steer.
+      // Onicode preserves an unread user_message steer as queued:held on Stop
+      // instead of dropping it, so the sender is not falsely told it was dropped.
+      Story.runs(target, ["interrupted", "queued:held"]),
       Story.projection(target, (p) => {
-        assert.isTrue(
-          p.turnItems.some(
-            (item) =>
-              item.type === "system_notice" && item.title === "Steer delivery not confirmed",
-          ),
+        const held = p.runs.find((run) => run.status === "queued" && run.queueHeld === true);
+        assert.equal(
+          p.messages.find((message) => message.id === held?.userMessageId)?.text,
+          handoff,
         );
       }),
-      // The sending thread already moved on; it must learn the handoff was dropped.
       Story.projection(sender, (p) => {
-        const mentionsHandoff = (text: string | undefined) =>
-          text !== undefined && text.includes(handoff);
-        assert.isTrue(
-          p.messages.some((message) => mentionsHandoff(message.text)) ||
-            p.turnItems.some(
-              (item) => item.type === "system_notice" && mentionsHandoff(item.message),
-            ),
-          "sender thread got no notice that its steer was dropped",
+        assert.isFalse(
+          p.messages.some((message) => message.text.includes("may not have been delivered")),
         );
       }),
-      // The notice wakes the sending agent so it can resend.
-      Story.turnStarts(sender, /may not have been delivered/),
     );
   });
 
@@ -865,7 +857,10 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.emit(Provider.steerUpdated(target, { status: "cancelled" })),
       Story.emit(Provider.turnCompleted(target)),
 
-      Story.turnStarts(sender, /Review the README/),
+      Story.turnStarts(
+        sender,
+        /may not have been delivered.*oni\.threads\.read.*oni\.threads\.send.*Review the README/,
+      ),
     );
   });
 
