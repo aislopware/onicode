@@ -10682,3 +10682,4 @@ d522e53734	take	resolved import conflict in threadLifecycle.ts
 14479b1e6a	take	clean merge preserving Onicode HOUSEKEEPING_TOOL_RE
 b85576c87a	take	fix(server): /compact no longer recreates a removed worktree and branch (#57791)
 a32f2cb30d	take	perf(web): traverse search text without allocating per-token node lists (#58042)
+4b664c2cf7	take	perf(web): reuse project grouping indexes across snapshot readers (#58043)
