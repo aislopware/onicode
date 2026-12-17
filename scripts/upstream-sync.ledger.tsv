@@ -10786,3 +10786,4 @@ be921b4b98	take	fix(claude): follow the session model after a safeguard fallback
 9737acbbcb	skip	mobile-nitro only; classic RN apps/mobile does not use t3Platform/composerAttachments queued-edit imports
 299028bd95	take	replaced withReplySources with withContextSources using Onicode Code Mode oni.threads.read(...)
 e38463bcee	take	mapped upstream threadFeed.ts sent-message itemId & threadFeedEntryMatchesSource onto classic RN apps/mobile/src/lib/threadActivity.ts
+2f226a0fc6	take	fix(shared): skip empty {} objects in prose when extracting JSON replies (#58237)
