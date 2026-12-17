@@ -10595,3 +10595,4 @@ d08097311a	take	fix(server): saving a shortcut keeps extra fields on other keybi
 2c5134f7a9	take	fix(server): device_open Windows examples escape typographic apostrophes in the launcher path (#57894)
 df6ed4d84e	take	fix(web): the Welcome page sign-in command escapes typographic apostrophes in a Windows binary path (#57916)
 b4c78c7410	take	kept Onicode's graphemeFloor/graphemeCeil from String.ts over Array.from+graphemeCutIndex
+3d9f600f9f	take	kept Onicode's graphemeFloor/graphemeCeil from String.ts over fresh Intl.Segmenter
