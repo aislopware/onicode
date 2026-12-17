@@ -10802,3 +10802,4 @@ e84bde7c63	take	fix(server): filtered milestone reads no longer report truncated
 d18969ef3b	take	bumped DocumentText.ts VERSION to 54 and kept Onicode odf hidden-text guard
 267736e084	take	preserved FORMATTER_OPT.trim and FORMATTER_OPT.selection before ghostty_formatter_format_alloc
 c2954ccd5b	take	fix(web): size a lone message image's frame to the image (#58212)
+e2f49af163	take	kept XIcon from ~/icons alongside cn and VOICE_LEVEL_PILL_SURFACE
