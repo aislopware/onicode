@@ -10806,3 +10806,4 @@ e2f49af163	take	kept XIcon from ~/icons alongside cn and VOICE_LEVEL_PILL_SURFAC
 86f8dd7c38	take	perf(web): jump to the visible page range while scrolling long PDFs (#58253)
 2acec32b0d	skip	mobile-nitro only; classic RN apps/mobile does not have composerDrafts/threadRun queued-edit chips
 1102e570ff	take	perf(build): resolve each bundled module directory once per license manifest (#58247)
+a44f0be219	take	kept Onicode cache constants alongside GIT_PROCESS_CONCURRENCY semaphore

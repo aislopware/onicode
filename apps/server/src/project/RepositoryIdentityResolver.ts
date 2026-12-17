@@ -12,10 +12,12 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import { flow } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -36,6 +38,9 @@ const DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY = 512;
 // Minute-by-minute sweeps need cached hits; clone, publish and PR discovery force refresh.
 const DEFAULT_RESOLVED_CACHE_TTL = Duration.minutes(15);
 const DEFAULT_UNKNOWN_CACHE_TTL = Duration.minutes(1);
+// Pull request reads resolve every project and tracked folder at once, and entries filled
+// together expire together; uncapped, that started hundreds of Git processes in one burst.
+const GIT_PROCESS_CONCURRENCY = 4;
 const MAX_GITFILE_HOPS = 8;
 const MAX_GIT_CONFIG_SCAN_BYTES = 1024n * 1024n;
 const GIT_CONFIG_INCLUDE_SECTION_RE = /^\s*\[\s*include(?:if)?\b/im;
@@ -848,7 +853,11 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
 export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   options: RepositoryIdentityResolverOptions = {},
 ) {
-  const processRunner = yield* ProcessRunner.ProcessRunner;
+  const unboundedRunner = yield* ProcessRunner.ProcessRunner;
+  const gitProcesses = yield* Semaphore.make(GIT_PROCESS_CONCURRENCY);
+  const processRunner = ProcessRunner.ProcessRunner.of({
+    run: flow(unboundedRunner.run, gitProcesses.withPermits(1)),
+  });
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   // Optional only so bare RepositoryIdentityResolver test harnesses build; the server always provides it.
