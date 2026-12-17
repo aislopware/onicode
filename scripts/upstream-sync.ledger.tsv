@@ -10617,3 +10617,4 @@ f4f7fa4557	take	resolve test indentation in ThreadLinkPicker.logic.test.ts
 780dac87d5	take	perf(shared): copy literal ASCII bytes directly when decoding quoted Git paths (#57944)
 307aa1e9cf	take	fix(shared): typo search finds titles with decomposed kana (#57917)
 58d4216381	take	perf(shared): count indentation columns without allocating character arrays (#57934)
+f3c1efc84a	skip	kept Onicode PR #1212 ClaudeExecutable.ts (discriminated LauncherTargetRead, .cjs/uppercase ESM, resolveWindowsClaudeNodeExecutable)
