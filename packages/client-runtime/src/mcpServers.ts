@@ -326,8 +326,11 @@ function oauthOf(draft: McpServerDraft): Extract<McpServerTransport, { type: "ht
   };
 }
 
-/** The config to save. `previous` is the server being edited: its on/off switch carries over. */
-export function configOf(draft: McpServerDraft, previous?: McpServerConfig): McpServerConfig {
+/** The config to save. `previous` is the server being edited or imported: its switch carries over. */
+export function configOf(
+  draft: McpServerDraft,
+  previous?: Pick<McpServerConfig, "enabled">,
+): McpServerConfig {
   const variables = draft.variables.map((variable) => variableOf(draft, variable));
   const transport: McpServerTransport =
     draft.kind === "stdio"

@@ -1,5 +1,6 @@
 import type { ProjectEntry } from "@onicode/contracts";
 import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@onicode/shared/searchRanking";
+import { graphemeCeil, graphemeFloor } from "@onicode/shared/String";
 
 export const PROJECT_FILE_PICKER_RESULT_LIMIT = 200;
 
@@ -35,6 +36,17 @@ function composedCharacters(text: string): string[] {
     }
   }
   return chars;
+}
+
+// A bold part is shaped alone, so a highlight inside 👍🏽 or किताबें takes the whole cluster.
+function wholeGraphemes(value: string, indices: ReadonlyArray<number>): number[] {
+  const whole: number[] = [];
+  for (const [start, end] of groupMatchRanges(indices)) {
+    const from = Math.max(graphemeFloor(value, start), (whole.at(-1) ?? -1) + 1);
+    const to = graphemeCeil(value, end);
+    for (let i = from; i < to; i += 1) whole.push(i);
+  }
+  return whole;
 }
 
 function fileName(path: string): string {
@@ -92,7 +104,7 @@ function findMatchIndices(value: string, queryChars: ReadonlyArray<string>): num
     }
   }
 
-  return queryIndex === queryChars.length ? indices : null;
+  return queryIndex === queryChars.length ? wholeGraphemes(value, indices) : null;
 }
 
 export function groupMatchRanges(
@@ -140,7 +152,10 @@ export function getProjectFilePickerMatches(
 
     const name = fileName(entry.path);
     const nameMatchIndices = findMatchIndices(name, queryChars);
-    const pathMatchIndices = findMatchIndices(entry.path, queryChars);
+    // The path bolds the name's match, not the first letters it finds across folder names.
+    const pathMatchIndices =
+      nameMatchIndices?.map((index) => index + entry.path.length - name.length) ??
+      findMatchIndices(entry.path, queryChars);
     matches.push({
       name,
       nameMatchIndices: nameMatchIndices ?? [],

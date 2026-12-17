@@ -146,6 +146,7 @@ function parseJson(text: string): unknown {
 export function isJsonToolText(text: string): boolean {
   if (parseJson(text) !== undefined) return true;
   const trimmed = text.trim();
+  if (!/^[[{"\dntf-]/.test(trimmed)) return false;
   const documents = trimmed.split(/\n\s*\n/);
   if (documents.length > 1 && documents.every((document) => parseJson(document) !== undefined)) {
     return true;
@@ -457,8 +458,15 @@ const PI_CONTINUATION_LINE =
   /^\[(?:Showing lines (\d+)-\d+ of \d+(?: \([^)\r\n]*\))?\.|\d+ more lines in file\.) Use offset=\d+ to continue\.\]$/;
 const OPENCODE_CONTINUATION_LINE =
   /^\((?:Output capped at [^)\r\n]+\. )?Showing lines (\d+)-\d+(?: of \d+)?\. Use offset=\d+ to continue\.\)$/;
+const EOF_MARKER_LINE = /^\(End of file - total (\d+) lines\)$/;
 const SYSTEM_REMINDER_OPEN = "<system-reminder>";
 const SYSTEM_REMINDER_CLOSE = "</system-reminder>";
+
+interface FileReadEofMatch {
+  readonly index: number;
+  readonly totalLines: string;
+  readonly note: string | undefined;
+}
 
 interface FileReadContinuationMatch {
   readonly index: number;
@@ -476,6 +484,48 @@ function blankLineBreakBefore(text: string, index: number): number | null {
   pos -= 1;
   if (pos > 0 && text[pos - 1] === "\r") pos -= 1;
   return pos;
+}
+
+function matchFileReadEof(raw: string): FileReadEofMatch | null {
+  const end = raw.endsWith("\r\n")
+    ? raw.length - 2
+    : raw.endsWith("\n")
+      ? raw.length - 1
+      : raw.length;
+  const trimmed = raw.slice(0, end);
+
+  const lastLineStart = trimmed.lastIndexOf("\n") + 1;
+  const lastBreakStart = blankLineBreakBefore(trimmed, lastLineStart);
+  if (lastBreakStart !== null) {
+    const eofMatch = EOF_MARKER_LINE.exec(trimmed.slice(lastLineStart));
+    if (eofMatch?.[1] !== undefined) {
+      return { index: lastBreakStart, totalLines: eofMatch[1], note: undefined };
+    }
+  }
+
+  if (!trimmed.endsWith(SYSTEM_REMINDER_CLOSE)) return null;
+  let searchFrom = trimmed.length - SYSTEM_REMINDER_CLOSE.length;
+  while (searchFrom >= 0) {
+    const reminderStart = trimmed.lastIndexOf(SYSTEM_REMINDER_OPEN, searchFrom);
+    if (reminderStart === -1) return null;
+    const beforeReminder = blankLineBreakBefore(trimmed, reminderStart);
+    if (beforeReminder !== null && beforeReminder > 0) {
+      const lineStart = trimmed.lastIndexOf("\n", beforeReminder - 1) + 1;
+      const breakStart = blankLineBreakBefore(trimmed, lineStart);
+      if (breakStart !== null) {
+        const eofMatch = EOF_MARKER_LINE.exec(trimmed.slice(lineStart, beforeReminder));
+        if (eofMatch?.[1] !== undefined) {
+          return {
+            index: breakStart,
+            totalLines: eofMatch[1],
+            note: trimmed.slice(reminderStart),
+          };
+        }
+      }
+    }
+    searchFrom = reminderStart - 1;
+  }
+  return null;
 }
 
 function matchFileReadContinuation(raw: string): FileReadContinuationMatch | null {
@@ -649,9 +699,9 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
   }
   if (!path) return null;
 
-  const eof = /\r?\n\r?\n\(End of file - total (\d+) lines\)([\s\S]*)$/.exec(raw);
+  const eof = matchFileReadEof(raw);
   const continuation = matchFileReadContinuation(raw);
-  const note = continuation?.note ?? eof?.[2]?.trim();
+  const note = continuation?.note ?? eof?.note;
   const text = splitFileReadLines(raw.slice(0, eof?.index ?? continuation?.index));
   if (!text) return null;
 
@@ -675,7 +725,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
   const lines = numbered ?? text;
   const partial =
     lines.length > 0 &&
-    (first > 1 || continuation !== null || (eof ? lines.length < Number(eof[1]) : bounded));
+    (first > 1 || continuation !== null || (eof ? lines.length < Number(eof.totalLines) : bounded));
   const startLine = partial && Number.isSafeInteger(first + lines.length - 1) ? first : null;
   return { path, startLine, lines, ...(note ? { note } : {}) };
 }

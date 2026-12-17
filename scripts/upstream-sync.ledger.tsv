@@ -10554,3 +10554,179 @@ ab6027340c	take	fix(shared): command output keeps the lines below an inserted li
 52c7ceeb36	take	fix(web): terminal links open the script in a psql error line (#57844)
 2496ede300	take	fix(server): pull request watch sweeps read the project list once (#57754)
 0148ab9733	take	fix(web): screen readers hear which icon a project action uses (#57864); kept Onicode focus-visible outline styling
+2a9c4210d0	take	fix(web): screen readers hear why an issue tracker token was not saved (#57852)
+33e578f414	skip	removed T3 Connect surface
+eb7b0d2af9	take	preserve combining mark regex in FILE_PATH_PATTERN
+675d6b07bc	take	perf(server): scan only header candidates when indexing review hunks (#57866)
+35d5f8f324	take	fix(web): link go.mod and go.work parse errors in the terminal (#57867)
+10282cd332	take	fix(acp-registry): show the plan MiniMax Code sends before plan review (#57775)
+579b3858f7	take	preserve api.retainHubs in refreshSources
+fa13a67693	take	fix(acp): files an ACP agent creates show as new in their diff (#57836)
+e38460d393	take	import quoteGitPatchPath and quote patch paths
+8804ad9403	take	fix(codex): a file Codex moves keeps its old name in the diff (#57813)
+dfb7fc0ee7	take	adopted upstream markdownHeadingSlug over hastPlainTextDeep for math headings; kept Onicode's ChunkedMarkdown markdownHeadingPiece
+3262b21089	take	export visitMarkdownLines in markdownLinks.ts
+0007b8dba1	take	fix(server): multi-repository worktrees no longer fail when a repository has a branch named like the prefix (#57884)
+4441a408b8	take	use firstLineTitle while keeping graphemeFloor(firstLine, 80)
+31eb5e14fe	take	fix(shared): command output clears the screen on a terminal reset (ESC c) (#57804)
+21903b3d78	take	fix(shared): command output starts a new line on ESC E and ESC D (#57806)
+56b4fa0bce	take	fix(shared): command output repeats the previous character for CSI b (#57808)
+7c0fe99a8b	take	fix(shared): command output removes deleted lines (#57831)
+fcf1baefbd	take	fix(shared): command output honors HPA, HPR and VPR cursor moves (#57832)
+95fe61b9f6	take	preserve locale parameter in formatDurationMicros
+fc3186b311	take	fix(web): the command palette shows the shortcut for Find on page in browser (#57848)
+0fb9466194	take	fix(web): context menus stay inside a narrow window (#57874)
+e8cf44735c	take	perf(web): skip timeline renders when only provider check times change (#57796)
+b97ece3b39	take	fix(server): OpenCode ChatGPT usage limits keep their reset time (#26264)
+6e0367dc04	take	drop forwarded child tool updates while preserving Onicode session update hooks
+21cb57455c	skip	removed mobile-nitro; classic RN already guards review draft read errors
+16fe7ea8ec	take	fix(web): typed stars and tildes next to spaces stay literal in the composer (#57908)
+ed405b837c	take	useNowAfterDeadlines for provider pools, preserve ~/icons and unicode ellipses in ThreadStatusLine
+4cb6ec524c	take	drop mobile-nitro/guestShare; remap threadFeed to threadActivity.ts; preserve live thoughtSteps rail & turnItemOutputAtom
+1acdf778df	take	fix(web): app keybindings on Mod+Shift+B and Mod+Shift+I win over composer formatting (#57880)
+2b29f73da9	take	perf(shared): reuse selection offsets when whitespace folding preserves length (#57888)
+3ca774db99	take	fix(server): deleting a thread ends its running provider turn (#57898)
+d08097311a	take	fix(server): saving a shortcut keeps extra fields on other keybindings.json entries (#57904)
+31b056d80d	take	fix(server): adding new default shortcuts on startup keeps extra fields in keybindings.json (#57905)
+99123ef6b4	take	preserve withheldTokens in commandPage and timelineItem
+48c3e3d50a	take	fix(web): adding a voice dictionary word keeps focus in the word field (#57897)
+2ebb873e4f	take	preserve graphemeFloor shortenTitle alongside piFilesEnd
+2a747b3af6	take	fix(provider-core): Windows provider update commands escape every PowerShell single-quote character (#57926)
+2c5134f7a9	take	fix(server): device_open Windows examples escape typographic apostrophes in the launcher path (#57894)
+df6ed4d84e	take	fix(web): the Welcome page sign-in command escapes typographic apostrophes in a Windows binary path (#57916)
+b4c78c7410	take	kept Onicode's graphemeFloor/graphemeCeil from String.ts over Array.from+graphemeCutIndex
+3d9f600f9f	take	kept Onicode's graphemeFloor/graphemeCeil from String.ts over fresh Intl.Segmenter
+a9543bf1c5	take	fix(mobile): sleeping machines no longer keep the thread list syncing (#57869)
+76ce8d8a7c	skip	kept Onicode markdown-clipboard.ts per-node listItem lookup
+b7e235f836	take	fix(shared): Read Aloud splits long replies after quoted sentence endings (#57903)
+3bea7a007b	take	preserve panel-tab-label class alongside aria-pressed
+e4cea4f8ee	take	adapt cgroupRoot into ownCgroup and withinCgroupMemory
+aca951cf6c	take	fix(shared): preview Xcode plist, storyboard and xib attachments as text (#57912)
+2fa0351c42	take	perf(web): read single-child document text without intermediate arrays (#57890)
+4fbc4d356c	take	fix(mobile): shared JPEGs labelled image/jpg attach as images (#57899)
+382952e577	take	fix(cli): onicode service protect's restart hint keeps --base-dir (#57918)
+6c936b7007	take	preserve generatedTitle and command.generated guard
+98f871f965	take	fix(cli): onicode pair's remote access note keeps --base-dir (#57920)
+7eb44c9f45	take	fix(server): a service on a custom Onicode home logs the onicode pair command that finds it (#57921)
+c6fa7d09a1	take	fix(cli): onicode theme set's clear hint keeps --base-dir (#57919)
+3e71dc0f95	take	fix(usage): keep Codex monthly credit caps separate from subscription limits (#46206)
+10301628bf	skip	removed T3 nightly CI check
+31a6658af9	skip	removed guest links surface
+ef332d88fa	take	preserve Onicode managed-policy.md prose and append locked-object bullet
+f4f7fa4557	take	resolve test indentation in ThreadLinkPicker.logic.test.ts
+780dac87d5	take	perf(shared): copy literal ASCII bytes directly when decoding quoted Git paths (#57944)
+307aa1e9cf	take	fix(shared): typo search finds titles with decomposed kana (#57917)
+58d4216381	take	perf(shared): count indentation columns without allocating character arrays (#57934)
+f3c1efc84a	skip	kept Onicode PR #1212 ClaudeExecutable.ts (discriminated LauncherTargetRead, .cjs/uppercase ESM, resolveWindowsClaudeNodeExecutable)
+e82e8e783d	take	perf(server): read patch lines only up to the requested review position (#57939)
+b623013c4e	skip	kept Onicode subagentRuntime.ts firstLineTitle+graphemeFloor(line, 77) (already O(1) bounded without Array.from)
+fe99173c48	take	preserve ProviderAdapter.opensWithSlashCommand and Onicode steer offer order
+60a741c692	take	add useAnimatedReaction with [rowHeight] dep without duplicating nativeImageSubmit
+4af1548b5a	take	fix(server): an MCP server pasted into settings.json with "disabled": true stays off (#57907)
+eb734fb2dc	take	fix(server): in-app triage removes clean source clones of earlier builds (#57952)
+1819836d18	skip	kept Onicode String.ts wordCutEnd/graphemeFloor in workflows.ts
+400a8abee4	take	kept Onicode Web projectGrouping.ts/Sidebar.tsx; ported mobile chip icons onto project-icon-fallbacks.ts + projectFaviconColorScheme.ts
+74f98bd35a	take	keep both Onicode and upstream isJsonToolText test cases
+9e2fb32e84	skip	kept Onicode claudeHasPlanWindows in usageLimits.ts (broader coverage of five_hour/seven_day/session/weekly)
+ee0165fe90	take	keep ~/icons, isImeKeyDown, ControlOrMeta, remove dead isThreadFindStepInputShortcut
+504d783c40	take	perf(web): stop splitting reviewed files at the last selected line (#57938)
+c27edc97b4	take	preserve PATH alongside detached:false and Onicode extra SSH tests
+18c0b15b2e	take	fix(web): Edit snooze options wraps instead of running off a narrow snooze dialog (#57951)
+ae891edb98	take	keep both Onicode and upstream notebookOutput test cases
+bf0c044031	take	remapped 139_TurnItemFoldPlanningIndexes to 171; dropped absent 149_HomeWidgetInlineWorkOutput
+46e7be9d74	take	fix(web): terminal links open xmllint errors at their line (#57954)
+c51f545d2c	take	dedupe existing Turkish dotted I test in pdfLayout.test.ts
+65eb328d77	take	preserve async fileContextMenu.buildItems and add Open in new tab across all 11 web locales
+b0ecff4f0b	take	fix(web): file picker path highlights the file name match instead of scattered letters (#57924)
+c7e78fa4a8	take	keep Onicode shortcut modifier helpers alongside shortcutContextForCommand
+7d7657585e	take	preserve Onicode Cold Payloads cold_stub_json and hydrateAssistantFoldRows in ProjectionStore.ts
+14b4a6af33	take	perf(web): reuse terminal search hits while the scrollback is unchanged (#57963)
+f70559d75f	take	keep themed colors test alongside new synchronized frame test
+24076bc88d	skip	removed 149_HomeWidgetInlineWorkOutput (Nitro Home Screen widgets skipped)
+0f476d9c15	skip	removed T3 Connect surface
+8e0ad9fc8e	take	fix(web): pasting Windows CRLF text into the terminal no longer doubles line breaks (#57979)
+f307d7f133	take	drop absent docs/internals/07_server-updates.md; preserve requestRejectedUpdate helper + add retained/slow checks
+264e41324d	take	fix(mobile): stop suggested prompts from flickering at small iOS text sizes (#57989)
+b4463a1bbe	take	preserve combining mark regex alongside pot? extension
+e1ae93679c	take	fix(mobile): chat file links that start with ../ open the file (#57992)
+d165bbde3a	take	renumbered migration 150 -> 181_ActiveThreadGroupIndex
+8b6c428c1c	take	preserve hydrateAndDecodeTurnItemRows and update comment to migration 171
+0fddabf17d	skip	removed mobile-nitro; classic RN has no middleEllipsis/NewChatProjectScreen
+28b22a3034	take	use Onicode graphemeFloor(title, 69) from String.ts
+8043a04baf	skip	kept Onicode AssistantCitationSheet.tsx wordCutStart/wordCutEnd from String.ts (already preserves edge-space text & grapheme boundaries); dropped removed mobile-nitro
+89e7ac4017	take	fix(shared): switch legacy visualstudio.com remotes between ssh and https correctly (#57994)
+316e7fe4e4	take	fix(github): link GH-26 references like #26 (#57993)
+95361ec2b3	take	perf(web): map terminal link offsets in one pass over each row (#57990)
+7b8a9e2b9c	take	adopt ANTIGRAVITY_PROMPT_ACTIVITY startupActivity gate inside Onicode promptStartupPermit while keeping bridgeReadiness & onInterrupt
+51c6141ec4	take	fix(github): a pasted pull request, issue or commit page clones its repository (#57995)
+43c030a804	take	cache dirtyWorktrees across all localChangesReason paths and add test to split storageCleanup.reportsAndRetention.test.ts
+354bcff223	take	fix(server): importing a Codex MCP server keeps env_vars written as tables (#58016)
+b1081d5d1f	take	preserve keep param and oauth in AgentMcpServers.ts
+91d7334ae9	take	fix(server): read Cursor's MCP servers from ~/.cursor even with CURSOR_CONFIG_DIR set (#58018)
+8fe8f7b1f0	take	preserve keep parameter in AgentMcpServers variables()
+f61a18a34d	take	fix(shared): preview config.ru and .rbs attachments as text (#58007)
+864fd93cc4	take	perf(web): skip unchanged rows during visit migration (#58021)
+bfbc5e79dd	take	fix(cursor): Cursor turns no longer fail when the SDK session closes after run.started (#58032)
+2da28efaa7	skip	Pi mcp__t3_code__ dual-alias does not exist in Onicode
+0df82747cb	take	perf(server): stop re-expanding shared parents in workspace lists (#58027)
+88013c577c	take	bound finalPass audio retention by MAX_STREAM_CPU_RECOVERY_BYTES and preserve CPU recovery copy
+46f5ecaf7d	take	renumbered migration 151 -> 182_WebhookTaskDueIndex
+fb533d8a25	take	add missing branch ref test to split storageCleanup.reportsAndRetention.test.ts
+97eb73446f	skip	removed mobile-nitro; classic RN uses IncomingShareInbox + draft.incomingShareId
+8e6922c0bc	take	fix(web): a file whose name is only spaces uploads as "file" instead of failing (#58012)
+d73006d0cd	take	fix(web): diff comments follow their lines in files with Windows line endings (#58039)
+def86e6e65	take	remapped packages/shared/src/messageTimestamp.test.ts to apps/mobile/src/features/threads/messageTimestamp.test.ts
+e0d23ff8c2	take	fix(shared): a bitbucket pull request commit link selects that commit (#57996)
+d522e53734	take	resolved import conflict in threadLifecycle.ts
+7ca58365fb	take	fix(shared): preview .pyw, .pxd and .pxi attachments as text (#58047)
+14479b1e6a	take	clean merge preserving Onicode HOUSEKEEPING_TOOL_RE
+b85576c87a	take	fix(server): /compact no longer recreates a removed worktree and branch (#57791)
+a32f2cb30d	take	perf(web): traverse search text without allocating per-token node lists (#58042)
+4b664c2cf7	take	perf(web): reuse project grouping indexes across snapshot readers (#58043)
+beb3956472	take	perf(web): skip diff panel renders when only provider check times change (#58046)
+fb4130c62a	take	fix(client-runtime): snooze options a week or more away show their date (#58011)
+9858e72120	take	perf(shared): find the latest sentence boundary without collecting earlier matches (#58055)
+29d8a20328	take	perf(server): return text-only checkpoint patches without rebuilding them (#58059)
+ed71ec5f28	take	fix(client-runtime): highlight embedded scripts in CRLF shell commands (#58054)
+7fb442758e	skip	apps/mobile-nitro removed; classic RN scheduledTaskDraft.ts:418 already sets savedFilters unconditionally on rebase
+fed3d417c8	take	clean merge preserving oni-thread:// and HOSTED_LINK-free threadLinks
+a9efe23c87	take	preserved Onicode matchFileReadContinuation(raw)
+1cd43d83d8	take	perf(shared): compare diff markers and content without joining every row (#58058)
+6a52cb0ec0	take	perf(server): reuse compact Git status per observation (#58044)
+4e24661c9e	take	perf(server): count recent history positions from the tail (#58062)
+41a8e5c28c	take	fix(web): welcome page shows Ready in the same column for every agent (#58072)
+74471c882f	take	fix(server): watch merge-queue removals on *.ghe.com hosts (#58070)
+fdfc053eaf	take	regenerated assets.generated.ts via vp run html-render:generate
+9d879b966f	take	fix(opencode): open usage databases in the scan worker (#45873)
+f2ea884819	take	fix(server): count a Grok hub account and its Grok Build login once in Limits (#58073)
+580601b9f0	take	fix(claude): web fetch rows show the fetched summary, not the raw result JSON (#58077)
+373ba410fc	skip	Onicode #968 Unified Code Mode routes user MCP servers through unified MCP Hub; OpenCode 2 t3u- prefix does not exist
+cf83f089b0	take	kept Onicode combining-mark \p{M}* alongside markdownlint pattern
+984fa4499d	take	perf(client-runtime): reuse filename scores when Unicode normalization changes nothing (#58057)
+7867563793	take	resolved test conflict in CodexHomeLayout.test.ts
+e539c34584	take	perf(client-runtime): skip Markdown stripping for plain subagent results (#58061)
+b17ba2161b	take	remapped mcpServerForm.logic.ts to packages/client-runtime/src/mcpServers.ts, preserved oauth/savingRef/Show again, scrubbed Onicode aria-label
+47385d9464	take	fix(web): device source descriptions wrap instead of being cut off in a narrow Settings window (#58100)
+8ec52ddbfb	take	perf(web): skip notification scans on cursor-only shell updates (#58049)
+cfd1e804d8	take	renamed to ONICODE_GIT_PRESERVE_ASKPASS, remapped test to GitVcsDriverCore.statusAndWorktrees.test.ts, updated Troubleshooting in source-control.md
+47a9cc686d	take	fix(web): terminal links open file:// URLs on git diff lines (#58086)
+0b4c56f441	take	fix(desktop): drop the macOS-only Zoom item from the Window menu on Windows and Linux (#58103)
+3c21489789	take	remapped test to split GitVcsDriverCore.pullAndErrors.test.ts and kept Onicode BranchToolbar test cases
+7337564adb	take	fix(web): screen readers hear the Open a surface list and its unavailable rows (#58109)
+0182c3ffa3	take	preserved Onicode ModelPickerContent absolute inset-0 and LegendList<ListRow>
+77b29b55e1	skip	Onicode SharedCheckoutGuard already queries projections.listThreadsWithActiveRun() directly without scanning idle worktree threads
+a803871d9a	take	fix(web): menu buttons tell screen readers when their menu is open (#58111)
+41404cfc66	take	fix(web): tabbing into the page from the browser toolbar no longer jumps to the composer (#58116)
+c85bb85043	take	resolved GitManager.ts import and remapped second test to split GitManager.actions.test.ts
+a17df8c469	take	fix(web): the Open links in select shows Your default browser in full (#58118)
+0b4318f097	take	fix(web): the provider sign-in method select shows its whole value in longer languages (#58119)
+d7c8eb8635	take	fix(web): the Background activity select shows Balanced in full in longer languages (#58121)
+19f6067055	take	adopted sm:w-auto sm:min-w-44! on Project order SelectTrigger
+a065939536	take	fix(web): the Diff colors select shows its whole value in longer languages (#58120)
+a7805a2d39	take	fix(web): edits right after switching file views keep the autosave debounce (#58094)
+ed9f708e77	take	fix(acp): command rows keep stderr when the agent reports stdout and stderr separately (#58095)
+66af33af43	take	fix(acp): fetched pages are no longer titled "Searched files" (#58098)
+8a39ecbfbf	take	fix(acp): command rows show the agent's content text when raw output only carries the exit code (#58097)
+d63ac24b71	take	perf(web): format terminal selection once per copy event (#58104)
+8a35ffa0c4	take	kept both Onicode backup-check/orphan tests and upstream WAL bystander/failure-log tests
+8ac1329935	take	preserved Onicode image attachments, watchAntigravityPromptOutcome, and Effect.result retry while scoping timeoutResponse to runtime.prompt

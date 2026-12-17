@@ -318,6 +318,7 @@ function stripBoldEmphasis(text: string): string {
  * runs before anything joins the lines: after that a `#` in a sentence looks like a heading.
  */
 function markdownText(markdown: string): string {
+  if (!/[[#*`_-]/.test(markdown)) return markdown;
   return (
     markdown
       .replace(/!?\[([^[\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")

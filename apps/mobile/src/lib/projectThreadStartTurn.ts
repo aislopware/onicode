@@ -14,8 +14,7 @@ import {
   deriveThreadTitleSeed,
   threadTitleTextFromPrompt,
 } from "@onicode/client-runtime/operations";
-import { splitsSurrogatePair } from "@onicode/shared/assistantCitations";
-import { trimCutPrefix } from "@onicode/shared/String";
+import { graphemeFloor, trimCutPrefix } from "@onicode/shared/String";
 import { mSource, msg, plural, part } from "gt-react-native";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -106,7 +105,7 @@ export function deriveThreadTitleFromPrompt(
 ): string {
   const title = threadTitleTextFromPrompt(value, resolve) || resolve(msg("New thread"));
   if (title.length <= 72) return title;
-  const end = splitsSurrogatePair(title, 69) ? 68 : 69;
+  const end = graphemeFloor(title, 69);
   return `${trimCutPrefix(title.slice(0, end), title.slice(end))}...`;
 }
 

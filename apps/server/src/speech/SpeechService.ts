@@ -919,6 +919,16 @@ const make = Effect.gen(function* () {
     loaded = streamModel;
     const vadPath = yield* silenceModelPath(streamModel, options, streamModel.supportsStreaming);
     let translateToEnglish = false;
+    // Native streaming decoders ignore vocabulary, so a stream with dictionary terms decodes
+    // the finished recording once more the way a batch transcription would. Hints alone
+    // (sent with nearly every recording) are not worth a second decode.
+    const finalPass = () =>
+      streamModel.supportsStreaming && streamModel.supportsVocabulary && customWords.length > 0;
+    let retainedForFinalPass = finalPass();
+    const finalVadPath = finalPass()
+      ? yield* silenceModelPath(streamModel, options, false)
+      : undefined;
+    let nativeOptions: Parameters<LoadedModel["begin"]>[0] = { timestamps: "none" };
     const beginStream = async () => {
       translateToEnglish =
         options.speechTranslateToEnglish &&
@@ -930,16 +940,13 @@ const make = Effect.gen(function* () {
           ? recognitionWords
           : undefined;
       const hint = nativeSpeechLanguage(streamModel.languages, language);
-      await streamModel.begin(
-        {
-          timestamps: "none",
-          ...(hint ? { language: hint } : {}),
-          ...(translateToEnglish ? { task: "translate", targetLanguage: "en" } : {}),
-          ...(vocabulary ? { vocabulary } : {}),
-        },
-        options.speechSilenceFiltering,
-        vadPath,
-      );
+      nativeOptions = {
+        timestamps: "none",
+        ...(hint ? { language: hint } : {}),
+        ...(translateToEnglish ? { task: "translate", targetLanguage: "en" } : {}),
+        ...(vocabulary ? { vocabulary } : {}),
+      };
+      await streamModel.begin(nativeOptions, options.speechSilenceFiltering, vadPath);
       correct = makeSpeechTextCorrector(vocabulary ? [] : customWords, dictionary);
       started = true;
     };
@@ -950,8 +957,13 @@ const make = Effect.gen(function* () {
       if (closed || signal.aborted || retriedOnCpu || !replayable) throw cause;
       if (!canRetryOnCpu(settings.speechAcceleration, streamModel)) throw cause;
       retriedOnCpu = true;
-      const replay = received.splice(0);
-      clearReplayBuffer();
+      const keepForFinalPass = finalPass() && retainedForFinalPass;
+      const replay = keepForFinalPass ? [...received] : received.splice(0);
+      if (keepForFinalPass) {
+        replayable = false;
+      } else {
+        clearReplayBuffer();
+      }
       forgetModel(streamModel);
       await streamModel.dispose();
       if (closed || signal.aborted) throw cause;
@@ -999,12 +1011,13 @@ const make = Effect.gen(function* () {
               message: "Speech stream audio limit exceeded.",
             });
           const pcm = decodeSpeechPcm(bytes, wire.audioEncoding);
-          if (replayable) {
+          if (replayable || retainedForFinalPass) {
             if (receivedBytes + pcm.byteLength <= MAX_STREAM_CPU_RECOVERY_BYTES) {
               received.push(pcm);
               receivedBytes += pcm.byteLength;
             } else {
               clearReplayBuffer();
+              retainedForFinalPass = false;
             }
           }
           let update: Awaited<ReturnType<LoadedModel["feed"]>> | undefined;
@@ -1046,6 +1059,27 @@ const make = Effect.gen(function* () {
         } catch (cause) {
           started = false;
           throw cause;
+        }
+        if (text && finalPass() && retainedForFinalPass && received.length > 0) {
+          const recording = new Float32Array(
+            received.reduce((sum, chunk) => sum + chunk.length, 0),
+          );
+          let offset = 0;
+          for (const chunk of received.splice(0, received.length)) {
+            recording.set(chunk, offset);
+            offset += chunk.length;
+          }
+          const inference = streamModel;
+          text = await inference
+            .transcribe(recording, nativeOptions, options.speechSilenceFiltering, finalVadPath)
+            .then(
+              (result) => result.text || text,
+              () => {
+                // The streamed text stands; a model that failed a run is not reused.
+                dropModel(inference);
+                return text;
+              },
+            );
         }
         finished = true;
         clearReplayBuffer();

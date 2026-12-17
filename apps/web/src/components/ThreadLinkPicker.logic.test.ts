@@ -62,5 +62,6 @@ describe("threadLinkCandidates", () => {
     expect(search("deploy")).toEqual({ candidates: [], matchesElsewhere: true });
     expect(search("old plan")).toEqual({ candidates: [], matchesElsewhere: false });
     expect(search("release")).toEqual({ candidates: [threads[0]], matchesElsewhere: false });
+    expect(search("  ")).toEqual({ candidates: [threads[0]], matchesElsewhere: false });
   });
 });

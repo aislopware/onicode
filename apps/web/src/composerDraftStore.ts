@@ -554,7 +554,7 @@ export interface ComposerThreadDraftState {
 }
 
 export function composerDraftHasNonPromptContent(
-  draft: ComposerThreadDraftState | null | undefined,
+  draft: ComposerThreadDraftMeta | null | undefined,
 ): boolean {
   if (!draft) {
     return false;

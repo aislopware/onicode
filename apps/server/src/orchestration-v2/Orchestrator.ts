@@ -4585,7 +4585,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ).trim();
     if (
       (prose.length > 0 && !isAttachmentOnlyBootstrapPrompt(prose)) ||
-      // false: a generated title replaced the seed; a pending request: one is on its way.
+      // false: title generation settled the seed; a pending request: one is on its way.
       // Anything else was chosen by the user or a launch and stays.
       !(thread.titleRenamed === false || thread.titleRegeneration != null)
     )
@@ -7132,8 +7132,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? {
                 ...thread,
                 ...(command.title === undefined ? {} : { title: command.title }),
-                // A generated title, even one equal to the rename, takes the title back from the user.
-                ...(command.title === undefined && command.generated === undefined
+                // A generated title, even one equal to the rename, takes the title back from the user;
+                // a no-op attempt settles an unrenamed seed without clearing a user rename.
+                ...(thread.titleRenamed === true &&
+                command.title === undefined &&
+                command.generated === undefined
                   ? {}
                   : { titleRenamed: false }),
                 ...(command.generated === undefined
@@ -21248,7 +21251,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const projection = yield* projectionStore
             .getThreadRecords(
               deletion.threadId,
-              ["runs", "attempts", "nodes", "runtimeRequests", "subagents", "providerSessions"],
+              [
+                "runs",
+                "attempts",
+                "nodes",
+                "providerTurns",
+                "runtimeRequests",
+                "subagents",
+                "providerSessions",
+              ],
               // The plan cancels only active runs' work, so finished runs' history stays unread.
               { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
             )

@@ -153,6 +153,8 @@ A few settings need care:
   or pin single fields with [`providers.instances`](#providers). Onicode refuses a lock on one
   field inside an instance. A whole-instance lock covers only that instance; to cover every
   instance of a provider, use `providers.instances`.
+- A locked object also locks the fields you leave out, at their defaults. This includes fields a
+  later version adds.
 
 ## Limits
 
