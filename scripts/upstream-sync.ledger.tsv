@@ -10784,3 +10784,4 @@ a89dc4b1da	take	fix(shared): preview configure.ac attachments as text (#58223)
 4a6db286dd	take	added optional source to resolveThreadSwipeButtons in threadList.ts (threadCanMarkUnread in models.ts already checks latestRunQuiet)
 be921b4b98	take	fix(claude): follow the session model after a safeguard fallback (#58180)
 9737acbbcb	skip	mobile-nitro only; classic RN apps/mobile does not use t3Platform/composerAttachments queued-edit imports
+299028bd95	take	replaced withReplySources with withContextSources using Onicode Code Mode oni.threads.read(...)
