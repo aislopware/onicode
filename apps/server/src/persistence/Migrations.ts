@@ -511,6 +511,7 @@ const migrationEntries = [
     () => import("./Migrations/180_ScheduledTaskAccountRouting.ts"),
   ],
   [181, "ActiveThreadGroupIndex", () => import("./Migrations/181_ActiveThreadGroupIndex.ts")],
+  [182, "WebhookTaskDueIndex", () => import("./Migrations/182_WebhookTaskDueIndex.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
