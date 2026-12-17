@@ -2576,6 +2576,7 @@ setTimeout(() => {
         );
         yield* fs.chmod(path.join(bin, "cp"), 0o755);
         vi.stubEnv("PATH", `${bin}:${(yield* HostProcess.Environment).PATH ?? ""}`);
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
 
         for (const version of ["1.0.0", "1.1.0"]) {
           yield* writeFakeRuntime(
@@ -2604,24 +2605,12 @@ setTimeout(() => {
             spawned.push(child.spawnargs.join(" "));
           },
         });
-        let cpPid: number | undefined;
         yield* Effect.addFinalizer(() =>
-          Effect.promise(() => launcher.stop("SIGTERM").catch(() => undefined)).pipe(
-            Effect.andThen(
-              Effect.sync(() => {
-                vi.unstubAllEnvs();
-                if (cpPid !== undefined) {
-                  try {
-                    process.kill(cpPid, "SIGTERM");
-                  } catch {}
-                }
-              }),
-            ),
-          ),
+          Effect.promise(() => launcher.stop("SIGTERM").catch(() => undefined)),
         );
 
         const running = launcher.run();
-        cpPid = yield* Effect.promise(() =>
+        const cpPid = yield* Effect.promise(() =>
           Promise.race([
             cpNotify.started,
             running.then(
@@ -2678,6 +2667,7 @@ setTimeout(() => {
         );
         yield* fs.chmod(path.join(bin, "cp"), 0o755);
         vi.stubEnv("PATH", `${bin}:${(yield* HostProcess.Environment).PATH ?? ""}`);
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
 
         const encoded = JSON.stringify({ dbPath });
         const childSource = `
@@ -2718,24 +2708,12 @@ setInterval(() => {}, 1000);
             },
           },
         );
-        let cpPid: number | undefined;
         yield* Effect.addFinalizer(() =>
-          Effect.promise(() => launcher.stop("SIGTERM").catch(() => undefined)).pipe(
-            Effect.andThen(
-              Effect.sync(() => {
-                vi.unstubAllEnvs();
-                if (cpPid !== undefined) {
-                  try {
-                    process.kill(cpPid, "SIGTERM");
-                  } catch {}
-                }
-              }),
-            ),
-          ),
+          Effect.promise(() => launcher.stop("SIGTERM").catch(() => undefined)),
         );
 
         const running = launcher.run();
-        cpPid = yield* Effect.promise(() =>
+        const cpPid = yield* Effect.promise(() =>
           Promise.race([
             cpNotify.started,
             running.then(
