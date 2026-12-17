@@ -870,7 +870,9 @@ export function buildBulkTitleRegenerationContextMenuItem(
 
 /** The server refuses a thread with no completed run, and a running one is not offered either. */
 export function selectMarkUnreadThreads<
-  T extends Pick<SidebarThreadSummary, "latestRun" | "runtime">,
+  T extends Pick<SidebarThreadSummary, "latestRun" | "runtime"> & {
+    readonly source?: SidebarThreadSummary["source"] | undefined;
+  },
 >(threads: readonly T[]): T[] {
   return threads.filter((thread) => threadCanMarkUnread(thread));
 }
