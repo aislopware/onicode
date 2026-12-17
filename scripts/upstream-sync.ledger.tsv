@@ -10628,3 +10628,4 @@ eb734fb2dc	take	fix(server): in-app triage removes clean source clones of earlie
 400a8abee4	take	kept Onicode Web projectGrouping.ts/Sidebar.tsx; ported mobile chip icons onto project-icon-fallbacks.ts + projectFaviconColorScheme.ts
 74f98bd35a	take	keep both Onicode and upstream isJsonToolText test cases
 9e2fb32e84	skip	kept Onicode claudeHasPlanWindows in usageLimits.ts (broader coverage of five_hour/seven_day/session/weekly)
+ee0165fe90	take	keep ~/icons, isImeKeyDown, ControlOrMeta, remove dead isThreadFindStepInputShortcut
