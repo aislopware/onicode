@@ -1172,19 +1172,21 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
             let jwt_email = extract_jwt_email(&access_token);
             let mpu_salt = non_empty_trimmed(sync_mpu.and_then(|m| m.salt.as_deref()))
                 .or_else(|| non_empty_trimmed(tok_mpu.as_ref().and_then(|m| m.salt.as_deref())));
-            let resolved_email = profile_email
+            let server_email = profile_email.clone().or_else(|| jwt_email.clone());
+            let resolved_email = server_email
                 .clone()
-                .or_else(|| jwt_email.clone())
                 .or_else(|| caller_email.clone())
                 .unwrap_or_default();
 
             let existing_email_differs =
                 req.existing_maint_keyring.as_ref().is_some_and(|existing| {
                     !existing.email.is_empty()
-                        && !resolved_email.is_empty()
-                        && !existing.email.eq_ignore_ascii_case(&resolved_email)
+                        && server_email
+                            .as_deref()
+                            .is_some_and(|se| !existing.email.eq_ignore_ascii_case(se))
                 });
             let defer_kdf_check = existing_email_differs
+                || server_email.is_none()
                 || req
                     .existing_maint_keyring
                     .as_ref()
@@ -1314,12 +1316,13 @@ pub fn sync_bitwarden_vault(req: &BitwardenSyncRequest) -> VaultResult<Bitwarden
                             "Bitwarden API key resolved to a different vault account ({resolved_email}); confirm account switch to replace the existing vault"
                         )));
                     }
-                } else if resolved_email.is_empty() {
+                } else if server_email.is_none() {
                     if same_user_key {
+                        check_kdf_downgrade(existing, resolved_kdf_parts)?;
                         existing.email.clone()
                     } else {
                         return Err(VaultError::AccountMismatch(
-                            "Bitwarden API key sync did not return an account email and vault key differs from existing sealed keyring"
+                            "Bitwarden API key sync did not return a server account email and vault key differs from existing sealed keyring"
                                 .into(),
                         ));
                     }
@@ -3550,6 +3553,104 @@ mod tests {
         assert!(
             matches!(pw_err, VaultError::AccountMismatch(_)),
             "expected AccountMismatch switching away from email-less keyring via Password, got: {pw_err:?}"
+        );
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn api_key_sync_without_server_email_verifies_user_key_even_when_caller_email_matches_existing()
+    {
+        let (bob_email, password, base_sync_json, bob_user_key) = make_mock_sync_fixture();
+        let mut sync_val: serde_json::Value = serde_json::from_str(&base_sync_json).unwrap();
+        let protected_uk = sync_val["profile"]["key"].as_str().unwrap().to_string();
+        // Server omits BOTH profile.email and JWT email, providing salt only via MasterPasswordUnlock
+        sync_val["profile"]["email"] = serde_json::Value::Null;
+        sync_val["userDecryption"] = serde_json::json!({
+            "masterPasswordUnlock": {
+                "salt": bob_email,
+                "kdf": { "kdfType": 0, "iterations": 100000 },
+                "masterKeyEncryptedUserKey": protected_uk
+            }
+        });
+        let sync_json = sync_val.to_string();
+        let token_json = serde_json::json!({
+            "access_token": "tok-no-jwt-email",
+            "expires_in": 3600,
+            "UserDecryptionOptions": {
+                "MasterPasswordUnlock": {
+                    "Salt": bob_email,
+                    "Kdf": { "KdfType": 0, "Iterations": 100000 },
+                    "MasterKeyEncryptedUserKey": protected_uk
+                }
+            }
+        })
+        .to_string();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // 2 requests: token + sync
+        let server = thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let (first_line, _headers, _req_body) = read_http_request(&mut stream);
+                let body = if first_line.contains("/identity/connect/token") {
+                    token_json.clone()
+                } else {
+                    sync_json.clone()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let mut alice_key = bob_user_key.to_bytes().to_vec();
+        alice_key[0] ^= 0x55;
+        let existing_alice = MaintVaultKeyring {
+            server_url: format!("http://127.0.0.1:{port}"),
+            email: "alice@example.com".into(),
+            device_identifier: "dev-1".into(),
+            kdf_type: 0,
+            kdf_iterations: 100_000,
+            kdf_memory_mib: None,
+            kdf_parallelism: None,
+            user_key_64: alice_key,
+            org_keys: BTreeMap::new(),
+            org_key_pins: BTreeMap::new(),
+            pin_key_32: [0u8; 32],
+            access_token: None,
+            refresh_token: None,
+            access_token_expires_at: 0,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+        };
+
+        // Caller passes Alice's email, server returns no email at all, API key belongs to Bob -> AccountMismatch!
+        let err = sync_bitwarden_vault(&BitwardenSyncRequest {
+            server_url: format!("http://127.0.0.1:{port}"),
+            device_identifier: "dev-1".into(),
+            device_name: "Onicode Test".into(),
+            auth: BitwardenAuthMethod::ApiKey {
+                email: Some("alice@example.com".into()),
+                client_id: "user.bob".into(),
+                client_secret: "sec".into(),
+                master_password: password,
+            },
+            existing_maint_keyring: Some(existing_alice),
+            existing_scope_keyring: None,
+            collection_pins: BTreeMap::new(),
+            item_pins: BTreeMap::new(),
+            extra_ca_pem: None,
+            allow_loopback_http: true,
+        })
+        .err()
+        .unwrap();
+        assert!(
+            matches!(err, VaultError::AccountMismatch(_)),
+            "expected AccountMismatch when server omits email and caller_email spoofs existing account, got: {err:?}"
         );
 
         server.join().unwrap();
