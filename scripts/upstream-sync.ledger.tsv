@@ -10639,3 +10639,4 @@ c51f545d2c	take	dedupe existing Turkish dotted I test in pdfLayout.test.ts
 65eb328d77	take	preserve async fileContextMenu.buildItems and add Open in new tab across all 11 web locales
 b0ecff4f0b	take	fix(web): file picker path highlights the file name match instead of scattered letters (#57924)
 c7e78fa4a8	take	keep Onicode shortcut modifier helpers alongside shortcutContextForCommand
+7d7657585e	take	preserve Onicode Cold Payloads cold_stub_json and hydrateAssistantFoldRows in ProjectionStore.ts
