@@ -4296,7 +4296,6 @@
   "fa8574804caba656": ["Śpi na ", ["step"]],
   "2f83677044ff3a39": ["W kolejce dla ", ["pool"]],
   "9857884318f5d36c": ["Uruchamia ", ["run"]],
-  "b587ba15d20394a8": ["Trwa ", ["count"], " uruchomień"],
   "6826ad7049c1da32": "Czeka",
   "3f4c4394275ba960": ["Czeka na ", ["step"]],
   "96e261ec462ae465": "Zakończone",
@@ -18361,5 +18360,17 @@
   "2c35be7a859941f0": ["Tworzenie ", ["label"]],
   "be81ceabbb653b72": ["Edytowanie ", ["label"]],
   "0f8f5455c3cd666f": ["Utworzono ", ["label"]],
-  "e33b2780c2056117": ["Edytowano ", ["label"]]
+  "e33b2780c2056117": ["Edytowano ", ["label"]],
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Trwają ", ["count"], " uruchomienia"],
+        "many": ["Trwa ", ["count"], " uruchomień"],
+        "one": ["Trwa ", ["count"], " uruchomienie"],
+        "other": ["Trwa ", ["count"], " uruchomienia"]
+      }
+    ]
+  ]
 }
