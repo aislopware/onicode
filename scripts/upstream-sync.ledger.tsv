@@ -10625,3 +10625,4 @@ fe99173c48	take	preserve ProviderAdapter.opensWithSlashCommand and Onicode steer
 4af1548b5a	take	fix(server): an MCP server pasted into settings.json with "disabled": true stays off (#57907)
 eb734fb2dc	take	fix(server): in-app triage removes clean source clones of earlier builds (#57952)
 1819836d18	skip	kept Onicode String.ts wordCutEnd/graphemeFloor in workflows.ts
+400a8abee4	take	kept Onicode Web projectGrouping.ts/Sidebar.tsx; ported mobile chip icons onto project-icon-fallbacks.ts + projectFaviconColorScheme.ts

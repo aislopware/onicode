@@ -7,7 +7,9 @@ import { environmentProjects } from "./projects";
 
 export const NO_PROJECT_ICON_FALLBACKS: ReadonlyArray<EnvironmentProject> = [];
 
-const projectIconFallbacksAtom = createProjectIconFallbacksAtom(environmentProjects.projectsAtom);
+export const projectIconFallbacksAtom = createProjectIconFallbacksAtom(
+  environmentProjects.projectsAtom,
+);
 
 /**
  * The grouped members each project borrows an icon from, across every environment so an
