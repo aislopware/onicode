@@ -10774,3 +10774,4 @@ bcfc77284a	take	kept Onicode forgetRecorded() call alongside peer session revoca
 37a4c0336c	take	fix(web): middle-click pastes once in the Firefox terminal (#58209)
 ac703eb89e	take	kept both Onicode thinking/checklist browser tests and upstream minimap assistive test
 d5df909e00	take	kept Onicode notification option in Story.Provider.steerUpdated
+95981b7c87	take	fix(server): setup scripts in pwsh-preview use the PowerShell completion wrapper (#58186)
