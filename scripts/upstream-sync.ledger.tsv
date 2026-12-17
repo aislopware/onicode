@@ -10692,3 +10692,4 @@ ed71ec5f28	take	fix(client-runtime): highlight embedded scripts in CRLF shell co
 fed3d417c8	take	clean merge preserving oni-thread:// and HOSTED_LINK-free threadLinks
 a9efe23c87	take	preserved Onicode matchFileReadContinuation(raw)
 1cd43d83d8	take	perf(shared): compare diff markers and content without joining every row (#58058)
+6a52cb0ec0	take	perf(server): reuse compact Git status per observation (#58044)
