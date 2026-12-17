@@ -3085,7 +3085,7 @@ const make = Effect.gen(function* () {
       const modelSelection =
         parent?.thread.modelSelection ??
         (yield* projectDefaultModelSelection(project, limits.runtimeMode));
-      const firstLine = input.prompt.split(/[\r\n\u2028\u2029]/, 1)[0]?.trim() ?? "";
+      const firstLine = firstLineTitle(input.prompt) ?? "";
       const derivedTitle = firstLine.slice(0, graphemeFloor(firstLine, 80));
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
