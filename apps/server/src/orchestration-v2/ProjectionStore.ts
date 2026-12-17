@@ -13187,7 +13187,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       });
     };
 
-    // Migrations 103, 118, 132, and 162 index these exact expressions (dropped updated_at from
+    // Migrations 103, 118, 132, 162, and 181 index these exact expressions (dropped updated_at from
     // migration 132), so reads take them from the index instead of parsing every active thread's
     // payload. Changing one here needs a matching index change.
     const indexedField = (path: string, read: "json_extract" | "json_type" = "json_extract") =>
@@ -13490,9 +13490,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     THEN lower(rtrim(replace(trim(json_extract(t.payload_json, '$.worktreePath')), '\\', '/'), '/'))
                   END = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))`
             }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}${
-              groupId === undefined
-                ? sql``
-                : sql` AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.group.id') END = ${groupId}`
+              groupId === undefined ? sql`` : sql` AND ${indexedField("$.group.id")} = ${groupId}`
             }
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `.pipe(Effect.flatMap(hydrateShellThreadRows));
