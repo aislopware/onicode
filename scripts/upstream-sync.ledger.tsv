@@ -10723,3 +10723,4 @@ a17df8c469	take	fix(web): the Open links in select shows Your default browser in
 d7c8eb8635	take	fix(web): the Background activity select shows Balanced in full in longer languages (#58121)
 19f6067055	take	adopted sm:w-auto sm:min-w-44! on Project order SelectTrigger
 a065939536	take	fix(web): the Diff colors select shows its whole value in longer languages (#58120)
+a7805a2d39	take	fix(web): edits right after switching file views keep the autosave debounce (#58094)
