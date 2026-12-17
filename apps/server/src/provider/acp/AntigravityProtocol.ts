@@ -1729,7 +1729,8 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       }
       replyOpen = true;
       answeredSteer = false;
-      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
+      if (!hasPendingSteers) return "none";
+      if (!hasCompletedPreSteerReply) return "sync_delivery";
       return "release_deferred";
     },
     onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerReply }) => {

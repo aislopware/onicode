@@ -2586,14 +2586,18 @@ export interface AcpPromptSteerBoundary {
     | "release_deferred"
     | "finalize_reply"
     | "none";
-  /** Called for a root-session `session/request_permission` before emitting its question or approval item. */
+  /**
+   * Called for a root-session `session/request_permission` before emitting its question or approval item.
+   * Return `"release_deferred"` to flush a watcher-confirmed steer or fall back to heuristic release,
+   * `"sync_delivery"` to flush only when the native delivery watcher confirms delivery, or `"none"` to ignore.
+   */
   readonly onPermissionRequest?: (input: {
     readonly request: EffectAcpSchema.RequestPermissionRequest;
     readonly hasPendingSteers: boolean;
     readonly hasCompletedPreSteerReply: boolean;
     readonly hasCompletedPreSteerBoundary?: boolean;
     readonly isKnownToolCall: boolean;
-  }) => "release_deferred" | "none";
+  }) => "release_deferred" | "sync_delivery" | "none";
   /** Called before emitting a non-permission user-input request (e.g. `elicitation/create`). */
   readonly onUserInputRequest?: (input: {
     readonly hasPendingSteers: boolean;
@@ -6276,7 +6280,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             isKnownToolCall,
           });
           if (context.pendingPromptSteers.length === 0) return;
-          if (action === "release_deferred" || !isKnownToolCall) {
+          if (action === "release_deferred" || action === "sync_delivery") {
             const deliveredCount = yield* syncSteerDelivery(context, {
               incomingPostSteerUpdate: true,
             });
