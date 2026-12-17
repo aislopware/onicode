@@ -10721,3 +10721,4 @@ c85bb85043	take	resolved GitManager.ts import and remapped second test to split 
 a17df8c469	take	fix(web): the Open links in select shows Your default browser in full (#58118)
 0b4318f097	take	fix(web): the provider sign-in method select shows its whole value in longer languages (#58119)
 d7c8eb8635	take	fix(web): the Background activity select shows Balanced in full in longer languages (#58121)
+19f6067055	take	adopted sm:w-auto sm:min-w-44! on Project order SelectTrigger
