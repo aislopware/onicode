@@ -709,7 +709,11 @@ function BrowserLinkTargetSetting() {
             }
           }}
         >
-          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Open links in`}>
+          <SelectTrigger
+            size="sm"
+            className="w-full sm:w-auto sm:min-w-40"
+            aria-label={gt`Open links in`}
+          >
             <SelectValue>{m(LINK_TARGET_LABELS[linkTarget])}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>

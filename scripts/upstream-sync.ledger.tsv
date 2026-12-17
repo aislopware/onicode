@@ -10718,3 +10718,4 @@ cfd1e804d8	take	renamed to ONICODE_GIT_PRESERVE_ASKPASS, remapped test to GitVcs
 a803871d9a	take	fix(web): menu buttons tell screen readers when their menu is open (#58111)
 41404cfc66	take	fix(web): tabbing into the page from the browser toolbar no longer jumps to the composer (#58116)
 c85bb85043	take	resolved GitManager.ts import and remapped second test to split GitManager.actions.test.ts
+a17df8c469	take	fix(web): the Open links in select shows Your default browser in full (#58118)
