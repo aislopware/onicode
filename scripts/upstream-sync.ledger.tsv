@@ -10566,3 +10566,4 @@ e38460d393	take	import quoteGitPatchPath and quote patch paths
 8804ad9403	take	fix(codex): a file Codex moves keeps its old name in the diff (#57813)
 dfb7fc0ee7	take	adopted upstream markdownHeadingSlug over hastPlainTextDeep for math headings; kept Onicode's ChunkedMarkdown markdownHeadingPiece
 3262b21089	take	export visitMarkdownLines in markdownLinks.ts
+0007b8dba1	take	fix(server): multi-repository worktrees no longer fail when a repository has a branch named like the prefix (#57884)
