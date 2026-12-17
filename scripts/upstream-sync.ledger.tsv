@@ -10776,3 +10776,4 @@ ac703eb89e	take	kept both Onicode thinking/checklist browser tests and upstream 
 d5df909e00	take	kept Onicode notification option in Story.Provider.steerUpdated
 95981b7c87	take	fix(server): setup scripts in pwsh-preview use the PowerShell completion wrapper (#58186)
 b0f2543363	take	fix(server): worktree setup output keeps lines that end like a line of the script (#58183)
+6830ecbc52	take	fix(client-runtime): review order puts an imported .d.ts file before the file that imports it (#58206)
