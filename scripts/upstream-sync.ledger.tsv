@@ -10584,3 +10584,4 @@ b97ece3b39	take	fix(server): OpenCode ChatGPT usage limits keep their reset time
 ed405b837c	take	useNowAfterDeadlines for provider pools, preserve ~/icons and unicode ellipses in ThreadStatusLine
 4cb6ec524c	take	drop mobile-nitro/guestShare; remap threadFeed to threadActivity.ts; preserve live thoughtSteps rail & turnItemOutputAtom
 1acdf778df	take	fix(web): app keybindings on Mod+Shift+B and Mod+Shift+I win over composer formatting (#57880)
+2b29f73da9	take	perf(shared): reuse selection offsets when whitespace folding preserves length (#57888)
