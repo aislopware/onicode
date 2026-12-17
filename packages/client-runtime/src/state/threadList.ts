@@ -962,7 +962,9 @@ export function changeThreadSwipe(
 export function resolveThreadSwipeButtons(
   defaults: ReturnType<typeof resolveThreadListSwipeActions>,
   preferences: ThreadSwipePreferences = DEFAULT_THREAD_SWIPES,
-  thread: Pick<EnvironmentThreadShell, "pinnedAt" | "latestRun" | "runtime">,
+  thread: Pick<EnvironmentThreadShell, "pinnedAt" | "latestRun" | "runtime"> & {
+    readonly source?: EnvironmentThreadShell["source"] | undefined;
+  },
   canOperate: boolean,
   pinningSupported: boolean,
 ) {
