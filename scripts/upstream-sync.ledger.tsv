@@ -10605,3 +10605,4 @@ aca951cf6c	take	fix(shared): preview Xcode plist, storyboard and xib attachments
 2fa0351c42	take	perf(web): read single-child document text without intermediate arrays (#57890)
 4fbc4d356c	take	fix(mobile): shared JPEGs labelled image/jpg attach as images (#57899)
 382952e577	take	fix(cli): onicode service protect's restart hint keeps --base-dir (#57918)
+6c936b7007	take	preserve generatedTitle and command.generated guard
