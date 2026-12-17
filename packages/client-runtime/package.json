@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
+    "./list-format": "./src/listFormat.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./navigation-entries": {
       "types": "./src/navigationEntries.ts",

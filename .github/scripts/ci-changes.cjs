@@ -75,7 +75,7 @@ const TEST_ONLY_DEPS = {
 const BUILD_ONLY_DEPS = { onicode: ["@onicode/web"] };
 
 const MOBILE_NATIVE =
-  /^apps\/mobile\/.*\.(swift|kt|kts)$|^native\/apple-speech\/.*\.swift$|^native\/onicode-approver\/|^native\/onicode-broker\/crates\/(oni-vault-core|oni-proto)\/|^apps\/mobile\/modules\/[^/]+\/tests\/(run-(ios|android)\.sh|ios\/|android\/)|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
+  /^apps\/mobile\/.*\.(swift|kt|kts)$|^native\/apple-speech\/.*\.swift$|^native\/onicode-approver\/|^native\/onicode-broker\/crates\/(oni-vault-core|oni-proto)\/|^apps\/mobile\/modules\/[^/]+\/tests\/(run-(ios|android)\.sh|ios\/|android\/)|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//s;
 
 const OWN_TEST_JOB = new Set(["onicode", "@onicode/web", "@onicode/monorepo"]);
 
@@ -197,12 +197,13 @@ function decide(files, packages, full) {
 function main() {
   const args = process.argv.slice(2);
   const pathsIndex = args.indexOf("--paths");
+  // NUL-separated (`git diff -z`): newline-separated output quotes unusual paths.
   const files =
     pathsIndex === -1
       ? null
       : fs
           .readFileSync(args[pathsIndex + 1], "utf8")
-          .split("\n")
+          .split("\0")
           .filter(Boolean);
   const packages = readWorkspace();
   const { affected, outputs } = decide(files, packages, args.includes("--full"));

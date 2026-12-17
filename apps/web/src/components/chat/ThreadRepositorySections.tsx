@@ -8,7 +8,6 @@ import {
   type ThreadRepositorySection,
   type ThreadRepositorySections as RepositorySections,
 } from "@onicode/client-runtime/state/thread-repositories";
-import { formatDiffCount } from "@onicode/client-runtime/diff-count";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -23,7 +22,6 @@ import type {
 import { useAtomValue } from "@effect/atom-react";
 import { ChevronDownIcon, ChevronRightIcon, FolderGitIcon, PinOffIcon, PlusIcon } from "~/icons";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { memo, useState } from "react";
 
 import { textDirection } from "~/textDirection";
@@ -38,6 +36,7 @@ import { useThreadRepositoryPins, useThreadRepositoryPinsStore } from "~/threadR
 import { GitActionsControl } from "../GitActionsControl";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { useDiffTotalFormat } from "./DiffStatLabel";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
@@ -88,12 +87,12 @@ const RepositorySection = memo(function RepositorySection(props: {
     useMessages(),
   );
   const summary = repositorySectionSummary(status.data);
-  const locale = useFormattingLocale();
   const expandable = props.showActions || props.removable;
   const expanded = props.expanded && expandable;
   const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
   const bodyId = `thread-repository-${props.sectionKey}`;
   const gt = useGT();
+  const formatDiffTotal = useDiffTotalFormat();
 
   return (
     <div
@@ -119,10 +118,10 @@ const RepositorySection = memo(function RepositorySection(props: {
           aria-hidden
         />
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span dir={textDirection(props.name)} className="max-w-2/3 shrink-0 truncate">
+          <span dir={textDirection(props.name)} className="min-w-0 max-w-2/3 truncate">
             {props.name}
           </span>
-          <span className="min-w-0 truncate font-normal text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate font-normal text-muted-foreground">
             {summary === null
               ? (status.error ?? "")
               : !summary.isRepository
@@ -143,10 +142,10 @@ const RepositorySection = memo(function RepositorySection(props: {
                   className="flex items-baseline gap-2"
                 >
                   <span aria-hidden="true" className="text-diff-addition-foreground">
-                    +{formatDiffCount(summary.insertions, locale)}
+                    +{formatDiffTotal(summary.insertions)}
                   </span>
                   <span aria-hidden="true" className="text-diff-deletion-foreground">
-                    -{formatDiffCount(summary.deletions, locale)}
+                    −{formatDiffTotal(summary.deletions)}
                   </span>
                 </span>
               ) : null}

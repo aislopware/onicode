@@ -792,6 +792,78 @@ describe("Regressions: Steering & Stop Safety", () => {
     },
   );
 
+  it.effect("requeues an unread MCP steer on Stop instead of dropping it", () => {
+    const sender = Thread.ref("mcp-steer-sender");
+    const target = Thread.ref("mcp-steer-target");
+    const handoff = "Please review the auth module and reply to me";
+    return story(
+      Story.when(Thread.create(sender)),
+      Story.runningTurn(target, "busy work"),
+      Story.when(
+        Thread.steer(target, handoff, {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: sender,
+        }),
+      ),
+      Story.call(Provider.steerTurn, { threadId: target }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(target, { status: "pending" })),
+
+      Story.when(Thread.stop(target)),
+      Story.call(Provider.interruptTurn, { threadId: target }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnCompleted(target)),
+
+      // Onicode preserves an unread user_message steer as queued:held on Stop
+      // instead of dropping it, so the sender is not falsely told it was dropped.
+      Story.runs(target, ["interrupted", "queued:held"]),
+      Story.projection(target, (p) => {
+        const held = p.runs.find((run) => run.status === "queued" && run.queueHeld === true);
+        assert.equal(
+          p.messages.find((message) => message.id === held?.userMessageId)?.text,
+          handoff,
+        );
+      }),
+      Story.projection(sender, (p) => {
+        assert.isFalse(
+          p.messages.some((message) => message.text.includes("may not have been delivered")),
+        );
+      }),
+    );
+  });
+
+  it.effect("tells the sending thread when the provider drops its unread MCP steer at Stop", () => {
+    const sender = Thread.ref("adapter-steer-sender");
+    const target = Thread.ref("adapter-steer-target");
+    return story(
+      Story.when(Thread.create(sender)),
+      Story.runningTurn(target, "busy work"),
+      Story.when(
+        Thread.steer(target, "Review the README", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: sender,
+        }),
+      ),
+      Story.call(Provider.steerTurn, { threadId: target }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(target, { status: "pending" })),
+
+      Story.when(Thread.stop(target)),
+      Story.call(Provider.interruptTurn, { threadId: target }),
+      Story.succeed(Provider.interruptTurn),
+      // Like Pi clearing its queue, the adapter itself reports the steer dropped.
+      Story.emit(Provider.steerUpdated(target, { status: "cancelled" })),
+      Story.emit(Provider.turnCompleted(target)),
+
+      Story.turnStarts(
+        sender,
+        /may not have been delivered.*oni\.threads\.read.*oni\.threads\.send.*Review the README/,
+      ),
+    );
+  });
+
   it.effect(
     "holds queued messages including an unread steer in order when the provider stream ends",
     () => {

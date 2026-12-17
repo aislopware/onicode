@@ -272,6 +272,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(oni-mobi
   --animate-step-in: step-in 180ms ease-out;
   --animate-step-ping: step-ping 520ms ease-out;
   --animate-check-draw: check-draw 200ms ease-out;
+  /* The voice level's bars grow in once when its capsule appears. */
+  --animate-voice-level-in: voice-level-in 240ms ease-out;
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -411,6 +413,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(oni-mobi
   @keyframes check-draw {
     from {
       stroke-dashoffset: 12;
+    }
+  }
+  @keyframes voice-level-in {
+    from {
+      opacity: 0;
+      scale: 1 0.2;
     }
   }
   @keyframes status-ping {

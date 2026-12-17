@@ -2280,7 +2280,6 @@
       }
     ]
   ],
-  "16dc67f5429d8bae": "Travail en arrière-plan",
   "16dce40186d05bc8": [
     ["target"],
     " ne peut pas s’associer en retour : Environnements associés y est désactivé."
@@ -18657,7 +18656,6 @@
     ]
   ],
   "b3b403f3da9bdafa": "Échec du changement de ref.",
-  "b3b574a4fc90cc14": [["items"], " et ", ["last"]],
   "b3b936a1193b1c0d": "Taille de police du code",
   "b3c32a92bdd14224": [["action"], " (Enter)"],
   "b3c99034b4459f6c": [
@@ -18846,7 +18844,6 @@
       }
     ]
   ],
-  "b587ba15d20394a8": [["count"], " exécutions en cours"],
   "b5943dd2cffc2eaa": "Ce soir",
   "b5971dabf86941ef": "Saisissez plutôt le chemin du dossier avec @.",
   "b59db11faa0ed7ac": "Impossible d’ouvrir l’aperçu",
@@ -26353,5 +26350,17 @@
   "2c35be7a859941f0": ["Création de ", ["label"]],
   "0f8f5455c3cd666f": ["Fichier créé · ", ["label"]],
   "e33b2780c2056117": ["Fichier modifié · ", ["label"]],
-  "fa7de5b27d4622aa": "Ouvrir dans un nouvel onglet"
+  "fa7de5b27d4622aa": "Ouvrir dans un nouvel onglet",
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " exécution en cours"],
+        "other": [["count"], " exécutions en cours"]
+      }
+    ]
+  ],
+  "d95c0ec500affcbd": "Masquer",
+  "a3a757da09429992": "Travail en arrière-plan"
 }

@@ -2257,7 +2257,6 @@
       }
     ]
   ],
-  "16dc67f5429d8bae": "Trabalho em segundo plano",
   "16dce40186d05bc8": [
     ["target"],
     " não pode vincular de volta: Ambientes vinculados está desativado lá."
@@ -18574,7 +18573,6 @@
     ]
   ],
   "b3b403f3da9bdafa": "Falha ao trocar de ref.",
-  "b3b574a4fc90cc14": [["items"], " e ", ["last"]],
   "b3b936a1193b1c0d": "Tamanho da fonte do código",
   "b3c32a92bdd14224": [["action"], " (Enter)"],
   "b3c99034b4459f6c": [
@@ -18763,7 +18761,6 @@
       }
     ]
   ],
-  "b587ba15d20394a8": [["count"], " execuções em andamento"],
   "b5943dd2cffc2eaa": "Hoje à noite",
   "b5971dabf86941ef": "Digite o caminho da pasta com @.",
   "b59db11faa0ed7ac": "Não foi possível abrir a pré-visualização",
@@ -26233,5 +26230,17 @@
   "2c35be7a859941f0": ["Criando ", ["label"]],
   "0f8f5455c3cd666f": ["Criou ", ["label"]],
   "e33b2780c2056117": ["Editou ", ["label"]],
-  "fa7de5b27d4622aa": "Abrir em uma nova aba"
+  "fa7de5b27d4622aa": "Abrir em uma nova aba",
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " execução em andamento"],
+        "other": [["count"], " execuções em andamento"]
+      }
+    ]
+  ],
+  "d95c0ec500affcbd": "Ocultar",
+  "a3a757da09429992": "Trabalho em segundo plano"
 }

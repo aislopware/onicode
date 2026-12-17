@@ -2237,7 +2237,6 @@
       }
     ]
   ],
-  "16dc67f5429d8bae": "Hintergrundarbeit",
   "16dce40186d05bc8": [
     ["target"],
     " kann nicht zurückverknüpfen: Verknüpfte Umgebungen sind dort aus."
@@ -18576,7 +18575,6 @@
     ]
   ],
   "b3b403f3da9bdafa": "Ref konnte nicht gewechselt werden.",
-  "b3b574a4fc90cc14": [["items"], " und ", ["last"]],
   "b3b936a1193b1c0d": "Schriftgröße für Code",
   "b3c32a92bdd14224": [["action"], " (Enter)"],
   "b3c99034b4459f6c": [
@@ -18766,7 +18764,6 @@
       }
     ]
   ],
-  "b587ba15d20394a8": [["count"], " Ausführungen laufen"],
   "b5943dd2cffc2eaa": "Heute Abend",
   "b5971dabf86941ef": "Gib den Ordnerpfad stattdessen mit @ ein.",
   "b59db11faa0ed7ac": "Vorschau kann nicht geöffnet werden",
@@ -26256,5 +26253,17 @@
   "2c35be7a859941f0": [["label"], " wird erstellt"],
   "0f8f5455c3cd666f": [["label"], " erstellt"],
   "e33b2780c2056117": [["label"], " bearbeitet"],
-  "fa7de5b27d4622aa": "In neuem Tab öffnen"
+  "fa7de5b27d4622aa": "In neuem Tab öffnen",
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Ausführung läuft"],
+        "other": [["count"], " Ausführungen laufen"]
+      }
+    ]
+  ],
+  "d95c0ec500affcbd": "Ausblenden",
+  "a3a757da09429992": "Hintergrundarbeit"
 }

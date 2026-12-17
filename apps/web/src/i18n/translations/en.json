@@ -2245,7 +2245,6 @@
       }
     ]
   ],
-  "16dc67f5429d8bae": "Background work",
   "16dce40186d05bc8": [["target"], " cannot link back: Linked environments is off there."],
   "16e9aabb21d65288": "Browser zoom",
   "16eb9cfd35dd38cd": "The provider sign-in terminal is no longer available.",
@@ -18351,7 +18350,6 @@
     ]
   ],
   "b3b403f3da9bdafa": "Failed to switch ref.",
-  "b3b574a4fc90cc14": [["items"], ", and ", ["last"]],
   "b3b936a1193b1c0d": "Code font size",
   "b3c32a92bdd14224": [["action"], " (Enter)"],
   "b3c99034b4459f6c": [
@@ -18539,7 +18537,6 @@
       }
     ]
   ],
-  "b587ba15d20394a8": [["count"], " runs under way"],
   "b5943dd2cffc2eaa": "This evening",
   "b5971dabf86941ef": "Type the folder path with @ instead.",
   "b59db11faa0ed7ac": "Unable to open preview",
@@ -25916,5 +25913,17 @@
   "2c35be7a859941f0": ["Creating ", ["label"]],
   "0f8f5455c3cd666f": ["Created ", ["label"]],
   "e33b2780c2056117": ["Edited ", ["label"]],
-  "fa7de5b27d4622aa": "Open in new tab"
+  "fa7de5b27d4622aa": "Open in new tab",
+  "9be4e622660e62f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " run under way"],
+        "other": [["count"], " runs under way"]
+      }
+    ]
+  ],
+  "d95c0ec500affcbd": "Hide",
+  "a3a757da09429992": "Background work"
 }

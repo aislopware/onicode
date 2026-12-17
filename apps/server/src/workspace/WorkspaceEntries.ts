@@ -390,15 +390,36 @@ export const make = Effect.gen(function* () {
         ? []
         : [relativeRoot.split(path.sep).join("/")];
     });
+    const isFile = (candidate: string) =>
+      resolveLinkTarget(path.join(realCwd, candidate), {
+        within: { path, root: realCwd },
+      }).pipe(Effect.map((target) => (target?.kind === "file" ? candidate : null)));
+    // A pasted workspace-relative path may already name the worktree. A checkout can also
+    // hold a directory of its own name, so a miss still searches inside each worktree.
+    if (
+      !relativePath.split("/").includes(".git") &&
+      worktreeRoots.some((root) => {
+        const relativeCandidate = path.relative(
+          path.join(realCwd, root),
+          path.join(realCwd, relativePath),
+        );
+        return (
+          relativeCandidate !== "" &&
+          relativeCandidate !== ".." &&
+          !relativeCandidate.startsWith(`..${path.sep}`) &&
+          !path.isAbsolute(relativeCandidate)
+        );
+      }) &&
+      (yield* isFile(relativePath)) !== null
+    ) {
+      return [{ path: relativePath, kind: "file" } satisfies ProjectEntry];
+    }
     const matches = yield* Effect.forEach(
       worktreeRoots,
-      (relativeRoot) => {
-        const candidate = `${relativeRoot}/${relativePath}`;
-        return resolveLinkTarget(path.join(realCwd, candidate), {
-          within: { path, root: realCwd },
-        }).pipe(Effect.map((target) => (target?.kind === "file" ? candidate : null)));
+      (root) => isFile(`${root}/${relativePath}`),
+      {
+        concurrency: MAX_PENDING_LINK_TARGET_PROBES,
       },
-      { concurrency: MAX_PENDING_LINK_TARGET_PROBES },
     );
     return matches
       .filter((candidate) => candidate !== null)
