@@ -10712,3 +10712,4 @@ cfd1e804d8	take	renamed to ONICODE_GIT_PRESERVE_ASKPASS, remapped test to GitVcs
 47a9cc686d	take	fix(web): terminal links open file:// URLs on git diff lines (#58086)
 0b4c56f441	take	fix(desktop): drop the macOS-only Zoom item from the Window menu on Windows and Linux (#58103)
 3c21489789	take	remapped test to split GitVcsDriverCore.pullAndErrors.test.ts and kept Onicode BranchToolbar test cases
+7337564adb	take	fix(web): screen readers hear the Open a surface list and its unavailable rows (#58109)
