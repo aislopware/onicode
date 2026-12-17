@@ -10738,3 +10738,4 @@ f88283b2d3	take	fix(provider-muse): Muse turns report the model they ran on (#58
 25204dc62a	take	merged imports and preserved Onicode desktop preview tests
 586b93b4e8	take	fix(server): protect worktrees after a failed settle dequeue (#58128)
 4f52002352	take	applied elapsed() inside Onicode outcomeOf() so both prepare and recordFinal omit negative latencies
+6b1d75a1ac	take	fix(claude): failed background compaction copies with a task notification are removed (#58158)
