@@ -90,7 +90,7 @@ function headingText(node: HeadingHastNode): string {
   return node.children?.map(headingText).join("") ?? "";
 }
 
-export function markdownHeadingSlug(node: HeadingHastNode): string {
+function markdownHeadingSlug(node: HeadingHastNode): string {
   return githubHeadingSlug(headingText(node));
 }
 
