@@ -10773,3 +10773,4 @@ bcfc77284a	take	kept Onicode forgetRecorded() call alongside peer session revoca
 7616aa9f31	take	kept Onicode's canonical threadCanMarkUnread() in models.ts (already used by thread-list-items.tsx and threadList.ts) and wired it into resolveBulkThreadActions in threadSelection.ts
 37a4c0336c	take	fix(web): middle-click pastes once in the Firefox terminal (#58209)
 ac703eb89e	take	kept both Onicode thinking/checklist browser tests and upstream minimap assistive test
+d5df909e00	take	kept Onicode notification option in Story.Provider.steerUpdated
