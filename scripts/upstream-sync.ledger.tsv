@@ -10648,3 +10648,4 @@ f70559d75f	take	keep themed colors test alongside new synchronized frame test
 f307d7f133	take	drop absent docs/internals/07_server-updates.md; preserve requestRejectedUpdate helper + add retained/slow checks
 264e41324d	take	fix(mobile): stop suggested prompts from flickering at small iOS text sizes (#57989)
 b4463a1bbe	take	preserve combining mark regex alongside pot? extension
+e1ae93679c	take	fix(mobile): chat file links that start with ../ open the file (#57992)
