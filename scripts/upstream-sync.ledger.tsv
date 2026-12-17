@@ -10600,3 +10600,4 @@ a9543bf1c5	take	fix(mobile): sleeping machines no longer keep the thread list sy
 76ce8d8a7c	skip	kept Onicode markdown-clipboard.ts per-node listItem lookup
 b7e235f836	take	fix(shared): Read Aloud splits long replies after quoted sentence endings (#57903)
 3bea7a007b	take	preserve panel-tab-label class alongside aria-pressed
+e4cea4f8ee	take	adapt cgroupRoot into ownCgroup and withinCgroupMemory
