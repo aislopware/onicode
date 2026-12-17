@@ -16120,10 +16120,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           readonly dispatched: Deferred.Deferred<void, never>;
           readonly trackedSteers: ReadonlyArray<PendingPromptSteer>;
           readonly resendGenerations: ReadonlyMap<PendingPromptSteer, number>;
-          readonly untrackedOrdinal?: {
-            value: number;
-            readonly replacesAbsentPrompt?: boolean;
-          };
+          readonly untrackedOrdinal?: { value: number };
           readonly bypassSteerNowGate?: Deferred.Deferred<void, never> | undefined;
           readonly abortWhenSuperseded?: boolean;
         }) => {
@@ -16164,12 +16161,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const current = params.untrackedOrdinal?.value ?? 0;
                 if (current > 0) {
                   params.untrackedOrdinal!.value = 0;
-                  if (
-                    params.untrackedOrdinal?.replacesAbsentPrompt === true &&
-                    params.context.absentPromptUserInputs > 0
-                  ) {
-                    params.context.absentPromptUserInputs -= 1;
-                  }
                   compactRemovedSteerOrdinals(params.context, [current]);
                 }
                 return;
@@ -16265,9 +16256,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           params.untrackedOrdinal.value === 0
                         ) {
                           params.untrackedOrdinal.value = ++params.context.sentSteerUserInputCount;
-                          if (params.untrackedOrdinal.replacesAbsentPrompt === true) {
-                            params.context.absentPromptUserInputs += 1;
-                          }
                         }
                       } else {
                         const needsOrdinal = params.trackedSteers.filter(
@@ -16691,6 +16679,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           }
                           yield* cancelOutcomeResume(context);
                           const isResend = resumeWith === "resend";
+                          if (isResend) {
+                            // Record the missing USER_INPUT when the outcome confirms promptAbsent,
+                            // so steering during retry backoff or an aborted resend keeps the count exact.
+                            context.absentPromptUserInputs += 1;
+                          }
                           const resendOverride =
                             isResend && settle.promptBlocks !== null
                               ? {
@@ -16732,7 +16725,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                               false,
                               sequence,
                               resendOverride,
-                              isResend,
                             ).pipe(
                               Effect.catchCause(() =>
                                 runRuntimeCallbackAtGeneration(
@@ -17780,7 +17772,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             readonly promptParts: Effect.Success<ReturnType<typeof resolvePromptParts>> | null;
             readonly promptBlocks: ReadonlyArray<EffectAcpSchema.ContentBlock>;
           } | null,
-          replacesAbsentPrompt = false,
         ) {
           const isNativeSlashCommand = ProviderAdapter.opensWithSlashCommand(
             turnInput.message.text,
@@ -17868,9 +17859,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const dispatched = yield* Deferred.make<void, never>();
                 const steerSettled = yield* Deferred.make<void, never>();
                 let pendingSteer: PendingPromptSteer | undefined;
-                let untrackedOrdinalRef:
-                  | { value: number; readonly replacesAbsentPrompt?: boolean }
-                  | undefined;
+                let untrackedOrdinalRef: { value: number } | undefined;
                 const steered = yield* runRuntimeCallbackAtGeneration(
                   generation,
                   Effect.gen(function* () {
@@ -18052,10 +18041,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         ? []
                         : [[trackedSteer, trackedSteer.resendGeneration]],
                     );
-                    const untrackedOrdinal = {
-                      value: 0,
-                      ...(replacesAbsentPrompt ? { replacesAbsentPrompt: true } : {}),
-                    };
+                    const untrackedOrdinal = { value: 0 };
                     untrackedOrdinalRef = untrackedOrdinal;
                     const runner = createSteerPromptRunner({
                       context,
@@ -18098,12 +18084,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         if (untrackedOrdinal.value > 0) {
                           const removed = untrackedOrdinal.value;
                           untrackedOrdinal.value = 0;
-                          if (
-                            untrackedOrdinal.replacesAbsentPrompt === true &&
-                            context.absentPromptUserInputs > 0
-                          ) {
-                            context.absentPromptUserInputs -= 1;
-                          }
                           compactRemovedSteerOrdinals(context, [removed]);
                         }
                         yield* emitSteerStatus(context, turnInput.message.messageId, "pending");

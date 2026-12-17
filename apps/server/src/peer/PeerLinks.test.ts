@@ -535,6 +535,45 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect(
+  "re-linking with expectedEnvironmentId at a new address never sends the replaced token to the new address",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveApart(box);
+        const a = yield* makeA(laptop);
+        yield* linkTo(a.links, b);
+        // Make the previous address answer as another environment so revocation at previousUrls
+        // finishes immediately without matching and would fall through to any extra URLs mistakenly
+        // appended to the revocation target list.
+        yield* Ref.set(b.descriptor, descriptorOf("environment-other", "Other"));
+
+        const replacement = yield* serveApart(box);
+        const pairing = yield* replacement.auth.issuePairingCredential({
+          access: "read-only",
+          purpose: "peer-link",
+        });
+        const relinked = yield* a.links.link({
+          url: replacement.url,
+          pairingCode: pairing.credential,
+          access: "read-only",
+          expectedEnvironmentId: box.environmentId,
+        });
+        expect(relinked).toMatchObject({
+          environmentId: box.environmentId,
+          urls: [replacement.url],
+          access: "read-only",
+        });
+        // link() awaits revocation completion up to UNLINK_REVOKE_WAIT; since previous peer
+        // immediately answered as another environment, any stray revocation to replacement would
+        // already have landed.
+        const servedPaths = yield* Queue.takeAll(replacement.served);
+        expect(servedPaths).not.toContain("/oauth/mcp/revoke");
+        expect(yield* Ref.get(replacement.bearers)).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("sends the revocation to one address at a time, the next only after one refuses", () =>
   Effect.scoped(
     Effect.gen(function* () {

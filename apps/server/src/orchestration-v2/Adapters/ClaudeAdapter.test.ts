@@ -4208,6 +4208,28 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
             .map((e) => e.modelChange),
           [{ from: "claude-opus-4-8", to: "claude-sonnet-4-6" }],
         );
+
+        // Turn 1 runs on alias "opus" and goes idle; Turn 2 reuses the live process with the
+        // canonical slug "claude-opus-5-5" (same queryIdentity). A refusal fallback on Turn 2
+        // must emit `from: "claude-opus-5-5"` rather than the stale alias `"opus"`.
+        const respelled = yield* makeClaudeHarness();
+        yield* respelled.startTurn("Alias turn.", { modelSelection: aliasSelection });
+        yield* respelled.finishTurn();
+        yield* respelled.startTurn("Canonical turn.", {
+          modelSelection: {
+            instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+            model: "claude-opus-5-5",
+          },
+        });
+        assert.equal(respelled.claude.processCount(), 1);
+        yield* respelled.claude.emitAndWait(
+          makeFallback("claude-opus-5-5", "claude-opus-4-8", "014"),
+        );
+        yield* respelled.finishTurn();
+        assert.deepEqual(
+          respelled.harness.eventsOf("thread_model_selection.updated").map((e) => e.modelChange),
+          [{ from: "claude-opus-5-5", to: "claude-opus-4-8" }],
+        );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
