@@ -2133,13 +2133,14 @@ const make = Effect.gen(function* () {
           ? EMPTY_ENVIRONMENT_THREAD_STATE
           : cachedThreadState(resume.snapshot.state),
       );
-      const threadListed = shells
-        .changes(environmentId)
-        .pipe(
-          Stream.map(({ snapshot }) =>
+      const threadListed = shells.changes(environmentId).pipe(
+        // A cached list may still show a thread the server deleted.
+        Stream.map(
+          ({ snapshot, status }) =>
+            status === "live" &&
             Option.exists(snapshot, ({ threads }) => threads.some(({ id }) => id === threadId)),
-          ),
-        );
+        ),
+      );
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(

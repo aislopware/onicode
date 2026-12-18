@@ -20,10 +20,9 @@ test(
     await NodeTimersPromises.setTimeout(TYPING_MS);
     await composer.press("Enter");
 
-    await NodeTimersPromises.setTimeout(3_000);
-    await app.screenshot("first-run");
     await expect(
       screen.getByText("The project has a single math module", { exact: false }),
     ).toBeVisible();
+    await app.screenshot("first-run");
   },
 );
