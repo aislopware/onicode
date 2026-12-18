@@ -70,6 +70,7 @@ import {
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { removedEnvironmentIds } from "./environmentStreams.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
+import * as EnvironmentShells from "./environmentShells.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
 import {
@@ -99,8 +100,9 @@ import {
 } from "./threadState.ts";
 import { MAX_TEXT_DELTA_RESYNCS, THREAD_SUBSCRIPTION_RETRY_DELAY } from "./threadStream.ts";
 
-// Cap cold 404 retries (initial try + 4 retries over ~3.75s) to cover thread creation races
-// without polling permanently deleted threads every 30s forever.
+// Cold 404 retries (initial try + 4 retries over ~3.75s) before waiting for the thread list to
+// show the thread. A draft is open under its id long before its first message creates it, and a
+// permanently deleted thread must not poll every 30s forever.
 const MAX_COLD_MISSING_RETRIES = 4;
 const DEFECT_BACKOFF_RESET_MS = 5 * 60_000;
 const isThreadProjectionError = Schema.is(OrchestrationV2GetThreadProjectionError);
@@ -375,6 +377,7 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
+  threadListed: Stream.Stream<boolean> = Stream.never,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
@@ -1902,13 +1905,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             case "missing": {
               if (recheckDeletion) return yield* Effect.never;
               if (current.status !== "deleted") yield* setDeleted();
-              // A 404 also means "not created yet". Only a delete event may outlive this mount,
-              // but cap cold 404 retries so deleted threads do not poll every 30s forever.
+              // A 404 also means "not created yet". Only a delete event may outlive this mount.
               if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
-              if (httpMisses >= MAX_COLD_MISSING_RETRIES) return yield* Effect.never;
-              yield* Effect.sleep(
-                subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, httpMisses++),
-              );
+              if (httpMisses >= MAX_COLD_MISSING_RETRIES) {
+                yield* threadListed.pipe(
+                  Stream.filter((listed) => listed),
+                  Stream.runHead,
+                );
+              }
+              // The first try after the wait is immediate; a listed thread that still misses backs off.
+              if (httpMisses !== MAX_COLD_MISSING_RETRIES) {
+                yield* Effect.sleep(
+                  subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, httpMisses),
+                );
+              }
+              httpMisses += 1;
               yield* Queue.offer(resubscribes, undefined);
               return yield* Effect.never;
             }
@@ -2061,6 +2072,7 @@ export class EnvironmentThreads extends Context.Service<
 
 const make = Effect.gen(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const shells = yield* EnvironmentShells.EnvironmentShells;
   const historyController = yield* Effect.serviceOption(
     ThreadHistoryController.ThreadHistoryController,
   );
@@ -2121,10 +2133,20 @@ const make = Effect.gen(function* () {
           ? EMPTY_ENVIRONMENT_THREAD_STATE
           : cachedThreadState(resume.snapshot.state),
       );
+      const threadListed = shells.changes(environmentId).pipe(
+        // A cached list may still show a thread the server deleted.
+        Stream.map(
+          ({ snapshot, status }) =>
+            status === "live" &&
+            Option.exists(snapshot, ({ threads }) => threads.some(({ id }) => id === threadId)),
+        ),
+      );
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
-          makeEnvironmentThreadState(threadId, resume).pipe(Effect.map(SubscriptionRef.changes)),
+          makeEnvironmentThreadState(threadId, resume, threadListed).pipe(
+            Effect.map(SubscriptionRef.changes),
+          ),
         ),
         {
           onRemoved: Stream.fromEffect(

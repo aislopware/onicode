@@ -133,6 +133,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   /** The test sends the completion marker itself instead of the fake server sending it first. */
   readonly completionMarker?: boolean;
   readonly resumeCache?: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]>;
+  readonly threadListed?: NonNullable<Parameters<typeof makeEnvironmentThreadState>[2]>;
   readonly loadCached?: ReturnType<Persistence.EnvironmentCacheStore["Service"]["loadThread"]>;
   readonly saveThread?: Persistence.EnvironmentCacheStore["Service"]["saveThread"];
   readonly historyPaging?: "enabled" | "no-http" | "no-controller";
@@ -265,7 +266,11 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     clearVcsRefs: () => Effect.void,
     clear: () => Effect.void,
   });
-  let makeThreadState = makeEnvironmentThreadState(THREAD_ID, options?.resumeCache).pipe(
+  let makeThreadState = makeEnvironmentThreadState(
+    THREAD_ID,
+    options?.resumeCache,
+    options?.threadListed,
+  ).pipe(
     Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     Effect.provideService(Persistence.EnvironmentCacheStore, cache),
     Effect.provideService(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
@@ -702,6 +707,36 @@ describe("EnvironmentThreads", () => {
       expect(yield* Ref.get(harness.loaderCalls)).toBe(10);
       yield* TestClock.adjust("5 minutes");
       expect(yield* Ref.get(harness.loaderCalls)).toBe(10);
+    }),
+  );
+
+  it.effect("loads a thread created after the cold-open retries ran out", () =>
+    Effect.gen(function* () {
+      const listed = yield* SubscriptionRef.make(false);
+      const missing = { _tag: "missing" } as const;
+      const harness = yield* makeHarness({
+        historyPaging: "no-controller",
+        threadListed: SubscriptionRef.changes(listed),
+        httpSnapshots: [
+          missing,
+          missing,
+          missing,
+          missing,
+          missing,
+          {
+            _tag: "present",
+            snapshot: { snapshotSequence: CACHED_SNAPSHOT_SEQUENCE, projection: BASE_PROJECTION },
+          },
+        ],
+      });
+      yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
+      yield* TestClock.adjust("5 minutes");
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(5);
+
+      yield* SubscriptionRef.set(listed, true);
+      const state = yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      expect(Option.getOrThrow(state.data)).toEqual(BASE_PROJECTION);
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(6);
     }),
   );
 
