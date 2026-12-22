@@ -12577,3 +12577,4 @@ fe8c42102b	take	perf(mobile): threads with many thread links no longer open blan
 accb1d6e92	take	fix(server): threads no longer fail to start when several new worktrees are made at once (#62372)
 182a4c1053	take	perf(server): a thread or task with a title names its worktree branch at once (#62382)
 6f4d140db2	take	perf(web): specialize 8-bit TIFF pixel packing in image decode worker (#62413)
+1fbf32ea29	take	perf(server,web,mobile): large diffs no longer load one file at a time (#62390) (omitted: scripts/scenarios/changes-respects-scrolling-while-restoring.e2e.ts)
