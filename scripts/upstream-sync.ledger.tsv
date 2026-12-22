@@ -11568,3 +11568,4 @@ c409b7b39d	take	fix(web): label code fences that name an absolute file path (#60
 b030eb61f6	take	fix(desktop): a starting WSL backend is no longer probed 40 times a second (#60125)
 4bda1aee5d	take	fix(web): failed issue loads beside a workflow run link to the issue's host (#58914)
 d127b4d215	take	fix(opencode): a cold OpenCode 2 location no longer drops the directory's models (#60128)
+b41b90187d	take	feat(web): keep workflow definitions open across servers (#55581)
