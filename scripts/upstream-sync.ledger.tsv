@@ -11810,3 +11810,4 @@ c4b146bbc9	take	fix(server): check explicit unsettle and new PR watches atomical
 f5b0910400	take	fix(server): recheck settle, snooze, and pending requests under lock for restart continuations (#59583)
 afc2d1a659	take	fix(server): serialize PR watch dispatch and only credit confirmed service stops (#59534)
 e4e81c31c1	take	fix(server): avoid deleting live checkpoint refs and provider logs after thread re-import (#59538)
+1c38fde200	take	fix(desktop): let quit and signals end a stalled settings restart (#60652)
