@@ -11930,3 +11930,4 @@ a5799bfd89	take	fix(server): keep webhook replay keys when a paused delivery alr
 d50e17d4cb	take	fix(terminal-ghostty): link spaced file of Docutils and doc8 messages (#60837)
 5f87471233	take	fix(server): dequeue sibling threads before releasing settleScriptSlot (#59560)
 7c8e5e24b0	take	fix(ssh): publish remote install and launch locks atomically and serialize stale-lock removal (#59584)
+e798ca5683	take	fix(server): read EPUB chapters whose spine IDs have surrounding spaces (#60833)
