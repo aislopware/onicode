@@ -12404,3 +12404,4 @@ eaf5a8a67e	take	fix(server): MCP session grants apply only to forms that offer o
 101e241927	take	fix(shared): keep trailing bare URL suffixes after a leading UTF-8 BOM (#61884)
 9252e3a734	take	fix(opencode): surface usage-limit retries and reset time (#61693)
 9d4f3b76f8	take	fix(terminal-ghostty): link the Ruby file in minitest failure headers (#61873)
+98f700f17a	take	fix(web): preserve IPv6 host brackets in Markdown links and autolinks (#61750)
