@@ -10925,3 +10925,4 @@ c4f911b167	take	fix(server): storage cleanup removes worktrees with a tracked ba
 3e5667d68d	take	perf(server): project-scoped older settled pages read from an index (#58487) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
 9a1ec6d897	take	perf(test): reject unrelated paths before probing the filesystem (#58515)
 426d6bd338	take	fix(cli): select named checkboxes in thread send (#58517)
+ab41e0bfbf	take	fix(server): cancel recovery sweep no longer reads every cancelled run (#58575)
