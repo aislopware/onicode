@@ -11026,3 +11026,4 @@ d9d0938464	take	fix(desktop): time quit confirmation with a monotonic clock (#58
 727ae1b7be	take	fix(web): restore mixed line endings when undoing a file edit (#58426)
 7d32ecfdeb	take	fix(server): apply Claude compactions when the queue entry omits the command text (#58784)
 8ffcbbac6a	take	fix(web): route pasted images and files when composer is blurred (#58568)
+3c47d2ef4e	take	fix(web): make Escape step back in CommandPalette submenus (#58562)
