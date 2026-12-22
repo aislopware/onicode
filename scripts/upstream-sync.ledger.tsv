@@ -10908,3 +10908,4 @@ c17b23f559	take	fix(web): theme editor Inspect probes CSS-variable color utiliti
 cb9f2cd74a	take	perf(server): workflow recovery finds each waiting child through an index (#58485) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
 f04d9651ae	take	perf(web): locate the active minimap turn with binary search (#58454)
 d8c73e2564	take	fix(web): preserve archive list scroll when returning from a file (#58488)
+0f489c8fd0	take	fix(server): rollback restores the database safely while another process has it open (#58013)
