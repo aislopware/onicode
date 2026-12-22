@@ -11138,3 +11138,4 @@ b8684a914c	take	perf(mobile): Android dictation probe waits for the first frame 
 79b62e3ae3	take	fix(provider-pi): Pi default offers its active model's options such as Fast (#52847)
 e5e4425f40	take	fix(web): canceling IME composition with Escape no longer closes Settings (#52917)
 545fb7b765	take	fix(web): Cite opens under the cursor, and Save lands under it (#52849)
+09921c7f9f	take	fix(web): terminal links open the source file of a flawfinder hit at its line (#59022)
