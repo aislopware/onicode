@@ -11075,3 +11075,4 @@ bef271f859	take	fix(server): deduplicate in-flight workspace search watcher subs
 7d2714f3b1	take	fix(web): menu item tooltips no longer skip every other row (#58859)
 b1da1a87ab	take	fix(server): preserve equation delimiters in Word and PowerPoint attachments (#58876)
 e488274998	take	fix(mobile): ruby readings no longer run into the word they annotate (#58881)
+3a78b7b6ac	take	fix(server): holding a queued agent run on Stop settles its delegated parent (#58871)
