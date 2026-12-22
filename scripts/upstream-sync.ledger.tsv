@@ -12283,3 +12283,4 @@ d5e481b55b	take	fix(server): ONICODE_LOG_LEVEL=debug no longer crashes the serve
 bdca8190c7	take	fix(terminal-ghostty): link spaced Lua script paths in errors and tracebacks (#61622)
 89bf2d468d	take	fix(contracts): preserve edge spaces in source control lookup and publish cwd (#61642)
 ab8fb2af94	take	fix(mobile): secret cards offer providers only when the secretProviders flag is on (#61676) (omitted: apps/mobile-nitro/src/features/thread/AgentRequestCards.tsx, apps/mobile-nitro/src/features/thread/ComposerSecretSheet.tsx)
+b4b620e144	take	fix(shared): strip internal attachment path lines from displayed question answers (#61639)
