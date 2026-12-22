@@ -12031,3 +12031,4 @@ eb54453b89	take	fix(web): drop stale saved file overlay when rereading a deleted
 9a18eb312c	take	fix(server): keep spaced superscripts and subscripts in RTF attachment text (#61054)
 b4fc3210fb	take	fix(terminal-ghostty): link spaced and absolute file paths in groff troff and tbl messages (#61047)
 4aa93ac1e7	take	fix(terminal): stop Ctrl+backquote printing stray characters (#61059)
+57313e34df	take	chore: review PRs for changes that skip a client or agent surface (#61098) (omitted: .github/pull_request_template.md, .macroscope/check-run-agents/surface-parity.md, AGENTS.md)
