@@ -10853,3 +10853,4 @@ b64de68fe8	take	fix(server): keep visible picture descriptions in PPTX attachmen
 8d78c444e8	take	perf(web): reuse the sorted review file list for patch queries and retries (#58360)
 398e5fcb3f	take	fix(scripts): let test:cached start with large test lists on Linux (#58373)
 84762d6d9f	take	fix(web): let Enter and Space select a minimap turn after Escape (#58377)
+2d7fe77c5e	take	refactor(task-cache): keep writer and reader digests in KV, not on the admin's machine (omitted: infra/task-cache/README.md, infra/task-cache/alchemy.run.ts, infra/task-cache/package.json, infra/task-cache/scripts/manage.ts, infra/task-cache/src/Cache.test.ts, infra/task-cache/src/Cache.ts and 9 more)
