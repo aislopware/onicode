@@ -11103,3 +11103,4 @@ d7d9993e91	take	fix(server): retain Grok turn totals when model counts are all z
 bb92de1485	take	fix(server): delegated worktree children skip a broken discovered repository in folders with more than 8 (#58937)
 5ad3975b9e	take	fix(server): Calc attachments keep styled superscripts and subscripts and drop hidden spans (#58941)
 5383e4ef42	take	fix(server): /compact no longer recreates a removed worktree left with dependency folders (#58922)
+d5145a741a	take	fix(web): pasting into a focused preview panel no longer fills the composer (#58919)
