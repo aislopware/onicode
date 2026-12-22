@@ -22,12 +22,15 @@ import {
 } from "./Driver.ts";
 import * as IosPhysical from "./IosPhysical.ts";
 import {
+  classifyIosModel,
   filterAndCapLogs,
   isPngOrJpeg,
   matchesAny,
+  parseVphoneIdentity,
   parseVphoneScreenDimensions,
   sortById,
   STREAMING_CAPABILITIES,
+  type VphoneIdentity,
 } from "./parsers.ts";
 
 const PGREP = "/usr/bin/pgrep";
@@ -108,6 +111,20 @@ export const make = Effect.fn("Vphone.make")(function* (
       Effect.orElseSucceed(() => ""),
     );
 
+  // Covered by Vphone.scan's enclosing span.
+  /** What the guest itself last reported, kept so a stopped guest still shows its model and OS. */
+  const reportedIdentity = Effect.fnUntraced(function* (name: string, info: unknown) {
+    const saved = yield* readState(name, "info");
+    const identity = parseVphoneIdentity(info);
+    if (identity !== undefined) {
+      const line = `${identity.product} ${identity.os}`;
+      if (line !== saved) yield* Effect.ignore(fs.writeFileString(stateFile(name, "info"), line));
+      return identity;
+    }
+    const [product, os] = saved.split(/\s+/);
+    return product && os ? ({ product, os } satisfies VphoneIdentity) : undefined;
+  });
+
   const vpSpec = (
     script: string,
     name: string,
@@ -147,7 +164,8 @@ export const make = Effect.fn("Vphone.make")(function* (
 
   // Covered by Vphone.scan / Vphone.prepare's enclosing span.
   const vphoneRunning = Effect.fnUntraced(function* (name: string) {
-    const pattern = `vphone-vm.*${path.join(machinesDir, name)}/`;
+    // vphone 2.x runs a guest in `vphone-vm`, 3.x in `vphone-hv`.
+    const pattern = `vphone-(vm|hv).*${path.join(machinesDir, name)}/`;
     const out = yield* Effect.option(
       runner.run({
         program: PGREP,
@@ -264,12 +282,12 @@ export const make = Effect.fn("Vphone.make")(function* (
         }
       }
 
+      // CoreDevice does not list vphone 3.x guests.
       const core = byName.get(name);
+      const identity = core ?? (yield* reportedIdentity(name, deviceInfoVal));
       const props: Record<string, string> = {};
-      if (core !== undefined) {
-        props.udid = core.udid;
-        props.product = core.product;
-      }
+      if (core !== undefined) props.udid = core.udid;
+      if (identity !== undefined) props.product = identity.product;
       const dims = parseVphoneScreenDimensions(deviceInfoVal);
       if (dims !== undefined) {
         props.screen = `${dims[0]}x${dims[1]}`;
@@ -282,10 +300,10 @@ export const make = Effect.fn("Vphone.make")(function* (
         kind: "virtual",
         driver: "vphone",
         serial: name,
-        model: core !== undefined ? core.product : "vphone",
+        model: identity?.product ?? "vphone",
         name,
-        os_version: core !== undefined ? core.os : "",
-        class: "phone",
+        os_version: identity?.os ?? "",
+        class: identity === undefined ? "phone" : classifyIosModel(identity.product),
         state,
         ...(detail === undefined ? {} : { detail }),
         tags: ["vphone"],
