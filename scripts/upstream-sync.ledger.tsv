@@ -11002,3 +11002,4 @@ a274ee91d9	take	fix(web): preserve numeric subscripts when copying chat text (#5
 0432d07bcf	take	fix(desktop): retain regional spellcheck dictionaries for extended OS locales (#58657)
 2812068bf4	take	fix(client-runtime): keep prompt suggestions after a rewind and queue removal (#58713)
 1b31a23d8e	take	fix(server): preserve equation subscripts in Word and PowerPoint attachments (#58715)
+b237bba845	take	fix(web): failed issue loads offer the linked issue on its host (#58687)
