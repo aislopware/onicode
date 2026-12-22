@@ -11598,3 +11598,4 @@ aeba19a147	take	perf(web): replace Codex directives in one pass instead of re-sp
 fc44869b98	take	fix(gitlab): reject group pages as repositories (#60152)
 00061a4301	take	perf(source-control): parse each check timestamp once when deduping checks (#60238)
 857a032eaa	take	fix(web): the Issues page says Could not load issues, not pull requests, when the list fails (#60230)
+777a0bd410	take	fix(server): a server stop during a scheduled dispatch no longer loses the run (#60177)
