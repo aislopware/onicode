@@ -10836,3 +10836,4 @@ cecb6fc8c3	take	fix(web): terminal links open hadolint rule lines at their line 
 71fa11ea26	take	perf(server): steering finds its run by attempt ID instead of scanning every run (#58329)
 8dc68f1903	take	fix(web): remove the outline from the active command palette row (#58336)
 3234234f88	take	feat(mobile-nitro): background work sheet groups subagents, commands and watched pull requests (#58313) (omitted: apps/mobile-nitro/src/features/thread/ThreadBackgroundWorkScreen.tsx, apps/mobile-nitro/src/navigation/routePresentations.ts)
+58a9db2c23	take	fix(shared): read the sentence after a bare URL before script punctuation (#58343)
