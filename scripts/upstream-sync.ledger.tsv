@@ -12501,3 +12501,4 @@ c9704d2f30	take	fix(client-runtime): provider picker stays unlocked after an MCP
 75cc64e48d	take	fix(server): read EPUBs with whitespace around the package path (#62118)
 ce80655ef9	take	fix(terminal-ghostty): link spaced Python paths after a Ruff arrow (#62124)
 45e64b48e7	take	fix(server): keep repeating decimals distinct in MathML attachments (#62144)
+46c382298c	take	fix(web): serialize read-aloud math locale setup and guard rule lookups (#62125)
