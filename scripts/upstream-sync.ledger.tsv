@@ -11041,3 +11041,4 @@ adb7fd8876	take	fix(web): preserve microphone disconnect error during empty mic 
 ce31a9e6eb	take	fix(web): keep distinct files that share a name, type and size in one draft (#58010)
 bc2e04e301	take	fix(web): Diagnostics metric tiles no longer cut their labels in a narrow window (#58102)
 2c290577d2	take	fix(web): terminal paste no longer opens Firefox's Paste prompt (#27451)
+acfbfbfb48	take	fix(opencode): re-read usage limits on the provider health interval (#58085)
