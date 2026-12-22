@@ -11256,3 +11256,4 @@ ac183de532	take	fix(server): keep other threads' messages out of Codex user inpu
 5b834053b9	take	fix(web): link Ruby erb template errors to their line (#59229)
 fcbe9f7178	take	fix(shared): preview text attachments with unfamiliar file types (#59234) (omitted: apps/mobile-nitro/src/features/files/AttachmentScreen.tsx)
 0556ef27fe	take	fix(web): auto-open new pairing link panel and fall back to execCommand when Clipboard API rejects (#59201)
+1d8d29d816	take	fix(server): auto-pull branches named like Git status markers (#59239)
