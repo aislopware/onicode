@@ -12,6 +12,7 @@ import {
   type OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
+  ProviderPoolId,
   ProviderThreadId,
   ThreadId,
 } from "@onicode/contracts";
@@ -129,6 +130,31 @@ it("starts a subagent child with none of the parent's issue links", () => {
     creationSource: "mcp",
   });
   assert.deepStrictEqual(child.issues ?? [], []);
+});
+
+it("starts a subagent child with its own account routing and limit recovery, not its parent's", () => {
+  const child = makeSubagentChildThread({
+    parentThread: {
+      ...makeParentThread(),
+      accountRouting: { mode: "auto", poolId: ProviderPoolId.make("claude-managed") },
+      limitRecovery: {
+        runId: RunId.make("run:parent"),
+        autoResume: true,
+        resetAt: "2026-07-24T12:00:00.000Z",
+      },
+    },
+    childThreadId: ThreadId.make("thread:subagent-child"),
+    parentNodeId: NodeId.make("node:delegated-task"),
+    activeProviderThreadId: null,
+    providerInstanceId: parentProviderInstanceId,
+    modelSelection: parentModelSelection,
+    title: "Child",
+    now: childCreatedAt,
+    createdBy: "agent",
+    creationSource: "mcp",
+  });
+  assert.equal(child.accountRouting ?? null, null);
+  assert.equal(child.limitRecovery ?? null, null);
 });
 
 it("truncates long subagent titles at a grapheme boundary", () => {
