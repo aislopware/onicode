@@ -12589,3 +12589,4 @@ adc4877315	take	perf(opencode): threads start MCP servers side by side and wait 
 b32e93bf11	take	fix(server): Browser tab titles follow a title element inserted anywhere in the page (#62430)
 1fd25d49b2	take	fix(mobile): new threads no longer default to a hidden model (#62433)
 47628a4257	take	perf(server): on Linux, browser tabs no longer use CPU to draw when nobody watches (#62391)
+7b52a9bfdb	take	perf(server): Codex threads start browser MCP servers only when an agent uses them (#62394)
