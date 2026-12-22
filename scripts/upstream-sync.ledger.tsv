@@ -11088,3 +11088,4 @@ e6a453d4c7	take	perf(web): stop scanning PR findings after the handoff excerpt (
 9e33bae4c2	take	perf(web): skip terminal viewport renders when only provider check times change (#58875)
 e9e30e9811	take	fix(server): keep sums, products and integrals in Word and PowerPoint text (#58893)
 638fb16235	take	perf(server): read only the first line when deriving imported session titles (#58894)
+ec71cfd1fc	take	fix(speech): keep duplicate hints from displacing dictionary terms (#58904)
