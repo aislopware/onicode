@@ -12076,3 +12076,4 @@ df070d3aca	take	fix(server): report child exit instead of stdin write error on e
 19ef31b777	take	fix(shared): switch project-less Azure DevOps HTTPS remotes to SSH (#61181)
 6913a54fda	take	fix(server): skip already archived Codex children after a restart (#61180)
 73cfeaa6d5	take	fix(shared): hide standalone test.js and spec.ts files in reviews (#61185)
+697011d138	take	perf(web): skip re-classifying cached chat Markdown blocks when chip inputs are unchanged (#61190)
