@@ -11575,3 +11575,4 @@ b77d8fd212	take	perf(web): EPUB preview skips absent SVG attributes before check
 dec4dcdbf9	take	perf(server): decode Claude marketplace entries once per discovery (#60162)
 89e1caddf8	take	perf(effect-acp): decode session updates against only the members that can match (#60172)
 3419a689e7	take	perf(server): rare-word message search no longer scans every thread (#60176)
+eb73faf0da	take	fix(web): show the correct Queue or Steer action after paste (#59946)
