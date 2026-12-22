@@ -11765,3 +11765,4 @@ e96db6f7a4	take	fix(web): keep RTL project names readable in setting overrides (
 f7b454fc21	take	fix(terminal-ghostty): link Graphviz graph files whose path has spaces (#60623)
 0cf908f121	take	fix(web): keep RTL label names readable in the issue label filter (#60631)
 34ab662ce5	take	fix(web): keep RTL sidebar search result titles readable (#60625)
+b0a0e21cef	take	perf(server): history pages read each row's size and payload by the rowid the window read found (#60619)
