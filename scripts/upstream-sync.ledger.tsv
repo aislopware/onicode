@@ -12295,3 +12295,4 @@ d8e6a0bd29	take	fix(server): replay queued-run.edit receipts before claiming pen
 dc556cf7f0	take	fix(server): workflow bodies read projects as plain numbers (#61706)
 c66b006c04	take	fix(server): return 404 when a preview download file is missing (#61674)
 4a91689cf7	take	fix(shared): catch inline HTML id attributes wrapped before = (#61687)
+8d34f6c7cf	take	fix(codex): preserve signal and stderr when the Codex app-server exits from a signal (#61688)
