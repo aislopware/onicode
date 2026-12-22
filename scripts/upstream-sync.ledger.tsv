@@ -11299,3 +11299,4 @@ a2298df9bc	take	fix(packaging): reject stale duplicate CLI entries when preparin
 b83f359a45	take	perf(server): scan binary git index flags in-process for checkpoints (#59340)
 00651bc93a	take	fix(web): expose visible terminal output to screen readers (#59345)
 067434642d	take	fix(provider-core): let delegated reviewers verify fixes in the same thread (#54356)
+8fbbeb57aa	take	perf(client-runtime): stop reading tool output as JSON after the first non-JSON line (#59350)
