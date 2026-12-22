@@ -187,7 +187,7 @@ const ThreadLaunchTool = Tool.make("oni_thread_launch", {
       ProviderPoolId.pipe(
         Schema.annotateEncoded({
           description:
-            "Provider pool id from `orchestrator_capabilities` `pools`. Routes automatically across accounts in the pool.",
+            "Provider pool id from `orchestrator_capabilities` `pools`. Routes across its accounts; with `modelSelection`, stays on that account.",
         }),
       ),
     ),

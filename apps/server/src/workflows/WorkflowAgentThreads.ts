@@ -12,6 +12,7 @@ import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
 } from "@onicode/provider-core/server/subagentProjection";
+import { resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 import { resolveProjectSettings } from "@onicode/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@onicode/shared/usageLimits";
 import * as Digest from "effect/crypto/Digest";
@@ -30,6 +31,7 @@ import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { pinnedAccountRouting } from "../provider/targetAccountRouting.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
@@ -225,7 +227,6 @@ const make = Effect.gen(function* () {
               now: DateTime.toEpochMillis(yield* DateTime.now),
             })
           : undefined;
-      const accountRouting = defaulted?.accountRouting;
       const modelSelection: ModelSelection | undefined =
         input.model === undefined
           ? (defaulted?.selection ?? undefined)
@@ -239,6 +240,17 @@ const make = Effect.gen(function* () {
           reason: `Project ${input.project} has no default model. Give the agent step a \`model\`.`,
         });
       }
+      const accountRouting =
+        input.model === undefined
+          ? defaulted?.accountRouting
+          : pinnedAccountRouting(
+              resolveEffectiveProviderPools({
+                settings: defaults,
+                providers: yield* providers.getProviders,
+                projectId,
+              }),
+              modelSelection.instanceId,
+            );
       const launched = yield* launches
         .launch({
           commandId,

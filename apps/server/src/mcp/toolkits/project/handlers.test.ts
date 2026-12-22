@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
+import * as Pools from "../../../../testkit/AccountPools.ts";
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
@@ -40,6 +41,13 @@ import { ProjectToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment");
 
+const opusOn = (instanceId: string) => ({
+  instanceId: ProviderInstanceId.make(instanceId),
+  model: "claude-opus-5-5",
+});
+const autoClaude = { mode: "auto" as const, poolId: Pools.claudePoolId };
+const pinnedClaude = { mode: "pinned" as const, poolId: Pools.claudePoolId };
+
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
   readonly pullRequests?: boolean;
@@ -48,6 +56,7 @@ const clientLaunchHarness = (input: {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
+  readonly poolSettings?: typeof Pools.settings;
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
   readonly defaultAutoPull?: boolean;
@@ -83,6 +92,7 @@ const clientLaunchHarness = (input: {
     },
     settings: {
       fallbackModelSelection: input.fallbackModel ?? null,
+      ...input.poolSettings,
       ...(input.defaultAutoPull === undefined ? {} : { defaultAutoPull: input.defaultAutoPull }),
       ...(input.defaultRuntimeMode === undefined
         ? {}
@@ -1039,6 +1049,80 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
         modelSelection: fallbackModel,
       });
       expect(launched[0]?.modelSelection).toEqual(fallbackModel);
+    }),
+  ),
+);
+
+it.effect.each([
+  {
+    name: "a named account is pinned",
+    params: { modelSelection: opusOn("claudeTeam") },
+    expected: { instanceId: "claudeTeam", accountRouting: pinnedClaude },
+  },
+  {
+    name: "a named account with its pool is pinned, as in delegate_task",
+    params: { modelSelection: opusOn("claudeTeam"), poolId: Pools.claudePoolId },
+    expected: { instanceId: "claudeTeam", accountRouting: pinnedClaude },
+  },
+  {
+    name: "a named account may still ask for Auto",
+    params: { modelSelection: opusOn("claudeTeam"), accountRouting: autoClaude },
+    expected: { instanceId: "claudeTeam", accountRouting: autoClaude },
+  },
+  {
+    name: "a named account outside every pool has no routing",
+    params: { modelSelection: opusOn("claudeApiKey") },
+    expected: { instanceId: "claudeApiKey", accountRouting: undefined },
+  },
+  {
+    name: "a pool alone routes",
+    params: { poolId: Pools.claudePoolId },
+    expected: { instanceId: undefined, accountRouting: autoClaude },
+  },
+  {
+    name: "a bare launch follows its caller",
+    params: {},
+    callerRouting: autoClaude,
+    expected: { instanceId: "claudeTeam", accountRouting: autoClaude },
+  },
+  {
+    name: "a bare launch does not follow its caller into another driver's pool",
+    params: {},
+    callerRouting: { mode: "auto" as const, poolId: Pools.antigravityPoolId },
+    expected: { instanceId: "claudeTeam", accountRouting: autoClaude },
+  },
+  {
+    name: "no pool keeps the caller's account",
+    params: { accountRouting: null },
+    callerRouting: autoClaude,
+    expected: { instanceId: "claudeTeam", accountRouting: pinnedClaude },
+  },
+])("launch account routing: $name", ({ params, callerRouting, expected }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        providers: Object.values(Pools.accounts),
+        poolSettings: Pools.settings,
+        callerThread: {
+          ...liveThreadShell(ThreadId.make("thread:caller"), {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            activeRunId: RunId.make("run:caller"),
+          }),
+          projectId: ProjectId.make("project:client-target"),
+          providerInstanceId: ProviderInstanceId.make("claudeTeam"),
+          modelSelection: opusOn("claudeTeam"),
+          ...(callerRouting === undefined ? {} : { accountRouting: callerRouting }),
+        },
+      });
+      const result = yield* call("oni_thread_launch", { projectId, title: "Worker", ...params });
+      expect(launched, JSON.stringify(result.at(-1)?.result)).toHaveLength(1);
+      if (expected.instanceId !== undefined)
+        expect(launched[0]?.modelSelection.instanceId).toBe(expected.instanceId);
+      expect(launched[0]?.accountRouting).toEqual(expected.accountRouting);
     }),
   ),
 );

@@ -12,6 +12,7 @@ import {
 import type { ProviderInstance } from "@onicode/provider-core/server/driver";
 import type { ManagedServerProvider } from "@onicode/provider-core/server/snapshot";
 import * as TextGenerationOperations from "@onicode/provider-core/server/textGenerationOperations";
+import { poolMeterScopeForModel, providerAccountIdentityKey } from "@onicode/shared/providerPools";
 import * as Quiescence from "@onicode/shared/Quiescence";
 import * as TestSourceControlHost from "@onicode/source-control-testing/TestSourceControlHost";
 import * as Effect from "effect/Effect";
@@ -21,9 +22,11 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { expect } from "vite-plus/test";
 
+import * as Pools from "../../testkit/AccountPools.ts";
 import * as Calls from "../../testkit/story/Calls.ts";
 import * as StubAdapter from "../../testkit/story/StubAdapter.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as PoolHealthTracker from "../provider/PoolHealthTracker.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -351,4 +354,107 @@ it.effect.each(["openrouter", "opencode"] as const)(
         /^(Review guides need a coding agent|The selected provider is off and no other)/,
       );
     }),
+);
+
+const { claudeAu, claudeTeam, claudeReserve, antigravity2, antigravity3 } = Pools.accounts;
+const haiku = "claude-haiku-4-5";
+
+it.effect.each([
+  {
+    name: "keeps the chosen account while its pool ranks another first",
+    chosen: { instanceId: claudeTeam.instanceId, model: haiku },
+    ranOn: [claudeTeam.instanceId],
+  },
+  {
+    name: "keeps a chosen reserve account",
+    chosen: { instanceId: claudeReserve.instanceId, model: haiku },
+    ranOn: [claudeReserve.instanceId],
+  },
+  {
+    name: "moves a chosen account without quota to its pool",
+    chosen: { instanceId: claudeTeam.instanceId, model: haiku },
+    outOfQuota: [claudeTeam],
+    ranOn: [claudeAu.instanceId],
+  },
+  {
+    name: "falls back to another provider's account that is not held in reserve",
+    chosen: { instanceId: antigravity2.instanceId, model: "gemini-4-neon" },
+    outOfQuota: [antigravity2, antigravity3],
+    ranOn: [claudeAu.instanceId, claudeTeam.instanceId],
+  },
+  {
+    name: "falls back past an account that is out of quota",
+    chosen: { instanceId: antigravity2.instanceId, model: "gemini-4-neon" },
+    outOfQuota: [antigravity2, antigravity3, claudeAu],
+    ranOn: [claudeTeam.instanceId],
+  },
+] satisfies ReadonlyArray<{
+  readonly name: string;
+  readonly chosen: ModelSelection;
+  readonly outOfQuota?: ReadonlyArray<ServerProvider>;
+  readonly ranOn: ReadonlyArray<ProviderInstanceId>;
+}>)("text generation in account pools: $name", ({ chosen, outOfQuota, ranOn }) =>
+  Effect.gen(function* () {
+    const calls: ModelSelection[] = [];
+    const instances = Object.values(Pools.accounts).map((provider): ProviderInstance => ({
+      instanceId: provider.instanceId,
+      driverKind: provider.driver,
+      continuationIdentity: {
+        driverKind: provider.driver,
+        continuationKey: provider.instanceId,
+      },
+      displayName: undefined,
+      enabled: true,
+      snapshot: makeStaticSnapshot(provider),
+      orchestrationAdapter: makeTestOrchestrationAdapter(provider.instanceId, provider.driver),
+      textGeneration: makeRecordingTextGeneration(
+        calls,
+        JSON.stringify({ title: "Generated title" }),
+      ),
+    }));
+    yield* Effect.gen(function* () {
+      const health = yield* PoolHealthTracker.PoolHealthTracker;
+      for (const provider of outOfQuota ?? []) {
+        yield* health.recordFailure({
+          identityKey: providerAccountIdentityKey(provider),
+          driver: provider.driver,
+          scope: poolMeterScopeForModel(
+            provider.driver,
+            provider,
+            provider.driver === "antigravity" ? chosen.model : haiku,
+          ),
+          kind: "quota_hard",
+          resetAtMs: 60 * 60_000,
+        });
+      }
+      const service = yield* TextGeneration.make;
+      yield* service.generateThreadTitle({
+        cwd: "/tmp",
+        message: "hello",
+        linkedContext: "",
+        modelSelection: chosen,
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerProviderInstanceRegistry(instances),
+          TextGenerators.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("unexpected http request")),
+              ),
+            ),
+            Layer.provide(NodeServices.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+          layerEmptySourceControlRegistry,
+          ProviderInstallationGate.layer,
+          Pools.layerRouter,
+        ).pipe(Layer.provideMerge(ServerSettings.layerTest(Pools.settings))),
+      ),
+    );
+    expect(calls).toHaveLength(1);
+    expect(ranOn).toContain(calls[0]?.instanceId);
+  }),
 );

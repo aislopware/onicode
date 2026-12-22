@@ -129,7 +129,8 @@ export const OrchestratorMcpTarget = Schema.Struct({
   providerInstanceId: Schema.optional(
     ProviderInstanceId.pipe(
       Schema.annotateEncoded({
-        description: "Provider instance id from `orchestrator_capabilities`.",
+        description:
+          "Provider instance id from `orchestrator_capabilities`. Starts on that account and stays there.",
       }),
     ),
   ),
@@ -137,7 +138,7 @@ export const OrchestratorMcpTarget = Schema.Struct({
     ProviderPoolId.pipe(
       Schema.annotateEncoded({
         description:
-          "Provider pool id from `orchestrator_capabilities` `pools`. Routes automatically without pinning one account.",
+          "Provider pool id from `orchestrator_capabilities` `pools`. Alone, routes across its accounts.",
       }),
     ),
   ),
@@ -931,6 +932,8 @@ export const OrchestratorMcpPoolMemberCapability = Schema.Struct({
   tier: ProviderPoolMemberTier,
   headroomPercent: Schema.NullOr(Schema.Number),
   healthState: ProviderPoolMemberHealthState,
+  /** Model families blocked on an account that still runs others, such as `claude:opus`. */
+  closedScopes: Schema.optional(Schema.Array(Schema.String)),
   resetsAt: Schema.optional(Schema.NullOr(IsoDateTime)),
 });
 export type OrchestratorMcpPoolMemberCapability = typeof OrchestratorMcpPoolMemberCapability.Type;
@@ -996,7 +999,7 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   accountRouting: Schema.optional(
     Schema.NullOr(ThreadAccountRouting).annotate({
       description:
-        "Account pool routing for unbound tasks that launch new threads (set `bindToCurrentThread: false`; rejected for bound tasks).",
+        "Account pool routing for unbound tasks that launch new threads (set `bindToCurrentThread: false`; rejected for bound tasks). `null` keeps the task's own account.",
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
@@ -1073,7 +1076,7 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   accountRouting: Schema.optional(
     Schema.NullOr(ThreadAccountRouting).annotate({
       description:
-        "Account pool routing for unbound tasks that launch new threads (set `bindToCurrentThread: false`; rejected for bound tasks).",
+        "Account pool routing for unbound tasks that launch new threads (set `bindToCurrentThread: false`; rejected for bound tasks). `null` keeps the task's own account.",
     }),
   ),
 });
