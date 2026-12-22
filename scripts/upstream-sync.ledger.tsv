@@ -12092,3 +12092,4 @@ ab71cb6993	take	fix(shared): honor proven quoted delimiter when finishing trunca
 eb1ba4f977	take	perf(workspace): skip redundant folder state and prefilter prefixes for basename ignore wildcards (#61242)
 cdead077c4	take	perf(server): PR descriptions read only the thread's history rows (#61197)
 8b5ff313ad	take	fix(server): format dotted clock times and ranges anchored by a timezone or local time (#61231)
+f108796404	take	fix(preview): type into contenteditable editors inside hidden cross-origin iframes (#61136)
