@@ -12178,3 +12178,4 @@ bacacfbcb3	take	fix(shared): keep the labels of adjacent badge images apart when
 a512dd69f3	take	perf(server): stop viewed-file revision cache from refetching on every read after a file is unticked (#61388)
 b125fd12cf	take	fix(shared): match zero-padded pull request reference queries in completion (#61405)
 97c014c897	take	fix(web,mobile): hidden project icon stays hidden on Settled and Snoozed rows (#61423) (omitted: apps/mobile-nitro/src/features/home/ThreadListRow.tsx)
+951c532082	take	perf(server): Find in Thread keeps CRLF messages on the plain-text path (#61418)
