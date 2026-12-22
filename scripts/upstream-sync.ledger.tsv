@@ -11252,3 +11252,4 @@ c035a6a898	take	fix(settings): choose source control accounts by owner and repos
 41b0bcbbe1	take	fix(agents): use the repository GitHub account in provider sessions (#21583)
 31a04d8ecd	take	fix(web): guest page screen readers name the owner's messages Owner, not You (#59202) (omitted: apps/web/src/components/guest/GuestPage.browser.test.tsx, apps/web/src/components/guest/GuestPage.tsx)
 ac183de532	take	fix(server): keep other threads' messages out of Codex user input (#59220)
+9fee7d719e	take	fix(server): MCP apps keep structuredContent and _meta when their tool result is large (#59228)
