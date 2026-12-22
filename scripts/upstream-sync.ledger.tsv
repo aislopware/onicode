@@ -11791,3 +11791,4 @@ dea1b23f12	take	fix(server): preserve existing branches when retrying a failed w
 2ef7599587	take	fix(server): keep disk-reserve claims for uploads finishing mid-statfs (#59588)
 f76d90bba9	take	fix(server): clear held terminal line synchronously on Ctrl+C so follow-up input is not dropped (#59595)
 d17952a5c2	take	fix(server): guard setup script terminal close and closeIdle by expectedPid (#59602)
+1bcb4bbbdb	take	fix(server): keep SSH device host reconnect recovery under lock (#59540)
