@@ -11884,3 +11884,4 @@ a56ac90c0c	take	fix(shared): disambiguate duplicate theme names after Open VSX l
 5b10584761	take	fix(shared): pair light and dark VS Code themes that share a built-in name (#60766)
 690522a72f	take	fix(server): refuse app updates that would time out migrating a large database (#59972) (omitted: apps/server/src/persistence/Migrations.ts)
 d71edb43df	take	fix(web): keep the opening words of RTL pending subagent titles visible (#60770)
+f4d3199cbb	take	fix(mobile-nitro): re-check attachment cap before committing pasted imports (#59614) (omitted: apps/mobile-nitro/src/features/thread/Composer.tsx, apps/mobile-nitro/src/state/composerAttachments.ts)
