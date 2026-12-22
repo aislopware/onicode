@@ -11854,3 +11854,4 @@ d39a0b1a31	take	fix(tanstack-source): scope credential invalidation and viewer c
 42e27909ff	take	fix(web): restore large cached diffs without crashing the thread (#60737)
 cb038ea3f0	take	fix(server): omit empty Word and OpenDocument heading markers (#60736)
 e3e811cf64	take	fix(server): read current network interfaces when detecting local SSH device hosts (#60733)
+5db2c42f9e	take	fix(provider-core): reuse a valid sudo password file in the same thread (#60272)
