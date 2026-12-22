@@ -12279,3 +12279,4 @@ bad5d26a5b	take	fix(server): usage scans treat incomplete zstd transcripts as fa
 921bd0efd6	take	fix(claude): threads follow the model Claude Code uses when the organization restricts the pick (#61609)
 8bf648c0d4	take	fix(client-runtime): unstarted threads with deleted providers send with the default (#61581)
 d5e481b55b	take	fix(server): ONICODE_LOG_LEVEL=debug no longer crashes the server at startup (#61630)
+0fe5621259	take	fix(web,mobile): /fork from the composer menu leaves a draft with attachments or context alone (#61673) (omitted: apps/mobile-nitro/src/features/thread/ComposerCommandMenu.tsx)
