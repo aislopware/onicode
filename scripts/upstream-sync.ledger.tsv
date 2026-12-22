@@ -11248,3 +11248,4 @@ b56597efbc	take	fix(mobile-nitro): Android snackbar sits on the tab bar, lifts t
 603a680fee	take	fix(shared): preview .rest request files as text (#59223)
 cacbf8631a	take	fix(server): moving a thread to another Claude instance no longer fails its first send (#59224)
 aca84f7f1c	take	fix(github): read repositories with their selected account (#21581)
+c035a6a898	take	fix(settings): choose source control accounts by owner and repository (#21582)
