@@ -10927,3 +10927,4 @@ c4f911b167	take	fix(server): storage cleanup removes worktrees with a tracked ba
 426d6bd338	take	fix(cli): select named checkboxes in thread send (#58517)
 ab41e0bfbf	take	fix(server): cancel recovery sweep no longer reads every cancelled run (#58575)
 b62f467786	take	fix(server): oni_thread_list pages no longer exceed MCP clients' output limit (#58240)
+1ac7e57323	take	perf(server): named workflow signals use the waits index instead of scanning every wait (#58572)
