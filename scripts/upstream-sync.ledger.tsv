@@ -11350,3 +11350,4 @@ aa2fcf84e3	take	fix(server,web): handle paths with spaces and file:/// URIs in H
 0caf772d42	take	fix(acp): strip echoed Onicode prompt and runtime instructions from user messages (#58505)
 4ead2c4d04	take	fix(acp,mcp): allow worktree handoff during active ACP turns and surface dispatch error causes (#58520)
 6a3fedddac	take	fix(server): preserve Office Math grouping in document extracts (#59507)
+1c67b28eb4	take	fix(desktop): recorded key badges release only on their own key (#59499)
