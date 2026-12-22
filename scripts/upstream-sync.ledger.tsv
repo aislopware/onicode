@@ -12601,3 +12601,4 @@ b1ee03f106	take	fix(server): git status no longer times out in WSL on a repo clo
 a2c6aa2394	take	fix(terminal-ghostty): link the path after an Elixir diagnostic's └─ marker (#62455)
 755dd15def	take	fix(client-runtime): text with many unclosed "[" no longer slows live previews (#62481)
 e8625480aa	take	fix(client-runtime): a message sent during a reconnect is no longer given back (#62397) (omitted: apps/mobile-nitro/src/features/thread/Composer.tsx, apps/mobile-nitro/src/state/composerDrafts.test.ts, apps/mobile-nitro/src/state/composerDrafts.ts, apps/mobile-nitro/src/state/threads.ts)
+648b1b3bfc	take	refactor(client-runtime): sort diffs with the shared file classifier (#62484)
