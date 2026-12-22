@@ -11748,3 +11748,4 @@ a5d48a49de	take	fix(server): refuse commits with conflict markers hidden by -dif
 7dae4db44c	take	fix(github): detect PR templates in mixed-case directories (#60574)
 7bcd000a6a	take	perf(web): skip delegated-from row renders on unrelated server config updates (#60543)
 0d2622efb0	take	fix(server): keep styled text in RTF attachments (#60296)
+6764796ffc	take	fix(shared): Usage limits keep an instance's custom name when its account is also reported unnamed (#60580)
