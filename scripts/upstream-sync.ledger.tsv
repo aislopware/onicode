@@ -10919,3 +10919,4 @@ d46fdba6c6	take	perf(check): stop scanning colored output at the first primary d
 12eadf20bd	take	perf(check): read each changed directory once when collecting adjacent tests (#58521)
 3efeff7c82	take	perf(workspace): skip remote comparison and sorting for local-only branch lists (#58514)
 d965f1e994	take	fix(web): use larger borderless actions in expanded media previews (#58350)
+b6847f3e10	take	perf(workspace): avoid scanning every ignored sibling for literal glob names (#58513)
