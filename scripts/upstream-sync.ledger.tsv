@@ -12536,3 +12536,4 @@ ec17ea3bec	take	fix(server): SSH discovery no longer trips sshd MaxStartups on D
 cf882ca952	take	fix(terminal-ghostty): link spaced Ruby backtrace frame paths (#62209)
 5ff9242712	take	fix(web): keep terminal paths with spaces intact across CLI tools (#62185)
 cefeb0450a	take	fix(web): ODP previews leave out slide comments (#62230)
+455175b0b8	take	perf(mobile): reuse the last clean preferences read instead of rereading SQLite and Keychain (#62226)
