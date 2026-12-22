@@ -12257,3 +12257,4 @@ a32321ec40	take	fix(shared): keep the line break in a copied details summary (#6
 ae107c3bcf	take	perf(server): look up startless Electron roots by identity key (#61563)
 aa893fc2cc	take	fix(web): show provider sign-in progress on the Welcome screen (#61596)
 e951d0e8a5	take	fix(server): a thread attaching to a shared session keeps it from idling out (#61602)
+9655c02e2f	take	fix(web): allow attachments up to 2 GiB on direct LAN connections (#61615)
