@@ -12358,3 +12358,4 @@ ff691f24ac	take	fix(server): preview tabs reach loopback servers from public pag
 31243e198d	take	fix(kiro): keep status probes from unpacking CLI updates (#60482)
 37d07111f2	take	fix(terminal-ghostty): link the spaced source of a Crystal stack frame (#61801)
 fd46a5b5e3	take	fix(terminal-ghostty): link full xsltproc stylesheet paths with spaces (#61794)
+2d84203da5	take	fix(mobile): send original M4A recordings for voice messages and remote dictation (#58232) (omitted: apps/mobile-nitro/Modules/OniVoice/android/src/main/java/com/margelo/nitro/app/onivoice/HybridOniVoice.kt, apps/mobile-nitro/Modules/OniVoice/ios/HybridOniVoice.swift, apps/mobile-nitro/Modules/OniVoice/src/OniVoice.nitro.ts, apps/mobile-nitro/src/features/files/AttachmentScreen.tsx, apps/mobile-nitro/src/features/thread/Composer.tsx, apps/mobile-nitro/src/features/voice/environmentTranscriber.test.ts and 4 more)
