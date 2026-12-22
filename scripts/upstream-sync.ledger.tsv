@@ -11679,3 +11679,4 @@ bada96fa91	take	fix(web): escaped brackets in PR bodies no longer render as math
 c82855a933	take	fix(server): Windows service install stops a launcher whose task was deleted (#60411)
 df9014cb94	take	fix(web): Device sources explains why it's locked in project scope (#60418)
 9d15ee47ca	take	fix(antigravity): keep the model and thinking level on child threads (#60397)
+21eb38eeff	take	fix(web): Scheduled tasks shows loading, not disconnected, while server config arrives (#60416)
