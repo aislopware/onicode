@@ -11059,3 +11059,4 @@ f8fc5c19c4	take	fix(web): end the terminal multi-click sequence after a selectio
 fa09434ba9	take	fix(server): keep MathML rows and cells separate in EPUB attachments (#58820)
 ecb7fc99b4	take	fix(web): allow single supplementary Unicode letters to start a chat draft (#58828)
 518c7dbf42	take	fix(server): keep literal backslashes in nested worktree search (#58832)
+530b4b1887	take	fix(web): terminal links open the file of a cpplint error at its line (#58834)
