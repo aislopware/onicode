@@ -11434,3 +11434,4 @@ a25ba6ce7f	take	perf(server): add covering partial index for provider thread nat
 bc53b79c22	take	fix(web): Cmd/Ctrl+C copies spreadsheet preview cells on non-Latin layouts (#59790)
 fb5ec11e98	take	fix(server): keep task list checkboxes in EPUB text (#59811)
 9f58828d16	take	fix(web): group names pasted with a tab can be saved (#59797)
+dd83590295	take	revert: keep agent feedback in Labs and off by default (#59831) (omitted: apps/marketing/src/pages/privacy-policy.astro, apps/mobile-nitro/src/features/settings/LabsScreen.tsx, apps/mobile-nitro/src/features/settings/ServerSettingsScreen.tsx, apps/mobile-nitro/src/features/settings/SettingsScreen.tsx, apps/server/src/cli/feedback.ts, apps/server/src/feedback/FeedbackList.ts and 2 more)

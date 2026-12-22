@@ -19,11 +19,11 @@ T3 Connect sends connection timings, request paths, environment/thread IDs, and 
 
 ## Agent feedback
 
-Ask your agent to report a Onicode bug or missing capability to the Onicode team. Choose how reports are sent in **Settings → Maintenance → Agent feedback**.
+Optional tool for agents to report Onicode bugs or missing capabilities. Configure in **Settings → Labs → Agent feedback**:
 
-- **When I ask** (default) shows you a report when you ask for one. Nothing is sent until you approve it.
-- **Off** disables feedback tools and `onicode feedback`.
-- **Automatic** also lets agents report Onicode problems on their own. These reports exclude conversation text. This mode enables `onicode feedback` CLI reporting (up to 10 reports per hour).
+- **Off** (default): Feedback tools and `onicode feedback` are disabled.
+- **When I ask**: Agents submit a report only when you ask, shown as an interactive approval card before anything leaves your machine.
+- **Automatic** also lets agents report Onicode problems on their own. These reports can include the problem kind, tool or command name, error code, provider, and model. They exclude report and conversation text. This mode enables `onicode feedback` CLI reporting (up to 10 reports per hour).
 
 Approval cards show exact payloads (expected/actual/workaround, turn outline with no text, and optional **Include the conversation** up to 16 KB). File paths, usernames, hostnames, git remotes, and secret-like strings are scrubbed before saving, and reports use one-off random IDs. Inspect local reports with `onicode feedback list [--json]`.
 
