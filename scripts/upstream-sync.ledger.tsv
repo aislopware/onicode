@@ -10954,3 +10954,4 @@ f63a23a04c	take	fix(mobile): await clipboard write before firing copy confirmati
 378180e4e9	take	fix(cursor): saved Task steps without call IDs no longer overwrite each other (#58618)
 7d2fd69de6	take	perf(server): find runs by open question kind from the open questions (#58622)
 a1ff4dd3d8	take	fix(web): scope usage-limit recovery banner Saving label to clicked action (#58563)
+fa9a96aaf2	take	fix(desktop): forward quit hold hints and conceal pop-out windows (#58551)
