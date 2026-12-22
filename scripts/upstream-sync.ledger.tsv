@@ -11247,3 +11247,4 @@ da1c492a3c	take	refactor: move shared client code into packages and adopt it in 
 b56597efbc	take	fix(mobile-nitro): Android snackbar sits on the tab bar, lifts the compose button and swipes away (#59215) (omitted: apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/HybridOniUIKit.kt, patches/nitro-ui-navigation@0.6.1.patch)
 603a680fee	take	fix(shared): preview .rest request files as text (#59223)
 cacbf8631a	take	fix(server): moving a thread to another Claude instance no longer fails its first send (#59224)
+aca84f7f1c	take	fix(github): read repositories with their selected account (#21581)
