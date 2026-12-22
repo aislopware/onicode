@@ -12654,3 +12654,4 @@ a382090f2e	take	fix(claude): switching to a prepared compaction no longer compac
 2de08ea3d5	take	fix(server): turn starts stay fast in threads with old delegated results (#62590)
 3afe831ee3	take	fix(server): refreshing no longer looks up versions for disabled providers (#62591)
 e64c9c4be9	take	fix(desktop): restoring a minimized Windows window stays on its previous display (#62539)
+c227f08438	take	fix(server): oni_theme_read says none when no theme is published (#62589)
