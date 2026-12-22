@@ -10963,3 +10963,4 @@ f1e22739aa	take	perf(server): applying a prepared Claude compaction parses each 
 5d530b3106	take	fix(server): a bare /compact no longer displaces the latest instruction in a provider handoff (#58638)
 bf9fc43ee1	take	fix(web): go to the previous matching PDF page with Shift+Enter (#58596)
 c894ec5a49	take	fix(server): idle compaction waits for a background copy still being prepared (#58633)
+3216d3a370	take	fix(shared): preview vcxproj and slnx attachments as text (#58613)
