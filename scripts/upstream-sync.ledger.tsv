@@ -11298,3 +11298,4 @@ a2298df9bc	take	fix(packaging): reject stale duplicate CLI entries when preparin
 9501089718	take	fix(web): skip expected-offline machines when listing issues (#59112)
 b83f359a45	take	perf(server): scan binary git index flags in-process for checkpoints (#59340)
 00651bc93a	take	fix(web): expose visible terminal output to screen readers (#59345)
+067434642d	take	fix(provider-core): let delegated reviewers verify fixes in the same thread (#54356)
