@@ -4,6 +4,7 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type ExecutionEnvironmentDescriptor,
 } from "@onicode/contracts";
+import { findVoiceDecoder } from "@onicode/shared/m4a";
 import * as HostProcess from "@onicode/shared/HostProcess";
 import { MAX_SOCKET_ACK_WINDOW } from "@onicode/shared/socketFrameParts";
 import * as Context from "effect/Context";
@@ -304,6 +305,7 @@ export const make = Effect.gen(function* () {
       voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),
       cloudVoiceTranscription: true,
       voicePcm16: true,
+      voiceM4a: (yield* findVoiceDecoder) ? "decode" : "passthrough",
       ...(serverSelfUpdate === null ? {} : { serverSelfUpdate }),
       ...(serverInstallation === null ? {} : { serverInstallation }),
       ...(serverSelfUpdate === "boot-service" || desktopAppUpdate
