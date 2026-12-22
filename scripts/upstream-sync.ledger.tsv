@@ -11520,3 +11520,4 @@ b98950ca60	take	fix(server): ElevenLabs read aloud works when the voice list pas
 7e709c074b	take	fix(speech): show why voice model downloads fail (#58927)
 2af7191687	take	fix(mobile): open Android notification threads tapped during startup (#60011)
 cb1e66a92a	take	feat(cli): add read-only usage commands (#13920) (omitted: apps/server/src/feedback/FeedbackReport.ts)
+fa4dcc1ff3	take	fix(acp): clear finished commands when their wake never starts (#59984)
