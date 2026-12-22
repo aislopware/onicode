@@ -1,4 +1,5 @@
 import { formatModelSlugName } from "@onicode/shared/model";
+import { isRunRecovering } from "@onicode/shared/runRecovery";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@onicode/client-runtime/state/thread-inbox";
@@ -475,7 +476,7 @@ function SidebarThreadTooltip({
             </div>
           </div>
         ) : null}
-        {thread.runtime?.lastError ? (
+        {thread.runtime?.lastError && !isRunRecovering(thread.runtime.runRecovery) ? (
           <div
             className={cn(
               "flex min-w-0 items-center gap-2",

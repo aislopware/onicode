@@ -12,12 +12,12 @@ import {
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@onicode/client-runtime/source-control-clients";
+import { isRunRecovering } from "@onicode/shared/runRecovery";
 import { resolveNewThreadModelSelection } from "@onicode/shared/usageLimits";
 import {
   earliestPoolResetAt,
   FALLBACK_STALE_USAGE_MS,
   findPoolForInstance,
-  OVERAGE_MAX_READING_AGE_MS,
   resolveBurnFirstSnapBackSuggestion,
   resolveEffectiveProviderPools,
   resolveLimitRecoveryPoolSuggestion,
@@ -1361,7 +1361,8 @@ export default function ChatView(props: ChatViewProps) {
     snoozedUntil: activeThreadShell?.snoozedUntil,
   });
   const timelineThreadError =
-    limitRecoveryRun !== null && visibleThreadError === serverRuntime?.lastError
+    (limitRecoveryRun !== null || isRunRecovering(activeThreadShell?.runtime?.runRecovery)) &&
+    visibleThreadError === serverRuntime?.lastError
       ? null
       : visibleThreadError;
 
@@ -3198,10 +3199,7 @@ export default function ChatView(props: ChatViewProps) {
         if (checkedAt) {
           const checkedAtMs = Date.parse(checkedAt);
           if (Number.isFinite(checkedAtMs)) {
-            deadlines.push(
-              checkedAtMs + OVERAGE_MAX_READING_AGE_MS + 1,
-              checkedAtMs + FALLBACK_STALE_USAGE_MS + 1,
-            );
+            deadlines.push(checkedAtMs + FALLBACK_STALE_USAGE_MS + 1);
           }
         }
         for (const window of member.provider.usageLimits?.windows ?? []) {

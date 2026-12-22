@@ -12,6 +12,7 @@ import {
   waitsOnlyOnUserAction,
 } from "@onicode/client-runtime/state/thread-status";
 import { backgroundWorkHoldsCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
+import { isRunRecovering } from "@onicode/shared/runRecovery";
 import { threadPullRequestSearchTerms } from "@onicode/shared/threadPullRequests";
 import * as React from "react";
 import { type M, mSource, msg } from "gt-react";
@@ -1314,7 +1315,8 @@ export function resolveThreadStatusPill(input: {
   if (
     thread.remoteWorking ||
     (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||
-    thread.runtime?.status === "waiting"
+    thread.runtime?.status === "waiting" ||
+    (thread.runtime?.status === "failed" && isRunRecovering(thread.runtime.runRecovery))
   ) {
     return {
       label: msg("Working"),

@@ -11,6 +11,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@onicode/client-runtime/state/entities";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@onicode/contracts";
 import { monitorHoldsWakeCompletion } from "@onicode/shared/orchestrationV2PendingBackgroundWork";
+import { runResumesAt } from "@onicode/shared/runRecovery";
 import type { ClientSettings } from "@onicode/contracts/settings";
 import * as Option from "effect/Option";
 import type { AtomRegistry } from "effect/reactivity";
@@ -34,18 +35,16 @@ import {
   threadNotificationTag,
   unlockNotificationAudio,
 } from "../threadNotifications";
-import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
-import {
-  resolveThreadListStatus,
-  type ThreadListStatus,
-} from "@onicode/client-runtime/state/thread-status";
+import type { ThreadListStatus } from "@onicode/client-runtime/state/thread-status";
 import {
   createThreadNotificationGate,
   isSnoozedForNotification,
+  resolveThreadAttention,
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
+import { formatUpcomingTimestamp } from "../timestampFormat";
 import { toastManager } from "./ui/toast";
 import { selectProjectGroupingSettings } from "@onicode/client-runtime/state/project-grouping";
 import {
@@ -212,6 +211,13 @@ export function startThreadNotifications(
               : status === "request"
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
+    const resumesAt = status === "limited" ? runResumesAt(thread.runtime?.runRecovery) : null;
+    const body =
+      resumesAt === null
+        ? thread.title
+        : `${thread.title}\n${m(
+            msg`Resumes ${{ time: formatUpcomingTimestamp(resumesAt, getClientSettings().timestampFormat, undefined, undefined, m) }}`,
+          )}`;
     if (hasNotificationSound(mode)) {
       void playNotificationSound(kind, () =>
         hasNotificationSound(getClientSettings().notificationMode),
@@ -234,7 +240,7 @@ export function startThreadNotifications(
         onRemove: (): void => forgetToast(toastKey, toastId),
         type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
         title,
-        description: thread.title,
+        description: body,
         data: {
           hideCopyButton: true,
           leadingIcon:
@@ -276,7 +282,7 @@ export function startThreadNotifications(
     const tag = threadNotificationTag(environmentId, thread.id);
     try {
       const notification = new Notification(title, {
-        body: thread.title,
+        body,
         // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
         // trackNotification closes the thread's previous one instead.
         tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
@@ -334,23 +340,7 @@ export function startThreadNotifications(
         continue;
       }
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
-      let status = resolveThreadListStatus(thread);
-      if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
-      const needsAttention =
-        status === "input" ||
-        status === "action" ||
-        status === "request" ||
-        status === "approval" ||
-        status === "failed" ||
-        status === "limited";
-      const requestId = needsAttention ? resolveBackgroundThreadRequest(thread).requestId : null;
-      // Queued messages become the latest run while a request stays pending, so a request
-      // with an id is keyed by that id alone and announces once.
-      const attention = !needsAttention
-        ? null
-        : requestId !== null
-          ? `${status}:${requestId}`
-          : `${thread.latestRun?.runId ?? ""}:${status}`;
+      const { status, attention, requestId } = resolveThreadAttention(thread);
       const completed = status === "ready" && thread.latestRun?.status === "completed";
       const settled = completed && !monitorHoldsWakeCompletion(rawThread);
       const parsedCompletedAt = Date.parse(thread.latestRun?.completedAt ?? "");

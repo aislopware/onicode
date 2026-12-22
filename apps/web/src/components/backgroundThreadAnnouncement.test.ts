@@ -5,6 +5,7 @@ import {
   type BackgroundThreadMemory,
   type BackgroundThreadSnapshot,
   nextBackgroundThreadAnnouncement,
+  resolveBackgroundThreadRunStatus,
 } from "./backgroundThreadAnnouncement";
 
 const firstRun = RunId.make("run-1");
@@ -98,5 +99,20 @@ describe("nextBackgroundThreadAnnouncement", () => {
         },
       ]),
     ).toEqual([]);
+  });
+});
+
+describe("resolveBackgroundThreadRunStatus", () => {
+  it("does not call a failure an ending while the server is about to continue the run", () => {
+    const status = (runRecovery?: { state: "pending" | "waiting"; until: string }) =>
+      resolveBackgroundThreadRunStatus({
+        latestRun: { status: "failed" },
+        pendingBackgroundTasks: [],
+        source: runRecovery === undefined ? {} : { runRecovery },
+      });
+    const until = "2999-01-01T00:00:00.000Z";
+    expect(status({ state: "pending", until })).toBeNull();
+    expect(status({ state: "waiting", until })).toBe("failed");
+    expect(status()).toBe("failed");
   });
 });
