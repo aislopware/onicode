@@ -12426,3 +12426,4 @@ db3870e668	take	fix(terminal-ghostty): link spaced JSHint error paths under a fo
 86ae29f930	take	fix(terminal-ghostty): link spaced POSIX PowerShell script locations (#61897)
 d8e63ce349	take	fix(terminal-ghostty): link spaced Octave error paths at their line (#61899)
 037baa830a	take	fix(gitlab): private uploads load in the issue panel (#61924)
+c2cee8045e	take	perf(client-runtime): decode cached mobile thread items in one pass (#61926)
