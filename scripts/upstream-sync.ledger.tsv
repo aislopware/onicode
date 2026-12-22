@@ -11757,3 +11757,4 @@ fc3b3966fa	take	fix(web): paged pull request file counts read "30+ files", not "
 48928c2662	take	perf(web): skip clone toast coordinator renders on unrelated server config updates (#60592)
 79657499b5	take	fix(source-control-core): ignore zero Retry-After second delays (#60567)
 4413b5b754	take	fix(server): keep finding a shared worktree branch after 50 names are taken (#60605)
+48de72d4ea	take	fix(workflows): keep issue triggers on their original labels (#60595)
