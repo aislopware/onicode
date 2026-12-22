@@ -12305,3 +12305,4 @@ cc4cbe7cca	take	fix(client-runtime): ignore outside repositories in turn diff lo
 8b6b234671	take	fix(web): keep literal tilde project paths workspace-relative (#61666) (omitted: apps/mobile-nitro/src/features/files/FileScreen.tsx, apps/mobile-nitro/src/features/files/FilesScreen.tsx)
 a8c9703880	take	fix(terminal-ghostty): keep :number in file URL query and fragment (#61709)
 e76ef8064b	take	fix(terminal-ghostty): link spaced LuaJIT script paths in errors (#61708)
+81ab917d23	take	fix(web): dismiss SnapShot overlay even when not pending (#61686)
