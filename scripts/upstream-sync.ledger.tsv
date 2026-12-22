@@ -11964,3 +11964,4 @@ bfd9dba008	take	perf(web): skip Sidebar renders on unrelated server config updat
 040767c370	take	fix(mobile): format the quote length limit in the app language (#60880) (omitted: apps/mobile-nitro/src/features/thread/AssistantCitationSheet.tsx)
 f43b708ef2	take	fix(shared): don't open the skill menu after a price in brackets (#60889)
 6061e69512	take	perf(server): skip full working tree scans during PR discovery (#60881)
+beb79fddbf	take	perf(desktop): scan Niri KDL tokens by offset without per-token string slicing (#60884)
