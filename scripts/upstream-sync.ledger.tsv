@@ -12086,3 +12086,4 @@ a15ed59864	take	fix(shared): open pull request comment completion after full-wid
 3e68467487	take	fix(mobile-nitro): list palette projects in sidebar order (#61195) (omitted: apps/mobile-nitro/src/features/keyboard/CommandPalette.tsx)
 08e1622ba2	take	fix(web): keep task markers in collapsed pull request comment previews (#61219)
 881c369d02	take	fix(web): show the exact icon first in project icon search (#61212)
+aa0de7423c	take	fix(web): keep a space between adjacent badge images in chat previews (#61233)
