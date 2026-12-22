@@ -11146,3 +11146,4 @@ e9c64d633a	take	fix(server): Usage counts transcripts in symlinked project folde
 72a341c801	take	fix(server): Gemini Enterprise sign-in works on Antigravity 1.5.29 (#53364)
 259b0c0f76	take	feat(web): add a setting to share the right panel width across threads (#53406)
 66c0cdc48b	take	fix(web): keep Home and End in the composer while editing a draft (#56681)
+47dde5f9a2	take	fix(desktop): the onicode command installs inside WSL in WSL-only mode (#59009)

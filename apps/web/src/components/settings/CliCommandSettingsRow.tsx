@@ -65,23 +65,35 @@ export function CliCommandSettingsRow() {
     ? resolve(
         msg`Another onicode at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use Onicode's.`,
       )
-    : !installed
-      ? resolve(msg("Run Onicode's CLI as `onicode` from any terminal."))
-      : state.onPath
+    : state.wslDistro !== undefined
+      ? !installed
         ? resolve(
-            msg`Installed at ${{ path: state.installedPath }}. Open a new terminal to use it.`,
+            msg`Run Onicode's CLI as \`onicode\` from any terminal in WSL (${{ distro: state.wslDistro }}).`,
           )
-        : state.pathSetup?.added
+        : state.onPath
           ? resolve(
-              msg`Installed at ${{ path: state.installedPath }} and added to PATH in ${{ file: state.pathSetup.file }}. Open a new terminal to use it.`,
+              msg`Installed in WSL (${{ distro: state.wslDistro }}) at ${{ path: state.installedPath }}. Open a new WSL terminal to use it.`,
             )
-          : state.pathSetup
+          : resolve(
+              msg`Installed in WSL (${{ distro: state.wslDistro }}) at ${{ path: state.installedPath }}, which is not on your PATH yet. Add its folder to your PATH to run \`onicode\`.`,
+            )
+      : !installed
+        ? resolve(msg("Run Onicode's CLI as `onicode` from any terminal."))
+        : state.onPath
+          ? resolve(
+              msg`Installed at ${{ path: state.installedPath }}. Open a new terminal to use it.`,
+            )
+          : state.pathSetup?.added
             ? resolve(
-                msg`Installed at ${{ path: state.installedPath }}, which is not on your PATH yet.`,
+                msg`Installed at ${{ path: state.installedPath }} and added to PATH in ${{ file: state.pathSetup.file }}. Open a new terminal to use it.`,
               )
-            : resolve(
-                msg`Installed at ${{ path: state.installedPath }}, which is not on your PATH yet. Add its folder to your PATH to run \`onicode\`.`,
-              );
+            : state.pathSetup
+              ? resolve(
+                  msg`Installed at ${{ path: state.installedPath }}, which is not on your PATH yet.`,
+                )
+              : resolve(
+                  msg`Installed at ${{ path: state.installedPath }}, which is not on your PATH yet. Add its folder to your PATH to run \`onicode\`.`,
+                );
 
   return (
     <SettingsRow
