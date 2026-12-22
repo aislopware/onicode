@@ -11750,3 +11750,4 @@ a5d48a49de	take	fix(server): refuse commits with conflict markers hidden by -dif
 0d2622efb0	take	fix(server): keep styled text in RTF attachments (#60296)
 6764796ffc	take	fix(shared): Usage limits keep an instance's custom name when its account is also reported unnamed (#60580)
 e04dc40ae1	take	fix(web): repeated Onicode clicks no longer fill Back history (#60586) (omitted: scripts/scenarios/home-link-keeps-open-draft-in-history.e2e.ts)
+ab0396c65e	take	fix(server): updates on btrfs and XFS back up the database before stopping the server (#60023)
