@@ -368,6 +368,7 @@ import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
 
+const isProviderPoolMutationRejected = Schema.is(ServerSettings.ProviderPoolMutationRejected);
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
 const isOrchestratorThreadAlreadyExistsError = Schema.is(
@@ -4321,7 +4322,10 @@ const layerWsRpc = (
                   new ProviderSetupError({
                     instanceId: ProviderInstanceId.make("claudeAgent"),
                     operation: "mutate-provider-pool",
-                    detail: error.message,
+                    // A refused edit already explains itself to the user.
+                    detail: isProviderPoolMutationRejected(error.cause)
+                      ? error.cause.message
+                      : error.message,
                     cause: error,
                   }),
               ),

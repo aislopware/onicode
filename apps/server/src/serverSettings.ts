@@ -64,7 +64,11 @@ import {
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
 } from "@onicode/shared/serverSettings";
-import { applyProviderPoolMutation } from "@onicode/shared/providerPools";
+import {
+  applyProviderPoolMutation,
+  normalizeProviderPools,
+  removeInstanceFromProviderPools,
+} from "@onicode/shared/providerPools";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -303,6 +307,7 @@ export function applyProviderInstanceMutation(
     ...settings,
     ...cleared,
     providerInstances,
+    providerPools: removeInstanceFromProviderPools(settings.providerPools, mutation.instanceId),
     projectSettingsOverrides,
     favorites:
       settings.favorites?.filter((favorite) => favorite.provider !== mutation.instanceId) ?? null,
@@ -424,7 +429,10 @@ export class ServerSettingsService extends Context.Service<
     readonly mutateProviderPool?: (
       mutation: ProviderPoolMutationInput,
       providers?: ReadonlyArray<ServerProvider>,
-    ) => Effect.Effect<ProviderPoolMutationResult, ServerSettingsError>;
+    ) => Effect.Effect<
+      ProviderPoolMutationResult,
+      ServerSettingsError | ProviderPoolMutationRejected
+    >;
 
     /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
     readonly updateProjectMcpServer: (
@@ -456,17 +464,26 @@ export class ServerSettingsService extends Context.Service<
   ) => layerTest(overrides, managedPolicy);
 }
 
-/** Applies a pool mutation through `save`, which holds the write lock. */
+/** A pool edit that no longer applies, such as one for a member another device removed. */
+export class ProviderPoolMutationRejected extends Schema.TaggedError<ProviderPoolMutationRejected>()(
+  "ProviderPoolMutationRejected",
+  { message: Schema.String },
+) {}
+
+/** Runs an update on the latest settings and saves it, holding the write lock throughout. */
+type LockedSave = <E>(
+  update: (current: ServerSettings) => Effect.Effect<ServerSettings, E>,
+) => Effect.Effect<ServerSettings, ServerSettingsError | E>;
+
 const poolMutationWith =
-  (
-    save: (
-      update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
-    ) => Effect.Effect<ServerSettings, ServerSettingsError>,
-  ) =>
+  (save: LockedSave) =>
   (
     mutation: ProviderPoolMutationInput,
     providers?: ReadonlyArray<ServerProvider>,
-  ): Effect.Effect<ProviderPoolMutationResult, ServerSettingsError> =>
+  ): Effect.Effect<
+    ProviderPoolMutationResult,
+    ServerSettingsError | ProviderPoolMutationRejected
+  > =>
     Effect.suspend(() => {
       let poolId: ProviderPoolMutationResult["poolId"];
       return save((current) => {
@@ -474,7 +491,11 @@ const poolMutationWith =
           providerPools: current.providerPools,
           mutation,
           providers,
+          providerInstances: current.providerInstances,
         });
+        if (mutated.rejected !== undefined) {
+          return Effect.fail(new ProviderPoolMutationRejected({ message: mutated.rejected }));
+        }
         poolId = mutated.poolId;
         return Effect.succeed({ ...current, providerPools: mutated.providerPools });
       }).pipe(
@@ -507,10 +528,10 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   const writeSemaphore = yield* Semaphore.make(1);
   const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(resolveTextGenerationProvider));
 
-  const updateTestSettings = (
-    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+  const updateTestSettings = <E>(
+    update: (current: ServerSettings) => Effect.Effect<ServerSettings, E>,
     guard?: (current: ServerSettings) => boolean,
-  ): Effect.Effect<ServerSettings, ServerSettingsError> =>
+  ): Effect.Effect<ServerSettings, ServerSettingsError | E> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
         const current = yield* Ref.get(currentSettingsRef);
@@ -1173,13 +1194,23 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // The settings file as last read or written whole. A reload that fails keeps it: publishing
+  // defaults would drop every account and pool and stop their running turns.
+  let lastGood: ServerSettings | undefined;
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
 
-    if (yield* readConfigExists) {
+    const exists = yield* readConfigExists;
+    if (!exists && lastGood !== undefined) {
+      yield* Effect.logWarning("settings.json is missing, keeping the last good settings", {
+        path: settingsPath,
+      });
+      return { settings: lastGood, parseFailure };
+    }
+    if (exists) {
       const file = decodeSettingsFile(yield* readRawConfig, managed);
       if (file.legacy !== undefined) {
         legacyProviders = file.legacy.providers;
@@ -1188,11 +1219,17 @@ const make = Effect.gen(function* () {
       settings = file.settings;
       if (file.failure !== undefined) {
         parseFailure = Option.some(Cause.squash(file.failure));
-        yield* Effect.logWarning("failed to parse settings.json, using defaults", {
-          path: settingsPath,
-          issues: Cause.pretty(file.failure),
-          cause: file.failure,
-        });
+        yield* Effect.logWarning(
+          lastGood === undefined
+            ? "failed to parse settings.json, using defaults"
+            : "failed to parse settings.json, keeping the last good settings",
+          {
+            path: settingsPath,
+            issues: Cause.pretty(file.failure),
+            cause: file.failure,
+          },
+        );
+        if (lastGood !== undefined) return { settings: lastGood, parseFailure };
       }
     }
     // Settings saved by a server that kept the mode in `compactIdleThreads` move
@@ -1253,13 +1290,14 @@ const make = Effect.gen(function* () {
             ),
           );
 
-    const loaded = migrateProviderDisplayNames(
+    const named = migrateProviderDisplayNames(
       normalizeProviderInstances(
         legacyProviders === undefined
           ? settings
           : migrateLegacyProviderSettings(settings, legacyProviders, yield* readProviderHistory),
       ),
     );
+    const loaded = { ...named, providerPools: normalizeProviderPools(named.providerPools) };
     const folded = settingsFileTrusted
       ? foldLegacyProjectSettings(loaded, legacyProjectRows)
       : loaded;
@@ -1301,6 +1339,7 @@ const make = Effect.gen(function* () {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
+    if (exists && settingsFileTrusted) lastGood = migrated;
     return { settings: migrated, parseFailure };
   });
 
@@ -1311,6 +1350,9 @@ const make = Effect.gen(function* () {
 
   const getSettingsFromCache = Cache.get(settingsCache, cacheKey).pipe(
     Effect.map((loaded) => loaded.settings),
+    Effect.catch((error) =>
+      lastGood === undefined ? Effect.fail(error) : Effect.succeed(lastGood),
+    ),
   );
   const reloadSettings = Cache.invalidate(settingsCache, cacheKey).pipe(
     Effect.andThen(Cache.get(settingsCache, cacheKey)),
@@ -1604,11 +1646,11 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const updateAndPersistSettings = (
+  const updateAndPersistSettings = <E>(
     patch: ServerSettingsPatch,
-    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    update: (current: ServerSettings) => Effect.Effect<ServerSettings, E>,
     guard?: (current: ServerSettings) => boolean,
-  ): Effect.Effect<ServerSettings, ServerSettingsError> =>
+  ): Effect.Effect<ServerSettings, ServerSettingsError | E> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
         const { settings: current, parseFailure } = yield* reloadSettings;
@@ -1681,6 +1723,7 @@ const make = Effect.gen(function* () {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(writeExit.cause);
             }
+            lastGood = next;
             yield* Cache.set(settingsCache, cacheKey, {
               settings: next,
               parseFailure: Option.none(),
@@ -1700,7 +1743,9 @@ const make = Effect.gen(function* () {
   // Changes carry secrets read under the lock, so a late consumer can't pair them with a later save.
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
     Effect.gen(function* () {
-      const { settings } = yield* reloadSettings;
+      const { settings, parseFailure } = yield* reloadSettings;
+      // The last good settings stay in use, so there is no change to publish.
+      if (Option.isSome(parseFailure)) return;
       const value = yield* getMaterializedSettings.pipe(
         Effect.catch((error) =>
           Effect.logWarning("failed to materialize settings secrets", {

@@ -548,7 +548,7 @@ describe("ProviderPoolRouter", () => {
             "claudeAu",
           ]);
 
-          // Local instance removal must NOT destructively prune shared providerPools (multi-machine safety).
+          // Removing an account takes it out of its pool, so a new account with its ID starts fresh.
           const afterDelete = applyProviderInstanceMutation(updatedSettings, {
             operation: "remove",
             instanceId: ProviderInstanceId.make("claude-team"),
@@ -557,7 +557,7 @@ describe("ProviderPoolRouter", () => {
             afterDelete.providerPools[IMPLICIT_CLAUDE_MANAGED_POOL_ID]?.members.map(
               (m) => m.instanceId,
             ),
-          ).toEqual(["claudeAgent", "claude-team", "claudeAu"]);
+          ).toEqual(["claudeAgent", "claudeAu"]);
         }).pipe(
           Effect.provide(
             makeTestLayer({
