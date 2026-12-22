@@ -11683,3 +11683,4 @@ df9014cb94	take	fix(web): Device sources explains why it's locked in project sco
 d973e8f312	take	fix(web): terminal links open SWIG errors and warnings at their line (#60419)
 a6efebdd9e	take	fix(web): link the stylesheet in xsltproc errors (#60427)
 34308412ca	take	perf(web): skip environment context chip renders on unrelated server config updates (#60392)
+4c52e47727	take	fix(web): issue error screens show the issue icon, not the pull request icon (#60425)
