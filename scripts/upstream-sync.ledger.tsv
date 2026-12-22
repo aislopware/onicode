@@ -11989,3 +11989,4 @@ ffaf109b56	take	fix(web): removing an attachment mid-paste no longer drops the p
 6dd6a1fe3f	take	fix(web): commit dialog file buttons announce whether the file is included (#61034)
 615eca3d97	take	fix(server): an empty table in an ODT text box no longer joins the paragraphs around it (#61035)
 4606446aae	take	perf(server): skip git worktree listing for file search in plain checkouts (#60952)
+2a616555ee	take	perf(client-runtime): Nitro thread list resolves each row time label once per elapsed time (#60944)
