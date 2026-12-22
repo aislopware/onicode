@@ -11082,3 +11082,4 @@ cffefc4b0f	take	fix(mobile): add bottom safe-area padding to iOS KeyboardSheetBo
 34adb059c0	take	fix(web): preserve discarded draft backup when Undo refuses new content (#58564)
 b833fec49a	take	perf(speech): collect read-aloud word offsets in one pass (#58897)
 9351c4ed7a	take	perf(workspace): avoid decoding ASCII prefixes for search highlights (#58898)
+e6a453d4c7	take	perf(web): stop scanning PR findings after the handoff excerpt (#58901)
