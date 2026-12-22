@@ -11950,3 +11950,4 @@ dd077d8de4	take	perf(server): skip per-CSI body slicing and closure allocation i
 7dcb36ef22	take	fix(shared): keep commit scope on GitHub pull request changes links (#60864)
 76da02b1f4	take	perf(web): speed up Theme Editor inspect hover with binary search (#60858)
 5adda9b2be	take	fix(server): keep Word form check boxes and drop-down choices in attachment text (#60873)
+7e7d9b63b8	take	fix(server): busy checkout warning catches symlinked tracked folders (#60869)
