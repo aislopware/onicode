@@ -11008,3 +11008,4 @@ f899e27076	take	fix(web): Lineage shows one row per linked-environment thread (#
 cde9d54ffd	take	fix(server): reinstall works after uninstalling during a pending update (#58732)
 48387444d7	take	fix(speech): keep silent emoji from shifting spoken word timings (#58742)
 58a7ebf899	take	fix(antigravity): subagent woken by the root after going idle keeps the tree at work (#58758)
+6735943819	take	fix(mobile): image previews name remote files after their last encoded slash (#58725)
