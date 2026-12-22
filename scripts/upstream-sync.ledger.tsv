@@ -12565,3 +12565,4 @@ c0a45206b3	take	fix(server): resolve basedOn chains for Word character style scr
 4c102a8ba2	take	feat(models): add Claude Opus 5.6 and Sonnet 5.6 (#62362)
 5d686d07f9	take	fix(server): omit preview select options inside hidden wrappers (#62352)
 6524dc6a6a	take	fix(server): Antigravity threads recover after saved invalid media (#62364)
+80cc6c82a4	take	fix(contracts): /goal edit with extra text shows the goal instead of replacing it (#62399)
