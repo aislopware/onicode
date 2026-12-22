@@ -11315,3 +11315,4 @@ d3aac481d1	take	fix(mcp): restore mode limit note in oni_thread_launch and clari
 d82326e509	take	fix(mobile): link every bare URL in full, as web does (#59343) (omitted: apps/mobile-nitro/src/features/markdown/markdownDocument.test.ts, apps/mobile-nitro/src/features/markdown/markdownDocument.ts)
 de10af5551	take	fix(metrics): reject ambiguous client wire metric IDs (#59394)
 81a3727c69	take	fix(speech): Whisper Large v3 Turbo installed before the catalog update stays ready (#59392)
+cfb31f6018	take	fix(workflows): reject non-object options before scheduling a workflow (#59395)
