@@ -10949,3 +10949,4 @@ fc5f14a773	take	fix(client-runtime): insert word-boundary spaces for Cyrillic, G
 4b840c7db7	take	fix(server): idle /compact no longer undoes a Snooze or Settle that lands first (#58620)
 ea386824be	take	perf(server): agent PR watch start reads only the run Stop could reach (#58614)
 f63a23a04c	take	fix(mobile): await clipboard write before firing copy confirmation haptic (#58548)
+24d1045c4d	take	fix(web): resolve chat Markdown links in the window that contains the link (#58582)
