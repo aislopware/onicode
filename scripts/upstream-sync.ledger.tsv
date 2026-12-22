@@ -12137,3 +12137,4 @@ b758532882	take	fix(tanstack-source): normalize TanStack Source page URLs withou
 216bf83faf	take	fix(web): remove deleted default action shortcuts despite stale project scripts (#61343)
 e8238f9fd6	take	fix(azure-devops): keep searching pull request templates past empty files (#61341)
 c9a913490b	take	fix(mobile): return to the original chat when closing a file on iPad (#61320)
+ce7aee4b82	take	fix(client-runtime): match @handles in pull request author searches (#61266)
