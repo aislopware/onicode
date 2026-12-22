@@ -11909,3 +11909,4 @@ ac7c80d68b	take	fix(server): pairing credentials no longer survive concurrent se
 e91123a268	take	fix(server): re-read rollback context under thread lock before committing checkpoint rollback (#59577)
 0f28c2ff06	take	fix(shared): saved notebook output hides a terminal reset (ESC c) (#60784)
 ba034085e3	take	fix(web): show decoded filenames on Markdown audio previews (#60804)
+f522f52209	take	fix(server): recognize versioned Ruby shebangs on extensionless files (#60816)
