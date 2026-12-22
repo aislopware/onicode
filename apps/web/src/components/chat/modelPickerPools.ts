@@ -1,12 +1,13 @@
-import type {
-  ModelSelection,
-  ProjectId,
-  ProviderInstanceId,
-  ProviderOptionSelection,
-  ProviderPoolId,
-  ServerProvider,
-  ServerSettings,
-  ThreadAccountRouting,
+import {
+  type ModelSelection,
+  type ProjectId,
+  type ProviderInstanceId,
+  type ProviderOptionSelection,
+  type ProviderPoolId,
+  resolveProjectProviderInstanceEnabled,
+  type ServerProvider,
+  type ServerSettings,
+  type ThreadAccountRouting,
 } from "@onicode/contracts";
 import {
   accountRoutingForPick,
@@ -184,7 +185,9 @@ export function resolveAutoPoolTargetInstanceId(input: {
 
 /** Whether a message still runs although the thread's own account cannot take it. */
 export function autoRoutesPastAccount(input: {
-  readonly settings: Pick<ServerSettings, "providerPools" | "projectSettingsOverrides"> | undefined;
+  readonly settings:
+    | Pick<ServerSettings, "providerInstances" | "providerPools" | "projectSettingsOverrides">
+    | undefined;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly projectId: ProjectId | null;
   readonly selection: Pick<ModelSelection, "instanceId" | "model">;
@@ -197,7 +200,12 @@ export function autoRoutesPastAccount(input: {
     instanceId: selection.instanceId,
     accountRouting,
   });
-  return resolveNextTurnMember({ route, selection, providers, nowMs: Date.now() }) !== null;
+  const isAllowed =
+    settings === undefined ||
+    resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId);
+  return (
+    resolveNextTurnMember({ route, selection, providers, isAllowed, nowMs: Date.now() }) !== null
+  );
 }
 
 /** What the account strip shows as chosen: the user's click, else how the thread is routed. */

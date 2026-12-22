@@ -241,6 +241,7 @@ export function ComposerControlsBar(props: {
       route: accountRoute,
       selection,
       providers: providerInstanceEntries.map((entry) => entry.snapshot),
+      isAllowed: activeInstanceEntry.enabled,
       nowMs,
       isNewThread: routeKind === "draft",
     });

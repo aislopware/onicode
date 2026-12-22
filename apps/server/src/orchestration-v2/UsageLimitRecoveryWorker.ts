@@ -18,6 +18,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { PoolHealthTracker } from "../provider/PoolHealthTracker.ts";
 import { ProviderPoolRouter } from "../provider/ProviderPoolRouter.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -37,11 +38,7 @@ const REFUSED_RETRY_MAX_MS = 5 * 60_000;
 /** A run that expired as recovering this long ago is nobody's news any more. */
 const SETTLED_WITHIN_MS = 2 * CONTINUE_WITHIN_MS;
 /** Plans that leave the resume at a reset to `usageLimitRecovery`. */
-const RESUMED_AT_RESET: ReadonlySet<string> = new Set([
-  "resumes-at-reset",
-  "result-reported",
-  "maintenance-command",
-]);
+const RESUMED_AT_RESET: ReadonlySet<string> = new Set(["resumes-at-reset", "result-reported"]);
 /** Usage readings move the same reset by seconds; that is not news. */
 const SAME_RESET_MS = 60_000;
 
@@ -167,6 +164,8 @@ const makeSweep = Effect.gen(function* () {
       const next = settleRunRecovery(plan, candidate.failedAtMs, nowMs);
       if (next === null) return;
       const last = candidate.runRecovery?.runId === runId ? candidate.runRecovery : undefined;
+      // An account that is not loaded yet, as after a restart, takes back no announced resume.
+      if (plan.type === "wait" && plan.untilMs === null && last?.waitingUntil != null) return;
       const waitedUntil = last?.waitingUntil ?? null;
       const { waitingUntil } = next;
       if (waitingUntil === null) {
@@ -200,6 +199,26 @@ const makeSweep = Effect.gen(function* () {
       ),
   );
 
+  /** Starts the messages behind a failed compaction once an account can take them. */
+  const startQueueBehind = Effect.fnUntraced(
+    function* (threadId: ThreadId) {
+      if (!(yield* projections.canStartQueuedRun(threadId))) return "empty" as const;
+      yield* orchestrator.resumeThreadQueue(threadId);
+      return (yield* projections.canStartQueuedRun(threadId))
+        ? ("waiting" as const)
+        : ("started" as const);
+    },
+    (effect, threadId) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("orchestration-v2.pool-continuation.queue-failed", {
+            threadId,
+            cause,
+          }).pipe(Effect.as("waiting" as const)),
+        ),
+      ),
+  );
+
   /** Continues failed runs. Returns the threads a pool resumes itself, and the next wake time. */
   const continueFailedRuns = Effect.fn("UsageLimitRecoveryWorker.continueFailedRuns")(function* (
     now: DateTime.Utc,
@@ -207,13 +226,13 @@ const makeSweep = Effect.gen(function* () {
   ) {
     const nowMs = DateTime.toEpochMillis(now);
     const poolResumes = new Set<ThreadId>();
-    const rateLimited = new Set<ThreadId>();
+    const nothingToResume = new Set<ThreadId>();
     let started = false;
     let wakeAtMs = Infinity;
     let waitsForBackgroundWork = false;
     for (const candidate of yield* projections.getFailoverCandidates({ now })) {
       const runId = candidate.failedRun.id;
-      const plan = yield* planPoolContinuation({
+      let plan = yield* planPoolContinuation({
         candidate,
         nowMs,
         autoResumeLimitedThreads,
@@ -223,8 +242,20 @@ const makeSweep = Effect.gen(function* () {
           .countActiveRunsByProviderInstance()
           .pipe(Effect.orElseSucceed(() => undefined)),
       });
-      if (classifyPoolFailureSignal(candidate.failure, candidate.failedAtMs) === "limit") {
-        rateLimited.add(candidate.id);
+      const { message } = candidate;
+      if (
+        classifyPoolFailureSignal(candidate.failure, candidate.failedAtMs) === "limit" ||
+        (message !== null && isNativeMaintenanceCommand(message))
+      ) {
+        nothingToResume.add(candidate.id);
+      }
+      if (plan.type === "wait" && plan.reason === "queue-behind-compaction") {
+        const queue = yield* startQueueBehind(candidate.id);
+        if (queue === "started") {
+          started = true;
+          continue;
+        }
+        if (queue === "empty") plan = { type: "stop", reason: "maintenance-command" };
       }
       const outcome = plan.type === "start" ? "start" : `${plan.type}:${plan.reason}`;
       if (plan.type !== "start" && reported.get(runId) !== outcome) {
@@ -245,8 +276,7 @@ const makeSweep = Effect.gen(function* () {
         }
       }
       // `usageLimitRecovery` knows neither the account's state nor how often this request was tried.
-      // It resumes only at a named reset: a pinned thread, a task whose parent has its result, or
-      // the messages that wait behind a compaction.
+      // It resumes only at a named reset: a pinned thread, or a task whose parent has its result.
       if (plan.type === "start" || !RESUMED_AT_RESET.has(plan.reason)) {
         poolResumes.add(candidate.id);
       }
@@ -320,7 +350,7 @@ const makeSweep = Effect.gen(function* () {
       });
     }
     heldByBackgroundWork = waitsForBackgroundWork;
-    return { poolResumes, rateLimited, started, wakeAtMs };
+    return { poolResumes, nothingToResume, started, wakeAtMs };
   });
 
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
@@ -335,7 +365,7 @@ const makeSweep = Effect.gen(function* () {
         Effect.logWarning("orchestration-v2.pool-continuation.sweep-failed", { cause }).pipe(
           Effect.as({
             poolResumes: new Set<ThreadId>(),
-            rateLimited: new Set<ThreadId>(),
+            nothingToResume: new Set<ThreadId>(),
             started: true,
             wakeAtMs: Infinity,
           }),
@@ -350,8 +380,9 @@ const makeSweep = Effect.gen(function* () {
       snooze: preferences.snoozeLimitedThreads,
     });
     for (const thread of candidates) {
-      // A plain 429 is retried within minutes; it is no limit to snooze or arm a resume for.
-      if (continued.rateLimited.has(thread.id)) continue;
+      // A plain 429 is retried within minutes, and a compaction left nothing to continue: neither
+      // is a limit to snooze or arm a resume for.
+      if (continued.nothingToResume.has(thread.id)) continue;
       const command = limitRecoveryCommand(
         thread,
         preferences.autoResumeLimitedThreads,

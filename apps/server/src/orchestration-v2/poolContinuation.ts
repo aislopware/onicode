@@ -113,8 +113,9 @@ export type PoolContinuationRouter = Pick<
 >;
 
 /**
- * Marks the account a run failed on, and returns what the failure says about it, if anything. The
- * run-end reaction records this too, but it can still be on its way.
+ * Marks the account a run failed on. Returns what the failure says about it and whether it closed
+ * the account, or `null` when it says nothing. The run-end reaction records this too, but it can
+ * still be on its way.
  */
 export const recordAccountFailure = Effect.fn("poolContinuation.recordAccountFailure")(function* (
   router: Pick<ProviderPoolRouterShape, "recordFailure">,
@@ -129,12 +130,12 @@ export const recordAccountFailure = Effect.fn("poolContinuation.recordAccountFai
   const signal = classifyPoolFailureSignal(failure, run.failedAtMs);
   if (signal === null || isTransientPoolFailure(signal)) return null;
   const kind = signal as Exclude<typeof signal, "crash" | "network" | "hang" | "provider_error">;
-  yield* router.recordFailure({
+  const closed = yield* router.recordFailure({
     ...run,
     kind,
     resetAtMs: Date.parse(failure.resetAt ?? "") || null,
   });
-  return kind;
+  return { kind, closed };
 });
 
 interface PlanInput {
@@ -155,7 +156,7 @@ const decide = Effect.fnUntraced(function* (input: PlanInput) {
   if (candidate.blockedBy !== null) return stop(candidate.blockedBy);
   if (candidate.stopRequested) return stop("user-stopped");
   if (candidate.providerInstanceId !== failedRun.providerInstanceId) return stop("account-changed");
-  if (message === null || isNativeMaintenanceCommand(message)) return stop("maintenance-command");
+  if (message === null) return stop("maintenance-command");
   const recovery =
     candidate.limitRecovery?.runId === failedRun.id ? candidate.limitRecovery : undefined;
   // With the setting on, only cancelling the resume of this very run stores `false`.
@@ -169,12 +170,6 @@ const decide = Effect.fnUntraced(function* (input: PlanInput) {
     reason,
   });
   if (candidate.continuationPending) return wait("restart-continuation");
-  const snoozedUntilMs =
-    candidate.snoozedUntil === null ? 0 : DateTime.toEpochMillis(candidate.snoozedUntil);
-  // A limit snooze ends at the failed account's own reset, and another account may be ready sooner.
-  if (snoozedUntilMs > nowMs && snoozedUntilMs !== Date.parse(recovery?.resetAt ?? "")) {
-    return wait("snoozed", snoozedUntilMs);
-  }
   if (candidate.hasPendingBackgroundTasks) return wait("background-work");
 
   const recentRuns = chain.filter(
@@ -202,6 +197,53 @@ const decide = Effect.fnUntraced(function* (input: PlanInput) {
     }) ?? Effect.succeed({ mode: "pinned" } as const)
   );
   const canMove = route.mode === "auto" && route.autoFailover;
+  const autoResume = input.autoResumeLimitedThreads || recovery?.autoResume === true;
+  const isCompaction = isNativeMaintenanceCommand(message);
+  const evidence =
+    router === undefined
+      ? null
+      : yield* recordAccountFailure(router, { ...account, failure, failedAtMs });
+  // Enough bare 429s in a row close the account like a spent plan. A mark can be lifted early, but
+  // an announced wait still holds.
+  const signal =
+    reported === "limit" &&
+    (evidence?.closed === true ||
+      (candidate.runRecovery?.runId === failedRun.id &&
+        candidate.runRecovery.waitingUntil !== null))
+      ? "quota"
+      : reported;
+  const retriesSoon = isTransientPoolFailure(signal) || signal === "limit";
+
+  const snoozedUntilMs =
+    candidate.snoozedUntil === null ? 0 : DateTime.toEpochMillis(candidate.snoozedUntil);
+  // A limit snooze ends at the failed account's own reset, and another account may be ready sooner.
+  if (snoozedUntilMs > nowMs && snoozedUntilMs !== Date.parse(recovery?.resetAt ?? "")) {
+    // A retry in place is not made up for later, so a long snooze promises none.
+    return retriesSoon && !isCompaction && snoozedUntilMs - failedAtMs > CONTINUE_WITHIN_MS
+      ? stop("snoozed")
+      : wait("snoozed", snoozedUntilMs);
+  }
+  if (isCompaction) {
+    // Nothing is left to continue: only the messages behind it wait for an account.
+    if (router === undefined || evidence === null || (overdue && !autoResume)) {
+      return stop("maintenance-command");
+    }
+    const earliest = canMove
+      ? yield* router.earliestResetForPool({
+          currentInstanceId: account.instanceId,
+          model: account.model,
+          accountRouting: candidate.accountRouting,
+          projectId: candidate.projectId,
+        })
+      : null;
+    const untilMs = canMove
+      ? Date.parse(earliest?.resetsAt ?? "") || null
+      : (yield* router.accountReadiness(account)).readyAtMs;
+    if (!autoResume && untilMs !== null && untilMs - failedAtMs > CONTINUE_WITHIN_MS) {
+      return stop("maintenance-command");
+    }
+    return wait("queue-behind-compaction", untilMs);
+  }
   const move = (excludeCurrent: boolean) =>
     router === undefined
       ? Effect.succeed(null)
@@ -222,18 +264,7 @@ const decide = Effect.fnUntraced(function* (input: PlanInput) {
     modelSelection: candidate.modelSelection,
   };
 
-  let signal = reported;
-  if (router !== undefined && !isTransientPoolFailure(signal)) {
-    yield* recordAccountFailure(router, { ...account, failure, failedAtMs });
-    // Enough bare 429s in a row close the account like a spent plan.
-    const closedBefore =
-      candidate.runRecovery?.runId === failedRun.id && candidate.runRecovery.waitingUntil !== null;
-    if (signal === "limit" && (closedBefore || !(yield* router.accountReadiness(account)).ready)) {
-      signal = "quota";
-    }
-  }
-
-  if (isTransientPoolFailure(signal) || signal === "limit") {
+  if (retriesSoon) {
     if (overdue) return stop("too-old");
     // An undelivered result wake has its own retry, which also returns the result to its task.
     if (message.delegatedCompletion !== undefined && !candidate.promptAnswered) {
@@ -250,7 +281,6 @@ const decide = Effect.fnUntraced(function* (input: PlanInput) {
     return target === null ? stop("retries-spent") : startOn(target);
   }
 
-  const autoResume = input.autoResumeLimitedThreads || recovery?.autoResume === true;
   if (canMove) {
     // Moving right away is failover; starting hours later is a resume, which the user can turn off.
     if (overdue && !(signal === "quota" && autoResume)) return stop("too-old");

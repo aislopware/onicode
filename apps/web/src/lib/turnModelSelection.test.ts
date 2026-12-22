@@ -13,6 +13,9 @@ it("names a model only when the user picked one or the thread's own is gone", ()
   expect(turn()).toEqual({});
   expect(turn({ draft: { modelSelectionExplicit: true } })).toEqual({ modelSelection: shown });
   expect(turn({ started: false })).toEqual({ modelSelection: shown });
+  const stored = { ...thread, options: [{ id: "effort", value: "ultra" }] };
+  expect(turn({ thread: stored })).toEqual({ modelSelection: shown });
   const fallback = { ...shown, model: "sonnet" };
   expect(turn({ shown: fallback })).toEqual({ modelSelection: fallback });
+  expect(turn({ shown: fallback, serverPicksAccount: true })).toEqual({});
 });

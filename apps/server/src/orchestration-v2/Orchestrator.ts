@@ -595,6 +595,8 @@ export interface OrchestratorV2DispatchResult {
 
 export interface OrchestratorV2Shape {
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
+  /** Starts the thread's next queued message, if nothing holds it. */
+  readonly resumeThreadQueue: (threadId: ThreadId) => Effect.Effect<void, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
     threadId: ThreadId,
@@ -3101,25 +3103,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // notifications until the rewind waiter has reacquired the thread lock.
   const rewindStarts = new Map<ThreadId, { runId: RunId; selected: boolean }>();
 
-  /** What a failed compaction says about its account, which is marked for it, or `null`. */
-  const accountRefusedCompaction = Effect.fnUntraced(function* (
+  /**
+   * Whether the thread's latest run is a failed compaction. Nothing continues it, so the messages
+   * behind it only need an account that can run them. The one that refused it is marked.
+   */
+  const latestRunIsFailedCompaction = Effect.fnUntraced(function* (
     projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">,
     run: OrchestrationV2Run | null,
   ) {
-    if (poolRouter === undefined || run?.status !== "failed" || run.completedAt === null) {
-      return null;
+    const message = projection.messages.find((entry) => entry.id === run?.userMessageId);
+    if (run?.status !== "failed" || message === undefined || !isNativeMaintenanceCommand(message)) {
+      return false;
     }
-    const message = projection.messages.find((entry) => entry.id === run.userMessageId);
     const failure = latestRootProviderFailure(run, projection.turnItems);
-    if (message === undefined || !isNativeMaintenanceCommand(message) || failure == null) {
-      return null;
+    if (poolRouter !== undefined && failure !== null && run.completedAt !== null) {
+      yield* recordAccountFailure(poolRouter, {
+        instanceId: run.providerInstanceId,
+        model: run.modelSelection.model,
+        failure,
+        failedAtMs: DateTime.toEpochMillis(run.completedAt),
+      });
     }
-    return yield* recordAccountFailure(poolRouter, {
-      instanceId: run.providerInstanceId,
-      model: run.modelSelection.model,
-      failure,
-      failedAtMs: DateTime.toEpochMillis(run.completedAt),
-    });
+    return true;
   });
 
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
@@ -3229,8 +3234,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const accountBeforeRouting = modelSelection.instanceId;
       let accountMoveForced = false;
       const failedRun = latestExecutedRun(projection.runs);
-      // Nothing continues a failed compaction, so the messages behind it need not wait for it.
-      const refusedCompaction = yield* accountRefusedCompaction(projection, failedRun);
+      const behindCompaction =
+        poolRouter !== undefined && (yield* latestRunIsFailedCompaction(projection, failedRun));
       if (
         queuedAccountRouting?.mode !== "pinned" &&
         poolRouter !== undefined &&
@@ -3267,14 +3272,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         // The failed run continues before the messages behind it, even when its thread changes
         // account; someone who starts the queue by hand has seen that and moves on.
-        refusedCompaction !== "limit" &&
-        usageLimitHoldsQueue(
-          projection,
-          options?.userStarted === true || refusedCompaction !== null
-            ? queuedRun.providerInstanceId
-            : accountBeforeRouting,
-          options?.userStarted === true ? undefined : yield* DateTime.now,
-        )
+        behindCompaction && poolRouter !== undefined
+          ? options?.userStarted !== true &&
+            !(yield* poolRouter.accountReadiness({
+              instanceId: queuedRun.providerInstanceId,
+              model: queuedRun.modelSelection.model,
+            })).ready
+          : usageLimitHoldsQueue(
+              projection,
+              options?.userStarted === true ? queuedRun.providerInstanceId : accountBeforeRouting,
+              options?.userStarted === true ? undefined : yield* DateTime.now,
+            )
       ) {
         return;
       }
@@ -3307,9 +3315,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const providerFailed =
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
-        refusedCompaction !== "limit" &&
-        failedRun?.providerInstanceId ===
-          (refusedCompaction === null ? accountBeforeRouting : queuedRun.providerInstanceId);
+        !behindCompaction &&
+        failedRun?.providerInstanceId === accountBeforeRouting;
       if (worktreeMissing || instanceDisabled || providerFailed) {
         // Holding the next fresh occurrence blocks every later tick of the same task.
         const failedTaskId =
@@ -4719,6 +4726,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
     ),
   );
+
+  const resumeThreadQueue = Effect.fn("Orchestrator.resumeThreadQueue")(function* (
+    threadId: ThreadId,
+  ) {
+    yield* threadDispatch
+      .withLock(threadId, startNextQueuedRun(threadId))
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+  });
 
   const dispatchDelegatedTaskCompletionDeliveryResolution = Effect.fn(
     "Orchestrator.dispatchDelegatedTaskCompletionDeliveryResolution",
@@ -19635,7 +19650,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : queuedRunModelSelection(projection, nextRun).instanceId;
         // A manual start only honors a usage limit on the latest executed run.
         const latest = latestExecutedRun(runs);
-        if (latest?.status === "failed" && latest.providerInstanceId === nextInstanceId) {
+        const latestMessage =
+          latest?.status === "failed" && latest.providerInstanceId === nextInstanceId
+            ? (yield* loadProjectionForCommand(command, ["messages"], {
+                messageIds: [latest.userMessageId],
+              })).messages[0]
+            : undefined;
+        // A failed compaction leaves nothing to continue first.
+        if (
+          latest !== null &&
+          latestMessage !== undefined &&
+          !isNativeMaintenanceCommand(latestMessage)
+        ) {
           const failure = yield* loadProjectionForCommand(
             command,
             ["turnItems", "providerSessions"],
@@ -21194,6 +21220,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   return OrchestratorV2.of({
     resumeQueuedRuns,
+    resumeThreadQueue,
     recoverDelegatedTasks,
     recoverDelegatedTask,
     cancelDelegatedTask,

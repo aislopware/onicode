@@ -502,6 +502,8 @@ export interface ChatComposerHandle {
     environmentContexts: EnvironmentContextRecord[];
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
+    /** The thread's own account cannot run it, so its pool picks another one. */
+    serverPicksAccount: boolean;
     multipleModelSelections: ReadonlyArray<FanoutModelSelection> | null;
     providerAvailable: boolean;
     selectedProvider: ProviderDriverKind;
@@ -4836,6 +4838,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         environmentContexts: composerEnvironmentContexts,
         selectedPromptEffort,
         selectedModelSelection,
+        serverPicksAccount:
+          activeThreadModelSelection != null &&
+          autoRoutesPastAccount({
+            settings,
+            providers: providerStatuses,
+            projectId: activeProjectId,
+            selection: activeThreadModelSelection,
+            accountRouting: shownAccountRouting,
+          }),
         multipleModelSelections:
           routeKind === "draft" && multipleModelSelections !== null
             ? multipleModelSelections.map((selection) =>
@@ -4936,6 +4947,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedInstanceId,
       reportedModelSelection,
       selectedModelSelection,
+      activeThreadModelSelection,
+      settings,
+      providerStatuses,
+      activeProjectId,
+      shownAccountRouting,
       multipleModelSelections,
       setMultipleModelSelections,
       routeKind,

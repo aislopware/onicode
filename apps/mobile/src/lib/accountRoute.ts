@@ -4,11 +4,12 @@ import {
   resolveThreadAccountRoute,
   type ThreadAccountRoute,
 } from "@onicode/client-runtime/state/provider-pool-ui";
-import type {
-  ModelSelection,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadAccountRouting,
+import {
+  type ModelSelection,
+  type ProjectId,
+  type ProviderInstanceId,
+  resolveProjectProviderInstanceEnabled,
+  type ThreadAccountRouting,
 } from "@onicode/contracts";
 import { resolveEffectiveProviderPools } from "@onicode/shared/providerPools";
 
@@ -57,6 +58,23 @@ export function accountRoutingForModelPick(
   );
 }
 
+/** The account an Auto thread's next message runs on, when that is not its own. */
+export function nextTurnMemberFor(
+  config: NonNullable<ServerConfig>,
+  projectId: ProjectId | null,
+  input: Omit<Parameters<typeof resolveNextTurnMember>[0], "providers" | "isAllowed">,
+) {
+  return resolveNextTurnMember({
+    ...input,
+    providers: config.providers,
+    isAllowed: resolveProjectProviderInstanceEnabled(
+      config.settings,
+      projectId,
+      input.selection.instanceId,
+    ),
+  });
+}
+
 /** Whether a message has nothing to run on: an Auto thread also has its pool's other accounts. */
 export function isSendModelUnavailable(
   config: ServerConfig,
@@ -67,7 +85,7 @@ export function isSendModelUnavailable(
   if (!config || !selection || !isModelSelectionUnavailable(config, selection, projectId)) {
     return false;
   }
-  const next = resolveNextTurnMember({
+  const next = nextTurnMemberFor(config, projectId, {
     route: accountRouteFor({
       config,
       projectId,
@@ -75,7 +93,6 @@ export function isSendModelUnavailable(
       accountRouting,
     }),
     selection,
-    providers: config.providers,
     nowMs: Date.now(),
   });
   return (

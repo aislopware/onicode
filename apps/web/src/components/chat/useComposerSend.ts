@@ -905,6 +905,7 @@ export function useComposerSend(input: ComposerSendInput) {
       draft: draftAtSend,
       thread: activeThread.modelSelection,
       shown: ctxSelectedModelSelection,
+      serverPicksAccount: sendCtx.serverPicksAccount,
     });
     const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
       mergeDirectPreviewAnnotation({

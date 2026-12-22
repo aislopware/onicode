@@ -686,14 +686,16 @@ export function findPoolForInstance(
 
 /**
  * A thread's account as a member of its pool. A pool lists one instance per account, and a built-in
- * pool only accounts that are ready now; neither means that this one left the pool.
+ * pool only accounts that are ready now; neither means that this one left the pool. An account the
+ * project does not allow has.
  */
 export function poolMemberForThread(
   pool: ResolvedProviderPool,
   provider: ServerProvider,
+  isAllowed: boolean,
 ): ResolvedProviderPoolMember | undefined {
   const own = pool.members.find((member) => member.instanceId === provider.instanceId);
-  if (own !== undefined || provider.driver !== pool.driver) return own;
+  if (own !== undefined || !isAllowed || provider.driver !== pool.driver) return own;
   const identityKey = providerAccountIdentityKey(provider);
   const { instanceId } = provider;
   const sameAccount = pool.members.find((member) => member.identityKey === identityKey);

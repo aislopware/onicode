@@ -491,6 +491,8 @@ export function resolveNextTurnMember(input: {
   readonly route: ThreadAccountRoute;
   readonly selection: Pick<ModelSelection, "instanceId" | "model">;
   readonly providers: ReadonlyArray<ServerProvider>;
+  /** The project may use the selected account. */
+  readonly isAllowed: boolean;
   readonly nowMs: number;
   readonly isNewThread?: boolean | undefined;
 }): ResolvedProviderPoolMember | null {
@@ -498,7 +500,7 @@ export function resolveNextTurnMember(input: {
   const { pool } = route;
   if (route.mode !== "auto" || pool === undefined) return null;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
-  const current = provider && poolMemberForThread(pool, provider);
+  const current = provider && poolMemberForThread(pool, provider, input.isAllowed);
   if (
     !isNewThread &&
     current !== undefined &&

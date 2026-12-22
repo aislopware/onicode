@@ -300,6 +300,7 @@ const setup = Effect.fn("test.poolFailover.setup")(function* (options?: {
           1,
         );
       },
+      addAccount: (account: ServerProvider) => providers.unshift(account),
       /** The account's usage page shows its week as spent. */
       spendWeek: Effect.fnUntraced(function* (
         { instanceId }: ServerProvider,
@@ -467,23 +468,34 @@ it.effect("a queued message waits for the failed turn to continue, then follows 
   }),
 );
 
-it.effect("a message behind a compaction its account refused runs as soon as one can take it", () =>
+it.effect("a message behind a failed compaction runs as soon as an account can take it", () =>
   Effect.gen(function* () {
-    const rateLimited = Effect.map(outOfQuota("3 hours"), (failure) => ({
-      ...failure,
-      limitKind: "throttle" as const,
-    }));
+    const { resetAt: _resetAt, ...noReset } = yield* outOfQuota(0);
+    const rateLimited: OrchestrationV2ProviderFailure = { ...noReset, limitKind: "throttle" };
+    const hours3 = outOfQuota("3 hours");
     for (const { accountRouting, failure, waits, ranOn } of [
-      { accountRouting: auto, failure: outOfQuota("3 hours"), waits: false, ranOn: "claudeTeam" },
+      { accountRouting: auto, failure: hours3, waits: null, ranOn: "claudeTeam" },
       {
         accountRouting: auto,
         failure: Effect.succeed(signedOut),
-        waits: false,
+        waits: null,
         ranOn: "claudeTeam",
       },
-      { accountRouting: pinned, failure: outOfQuota("3 hours"), waits: true, ranOn: "claudeAu" },
-      { accountRouting: pinned, failure: rateLimited, waits: false, ranOn: "claudeAu" },
-    ]) {
+      { accountRouting: auto, failure: Effect.succeed(killed), waits: null, ranOn: "claudeAu" },
+      {
+        accountRouting: pinned,
+        failure: Effect.succeed(rateLimited),
+        waits: null,
+        ranOn: "claudeAu",
+      },
+      { accountRouting: pinned, failure: hours3, waits: "3 hours", ranOn: "claudeAu" },
+      {
+        accountRouting: pinned,
+        failure: Effect.succeed(noReset),
+        waits: "15 minutes",
+        ranOn: "claudeAu",
+      },
+    ] as const) {
       const thread = yield* setup({ accountRouting });
       yield* thread.start("Fix the tests");
       yield* thread.end("completed");
@@ -491,15 +503,71 @@ it.effect("a message behind a compaction its account refused runs as soon as one
       yield* thread.send("Then the docs", { dispatchMode: { type: "queue_after_active" } });
       yield* thread.end(yield* failure);
       yield* thread.sweep();
-      if (waits) {
+      if (waits !== null) {
         expect(thread.turns).toHaveLength(2);
-        yield* thread.sweep("3 hours");
-        yield* thread.sweep("1 minute");
-        yield* thread.end("completed");
+        yield* thread.sweep(waits);
       }
+      expect(thread.turns).toHaveLength(3);
       expect(thread.turns.at(-1)!.turn.message.text).toMatch(/Then the docs$/);
       expect(thread.ranOn().at(-1)).toBe(ranOn);
     }
+  }),
+);
+
+it.effect("a message behind a compaction takes whichever account resets first", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup();
+    yield* thread.start("Fix the tests");
+    yield* thread.end("completed");
+    yield* thread.spendWeek(claudeTeam, "30 minutes");
+    yield* thread.spendWeek(claudeReserve, "2 days");
+    yield* thread.start("/compact");
+    yield* thread.send("Then the docs", { dispatchMode: { type: "queue_after_active" } });
+    yield* thread.end(yield* outOfQuota("3 hours"));
+    yield* thread.sweep("29 minutes");
+    expect(thread.turns).toHaveLength(2);
+    yield* thread.sweep("2 minutes");
+    expect(thread.ranOn().at(-1)).toBe("claudeTeam");
+  }),
+);
+
+it.effect("a refused compaction with nothing behind it starts no turn at the reset", () =>
+  Effect.gen(function* () {
+    for (const accountRouting of [auto, pinned]) {
+      const thread = yield* setup({ accountRouting });
+      yield* thread.start("Fix the tests");
+      yield* thread.end("completed");
+      yield* thread.start("/compact");
+      yield* thread.end(yield* outOfQuota("3 hours"));
+      yield* thread.sweep();
+      expect((yield* thread.projection).thread.limitRecovery ?? null).toBeNull();
+      yield* thread.sweep("3 hours");
+      yield* thread.sweep("1 minute");
+      expect(thread.turns).toHaveLength(2);
+    }
+  }),
+);
+
+it.effect("the user can start a message that waits behind a refused compaction", () =>
+  Effect.gen(function* () {
+    const thread = yield* setup({ accountRouting: pinned });
+    yield* thread.start("Fix the tests");
+    yield* thread.end("completed");
+    yield* thread.start("/compact");
+    yield* thread.send("Then the docs", { dispatchMode: { type: "queue_after_active" } });
+    yield* thread.end(yield* outOfQuota("3 hours"));
+    yield* thread.sweep();
+    expect(thread.turns).toHaveLength(2);
+    const queued = (yield* thread.projection).runs.find((run) => run.status === "queued")!;
+    yield* thread.orchestrator.dispatch({
+      type: "queued-run.start",
+      commandId: CommandId.make("start-queued"),
+      threadId,
+      runId: queued.id,
+    });
+    yield* thread.settled;
+    expect(thread.turns).toHaveLength(3);
+    expect(thread.turns.at(-1)!.turn.message.text).toMatch(/Then the docs$/);
   }),
 );
 
@@ -663,6 +731,25 @@ it.effect("a snoozed thread continues when its snooze ends", () =>
   }),
 );
 
+it.effect("a short snooze delays the retry of a rate limit and does not cancel it", () =>
+  Effect.gen(function* () {
+    const { resetAt: _resetAt, ...noReset } = yield* outOfQuota(0);
+    const thread = yield* setup({ autoResume: false });
+    yield* thread.start("Fix the tests");
+    yield* thread.end({ ...noReset, limitKind: "throttle" });
+    yield* thread.orchestrator.dispatch({
+      type: "thread.snooze",
+      commandId: CommandId.make("snooze"),
+      threadId,
+      snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 5 })),
+    });
+    yield* thread.sweep("2 minutes");
+    expect(thread.turns).toHaveLength(1);
+    yield* thread.sweep("3 minutes");
+    expect(thread.ranOn()).toEqual(["claudeAu", "claudeAu"]);
+  }),
+);
+
 it.effect("a delegated task changes account without reporting a failure to its parent", () =>
   Effect.gen(function* () {
     const thread = yield* setup();
@@ -765,6 +852,46 @@ it.effect("a pinned thread whose rate limit closed its account continues once it
       yield* thread.sweep("6 minutes");
       expect(thread.ranOn()).toEqual(["claudeAu", "claudeAu", "claudeAu"]);
     }
+  }),
+);
+
+it.effect("a wait outlives a restart that has not loaded the account yet", () =>
+  Effect.gen(function* () {
+    const { resetAt: _resetAt, ...noReset } = yield* outOfQuota(0);
+    const rateLimited: OrchestrationV2ProviderFailure = { ...noReset, limitKind: "throttle" };
+    const thread = yield* setup({ accountRouting: pinned });
+    yield* thread.start("Fix the tests");
+    yield* thread.end(rateLimited);
+    yield* thread.sweep("1 minute");
+    yield* thread.end(rateLimited);
+    yield* thread.sweep();
+    thread.deleteAccount(claudeAu);
+    yield* thread.sweep("16 minutes");
+    expect(thread.turns).toHaveLength(2);
+    thread.addAccount(claudeAu);
+    // The mock registry announces no change, so only the longest pause between sweeps ends the wait.
+    yield* thread.sweep("10 minutes");
+    expect(thread.turns).toHaveLength(3);
+  }),
+);
+
+it.effect("a rate limit on an account that is closed already waits until it opens", () =>
+  Effect.gen(function* () {
+    const { resetAt: _resetAt, ...noReset } = yield* outOfQuota(0);
+    const rateLimited: OrchestrationV2ProviderFailure = { ...noReset, limitKind: "throttle" };
+    const thread = yield* setup({ accountRouting: pinned });
+    yield* thread.start("Fix the tests");
+    yield* thread.end(rateLimited);
+    yield* thread.sweep("1 minute");
+    yield* thread.end(rateLimited);
+    yield* thread.sweep("12 minutes");
+    yield* thread.start("Try again");
+    yield* thread.end(rateLimited);
+    yield* thread.sweep("1 minute");
+    expect(thread.turns).toHaveLength(3);
+    yield* thread.sweep("2 minutes");
+    expect(thread.turns).toHaveLength(4);
+    expect(thread.turns[3]!.turn.message.text).toBe("Try again");
   }),
 );
 

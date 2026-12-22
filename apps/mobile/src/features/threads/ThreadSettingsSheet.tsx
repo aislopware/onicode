@@ -35,10 +35,13 @@ import { resolveProviderInstanceDisplayName } from "@onicode/client-runtime/stat
 import {
   resolveAutoPickMember,
   resolveMemberHealthStatus,
-  resolveNextTurnMember,
   resolveThreadAccountRoute,
 } from "@onicode/client-runtime/state/provider-pool-ui";
-import { accountRouteFor, accountRoutingForModelPick } from "../../lib/accountRoute";
+import {
+  accountRouteFor,
+  accountRoutingForModelPick,
+  nextTurnMemberFor,
+} from "../../lib/accountRoute";
 import { usePoolMemberText } from "../usage/usePoolMemberText";
 import { useNowMinuteMs } from "../../lib/clock";
 import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
@@ -1021,11 +1024,10 @@ function ThreadSettingsOptionsItem(props: {
     });
   // Where Auto runs the next message, when that is not the account in use.
   const nextMember =
-    accountRoute && selection
-      ? resolveNextTurnMember({
+    accountRoute && selection && serverConfig
+      ? nextTurnMemberFor(serverConfig, session.projectId, {
           route: accountRoute,
           selection,
-          providers: serverConfig?.providers ?? [],
           nowMs,
           isNewThread: session.isNewThread,
         })

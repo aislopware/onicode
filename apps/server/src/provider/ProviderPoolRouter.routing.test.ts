@@ -88,7 +88,12 @@ const withRouter = <A, E>(
     router: ProviderPoolRouter.ProviderPoolRouter["Service"],
     providers: Ref.Ref<ReadonlyArray<ServerProvider>>,
   ) => Effect.Effect<A, E>,
-  options: { readonly autoFailover?: boolean; readonly mode?: "manual" } = {},
+  options: {
+    readonly autoFailover?: boolean;
+    readonly mode?: "manual";
+    /** Accounts a pool still lists after they were deleted from the settings. */
+    readonly deleted?: ReadonlyArray<string>;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const providers = yield* Ref.make<ReadonlyArray<ServerProvider>>(accounts.map(makeProvider));
@@ -99,6 +104,14 @@ const withRouter = <A, E>(
       pools.set(poolId, [...(pools.get(poolId) ?? []), account]);
     }
     const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      providerInstances: Object.fromEntries(
+        accounts
+          .filter((account) => !options.deleted?.includes(account.id))
+          .map((account) => [
+            account.id,
+            { driver: ProviderDriverKind.make(account.driver ?? "claudeAgent"), enabled: true },
+          ]),
+      ),
       providerPools: Object.fromEntries(
         [...pools].map(([poolId, members]) => [
           poolId,
@@ -312,6 +325,27 @@ describe("ProviderPoolRouter thread routing", () => {
         );
         expect(yield* next).toMatchObject({ switched: false });
       }),
+    ),
+  );
+
+  it.effect("moves a thread whose account was deleted", () =>
+    withRouter(
+      CLAUDE,
+      (router, providers) =>
+        Effect.gen(function* () {
+          yield* Ref.update(providers, (current) =>
+            current.filter((entry) => entry.instanceId !== "claudeAu"),
+          );
+          expect(
+            yield* router.selectForNextTurn({
+              threadId,
+              modelSelection: on("claudeAu"),
+              accountRouting: auto,
+              promptCacheExpiresAtMs: NOW + HOUR,
+            }),
+          ).toMatchObject({ switched: true, forced: true, modelSelection: on("claudeAgent") });
+        }),
+      { deleted: ["claudeAu"] },
     ),
   );
 

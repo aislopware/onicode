@@ -1424,6 +1424,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     route: { mode: "auto", pool: selectedPool.pool },
                     selection: { instanceId: selectedPoolInstanceId, model: activeModelSlug },
                     providers,
+                    isAllowed: true,
                     nowMs,
                     isNewThread: props.isNewThread,
                   })?.instanceId ?? null

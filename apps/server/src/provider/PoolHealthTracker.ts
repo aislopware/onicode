@@ -166,8 +166,9 @@ function markAfterFailure(input: {
   };
 
   if (kind === "limit") {
-    // A bare 429 never shortens or weakens what is already known about the account.
-    if (closed) return previous;
+    // A bare 429 never shortens or weakens what is already known about the account. A sweep may
+    // report one again after the account opened, and that closes nothing either.
+    if (previous !== undefined && isMarkClosed(previous, failedAtMs)) return previous;
     const recent =
       previous?.kind === "throttle" &&
       previous.strikes > 0 &&

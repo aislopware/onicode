@@ -149,6 +149,24 @@ describe("PoolHealthTracker", () => {
     ),
   );
 
+  it.effect("a 429 from while the account was closed does not close it again once it opens", () =>
+    withTracker((tracker) =>
+      Effect.gen(function* () {
+        yield* fail(tracker, "limit", T0);
+        yield* fail(tracker, "limit", T0 + MINUTE);
+        yield* fail(tracker, "limit", T0 + 13 * MINUTE);
+        yield* TestClock.setTime(T0 + 16 * MINUTE);
+        yield* tracker.recordFailure({
+          identityKey: ID,
+          scope: SCOPE,
+          kind: "limit",
+          failedAtMs: T0 + 13 * MINUTE,
+        });
+        expect(yield* isClosed(tracker, T0 + 16 * MINUTE)).toBe(false);
+      }),
+    ),
+  );
+
   it.effect("a spent plan closes the account even when a parallel 429 is recorded first", () =>
     withTracker((tracker) =>
       Effect.gen(function* () {

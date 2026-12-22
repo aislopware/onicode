@@ -575,6 +575,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       draft: useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
       thread: activeThread.modelSelection,
       shown: context.selectedModelSelection,
+      serverPicksAccount: context.serverPicksAccount,
     });
     const threadId = activeThread.id;
     const messageId = newMessageId();

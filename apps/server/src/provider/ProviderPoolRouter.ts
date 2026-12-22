@@ -15,6 +15,7 @@ import {
   type ThreadAccountRouting,
   type ThreadId,
   TrimmedNonEmptyString,
+  isUnconfiguredDefaultInstanceEnabled,
   resolveProjectProviderInstanceEnabled,
 } from "@onicode/contracts";
 import * as ProviderHost from "@onicode/provider-core/server/ProviderHost";
@@ -225,13 +226,14 @@ export interface ProviderPoolRouterShape {
     readonly model?: string | undefined;
   }) => Effect.Effect<AccountReadiness>;
 
+  /** Marks the account a run failed on. Returns whether that run found or left it closed. */
   readonly recordFailure: (input: {
     readonly instanceId: ProviderInstanceId;
     readonly model?: string | undefined;
     readonly kind: AccountFailureKind;
     readonly failedAtMs: number;
     readonly resetAtMs?: number | null | undefined;
-  }) => Effect.Effect<void>;
+  }) => Effect.Effect<boolean>;
 
   /** A completed run proves its account works. */
   readonly recordSuccess: (input: {
@@ -663,17 +665,31 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     if (pool === undefined || leavesAccountToPeople(pool, accountRouting)) {
       return stay("pinned", accountRouting);
     }
-    // An account that has not been read yet, as right after a start, proves nothing.
-    if (currentProvider === undefined) return stay("warm_cache_kept", autoRouting(pool));
+    // An account that has not been read yet, as right after a start, proves nothing. One that is no
+    // longer set up is gone.
+    if (
+      currentProvider === undefined &&
+      (settings === undefined ||
+        Object.hasOwn(settings.providerInstances, modelSelection.instanceId) ||
+        isUnconfiguredDefaultInstanceEnabled(modelSelection.instanceId))
+    ) {
+      return stay("warm_cache_kept", autoRouting(pool));
+    }
 
     const healthByIdentity = yield* healthFor(pool, currentProvider, modelSelection.model, nowMs);
-    const allowed =
-      settings === undefined ||
-      input.projectId == null ||
-      resolveProjectProviderInstanceEnabled(settings, input.projectId, modelSelection.instanceId);
-    const currentMember = allowed
-      ? poolMemberForThread(pool, currentProvider)
-      : pool.members.find((member) => member.instanceId === currentProvider.instanceId);
+    const currentMember =
+      currentProvider &&
+      poolMemberForThread(
+        pool,
+        currentProvider,
+        settings === undefined ||
+          input.projectId == null ||
+          resolveProjectProviderInstanceEnabled(
+            settings,
+            input.projectId,
+            modelSelection.instanceId,
+          ),
+      );
     const currentBlock =
       currentMember === undefined
         ? "removed"
@@ -693,7 +709,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
           : false;
     const continuesNatively = (instanceId: ProviderInstanceId) => {
       if (input.nativeThreadInstanceIds?.has(instanceId) === true) return true;
-      const groupKey = currentProvider.continuation?.groupKey;
+      const groupKey = currentProvider?.continuation?.groupKey;
       return (
         groupKey !== undefined &&
         providers.find((provider) => provider.instanceId === instanceId)?.continuation?.groupKey ===
@@ -712,7 +728,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
             nowMs,
             activeRunsByInstance: activeRuns,
             currentInstanceId: modelSelection.instanceId,
-            preferredEgressZone: currentProvider.managedPool?.egressZone,
+            preferredEgressZone: currentProvider?.managedPool?.egressZone,
             purpose: "next_turn",
             healthByIdentity,
           }),
@@ -944,7 +960,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
     const provider = (yield* providerRegistry.getProviders).find(
       (candidate) => candidate.instanceId === input.instanceId,
     );
-    if (provider === undefined) return;
+    if (provider === undefined) return false;
     const identityKey = providerAccountIdentityKey(provider);
     const scope = poolMeterScopeForModel(provider.driver, provider, input.model);
     // A refusal without a reset often follows a reading that shows the spent window's own.
@@ -963,7 +979,8 @@ const makeProviderPoolRouter = Effect.gen(function* () {
       model: input.model,
       nowMs,
     });
-    if (!changed) return;
+    const closed = mark.untilMs !== null && mark.untilMs > input.failedAtMs;
+    if (!changed) return closed;
     if (closes) {
       yield* increment(poolAccountClosuresTotal, { driver: provider.driver, kind: mark.kind });
     }
@@ -980,6 +997,7 @@ const makeProviderPoolRouter = Effect.gen(function* () {
         .refreshUsageLimits(input.instanceId, { fresh: true })
         .pipe(Effect.ignore, Effect.forkIn(routerScope));
     }
+    return closed;
   });
 
   const recordSuccess: ProviderPoolRouterShape["recordSuccess"] = Effect.fn(

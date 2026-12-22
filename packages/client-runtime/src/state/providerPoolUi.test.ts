@@ -458,6 +458,7 @@ describe("providerPoolUi", () => {
             route: { mode, pool: poolOf(list) },
             selection: { instanceId: current.instanceId, model: "claude-opus-5-6" },
             providers: list,
+            isAllowed: true,
             nowMs: NOW,
           })?.instanceId ?? null
         );
@@ -471,7 +472,7 @@ describe("providerPoolUi", () => {
 
     it("keeps a thread on its account while that account's status loads", () => {
       const [first, second] = personal as [ServerProvider, ServerProvider];
-      const next = (status: "unknown" | "unauthenticated") => {
+      const next = (status: "unknown" | "unauthenticated", isAllowed = true) => {
         const current = { ...first, auth: { status } } as ServerProvider;
         const list = [current, second, makeProvider({ instanceId: "antigravity-3" })];
         const [pool] = resolveEffectiveProviderPools({
@@ -482,10 +483,13 @@ describe("providerPoolUi", () => {
           route: { mode: "auto", pool },
           selection: { instanceId: first.instanceId, model: first.models[0]?.slug ?? "" },
           providers: list,
+          isAllowed,
           nowMs: NOW,
         })?.instanceId;
       };
       expect(next("unknown")).toBeUndefined();
+      // The project turned the account off, so the server moves the thread.
+      expect(next("unknown", false)).toBe(second.instanceId);
       expect(next("unauthenticated")).toBe(second.instanceId);
     });
   });
