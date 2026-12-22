@@ -12632,3 +12632,4 @@ e243298615	take	fix(web): linked pull request titles are readable in thread deta
 b63b9eb2e6	take	fix(server): preview_evaluate names the string a page threw (#62521)
 0e5156cddc	take	fix(web): retry cached onicode.json read failures when opening or retargeting drafts (#62533)
 692dc41d36	take	perf(server): cut repeat Claude MCP waits from 30 seconds to 5 (#62514)
+9416f4327e	take	fix(shared): keep Read Aloud working after long unbroken words in code blocks (#62517)
