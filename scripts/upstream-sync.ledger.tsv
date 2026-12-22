@@ -11185,3 +11185,4 @@ e132c21cab	take	perf(desktop): check Windows WSL services via advapi32 FFI inste
 41f850fdd9	take	perf(desktop): read and update Windows user PATH via Win32 FFI instead of PowerShell (#59072)
 65d12d5dda	take	fix(server): Antigravity profiles keep custom symlinks (#59029)
 4d0c9c3c07	take	perf(server): cut cold Antigravity usage scan time by 37% and large-blob stalls by 83% (#58403)
+418e8bdfaa	take	perf(server): probe Windows session and HKCR folder handlers via FFI instead of tasklist/reg (#59068)
