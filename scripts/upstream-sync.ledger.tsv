@@ -10984,3 +10984,4 @@ c0b26b2427	take	fix(client-runtime): keep Greek labels visible when a search pre
 93b7049f09	take	fix(web): interrupt minimap wheel glides in the timeline's own window (#58599)
 ffe28430ab	take	fix(server): expand inline assistant citations in oni_thread_read (#58683)
 862f499352	take	fix(shared): decode Bash-escaped commas in pasted project paths (#58698)
+96e200ac66	take	fix(shared): honor a leading sep=; directive in CSV previews (#58706)
