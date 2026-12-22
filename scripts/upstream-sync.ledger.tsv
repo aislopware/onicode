@@ -11509,3 +11509,4 @@ a8462e77ff	take	fix(shared): replay explicit line scrolling in command output (#
 16abd43420	take	fix(chat): fork side chats directly and keep them in their original project (#59996) (omitted: apps/mobile-nitro/src/features/home/ThreadListRow.tsx, apps/mobile-nitro/src/features/keyboard/CommandPalette.tsx, apps/mobile-nitro/src/features/thread/ThreadScreen.tsx, apps/mobile-nitro/src/features/thread/ThreadWorkspaceSheet.tsx)
 07476c268e	take	perf(speech): reuse phrase matches across one dictation's partials (#59985)
 e11479eb4b	take	fix(web): keep the Diff comparison label on one line (#60005)
+26e5ef77c5	take	perf(speech): find each read-aloud span's words without re-tokenizing the reply (#59989)
