@@ -10939,3 +10939,4 @@ cc8cfd8591	take	fix(models): show the latest Codex model per tier by default (#5
 f9eedf9626	take	fix(web): avoid splitting confirm dialog copy mid-URL on question marks (#58560)
 0c5f635399	take	perf(server): recover unread steers with one outbox lookup (#58591)
 d9fd2147f3	take	fix(web): keep ThreadGroupDialog open when saving groups fails (#58559)
+94e0b5d754	take	perf(server): structured result submission reads only its run (#58589)
