@@ -11150,3 +11150,4 @@ e9c64d633a	take	fix(server): Usage counts transcripts in symlinked project folde
 8e6ceb91a1	take	fix(web): issue comment counts use the app language's thousands separator (#52985)
 a9024d663a	take	fix(web): keep footnote numbers separate when copying tables (#59048)
 9aeb2a4417	take	fix(web): terminal links open mdl rule lines at their line (#59030)
+194019c399	take	perf(workspace): skip unrelated rooted ignore patterns before glob matching (#59043)
