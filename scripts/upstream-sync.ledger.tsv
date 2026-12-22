@@ -12014,3 +12014,4 @@ fc9cb6b8e2	take	fix(server): long background commands no longer push oni_thread_
 ac8be544cf	take	fix(client-runtime): a pending guest request moves a thread out of Working (#60959)
 522942fe73	take	perf(web): revisiting an expanded diff file no longer rewrites its folds (#60950)
 7ec969f9b0	take	fix(server): macOS zsh terminals start as login shells and read ~/.zprofile (#61082)
+0908160a3e	take	perf(server): checkpoint restore check reads each project once and skips an unused sort (#61081)
