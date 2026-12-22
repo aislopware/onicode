@@ -12152,3 +12152,4 @@ e40e7def8a	take	fix(terminal-ghostty): link hadolint Dockerfiles with spaces in 
 62efaaf75b	take	perf(client-runtime): skip rebuilding the older settled count key on single-row patches (#61373)
 9c254daf52	take	perf(web): skip redundant ancestor slicing when collecting diff tree directories (#61360)
 6d59d14f04	take	fix(server): refuse a branch switch while a thread works in a subfolder or symlink of the checkout (#61368)
+0b5c1d5fff	take	fix(web): focus command palette input when it becomes enabled (#61371)
