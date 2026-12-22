@@ -12321,3 +12321,4 @@ f4f6795822	take	perf(client-runtime): structural ticks reuse unchanged thread st
 c22d8f32f2	take	perf(web): restore compiler memoization in settings project groups (#61741)
 aafb4ad27b	take	fix(server): strip data-URL image bytes from stored tool output (#61769)
 39a7cbc07e	take	fix(terminal-ghostty): link the source of an uncaught D exception (#61748)
+9656147d34	take	fix(terminal-ghostty): link the spaced absolute script of a Perl diagnostic (#61736)
