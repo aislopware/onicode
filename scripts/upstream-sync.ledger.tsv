@@ -11566,3 +11566,4 @@ e314f73042	take	feat: restore agent feedback in Maintenance with When I ask as t
 c409b7b39d	take	fix(web): label code fences that name an absolute file path (#60127)
 8f63e7dae1	take	fix(shared): saved notebook output starts a new line on NEL and ESC E (#60117)
 b030eb61f6	take	fix(desktop): a starting WSL backend is no longer probed 40 times a second (#60125)
+4bda1aee5d	take	fix(web): failed issue loads beside a workflow run link to the issue's host (#58914)
