@@ -12484,3 +12484,4 @@ bda99363d2	take	fix(web): voice recordings named by another tab's saved draft ar
 c5867ba0b7	take	fix(shared): keep raised and lowered numbers when tags include surrounding spaces (#62077)
 c827536432	take	fix(server): a restart during a scheduled task's first launch no longer opens a second thread (#62084)
 54a8c4ff64	take	fix(server): keep ODP slide form controls in attachment text (#62094)
+1659824581	take	fix(shared): saved notebook output drops unfinished escapes canceled by a later escape (#62074)
