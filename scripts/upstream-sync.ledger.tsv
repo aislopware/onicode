@@ -11812,3 +11812,4 @@ afc2d1a659	take	fix(server): serialize PR watch dispatch and only credit confirm
 e4e81c31c1	take	fix(server): avoid deleting live checkpoint refs and provider logs after thread re-import (#59538)
 1c38fde200	take	fix(desktop): let quit and signals end a stalled settings restart (#60652)
 8eedb4a3f6	take	fix(desktop): cancel update downloads when remote requests stop (#60653)
+1932d15cd5	take	fix(desktop): skip preparing a cancelled remote update (#59605)
