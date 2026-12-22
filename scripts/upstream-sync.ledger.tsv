@@ -12129,3 +12129,4 @@ a94a4684de	take	fix(shared): keep reference-style file link labels with dollar s
 9505e40a72	take	fix(server): preserve remote-only bases in multi-repo worktrees (#61325)
 b758532882	take	fix(tanstack-source): normalize TanStack Source page URLs without an `@` owner marker for cloning (#61328)
 1127e1b4dc	take	fix(server): thread handoff skips submodules configured with update = none (#61326)
+4b93d067eb	take	perf(web): decode each styled terminal run once per row (#61331)
