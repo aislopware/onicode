@@ -10852,3 +10852,4 @@ cc2a69ecc7	take	perf(server): index prompt items once when checking scheduled fr
 b64de68fe8	take	fix(server): keep visible picture descriptions in PPTX attachments (#58374)
 8d78c444e8	take	perf(web): reuse the sorted review file list for patch queries and retries (#58360)
 398e5fcb3f	take	fix(scripts): let test:cached start with large test lists on Linux (#58373)
+84762d6d9f	take	fix(web): let Enter and Space select a minimap turn after Escape (#58377)
