@@ -12126,3 +12126,4 @@ b18496af77	take	perf(shared): seek every fuzzy character with indexOf and avoid 
 f550fc1b38	take	fix(web): keep task list markers in PR link excerpts (#61313)
 a94a4684de	take	fix(shared): keep reference-style file link labels with dollar signs literal in math parsing (#61311)
 987b235c0f	take	perf(server): parse speech cleanup BPE tokenizer directly with flat merge table and lazy merged-id lookup (#61315)
+9505e40a72	take	fix(server): preserve remote-only bases in multi-repo worktrees (#61325)
