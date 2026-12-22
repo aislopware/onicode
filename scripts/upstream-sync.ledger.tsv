@@ -11722,3 +11722,4 @@ d4ff9eb714	take	fix(web): show the start of right-to-left titles in recent brows
 1633d1ae1f	take	fix(pi): skip prompt suggestions after locally handled input (#60502)
 84d9dc7812	take	fix(shared): trim OTEL_RESOURCE_ATTRIBUTES keys and values (#60522)
 d03a4b22e9	take	fix(web): right-to-left issue titles keep their order while details load (#60524)
+1ae77eddd7	take	fix(mcp-apps): ui/open-link routes loopback URLs through preview and reports failures (#60520) (omitted: apps/mobile-nitro/src/features/thread/McpApp.tsx)
