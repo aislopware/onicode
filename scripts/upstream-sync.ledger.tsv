@@ -11761,3 +11761,4 @@ fc3b3966fa	take	fix(web): paged pull request file counts read "30+ files", not "
 166f7d6fc9	take	fix(server): custom branch names get a free suffix when taken (#60626)
 42ad6a3c7f	take	fix(shared): keep file operations for single-file OpenCode 2 patches (#60622)
 e96db6f7a4	take	fix(web): keep RTL project names readable in setting overrides (#60628)
+4ef6a3c2e5	take	fix(server): one slow Codex resume no longer stalls every thread's turn (#60633)
