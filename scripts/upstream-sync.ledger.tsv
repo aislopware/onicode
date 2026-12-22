@@ -12253,3 +12253,4 @@ fef6b219dc	take	perf(client-runtime): speed up model picker search with two-phas
 c5fe8878af	take	fix(server): deliver a shared remote answer once per parent thread (#60670) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
 18a09fd550	take	fix(server): only request Tab suggestions for human prompts (#57956)
 a824de05e4	take	fix(forgejo): ignore null entries in requested_reviewers when listing PRs (#61558)
+a32321ec40	take	fix(shared): keep the line break in a copied details summary (#61562)
