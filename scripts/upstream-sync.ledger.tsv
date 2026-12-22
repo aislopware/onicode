@@ -11417,3 +11417,4 @@ d244900df4	take	fix(server): keep spaced numbers distinct in EPUB and ODT equati
 9a2d648041	take	fix(profiling): keep hashbang-only modules valid during instrumentation (#59749)
 46b5a64e97	take	fix(server): ODP attachments keep formulas (#59732)
 8ec03bd61e	take	perf(desktop): decode Chromium Latin-1 storage with Buffer (#59757)
+60640909ff	take	fix(web): show Keybindings read-only while a project is selected (#59776)
