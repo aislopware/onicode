@@ -11245,3 +11245,4 @@ e8e9691f6f	take	perf(server): avoid conhost.exe for console-free Windows git rea
 c1ca2968ed	take	fix(server): disabled Antigravity no longer shows a managed update next to the PATH version (#59225)
 da1c492a3c	take	refactor: move shared client code into packages and adopt it in apps/web (#58484) (omitted: apps/mobile-nitro/src/features/issues/IssueScreen.tsx, apps/mobile-nitro/src/features/pull-requests/PullRequestScreen.tsx, apps/mobile-nitro/src/features/thread/ComposerCommandMenu.tsx, docs/operations/00_development.md)
 b56597efbc	take	fix(mobile-nitro): Android snackbar sits on the tab bar, lifts the compose button and swipes away (#59215) (omitted: apps/mobile-nitro/Modules/ONIUIKit/android/src/main/java/com/margelo/nitro/app/oniuikit/HybridOniUIKit.kt, patches/nitro-ui-navigation@0.6.1.patch)
+603a680fee	take	fix(shared): preview .rest request files as text (#59223)
