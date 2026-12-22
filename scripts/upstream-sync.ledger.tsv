@@ -12599,3 +12599,4 @@ b1ee03f106	take	fix(server): git status no longer times out in WSL on a repo clo
 6612c461a4	take	fix(server): onicode serve exits 0 when SIGTERM arrives during startup (#62476)
 02b25c4b13	take	fix(server): releasing a detached shared session no longer logs a false idle unload (#62474)
 a2c6aa2394	take	fix(terminal-ghostty): link the path after an Elixir diagnostic's └─ marker (#62455)
+755dd15def	take	fix(client-runtime): text with many unclosed "[" no longer slows live previews (#62481)
