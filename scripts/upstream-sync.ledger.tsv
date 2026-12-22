@@ -12056,3 +12056,4 @@ fa5043560b	take	fix(server): expand tilde paths in CLAUDE_CONFIG_DIR during agen
 556edda61d	take	fix(web): find shortcuts by their Always label in Keybindings (#61134)
 63a124aa14	take	fix(server): keep numbers after charset switches in notebook attachments (#61131)
 b34c65b32d	take	fix(server): retire imported and rewound provider sessions compacted past by another provider (#61133)
+0df46fead3	take	fix(web): cancel a project rename on Escape in Settings (#61128)
