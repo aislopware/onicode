@@ -11719,3 +11719,4 @@ e1fb84274c	take	fix(server): include staged submodule updates in commit drafts a
 c37fae3ba4	take	perf(server): opening a long thread no longer reads its whole attempt, provider-turn and checkpoint history (#60515) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
 7a51f7c57b	take	fix(server): host memory stalls no longer warn while most memory is free without an agents slice (#60518)
 d4ff9eb714	take	fix(web): show the start of right-to-left titles in recent browser pages (#60519)
+1633d1ae1f	take	fix(pi): skip prompt suggestions after locally handled input (#60502)
