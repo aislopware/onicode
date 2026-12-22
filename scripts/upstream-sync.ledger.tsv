@@ -12560,3 +12560,4 @@ a26f18673f	take	fix(mobile-nitro): translate pull request completion popover (#6
 03f2f204a3	take	fix(web): confirm before replacing drafts with pending API keys on prompt links (#62328)
 43ab82015e	take	fix(server): keep encoded line breaks inside RTF cells from splitting rows (#62332)
 650fd63981	take	fix(server): keep ODT text when a heading has a negative outline level (#62329)
+c0a45206b3	take	fix(server): resolve basedOn chains for Word character style scripts (#62335)
