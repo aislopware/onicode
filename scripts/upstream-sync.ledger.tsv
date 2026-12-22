@@ -12469,3 +12469,4 @@ a8f4b1a3d0	take	fix(client-runtime): a confirmed rename keeps the new title whil
 a37bffd75d	take	fix(web): open POSIX diff files starting with a letter and colon (#62031)
 3363ea322d	take	fix(web): theme editor Inspect reads aria-* state color variants (#62028)
 3a0a9090cf	take	fix(github): probe content type for legacy GitHub asset uploads (#62043)
+b696318ecd	take	fix(web): right-to-left thoughts keep their opening words in the chat (#61743)
