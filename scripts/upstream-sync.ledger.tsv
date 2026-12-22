@@ -12423,3 +12423,4 @@ d55f369b50	take	fix(terminal-ghostty): link spaced Prettier syntax error paths (
 9acd36c099	take	perf(web): stream terminal output without forcing layout each frame (#61912)
 a0265401c2	take	fix(terminal-ghostty): link spaced Terraform error paths under a folder (#61903)
 db3870e668	take	fix(terminal-ghostty): link spaced JSHint error paths under a folder (#61904)
+86ae29f930	take	fix(terminal-ghostty): link spaced POSIX PowerShell script locations (#61897)
