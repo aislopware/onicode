@@ -12431,3 +12431,4 @@ c2cee8045e	take	perf(client-runtime): decode cached mobile thread items in one p
 64781b28b6	take	fix(terminal-ghostty): link the spaced file of a RuboCop offense (#61916)
 c107b68a91	take	test(source-control-gitlab): build the upload secret fixture at runtime so secret scanners pass (#61938)
 8978e668ac	take	fix(mobile): Agents pill no longer counts an archived subagent (#61954) (omitted: apps/mobile-nitro/src/features/thread/ThreadAgentsScreen.tsx)
+9a1e2891ac	take	fix(server): thread links skip the hosted app when a policy turns T3 Connect off (#62000)
