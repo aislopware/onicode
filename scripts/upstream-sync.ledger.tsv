@@ -11957,3 +11957,4 @@ dd077d8de4	take	perf(server): skip per-CSI body slicing and closure allocation i
 37491ea6dd	take	perf(server): skip hidden RTF runs in one regex scan (#60896)
 c2e5693d71	take	fix(web): preserve user message context chips copied in thread pop-outs (#60848)
 5bea5a61bf	take	perf(opencode): skip JSON round-trip in compaction middleware when unchanged (#60887)
+121f8b82a4	take	fix(server): reverting files keeps force-added ignored files that predate the turn (#60876)
