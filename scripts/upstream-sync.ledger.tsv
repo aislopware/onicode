@@ -11842,3 +11842,4 @@ ec7ac5d746	take	fix(shared): saved notebook output removes characters deleted wi
 3ea78217d2	take	fix(shared): literal tabs in command output move to the next tab stop (#60726)
 3169fb78fd	take	fix(cursor-origin): ignore stale viewer cache writes after session reset (#59596)
 19291d0457	take	fix(server): skip unchanged project refreshes split across shell frames (#60716)
+f845b1141f	take	test(server): auto-pull test no longer depends on concurrent read order (#60741)
