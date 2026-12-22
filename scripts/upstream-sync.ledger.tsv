@@ -11325,3 +11325,4 @@ a341b5d477	take	fix(desktop): recognize described Hyprland capture shortcuts (#5
 963647f24a	take	fix(web): an unsaved queued-message edit survives a reload or crash (#59391)
 e285baaacb	take	test(workflows): let time pass across a restart in the workflow harness (#59433)
 67d4836152	take	fix(test): SpeechModelStore superseded-digest test no longer flakes when the rewrite lands in the same millisecond (#59448)
+ebb97af153	take	fix(server): wake PR watches when CI finishes without a host event (#59386)
