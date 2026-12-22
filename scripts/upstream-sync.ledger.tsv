@@ -11400,3 +11400,4 @@ a4164796f9	take	fix(web): let long error toasts expand and drop error class pref
 2e2e6d2f1e	take	feat(bitbucket): read and re-run Pipelines checks (#58527)
 b421cd2bfe	take	fix(server): keep left scripts in EPUB MathML equations (#59719)
 fe522641d9	take	perf(web,mobile): skip filesystem read access renders on unrelated server config updates (#59687) (omitted: apps/mobile-nitro/src/state/filesystem.ts)
+580bca5c17	take	fix(web): side chat file links open the linked file in the parent's panel (#59723)
