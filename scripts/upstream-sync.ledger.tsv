@@ -12104,3 +12104,4 @@ e3932dcd99	take	fix(web): Save's tooltip no longer covers a fresh citation comme
 cf41a802fe	take	fix(terminal): link the file in pic, eqn, refer and soelim messages (#61272)
 c98084f42b	take	fix(web,mobile): a delegated-task wake no longer folds away the answer above it (#59425)
 ab957da81f	take	fix(server): report broken or looping chained shebang launchers on Linux (#61248)
+1660039089	take	fix(server): keep ODT form list boxes and combo boxes in attachment text (#61280)
