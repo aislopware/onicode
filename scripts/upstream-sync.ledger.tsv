@@ -12213,3 +12213,4 @@ e973890169	take	feat(server): agents can rename an environment through oni_envir
 3d45936ba5	take	fix(cli): resolve real paths before warning about shadowed Windows launchers (#61464)
 c5a0f723eb	take	fix(mobile): accept suggested prompts with a full-width space (#61129) (omitted: apps/mobile-nitro/src/features/thread/Composer.tsx)
 643ff2525f	take	fix(fx): show why fx rejected a prompt (#61070)
+515803e606	take	feat(server): agents can list archived threads with oni_thread_list (#61511)
