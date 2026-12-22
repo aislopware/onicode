@@ -10893,3 +10893,4 @@ d6c67e75dc	take	perf(server): cut daily usage scan time by 79% after unchanged r
 0dc52a3ee7	take	perf(web): reuse the row index during streamed updates (#58447)
 e310b3748a	take	fix(server): keep subscripts and superscripts distinct in Word attachments (#58456)
 e6f435f13a	take	fix(gitlab): preserve nonbreaking spaces in merge request source branches (#58463)
+1d15747347	take	perf(server): resuming a workflow no longer rereads its completed steps (#58476) (omitted: apps/server/src/persistence/Migrations.ts, apps/server/src/persistence/reconcileV2PreviewMigration.test.ts)
