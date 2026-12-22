@@ -11265,3 +11265,4 @@ fcbe9f7178	take	fix(shared): preview text attachments with unfamiliar file types
 56802e2725	take	fix(web): a Markdown tab opened from a line link stays rendered after switching threads (#59255)
 f9a82a9561	take	perf(web): skip thread details panel renders when only provider check times change (#59232)
 244d0afa35	take	fix(web): keep raised and lowered numbers in pull request link hover excerpts (#59258)
+16397d2fb2	take	feat(web): filter sidebar projects and threads by environment (#25069)
