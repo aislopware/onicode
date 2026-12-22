@@ -10914,3 +10914,4 @@ b8042de9f2	take	perf(server): deleted-thread purge checks walk only fork chains,
 ce2784c953	take	fix(web): Copy as PNG keeps CSS-styled SVG fill and stroke colors (#58499)
 8e88e8aa97	take	fix(web): give the sidebar thread menu more room (#58526)
 9efaecdeef	take	perf(web): defer draft thread indexes until first use (#58457)
+d46fdba6c6	take	perf(check): stop scanning colored output at the first primary diagnostic (#58518)
