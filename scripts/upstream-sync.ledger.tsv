@@ -11063,3 +11063,4 @@ ecb7fc99b4	take	fix(web): allow single supplementary Unicode letters to start a 
 517e7e8b35	take	fix(acp-registry): prune old npm installs after upgrades (#58818)
 7b02aeeb62	take	perf(web): skip file preview renders when only provider check times change (#58836)
 0fdb3ad841	take	test(web): held side tooltip test no longer races the badge's hover shift (#58855)
+e8ddc97a87	take	fix(cli): reinstall when the npm runtime marker outlives its executable (#58845)

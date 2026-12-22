@@ -342,6 +342,15 @@ fs.readFileSync = (file, ...rest) => {
           [VERSION],
         );
 
+        // A surviving marker alone cannot make a missing executable runnable.
+        yield* fs.remove(path.join(staleOnlyDir, "onicode"));
+        const repaired = yield* run(process.execPath, [launcher, "--version"], {
+          cwd: root,
+          env: { ...env, ONICODE_HOME: staleOnlyHome },
+        });
+        assert.equal(repaired.stdout.trim(), VERSION, repaired.stderr);
+        assert.equal(repaired.exitCode, 0);
+
         release.corruptChecksum();
         const corrupt = yield* run(process.execPath, [launcher, "--version"], {
           cwd: root,
