@@ -11997,3 +11997,4 @@ fd36a439f0	take	fix(web): Copy snapshot and Copy code buttons announce Copied af
 7817305181	take	fix(web): EPUB chapter picker leaves aria-hidden icon text out of titles (#61044)
 022896978f	take	fix(server): linked thread lookup finds issue keys with uppercase non-ASCII letters (#61038)
 35614a3276	take	fix(web): an edited paste is kept next to a file restored after reload (#61041)
+d29d98dc16	take	fix(web): keep nested numbered items aligned and renumbered after Shift+Tab (#61032)
