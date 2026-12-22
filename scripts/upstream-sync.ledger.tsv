@@ -11740,3 +11740,4 @@ abedb259b6	take	fix(server): an in-turn stream retry no longer leaves its partia
 5d3c9a939f	take	fix(server): keep PR refresh from moving worktrees with hidden changes (#60544)
 13c2b389dc	take	fix(server): keep earlier Claude background notices pending across Monitor turns (#60551)
 09ca3770e9	take	perf(web): skip voice setup renders on unrelated server config updates (#60530)
+895909347f	take	fix(shared): stop parsing multi-command notifications as a single command (#60570)
