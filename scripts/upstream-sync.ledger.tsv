@@ -10877,3 +10877,4 @@ ebada1574c	take	perf(server): workflow expiry sweep finds nothing due through an
 0d349bda35	take	perf(server): cleanup sweep reads only cancelled runs that have an onEnd (#58434)
 1c54c92ad8	take	perf(server): side chat digest skips excluded parent items on the index (#58436)
 0761a2508d	take	perf(shared): batch SQLite checkpoints during streaming (#56063)
+acfb2c167f	take	perf(client-runtime): cut Past 24h manual refresh RPCs by 46% on minute rollover (#58401)
