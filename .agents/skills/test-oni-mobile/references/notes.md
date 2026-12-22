@@ -14,7 +14,7 @@ Start Metro with `vp run dev:client` in `apps/mobile`, then `open dev.aislopware
 
 ## Pair
 
-From the repository root:
+From the repository root, with the `agentDevice.command` and `targetArgs` that `device_open` returned stored in `agent_device_command` and the Bash array `agent_device_target_args`:
 
 ```bash
 .agents/skills/test-oni-mobile/scripts/pair-client.sh \
@@ -36,7 +36,8 @@ vp run mobile:audit capture --platform <ios|android> --screen <name> \
   -- "${agent_device_target_args[@]}"
 vp run mobile:audit compare --before /tmp/mobile-audit/before \
   --after /tmp/mobile-audit/after --out /tmp/mobile-audit/diff --fail-on-regression
-vp run mobile:audit report --dir /tmp/mobile-audit/after --out /tmp/mobile-audit/report  # no baseline
 ```
+
+With no baseline, replace `compare` with `vp run mobile:audit report --dir /tmp/mobile-audit/after --out /tmp/mobile-audit/report`.
 
 Put the `report.md` summary and annotated PNGs in your reply (by absolute path) and in the PR description (uploaded with `ghdrop` or as forge assets).
